@@ -77,6 +77,49 @@ pub(super) struct ProactiveTracker {
     /// Whether a subagent of the session runs, as the watcher last found;
     /// the parent says nothing while one works ([`super::watchdog`]).
     pub(super) subagents_running: bool,
+    /// Tool calls that stayed pending/in-progress after a completed turn
+    /// (e.g. `IsDaemon: true` commands or `schedule` timers).
+    pub(super) backgrounded_tools: HashSet<String>,
+}
+
+impl ProactiveTracker {
+    /// Mark open tools of `turn_id` as backgrounded when a turn completes
+    /// without waiting for them, returning the canonical events to emit before
+    /// `TurnCompleted`.
+    pub(super) fn background_open_tools(
+        &mut self,
+        state: &State,
+        turn_id: &str,
+        status: TurnStatus,
+    ) -> Vec<AgentEvent> {
+        if status != TurnStatus::Completed {
+            return Vec::new();
+        }
+        let mut events = Vec::new();
+        for item_id in state.open_turn_tools(turn_id) {
+            if self.backgrounded_tools.insert(item_id.clone()) {
+                events.push(AgentEvent::ItemBackgrounded {
+                    item_id,
+                    parent_item_id: None,
+                });
+            }
+        }
+        if !events.is_empty() {
+            events.push(AgentEvent::BackgroundTasksChanged {
+                count: self.backgrounded_tools.len(),
+            });
+        }
+        events
+    }
+
+    /// Settle a previously backgrounded tool once its terminal update arrives.
+    pub(super) fn settle_backgrounded_tool(&mut self, item_id: &str) -> Option<AgentEvent> {
+        self.backgrounded_tools
+            .remove(item_id)
+            .then(|| AgentEvent::BackgroundTasksChanged {
+                count: self.backgrounded_tools.len(),
+            })
+    }
 }
 
 pub(super) struct ActiveProactive {
@@ -843,6 +886,7 @@ pub(super) async fn run_watcher(
                 tracker.active = None;
                 if state.turn() == Some(turn_id.as_str()) {
                     tracker.seen = Some(end.step_index);
+                    out.extend(tracker.background_open_tools(&state, &turn_id, end.status));
                     drop(tracker);
                     out.extend(state.end_turn(
                         &turn_id,

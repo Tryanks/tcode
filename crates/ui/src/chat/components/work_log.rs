@@ -107,6 +107,7 @@ pub(crate) fn work_log(
     .child(settled_state(
         &motion,
         SharedString::from(format!("worklog-state-{index}-{segment_id}")),
+        SharedString::from(format!("worklog-running-{index}-{segment_id}")),
         running,
         outcome,
         capsule_label,
@@ -135,9 +136,11 @@ pub(crate) fn work_log_body(rows: Vec<AnyElement>) -> Div {
 /// The spinner while the run goes on; once it settles, how long it took and,
 /// only for a bad ending, a chip saying so. One cross-fades into the other.
 /// The duration sits on the baseline of the header's `label`.
+#[allow(clippy::too_many_arguments)]
 fn settled_state(
     motion: &crate::motion::owned::Owned,
     id: SharedString,
+    running_selector: SharedString,
     running: bool,
     outcome: TurnStatus,
     label: String,
@@ -148,6 +151,7 @@ fn settled_state(
     let danger = cx.theme().danger;
     let motion = motion.clone();
     crate::motion::Sampled::new(move |window, cx| {
+        let running_selector = running_selector.clone();
         motion.cross_fade_part(
             id,
             running,
@@ -156,7 +160,12 @@ fn settled_state(
             cx,
             move |running, window, cx| {
                 if *running {
-                    return Spinner::new().color(primary).into_any_element();
+                    let selector = running_selector.clone();
+                    return div()
+                        .flex_none()
+                        .debug_selector(move || selector.to_string())
+                        .child(Spinner::new().color(primary))
+                        .into_any_element();
                 }
                 // A settled run needs no badge; only a bad ending is called out.
                 let failure = match outcome {

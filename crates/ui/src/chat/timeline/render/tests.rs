@@ -1178,4 +1178,84 @@ fn a_rewind_divider_offers_what_its_harness_keeps(cx: &mut TestAppContext) {
                 .is_some()
         );
     }
+
+    /// A command still running in an earlier folded Work Log keeps a running
+    /// indicator on its collapsed header and appears below the turn's working
+    /// indicator; clicking it opens that Work Log and reveals the command, and
+    /// completing it clears both indicators.
+    #[gpui::test]
+    fn an_earlier_running_command_stays_visible_after_interim_prose_and_opens_on_click(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui::{Modifiers, VisualTestContext, px, size};
+
+        let command = |status| agent::ThreadItem {
+            id: "cmd-long".into(),
+            parent_item_id: None,
+            content: ItemContent::CommandExecution {
+                command: "sleep 60".into(),
+                input: Vec::new(),
+                output: String::new(),
+                exit_code: (status == ItemStatus::Completed).then_some(0),
+                status,
+            },
+        };
+        let mut timeline = Timeline::default();
+        timeline.turns = vec![TurnMeta {
+            running: true,
+            ..TurnMeta::default()
+        }];
+        timeline.entries.extend([
+            entry("user-0", user_item("run tests")),
+            entry(
+                "cmd-long",
+                EntryContent::Item(command(ItemStatus::InProgress).content),
+            ),
+            entry(
+                "assistant-0",
+                assistant("Running tests in the background, waiting."),
+            ),
+        ]);
+
+        let mut thread = ScriptedThread::new(cx, log_of(&timeline), 0, true);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let (_view, cx) = thread.open(cx);
+        let cx: &mut VisualTestContext = cx;
+        cx.simulate_resize(size(px(720.), px(700.)));
+        thread.deliver(cx);
+        draw_settled(cx);
+
+        assert!(
+            cx.debug_bounds("worklog-running-0-cmd-long").is_some(),
+            "collapsed work log with a running command shows its spinner"
+        );
+        let working_row = cx
+            .debug_bounds("working-activity-cmd-long")
+            .expect("turn trailer surfaces the hidden running command");
+        assert!(
+            cx.debug_bounds("activity-row-cmd-long").is_none(),
+            "the earlier work log starts collapsed"
+        );
+
+        cx.simulate_click(working_row.center(), Modifiers::default());
+        draw_settled(cx);
+        assert!(
+            cx.debug_bounds("activity-row-cmd-long").is_some(),
+            "clicking the trailer row expands the folded work log and reveals the command"
+        );
+
+        thread.send_window(vec![agent::AgentEvent::ItemCompleted(command(
+            ItemStatus::Completed,
+        ))]);
+        thread.deliver(cx);
+        draw_settled(cx);
+        assert!(
+            cx.debug_bounds("working-activity-cmd-long").is_none(),
+            "completing the command clears it from the working trailer"
+        );
+        assert!(
+            cx.debug_bounds("worklog-running-0-cmd-long").is_none(),
+            "completing the command clears the folded work log spinner"
+        );
+    }
 }

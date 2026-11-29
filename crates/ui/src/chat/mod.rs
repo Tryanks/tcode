@@ -173,10 +173,10 @@ pub(crate) struct OpenFileDiff {
 
 use self::model::{
     LimitResumeAction, RowRenderArgs, Segment, activity_run_duration_ms, displayed_error_text,
-    divergent_served_model, latest_message_ids, limit_resume_action, live_edit_counts, notice_keys,
-    partition_activity_run, plain_text_as_markdown, segment_entries, timeline_overdraw,
-    user_content, user_notice, work_log_capsule_label, work_log_counts, work_log_key,
-    work_log_outcome,
+    divergent_served_model, entry_in_progress, hidden_running_activities, latest_message_ids,
+    limit_resume_action, live_edit_counts, notice_keys, partition_activity_run,
+    plain_text_as_markdown, segment_entries, timeline_overdraw, user_content, user_notice,
+    work_log_capsule_label, work_log_counts, work_log_key, work_log_outcome,
 };
 use self::timeline::rows::{
     ListSync, RowPart, TimelineContinuity, TimelineRow, TurnIndexCache, row_of_entry, rows_of_turn,

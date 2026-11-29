@@ -2,16 +2,20 @@ use crate::widgets::TooltipTrigger as _;
 use std::borrow::Cow;
 use std::time::Duration;
 
+use crate::icon::Icon;
+use crate::sizing::Sizable as _;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
+use crate::widgets::spinner::Spinner;
 use crate::widgets::tooltip::Tooltip;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Div, ElementId,
-    Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render, RenderOnce,
-    SharedString, Stateful, Styled as _, StyledText, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, ClickEvent, Context, Div,
+    ElementId, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    StyledText, Task, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_base::h_flex;
+use gpui_base::{h_flex, v_flex};
+use std::rc::Rc;
 
 use super::super::model::{TurnTimeClause, format_elapsed, format_local_time, turn_time_clauses};
 use crate::time::now_millis;
@@ -203,24 +207,46 @@ pub(crate) fn working_indicator(
         .into_any_element()
 }
 
+pub(crate) type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// One still-running activity from an earlier folded Work Log of the open
+/// turn, surfaced below the working indicator so the reader can see why the
+/// turn has not ended and jump straight to it.
+#[derive(Clone)]
+pub(crate) struct RunningActivityRow {
+    pub(crate) id: String,
+    pub(crate) icon: SharedString,
+    pub(crate) label: String,
+    pub(crate) mono: bool,
+    pub(crate) on_click: ClickHandler,
+}
+
+const MAX_SHOWN_RUNNING_ACTIVITIES: usize = 3;
+
 /// A running turn's liveness, bare in the flow after every segment: the pixel
-/// grid, the shimmer label, the timer, and the served-model warning. It belongs
-/// to the turn, not to any disclosure, so no fold can hide it.
+/// grid, the shimmer label, the timer, and the served-model warning, followed
+/// by any still-running activities folded earlier in the turn. It belongs to
+/// the turn, not to any disclosure, so no fold can hide it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn turn_working_indicator(
     turn: usize,
     started_at: Option<u64>,
     stopping: bool,
     served_model: Option<String>,
+    running_activities: &[RunningActivityRow],
     motion: &crate::motion::owned::Owned,
     cx: &App,
 ) -> AnyElement {
     let motion = motion.clone();
     let warning = cx.theme().warning;
-    h_flex()
+    let primary = cx.theme().primary;
+    let muted = cx.theme().muted_foreground;
+    let radius = crate::material::radius_chip(cx);
+    let header = h_flex()
         .gap_2()
         .items_center()
         .text_body(false, cx)
-        .text_color(cx.theme().muted_foreground)
+        .text_color(muted)
         .child(WorkingIndicator {
             id: SharedString::from(format!("working-{turn}")).into(),
             started_at,
@@ -244,7 +270,73 @@ pub(crate) fn turn_working_indicator(
                 }
                 None => div().into_any_element(),
             }
-        }))
+        }));
+    if stopping || running_activities.is_empty() {
+        return header.into_any_element();
+    }
+    let shown = running_activities.len().min(MAX_SHOWN_RUNNING_ACTIVITIES);
+    let more = running_activities.len().saturating_sub(shown);
+    let rows = running_activities[..shown].iter().map(|row| {
+        let selector = row.id.clone();
+        let on_click = row.on_click.clone();
+        crate::material::accessible_clickable(
+            h_flex(),
+            SharedString::from(format!("working-activity-{}", row.id)),
+            Role::Button,
+            row.label.clone(),
+            cx,
+        )
+        .debug_selector(move || format!("working-activity-{selector}"))
+        .relative()
+        .self_start()
+        .max_w_full()
+        .min_w_0()
+        .px_1p5()
+        .py_0p5()
+        .gap_1p5()
+        .items_center()
+        .rounded(radius)
+        .cursor_pointer()
+        .text_color(muted)
+        .child(crate::material::row_hover(radius, cx))
+        .child(Spinner::new().color(primary))
+        .child(
+            Icon::empty()
+                .path(row.icon.clone())
+                .xsmall()
+                .text_color(muted),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .map(|text| {
+                    if row.mono {
+                        text.text_meta_mono(false, cx)
+                    } else {
+                        text.text_secondary(false, cx)
+                    }
+                })
+                .child(crate::widgets::fade_text(row.label.clone())),
+        )
+        .on_click(move |event, window, cx| on_click(event, window, cx))
+    });
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap_1()
+        .child(header)
+        .children(rows)
+        .when(more > 0, |column| {
+            column.child(
+                div()
+                    .px_1p5()
+                    .text_secondary(false, cx)
+                    .text_color(muted)
+                    .child(crate::tr!("chat.working_activities_more", count = more)),
+            )
+        })
         .into_any_element()
 }
 

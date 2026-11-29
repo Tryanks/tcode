@@ -41,6 +41,8 @@ chat:
   work_log_activities: "%{count} 项活动"
   work_log_failed: "失败"
   work_log_interrupted: "已中断"
+  work_log_running: "%{count} 项运行中"
+  working_activities_more: "另有 %{count} 项运行中"
   served_model_tooltip: "实际服务模型与请求的模型不一致"
   context_compacting: "正在压缩上下文…"
   context_compacted: "上下文已压缩，更早的细节只保留摘要"

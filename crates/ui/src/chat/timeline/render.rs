@@ -603,6 +603,38 @@ impl TimelineView {
                 })
                 .flatten()
             };
+            let running_activities: Vec<components::indicator::RunningActivityRow> = if turn.running
+                && !stopping
+            {
+                hidden_running_activities(entries, true)
+                    .into_iter()
+                    .map(|entry| {
+                        let activity = tools::activity(entry, false, cwd);
+                        let (label, mono) = match &entry.content {
+                            EntryContent::Item(ItemContent::CommandExecution {
+                                command, ..
+                            }) => (
+                                crate::chat::model::one_line_with_break_markers(command).0,
+                                true,
+                            ),
+                            _ => (activity.header.label(activity.status), false),
+                        };
+                        let entry_id = entry.id.clone();
+                        let on_click = Rc::new(cx.listener(move |this, _, _, cx| {
+                            this.locate(&entry_id, cx);
+                        }));
+                        components::indicator::RunningActivityRow {
+                            id: entry.id.clone(),
+                            icon: activity.header.icon,
+                            label,
+                            mono,
+                            on_click,
+                        }
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let hover = self.hover.clone();
             // The footer is one hover with the message whose actions it
             // draws, the gap above it included when it leads the trailer:
@@ -628,6 +660,7 @@ impl TimelineView {
                                     started_here,
                                     stopping,
                                     served_model.clone(),
+                                    &running_activities,
                                     &indicator_motion,
                                     cx,
                                 ))
@@ -1839,8 +1872,8 @@ impl TimelineView {
         let (index, part, turn, cwd, activities, is_last) = args;
         let segment_id = activities[0].id.as_str();
         let section_key = work_log_key(segment_id);
-        let running = is_last && turn.running;
-        let live_reasoning_id = running
+        let live = is_last && turn.running;
+        let live_reasoning_id = live
             .then(|| activities.last().copied())
             .flatten()
             .filter(|entry| {
@@ -1861,7 +1894,7 @@ impl TimelineView {
                     (activities, activities),
                     cwd,
                     live_reasoning_id,
-                    running,
+                    live,
                     window,
                     cx,
                 );
@@ -1869,8 +1902,17 @@ impl TimelineView {
             RowPart::Segment | RowPart::WorkLogHeader { .. } => {}
         }
         let header_only = matches!(part, RowPart::WorkLogHeader { .. });
-        let (folded, visible) = partition_activity_run(activities, running);
+        let (folded, visible) = partition_activity_run(activities, live);
         let expanded = self.expanded.contains(&section_key);
+        let running_in_folded = if turn.running {
+            folded
+                .iter()
+                .filter(|entry| entry_in_progress(entry))
+                .count()
+        } else {
+            0
+        };
+        let header_running = live || running_in_folded > 0;
 
         let mut flow = v_flex().w_full().gap_1();
         if !folded.is_empty() {
@@ -1878,6 +1920,10 @@ impl TimelineView {
             let mut capsule_label = work_log_capsule_label(&segment_counts, folded.len());
             if capsule_label.is_empty() {
                 capsule_label = crate::tr!("chat.work_log").into_owned();
+            }
+            if running_in_folded > 0 {
+                let running_label = crate::tr!("chat.work_log_running", count = running_in_folded);
+                capsule_label = format!("{capsule_label} · {running_label}");
             }
             let duration = activity_run_duration_ms(folded).map(format_elapsed);
             let mut outcome = work_log_outcome(turn, is_last);
@@ -1907,7 +1953,7 @@ impl TimelineView {
                     duration,
                     outcome,
                     expanded,
-                    running,
+                    running: header_running,
                     rows,
                     hover: self.hover.clone(),
                     motion: self.motion.clone(),
@@ -1930,7 +1976,7 @@ impl TimelineView {
                 (activities, visible),
                 cwd,
                 live_reasoning_id,
-                running,
+                live,
                 window,
                 cx,
             ));

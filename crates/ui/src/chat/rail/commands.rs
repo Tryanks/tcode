@@ -492,19 +492,11 @@ fn row(
             .child(mark),
     )
     .map(|row| match call {
-        Some((turn, entry_id)) => {
-            let background = line.mark == Mark::Background;
+        Some((_turn, entry_id)) => {
             row.cursor_pointer()
                 .on_click(cx.listener(move |rail, _, _, cx| {
-                    rail.timeline.update(cx, |timeline, cx| {
-                        // One in the background may be an earlier turn's,
-                        // folded into its work log: that opens to show it.
-                        if background {
-                            timeline.locate(&entry_id, cx)
-                        } else {
-                            timeline.scroll_to_activity(turn, &entry_id, cx)
-                        }
-                    });
+                    rail.timeline
+                        .update(cx, |timeline, cx| timeline.locate(&entry_id, cx));
                 }))
         }
         None => row,

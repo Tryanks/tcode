@@ -888,7 +888,34 @@ impl Dialect for Antigravity {
         }
 
         let is_usage_update = matches!(notification.update, acp::SessionUpdate::UsageUpdate(_));
+        let settled_tool_id = match &notification.update {
+            acp::SessionUpdate::ToolCall(call)
+                if matches!(
+                    call.status,
+                    acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed
+                ) =>
+            {
+                Some(call.tool_call_id.0.to_string())
+            }
+            acp::SessionUpdate::ToolCallUpdate(update)
+                if matches!(
+                    update.fields.status,
+                    Some(acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed)
+                ) =>
+            {
+                Some(update.tool_call_id.0.to_string())
+            }
+            _ => None,
+        };
         events.extend(state.apply_update(notification.update));
+
+        if let Some(tool_id) = settled_tool_id {
+            let mut tracker = self
+                .proactive
+                .lock()
+                .unwrap_or_else(|held| held.into_inner());
+            events.extend(tracker.settle_backgrounded_tool(&tool_id));
+        }
 
         if is_usage_update {
             let mut tracker = self
@@ -951,6 +978,18 @@ impl Dialect for Antigravity {
             message,
             usage,
         }
+    }
+
+    fn before_turn_complete(
+        &self,
+        state: &State,
+        turn_id: &str,
+        status: crate::TurnStatus,
+    ) -> Vec<AgentEvent> {
+        self.proactive
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+            .background_open_tools(state, turn_id, status)
     }
 
     fn on_interrupt(&self, state: &mut State) -> Vec<AgentEvent> {
@@ -1446,5 +1485,69 @@ mod tests {
         ]))
         .unwrap();
         assert!(model_options(&without_effort).is_empty());
+    }
+
+    /// A tool left `in_progress` when a turn completes (such as an `IsDaemon:
+    /// true` command or a `schedule` timer) is marked backgrounded before the
+    /// turn closes and drops from the count when its late completion arrives;
+    /// an interrupted turn does not background it.
+    #[test]
+    fn open_tools_outliving_a_completed_turn_background_and_settle() {
+        let dialect = Antigravity::default();
+        let mut state = State::new(ProviderKind::Antigravity, PathBuf::from("/repo"));
+        let _ = state.begin_agent_turn("turn-1");
+
+        let _ = dialect.session_update(
+            &mut state,
+            notification(json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "call_daemon",
+                "title": "sleep 60",
+                "kind": "execute",
+                "status": "in_progress",
+                "rawInput": { "CommandLine": "sleep 60", "IsDaemon": true }
+            })),
+        );
+        assert!(
+            dialect
+                .before_turn_complete(&state, "turn-1", crate::TurnStatus::Interrupted)
+                .is_empty()
+        );
+
+        let before = dialect.before_turn_complete(&state, "turn-1", crate::TurnStatus::Completed);
+        assert!(matches!(
+            before.as_slice(),
+            [
+                AgentEvent::ItemBackgrounded {
+                    item_id,
+                    parent_item_id: None
+                },
+                AgentEvent::BackgroundTasksChanged { count: 1 }
+            ] if item_id == "call_daemon"
+        ));
+        let _ = state.end_turn(
+            "turn-1",
+            TurnEnd {
+                status: crate::TurnStatus::Completed,
+                message: None,
+                usage: None,
+            },
+        );
+
+        let settled = dialect.session_update(
+            &mut state,
+            notification(json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "call_daemon",
+                "status": "completed"
+            })),
+        );
+        assert!(matches!(
+            settled.as_slice(),
+            [
+                AgentEvent::ItemCompleted(_),
+                AgentEvent::BackgroundTasksChanged { count: 0 }
+            ]
+        ));
     }
 }

@@ -481,6 +481,62 @@ pub(crate) fn live_activity_segment(segments: &[Segment<'_>], turn_running: bool
     (!turn_running || last + 1 == segments.len()).then_some(last)
 }
 
+/// Whether `entry` is an activity still in progress and not handed off to the
+/// background.
+pub(crate) fn entry_in_progress(entry: &TimelineEntry) -> bool {
+    !entry.background
+        && matches!(
+            &entry.content,
+            EntryContent::Item(
+                ItemContent::CommandExecution {
+                    status: ItemStatus::InProgress,
+                    ..
+                } | ItemContent::FileChange {
+                    status: ItemStatus::InProgress,
+                    ..
+                } | ItemContent::ToolCall {
+                    status: ItemStatus::InProgress,
+                    ..
+                } | ItemContent::Subagent {
+                    status: ItemStatus::InProgress,
+                    ..
+                }
+            )
+        )
+}
+
+/// Still-running activities of a running turn that are currently folded out of
+/// the live tail window (either in an earlier activity run before prose, or
+/// pushed into the folded prefix of the live run), newest first.
+pub(crate) fn hidden_running_activities(
+    entries: &[Arc<TimelineEntry>],
+    turn_running: bool,
+) -> Vec<&TimelineEntry> {
+    if !turn_running {
+        return Vec::new();
+    }
+    let segmented = segment_entries(entries, true);
+    let live = live_activity_segment(&segmented.flow, true);
+    let mut hidden = Vec::new();
+    for (index, segment) in segmented.flow.iter().enumerate() {
+        let Segment::ActivityRun(activities) = segment else {
+            continue;
+        };
+        let folded = if live == Some(index) {
+            partition_activity_run(activities, true).0
+        } else {
+            activities.as_slice()
+        };
+        for entry in folded {
+            if entry_in_progress(entry) {
+                hidden.push(*entry);
+            }
+        }
+    }
+    hidden.reverse();
+    hidden
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct WorkLogCounts {
     pub(crate) commands: usize,
@@ -883,10 +939,10 @@ pub(crate) fn live_edit_rows(changes: &[FileChange], cwd: &Path) -> Vec<LiveEdit
 /// prose ends the run, the full run becomes that settled Work Log instead.
 pub(crate) const LIVE_ACTIVITY_WINDOW: usize = 5;
 
-pub(crate) fn partition_activity_run<'a>(
-    activities: &'a [&'a TimelineEntry],
+pub(crate) fn partition_activity_run<'a, 'b>(
+    activities: &'b [&'a TimelineEntry],
     live: bool,
-) -> (&'a [&'a TimelineEntry], &'a [&'a TimelineEntry]) {
+) -> (&'b [&'a TimelineEntry], &'b [&'a TimelineEntry]) {
     if !live {
         return activities.split_at(activities.len());
     }

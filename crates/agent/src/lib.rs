@@ -764,7 +764,12 @@ impl ProviderKind {
                 options_apply_live: true,
                 live_option_push: OptionIds::All,
                 confirmed_options: OptionIds::All,
-                background: None,
+                // Daemon commands (`IsDaemon: true`) and `schedule` timers
+                // outlive `end_turn` as open tool calls; `agy acp` has no stop RPC.
+                background: Some(BackgroundControl {
+                    stop: BackgroundStop::None,
+                    move_running: false,
+                }),
                 live_settings: true,
                 mcp_servers: true,
                 mcp_server_instructions: true,

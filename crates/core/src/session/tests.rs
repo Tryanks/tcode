@@ -181,6 +181,82 @@ fn latest_activity_takes_what_an_update_names_and_clips_it() {
     );
 }
 
+/// While an earlier command of the running turn is still in progress and not
+/// handed off to the background, interim prose or a quick finished tool does
+/// not hide it behind `Writing`; new thinking still surfaces as `Thinking`,
+/// and backgrounding the command lets `latest_activity` move on.
+#[test]
+fn latest_activity_prefers_an_earlier_in_progress_command_over_interim_prose() {
+    let command = |id: &str, cmd: &str, status| ThreadItem {
+        id: id.into(),
+        parent_item_id: None,
+        content: ItemContent::CommandExecution {
+            command: cmd.into(),
+            input: Vec::new(),
+            output: String::new(),
+            exit_code: (status == ItemStatus::Completed).then_some(0),
+            status,
+        },
+    };
+    let mut timeline = Timeline::default();
+    let long_cmd = LatestActivity::Command {
+        text: "docker test".into(),
+    };
+
+    for (event, expected) in [
+        (
+            AgentEvent::TurnStarted {
+                turn_id: "turn".into(),
+            },
+            None,
+        ),
+        (
+            AgentEvent::ItemStarted(command("long", "docker test", ItemStatus::InProgress)),
+            Some(long_cmd.clone()),
+        ),
+        (
+            AgentEvent::Delta {
+                item_id: "msg-1".into(),
+                kind: DeltaKind::AssistantText,
+                text: "Waiting for the build.".into(),
+            },
+            Some(long_cmd.clone()),
+        ),
+        (
+            AgentEvent::ItemCompleted(command("check", "rg summary", ItemStatus::Completed)),
+            Some(long_cmd.clone()),
+        ),
+        (
+            AgentEvent::ItemStarted(ThreadItem {
+                id: "thought".into(),
+                parent_item_id: None,
+                content: ItemContent::Reasoning {
+                    text: "Checking progress".into(),
+                },
+            }),
+            Some(LatestActivity::Thinking),
+        ),
+        (
+            AgentEvent::Delta {
+                item_id: "msg-2".into(),
+                kind: DeltaKind::AssistantText,
+                text: "Still waiting.".into(),
+            },
+            Some(long_cmd.clone()),
+        ),
+        (
+            AgentEvent::ItemBackgrounded {
+                item_id: "long".into(),
+                parent_item_id: None,
+            },
+            Some(LatestActivity::Writing),
+        ),
+    ] {
+        timeline.apply_at(None, &event);
+        assert_eq!(timeline.latest_activity(), expected, "after {event:?}");
+    }
+}
+
 /// A tool window says how long its call took: the time between the
 /// item's start and its completion, and nothing for an item that only
 /// ever arrived complete (an import, a provider that reports results

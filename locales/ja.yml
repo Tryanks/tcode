@@ -41,6 +41,8 @@ chat:
   work_log_activities: "%{count} 件のアクティビティ"
   work_log_failed: "失敗"
   work_log_interrupted: "中断"
+  work_log_running: "%{count} 件実行中"
+  working_activities_more: "ほか %{count} 件実行中"
   served_model_tooltip: "応答しているモデルがリクエストしたモデルと異なります"
   context_compacting: "コンテキストを圧縮中…"
   context_compacted: "コンテキストを圧縮しました。以前の詳細は要約のみ残ります"
