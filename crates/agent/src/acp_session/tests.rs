@@ -293,6 +293,38 @@ fn file_tools_preserve_operation_kind_and_render_available_change_evidence() {
             FileChangeKind::Modify,
             "--- a/file.rs\n+++ b/file.rs\n@@ -1,1 +1,1 @@\n-old\n+new\n",
         ),
+        // Whole-file ACP diffs emit contextual hunks around each edit rather
+        // than starting from line 1 or merging distant edits into one rewrite.
+        (
+            "edit",
+            Some(
+                "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\nl11\nl12\nl13\nl14\nl15\nl16\nl17\nl18\nl19\nl20\nl21\nl22\n",
+            ),
+            "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nL10\nl11\nl12\nl13\nl14\nl15\nl16\nl17\nl18\nl19\nL20a\nL20b\nl21\nl22\n",
+            FileChangeKind::Modify,
+            concat!(
+                "--- a/file.rs\n",
+                "+++ b/file.rs\n",
+                "@@ -7,7 +7,7 @@\n",
+                " l7\n",
+                " l8\n",
+                " l9\n",
+                "-l10\n",
+                "+L10\n",
+                " l11\n",
+                " l12\n",
+                " l13\n",
+                "@@ -17,6 +17,7 @@\n",
+                " l17\n",
+                " l18\n",
+                " l19\n",
+                "-l20\n",
+                "+L20a\n",
+                "+L20b\n",
+                " l21\n",
+                " l22\n",
+            ),
+        ),
     ] {
         let events = state().apply_update(update(json!({
             "sessionUpdate":"tool_call", "toolCallId":"file", "title":"Change file",
