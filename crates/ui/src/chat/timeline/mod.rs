@@ -1432,10 +1432,14 @@ impl TimelineView {
         let Some(turn) = turn else {
             return;
         };
-        // A finished turn's calls fold into its work log, which opens to
-        // show this one.
+        // A collapsed work log opens to show this call; one already expanded or
+        // in the live tail window stays as it is.
         let segment = self.row_of_activity(turn, item_id, cx).and_then(|row| {
-            let start = self.rows.get(row)?.entry_range.start;
+            let row = self.rows.get(row)?;
+            if row.part != RowPart::Segment {
+                return None;
+            }
+            let start = row.entry_range.start;
             self.workspace_store
                 .read(cx)
                 .with_timeline_for(

@@ -825,6 +825,26 @@ impl LatestActivity {
     }
 }
 
+/// Whether `item` carries an explicit lifecycle status that is still in progress.
+fn item_is_in_progress(item: &ItemContent) -> bool {
+    matches!(
+        item,
+        ItemContent::CommandExecution {
+            status: ItemStatus::InProgress,
+            ..
+        } | ItemContent::FileChange {
+            status: ItemStatus::InProgress,
+            ..
+        } | ItemContent::ToolCall {
+            status: ItemStatus::InProgress,
+            ..
+        } | ItemContent::Subagent {
+            status: ItemStatus::InProgress,
+            ..
+        }
+    )
+}
+
 /// What an unmodelled item's summary names: the identifying value of a JSON
 /// object, whose own kind and id say nothing, or else the summary itself.
 pub fn other_argument(summary: &str) -> Option<String> {
@@ -1046,22 +1066,40 @@ impl Timeline {
         self.apply_at(stored.ts, &stored.event)
     }
 
-    /// What the running turn last started, or `None` between turns. Items
-    /// keep the place they first appeared in, so this moves when a new one
-    /// starts and not as the current one streams.
+    /// What the running turn is doing, or `None` between turns. Prefers the
+    /// newest item still in progress in this turn (not handed off to the
+    /// background) when the turn has moved past it to finished work or interim
+    /// prose, so waiting on an earlier running command still names that
+    /// command instead of stalling on `Writing`.
     pub fn latest_activity(&self) -> Option<LatestActivity> {
         if !self.turn_running {
             return None;
         }
         let turn = self.boundaries.current()?;
-        self.entries
+        let mut latest = None;
+        for entry in self
+            .entries
             .iter()
             .rev()
             .take_while(|entry| entry.turn == turn)
-            .find_map(|entry| match &entry.content {
-                EntryContent::Item(item) => LatestActivity::of(item),
-                _ => None,
-            })
+        {
+            let EntryContent::Item(item) = &entry.content else {
+                continue;
+            };
+            let Some(activity) = LatestActivity::of(item) else {
+                continue;
+            };
+            if latest.is_none() {
+                if matches!(activity, LatestActivity::Thinking) {
+                    return Some(activity);
+                }
+                latest = Some(activity.clone());
+            }
+            if !entry.background && item_is_in_progress(item) {
+                return Some(activity);
+            }
+        }
+        latest
     }
 
     /// The latest `report_result` call this thread made: the tool-call item id

@@ -190,6 +190,17 @@ pub(crate) trait Dialect: Send + Sync + 'static {
         result: Result<acp::PromptResponse, sdk::Error>,
     ) -> TurnEnd;
 
+    /// Events emitted right before a sent turn closes (e.g. tools of that turn
+    /// that keep running in the background after `end_turn`).
+    fn before_turn_complete(
+        &self,
+        _state: &State,
+        _turn_id: &str,
+        _status: TurnStatus,
+    ) -> Vec<AgentEvent> {
+        Vec::new()
+    }
+
     /// Deliver [`SessionCommand::Steer`] into the running turn.
     async fn steer(
         &self,
@@ -1859,7 +1870,9 @@ async fn finish_turn<D: Dialect>(
             return;
         }
         let end = dialect.turn_end(&mut state, outcome.result);
-        state.complete_turn(&outcome.turn_id, end)
+        let mut events = dialect.before_turn_complete(&state, &outcome.turn_id, end.status);
+        events.extend(state.complete_turn(&outcome.turn_id, end));
+        events
     };
     for event in completion {
         let _ = events.send(event).await;
@@ -2652,6 +2665,24 @@ impl State {
                         acp::ToolCallStatus::Pending | acp::ToolCallStatus::InProgress
                     )
             })
+    }
+
+    /// Tool calls of `turn_id` that are still pending or in progress.
+    pub(crate) fn open_turn_tools(&self, turn_id: &str) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .tools
+            .iter()
+            .filter(|(_, tool)| {
+                tool.turn.as_deref() == Some(turn_id)
+                    && matches!(
+                        tool.status,
+                        acp::ToolCallStatus::Pending | acp::ToolCallStatus::InProgress
+                    )
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.sort();
+        ids
     }
 
     /// The latest `usage_update` context figure.

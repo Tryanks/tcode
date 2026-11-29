@@ -372,6 +372,7 @@ fn index_rows_from(
                 for entry in &entries[shape_range.clone()] {
                     std::mem::discriminant(&entry.content).hash(&mut content);
                     entry.ts.hash(&mut content);
+                    entry.background.hash(&mut content);
                     hash_entry_shape(&entry.content, &mut content);
                     // A disclosure row (orchestrate context / callback) grows a tall
                     // scroll card when expanded, so its toggle state must change the
@@ -388,8 +389,13 @@ fn index_rows_from(
                 running.hash(&mut content);
                 if last_in_turn {
                     // The trailer: pending steers float here while the turn
-                    // runs, and the finished turn renders its breakdown.
+                    // runs, hidden still-running activities list below the
+                    // working indicator, and the finished turn renders its
+                    // breakdown.
                     for entry in &entries[turn_range.clone()] {
+                        if running && crate::chat::model::entry_in_progress(entry) {
+                            entry.id.hash(&mut content);
+                        }
                         if let EntryContent::Steer { text, status, .. } = &entry.content {
                             entry.id.hash(&mut content);
                             text.len().hash(&mut content);

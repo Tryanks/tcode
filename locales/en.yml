@@ -41,6 +41,8 @@ chat:
   work_log_activities: "%{count} activities"
   work_log_failed: "Failed"
   work_log_interrupted: "Interrupted"
+  work_log_running: "%{count} running"
+  working_activities_more: "+%{count} more running"
   served_model_tooltip: "Serving model differs from the requested model"
   context_compacting: "Compacting context…"
   context_compacted: "Context compacted; earlier details are kept only as a summary"
