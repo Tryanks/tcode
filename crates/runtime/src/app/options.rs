@@ -168,6 +168,9 @@ impl AppState {
             .option_selections
             .retain(|selection| Some(selection.id.as_str()) == permission_id.as_deref());
         active.meta.option_selections.extend(remembered_effort);
+        if matches!(active.runtime, Runtime::Idle) {
+            active.provider_options.clear();
+        }
         if active.pending_relay.is_some() {
             return;
         }

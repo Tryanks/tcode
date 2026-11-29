@@ -891,3 +891,162 @@ fn antigravity_full_access_restarts_while_wire_modes_switch_live() {
     );
     assert!(leaving.options_pending_restart);
 }
+
+/// Before an Antigravity process starts, a draft exposes the selected (or
+/// default) model's catalog options, drops them on a model that lacks them,
+/// passes the chosen effort when the first turn starts, and yields to the
+/// live process's wire `ProviderOptions` once running.
+#[test]
+fn antigravity_draft_shows_per_model_thought_level_and_passes_it_on_start() {
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("tcode-antigravity-draft-effort");
+    let project = Project::from_root(store.root().join("project"));
+    fs::create_dir_all(&project.root).unwrap();
+    store.upsert_project(&project).unwrap();
+    store
+        .save_models(
+            ProviderKind::Antigravity,
+            &[
+                agent::ModelSpec {
+                    id: "model-thinking".into(),
+                    display_name: "Thinking Model".into(),
+                    is_default: true,
+                    options: vec![OptionDescriptor::Select {
+                        id: agent::EFFORT_OPTION_ID.into(),
+                        label: "Thinking Level".into(),
+                        options: ["low", "high", "xhigh"]
+                            .into_iter()
+                            .map(|value| agent::SelectOption {
+                                value: value.into(),
+                                label: value.into(),
+                                description: None,
+                                unavailable: None,
+                                speed: None,
+                                summary: None,
+                                approval: None,
+                                apply: None,
+                            })
+                            .collect(),
+                        default_value: Some("high".into()),
+                        role: agent::OptionRole::Effort,
+                        apply: agent::ApplyTiming::Live,
+                        recommended: None,
+                        permissive: None,
+                        minimum: None,
+                    }],
+                },
+                agent::ModelSpec {
+                    id: "model-plain".into(),
+                    display_name: "Plain Model".into(),
+                    is_default: false,
+                    options: Vec::new(),
+                },
+            ],
+        )
+        .unwrap();
+
+    let (state, providers) = played_host(cx, &store);
+    let CommandResponse::SessionId(Some(draft)) = state
+        .command(
+            cx,
+            Command::StartDraft {
+                project_id: project.id.clone(),
+                cwd: project.root.clone(),
+            },
+        )
+        .unwrap()
+    else {
+        panic!("expected a draft");
+    };
+    state.open(cx, &draft);
+
+    let has_effort = |status: &SessionStatus| {
+        status.provider_option_descriptors.iter().any(|descriptor| {
+            matches!(
+                descriptor,
+                OptionDescriptor::Select {
+                    id,
+                    role: agent::OptionRole::Effort,
+                    ..
+                } if id == agent::EFFORT_OPTION_ID
+            )
+        })
+    };
+
+    // Selecting Antigravity with no explicit model uses the default model's options.
+    state
+        .command(
+            cx,
+            Command::SetActiveModel {
+                session_id: draft.clone(),
+                provider: ProviderKind::Antigravity,
+                model: None,
+                profile_id: None,
+            },
+        )
+        .unwrap();
+    let default_status = cx.seen().status(&draft);
+    assert!(has_effort(default_status));
+    assert!(
+        default_status
+            .provider_option_selections
+            .iter()
+            .any(|selection| selection.id == agent::EFFORT_OPTION_ID
+                && selection.value == serde_json::json!("high"))
+    );
+
+    // Switching to a model without thought_level hides the effort selector.
+    state
+        .command(
+            cx,
+            Command::SetActiveModel {
+                session_id: draft.clone(),
+                provider: ProviderKind::Antigravity,
+                model: Some("model-plain".into()),
+                profile_id: None,
+            },
+        )
+        .unwrap();
+    assert!(!has_effort(cx.seen().status(&draft)));
+
+    // Switching back restores it, and selecting a level passes it to launch.
+    state
+        .command(
+            cx,
+            Command::SetActiveModel {
+                session_id: draft.clone(),
+                provider: ProviderKind::Antigravity,
+                model: Some("model-thinking".into()),
+                profile_id: None,
+            },
+        )
+        .unwrap();
+    assert!(has_effort(cx.seen().status(&draft)));
+    state
+        .command(
+            cx,
+            Command::SetActiveOption {
+                session_id: draft.clone(),
+                id: agent::EFFORT_OPTION_ID.into(),
+                value: Some(serde_json::json!("xhigh")),
+            },
+        )
+        .unwrap();
+
+    let played = first_turn(&state, cx, &providers, &draft, 0);
+    assert!(played.options.option_selections.contains(&OptionSelection {
+        id: agent::EFFORT_OPTION_ID.into(),
+        value: serde_json::json!("xhigh"),
+    }));
+
+    // Once live, wire ProviderOptions are authoritative even if they omit effort.
+    played.play([AgentEvent::ProviderOptions {
+        descriptors: vec![permission_control(ProviderKind::Antigravity).unwrap()],
+        selections: vec![OptionSelection {
+            id: "mode".into(),
+            value: serde_json::json!("default"),
+        }],
+    }]);
+    played.fence(cx, &draft);
+    assert!(!has_effort(cx.seen().status(&draft)));
+}
