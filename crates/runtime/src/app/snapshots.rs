@@ -1538,27 +1538,30 @@ impl AppState {
     }
 
     /// The active model's option descriptors: pushed over the wire by the
-    /// provider, or read from the provider's model catalog.
+    /// provider, or read from the provider's model catalog. Before a wire
+    /// provider goes live, fall back to the model's catalog descriptors so
+    /// drafts and idle threads expose per-model controls (such as effort).
     pub(super) fn model_option_descriptors(
         &self,
         session: &ActiveSession,
     ) -> Vec<OptionDescriptor> {
         let meta = &session.meta;
-        if matches!(
+        let wire = matches!(
             meta.provider.caps().option_descriptors,
             OptionDescriptors::Wire
-        ) {
+        );
+        if wire
+            && (matches!(session.runtime, Runtime::Live(_)) || !session.provider_options.is_empty())
+        {
             return session.provider_options.clone();
         }
-        meta.model
-            .as_deref()
-            .and_then(|model| {
-                self.models_for(meta.provider)
-                    .iter()
-                    .find(|spec| spec.id == model)
-            })
-            .map(|spec| spec.options.clone())
-            .unwrap_or_default()
+        let models = self.models_for(meta.provider);
+        let spec = match meta.model.as_deref() {
+            Some(model) => models.iter().find(|spec| spec.id == model),
+            None if wire => models.iter().find(|spec| spec.is_default),
+            None => None,
+        };
+        spec.map(|spec| spec.options.clone()).unwrap_or_default()
     }
 
     /// The window a session's model runs at with no `contextWindow` selection.

@@ -24,8 +24,8 @@ use crate::acp_session::{
 };
 use crate::{
     AgentError, AgentEvent, Attachment, ItemContent, ItemStatus, LaunchEnv, ModelSpec,
-    ProviderKind, ResumeCursor, SessionHandle, SessionOptions, SessionProcesses, ThreadItem,
-    TokenUsage,
+    OptionDescriptor, OptionRole, ProviderKind, ResumeCursor, SessionHandle, SessionOptions,
+    SessionProcesses, ThreadItem, TokenUsage,
 };
 
 /// The directories the Antigravity CLI launched with `launch_env` keeps its
@@ -56,9 +56,9 @@ pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     acp_session::start(ProviderKind::Antigravity, Antigravity::default(), opts).await
 }
 
-/// The models Antigravity's `session/new` advertises for the signed-in account.
-/// Their options (`thought_level`, `mode`) arrive over the wire once a session
-/// starts ([`crate::OptionDescriptors::Wire`]).
+/// The models Antigravity's `session/new` advertises for the signed-in account,
+/// each with the model-scoped options (such as `thought_level`) reported when
+/// selected via `session/set_config_option`.
 pub async fn list_models(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
@@ -69,15 +69,12 @@ pub async fn list_models(
         launch_env,
         processes,
         async move |connection, init, cwd| {
-            let new = open_session(connection, init, cwd)
+            let new = create_session(connection, cwd)
                 .await?
                 .ok_or_else(signed_out)?;
-            Ok(acp_session::catalog(
-                ProviderKind::Antigravity,
-                new.modes.as_ref(),
-                new.config_options.as_deref(),
-            )
-            .models)
+            let models = list_session_models(connection, &new).await;
+            close_session(connection, init, &new.session_id).await;
+            Ok(models)
         },
     )
     .await
@@ -178,11 +175,10 @@ async fn outside_a_thread<R: Send + 'static>(
     answer
 }
 
-/// Open a session in `cwd` and close it again, for what `session/new` says
-/// of the account. `None` when the agent asks for credentials it has none of.
-async fn open_session(
+/// Open a session in `cwd`, leaving it open until [`close_session`]. `None`
+/// when the agent asks for credentials it has none of.
+async fn create_session(
     connection: &Connection,
-    init: &acp::InitializeResponse,
     cwd: &Path,
 ) -> Result<Option<acp::NewSessionResponse>, AgentError> {
     let new_session = async || {
@@ -195,19 +191,24 @@ async fn open_session(
     if matches!(&new, Err(err) if is_auth_required(err)) && sign_in_with_api_key(connection).await {
         new = new_session().await;
     }
-    let new = match new {
-        Ok(new) => new,
-        Err(err) if is_auth_required(&err) => return Ok(None),
-        Err(err) => {
-            return Err(AgentError::Protocol(format!(
-                "Antigravity could not open a session: {}",
-                describe(&err)
-            )));
-        }
-    };
+    match new {
+        Ok(new) => Ok(Some(new)),
+        Err(err) if is_auth_required(&err) => Ok(None),
+        Err(err) => Err(AgentError::Protocol(format!(
+            "Antigravity could not open a session: {}",
+            describe(&err)
+        ))),
+    }
+}
+
+async fn close_session(
+    connection: &Connection,
+    init: &acp::InitializeResponse,
+    session_id: &acp::SessionId,
+) {
     if init.agent_capabilities.session_capabilities.close.is_some()
         && let Err(err) = connection
-            .send_request(acp::CloseSessionRequest::new(new.session_id.clone()))
+            .send_request(acp::CloseSessionRequest::new(session_id.clone()))
             .block_task()
             .await
     {
@@ -216,7 +217,87 @@ async fn open_session(
             describe(&err)
         );
     }
+}
+
+/// Open a session in `cwd` and close it again, for what `session/new` says
+/// of the account. `None` when the agent asks for credentials it has none of.
+async fn open_session(
+    connection: &Connection,
+    init: &acp::InitializeResponse,
+    cwd: &Path,
+) -> Result<Option<acp::NewSessionResponse>, AgentError> {
+    let Some(new) = create_session(connection, cwd).await? else {
+        return Ok(None);
+    };
+    close_session(connection, init, &new.session_id).await;
     Ok(Some(new))
+}
+
+/// Read the model list from `new` and probe each non-default model via
+/// `session/set_config_option` so its `ModelSpec::options` carries its own
+/// model-scoped controls (such as `thought_level`).
+async fn list_session_models(
+    connection: &Connection,
+    new: &acp::NewSessionResponse,
+) -> Vec<ModelSpec> {
+    let initial = new.config_options.as_deref().unwrap_or_default();
+    let mut models =
+        acp_session::catalog(ProviderKind::Antigravity, new.modes.as_ref(), Some(initial)).models;
+    let model_config_id = acp_session::model_config_option(initial).map(|option| option.id.clone());
+    let initial_options = model_options(initial);
+    for spec in &mut models {
+        if spec.is_default {
+            spec.options = initial_options.clone();
+            continue;
+        }
+        let Some(config_id) = &model_config_id else {
+            continue;
+        };
+        match connection
+            .send_request(acp::SetSessionConfigOptionRequest::new(
+                new.session_id.clone(),
+                config_id.clone(),
+                acp::SessionConfigOptionValue::value_id(acp::SessionConfigValueId::new(
+                    spec.id.as_str(),
+                )),
+            ))
+            .block_task()
+            .await
+        {
+            Ok(response) => {
+                spec.options = model_options(&response.config_options);
+            }
+            Err(err) => {
+                log::warn!(
+                    "antigravity: could not read options for model `{}`: {}",
+                    spec.id,
+                    describe(&err)
+                );
+            }
+        }
+    }
+    models
+}
+
+/// Model-scoped option descriptors from `config_options` (excluding the model
+/// selector itself and thread-level permission controls).
+fn model_options(config_options: &[acp::SessionConfigOption]) -> Vec<OptionDescriptor> {
+    acp_session::catalog(ProviderKind::Antigravity, None, Some(config_options))
+        .options
+        .into_iter()
+        .filter(|descriptor| {
+            !matches!(
+                descriptor,
+                OptionDescriptor::Select {
+                    role: OptionRole::Permission,
+                    ..
+                } | OptionDescriptor::Boolean {
+                    role: OptionRole::Permission,
+                    ..
+                }
+            )
+        })
+        .collect()
 }
 
 /// Ask a short-lived `agy --print /usage --output-format json` process for
@@ -1276,5 +1357,94 @@ mod tests {
             })),
         );
         assert!(ack.is_empty());
+    }
+
+    /// `model_options` extracts model-scoped controls (`thought_level` ->
+    /// `EFFORT_OPTION_ID`) and drops the model selector and permission mode
+    /// (observed in `agy acp` 1.5.20).
+    #[test]
+    fn model_options_extracts_thought_level_and_excludes_model_and_permission_mode() {
+        let with_effort: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
+            {
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "type": "select",
+                "currentValue": "model-a",
+                "options": [
+                    { "value": "model-a", "name": "Model A" },
+                    { "value": "model-b", "name": "Model B" }
+                ]
+            },
+            {
+                "id": "thought_level",
+                "name": "Thinking Level",
+                "category": "thought_level",
+                "type": "select",
+                "currentValue": "high",
+                "options": [
+                    { "value": "low", "name": "Low" },
+                    { "value": "high", "name": "High" },
+                    { "value": "xhigh", "name": "Extra" }
+                ]
+            },
+            {
+                "id": "mode",
+                "name": "Mode",
+                "category": "mode",
+                "type": "select",
+                "currentValue": "default",
+                "options": [
+                    { "value": "default", "name": "Default" }
+                ]
+            }
+        ]))
+        .unwrap();
+
+        let extracted = model_options(&with_effort);
+        assert_eq!(extracted.len(), 1);
+        match &extracted[0] {
+            OptionDescriptor::Select {
+                id,
+                label,
+                options,
+                default_value,
+                role,
+                ..
+            } => {
+                assert_eq!(id, crate::EFFORT_OPTION_ID);
+                assert_eq!(label, "Thinking Level");
+                assert_eq!(*role, OptionRole::Effort);
+                assert_eq!(default_value.as_deref(), Some("high"));
+                let values: Vec<_> = options.iter().map(|opt| opt.value.as_str()).collect();
+                assert_eq!(values, ["low", "high", "xhigh"]);
+            }
+            other => panic!("expected effort select descriptor, got {other:?}"),
+        }
+
+        let without_effort: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
+            {
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "type": "select",
+                "currentValue": "model-b",
+                "options": [
+                    { "value": "model-b", "name": "Model B" }
+                ]
+            },
+            {
+                "id": "mode",
+                "name": "Mode",
+                "category": "mode",
+                "type": "select",
+                "currentValue": "default",
+                "options": [
+                    { "value": "default", "name": "Default" }
+                ]
+            }
+        ]))
+        .unwrap();
+        assert!(model_options(&without_effort).is_empty());
     }
 }

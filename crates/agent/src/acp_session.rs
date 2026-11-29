@@ -625,7 +625,7 @@ impl Setup<'_> {
     }
 }
 
-fn model_config_option(
+pub(crate) fn model_config_option(
     config_options: &[acp::SessionConfigOption],
 ) -> Option<&acp::SessionConfigOption> {
     config_options
