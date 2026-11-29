@@ -3129,7 +3129,7 @@ impl State {
             }
         }
         if with_diffs {
-            parts.extend(diffs(tool).map(|(path, old_text, new_text, start)| {
+            parts.extend(diffs(tool).filter_map(|(path, old_text, new_text, start)| {
                 unified_diff(&path, old_text.unwrap_or(""), new_text, start)
             }));
         }
@@ -3314,7 +3314,7 @@ fn file_changes(tool: &ToolState) -> Vec<FileChange> {
                 (_, None | Some("")) => FileChangeKind::Create,
                 _ => FileChangeKind::Modify,
             },
-            diff: Some(unified_diff(&path, old_text.unwrap_or(""), new_text, start)),
+            diff: unified_diff(&path, old_text.unwrap_or(""), new_text, start),
             path,
         })
         .collect();
@@ -3376,64 +3376,106 @@ fn hunk_start(meta: Option<&acp::Meta>) -> (usize, usize) {
     (line("old_line"), line("new_line"))
 }
 
-/// A unified diff of one before/after pair. ACP hands us texts rather than a
-/// patch, and the diff panel wants `@@` hunks; a single hunk covering the pair
-/// is exactly what the panel's full-file path already renders.
+/// Lines of context kept around each changed hunk in an ACP unified diff.
+const DIFF_CONTEXT_LINES: u32 = 3;
+
+/// A unified diff of one before/after pair with three lines of context around
+/// each changed hunk, so whole-file ACP diffs open on the edit rather than
+/// line 1.
+///
+/// `imara-diff` 0.2's own unified printer is not used because its first hunk
+/// header is off by one when a change is within six lines of the top.
 fn unified_diff(
     path: &str,
     old: &str,
     new: &str,
     (old_start, new_start): (usize, usize),
-) -> String {
-    let old_lines: Vec<&str> = old.lines().collect();
-    let new_lines: Vec<&str> = new.lines().collect();
+) -> Option<String> {
+    use imara_diff::{Algorithm, Diff, InternedInput};
+
+    let mut input = InternedInput::default();
+    input.update_before(old.lines());
+    input.update_after(new.lines());
+
+    let mut diff = Diff::compute(Algorithm::Histogram, &input);
+    diff.postprocess_lines(&input);
+    let changes: Vec<_> = diff.hunks().collect();
+    if changes.is_empty() {
+        return None;
+    }
+
+    let mut groups: Vec<Vec<&imara_diff::Hunk>> = Vec::new();
+    for change in &changes {
+        if let Some(group) = groups.last_mut()
+            && let Some(prev) = group.last()
+            && change.before.start - prev.before.end <= 2 * DIFF_CONTEXT_LINES
+        {
+            group.push(change);
+        } else {
+            groups.push(vec![change]);
+        }
+    }
+
     let mut out = String::new();
-    if old_lines.is_empty() {
+    if input.before.is_empty() {
         out.push_str("--- /dev/null\n");
     } else {
         let _ = writeln!(out, "--- a/{path}");
     }
-    if new_lines.is_empty() {
+    if input.after.is_empty() {
         out.push_str("+++ /dev/null\n");
     } else {
         let _ = writeln!(out, "+++ b/{path}");
     }
-    let _ = writeln!(
-        out,
-        "@@ -{},{} +{},{} @@",
-        if old_lines.is_empty() { 0 } else { old_start },
-        old_lines.len(),
-        if new_lines.is_empty() { 0 } else { new_start },
-        new_lines.len()
-    );
-    // Trim the common prefix/suffix so the (very common) single-line edit does
-    // not render as a whole-file rewrite.
-    let prefix = old_lines
-        .iter()
-        .zip(new_lines.iter())
-        .take_while(|(old, new)| old == new)
-        .count();
-    let suffix = old_lines
-        .iter()
-        .rev()
-        .zip(new_lines.iter().rev())
-        .take_while(|(old, new)| old == new)
-        .count()
-        .min(old_lines.len() - prefix)
-        .min(new_lines.len() - prefix);
-    for line in &old_lines[..prefix] {
-        let _ = writeln!(out, " {line}");
+
+    let before_len = input.before.len() as u32;
+    let old_base = old_start.saturating_sub(1);
+    let new_base = new_start.saturating_sub(1);
+
+    for group in groups {
+        let first = group[0];
+        let last = group[group.len() - 1];
+        let ctx_old_start = first.before.start.saturating_sub(DIFF_CONTEXT_LINES);
+        let ctx_old_end = (last.before.end + DIFF_CONTEXT_LINES).min(before_len);
+        let ctx_new_start = first.after.start - (first.before.start - ctx_old_start);
+        let ctx_new_end = last.after.end + (ctx_old_end - last.before.end);
+
+        let old_len = ctx_old_end - ctx_old_start;
+        let new_len = ctx_new_end - ctx_new_start;
+        let header_old_start = if old_len == 0 {
+            0
+        } else {
+            old_base + ctx_old_start as usize + 1
+        };
+        let header_new_start = if new_len == 0 {
+            0
+        } else {
+            new_base + ctx_new_start as usize + 1
+        };
+        let _ = writeln!(
+            out,
+            "@@ -{header_old_start},{old_len} +{header_new_start},{new_len} @@"
+        );
+
+        let mut cursor = ctx_old_start;
+        for change in group {
+            for index in cursor..change.before.start {
+                let _ = writeln!(out, " {}", input.interner[input.before[index as usize]]);
+            }
+            for index in change.before.clone() {
+                let _ = writeln!(out, "-{}", input.interner[input.before[index as usize]]);
+            }
+            for index in change.after.clone() {
+                let _ = writeln!(out, "+{}", input.interner[input.after[index as usize]]);
+            }
+            cursor = change.before.end;
+        }
+        for index in cursor..ctx_old_end {
+            let _ = writeln!(out, " {}", input.interner[input.before[index as usize]]);
+        }
     }
-    for line in &old_lines[prefix..old_lines.len() - suffix] {
-        let _ = writeln!(out, "-{line}");
-    }
-    for line in &new_lines[prefix..new_lines.len() - suffix] {
-        let _ = writeln!(out, "+{line}");
-    }
-    for line in &old_lines[old_lines.len() - suffix..] {
-        let _ = writeln!(out, " {line}");
-    }
-    out
+
+    Some(out)
 }
 
 fn map_status(status: acp::ToolCallStatus) -> ItemStatus {

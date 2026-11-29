@@ -189,6 +189,7 @@ dependencies = [
  "chrono",
  "dirs 7.0.0",
  "env_logger",
+ "imara-diff",
  "libc",
  "log",
  "serde",
