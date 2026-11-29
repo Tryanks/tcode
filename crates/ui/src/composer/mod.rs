@@ -157,6 +157,23 @@ fn auto_grow_rows(compact: bool) -> (usize, usize) {
 /// How long the typing pauses before the host is told a draft's text.
 const DRAFT_SAVE_PAUSE: std::time::Duration = std::time::Duration::from_millis(400);
 
+/// Host-side canonical draft text (matches `AppState::set_draft_text`).
+fn normalize_draft_text(text: &str) -> &str {
+    if text.trim().is_empty() { "" } else { text }
+}
+
+/// Host synchronization state for a draft thread's composer text.
+#[derive(Default)]
+struct DraftTextSync {
+    /// Last draft text observed from the host.
+    last_host_text: Option<String>,
+    /// `SetDraftText` commands from this composer still awaiting a host reply.
+    in_flight: usize,
+    /// Normalized texts recently sent by this composer whose index echo may
+    /// still arrive after the command ack.
+    pending_echoes: std::collections::VecDeque<String>,
+}
+
 fn draft_placeholder(compact: bool) -> Cow<'static, str> {
     if compact {
         crate::tr!("mobile.message")
@@ -202,6 +219,10 @@ pub struct Composer {
     /// The draft's text changed and the host has yet to be told: it is, once
     /// the typing pauses or the composer turns to another thread.
     draft_save: Option<Task<()>>,
+    /// Per-draft host synchronization state, kept across thread switches so
+    /// cached draft inputs still pick up remote edits and in-flight saves stay
+    /// protected.
+    draft_sync: std::collections::HashMap<ComposerDestination, DraftTextSync>,
     input_subscription: Subscription,
     input_observation: Subscription,
     model_search: Entity<InputState>,
@@ -535,6 +556,7 @@ impl Composer {
             input_destination: None,
             input_cache: Default::default(),
             draft_save: None,
+            draft_sync: Default::default(),
             input_subscription,
             input_observation,
             model_search,
@@ -607,15 +629,24 @@ impl Composer {
     /// losing its last decides whether the draft stays listed, so the host
     /// hears of that at once; of the rest, when the typing pauses.
     fn draft_text_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(session_id) = self.input_destination.as_deref() else {
+            self.draft_save = None;
+            return;
+        };
         let Some(held) = self
             .workspace_store
             .read(cx)
-            .draft_text_for(self.session_id.as_deref(), cx)
+            .draft_text_for(Some(session_id), cx)
         else {
             self.draft_save = None;
             return;
         };
-        if held.is_empty() == self.input.read(cx).value().trim().is_empty() {
+        let known_empty = self
+            .draft_sync
+            .get(session_id)
+            .and_then(|sync| sync.pending_echoes.back())
+            .map_or(held.is_empty(), String::is_empty);
+        if known_empty == self.input.read(cx).value().trim().is_empty() {
             self.draft_save = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(DRAFT_SAVE_PAUSE).await;
                 let _ = this.update(cx, |this, cx| this.save_draft_text(cx));
@@ -634,8 +665,114 @@ impl Composer {
             return;
         }
         let text = self.input.read(cx).value().to_string();
-        self.workspace_store
-            .update(cx, |store, _| store.set_draft_text(session_id, text));
+        let normalized = normalize_draft_text(&text).to_owned();
+        let entry = self.draft_sync.entry(session_id.clone()).or_default();
+        entry.in_flight += 1;
+        entry.pending_echoes.push_back(normalized);
+        let request = self.workspace_store.update(cx, |store, cx| {
+            store.set_draft_text(session_id.clone(), text, cx)
+        });
+        cx.spawn(async move |this, cx| {
+            request.await;
+            let _ = this.update(cx, |this, _| {
+                if let Some(entry) = this.draft_sync.get_mut(&session_id) {
+                    entry.in_flight = entry.in_flight.saturating_sub(1);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Keep the composer's field in step with the host's draft text: initial
+    /// load, live edits or clears from another client (whether open or cached),
+    /// and clearing once another client sends the draft.
+    fn sync_draft_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session_id) = self.input_destination.as_deref() else {
+            return;
+        };
+        let held = self
+            .workspace_store
+            .read(cx)
+            .draft_text_for(Some(session_id), cx)
+            .map(str::to_owned);
+        match held {
+            Some(held) => {
+                if self
+                    .draft_sync
+                    .get(session_id)
+                    .is_some_and(|entry| entry.last_host_text.as_deref() == Some(held.as_str()))
+                {
+                    return;
+                }
+                if self.draft_input_busy(window, cx) {
+                    return;
+                }
+                let session_id = session_id.to_owned();
+                let entry = self.draft_sync.entry(session_id).or_default();
+                if let Some(pos) = entry.pending_echoes.iter().position(|sent| sent == &held) {
+                    entry.pending_echoes.drain(..=pos);
+                    entry.last_host_text = Some(held);
+                    return;
+                }
+                if entry.in_flight > 0 {
+                    entry.last_host_text = Some(held);
+                    return;
+                }
+                entry.pending_echoes.clear();
+                entry.last_host_text = Some(held.clone());
+                self.apply_host_draft_text(held, window, cx);
+            }
+            None => {
+                let Some(entry) = self.draft_sync.remove(session_id) else {
+                    return;
+                };
+                let Some(previous_held) = entry.last_host_text else {
+                    return;
+                };
+                if previous_held.is_empty()
+                    || entry.in_flight > 0
+                    || self.draft_input_busy(window, cx)
+                {
+                    return;
+                }
+                let matches_draft = {
+                    let value = self.input.read(cx).value();
+                    !value.is_empty() && normalize_draft_text(&value) == previous_held
+                };
+                if matches_draft {
+                    self.apply_host_draft_text(String::new(), window, cx);
+                }
+            }
+        }
+    }
+
+    fn draft_input_busy(&self, window: &mut Window, cx: &mut App) -> bool {
+        if self.draft_save.is_some() {
+            return true;
+        }
+        #[cfg(feature = "voice")]
+        if self.dictating(cx) {
+            return true;
+        }
+        use gpui::EntityInputHandler as _;
+        self.input.update(cx, |input, cx| {
+            input.marked_text_range(window, cx).is_some()
+        })
+    }
+
+    fn apply_host_draft_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        if normalize_draft_text(&self.input.read(cx).value()) == normalize_draft_text(&text) {
+            return;
+        }
+        let end = text.len();
+        self.input.update(cx, |input, cx| {
+            input.set_value(text, window, cx);
+            input.set_selected_range(end..end, cx);
+        });
+        self.draft_has_text = draft_has_text(&self.input, cx);
+        self.active_trigger = None;
+        self.menu_last_key = None;
+        self.menu_dismissed = false;
     }
 
     /// The draft gaining its first character or losing its last, which
@@ -658,14 +795,14 @@ impl Composer {
         if self.input_destination == destination {
             return;
         }
-        if self.draft_save.is_some() {
-            self.save_draft_text(cx);
-        }
         #[cfg(feature = "voice")]
         self.abort_dictation(cx);
         self.input.update(cx, |input, cx| {
             crate::widgets::input::commit_marked_text(input, window, cx);
         });
+        if self.draft_save.is_some() {
+            self.save_draft_text(cx);
+        }
         let focused = self.input.read(cx).focus_handle(cx).is_focused(window);
         if let Some(outgoing) = self.input_destination.take() {
             self.input_cache.insert(outgoing, self.input.clone());
@@ -683,21 +820,6 @@ impl Composer {
                         .submit_on_enter(true)
                 })
             });
-        // A draft this composer has not held yet starts from what the host
-        // keeps of it: typed on another client, or before a restart.
-        let held = self
-            .workspace_store
-            .read(cx)
-            .draft_text_for(self.session_id.as_deref(), cx)
-            .filter(|held| !held.is_empty() && self.input.read(cx).value().is_empty())
-            .map(str::to_owned);
-        if let Some(held) = held {
-            let end = held.len();
-            self.input.update(cx, |input, cx| {
-                input.replace_all(held, window, cx);
-                input.set_selected_range(end..end, cx);
-            });
-        }
         self.input_destination = destination;
         self.input_subscription = cx.subscribe_in(&self.input, window, Self::on_input_event);
         self.input_observation = cx.observe(&self.input, Self::on_input_notified);
@@ -1736,6 +1858,7 @@ impl Composer {
         self.sync_user_input_state(window, cx);
         self.sync_images_session(cx);
         self.sync_text_destination(window, cx);
+        self.sync_draft_text(window, cx);
         self.sync_queued_refill(window, cx);
         // Taking the text writes the store, which draws every view that
         // reads it again; most frames have none to take.

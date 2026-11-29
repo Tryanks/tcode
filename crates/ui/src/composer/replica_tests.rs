@@ -1841,3 +1841,254 @@ fn an_at_thread_is_written_into_the_message_as_a_link(cx: &mut TestAppContext) {
         ["[@Release notes](tcode-thread://release-thread) go"]
     );
 }
+
+/// While a thread is a draft, its composer follows what the host holds: live
+/// edits on an open draft, edits made while viewing another thread, clears,
+/// and clearing once another client sends the draft.
+#[gpui::test]
+fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
+    cx: &mut TestAppContext,
+) {
+    let mut env = two_accounts(cx, "draft-sync");
+    let draft_id = env.session_id.clone();
+    let project_id = env
+        .store
+        .read_with(cx, |store, cx| {
+            store
+                .session_status_for(Some(&draft_id), cx)
+                .and_then(|status| status.project_id.clone())
+        })
+        .expect("draft project id");
+    let store = env.store.clone();
+    let (composer, cx) = cx.add_window_view({
+        let draft_id = draft_id.clone();
+        move |window, cx| Composer::new(store, Some(draft_id), window, cx)
+    });
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        composer.update(cx, |composer, cx| composer.focus(window, cx));
+    });
+    draw_settled(cx);
+
+    let set_remote_draft = |env: &mut TwoAccounts, cx: &mut gpui::VisualTestContext, text: &str| {
+        let link = env.driver.link.clone();
+        env.driver
+            .await_with_events(
+                cx,
+                link.command(tcode_protocol::Command::SetDraftText {
+                    session_id: draft_id.clone(),
+                    text: text.into(),
+                }),
+            )
+            .unwrap();
+        env.driver.wait_until(cx, "host draft text", |cx| {
+            env.store.read_with(cx, |store, cx| {
+                store.draft_text_for(Some(&draft_id), cx) == Some(text)
+            })
+        });
+        draw_settled(cx);
+    };
+    let field_text = |cx: &mut gpui::VisualTestContext| {
+        composer.read_with(cx, |composer, cx| {
+            composer.input.read(cx).value().to_string()
+        })
+    };
+
+    // Live edit on an open, focused draft.
+    set_remote_draft(&mut env, cx, "From remote");
+    assert_eq!(field_text(cx), "From remote");
+
+    // Subsequent remote edit while still open.
+    set_remote_draft(&mut env, cx, "From remote, edited");
+    assert_eq!(field_text(cx), "From remote, edited");
+
+    // Switch away to a second draft, edit the first remotely, and switch back.
+    let link = env.driver.link.clone();
+    let tcode_protocol::CommandResponse::SessionId(Some(other_id)) = env
+        .driver
+        .await_with_events(
+            cx,
+            link.command(tcode_protocol::Command::StartDraft {
+                project_id,
+                cwd: env.root.clone(),
+            }),
+        )
+        .unwrap()
+    else {
+        panic!("expected second draft");
+    };
+    assert_ne!(other_id, draft_id);
+    env.store
+        .update(cx, |store, cx| store.show_alone(other_id.clone(), cx));
+    composer.update(cx, |composer, cx| {
+        composer.set_session(Some(other_id.clone()), cx)
+    });
+    env.driver.wait_until(cx, "second draft status", |cx| {
+        env.store.read_with(cx, |store, cx| {
+            store.session_status_for(Some(&other_id), cx).is_some()
+        })
+    });
+    draw_settled(cx);
+
+    set_remote_draft(&mut env, cx, "Edited while away");
+
+    env.store
+        .update(cx, |store, cx| store.show_alone(draft_id.clone(), cx));
+    composer.update(cx, |composer, cx| {
+        composer.set_session(Some(draft_id.clone()), cx)
+    });
+    env.driver.wait_until(cx, "first draft status", |cx| {
+        env.store.read_with(cx, |store, cx| {
+            store.session_status_for(Some(&draft_id), cx).is_some()
+        })
+    });
+    draw_settled(cx);
+    assert_eq!(field_text(cx), "Edited while away");
+
+    // Remote clear empties the composer.
+    set_remote_draft(&mut env, cx, "");
+    assert_eq!(field_text(cx), "");
+
+    // Remote send commits the draft and clears the unmodified text here.
+    set_remote_draft(&mut env, cx, "Ready to send");
+    assert_eq!(field_text(cx), "Ready to send");
+    let link = env.driver.link.clone();
+    env.driver
+        .await_with_events(
+            cx,
+            link.command(tcode_protocol::Command::SendTurn {
+                session_id: draft_id.clone(),
+                text: "Ready to send".into(),
+                attachment_paths: Vec::new(),
+            }),
+        )
+        .unwrap();
+    env.driver.wait_until(cx, "draft committed", |cx| {
+        env.store.read_with(cx, |store, cx| {
+            store
+                .session_status_for(Some(&draft_id), cx)
+                .is_some_and(|status| !status.draft)
+        })
+    });
+    draw_settled(cx);
+    assert_eq!(field_text(cx), "");
+
+    env.driver.shutdown(cx, &env.host);
+    let _ = std::fs::remove_dir_all(&env.root);
+}
+
+/// Typing locally on a draft does not get clobbered by stale host echoes, even
+/// when an earlier echo arrives after a later save's ack; once settled, a
+/// remote edit updates the field.
+#[gpui::test]
+fn draft_composer_ignores_stale_host_echoes_while_typing(cx: &mut TestAppContext) {
+    let (store, incoming, outgoing, mut status) = attach(cx);
+    status.draft = true;
+    let session_id = status.session_id.clone();
+    let mut meta = tcode_core::project::SessionMeta::new(status.provider, status.cwd.clone(), None);
+    meta.id = session_id.clone();
+    meta.draft_text = Some(String::new());
+    replace(
+        &incoming,
+        Topic::Index,
+        ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
+            summary: Default::default(),
+            sessions: vec![meta.clone()],
+            projects: Vec::new(),
+        }),
+    );
+    replace(
+        &incoming,
+        Topic::SessionStatus {
+            session_id: session_id.clone(),
+        },
+        ServerEvent::SessionStatusReplaced(Box::new(status)),
+    );
+    cx.run_until_parked();
+    let (composer, cx) = cx.add_window_view({
+        let store = store.clone();
+        let session_id = session_id.clone();
+        move |window, cx| Composer::new(store, Some(session_id), window, cx)
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        composer.update(cx, |composer, cx| composer.focus(window, cx));
+    });
+
+    let take_draft_saves = || {
+        std::iter::from_fn(|| outgoing.try_recv().ok())
+            .filter_map(|line| {
+                let message = tcode_protocol::decode_client_line(&line).unwrap();
+                match message.payload {
+                    tcode_protocol::ClientPayload::Command(
+                        tcode_protocol::Command::SetDraftText { text, .. },
+                    ) => Some((message.id, text)),
+                    _ => None,
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let ack = |id: u64| {
+        let line = encode_line(&HostMessage::Ack {
+            id,
+            result: Ok(tcode_protocol::CommandResponse::Unit),
+        })
+        .unwrap();
+        incoming.try_send(line).unwrap();
+    };
+    let upsert = |text: &str| {
+        let mut updated = meta.clone();
+        updated.draft_text = Some(text.into());
+        replace(
+            &incoming,
+            Topic::Index,
+            ServerEvent::IndexUpsertSession(Box::new(updated)),
+        );
+    };
+    let field_text = |cx: &mut gpui::VisualTestContext| {
+        composer.read_with(cx, |composer, cx| {
+            composer.input.read(cx).value().to_string()
+        })
+    };
+
+    // First character goes to the host immediately; further typing debounces.
+    cx.simulate_input("h");
+    let saves = take_draft_saves();
+    assert_eq!(saves.len(), 1);
+    let (first_id, first_text) = &saves[0];
+    assert_eq!(first_text, "h");
+
+    cx.simulate_input("ello");
+    assert!(take_draft_saves().is_empty());
+
+    // Advance past the debounce pause so the second save goes out.
+    cx.background_executor
+        .advance_clock(DRAFT_SAVE_PAUSE + Duration::from_millis(50));
+    cx.run_until_parked();
+    let saves = take_draft_saves();
+    assert_eq!(saves.len(), 1);
+    let (second_id, second_text) = &saves[0];
+    assert_eq!(second_text, "hello");
+
+    // Both acks arrive before the first echo; the stale "h" echo must not
+    // overwrite "hello".
+    ack(*first_id);
+    ack(*second_id);
+    cx.run_until_parked();
+    upsert("h");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(field_text(cx), "hello");
+
+    // The second echo settles, then a remote edit arrives and updates the field.
+    upsert("hello");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(field_text(cx), "hello");
+
+    upsert("hello from peer");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(field_text(cx), "hello from peer");
+}
