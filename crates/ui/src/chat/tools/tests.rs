@@ -503,9 +503,29 @@ fn an_edit_reads_as_its_files_and_opens_on_each_diff(cx: &mut TestAppContext) {
     );
     assert!(!shows(cx, "file-edit-diff"));
 
+    click(cx, "activity-row-toolu_010000000000000000000001-file-0");
+    let three_digit_gutter = cx
+        .debug_bounds("file-edit-diff-gutter-0")
+        .expect("three-digit diff gutter");
+    click(cx, "activity-row-toolu_010000000000000000000001-file-0");
+
     click(cx, &format!("activity-row-{codex}-file-0"));
     assert!(shows(cx, "file-edit-diff-line-0"));
-    assert!(shows(cx, "file-edit-diff-gutter-0"));
+    let four_digit_gutter = cx
+        .debug_bounds("file-edit-diff-gutter-0")
+        .expect("four-digit diff gutter");
+    assert!(four_digit_gutter.size.width > three_digit_gutter.size.width);
+    let first = cx
+        .debug_bounds("file-edit-diff-line-0")
+        .expect("first diff line");
+    let second = cx
+        .debug_bounds("file-edit-diff-line-1")
+        .expect("second diff line");
+    let widest = cx
+        .debug_bounds("file-edit-diff-line-7")
+        .expect("four-digit widest diff line");
+    assert_eq!(second.origin.y, first.bottom());
+    assert_eq!(widest.size.height, first.size.height);
     click(cx, &format!("activity-row-{codex}-file-0"));
     assert!(!shows(cx, "file-edit-diff"));
 

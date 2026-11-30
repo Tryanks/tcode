@@ -11,7 +11,7 @@ use std::sync::Arc;
 use agent::{FileChangeKind, ItemContent, ItemStatus};
 use gpui::{
     AnyElement, App, Axis, ElementId, HighlightStyle, Hsla, InteractiveElement as _,
-    IntoElement as _, ListHorizontalSizingBehavior, ListSizingBehavior, ParentElement as _,
+    IntoElement as _, ListHorizontalSizingBehavior, ListSizingBehavior, ParentElement as _, Pixels,
     SharedString, Styled as _, StyledText, UniformListScrollHandle, div,
     prelude::FluentBuilder as _, px, uniform_list,
 };
@@ -162,6 +162,7 @@ struct InlineDiff {
     theme: InlineDiffTheme,
     rows: Rc<[RenderedRow]>,
     widest: usize,
+    gutter_width: Pixels,
     scroll: UniformListScrollHandle,
     rendered: bool,
 }
@@ -241,6 +242,7 @@ impl InlineDiffCache {
                 .enumerate()
                 .max_by_key(|(_, row)| display_columns(&row.text))
                 .map_or(0, |(index, _)| index);
+            let gutter_width = gutter_width(&rendered.all_rows);
             let scroll = self
                 .diffs
                 .remove(key)
@@ -255,6 +257,7 @@ impl InlineDiffCache {
                     theme,
                     rows: rendered.all_rows.into(),
                     widest,
+                    gutter_width,
                     scroll,
                     rendered: false,
                 },
@@ -266,14 +269,26 @@ impl InlineDiffCache {
     }
 }
 
+fn gutter_width(rows: &[RenderedRow]) -> Pixels {
+    let max_line = rows
+        .iter()
+        .flat_map(|row| [row.old, row.new])
+        .flatten()
+        .max()
+        .unwrap_or(0);
+    let digits = max_line.max(1).ilog10() + 1;
+    px((digits.max(3) * 8 + 12) as f32)
+}
+
 fn render_inline_diff(key: &str, diff: &InlineDiff, cx: &App) -> AnyElement {
     let id = ElementId::from(SharedString::from(format!("file-edit-diff-{key}")));
     let scroll = diff.scroll.0.borrow().base_handle.clone();
     let rows = diff.rows.clone();
     let numbered = diff.numbered;
+    let gutter_width = diff.gutter_width;
     let lines = uniform_list(id.clone(), rows.len(), move |range, _, cx| {
         range
-            .map(|index| render_inline_diff_row(index, &rows[index], numbered, cx))
+            .map(|index| render_inline_diff_row(index, &rows[index], numbered, gutter_width, cx))
             .collect::<Vec<_>>()
     })
     .track_scroll(&diff.scroll)
@@ -303,7 +318,13 @@ fn render_inline_diff(key: &str, diff: &InlineDiff, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn render_inline_diff_row(index: usize, row: &RenderedRow, numbered: bool, cx: &App) -> AnyElement {
+fn render_inline_diff_row(
+    index: usize,
+    row: &RenderedRow,
+    numbered: bool,
+    gutter_width: Pixels,
+    cx: &App,
+) -> AnyElement {
     let (background, accent) = match row.kind {
         RowKind::Added => (
             Some(cx.theme().success.opacity(0.13)),
@@ -316,11 +337,13 @@ fn render_inline_diff_row(index: usize, row: &RenderedRow, numbered: bool, cx: &
         RowKind::Context => (None, None),
     };
     let gutter = |line: Option<u32>| {
+        // A wrapped line number inflates uniform_list's measured height for every row.
         div()
             .flex_none()
-            .w(px(36.))
+            .w(gutter_width)
             .px_1()
             .text_right()
+            .whitespace_nowrap()
             .text_secondary(false, cx)
             .child(line.map(|line| line.to_string()).unwrap_or_default())
     };
