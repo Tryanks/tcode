@@ -1142,9 +1142,27 @@ impl WorkspaceStore {
         })
         .detach();
     }
-    /// Tell the host what the draft's composer holds.
-    pub fn set_draft_text(&mut self, session_id: String, text: String) {
-        self.dispatch(Command::SetDraftText { session_id, text });
+    /// Tell the host what the draft's composer holds. Resolves once the host
+    /// answers (or the link drops), so the composer can tell its own in-flight
+    /// saves apart from another client's edits.
+    pub fn set_draft_text(&self, session_id: String, text: String, cx: &mut App) -> Task<()> {
+        let ack = self
+            .host
+            .command(Command::SetDraftText { session_id, text });
+        let link = self.host.clone();
+        let refused = self.refused.clone();
+        cx.spawn(async move |_| {
+            if let Err(error) = ack.await
+                && error.code != "transport_closed"
+                && (error.code == "disconnected"
+                    || !matches!(
+                        link.connection_state(),
+                        ConnectionState::Reconnecting { .. } | ConnectionState::Offline { .. }
+                    ))
+            {
+                let _ = refused.send(error).await;
+            }
+        })
     }
     pub fn set_draft_workspace_for(&mut self, session_id: String, mode: WorkspaceMode) {
         self.dispatch(Command::SetDraftWorkspace { session_id, mode });
