@@ -439,12 +439,11 @@ pub use wire::{
 // stream (the machine line and its machine_reply), the closed hello rejection
 // and close code 5, access changed.
 //
-// Unreleased: the index snapshot carries only the threads that descend from
-// no settled thread; IndexSummary gains settled_counts and outside_updated_at,
-// and the
-// SettledSessions, FindSettledSessions and ThreadFamily queries read the rest
-// as a SessionPage.
-pub const PROTOCOL_VERSION: u32 = 34;
+// Version 35 (v0.5.3): the index snapshot carries only threads that descend
+// from no settled thread. IndexSummary gains settled_counts and
+// outside_updated_at. SettledSessions, FindSettledSessions and ThreadFamily
+// return the remaining threads as a SessionPage.
+pub const PROTOCOL_VERSION: u32 = 35;
 
 #[cfg(test)]
 mod tests;
