@@ -12390,6 +12390,7 @@ dependencies = [
  "preview-mcp",
  "qrcode",
  "raw-window-handle",
+ "resvg 0.46.0",
  "rushdown",
  "rust-i18n",
  "serde",

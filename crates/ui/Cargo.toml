@@ -205,6 +205,7 @@ syntect = { version = "5.3.0", default-features = false, features = ["parsing", 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 tcode-traverse = { path = "../traverse", features = ["native"] }
 tcode-services = { path = "../services" }
+resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 
 [[bench]]
 name = "markdown_perf"
@@ -212,6 +213,13 @@ harness = false
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", target_os = "android", target_os = "ios"))'.dependencies]
 preview-mcp = { path = "../preview-mcp", optional = true }
+
+# fontdb 0.23's `load_system_fonts()` leaves iOS (falls into the Linux branch)
+# and Android (no-op) with an empty font database, so GPUI's `SvgRenderer` drops
+# every SVG `<text>` node on mobile; rasterize SVG with a fontdb populated from
+# the mobile OS font directories instead.
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 gpui-android = { path = "../platform/gpui-android", optional = true }
