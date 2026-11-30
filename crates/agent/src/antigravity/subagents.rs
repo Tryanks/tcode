@@ -322,6 +322,7 @@ pub(super) struct ChildTailer {
     child_id: String,
     transcript_path: PathBuf,
     db_path: PathBuf,
+    mcp_servers: Arc<Mutex<Vec<String>>>,
     offset: u64,
     pending_tools: VecDeque<PendingChildTool>,
     model: Option<String>,
@@ -338,12 +339,14 @@ impl ChildTailer {
         child_id: String,
         state_dir: &Path,
         initial_model: Option<String>,
+        mcp_servers: Arc<Mutex<Vec<String>>>,
     ) -> Self {
         Self {
             parent_item_id,
             transcript_path: record::transcript_path(state_dir, &child_id),
             db_path: record::path(state_dir, &child_id),
             child_id,
+            mcp_servers,
             offset: 0,
             pending_tools: VecDeque::new(),
             model: initial_model,
@@ -419,9 +422,17 @@ impl ChildTailer {
                         {
                             self.last_reported = Some(msg.to_owned());
                         }
+                        let name = {
+                            let servers = self
+                                .mcp_servers
+                                .lock()
+                                .unwrap_or_else(|held| held.into_inner());
+                            super::normalize_mcp_tool_name(&call.name, &servers)
+                                .unwrap_or(call.name)
+                        };
                         let tool = PendingChildTool {
                             id: format!("{}:s{}:t{}", self.child_id, step.step_index, index),
-                            name: call.name,
+                            name,
                             input,
                         };
                         let content = tool.content(ItemStatus::InProgress, None);
@@ -543,6 +554,7 @@ impl TrackedSubagent {
 pub(super) struct WatcherState {
     state_dir: PathBuf,
     parent_session_id: String,
+    mcp_servers: Arc<Mutex<Vec<String>>>,
     /// Child conversation ids already present on disk when the session started,
     /// so a resumed session does not pair historical subagents with new spawns.
     ignored_children: HashSet<String>,
@@ -553,7 +565,16 @@ pub(super) struct WatcherState {
 }
 
 impl WatcherState {
+    #[cfg(test)]
     pub(super) fn new(state_dir: PathBuf, parent_session_id: String) -> Self {
+        Self::with_mcp_servers(state_dir, parent_session_id, Arc::default())
+    }
+
+    pub(super) fn with_mcp_servers(
+        state_dir: PathBuf,
+        parent_session_id: String,
+        mcp_servers: Arc<Mutex<Vec<String>>>,
+    ) -> Self {
         let ignored_children = read_subagent_files(&state_dir, &parent_session_id)
             .into_iter()
             .map(|file| file.conversation_id)
@@ -561,6 +582,7 @@ impl WatcherState {
         Self {
             state_dir,
             parent_session_id,
+            mcp_servers,
             ignored_children,
             unmatched_spawns: VecDeque::new(),
             children: HashMap::new(),
@@ -665,6 +687,7 @@ impl WatcherState {
                     file.conversation_id.clone(),
                     &self.state_dir,
                     spawn.model.clone(),
+                    self.mcp_servers.clone(),
                 );
                 self.children.insert(
                     file.conversation_id,
@@ -761,6 +784,18 @@ fn read_subagent_files(state_dir: &Path, parent_session_id: &str) -> Vec<Subagen
     files
 }
 
+/// Dependencies for one Antigravity session's background subagent/proactive watcher.
+pub(super) struct WatcherContext {
+    pub(super) state_dir: PathBuf,
+    pub(super) session_id: String,
+    pub(super) acp_state: Arc<Mutex<State>>,
+    pub(super) proactive: Arc<Mutex<ProactiveTracker>>,
+    pub(super) mcp_servers: Arc<Mutex<Vec<String>>>,
+    pub(super) events: Sender<AgentEvent>,
+    pub(super) controls: Receiver<WatcherCommand>,
+    pub(super) clock: crate::Clock,
+}
+
 /// The task that follows one Antigravity session's subagents and the turns
 /// the agent starts on its own: idle until told of one, then reading their
 /// records every [`POLL_INTERVAL`] of the host's clock while one runs.
@@ -769,18 +804,23 @@ fn read_subagent_files(state_dir: &Path, parent_session_id: &str) -> Vec<Subagen
 /// handled on, so what it reports never overtakes what the agent sent before
 /// it: the files are read off that thread, and the session's state is changed
 /// and the events sent back on it with nothing awaited in between.
-pub(super) async fn run_watcher(
-    state_dir: PathBuf,
-    session_id: String,
-    acp_state: Arc<Mutex<State>>,
-    proactive: Arc<Mutex<ProactiveTracker>>,
-    events: Sender<AgentEvent>,
-    controls: Receiver<WatcherCommand>,
-    clock: crate::Clock,
-) {
+pub(super) async fn run_watcher(ctx: WatcherContext) {
+    let WatcherContext {
+        state_dir,
+        session_id,
+        acp_state,
+        proactive,
+        mcp_servers,
+        events,
+        controls,
+        clock,
+    } = ctx;
     let mut watcher = {
         let (state_dir, session_id) = (state_dir.clone(), session_id.clone());
-        crate::process::unblock(move || WatcherState::new(state_dir, session_id)).await
+        crate::process::unblock(move || {
+            WatcherState::with_mcp_servers(state_dir, session_id, mcp_servers)
+        })
+        .await
     };
     let db_path = record::path(&state_dir, &session_id);
     let transcript_path = record::transcript_path(&state_dir, &session_id);

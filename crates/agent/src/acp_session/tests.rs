@@ -934,7 +934,7 @@ fn a_permission_request_ended_without_the_user_is_reported_resolved() {
         };
 
         let (answer, id) = future::zip(
-            client.request_permission(request(), future::pending()),
+            client.request_permission(request(), None, future::pending()),
             async {
                 let id = asked().await;
                 cancel_pending(&client.state, &client.events).await;
@@ -954,7 +954,7 @@ fn a_permission_request_ended_without_the_user_is_reported_resolved() {
 
         let (withdraw, withdrawal) = smol::channel::bounded::<()>(1);
         let (answer, id) = future::zip(
-            client.request_permission(request(), async move {
+            client.request_permission(request(), None, async move {
                 let _ = withdrawal.recv().await;
             }),
             async {

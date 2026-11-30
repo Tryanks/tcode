@@ -429,6 +429,38 @@ pub(crate) fn session_meta(
     Some(meta)
 }
 
+/// Antigravity names an MCP tool `mcp_<server>_<tool>` (and reports it in ACP
+/// tool titles as `Run mcp_<server>_<tool>`), which cannot be split back on
+/// `_` because server names themselves contain underscores. Against the
+/// session's known server names, normalize it to `server/tool` so
+/// [`crate::ToolName`] and Tcode's own tool views recognize it.
+pub(super) fn normalize_mcp_tool_name(raw: &str, mcp_servers: &[String]) -> Option<String> {
+    let stripped = raw.strip_prefix("Run ").unwrap_or(raw);
+    let rest = stripped.strip_prefix("mcp_")?;
+    mcp_servers
+        .iter()
+        .filter_map(|server| {
+            let exact = rest
+                .strip_prefix(server.as_str())
+                .and_then(|tail| tail.strip_prefix('_'))
+                .map(|tool| (server.len(), server.as_str(), tool));
+            let sanitized = || {
+                let namespace: String = server
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                    .collect();
+                rest.strip_prefix(&namespace)
+                    .and_then(|tail| tail.strip_prefix('_'))
+                    .map(|tool| (namespace.len(), server.as_str(), tool))
+            };
+            exact
+                .or_else(sanitized)
+                .filter(|(_, _, tool)| !tool.is_empty())
+        })
+        .max_by_key(|(length, _, _)| *length)
+        .map(|(_, server, tool)| format!("{server}/{tool}"))
+}
+
 #[derive(Default)]
 struct Antigravity {
     /// The agent's own record of the session (`conversations/<id>.db`).
@@ -446,6 +478,10 @@ struct Antigravity {
     /// on the host's clock the session started with.
     watchdog: Arc<watchdog::Watchdog>,
     clock: Mutex<Option<crate::Clock>>,
+    /// MCP server names registered for this session (Tcode's in-process
+    /// servers plus user-configured servers in `mcp_config.json`), used to
+    /// normalize `Run mcp_<server>_<tool>` titles back to `server/tool`.
+    mcp_servers: Arc<Mutex<Vec<String>>>,
 }
 
 #[derive(Clone)]
@@ -588,6 +624,27 @@ impl Dialect for Antigravity {
     async fn establish(&self, setup: &Setup<'_>) -> Result<Established, AgentError> {
         let opts = setup.opts;
         let mcp_servers = setup.mcp_servers().await;
+        let mut known_servers: Vec<String> = opts
+            .mcp_servers
+            .iter()
+            .map(|server| server.name.clone())
+            .collect();
+        let launch_env = opts.launch_env.clone();
+        if let Some(Ok(native)) = crate::process::unblock(move || {
+            crate::native_mcp::servers(ProviderKind::Antigravity, None, &launch_env)
+        })
+        .await
+        {
+            for server in native {
+                if !known_servers.contains(&server.name) {
+                    known_servers.push(server.name);
+                }
+            }
+        }
+        *self
+            .mcp_servers
+            .lock()
+            .unwrap_or_else(|held| held.into_inner()) = known_servers;
         let meta = session_meta(setup.init, opts.instructions.as_deref());
         if meta.is_none()
             && opts
@@ -711,15 +768,16 @@ impl Dialect for Antigravity {
 
             let (tx, rx) = smol::channel::unbounded();
             *self.watcher.lock().unwrap_or_else(|held| held.into_inner()) = Some(tx);
-            let watcher = subagents::run_watcher(
+            let watcher = subagents::run_watcher(subagents::WatcherContext {
                 state_dir,
-                session_id.0.to_string(),
-                setup.state.clone(),
-                self.proactive.clone(),
-                setup.events.clone(),
-                rx,
-                opts.clock.clone(),
-            );
+                session_id: session_id.0.to_string(),
+                acp_state: setup.state.clone(),
+                proactive: self.proactive.clone(),
+                mcp_servers: self.mcp_servers.clone(),
+                events: setup.events.clone(),
+                controls: rx,
+                clock: opts.clock.clone(),
+            });
             // On the session's connection, the thread its notifications are
             // handled on ([`subagents::run_watcher`]).
             if let Err(err) = setup.connection.spawn(async move {
@@ -907,7 +965,11 @@ impl Dialect for Antigravity {
             }
             _ => None,
         };
-        events.extend(state.apply_update(notification.update));
+        events.extend(
+            state.apply_update_with(notification.update, |title, meta, raw_input| {
+                self.tool_name(title, meta, raw_input)
+            }),
+        );
 
         if let Some(tool_id) = settled_tool_id {
             let mut tracker = self
@@ -930,6 +992,19 @@ impl Dialect for Antigravity {
         }
 
         events
+    }
+
+    fn tool_name(
+        &self,
+        title: &str,
+        _meta: Option<&acp::Meta>,
+        _raw_input: Option<&Value>,
+    ) -> Option<String> {
+        let servers = self
+            .mcp_servers
+            .lock()
+            .unwrap_or_else(|held| held.into_inner());
+        normalize_mcp_tool_name(title, &servers)
     }
 
     fn turn_end(
@@ -1549,5 +1624,81 @@ mod tests {
                 AgentEvent::BackgroundTasksChanged { count: 0 }
             ]
         ));
+    }
+
+    /// Antigravity reports MCP calls in `title` as `Run mcp_<server>_<tool>`
+    /// (and in child transcripts as `mcp_<server>_<tool>`). Normalizing against
+    /// the session's server names turns them into `server/tool` so `ToolName`
+    /// and Tcode's own tool views (such as `tcode_visualize`) recognize them,
+    /// while leaving built-in tools untouched.
+    #[test]
+    fn mcp_tool_titles_normalize_to_slashed_server_and_tool_names() {
+        let dialect = Antigravity::default();
+        *dialect.mcp_servers.lock().unwrap() = vec![
+            "tcode_visualize".into(),
+            "tcode_control".into(),
+            "tcode_pull_requests".into(),
+            "my-docs".into(),
+        ];
+
+        let mut state = State::new(ProviderKind::Antigravity, PathBuf::from("/repo"));
+        let _ = state.begin_agent_turn("turn-1");
+
+        let started = dialect.session_update(
+            &mut state,
+            notification(json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "call_vis",
+                "title": "Run mcp_tcode_visualize_visualize",
+                "kind": "other",
+                "status": "in_progress",
+                "rawInput": { "title": "Overview", "html": "<div>ok</div>" }
+            })),
+        );
+        assert!(matches!(
+            started.as_slice(),
+            [AgentEvent::ItemStarted(ThreadItem {
+                content: ItemContent::ToolCall { name, .. },
+                ..
+            })] if name == "tcode_visualize/visualize"
+        ));
+
+        let completed = dialect.session_update(
+            &mut state,
+            notification(json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "call_vis",
+                "status": "completed",
+                "rawOutput": "{\"rendered\":true}"
+            })),
+        );
+        assert!(matches!(
+            completed.as_slice(),
+            [AgentEvent::ItemCompleted(ThreadItem {
+                content: ItemContent::ToolCall { name, .. },
+                ..
+            })] if name == "tcode_visualize/visualize"
+                && crate::ToolName::parse(name) == crate::ToolName {
+                    server: Some("tcode_visualize"),
+                    tool: "visualize",
+                }
+        ));
+
+        let servers = dialect.mcp_servers.lock().unwrap().clone();
+        assert_eq!(
+            normalize_mcp_tool_name("Run mcp_tcode_pull_requests_link_pull_request", &servers)
+                .as_deref(),
+            Some("tcode_pull_requests/link_pull_request")
+        );
+        assert_eq!(
+            normalize_mcp_tool_name("mcp_tcode_control_outline", &servers).as_deref(),
+            Some("tcode_control/outline")
+        );
+        assert_eq!(
+            normalize_mcp_tool_name("Run mcp_my_docs_search_pages", &servers).as_deref(),
+            Some("my-docs/search_pages")
+        );
+        assert_eq!(normalize_mcp_tool_name("Run schedule", &servers), None);
+        assert_eq!(normalize_mcp_tool_name("read_file", &servers), None);
     }
 }
