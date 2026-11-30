@@ -66,6 +66,72 @@ impl AppShell {
         Some(self.column.as_ref()?.current_pane.clone())
     }
 
+    /// Route files dropped through [`ClientHost::dropped_files`] to the visible
+    /// thread pane at `dropped.position`, ignoring drops while a modal surface
+    /// or non-chat route is in front.
+    pub(super) fn on_dropped_files(
+        &mut self,
+        dropped: tcode_client::host::DroppedFiles,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if dropped.entries.is_empty()
+            || crate::overlay::dialog_open(window, cx)
+            || crate::overlay::active_sheet(window, cx).is_some()
+        {
+            return;
+        }
+        let state = self.window_state.read(cx);
+        let compact = state.compact;
+        let on_chat = !state.palette_open
+            && state.route() == Route::Chat
+            && (!compact || state.destination() == Destination::Thread);
+        if !on_chat {
+            return;
+        }
+        let Some(pane) = self.drop_target_pane(dropped.position, compact, cx) else {
+            return;
+        };
+        if !compact {
+            self.set_current_pane(&pane, cx);
+        }
+        let chat = pane.read(cx).chat();
+        chat.update(cx, |chat, cx| {
+            chat.add_dropped_entries(dropped.entries, window, cx);
+        });
+    }
+
+    fn drop_target_pane(
+        &self,
+        position: Option<(f32, f32)>,
+        compact: bool,
+        cx: &App,
+    ) -> Option<Entity<ThreadPanel>> {
+        let column = self.column.as_ref()?;
+        if compact {
+            return Some(column.page().clone());
+        }
+        let zoomed = column
+            .zoom
+            .pane()
+            .filter(|_| column.zoom.is_zoomed())
+            .cloned();
+        match position {
+            Some((x, y)) => {
+                let point = gpui::point(px(x), px(y));
+                if let Some(pane) = zoomed {
+                    pane.read(cx).bounds().contains(&point).then_some(pane)
+                } else {
+                    column
+                        .panes(cx)
+                        .into_iter()
+                        .find(|pane| pane.read(cx).bounds().contains(&point))
+                }
+            }
+            None => zoomed.or_else(|| Some(column.current_pane.clone())),
+        }
+    }
+
     /// The thread of the pane last in use: the compact page's, and what the
     /// window as a whole is about.
     pub(super) fn page_thread(&self, cx: &App) -> Option<ThreadKey> {

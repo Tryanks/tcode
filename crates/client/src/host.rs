@@ -240,6 +240,35 @@ pub struct PickedFile {
     pub bytes: Vec<u8>,
 }
 
+/// One entry dropped onto a client whose platform exposes file contents rather
+/// than filesystem paths (the browser).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DroppedEntry {
+    File(PickedFile),
+    /// A folder the user dropped; remote clients cannot send folders whole.
+    Directory {
+        name: String,
+    },
+    /// A file larger than [`tcode_core::attachments::MAX_UPLOAD_BYTES`], rejected
+    /// before reading its bytes into client memory.
+    TooLarge {
+        name: String,
+    },
+    /// A dropped file whose contents could not be read.
+    Unreadable {
+        name: String,
+        error: String,
+    },
+}
+
+/// Files dropped onto the window from outside, at window-relative logical
+/// pixels (`position`) when the drop surface knows where they landed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DroppedFiles {
+    pub position: Option<(f32, f32)>,
+    pub entries: Vec<DroppedEntry>,
+}
+
 /// Why the platform's camera scan or picker gave nothing back. The client
 /// shows it in the user's language; only [`Self::Platform`] carries words,
 /// the platform's own.
@@ -427,6 +456,13 @@ pub trait ClientHost: 'static {
     /// to an empty list; `Err` is a real failure to show.
     fn pick_files(&self) -> HostFuture<'_, Result<Vec<PickedFile>, DeviceFailure>> {
         Box::pin(async { Err(DeviceFailure::Unsupported) })
+    }
+
+    /// Receives files dropped onto the window on platforms whose GPUI backend
+    /// cannot deliver filesystem paths (`ExternalPaths`), such as the browser.
+    /// `None` where GPUI delivers `FileDropEvent` directly.
+    fn dropped_files(&self) -> Option<async_channel::Receiver<DroppedFiles>> {
+        None
     }
 
     /// Whether [`ClientHost::deliver_artifact`] can actually hand a produced

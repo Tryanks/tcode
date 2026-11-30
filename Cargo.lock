@@ -12430,6 +12430,7 @@ dependencies = [
  "js-sys",
  "serde_json",
  "tcode-client",
+ "tcode-core",
  "tcode-protocol",
  "tcode-ui",
  "wasm-bindgen",

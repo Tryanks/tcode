@@ -2132,3 +2132,176 @@ fn choosing_an_agent_shown_beside_its_lead_selects_its_card(cx: &mut TestAppCont
         "the lead's composer let it go"
     );
 }
+
+struct BrowserDropClient {
+    drops: async_channel::Receiver<tcode_client::host::DroppedFiles>,
+}
+
+impl ClientHost for BrowserDropClient {
+    fn device_name(&self) -> String {
+        "Chrome".into()
+    }
+
+    fn device_id(&self) -> Result<String, tcode_client::host::FileFailure> {
+        Ok("browser".into())
+    }
+
+    fn device_platform(&self) -> Option<String> {
+        Some("Linux".into())
+    }
+
+    fn load_hosts(
+        &self,
+    ) -> Result<Vec<tcode_client::pairing::PairedHost>, tcode_client::host::FileFailure> {
+        Ok(Vec::new())
+    }
+
+    fn save_hosts(
+        &self,
+        _: &[tcode_client::pairing::PairedHost],
+    ) -> Result<(), tcode_client::host::FileFailure> {
+        Ok(())
+    }
+
+    fn last_host_id(&self) -> Option<String> {
+        None
+    }
+
+    fn set_last_host_id(&self, _: Option<&str>) {}
+
+    fn connect(&self, _: &tcode_client::pairing::PairedHost) -> Transport {
+        unreachable!("test runs over the local attachment")
+    }
+
+    fn dropped_files(&self) -> Option<async_channel::Receiver<tcode_client::host::DroppedFiles>> {
+        Some(self.drops.clone())
+    }
+}
+
+/// Files delivered through `ClientHost::dropped_files` (the browser drop
+/// bridge) route to the pane under the drop point, ignore drops outside panes
+/// or while an overlay is open, and still upload valid files alongside a
+/// rejected folder in the same drop.
+#[gpui::test]
+fn dropped_files_from_client_host_route_to_the_pane_under_the_pointer(cx: &mut TestAppContext) {
+    use tcode_client::host::{DroppedEntry, DroppedFiles, PickedFile};
+    use tcode_protocol::Query;
+
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let (drop_tx, drop_rx) = async_channel::unbounded();
+    let client: Rc<dyn ClientHost> = Rc::new(BrowserDropClient { drops: drop_rx });
+    let (shell, host, cx) = mount_with(cx, Some(client));
+    cx.update(|window, cx| {
+        window.activate_window();
+        crate::shortcut::init(cx);
+        set_back_target(window.window_handle(), &shell, cx);
+    });
+    resize(cx, 2000.);
+    send_events(
+        &host,
+        vec![
+            (
+                Topic::Settings,
+                ServerEvent::SettingsSnapshot(Default::default()),
+            ),
+            panes_index(&[]),
+        ],
+    );
+    serve_thread(&host, "thread-1");
+    let store = store_of(&shell, cx);
+    store.update(cx, |store, cx| store.show_thread("thread-1".into(), cx));
+    await_restore_update(&shell, cx, |store, cx| {
+        !store.chat_loading_for(Some("thread-1"), cx)
+    });
+    crate::test_frames::draw_settled(cx);
+
+    open_beside_from_list(&shell, &host, "sidebar-thread-thread-2", "thread-2", cx);
+    let panes = pane_bounds(&shell, cx);
+    assert_eq!(panes.len(), 2);
+    // Return focus to pane 0 so the drop onto pane 1 proves hit-testing.
+    cx.simulate_click(panes[0].center(), gpui::Modifiers::default());
+    draw(cx);
+    assert_eq!(keyboard_pane(&shell, cx), Some(0));
+
+    let drain_uploads = |host: &MountedShell| -> Vec<(String, String, u64)> {
+        std::iter::from_fn(|| host.outgoing.try_recv().ok())
+            .filter_map(|line| match decode_client_line(&line).ok()?.payload {
+                ClientPayload::Query(Query::BeginUpload {
+                    session_id,
+                    name,
+                    size,
+                }) => Some((session_id, name, size)),
+                _ => None,
+            })
+            .collect()
+    };
+    let _ = drain_uploads(&host);
+
+    // Drop a folder alongside a valid file onto pane 1 (thread-2).
+    let target = panes[1].center();
+    drop_tx
+        .try_send(DroppedFiles {
+            position: Some((f32::from(target.x), f32::from(target.y))),
+            entries: vec![
+                DroppedEntry::Directory {
+                    name: "docs".into(),
+                },
+                DroppedEntry::File(PickedFile {
+                    name: "notes.txt".into(),
+                    mime: "text/plain".into(),
+                    bytes: b"hello".to_vec(),
+                }),
+            ],
+        })
+        .unwrap();
+    cx.run_until_parked();
+    draw(cx);
+    assert_eq!(
+        drain_uploads(&host),
+        vec![("thread-2".into(), "notes.txt".into(), 5)],
+        "the valid file uploads to the pane under the drop point despite the folder beside it"
+    );
+    assert_eq!(keyboard_pane(&shell, cx), Some(1));
+
+    // A drop over the sidebar (outside every pane) is ignored.
+    let sidebar_row = cx
+        .debug_bounds("sidebar-thread-thread-1")
+        .expect("sidebar row")
+        .center();
+    drop_tx
+        .try_send(DroppedFiles {
+            position: Some((f32::from(sidebar_row.x), f32::from(sidebar_row.y))),
+            entries: vec![DroppedEntry::File(PickedFile {
+                name: "ignored.txt".into(),
+                mime: "text/plain".into(),
+                bytes: b"x".to_vec(),
+            })],
+        })
+        .unwrap();
+    cx.run_until_parked();
+    draw(cx);
+    assert!(
+        drain_uploads(&host).is_empty(),
+        "drops outside a pane do not attach"
+    );
+
+    // A drop while a modal surface (command palette) is open does not reach the pane beneath it.
+    cx.dispatch_action(TogglePalette);
+    draw(cx);
+    drop_tx
+        .try_send(DroppedFiles {
+            position: Some((f32::from(target.x), f32::from(target.y))),
+            entries: vec![DroppedEntry::File(PickedFile {
+                name: "blocked.txt".into(),
+                mime: "text/plain".into(),
+                bytes: b"x".to_vec(),
+            })],
+        })
+        .unwrap();
+    cx.run_until_parked();
+    draw(cx);
+    assert!(
+        drain_uploads(&host).is_empty(),
+        "drops do not pass through an open modal surface"
+    );
+}
