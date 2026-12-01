@@ -561,6 +561,16 @@ fn decode(
     renderer: gpui::SvgRenderer,
     expiry: Option<Expiry>,
 ) -> Read {
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    if format == gpui::ImageFormat::Svg {
+        return match crate::html::raster::mobile::rasterize_svg(
+            &bytes,
+            gpui::SMOOTH_SVG_SCALE_FACTOR,
+        ) {
+            Ok((image, _)) => Read::Image { image, expiry },
+            Err(error) => Read::Unavailable(error.into()),
+        };
+    }
     match gpui::Image::from_bytes(format, bytes).to_image_data(renderer) {
         Ok(image) => Read::Image { image, expiry },
         Err(error) => Read::Unavailable(error.to_string().into()),

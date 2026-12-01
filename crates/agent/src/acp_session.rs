@@ -183,6 +183,17 @@ pub(crate) trait Dialect: Send + Sync + 'static {
         notification: acp::SessionNotification,
     ) -> Vec<AgentEvent>;
 
+    /// Dialect-specific tool name when the generic ACP mapping finds none
+    /// (for example Antigravity's `Run mcp_<server>_<tool>` titles).
+    fn tool_name(
+        &self,
+        _title: &str,
+        _meta: Option<&acp::Meta>,
+        _raw_input: Option<&Value>,
+    ) -> Option<String> {
+        None
+    }
+
     /// How the `session/prompt` result ends the turn, with its usage.
     fn turn_end(
         &self,
@@ -1099,13 +1110,24 @@ async fn run_actor<D: Dialect>(
         .on_receive_request(
             {
                 let client = client.clone();
+                let dialect = dialect.clone();
                 async move |args: acp::RequestPermissionRequest, responder, connection| {
                     let client = client.clone();
+                    let dialect = dialect.clone();
                     let cancellation = responder.cancellation();
                     connection.spawn(async move {
                         let withdrawn = async move { cancellation.cancelled().await };
-                        responder
-                            .respond_with_result(client.request_permission(args, withdrawn).await)
+                        let title = args.tool_call.fields.title.as_deref().unwrap_or_default();
+                        let resolved_name = dialect.tool_name(
+                            title,
+                            args.tool_call.meta.as_ref(),
+                            args.tool_call.fields.raw_input.as_ref(),
+                        );
+                        responder.respond_with_result(
+                            client
+                                .request_permission(args, resolved_name, withdrawn)
+                                .await,
+                        )
                     })?;
                     Ok(())
                 }
@@ -2881,6 +2903,16 @@ impl State {
     /// Map one `session/update` onto canonical events, merging the tool-call and
     /// option state along the way.
     pub(crate) fn apply_update(&mut self, update: acp::SessionUpdate) -> Vec<AgentEvent> {
+        self.apply_update_with(update, |_, _, _| None)
+    }
+
+    /// Map one `session/update` onto canonical events, letting the dialect supply
+    /// a canonical tool name when the generic ACP mapping finds none.
+    pub(crate) fn apply_update_with(
+        &mut self,
+        update: acp::SessionUpdate,
+        resolve_tool_name: impl Fn(&str, Option<&acp::Meta>, Option<&Value>) -> Option<String>,
+    ) -> Vec<AgentEvent> {
         match update {
             // The app synthesizes the canonical user message at send time;
             // rendering the agent's echo of it would double it.
@@ -2908,8 +2940,11 @@ impl State {
                     Some(previous) => std::mem::take(&mut previous.writes),
                     None => Vec::new(),
                 };
+                let name = tool_name(call.meta.as_ref(), call.raw_input.as_ref()).or_else(|| {
+                    resolve_tool_name(&call.title, call.meta.as_ref(), call.raw_input.as_ref())
+                });
                 let tool = ToolState {
-                    name: tool_name(call.meta.as_ref(), call.raw_input.as_ref()),
+                    name,
                     title: call.title,
                     kind: call.kind,
                     status: call.status,
@@ -2969,7 +3004,15 @@ impl State {
                 if let Some(raw_output) = fields.raw_output {
                     entry.raw_output = Some(raw_output);
                 }
-                if let Some(name) = tool_name(update.meta.as_ref(), entry.raw_input.as_ref()) {
+                if let Some(name) = tool_name(update.meta.as_ref(), entry.raw_input.as_ref())
+                    .or_else(|| {
+                        resolve_tool_name(
+                            &entry.title,
+                            update.meta.as_ref(),
+                            entry.raw_input.as_ref(),
+                        )
+                    })
+                {
                     entry.name = Some(name);
                 }
                 let announced = std::mem::replace(&mut entry.announced, true);
@@ -3545,11 +3588,22 @@ fn content_text(block: &acp::ContentBlock) -> String {
 }
 
 /// The approval an agent's `session/request_permission` becomes.
+#[cfg(test)]
 fn approval_request(
     id: String,
     turn_id: Option<String>,
     tool: &acp::ToolCallUpdate,
     options: &[acp::PermissionOption],
+) -> ApprovalRequest {
+    approval_request_with(id, turn_id, tool, options, None)
+}
+
+fn approval_request_with(
+    id: String,
+    turn_id: Option<String>,
+    tool: &acp::ToolCallUpdate,
+    options: &[acp::PermissionOption],
+    resolved_name: Option<String>,
 ) -> ApprovalRequest {
     let fields = &tool.fields;
     let title = fields.title.clone().unwrap_or_default();
@@ -3584,6 +3638,7 @@ fn approval_request(
         }
         _ => ApprovalKind::ToolUse {
             name: tool_name(tool.meta.as_ref(), fields.raw_input.as_ref())
+                .or(resolved_name)
                 .unwrap_or_else(|| title.clone()),
             input: raw_input,
             detail: title,
@@ -3641,6 +3696,7 @@ impl Client {
     async fn request_permission(
         &self,
         args: acp::RequestPermissionRequest,
+        resolved_name: Option<String>,
         withdrawn: impl Future<Output = ()>,
     ) -> Result<acp::RequestPermissionResponse, sdk::Error> {
         let (request_id, turn) = {
@@ -3651,7 +3707,13 @@ impl Client {
                 state.turn().map(str::to_owned),
             )
         };
-        let request = approval_request(request_id.clone(), turn, &args.tool_call, &args.options);
+        let request = approval_request_with(
+            request_id.clone(),
+            turn,
+            &args.tool_call,
+            &args.options,
+            resolved_name.clone(),
+        );
         let options = request.options.clone();
         let (responder, decided) = smol::channel::bounded(1);
         {
@@ -3662,6 +3724,9 @@ impl Client {
             let entry = state.tools.entry(id).or_default();
             if let Some(title) = args.tool_call.fields.title.clone() {
                 entry.title = title;
+            }
+            if let Some(name) = resolved_name {
+                entry.name = Some(name);
             }
             if let Some(kind) = args.tool_call.fields.kind {
                 entry.kind = kind;
