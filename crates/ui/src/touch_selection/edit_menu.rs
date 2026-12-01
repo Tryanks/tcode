@@ -110,32 +110,6 @@ impl EditMenu {
 /// The gap between the selection's handles and the menu.
 const GAP: Pixels = px(8.);
 
-/// The menu's height: one finger-sized row inside the contour's hairline.
-fn menu_height() -> Pixels {
-    px(material::TOUCH_TARGET) + px(2.)
-}
-
-/// The side of the selection the menu takes: above it when it fits between
-/// the selection and the top of what the window shows, below it when it fits
-/// there instead, otherwise whichever side has more room.
-///
-/// [`Positioner`] makes the same choice against the whole viewport, which on
-/// a phone runs under the status bar and the software keyboard; gpui-base has
-/// no way to give it the window's visible bounds instead. Choosing the side
-/// here, against [`Window::fully_visible_bounds`], keeps the menu out from
-/// under both; the positioner still aligns and clamps it.
-fn side(anchor: Bounds<Pixels>, visible: Bounds<Pixels>) -> Placement {
-    let above = anchor.top() - GAP - visible.top();
-    let below = visible.bottom() - (anchor.bottom() + GAP);
-    if menu_height() <= above {
-        Placement::Top
-    } else if menu_height() <= below || below > above {
-        Placement::Bottom
-    } else {
-        Placement::Top
-    }
-}
-
 impl RenderOnce for EditMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
@@ -260,7 +234,9 @@ impl RenderOnce for EditMenu {
         );
         deferred(
             Positioner::side(self.anchor)
-                .placement(side(self.anchor, window.fully_visible_bounds()))
+                .placement(Placement::Top)
+                // The viewport runs under a phone's status bar and keyboard.
+                .boundary(window.fully_visible_bounds())
                 .offset(GAP)
                 .occlude()
                 .child(

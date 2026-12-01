@@ -2,7 +2,7 @@
 //! native surface of the window's composition, between GPUI's base content
 //! and its overlays, as gpui-webview places a page on macOS and Linux.
 //!
-//! Gap: gpui-webview hosts WebView2 through lb-wry, which creates only the
+//! Gap: gpui-webview hosts WebView2 through wry, which creates only the
 //! windowed controller (`CreateCoreWebView2Controller`, a child HWND beneath
 //! GPUI's topmost DirectComposition target), and lists Windows composition as
 //! not yet done. Tcode drives WebView2 itself here; this module goes once
@@ -487,19 +487,11 @@ pub(super) fn parent_window(window: &Window) -> Result<HWND, String> {
     }
 }
 
-/// webview2-com and gpui-fast-windows bind different `windows` releases;
-/// the portal's visual crosses between them as the COM pointer it is.
 fn visual_from(handle: Box<dyn Any>) -> windows_core::Result<IDCompositionVisual> {
-    let unknown = handle
-        .downcast::<gpui_windows_core::IUnknown>()
-        .map_err(|_| windows_core::Error::from(E_POINTER))?;
-    let raw = gpui_windows_core::Interface::as_raw(&*unknown);
-    // SAFETY: `raw` is a live IUnknown owned by `unknown` for this call; the
-    // borrowed wrapper is cloned (AddRef) before `unknown` is dropped.
-    let unknown = unsafe { windows_core::IUnknown::from_raw_borrowed(&raw) }
-        .cloned()
-        .ok_or_else(|| windows_core::Error::from(E_POINTER))?;
-    unknown.cast()
+    handle
+        .downcast::<windows_core::IUnknown>()
+        .map_err(|_| windows_core::Error::from(E_POINTER))?
+        .cast()
 }
 
 impl Page {

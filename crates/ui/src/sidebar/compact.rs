@@ -614,9 +614,10 @@ impl SessionsSidebar {
                                 gpui::canvas(
                                     cx.processor(
                                         move |this, bounds: gpui::Bounds<gpui::Pixels>, window, cx| {
-                                            // Child autoscroll retries prepaint without rolling back
-                                            // accessibility nodes in gpui-fast 3755a55. Measure the
-                                            // lead using this frame's bounds before the list prepaints.
+                                            // The list lays out only the rows in view, so an off-screen
+                                            // row cannot ask to be revealed, and `ListOffset` has no
+                                            // lead above its item. Measure the rows that make a third
+                                            // of this frame's height before the list prepaints.
                                             let mut remaining = bounds.size.height / 3.;
                                             let mut first = index;
                                             while first > 0 && remaining > px(0.) {

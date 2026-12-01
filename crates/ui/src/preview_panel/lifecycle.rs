@@ -10,7 +10,7 @@
 //!   [`BrowserLifecycle::show_for`] after the owning WebView element has been
 //!   laid out for the current frame.
 //! - A page's calls wait on its events (`events::PageEvents`), not on time:
-//!   lb-wry drops evaluation callbacks before a first navigation commits, and
+//!   wry drops evaluation callbacks before a first navigation commits, and
 //!   a page agent exists only once a document has started.
 
 use std::collections::HashMap;
@@ -316,7 +316,7 @@ impl BrowserLifecycle {
         };
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         let url = mapped.as_deref().unwrap_or(url);
-        // lb-wry unwraps `NSURL URLWithString:`, which is nil for a
+        // wry unwraps `NSURL URLWithString:`, which is nil for a
         // string WebKit cannot load: report it as the page would.
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         if objc2_foundation::NSURL::URLWithString(&objc2_foundation::NSString::from_str(url))
@@ -1231,7 +1231,7 @@ mod platform {
             return Availability::Unavailable;
         }
         // No first document: an evaluation before one runs in the empty page
-        // on macOS and iOS, and on Linux is held back by lb-wry until a
+        // on macOS and iOS, and on Linux is held back by wry until a
         // navigation commits; the page agent's calls wait for its first
         // document (`PageEvents`).
         let nonce = page_agent::nonce();

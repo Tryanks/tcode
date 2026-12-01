@@ -77,7 +77,7 @@ define_class!(
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
         fn policy(&self, webview: &WKWebView, action: &WKNavigationAction,
             handler: &block2::Block<dyn Fn(WKNavigationActionPolicy)>) {
-            // lb-wry's URL-only callback loses frame identity and request bytes.
+            // wry's URL-only callback loses frame identity and request bytes.
             // Keep its policy for subframes and pass the full request for a
             // top-level redirect, including method/body/site authorization.
             let main_frame = unsafe { action.targetFrame() }.is_some_and(|frame| unsafe { frame.isMainFrame() });

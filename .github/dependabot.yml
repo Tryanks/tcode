@@ -11,14 +11,14 @@ updates:
       cargo-minor-and-patch:
         update-types: ["minor", "patch"]
     ignore:
-      # crates/ui pins webview2-com 0.38 / windows-core 0.61 to the versions
-      # lb-wry 0.53 resolves so both sides share the same WebView2 COM types.
-      # Lift these once lb-wry moves to webview2-com 0.39 / windows-core 0.62.
+      # crates/ui downcasts the visual gpui-fast-windows hands it to its own
+      # windows-core IUnknown, so windows-core (and webview2-com, which binds
+      # it) stays on the release gpui-fast-windows binds. Lift with that crate.
       - dependency-name: windows-core
         update-types: ["version-update:semver-minor"]
       - dependency-name: webview2-com
         update-types: ["version-update:semver-minor"]
-      # webkit2gtk 2.0.1, the version lb-wry 0.53 resolves, is built on the
+      # webkit2gtk 2.0.2, the version wry 0.57 resolves, is built on the
       # gtk-rs 0.18 family; a newer cairo-rs, gdk or gtk is a second set of
       # types its surfaces and widgets do not convert to. Lift with that pin.
       - dependency-name: cairo-rs
