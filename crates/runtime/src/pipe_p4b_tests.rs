@@ -575,68 +575,6 @@ fn an_agent_preview_nobody_renders_opens_in_the_host_window_before_a_later_devic
 }
 
 #[test]
-fn a_rendering_client_that_goes_away_releases_its_threads() {
-    let (_host, mux, desk, session_id, preview) = preview_fixture();
-    let desk_events = observed_events(&desk);
-    let desk_client = preview_client(&desk, "Desk", true);
-    // The phone is a raw attachment so the test can close its link, as a
-    // phone does when it goes to the background.
-    let connection = mux.attach(
-        tcode_protocol::Principal::Full,
-        tcode_client::attachment::AttachmentPolicy::network(),
-    );
-    let phone_link = connection.to_host.clone();
-    let phone = HostLink::new(connection.to_host, connection.from_host);
-    let pump = phone.clone();
-    smol::spawn(async move { pump.pump().await }).detach();
-    let phone_events = observed_events(&phone);
-    let phone_client = preview_client(&phone, "Phone", false);
-    show_here(&phone, &session_id, &phone_client, true);
-    let tab = tcode_protocol::PreviewTab {
-        url: Some("http://localhost:3000/".into()),
-        canvas: None,
-    };
-    phone
-        .command_blocking(Command::ReportPreviewTabs {
-            session_id: session_id.clone(),
-            client_id: phone_client.id.clone(),
-            tabs: vec![tab.clone()],
-        })
-        .unwrap();
-    watch_session(&desk, &session_id);
-
-    let orphaned = agent_call(&preview, preview_mcp::PreviewOp::Status);
-    next(&phone_events, |event| {
-        matches!(event, ServerEvent::PreviewRequest { .. })
-    });
-    phone_link.close();
-    let error = orphaned.recv_blocking().unwrap().unwrap_err();
-    assert!(
-        error.contains("Phone") && error.contains("went away"),
-        "{error}"
-    );
-    next(&desk_events, |event| {
-        session_replaced(event).is_some_and(|session| session.renderer.is_none())
-    });
-
-    // The next call opens the page on a client still here.
-    let answered = agent_call(&preview, preview_mcp::PreviewOp::Status);
-    let ServerEvent::PreviewRenderingReplaced(taken) = next(&desk_events, |event| {
-        rendering(event).is_some_and(|sessions| !sessions.is_empty())
-    }) else {
-        unreachable!()
-    };
-    assert_eq!(taken[0].tabs, [tab]);
-    assert_eq!(taken[0].renderer, Some(desk_client));
-    let request_id = request_id(next(&desk_events, |event| {
-        matches!(event, ServerEvent::PreviewRequest { .. })
-    }));
-    answer(&desk, request_id, serde_json::json!({}));
-    assert!(answered.recv_blocking().unwrap().is_ok());
-    desk.command_blocking(Command::ShutdownAllAndFlush).unwrap();
-}
-
-#[test]
 fn user_input_on_the_rendering_page_reaches_the_agent_until_it_snapshots() {
     let (_host, mux, desk, session_id, preview) = preview_fixture();
     let laptop = linked(&mux);

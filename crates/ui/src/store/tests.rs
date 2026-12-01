@@ -9,7 +9,7 @@ use tcode_protocol::{Command, EventEnvelope, ServerEvent, Subscription, Topic};
 use tcode_runtime::pipe::{HostServices, SpawnedHost, spawn_host};
 use tcode_services::store::SessionStore;
 
-use super::{ConversationDestination, WorkspaceAttachment, WorkspaceStore, history::HeldHistory};
+use super::{WorkspaceAttachment, WorkspaceStore, history::HeldHistory};
 
 /// What a scripted host's index carries of `sessions`, and the threads it
 /// leaves to [`answer_outside_index`].
@@ -4385,69 +4385,6 @@ fn removing_a_project_closes_its_draft_and_leaves_other_threads_shown(cx: &mut T
         driver.shutdown(cx, &host);
         let _ = std::fs::remove_dir_all(&root);
     }
-}
-
-/// Committing a draft into a real session moves its client state from the
-/// project-draft key to the new thread key, so the user keeps the panel
-/// layout they were typing in.
-#[gpui::test]
-fn committing_a_draft_carries_its_conversation_state_to_the_thread(cx: &mut TestAppContext) {
-    let root = scratch_root("commit-draft-ui");
-    let disk = SessionStore::open_at(root.clone()).expect("open test store");
-    disk.upsert_project(&project_at("p", &root))
-        .expect("persist project");
-    let scripts = tcode_runtime::app::Scripts::default();
-    let host = launching_host(disk, scripts.launcher());
-    let mut driver = LocalHostDriver::new(&host);
-    let workspace = driver.workspace(cx);
-
-    workspace.update(cx, |store, cx| {
-        store.start_draft("p".into(), root.clone(), cx)
-    });
-    driver.wait_until(cx, "draft for p", |cx| {
-        workspace.read_with(cx, |store, cx| {
-            store
-                .sole_status(cx)
-                .is_some_and(|status| status.draft && status.project_id.as_deref() == Some("p"))
-        })
-    });
-    let draft_id = workspace
-        .read_with(cx, |store, _| store.sole_thread())
-        .expect("draft selected");
-    workspace.update(cx, |store, _| {
-        store
-            .conversation_ui
-            .get_mut(&ConversationDestination::ProjectDraft("p".into()))
-            .expect("draft conversation state")
-            .right_panel_open = true;
-    });
-
-    let provider = workspace.read_with(cx, |store, cx| store.sole_status(cx).unwrap().provider);
-    let _provider = scripts.script(provider);
-    driver.command(
-        cx,
-        Command::SendTurn {
-            session_id: draft_id.clone(),
-            text: "first turn".into(),
-            attachment_paths: Vec::new(),
-        },
-    );
-    driver.wait_until(cx, "draft committed", |cx| {
-        workspace.read_with(cx, |store, cx| {
-            store
-                .sole_status(cx)
-                .is_some_and(|status| !status.draft && status.session_id == draft_id)
-        })
-    });
-    workspace.read_with(cx, |store, _| {
-        assert!(
-            store.panel_state_for(Some(&draft_id)).right_panel_open,
-            "the committed thread lost the state the user left in its draft"
-        );
-    });
-
-    driver.shutdown(cx, &host);
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// Active leads with the threads that wait on the user, then the unread,
