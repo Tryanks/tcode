@@ -16,7 +16,7 @@ pub(super) fn builder<'a>(
         // Cookies are scoped by hostname, not by our allocated viewing ports.
         Ok(builder.with_incognito(true))
     }
-    // lb-wry gives WebKitGTK's ephemeral context a custom proxy with no
+    // wry gives WebKitGTK's ephemeral context a custom proxy with no
     // ignored hosts, so loopback goes through the bridge too.
     #[cfg(target_os = "linux")]
     {

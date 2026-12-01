@@ -173,7 +173,7 @@ mod imp {
             };
             let _ = tx.try_send(result);
         });
-        // lb-wry's iOS WKWebView binding declares no snapshot method, and
+        // wry's iOS WKWebView binding declares no snapshot method, and
         // objc2-web-kit's configuration is macOS only.
         unsafe {
             let configuration: Option<objc2::rc::Retained<objc2::runtime::AnyObject>> =

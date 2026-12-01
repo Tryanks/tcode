@@ -56,7 +56,6 @@ native-preview = [
     "dep:gtk-dlopen",
     "dep:windows-core",
     "dep:windows",
-    "dep:gpui-windows-core",
     "dep:tempfile",
 ]
 # System dictation in the composer, including ClientHost recognizers.
@@ -77,8 +76,8 @@ tcode-client = { path = "../client" }
 tcode-core = { path = "../core", default-features = false }
 tcode-protocol = { path = "../protocol", default-features = false }
 qrcode = { version = "0.15", default-features = false, features = ["svg"] }
-gpui = { package = "gpui-fast", version = "0.1.19", default-features = false }
-gpui-base = { version = "0.11.0", features = ["gpui-fast"] }
+gpui = { package = "gpui-fast", version = "0.1.20", default-features = false }
+gpui-base = { version = "0.12.0", default-features = false, features = ["gpui-fast"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
 base64 = "0.23"
 async-channel = "2"
@@ -109,7 +108,7 @@ web-time = "1"
 # iOS off), so it is left to the composition roots.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 tcode-traverse = { path = "../traverse", default-features = false, optional = true }
-reqwest-client = { package = "gpui-pre-reqwest-client", version = "=0.3.14" }
+reqwest-client = { package = "gpui-pre-reqwest-client", version = "=0.3.15" }
 # Android apps do not have the Unix certificate files used by native-roots discovery.
 reqwest = { package = "gpui-pre-reqwest", version = "=0.12.15", default-features = false, features = ["rustls-tls-webpki-roots"] }
 
@@ -117,9 +116,9 @@ reqwest = { package = "gpui-pre-reqwest", version = "=0.12.15", default-features
 # the GPUI window, so its whole dependency set is target-scoped. Windows drives
 # WebView2 itself (`preview_panel::webview2`).
 [target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "ios"))'.dependencies]
-gpui-kit = { version = "0.11.0", default-features = false, features = ["gpui-fast"], optional = true }
-gpui-webview = { version = "0.11.0", features = ["gpui-fast"], optional = true }
-wry = { version = "0.53.3", package = "lb-wry", features = ["mac-proxy"], optional = true }
+gpui-kit = { version = "0.12.0", default-features = false, features = ["gpui-fast"], optional = true }
+gpui-webview = { version = "0.12.0", default-features = false, features = ["gpui-fast"], optional = true }
+wry = { version = "0.57.3", optional = true }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", target_os = "ios"))'.dependencies]
 raw-window-handle = { version = "0.6", features = ["std"] }
@@ -158,9 +157,9 @@ features = ["WKContentWorld", "WKNavigationDelegate", "WKNavigationAction", "WKF
 optional = true
 
 # The WebKitGTK load-failure signals behind `preview_status.load_error`. Pinned
-# to the version lb-wry resolves, so both drive the same WebKit objects.
+# to the version wry resolves, so both drive the same WebKit objects.
 [target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = { version = "=2.0.1", optional = true }
+webkit2gtk = { version = "=2.0.2", optional = true }
 # WebKitGTK's snapshots are cairo surfaces; the version webkit2gtk resolves.
 cairo-rs = { version = "0.18", features = ["png"], optional = true }
 # The X error trap that keeps a released webview from exiting the process.
@@ -174,10 +173,11 @@ gtk-dlopen = { path = "../platform/gtk-dlopen", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 tempfile = { version = "3", optional = true }
-# The version lb-wry resolves elsewhere, and the `windows` release it binds.
-webview2-com = { version = "0.38.2", optional = true }
-windows-core = { version = "0.61", optional = true }
-windows = { version = "0.61", optional = true, features = [
+# The `windows` release webview2-com binds, which gpui-fast-windows also binds,
+# so the portal's visual crosses between them as the same type.
+webview2-com = { version = "0.39", optional = true }
+windows-core = { version = "0.62", optional = true }
+windows = { version = "0.62", optional = true, features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Direct2D_Common",
@@ -187,13 +187,11 @@ windows = { version = "0.61", optional = true, features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
-# The release gpui-fast-windows hands a native surface's visual in.
-gpui-windows-core = { package = "windows-core", version = "0.62", optional = true }
 
 [dev-dependencies]
 criterion = "0.8"
-gpui = { package = "gpui-fast", version = "0.1.19", default-features = false, features = ["test-support"] }
-gpui_platform = { package = "gpui-fast-platform", version = "0.1.19", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
+gpui = { package = "gpui-fast", version = "0.1.20", default-features = false, features = ["test-support"] }
+gpui_platform = { package = "gpui-fast-platform", version = "0.1.20", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
 smol = "2"
 tcode-runtime = { path = "../runtime", features = ["test-support"] }
 # dump-create is only needed by examples/sanitize_syntaxes.rs and the syntax-set
@@ -205,7 +203,6 @@ syntect = { version = "5.3.0", default-features = false, features = ["parsing", 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 tcode-traverse = { path = "../traverse", features = ["native"] }
 tcode-services = { path = "../services" }
-resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 
 [[bench]]
 name = "markdown_perf"
@@ -214,14 +211,10 @@ harness = false
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", target_os = "android", target_os = "ios"))'.dependencies]
 preview-mcp = { path = "../preview-mcp", optional = true }
 
-# fontdb 0.23's `load_system_fonts()` leaves iOS (falls into the Linux branch)
-# and Android (no-op) with an empty font database, so GPUI's `SvgRenderer` drops
-# every SVG `<text>` node on mobile; rasterize SVG with a fontdb populated from
-# the mobile OS font directories instead.
-[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
-resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
-
 [target.'cfg(target_os = "android")'.dependencies]
+# fontdb loads no system fonts on Android; `html::raster::android` reads them
+# with the resvg release and features GPUI's `SvgRenderer` uses.
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 gpui-android = { path = "../platform/gpui-android", optional = true }
 futures = "0.3"
 

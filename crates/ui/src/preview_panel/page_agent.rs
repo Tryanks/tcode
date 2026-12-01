@@ -4,7 +4,7 @@
 //! navigation, failed loads, new-window requests, and the console where the
 //! engine reports it itself.
 //!
-//! Gap: gpui-webview and lb-wry expose neither script worlds, nor failed
+//! Gap: gpui-webview and wry expose neither script worlds, nor failed
 //! navigations, nor console events, so this reaches each engine
 //! directly; their initialization scripts and IPC handler run in the page's
 //! own world, where the page could see and spoof them.
@@ -65,7 +65,7 @@ mod imp {
 
     thread_local! {
         /// The pages whose navigation delegate callbacks, plain IMPs on
-        /// lb-wry's class, report here; keyed by the WKWebView.
+        /// wry's class, report here; keyed by the WKWebView.
         static PAGES: RefCell<HashMap<usize, Events>> = RefCell::new(HashMap::new());
     }
 
@@ -120,10 +120,11 @@ mod imp {
         }
     }
 
-    /// lb-wry's callbacks, built into the page before it exists: the end of
-    /// a navigation, which no delegate method Tcode can add to lb-wry's class
+    /// wry's callbacks, built into the page before it exists: the end of
+    /// a navigation, which no delegate method Tcode can add to wry's class
     /// reports, and a request for a new window, which loads in this page.
-    /// iOS: lb-wry has no UI delegate there, so such a request does nothing.
+    /// iOS: wry's UI delegate has no new-window method there, so such a
+    /// request does nothing.
     pub(crate) fn observe<'a>(
         builder: wry::WebViewBuilder<'a>,
         events: &Events,
@@ -222,7 +223,7 @@ mod imp {
     /// as the JSON text the page made of it, empty for `undefined`, or what
     /// WebKit said went wrong.
     ///
-    /// Gap: lb-wry's evaluation callback gives WebKit's result object to
+    /// Gap: wry's evaluation callback gives WebKit's result object to
     /// `NSJSONSerialization`, which raises on a value JSON has no form for (a
     /// NaN, an infinity, a `Date`), and that exception ends the process; it
     /// also drops the error WebKit reports. So the page makes the JSON, which
@@ -273,10 +274,11 @@ mod imp {
         PAGES.with_borrow_mut(|pages| pages.remove(&key(raw)));
     }
 
-    /// lb-wry's `WryNavigationDelegate` implements navigation policy,
-    /// `didCommit` and `didFinish` only, so nothing observes a navigation
-    /// starting or failing. Add the missing callbacks to its class — once for
-    /// the process, and only where a future lb-wry does not define them.
+    /// wry's `WryNavigationDelegate` implements navigation policy,
+    /// `didCommit`, `didFinish`, downloads and content-process termination
+    /// only, so nothing observes a navigation starting or failing. Add the
+    /// missing callbacks to its class — once for the process, and only where
+    /// a future wry does not define them.
     fn observe_navigation(raw: &wry::WebView) {
         static PATCHED: std::sync::Once = std::sync::Once::new();
 
@@ -799,7 +801,7 @@ mod imp {
         fn jsc_value_to_string(value: *mut std::ffi::c_void) -> *mut std::ffi::c_char;
     }
 
-    /// lb-wry's new-window callback, built into the page before it exists:
+    /// wry's new-window callback, built into the page before it exists:
     /// what a page opens loads in this page. `load-changed` reports
     /// navigations directly.
     pub(crate) fn observe<'a>(
@@ -905,13 +907,13 @@ mod imp {
         }
     }
 
-    // `run_javascript_in_world` is deprecated from WebKitGTK 2.40, whose
-    // replacement lb-wry's webkit2gtk features leave out.
-    #[allow(deprecated)]
     pub(crate) fn stop(raw: &wry::WebView) {
         raw.webview().stop_loading();
     }
 
+    // `run_javascript_in_world` is deprecated from WebKitGTK 2.40, whose
+    // replacement wry's webkit2gtk features leave out.
+    #[allow(deprecated)]
     pub(crate) fn run(raw: &wry::WebView, script: &str) {
         raw.webview()
             .run_javascript_in_world(script, WORLD, None::<&gio::Cancellable>, |result| {

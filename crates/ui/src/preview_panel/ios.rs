@@ -1,4 +1,4 @@
-//! The iOS child's frame. lb-wry's `set_bounds` places a child only on macOS
+//! The iOS child's frame. wry's `set_bounds` places a child only on macOS
 //! and does nothing on iOS, and gpui-webview has no UIKit composition surface,
 //! so gpui-webview never moves the WKWebView there. Tcode sets the UIKit frame
 //! itself; GPUI's window coordinates are the host view's points.
@@ -8,7 +8,7 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_ui_kit::UIViewAutoresizing;
 use wry::WebViewExtIOS as _;
 
-/// lb-wry sizes a new child to the whole host view and lets it stretch with
+/// wry sizes a new child to the whole host view and lets it stretch with
 /// it; GPUI layout is the only thing that may size it.
 pub(super) fn adopt(raw: &wry::WebView) {
     raw.webview().setAutoresizingMask(UIViewAutoresizing::None);

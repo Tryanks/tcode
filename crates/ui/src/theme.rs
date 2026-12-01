@@ -474,8 +474,9 @@ pub(crate) fn apply_theme(mode: crate::settings::ThemeMode, window: &mut Window,
 ///   that is not installed the first of its fallbacks to be found is the
 ///   embedded monospace Lilex;
 /// - on Android it is Roboto as read from `/system/fonts`, and a device
-///   without a family of that name has none of GPUI's fallbacks either, which
-///   panics.
+///   without a family of that name has none of GPUI's fallbacks either; GPUI
+///   then draws with a font that already resolved, and panics when the
+///   interface font is the first it is asked for.
 fn interface_font(family: String) -> String {
     #[cfg(not(any(target_vendor = "apple", target_os = "windows")))]
     if family == ".SystemUIFont" {
