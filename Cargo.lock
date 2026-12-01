@@ -6182,7 +6182,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-rustls",
- "tokio-rustls-acme",
+ "tokio-rustls-acme 0.10.0",
  "tokio-util",
  "tokio-websockets",
  "toml 1.2.3+spec-1.1.0",
@@ -12145,7 +12145,7 @@ dependencies = [
  "tcode-traverse",
  "tokio",
  "tokio-rustls",
- "tokio-rustls-acme",
+ "tokio-rustls-acme 0.11.0",
  "toml 1.2.3+spec-1.1.0",
  "tower",
  "tracing",
@@ -12531,6 +12531,36 @@ dependencies = [
  "time",
  "tokio",
  "tokio-rustls",
+ "webpki-roots 1.0.12",
+ "x509-parser",
+]
+
+[[package]]
+name = "tokio-rustls-acme"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e2e2a210c9601ec39aded15a23beba9b2a7be8a41b6615798a20892cac3562e8"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "futures-core",
+ "n0-future",
+ "num-bigint 0.4.8",
+ "pem",
+ "rcgen",
+ "reqwest",
+ "ring",
+ "rustls",
+ "rustls-webpki",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "url",
  "webpki-roots 1.0.12",
  "x509-parser",
 ]
