@@ -27,6 +27,11 @@ updates:
         update-types: ["version-update:semver-minor"]
       - dependency-name: gtk
         update-types: ["version-update:semver-minor"]
+      # crates/ui's Android SVG rasterizer uses the resvg release GPUI's
+      # SvgRenderer uses, so the app carries one resvg, fontdb and usvg.
+      # Lift with gpui-fast.
+      - dependency-name: resvg
+        update-types: ["version-update:semver-minor"]
       # crates/platform/gpui-ios caps libc below 0.2.190, which gates dyld
       # bindings and in6_ifreq to macOS (#668). Lift with that cap.
       - dependency-name: libc
