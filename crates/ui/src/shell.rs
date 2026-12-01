@@ -783,6 +783,8 @@ pub struct AppShell {
     /// Opens the workspace's new members once the saved machines say who
     /// they are.
     _saved_hosts: Option<Task<()>>,
+    /// Delivers files dropped onto the browser window to the pane beneath them.
+    _dropped_files: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -1012,6 +1014,7 @@ impl AppShell {
             layout_flipped: false,
             layout_reflow: None,
             _saved_hosts: None,
+            _dropped_files: None,
             _subscriptions: subscriptions,
             setup,
         };
@@ -1035,6 +1038,20 @@ impl AppShell {
                     if this
                         .update_in(cx, |shell, window, cx| {
                             shell.on_saved_hosts_changed(window, cx)
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+            })
+        });
+        shell._dropped_files = shell.client.dropped_files().map(|drops| {
+            cx.spawn_in(window, async move |this, cx| {
+                while let Ok(dropped) = drops.recv().await {
+                    if this
+                        .update_in(cx, |shell, window, cx| {
+                            shell.on_dropped_files(dropped, window, cx)
                         })
                         .is_err()
                     {
