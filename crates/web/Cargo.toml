@@ -17,6 +17,7 @@ gpui = { package = "gpui-fast", version = "0.1.19", default-features = false }
 # rather than enabling the web backend's multithreaded default.
 gpui_web = { package = "gpui-fast-web", version = "0.1.19", default-features = false }
 console_error_panic_hook = "0.1"
+tcode-core = { path = "../core", default-features = false }
 tcode-protocol = { path = "../protocol", default-features = false }
 tcode-client = { path = "../client" }
 tcode-ui = { path = "../ui", default-features = false }
@@ -27,10 +28,11 @@ wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "=0.4.80"
 js-sys = "=0.3.107"
 web-sys = { version = "=0.3.107", features = [
-    "console", "Window", "Performance", "Document", "Element", "HtmlCanvasElement", "HtmlAnchorElement", "Node",
+    "console", "Window", "Performance", "Document", "Element", "DomRect", "HtmlCanvasElement", "HtmlAnchorElement", "Node",
     "MutationObserver", "MutationObserverInit", "MutationRecord", "NodeList",
     "Location", "Navigator", "Storage", "WebSocket", "Event", "EventTarget", "MessageEvent",
     "Blob", "BlobPropertyBag", "Url", "File", "FileList", "HtmlInputElement",
+    "DragEvent", "DataTransfer", "DataTransferItem", "DataTransferItemList",
     "AbortController", "AbortSignal", "Request", "RequestInit", "Response", "Headers",
     "ReadableStream", "ReadableStreamDefaultReader",
     "PointerEvent", "MouseEvent", "UiEvent", "HtmlElement", "HtmlTextAreaElement", "VisualViewport",

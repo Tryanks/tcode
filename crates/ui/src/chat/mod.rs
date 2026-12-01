@@ -357,6 +357,22 @@ impl ChatView {
         }
     }
 
+    /// Forward files delivered through [`tcode_client::host::ClientHost::dropped_files`]
+    /// to this conversation's composer when it is mounted.
+    pub(crate) fn add_dropped_entries(
+        &mut self,
+        entries: Vec<tcode_client::host::DroppedEntry>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.composer_drawn {
+            return;
+        }
+        self.composer.update(cx, |composer, cx| {
+            composer.add_dropped_entries(entries, window, cx)
+        });
+    }
+
     /// The thread's terminal workspace. Compact windows have no room to split
     /// it under the timeline, so the shell shows this same entity as its own
     /// destination rather than compiling the portable terminal away.
