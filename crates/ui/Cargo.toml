@@ -214,7 +214,7 @@ preview-mcp = { path = "../preview-mcp", optional = true }
 [target.'cfg(target_os = "android")'.dependencies]
 # fontdb loads no system fonts on Android; `html::raster::android` reads them
 # with the resvg release and features GPUI's `SvgRenderer` uses.
-resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 gpui-android = { path = "../platform/gpui-android", optional = true }
 futures = "0.3"
 
