@@ -1,6 +1,6 @@
 use tcode_client::host::{
-    ClientHost, ClientPreferences, DeviceIdentity, FileFailure, HostFuture, PickedFile, Transport,
-    persistent_device_id,
+    ClientHost, ClientPreferences, DeviceIdentity, DroppedFiles, FileFailure, HostFuture,
+    PickedFile, Transport, persistent_device_id,
 };
 use tcode_client::pairing::PairedHost;
 use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
@@ -8,13 +8,24 @@ use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
 /// A browser tab served by a machine's browser listener. It is signed in
 /// with that machine's password before the shell starts (`auth.mjs`), so
 /// the one record in `tcode.hosts` is the machine that served the page.
-pub struct WebHost;
+#[derive(Default)]
+pub struct WebHost {
+    dropped_files: Option<async_channel::Receiver<DroppedFiles>>,
+}
+
+impl WebHost {
+    pub(crate) fn with_dropped_files(dropped_files: async_channel::Receiver<DroppedFiles>) -> Self {
+        Self {
+            dropped_files: Some(dropped_files),
+        }
+    }
+}
 
 pub(crate) fn window() -> web_sys::Window {
     web_sys::window().expect("tcode-web requires a browser window")
 }
 
-fn js_error(error: JsValue) -> String {
+pub(crate) fn js_error(error: JsValue) -> String {
     error.as_string().unwrap_or_else(|| format!("{error:?}"))
 }
 
@@ -240,6 +251,10 @@ impl ClientHost for WebHost {
                 )
             })
         })
+    }
+
+    fn dropped_files(&self) -> Option<async_channel::Receiver<DroppedFiles>> {
+        self.dropped_files.clone()
     }
 
     fn supports_artifact_delivery(&self) -> bool {

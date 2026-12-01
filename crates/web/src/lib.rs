@@ -1,6 +1,7 @@
 //! Browser shell. Native workspace builds intentionally compile an empty lib.
 #![cfg(target_family = "wasm")]
 
+mod drop;
 mod host;
 mod keyboard;
 mod transport;
@@ -88,7 +89,8 @@ pub async fn start(canvas_id: &str) -> Result<(), JsValue> {
     console_error_panic_hook::set_once();
     gpui_web::init_logging();
     prepare_canvas(canvas_id)?;
-    let host = Rc::new(WebHost);
+    let (dropped_tx, dropped_rx) = async_channel::unbounded();
+    let host = Rc::new(WebHost::with_dropped_files(dropped_rx));
     // The login page already signed this browser in with the serving
     // machine; the shell reopens that record.
     let initial = tcode_ui::last_host_target(host.as_ref());
@@ -154,6 +156,7 @@ pub async fn start(canvas_id: &str) -> Result<(), JsValue> {
         });
     APPLICATION.with(|slot| *slot.borrow_mut() = Some(application));
     keyboard::install();
+    drop::install(canvas_id.to_owned(), dropped_tx);
     Ok(())
 }
 
@@ -164,7 +167,7 @@ pub async fn debug_connect() -> String {
     if !started {
         return serde_json::json!({"error":"call start first"}).to_string();
     }
-    let host = WebHost;
+    let host = WebHost::default();
     let saved = match host.load_hosts() {
         Ok(saved) => saved,
         Err(error) => return serde_json::json!({"error": error.to_string()}).to_string(),

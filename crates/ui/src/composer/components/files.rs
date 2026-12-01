@@ -484,6 +484,70 @@ impl Composer {
         self.push_file(name, false, true, Some(path), None, FileState::Ready);
     }
 
+    fn add_picked_file(
+        &mut self,
+        file: tcode_client::host::PickedFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mime = if is_image_attachment(&file.mime) {
+            file.mime
+        } else {
+            mime_from_path(Path::new(&file.name))
+        };
+        if is_image_attachment(&mime) {
+            self.add_image_bytes(file.name, mime, file.bytes, window, cx);
+        } else {
+            self.add_file_bytes(file.name, file.bytes, window, cx);
+        }
+    }
+
+    /// Attach files delivered by a platform drop bridge (the browser), reporting
+    /// dropped folders and unreadable or oversized files beside accepted ones.
+    pub(crate) fn add_dropped_entries(
+        &mut self,
+        entries: Vec<tcode_client::host::DroppedEntry>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.interactive(cx) {
+            return;
+        }
+        for entry in entries {
+            match entry {
+                tcode_client::host::DroppedEntry::File(file) => {
+                    self.add_picked_file(file, window, cx);
+                }
+                tcode_client::host::DroppedEntry::Directory { name } => {
+                    window.push_notification(
+                        Notification::error(crate::tr!("attach.directory_remote", name = name)),
+                        cx,
+                    );
+                }
+                tcode_client::host::DroppedEntry::TooLarge { name } => {
+                    window.push_notification(
+                        Notification::error(crate::tr!(
+                            "attach.file_too_large",
+                            name = name,
+                            limit = format_size(MAX_UPLOAD_BYTES)
+                        )),
+                        cx,
+                    );
+                }
+                tcode_client::host::DroppedEntry::Unreadable { name, error } => {
+                    window.push_notification(
+                        Notification::error(
+                            crate::tr!("attach.read_failed", name = name, error = error)
+                                .into_owned(),
+                        ),
+                        cx,
+                    );
+                }
+            }
+        }
+        self.focus(window, cx);
+    }
+
     /// Open the platform's file picker and add what it returns.
     pub(in super::super) fn pick_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let host = cx.global::<crate::remote::ClientAttachment>().host();
@@ -492,16 +556,7 @@ impl Composer {
             let _ = this.update_in(cx, |composer, window, cx| match picked {
                 Ok(files) => {
                     for file in files {
-                        let mime = if is_image_attachment(&file.mime) {
-                            file.mime
-                        } else {
-                            mime_from_path(Path::new(&file.name))
-                        };
-                        if is_image_attachment(&mime) {
-                            composer.add_image_bytes(file.name, mime, file.bytes, window, cx);
-                        } else {
-                            composer.add_file_bytes(file.name, file.bytes, window, cx);
-                        }
+                        composer.add_picked_file(file, window, cx);
                     }
                 }
                 Err(error) => window.push_notification(
