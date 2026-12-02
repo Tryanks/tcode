@@ -224,11 +224,13 @@ impl CatalogModel {
         })
     }
 
-    /// Tokens of the default context window selection.
+    /// Tokens of the window the bare slug opens with no selection.
     pub(crate) fn default_context_window(&self) -> Option<u64> {
         self.runtime.fixed_context_window_tokens.or_else(|| {
-            let default = self.default_select("contextWindow")?;
-            self.runtime.context_window_tokens.get(default).copied()
+            match self.default_select("contextWindow")? {
+                AUTO_WINDOW => self.largest_context_window(),
+                default => self.runtime.context_window_tokens.get(default).copied(),
+            }
         })
     }
 
@@ -364,6 +366,55 @@ fn descriptor(option: &Value, skipped: &mut Vec<String>) -> Option<OptionDescrip
 /// settings schema of Claude Code 2.1.322.
 const AUTO_COMPACT_MINIMUM: u64 = 100_000;
 
+/// The `contextWindow` preset that sends Claude Code no window, so the CLI
+/// runs at its own: since 2.1.334 its `auto` setting, which compacts a 1M
+/// model near 400k, or the size `/autocompact` saved.
+pub(crate) const AUTO_WINDOW: &str = "auto";
+
+/// Make [`AUTO_WINDOW`] the default of a selector whose default sends no
+/// window, which is one whose default is the model's largest: naming that
+/// size as the default would claim a window the CLI may not run at.
+fn offer_auto_window(options: &mut [OptionDescriptor], runtime: &ClaudeCodeProfile) {
+    let Some(OptionDescriptor::Select {
+        options,
+        default_value,
+        ..
+    }) = options.iter_mut().find(|option| {
+        matches!(option, OptionDescriptor::Select { id, .. } if id == crate::context_window::OPTION_ID)
+    })
+    else {
+        return;
+    };
+    let tokens = |value: &str| {
+        runtime
+            .fixed_context_window_tokens
+            .or_else(|| runtime.context_window_tokens.get(value).copied())
+    };
+    let largest = runtime
+        .fixed_context_window_tokens
+        .or_else(|| runtime.context_window_tokens.values().copied().max());
+    let default = default_value.as_deref().and_then(tokens);
+    if default.is_none() || default != largest {
+        return;
+    }
+    options.insert(
+        0,
+        SelectOption {
+            value: AUTO_WINDOW.into(),
+            label: "Auto".into(),
+            description: Some(
+                "Claude Code's own window: its auto setting, or the size /autocompact saved".into(),
+            ),
+            unavailable: None,
+            speed: None,
+            summary: None,
+            approval: None,
+            apply: None,
+        },
+    );
+    *default_value = Some(AUTO_WINDOW.into());
+}
+
 /// A `contextWindow` selector whose only preset is the model's fixed window.
 fn fixed_context_window_descriptor(tokens: u64) -> OptionDescriptor {
     let label = crate::context_window::format(tokens);
@@ -452,6 +503,7 @@ fn catalog_model(
     {
         options.push(fixed_context_window_descriptor(tokens));
     }
+    offer_auto_window(&mut options, &runtime);
     Ok(CatalogModel {
         spec: ModelSpec {
             is_default: defaults.get("chat").and_then(Value::as_str) == Some(slug.as_str()),
@@ -1014,6 +1066,19 @@ mod tests {
                     label: "Context Window".into(),
                     options: vec![
                         SelectOption {
+                            value: AUTO_WINDOW.into(),
+                            label: "Auto".into(),
+                            description: Some(
+                                "Claude Code's own window: its auto setting, or the size /autocompact saved"
+                                    .into(),
+                            ),
+                            unavailable: None,
+                            speed: None,
+                            summary: None,
+                            approval: None,
+                            apply: None,
+                        },
+                        SelectOption {
                             value: "200k".into(),
                             label: "200k".into(),
                             description: None,
@@ -1034,7 +1099,7 @@ mod tests {
                             apply: None,
                         },
                     ],
-                    default_value: Some("1m".into()),
+                    default_value: Some(AUTO_WINDOW.into()),
                     role: crate::OptionRole::ContextWindow,
                     apply: crate::ApplyTiming::Live,
                     recommended: None,
@@ -1057,23 +1122,38 @@ mod tests {
                 permissive: None,
             }
         );
-        // A fixed window still gets a selector, defaulting to that window.
+        // A fixed window still gets a selector, defaulting to the CLI's own.
         assert_eq!(
             catalog.model("test-fixed").unwrap().spec.options[2],
             OptionDescriptor::Select {
                 id: "contextWindow".into(),
                 label: "Context Window".into(),
-                options: vec![SelectOption {
-                    value: "1m".into(),
-                    label: "1M".into(),
-                    description: None,
-                    unavailable: None,
-                    speed: None,
-                    summary: None,
-                    approval: None,
-                    apply: None,
-                }],
-                default_value: Some("1m".into()),
+                options: vec![
+                    SelectOption {
+                        value: AUTO_WINDOW.into(),
+                        label: "Auto".into(),
+                        description: Some(
+                            "Claude Code's own window: its auto setting, or the size /autocompact saved"
+                                .into(),
+                        ),
+                        unavailable: None,
+                        speed: None,
+                        summary: None,
+                        approval: None,
+                        apply: None,
+                    },
+                    SelectOption {
+                        value: "1m".into(),
+                        label: "1M".into(),
+                        description: None,
+                        unavailable: None,
+                        speed: None,
+                        summary: None,
+                        approval: None,
+                        apply: None,
+                    },
+                ],
+                default_value: Some(AUTO_WINDOW.into()),
                 role: crate::OptionRole::ContextWindow,
                 apply: crate::ApplyTiming::Live,
                 recommended: None,

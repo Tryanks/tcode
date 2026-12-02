@@ -84,10 +84,21 @@ impl Render for ContextWindowDialog {
             return div().into_any_element();
         };
         let states = OptionStates::of(&composer);
-        let selected = states.running(&id).and_then(context_window::parse_tokens);
-        let pending = states.pending(&id).and_then(context_window::parse_tokens);
+        let running = states.running(&id);
+        let requested = states.pending(&id);
+        let selected = running.and_then(context_window::parse_tokens);
+        let pending = requested.and_then(context_window::parse_tokens);
         let note = states.unconfirmed_note(&id);
         let tokens_of = |value: &str| context_window::parse_tokens(&serde_json::json!(value));
+        // A preset is named by its value, or by its size when it has one: a
+        // custom size equal to a preset is that preset.
+        let names = |value: Option<&serde_json::Value>, option: &str| {
+            value.is_some_and(|value| {
+                value.as_str() == Some(option)
+                    || tokens_of(option)
+                        .is_some_and(|tokens| context_window::parse_tokens(value) == Some(tokens))
+            })
+        };
         let is_custom = |tokens: Option<u64>| {
             tokens.is_some_and(|tokens| {
                 !options
@@ -136,10 +147,10 @@ impl Render for ContextWindowDialog {
             if default_value.as_deref() == Some(option.value.as_str()) {
                 label.push_str(&default_suffix);
             }
-            if pending.is_some() && tokens_of(&option.value) == pending {
+            if names(requested, &option.value) {
                 label.push_str(&pending_suffix);
             }
-            let checked = selected.is_some() && tokens_of(&option.value) == selected;
+            let checked = names(running, &option.value);
             let store = self.store.clone();
             let session_id = self.session_id.clone().unwrap_or_default();
             let value = option.value.clone();
