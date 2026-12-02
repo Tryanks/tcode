@@ -1258,4 +1258,54 @@ fn a_rewind_divider_offers_what_its_harness_keeps(cx: &mut TestAppContext) {
             "completing the command clears the folded work log spinner"
         );
     }
+
+    #[gpui::test]
+    fn plan_mode_entered_discloses_multiline_reason_on_click(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, VisualTestContext, px, size};
+
+        let mut timeline = Timeline::default();
+        timeline.turns = vec![TurnMeta::default()];
+        timeline.entries.extend([
+            entry("user-0", user_item("Run the roadmap")),
+            entry(
+                "plan-0",
+                EntryContent::Item(ItemContent::Plan {
+                    markdown: "# Step 1\n\nImplement parser.".into(),
+                }),
+            ),
+            entry(
+                "enter-0",
+                EntryContent::Item(ItemContent::PlanModeEntered {
+                    reason: Some("Verification failed twice:\n1. Foo failed\n2. Bar failed".into()),
+                }),
+            ),
+            entry("assistant-0", assistant("Re-planning now.")),
+        ]);
+
+        let thread = ScriptedThread::new(cx, log_of(&timeline), 0, false);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let (_view, cx) = thread.open(cx);
+        let cx: &mut VisualTestContext = cx;
+        cx.simulate_resize(size(px(900.), px(900.)));
+        thread.deliver(cx);
+        draw_settled(cx);
+
+        assert!(
+            cx.debug_bounds("plan-card-plan-0").is_some(),
+            "plan card renders outside the work log"
+        );
+        let collapsed = cx
+            .debug_bounds("plan-mode-entered-enter-0")
+            .expect("plan mode entered line renders in the timeline");
+
+        cx.simulate_click(collapsed.center(), Modifiers::default());
+        draw_settled(cx);
+        let expanded = cx
+            .debug_bounds("plan-mode-entered-enter-0")
+            .expect("plan mode entered line stays visible after clicking");
+        assert!(
+            expanded.size.height > collapsed.size.height,
+            "clicking a multi-line plan mode handback opens its disclosure body ({collapsed:?} -> {expanded:?})"
+        );
+    }
 }

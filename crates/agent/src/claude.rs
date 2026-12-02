@@ -1798,6 +1798,9 @@ pub(crate) enum ToolItem {
     Plan {
         markdown: String,
     },
+    PlanModeEntered {
+        input: Value,
+    },
     Subagent {
         agent_type: String,
         description: String,
@@ -1822,6 +1825,11 @@ impl ToolItem {
                     markdown: markdown.clone(),
                 },
                 ItemContent::Plan { markdown },
+            )
+        } else if name == ENTER_PLAN_MODE {
+            (
+                ToolItem::PlanModeEntered { input },
+                ItemContent::PlanModeEntered { reason: None },
             )
         } else if is_command_tool(&name) {
             let command = input
@@ -1936,6 +1944,20 @@ impl ToolItem {
                 }
             }
             ToolItem::Plan { markdown } => ItemContent::Plan { markdown },
+            ToolItem::PlanModeEntered { input } => {
+                if is_error {
+                    ItemContent::ToolCall {
+                        image_reads: images,
+                        name: ENTER_PLAN_MODE.to_owned(),
+                        input,
+                        output: (!text.is_empty()).then_some(text),
+                        status,
+                        family: None,
+                    }
+                } else {
+                    ItemContent::PlanModeEntered { reason: None }
+                }
+            }
             ToolItem::Subagent {
                 agent_type,
                 description,

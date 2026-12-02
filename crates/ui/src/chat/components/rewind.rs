@@ -760,6 +760,7 @@ fn removed_turns(key: &str, rewound: &Rewound, harness: &str, cx: &App) -> AnyEl
             }
             EntryContent::Item(ItemContent::AssistantMessage { text, .. })
             | EntryContent::Item(ItemContent::Plan { markdown: text })
+            | EntryContent::Item(ItemContent::PlanModeEntered { reason: Some(text) })
                 if !text.trim().is_empty() =>
             {
                 flush(&mut work, &mut rows);

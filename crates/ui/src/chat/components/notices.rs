@@ -578,21 +578,24 @@ pub(crate) fn rewind_failure(key: &str, label: String, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// What the harness said in the flow of a turn: a warning, or the request
-/// it tries again.
+/// What the harness said in the flow of a turn: a warning, the request it
+/// tries again, or entering plan mode.
 pub(crate) struct Said<'a> {
     pub(crate) key: &'a str,
     pub(crate) icon: IconName,
     pub(crate) tint: gpui::Hsla,
-    /// The harness's words, as said.
+    /// The one-line summary shown in the centred row.
     pub(crate) message: &'a str,
+    /// Full body shown when expanded; defaults to `message` when `None`.
+    pub(crate) body: Option<&'a str>,
     pub(crate) expanded: bool,
 }
 
 /// [`Said`] as a centred line of `tint`: the icon, then the words on one
-/// line. A line the column cuts short fades where it is cut and, pressed,
-/// opens on the words whole; one that fits shows them all and takes no
-/// press. A message that changes cross-fades to the next.
+/// line. A line the column cuts short (or whose full body has multiple lines)
+/// fades where it is cut and, pressed, opens on the words whole; one that fits
+/// on a single line shows them all and takes no press. A message that changes
+/// cross-fades to the next.
 pub(crate) fn said_line(
     said: Said<'_>,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -603,10 +606,13 @@ pub(crate) fn said_line(
         icon,
         tint,
         message,
+        body,
         expanded,
     } = said;
     let key = key.to_owned();
     let message = message.to_owned();
+    let detail = body.unwrap_or(&message).to_owned();
+    let multiline = detail.contains('\n');
     let motion = motion.clone();
     let on_toggle = std::rc::Rc::new(on_toggle);
     crate::motion::Sampled::new(move |window, cx| {
@@ -638,7 +644,7 @@ pub(crate) fn said_line(
                 .into_any_element(),
         ];
         let line_id = SharedString::from(format!("{key}-line"));
-        let line = if *cut.read(cx) || expanded {
+        let line = if *cut.read(cx) || multiline || expanded {
             let on_toggle = on_toggle.clone();
             crate::material::accessible_clickable(
                 h_flex(),
@@ -674,7 +680,7 @@ pub(crate) fn said_line(
                 window,
                 cx,
             )
-            .map(|fold| fold.fold(super::disclosure::disclosure_body(&key, &message, cx)));
+            .map(|fold| fold.fold(super::disclosure::disclosure_body(&key, &detail, cx)));
         v_flex()
             .id(SharedString::from(key.clone()))
             .debug_selector(selector(key.clone()))

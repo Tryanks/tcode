@@ -2760,6 +2760,58 @@ fn exit_plan_mode_shows_its_plan_and_takes_the_decision_natively() {
     );
 }
 
+#[test]
+fn enter_plan_mode_maps_to_plan_mode_entered_and_keeps_errors_visible() {
+    let mut mapper = Mapper::new();
+    let started = mapper.on_message(json!({"type":"assistant", "message": {
+        "content":[{"type":"tool_use", "id":"toolu_enter_ok", "name":"EnterPlanMode", "input":{}}]}}));
+    assert!(
+        started.iter().any(|event| matches!(
+            event,
+            AgentEvent::ItemStarted(ThreadItem {
+                id,
+                content: ItemContent::PlanModeEntered { reason: None },
+                ..
+            }) if id == "toolu_enter_ok"
+        )),
+        "{started:?}"
+    );
+    let completed = mapper.on_message(json!({"type":"user", "message": {"content":[
+        {"type":"tool_result", "tool_use_id":"toolu_enter_ok", "content":"Entered plan mode."}]}}));
+    assert!(
+        completed.iter().any(|event| matches!(
+            event,
+            AgentEvent::ItemCompleted(ThreadItem {
+                id,
+                content: ItemContent::PlanModeEntered { reason: None },
+                ..
+            }) if id == "toolu_enter_ok"
+        )),
+        "{completed:?}"
+    );
+
+    let _ = mapper.on_message(json!({"type":"assistant", "message": {
+        "content":[{"type":"tool_use", "id":"toolu_enter_err", "name":"EnterPlanMode", "input":{}}]}}));
+    let errored = mapper.on_message(json!({"type":"user", "message": {"content":[
+        {"type":"tool_result", "tool_use_id":"toolu_enter_err", "is_error": true, "content":"User declined."}]}}));
+    assert!(
+        errored.iter().any(|event| matches!(
+            event,
+            AgentEvent::ItemCompleted(ThreadItem {
+                id,
+                content: ItemContent::ToolCall {
+                    name,
+                    status: ItemStatus::Failed | ItemStatus::Declined,
+                    output: Some(output),
+                    ..
+                },
+                ..
+            }) if id == "toolu_enter_err" && name == "EnterPlanMode" && output == "User declined."
+        )),
+        "{errored:?}"
+    );
+}
+
 /// `control_cancel_request {request_id}` as Claude Code 2.1.322's SDK
 /// schema describes it: the sender no longer needs the answer to its own
 /// request, "for example a pending can_use_tool prompt after the turn was

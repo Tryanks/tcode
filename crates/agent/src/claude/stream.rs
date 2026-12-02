@@ -471,7 +471,10 @@ impl Mapper {
                 item @ (ToolItem::Command { .. }
                 | ToolItem::File { .. }
                 | ToolItem::Tool { .. }
-                | ToolItem::Plan { .. }) => item.finished(block, msg.get("tool_use_result")),
+                | ToolItem::Plan { .. }
+                | ToolItem::PlanModeEntered { .. }) => {
+                    item.finished(block, msg.get("tool_use_result"))
+                }
                 ToolItem::Subagent {
                     agent_type,
                     description,

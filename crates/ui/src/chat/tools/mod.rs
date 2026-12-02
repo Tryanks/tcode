@@ -211,7 +211,8 @@ pub(in crate::chat) fn family(entry: &TimelineEntry) -> Option<Family> {
         | ItemContent::UserMessage { .. }
         | ItemContent::AssistantMessage { .. }
         | ItemContent::Reasoning { .. }
-        | ItemContent::Plan { .. } => return None,
+        | ItemContent::Plan { .. }
+        | ItemContent::PlanModeEntered { .. } => return None,
     })
 }
 

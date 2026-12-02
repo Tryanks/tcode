@@ -50,6 +50,7 @@ pub(crate) enum Segment<'a> {
     User(&'a TimelineEntry),
     Assistant(&'a TimelineEntry),
     Plan(&'a TimelineEntry),
+    PlanModeEntered(&'a TimelineEntry),
     Visualize(&'a TimelineEntry),
     /// A call that linked a pull request to the thread, as its record.
     PullRequest(&'a TimelineEntry),
@@ -273,6 +274,9 @@ pub(crate) fn segment_entries<'a>(
             }
             EntryContent::Item(ItemContent::Plan { .. }) => {
                 single(&mut segments, &mut ranges, Segment::Plan(entry));
+            }
+            EntryContent::Item(ItemContent::PlanModeEntered { .. }) => {
+                single(&mut segments, &mut ranges, Segment::PlanModeEntered(entry));
             }
             EntryContent::ProviderRelay { .. } => {
                 single(&mut segments, &mut ranges, Segment::Relay(entry));
@@ -1078,6 +1082,12 @@ pub(crate) fn notice_keys(notice: &HostNotice, entry_id: &str) -> Vec<String> {
 /// row its notice renders as. Empty for an ordinary user message, which stays
 /// a plain bubble.
 pub(crate) fn disclosure_keys(content: &EntryContent, entry_id: &str) -> Vec<String> {
+    if matches!(
+        content,
+        EntryContent::Item(ItemContent::PlanModeEntered { reason: Some(_) })
+    ) {
+        return vec![format!("plan-mode-entered-{entry_id}")];
+    }
     user_notice(content).map_or_else(Vec::new, |notice| notice_keys(&notice, entry_id))
 }
 
@@ -1344,6 +1354,44 @@ pub(in crate::chat) mod tests {
         ));
         assert!(matches!(segments[4], Segment::Assistant(entry) if entry.id == "assistant-2"));
         assert!(matches!(segments[5], Segment::Error(entry) if entry.id == "error"));
+
+        let plan_flow = [
+            command("plan-read"),
+            entry(
+                "exit-plan",
+                EntryContent::Item(ItemContent::Plan {
+                    markdown: "1. Edit\n2. Test".into(),
+                }),
+            ),
+            command("exec-edit"),
+            entry(
+                "enter-plan",
+                EntryContent::Item(ItemContent::PlanModeEntered {
+                    reason: Some("Batch 1 complete".into()),
+                }),
+            ),
+            command("review-read"),
+        ];
+        let plan_segments = segment_entries(&plan_flow, false).flow;
+        assert!(matches!(
+            plan_segments.as_slice(),
+            [
+                Segment::ActivityRun(before_plan),
+                Segment::Plan(plan),
+                Segment::ActivityRun(during_exec),
+                Segment::PlanModeEntered(entered),
+                Segment::ActivityRun(after_enter),
+            ] if before_plan.len() == 1 && before_plan[0].id == "plan-read"
+                && plan.id == "exit-plan"
+                && during_exec.len() == 1 && during_exec[0].id == "exec-edit"
+                && entered.id == "enter-plan"
+                && after_enter.len() == 1 && after_enter[0].id == "review-read"
+        ));
+        assert_eq!(
+            disclosure_keys(&plan_flow[3].content, "enter-plan"),
+            vec!["plan-mode-entered-enter-plan"]
+        );
+
         let entries = [
             command("cmd"),
             entry(

@@ -36,6 +36,7 @@ fn is_provider_work(content: &EntryContent) -> bool {
             | ItemContent::Subagent { .. }
             | ItemContent::ImageRead { .. }
             | ItemContent::WebSearch { .. }
+            | ItemContent::PlanModeEntered { .. }
             | ItemContent::Other { .. },
         ) => true,
         EntryContent::Item(ItemContent::UserMessage { .. } | ItemContent::Reasoning { .. })
@@ -233,6 +234,10 @@ fn render_turn(number: usize, entries: &[&TimelineEntry]) -> String {
                 body.push_str("### Plan\n\n");
                 body.push_str(markdown);
                 body.push_str("\n\n");
+            }
+            EntryContent::Item(ItemContent::PlanModeEntered { reason }) => {
+                let outcome = reason.as_deref().map(one_line).unwrap_or_default();
+                activity(&mut body, "plan_mode", "entered", &outcome);
             }
             EntryContent::Feedback { .. } | EntryContent::Item(ItemContent::Plan { .. }) => {}
             EntryContent::Item(ItemContent::CommandExecution {

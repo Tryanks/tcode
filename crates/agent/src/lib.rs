@@ -3543,10 +3543,19 @@ pub enum ItemContent {
     },
     /// A plan the harness proposed on its way out of its own plan mode
     /// (Claude Code's `ExitPlanMode`, Grok's `exit_plan_mode`, Cursor's
-    /// `create_plan`, Codex's plan item). When the harness waits on a decision
-    /// it also asks an [`ApprovalKind::Plan`] naming this item.
+    /// `create_plan`, Codex's plan item, Antigravity's `exit_plan_mode`).
+    /// When the harness waits on a decision it also asks an
+    /// [`ApprovalKind::Plan`] naming this item.
     Plan {
         markdown: String,
+    },
+    /// The harness entered its own plan mode (Antigravity's `enter_plan_mode`
+    /// when its orchestrator hands control back to the planning model, Claude
+    /// Code's `EnterPlanMode`). `reason` carries what the harness gave for
+    /// entering plan mode, when it gave one.
+    PlanModeEntered {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
     CommandExecution {
         command: String,

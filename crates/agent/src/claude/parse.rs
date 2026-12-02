@@ -51,6 +51,9 @@ pub(super) fn subagent_description(input: &Value) -> String {
         })
 }
 
+/// The tool Claude Code calls to enter plan mode.
+pub(super) const ENTER_PLAN_MODE: &str = "EnterPlanMode";
+
 /// The tool Claude Code calls to present its plan and leave plan mode.
 pub(super) const EXIT_PLAN_MODE: &str = "ExitPlanMode";
 
