@@ -1092,13 +1092,17 @@ fn context_window_launch_semantics() {
     };
     let auto_compact = |launch: &ClaudeLaunchOptions| settings(launch)["autoCompactWindow"].clone();
 
-    // Default window of a 1M-default profile: the bare slug already runs
-    // at 1M, so no suffix is sent (and none is needed for `1m` either).
-    for value in [None, Some(json!("1m"))] {
+    // A 1M-default profile with no size chosen, or `auto`, sends no window:
+    // Claude Code runs at its own (2.1.334 compacts near 400k). Choosing 1M
+    // sends it, as the bare slug already opens 1M without a suffix.
+    for value in [None, Some(json!("auto"))] {
         let launch = resolve("test-wide", value);
         assert_eq!(launch.model_id.as_deref(), Some("test-wide"));
         assert!(launch.settings_json.is_none());
     }
+    let launch = resolve("test-wide", Some(json!("1m")));
+    assert_eq!(launch.model_id.as_deref(), Some("test-wide"));
+    assert_eq!(auto_compact(&launch), json!(1_000_000));
     assert_eq!(catalog.resolved_context_window("test-wide", &[]), 1_000_000);
     // A suffixed id still resolves to the same model.
     assert_eq!(
@@ -1122,7 +1126,7 @@ fn context_window_launch_semantics() {
     }
     let launch = resolve("test-narrow", Some(json!("1m")));
     assert_eq!(launch.model_id.as_deref(), Some("test-narrow[1m]"));
-    assert!(launch.settings_json.is_none());
+    assert_eq!(auto_compact(&launch), json!(1_000_000));
     let launch = resolve("test-narrow", Some(json!(500_000)));
     assert_eq!(launch.model_id.as_deref(), Some("test-narrow[1m]"));
     assert_eq!(auto_compact(&launch), json!(500_000));
@@ -1132,9 +1136,14 @@ fn context_window_launch_semantics() {
         catalog.resolved_context_window("test-fixed", &[]),
         1_000_000
     );
+    for value in [None, Some(json!("auto"))] {
+        let launch = resolve("test-fixed", value);
+        assert_eq!(launch.model_id.as_deref(), Some("test-fixed"));
+        assert!(launch.settings_json.is_none());
+    }
     let launch = resolve("test-fixed", Some(json!("1m")));
     assert_eq!(launch.model_id.as_deref(), Some("test-fixed"));
-    assert!(launch.settings_json.is_none());
+    assert_eq!(auto_compact(&launch), json!(1_000_000));
     let launch = resolve("test-fixed", Some(json!(500_000)));
     assert_eq!(launch.model_id.as_deref(), Some("test-fixed"));
     assert_eq!(auto_compact(&launch), json!(500_000));
@@ -3037,6 +3046,41 @@ fn result_maps_to_turn_completed_with_usage() {
         AgentEvent::TurnCompleted { usage: Some(usage), .. }
             if usage.turn_processed_tokens == Some(35) && usage.total_processed_tokens.is_none()
     ));
+}
+
+/// The meter's window is the one Claude Code compacts against, not the
+/// model's: on `auto` a 1M model reports `contextWindow` 1000000 in
+/// `modelUsage` while `get_context_usage` gives `maxTokens` 400000 and
+/// compacts at 367k. Shapes recorded from Claude Code 2.1.334 on Opus 5.5.
+#[test]
+fn the_window_is_the_one_claude_code_compacts_against() {
+    let result = r#"{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":2,"cache_read_input_tokens":11952,"cache_creation_input_tokens":11829,"output_tokens":5},"modelUsage":{"claude-opus-5-5":{"contextWindow":1000000,"canonicalModel":"claude-opus-5-5"}}}"#;
+    let window = |events: &[AgentEvent]| {
+        events.iter().find_map(|event| match event {
+            AgentEvent::TurnCompleted { usage, .. } => usage.and_then(|usage| usage.context_window),
+            AgentEvent::TokenUsage(usage) => usage.context_window,
+            _ => None,
+        })
+    };
+    let mut m = Mapper::new();
+    m.start_turn();
+    assert_eq!(window(&feed(&mut m, result)), Some(1_000_000));
+    let [read] = m.take_outgoing().try_into().expect("one read");
+    assert_eq!(read["request"], json!({ "subtype": "get_context_usage" }));
+    let answer = |read: &Value| {
+        format!(
+            r#"{{"type":"control_response","response":{{"subtype":"success","request_id":"{}","response":{{"model":"claude-opus-5-5","maxTokens":400000,"rawMaxTokens":400000,"autoWindow":400000,"autoCompactThreshold":367000,"isAutoCompactEnabled":true,"totalTokens":23783}}}}}}"#,
+            read["request_id"].as_str().unwrap()
+        )
+    };
+    assert_eq!(window(&feed(&mut m, &answer(&read))), Some(400_000));
+
+    // The next turn reports the CLI's window from the start, and an
+    // unchanged answer adds nothing.
+    m.start_turn();
+    assert_eq!(window(&feed(&mut m, result)), Some(400_000));
+    let [read] = m.take_outgoing().try_into().expect("one read");
+    assert!(feed(&mut m, &answer(&read)).is_empty());
 }
 
 #[test]

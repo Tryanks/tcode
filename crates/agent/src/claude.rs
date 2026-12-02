@@ -671,7 +671,8 @@ struct ClaudeLaunchOptions {
     fast_mode: bool,
     ultracode: bool,
     auto_compact_window: Option<u64>,
-    /// The window is the bare slug's own, so `auto_compact_window` adds nothing.
+    /// The window is the bare slug's own and below its largest, so
+    /// `auto_compact_window` adds nothing.
     native_window: bool,
 }
 
@@ -728,13 +729,20 @@ impl ClaudeLaunchOptions {
             let suffix = entry.map_or("", |entry| entry.context_window_suffix(window));
             format!("{base}{suffix}")
         });
-        // Anything below the model's largest window is enforced through
-        // `autoCompactWindow`: some bare slugs (e.g. Opus 5.5) already run at
-        // 1M, so a smaller selection must be told to compact early.
-        let largest = entry
-            .and_then(CatalogModel::largest_context_window)
-            .unwrap_or(window);
-        let auto_compact_window = (window < largest).then_some(window);
+        // A size the person chose is enforced through `autoCompactWindow`,
+        // the model's largest too: Claude Code's own `auto` (2.1.334)
+        // compacts a 1M model near 400k unless told otherwise. With no size
+        // chosen, a default below the largest is still enforced, because some
+        // bare slugs (e.g. Opus 5.5) run at more than that default. A model
+        // without window data is sent none.
+        let largest = entry.and_then(CatalogModel::largest_context_window);
+        let chosen = selections
+            .iter()
+            .find(|selection| selection.id == crate::context_window::OPTION_ID)
+            .and_then(|selection| crate::context_window::parse_tokens(&selection.value))
+            .is_some();
+        let auto_compact_window =
+            largest.and_then(|largest| (chosen || window < largest).then_some(window));
 
         // `--settings` object: only supported/true keys are emitted.
         let fast_supported = spec.is_some_and(|spec| has_boolean_option(spec, "fastMode"));
@@ -759,7 +767,11 @@ impl ClaudeLaunchOptions {
             fast_mode,
             ultracode,
             auto_compact_window,
-            native_window: entry.and_then(CatalogModel::default_context_window) == Some(window),
+            // Claude Code's `auto` lowers the window the slug opens only to a
+            // smaller size (2.1.334: 400k for 1M models), so a default below
+            // the model's largest is taken to run at exactly its own.
+            native_window: largest.is_some_and(|largest| window < largest)
+                && entry.and_then(CatalogModel::default_context_window) == Some(window),
         }
     }
 
@@ -2147,6 +2159,12 @@ pub(crate) struct Mapper {
     pending_settings: Option<PendingSettings>,
     /// The `get_settings` read awaiting its answer.
     pending_settings_read: Option<String>,
+    /// The `get_context_usage` read awaiting its answer.
+    pending_window_read: Option<String>,
+    /// The window Claude Code compacts against, as `get_context_usage` last
+    /// said: its `auto` or `/autocompact` size, which the model's own
+    /// `contextWindow` in `modelUsage` does not show.
+    compact_window: Option<u64>,
     /// The skills init named: a pushed command list does not say which of
     /// its commands are skills.
     skills: Vec<String>,
@@ -2224,6 +2242,8 @@ impl Mapper {
             applied_settings: ClaudeLaunchOptions::default(),
             pending_settings: None,
             pending_settings_read: None,
+            pending_window_read: None,
+            compact_window: None,
             skills: Vec::new(),
             reported_model: None,
             reported_fast_mode: None,
@@ -2677,6 +2697,11 @@ impl Mapper {
                         .as_u64()
                 })
                 .or(usage.context_window);
+            // The window the CLI compacts against is at most the model's.
+            usage.context_window = match (self.compact_window, usage.context_window) {
+                (Some(compact), Some(model)) => Some(compact.min(model)),
+                (compact, model) => compact.or(model),
+            };
             usage.turn_processed_tokens = processed;
             // The timeline owns lifetime accumulation, including restored history.
             usage.total_processed_tokens = None;
@@ -2725,6 +2750,10 @@ impl Mapper {
             status,
             usage,
         });
+        // The turn may have moved the window: its first request enrolls the
+        // session in `auto`, and a size or model chosen since takes effect.
+        let read = self.window_read_request();
+        self.outgoing.push(read);
         events
     }
 }

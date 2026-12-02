@@ -279,6 +279,32 @@ impl Mapper {
         message
     }
 
+    /// `get_context_usage`, whose `maxTokens` is the window the session
+    /// compacts against (2.1.334): `autoWindow` once the session is on
+    /// `auto`, a size from settings, or the model's own.
+    pub(super) fn window_read_request(&mut self) -> Value {
+        let message = self.control_request(json!({ "subtype": "get_context_usage" }));
+        self.pending_window_read = message["request_id"].as_str().map(str::to_owned);
+        message
+    }
+
+    pub(super) fn on_window_read(&mut self, response: &Value) -> Vec<AgentEvent> {
+        let Some(window) = response
+            .pointer("/response/maxTokens")
+            .and_then(Value::as_u64)
+            .filter(|_| response.get("subtype").and_then(Value::as_str) == Some("success"))
+        else {
+            log::debug!("claude: get_context_usage gave no window: {response}");
+            return Vec::new();
+        };
+        self.compact_window = Some(window);
+        if self.latest_usage.context_window == Some(window) {
+            return Vec::new();
+        }
+        self.latest_usage.context_window = Some(window);
+        vec![AgentEvent::TokenUsage(self.latest_usage)]
+    }
+
     pub(super) fn on_settings_read(&mut self, response: &Value) -> Vec<AgentEvent> {
         let applied = response
             .pointer("/response/applied")

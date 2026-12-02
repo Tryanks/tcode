@@ -22,6 +22,10 @@ impl Mapper {
                 .into_iter()
                 .collect();
         }
+        if self.pending_window_read.as_deref() == Some(request_id) {
+            self.pending_window_read = None;
+            return self.on_window_read(response);
+        }
         if self.pending_settings_read.as_deref() == Some(request_id) {
             self.pending_settings_read = None;
             return self.on_settings_read(response);
