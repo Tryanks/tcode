@@ -81,9 +81,9 @@ pub async fn list_models(
                 &processes,
             )?;
             let result = (|| {
-                let models = server.http.get("/api/model")?;
-                let default = server.http.get("/api/model/default")?;
-                Ok(map_models(&models["data"], &default["data"]))
+                let (events, _) = server.subscribe()?;
+                wait_for_plugins(&server.http, &events)?;
+                read_models(&server.http)
             })();
             server.stop();
             result
@@ -487,6 +487,47 @@ fn discover_commands(http: &Http) -> Result<Vec<ProviderCommand>, AgentError> {
         })
     }));
     Ok(commands)
+}
+
+/// OpenCode loads its plugins after the server answers, and until they are
+/// loaded `/api/model` lists whatever has registered so far: nothing, then a
+/// partial list (2.4.4). A one-shot read waits for the plugin list to fill,
+/// as OpenCode's own do (`packages/cli/src/acp/catalog.ts`); `plugin.updated`
+/// announces each load, so the wait is on the event stream, subscribed to
+/// before the first read.
+fn wait_for_plugins(http: &Http, events: &Receiver<Transport>) -> Result<(), AgentError> {
+    loop {
+        let plugins = http.get("/api/plugin")?;
+        if plugins["data"]
+            .as_array()
+            .is_some_and(|loaded| !loaded.is_empty())
+        {
+            return Ok(());
+        }
+        loop {
+            match events.recv_blocking() {
+                Ok(Transport::Event(event)) if event["type"] == "plugin.updated" => break,
+                Ok(
+                    Transport::Event(_)
+                    | Transport::ShellOutput { .. }
+                    | Transport::ShellPollEnded { .. },
+                ) => {}
+                Ok(Transport::Error(error)) => return Err(AgentError::Protocol(error)),
+                Ok(Transport::Eof) | Err(_) => {
+                    return Err(AgentError::Protocol(
+                        "OpenCode event stream closed before its plugins loaded".into(),
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// The models the location `http` addresses offers, and which is its default.
+fn read_models(http: &Http) -> Result<Vec<ModelSpec>, AgentError> {
+    let models = http.get("/api/model")?;
+    let default = http.get("/api/model/default")?;
+    Ok(map_models(&models["data"], &default["data"]))
 }
 
 fn map_models(models: &Value, default: &Value) -> Vec<ModelSpec> {
@@ -1280,6 +1321,7 @@ impl OpenCodeActor {
             // Plugins register commands, skills and agents after the server
             // is ready; these announce each change.
             "command.updated" | "skill.updated" => self.refresh_commands().await,
+            "model.updated" => self.refresh_models().await,
             "mcp.status.changed" => self.refresh_mcp_servers().await,
             "agent.updated" => self.refresh_agents().await,
             // Moved by `MoveTo` or by the model's own `session_move`: requests
@@ -1451,6 +1493,26 @@ impl OpenCodeActor {
             }
             Ok(_) => {}
             Err(err) => self.read_failed("commands", &err).await,
+        }
+    }
+
+    /// The model list changed: plugins register models after the server is
+    /// ready, and a provider signed in to or out of changes them later.
+    async fn refresh_models(&mut self) {
+        match self.http.get("/api/model") {
+            Ok(models) => {
+                self.mapper.context_windows = context_windows(&models["data"]);
+                match self.http.get("/api/model/default") {
+                    Ok(default) => {
+                        let models = map_models(&models["data"], &default["data"]);
+                        self.events
+                            .emit(AgentEvent::ProviderModels { models })
+                            .await;
+                    }
+                    Err(err) => self.read_failed("default model", &err).await,
+                }
+            }
+            Err(err) => self.read_failed("models", &err).await,
         }
     }
 

@@ -377,6 +377,37 @@ impl AppState {
         });
     }
 
+    /// A running session of ACP agent `id` reported the models it offers
+    /// ([`AgentEvent::ProviderModels`]), which an agent may fill in after its
+    /// `session/new` answered. A session marks the model it is set to; the
+    /// one a new session starts on is only the listing's to say, and stays
+    /// while the agent still offers it.
+    pub(super) fn adopt_acp_session_models(&mut self, id: &str, models: &[ModelSpec]) {
+        let Some(catalog) = self.providers.acp_catalogs.get_mut(id) else {
+            return;
+        };
+        let default = catalog
+            .default_model()
+            .filter(|default| models.iter().any(|model| model.id == *default))
+            .map(str::to_owned);
+        let models: Vec<ModelSpec> = models
+            .iter()
+            .cloned()
+            .map(|mut model| {
+                model.is_default = default.as_deref() == Some(model.id.as_str());
+                model
+            })
+            .collect();
+        if catalog.models == models {
+            return;
+        }
+        catalog.models = models;
+        if let Err(error) = self.store.save_acp_catalog(id, catalog) {
+            log::warn!("could not save the catalog of ACP agent {id}: {error}");
+        }
+        self.seed_acp_drafts(id);
+    }
+
     /// List the catalog of every enabled ACP agent that has none yet, as the
     /// host starts.
     pub(crate) fn refresh_missing_acp_catalogs(&mut self, cx: &mut HostCx) {

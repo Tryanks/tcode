@@ -235,19 +235,32 @@ pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
 }
 
 /// Spawn `codex app-server`, page through `model/list` (initial `{}`, then
-/// `{cursor}` until `nextCursor` is empty), and tear the process down.
+/// `{cursor}` until `nextCursor` is empty), read the account's rate limits
+/// when `read_usage`, and tear the process down. Every `codex app-server`
+/// fetches Codex's model catalog over the network as it starts (0.174.0),
+/// whatever it is then asked, so the one started for the models answers for
+/// the usage too.
 pub async fn list_models(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
+    read_usage: bool,
     processes: &crate::SessionProcesses,
-) -> Result<Vec<ModelSpec>, AgentError> {
+) -> Result<(Vec<ModelSpec>, Option<Result<Value, AgentError>>), AgentError> {
     let (child, mut stdin, lines, mut stderr_tail) =
         spawn_server(binary_path.as_deref(), &[], &launch_env)?;
     let child = processes.hold(child);
-    let windows = home_dir(&launch_env)
-        .map(|home| model_windows::read(&home))
-        .unwrap_or_default();
-    let result = collect_models(&mut stdin, &lines, &windows).await;
+    let result = async {
+        initialize(&mut stdin, &lines).await?;
+        let mut next_id = 2;
+        let entries =
+            list_models_raw(&mut stdin, &lines, &mut next_id, false, &mut Vec::new()).await?;
+        let usage = match read_usage {
+            true => Some(request_rate_limits(&mut stdin, &lines, next_id).await),
+            false => None,
+        };
+        Ok((map_models(&entries, &launch_env), usage))
+    }
+    .await;
     finish_one_shot(child, stdin, &mut stderr_tail, result).await
 }
 
@@ -261,14 +274,22 @@ pub async fn read_rate_limits(
         spawn_server(binary_path.as_deref(), &[], &launch_env)?;
     let result = async {
         initialize(&mut stdin, &lines).await?;
-        send_json(
-            &mut stdin,
-            &json!({ "id": 2, "method": "account/rateLimits/read", "params": {} }),
-        )?;
-        wait_for_response(&lines, 2).await
+        request_rate_limits(&mut stdin, &lines, 2).await
     }
     .await;
     finish_one_shot(child, stdin, &mut stderr_tail, result).await
+}
+
+async fn request_rate_limits(
+    stdin: &mut BufWriter<ChildStdin>,
+    lines: &Receiver<ChildOutput>,
+    id: i64,
+) -> Result<Value, AgentError> {
+    send_json(
+        stdin,
+        &json!({ "id": id, "method": "account/rateLimits/read", "params": {} }),
+    )?;
+    wait_for_response(lines, id).await
 }
 
 /// Stop a server started for one request, and fold its death into the
@@ -336,20 +357,19 @@ pub fn home_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
         })
 }
 
-async fn collect_models(
-    stdin: &mut BufWriter<ChildStdin>,
-    lines: &Receiver<ChildOutput>,
-    windows: &HashMap<String, model_windows::ModelWindows>,
-) -> Result<Vec<ModelSpec>, AgentError> {
-    initialize(stdin, lines).await?;
-    let entries = list_models_raw(stdin, lines, &mut 2, false, &mut Vec::new()).await?;
-    Ok(entries
+/// The `model/list` entries the picker shows, each with the context windows
+/// Codex caches under the home `launch_env` gives it.
+fn map_models(entries: &[Value], launch_env: &LaunchEnv) -> Vec<ModelSpec> {
+    let windows = home_dir(launch_env)
+        .map(|home| model_windows::read(&home))
+        .unwrap_or_default();
+    entries
         .iter()
         .filter_map(|model| {
             let slug = model.get("model").and_then(Value::as_str);
             map_model(model, slug.and_then(|slug| windows.get(slug)))
         })
-        .collect())
+        .collect()
 }
 
 /// Every `model/list` entry, page after page (initial `{}`, then `{cursor}`
@@ -911,6 +931,7 @@ async fn run_actor(
         config_effort,
         service_tier: reported_tier,
         model_efforts,
+        models,
         next_id,
         provider_commands,
         permission_descriptor,
@@ -1007,6 +1028,12 @@ async fn run_actor(
             commands: provider_commands,
         })
         .await;
+    if let Some(models) = models {
+        actor
+            .events
+            .emit(AgentEvent::ProviderModels { models })
+            .await;
+    }
     for message in warnings {
         actor.events.emit(AgentEvent::Warning { message }).await;
     }
@@ -1594,6 +1621,8 @@ struct OpenedThread {
     /// `serviceTier` as the answer gave it: the tier in effect, `None` for none.
     service_tier: Option<String>,
     model_efforts: ModelEfforts,
+    /// The models `model/list` offers the picker; `None` when it failed.
+    models: Option<Vec<ModelSpec>>,
     next_id: i64,
     provider_commands: Vec<ProviderCommand>,
     permission_descriptor: OptionDescriptor,
@@ -1692,13 +1721,17 @@ async fn initialize_and_open_thread(
             Vec::new()
         });
     next_id += 1;
-    let model_efforts = list_models_raw(stdin, lines, &mut next_id, true, &mut said)
-        .await
-        .map(|entries| ModelEfforts::from_list(&entries))
-        .unwrap_or_else(|err| {
-            warnings.push(format!("Codex model/list failed: {err}"));
-            ModelEfforts::default()
-        });
+    let (model_efforts, models) =
+        match list_models_raw(stdin, lines, &mut next_id, true, &mut said).await {
+            Ok(entries) => (
+                ModelEfforts::from_list(&entries),
+                Some(map_models(&entries, &opts.launch_env)),
+            ),
+            Err(err) => {
+                warnings.push(format!("Codex model/list failed: {err}"));
+                (ModelEfforts::default(), None)
+            }
+        };
     // Without a chosen model Codex ran the configured one or its default; a
     // chosen one hides which, and the list's default stands in.
     let default_model = match &opts.model {
@@ -1716,6 +1749,7 @@ async fn initialize_and_open_thread(
         config_effort,
         service_tier,
         model_efforts,
+        models,
         next_id,
         provider_commands,
         permission_descriptor,

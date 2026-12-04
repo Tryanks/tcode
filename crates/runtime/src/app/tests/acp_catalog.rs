@@ -260,6 +260,50 @@ fn a_mode_a_thread_runs_in_reaches_neither_the_catalog_nor_a_new_draft() {
     assert_eq!(cx.seen().providers().acp_models[AGENT], catalog().models);
 }
 
+/// An agent may fill its models in after `session/new` answered, which is
+/// all its probe read. What a running session reports becomes the agent's
+/// models for the next thread. The session marks the model it runs; the one
+/// a new thread starts on stays the probe's.
+#[test]
+fn the_models_a_session_reports_become_its_agents() {
+    let cx = &mut TestAppContext::default();
+    let (store, project) = acp_store("tcode-acp-session-models");
+    stored_thread(&store, "thread", ProviderKind::Acp, &project.root, |meta| {
+        meta.project_id = Some(project.id.clone());
+        meta.acp_agent_id = Some(AGENT.into());
+        meta.model = Some("model-b".into());
+    });
+    let (state, providers) = played_host(cx, &store);
+    state.subscribe(cx, Topic::Providers);
+    let provider = first_turn(&state, cx, &providers, "thread", 0);
+    let model = |id: &str, is_default| agent::ModelSpec {
+        id: id.into(),
+        display_name: id.to_uppercase(),
+        is_default,
+        options: Vec::new(),
+    };
+    provider.play([AgentEvent::ProviderModels {
+        models: vec![
+            model("model-a", false),
+            model("model-b", true),
+            model("model-c", false),
+        ],
+    }]);
+    let offered = vec![
+        model("model-a", true),
+        model("model-b", false),
+        model("model-c", false),
+    ];
+    cx.run_until_seen(|view| view.providers().acp_models[AGENT] == offered);
+    assert_eq!(
+        store.load_acp_catalog(AGENT),
+        Some(agent::AcpCatalog {
+            models: offered,
+            options: catalog().options,
+        })
+    );
+}
+
 /// The model a space lets its members run is checked against the model the
 /// thread would run, the agent's default included when none is named.
 #[test]

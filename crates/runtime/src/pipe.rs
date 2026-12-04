@@ -795,6 +795,7 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
             app.set_active_acp_agent(&session_id, &id, model, cx);
             app.release_policy_holds(&session_id, cx);
         }
+        Command::RefreshModels { provider } => app.refresh_models(provider, cx),
         Command::RefreshAcpCatalog { id } => app.refresh_acp_catalog(&id, cx),
         Command::RefreshProviderPlugins { profile_id, cwd } => {
             app.refresh_provider_plugins(&profile_id, cwd, cx)

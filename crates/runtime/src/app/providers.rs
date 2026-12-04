@@ -17,6 +17,20 @@ struct UpdateRun {
     running: Option<HostTask<()>>,
 }
 
+/// What a listing of a harness's models is started with. The models are
+/// listed again when these change, and for no other edit to the harness.
+#[derive(Clone, PartialEq)]
+struct ListingInputs {
+    /// Whether any account of the harness takes new threads.
+    enabled: bool,
+    binary_path: Option<PathBuf>,
+    home_path: Option<PathBuf>,
+    env: Vec<EnvVar>,
+    shared_env: Vec<EnvVar>,
+    /// Whether Claude's manifest may be fetched.
+    network: bool,
+}
+
 #[derive(Default)]
 struct ModelRefresh {
     generation: u64,
@@ -26,20 +40,35 @@ struct ModelRefresh {
     /// The harness processes the latest listing started, which the next one
     /// stops.
     processes: agent::SessionProcesses,
+    /// What the latest listing of a native harness was started with; `None`
+    /// until this host lists its models.
+    inputs: Option<ListingInputs>,
+    /// The harness's account, secrets or version changed while the listing
+    /// ran, so its answer may be the old one's: it is not taken, and the
+    /// models are listed once more when it ends.
+    again: bool,
 }
 
 impl ModelRefresh {
     /// A new listing, which replaces one still running: that one's harness
     /// is stopped, and its answer is not taken.
     fn begin(&mut self) -> (u64, agent::SessionProcesses) {
+        self.stop();
+        self.loading = true;
+        (self.generation, self.processes.clone())
+    }
+
+    /// Stops the listing still running, whose answer is not taken.
+    fn stop(&mut self) {
         self.processes.stop();
         *self = ModelRefresh {
             generation: self.generation + 1,
-            loading: true,
+            loading: false,
             failure: None,
             processes: agent::SessionProcesses::default(),
+            inputs: self.inputs.take(),
+            again: false,
         };
-        (self.generation, self.processes.clone())
     }
 
     /// Ends the listing of `generation` with why it failed, if it did;
@@ -150,22 +179,6 @@ impl ProviderCatalog {
     }
 
     /// [`ModelRefresh::begin`] for `provider`'s models.
-    fn begin_model_refresh(&mut self, provider: ProviderKind) -> (u64, agent::SessionProcesses) {
-        self.model_refreshes.entry(provider).or_default().begin()
-    }
-
-    /// [`ModelRefresh::finish`] for `provider`'s models.
-    fn finish_model_refresh(
-        &mut self,
-        provider: ProviderKind,
-        generation: u64,
-        failure: Option<String>,
-    ) -> bool {
-        self.model_refreshes
-            .get_mut(&provider)
-            .is_some_and(|refresh| refresh.finish(generation, failure))
-    }
-
     /// [`ModelRefresh::begin`] for installed ACP agent `id`'s catalog.
     pub(super) fn begin_acp_refresh(&mut self, id: &str) -> (u64, agent::SessionProcesses) {
         self.acp_refreshes.entry(id.to_owned()).or_default().begin()
@@ -391,82 +404,215 @@ impl AppState {
         self.providers.login_shell_unread = error;
     }
 
-    /// Kick off a background refresh of every provider's model catalog (called
-    /// at app start and after a binary-path change). Results update
-    /// `model_catalogs` and are persisted so the next launch is instant.
+    /// List every harness's models, as the host starts. From then on they
+    /// are listed again only when something that decides them changes
+    /// ([`Self::relist_changed_models`], [`Self::relist_models`]), when a
+    /// session reports them ([`Self::adopt_session_models`]), or when the
+    /// user asks ([`Self::refresh_models`]); never on a timer.
     pub fn refresh_model_catalogs(&mut self, cx: &mut HostCx) {
         for provider in ProviderKind::NATIVE {
-            let profile_id = Settings::builtin_profile_id(provider).to_string();
-            let configuration = self.settings.provider(provider);
-            let profile_revision = self
+            self.start_model_listing(provider, cx);
+        }
+    }
+
+    fn listing_inputs(&self, provider: ProviderKind) -> ListingInputs {
+        let settings = self.settings.provider(provider);
+        ListingInputs {
+            enabled: self
+                .settings
+                .profiles_for_kind(provider)
+                .iter()
+                .any(|profile| profile.settings.enabled),
+            binary_path: settings.binary_path,
+            home_path: settings.home_path,
+            env: settings.env,
+            shared_env: settings.shared_env,
+            network: provider == ProviderKind::ClaudeCode && self.provider_update_checks_enabled(),
+        }
+    }
+
+    /// The settings changed: the harnesses whose listing they change are
+    /// listed again. A name, a colour or a hidden model changes no listing.
+    pub(super) fn relist_changed_models(&mut self, cx: &mut HostCx) {
+        for provider in ProviderKind::NATIVE {
+            let listed = self
                 .providers
-                .profile_revisions
-                .get(&profile_id)
-                .copied()
-                .unwrap_or(0);
-            let network = self.provider_update_checks_enabled();
-            let (generation, processes) = self.providers.begin_model_refresh(provider);
-            let binary = configuration.binary_path.clone();
-            let launch_env = self.prepare_profile_env(&profile_id, cx);
-            let store = self.store.clone();
-            // Claude's manifest cache lives next to the persisted catalogs and
-            // phones home only under the same switch as CLI update checks.
-            let refresh = CatalogRefresh {
-                cache_dir: Some(store.root().clone()),
-                network,
+                .model_refreshes
+                .get(&provider)
+                .and_then(|refresh| refresh.inputs.as_ref());
+            if listed.is_some_and(|listed| *listed != self.listing_inputs(provider)) {
+                self.start_model_listing(provider, cx);
+            }
+        }
+    }
+
+    /// `provider`'s account, secrets or CLI version changed, which its
+    /// settings do not show: its models are listed again, after the listing
+    /// still running, whose answer may be from before the change.
+    pub(super) fn relist_models(&mut self, provider: ProviderKind, cx: &mut HostCx) {
+        let Some(refresh) = self
+            .providers
+            .model_refreshes
+            .get_mut(&provider)
+            .filter(|refresh| refresh.inputs.is_some())
+        else {
+            return;
+        };
+        if refresh.loading {
+            refresh.again = true;
+        } else {
+            self.start_model_listing(provider, cx);
+        }
+    }
+
+    /// The user asked for `provider`'s models again, in place of a listing
+    /// still running: asking again is how one that does not end is stopped.
+    pub fn refresh_models(&mut self, provider: ProviderKind, cx: &mut HostCx) {
+        if provider != ProviderKind::Acp {
+            self.start_model_listing(provider, cx);
+        }
+    }
+
+    /// Whether a listing of the models of profile `id`'s harness, which runs
+    /// as its built-in profile, reads that profile's usage too.
+    fn listing_reads_usage(&self, id: &str) -> bool {
+        self.settings.resolved_profile(id).is_some_and(|profile| {
+            id == Settings::builtin_profile_id(profile.kind)
+                && agent::listing_reads_account_usage(profile.kind)
+                && profile.supports_account_usage()
+        })
+    }
+
+    /// The profile `id` names, or the harness whose shared secrets it names,
+    /// when the listing of that harness's models runs as it.
+    fn listed_as(id: &str) -> Option<ProviderKind> {
+        ProviderKind::NATIVE.into_iter().find(|kind| {
+            Settings::builtin_profile_id(*kind) == id || Settings::harness_secret_id(*kind) == id
+        })
+    }
+
+    fn start_model_listing(&mut self, provider: ProviderKind, cx: &mut HostCx) {
+        let inputs = self.listing_inputs(provider);
+        let refresh = self.providers.model_refreshes.entry(provider).or_default();
+        refresh.inputs = Some(inputs.clone());
+        if !inputs.enabled {
+            return refresh.stop();
+        }
+        let (generation, processes) = refresh.begin();
+        let profile_id = Settings::builtin_profile_id(provider);
+        let reads_usage = self.listing_reads_usage(profile_id);
+        let binary = inputs.binary_path.clone();
+        let launch_env = self.prepare_profile_env(profile_id, cx);
+        let store = self.store.clone();
+        // Claude's manifest cache lives next to the persisted catalogs and
+        // phones home only under the same switch as CLI update checks.
+        let catalog = CatalogRefresh {
+            cache_dir: Some(store.root().clone()),
+            network: inputs.network,
+            account_usage: reads_usage,
+        };
+        let host_cx = cx.clone();
+        HostCx::spawn_detached(cx, async move {
+            let result = match launch_env.await {
+                Ok(launch_env) => list_models(provider, binary, launch_env, catalog, &processes)
+                    .await
+                    .map_err(|error| error.to_string()),
+                Err(error) => Err(error),
             };
-            let host_cx = cx.clone();
-            HostCx::spawn_detached(cx, async move {
-                let result = match launch_env.await {
-                    Ok(launch_env) => {
-                        list_models(provider, binary, launch_env, refresh, &processes)
-                            .await
-                            .map_err(|error| error.to_string())
-                    }
-                    Err(error) => Err(error),
+            host_cx.enqueue(move |state, cx| {
+                let Some(refresh) = state
+                    .providers
+                    .model_refreshes
+                    .get_mut(&provider)
+                    .filter(|refresh| refresh.generation == generation)
+                else {
+                    return;
                 };
-                host_cx.enqueue(move |state, _cx| {
-                    let failure = result.as_ref().err().cloned();
-                    if !state
+                if refresh.again {
+                    return state.start_model_listing(provider, cx);
+                }
+                refresh.loading = false;
+                refresh.failure = result.as_ref().err().cloned();
+                if let Some(usage) = result
+                    .as_ref()
+                    .ok()
+                    .and_then(|listing| listing.account_usage.clone())
+                {
+                    let revision = state
                         .providers
-                        .finish_model_refresh(provider, generation, failure)
-                    {
-                        return;
-                    }
-                    if state.settings.provider(provider) != configuration
-                        || state
-                            .providers
-                            .profile_revisions
-                            .get(&profile_id)
-                            .copied()
-                            .unwrap_or(0)
-                            != profile_revision
-                        || state.provider_update_checks_enabled() != network
-                    {
-                        return;
-                    }
-                    match result {
-                        Ok(listing) => {
-                            if let Err(err) = store.save_models(provider, &listing.models) {
-                                log::warn!("failed to persist {provider:?} model catalog: {err}");
-                            }
+                        .profile_revisions
+                        .get(profile_id)
+                        .copied()
+                        .unwrap_or(0);
+                    state.providers.complete_usage(
+                        profile_id.to_owned(),
+                        revision,
+                        tcode_services::provider_usage::usage_from_payload(provider, usage),
+                    );
+                }
+                match result {
+                    Ok(listing) => {
+                        state.adopt_models(provider, listing.models);
+                        if listing.problems.is_empty() {
+                            state.providers.model_problems.remove(&provider);
+                        } else {
                             state
                                 .providers
-                                .model_catalogs
-                                .insert(provider, listing.models);
-                            if listing.problems.is_empty() {
-                                state.providers.model_problems.remove(&provider);
-                            } else {
-                                state
-                                    .providers
-                                    .model_problems
-                                    .insert(provider, listing.problems);
-                            }
+                                .model_problems
+                                .insert(provider, listing.problems);
                         }
-                        Err(err) => log::warn!("failed to list {provider:?} models: {err}"),
                     }
-                });
+                    Err(err) => {
+                        log::warn!("failed to list {provider:?} models: {err}");
+                        // The usage the listing was to read is read on its own.
+                        if reads_usage
+                            && let Some(profile) = state.settings.resolved_profile(profile_id)
+                        {
+                            state.refresh_profile_usage(profile, false, None, cx);
+                        }
+                    }
+                }
             });
+        });
+    }
+
+    /// `provider`'s models as its harness last gave them, kept for the next
+    /// start.
+    fn adopt_models(&mut self, provider: ProviderKind, models: Vec<ModelSpec>) {
+        if self.providers.model_catalogs.get(&provider) == Some(&models) {
+            return;
+        }
+        if let Err(err) = self.store.save_models(provider, &models) {
+            log::warn!("failed to persist {provider:?} model catalog: {err}");
+        }
+        self.providers.model_catalogs.insert(provider, models);
+    }
+
+    /// A running session reported its harness's models
+    /// ([`AgentEvent::ProviderModels`]): they are the harness's own answer,
+    /// had without starting it again. A native harness's catalog is the one
+    /// its own account sees, so a session of another account leaves it be.
+    pub(super) fn adopt_session_models(&mut self, session_id: &str, models: &[ModelSpec]) {
+        let Some(session) = self.resident(session_id) else {
+            return;
+        };
+        let provider = session.meta.provider;
+        if let Some(id) = session.meta.acp_agent_id.clone() {
+            return self.adopt_acp_session_models(&id, models);
+        }
+        let own_account = session
+            .live_profile_id
+            .as_deref()
+            .is_none_or(|id| id == Settings::builtin_profile_id(provider));
+        if provider == ProviderKind::Acp || !own_account {
+            return;
+        }
+        self.adopt_models(provider, models.to_vec());
+        // The listing that failed is answered now.
+        if let Some(refresh) = self.providers.model_refreshes.get_mut(&provider)
+            && !refresh.loading
+        {
+            refresh.failure = None;
         }
     }
 
@@ -503,10 +649,11 @@ impl AppState {
             .or_else(|| agent::find_on_path(profile.kind.harness().binary_name))
     }
 
-    /// Re-run everything that depends on *how* a provider's CLI is launched
-    /// (binary path, home, environment): its model catalog and its status probe.
+    /// Probe every profile's status again after an edit to how a provider's
+    /// CLI is launched (binary path, home, environment). The models such an
+    /// edit changes are listed again as the edit is applied
+    /// ([`Self::relist_changed_models`]).
     pub fn reload_provider(&mut self, cx: &mut HostCx) {
-        self.refresh_model_catalogs(cx);
         self.refresh_provider_status(cx);
         if self.provider_update_checks_enabled() {
             self.check_provider_versions(cx);
@@ -652,6 +799,9 @@ impl AppState {
             names.insert(name.to_string());
         } else {
             names.remove(name);
+        }
+        if let Some(provider) = Self::listed_as(id) {
+            self.relist_models(provider, cx);
         }
         self.resume_provider_queues(cx);
     }
@@ -1173,6 +1323,9 @@ impl AppState {
     /// dropped and read again.
     fn provider_account_changed(&mut self, profile_id: &str, cx: &mut HostCx) {
         self.providers.invalidate_profile_reads(profile_id);
+        if let Some(provider) = Self::listed_as(profile_id) {
+            self.relist_models(provider, cx);
+        }
         if let Some(profile) = self.settings.resolved_profile(profile_id) {
             self.refresh_profile_status(profile.clone(), cx);
             self.refresh_profile_usage(profile, true, None, cx);
@@ -1234,6 +1387,13 @@ impl AppState {
                 .get(&profile_id)
                 .is_some_and(|snapshot| !snapshot.installed && !snapshot.checking)
             || self.providers.usage_checking.contains(&profile_id)
+            // The listing of its models answers for its usage when it ends.
+            || self.listing_reads_usage(&profile_id)
+                && self
+                    .providers
+                    .model_refreshes
+                    .get(&provider)
+                    .is_some_and(|refresh| refresh.loading)
             || stale_only
                 && self
                     .providers
@@ -1479,6 +1639,9 @@ impl AppState {
             if ok {
                 status.update_available = false;
             }
+        }
+        if ok {
+            self.relist_models(provider, cx);
         }
         let Some(run) = self.providers.update_run.as_mut() else {
             return;

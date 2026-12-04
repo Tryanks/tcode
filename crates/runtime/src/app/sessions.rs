@@ -1217,6 +1217,7 @@ impl AppState {
         let control_changed = self.settings.control != settings.control;
         self.settings = settings;
         self.executions.settings_changed(&self.settings);
+        self.relist_changed_models(cx);
         self.refresh_collaboration_briefs();
         self.resume_provider_queues(cx);
         if control_changed {

@@ -547,6 +547,7 @@ impl AppState {
                 | Command::UpdateProviders { .. }
                 | Command::CancelProviderUpdate
                 | Command::RefreshAcpRegistry
+                | Command::RefreshModels { .. }
                 | Command::RefreshAcpCatalog { .. }
                 | Command::InstallAcpAgent { .. }
                 | Command::CancelAcpInstall { .. }

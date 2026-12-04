@@ -692,6 +692,50 @@ fn modes_and_categorized_config_become_provider_options() {
     }
 }
 
+/// A registry agent may answer `session/new` before it knows its models and
+/// push them in a `config_option_update` (ACP schema: `SessionConfigOption`
+/// of category `model`). The session reports them when they arrive, and not
+/// again while they stay the same.
+#[test]
+fn an_agents_models_are_reported_when_its_model_option_brings_them() {
+    let mut state = State::new(ProviderKind::Acp, PathBuf::from("/workspace"));
+    let pushed = || {
+        update(json!({
+            "sessionUpdate": "config_option_update",
+            "configOptions": [{
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "type": "select",
+                "currentValue": "sonnet",
+                "options": [
+                    { "value": "sonnet", "name": "Sonnet" },
+                    { "value": "opus", "name": "Opus" }
+                ]
+            }]
+        }))
+    };
+    let reported = |events: Vec<AgentEvent>| {
+        events.into_iter().find_map(|event| match event {
+            AgentEvent::ProviderModels { models } => Some(
+                models
+                    .into_iter()
+                    .map(|model| (model.id, model.display_name, model.is_default))
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+    };
+    assert_eq!(
+        reported(state.apply_update(pushed())),
+        Some(vec![
+            ("sonnet".into(), "Sonnet".into(), true),
+            ("opus".into(), "Opus".into(), false),
+        ])
+    );
+    assert_eq!(reported(state.apply_update(pushed())), None);
+}
+
 /// An ACP agent's mode, from `modes` or a config option of category `mode`,
 /// says what runs without asking, so the composer's permission control
 /// carries it. Cursor and Grok have a permission control of their own,

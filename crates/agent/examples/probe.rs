@@ -251,13 +251,21 @@ fn main() {
                 provider,
                 binary,
                 Default::default(),
-                Default::default(),
+                agent::CatalogRefresh {
+                    account_usage: true,
+                    ..Default::default()
+                },
                 &Default::default(),
             )
             .await
             {
                 Ok(listing) => {
                     println!("{}", serde_json::to_string_pretty(&listing.models).unwrap());
+                    match listing.account_usage {
+                        Some(Ok(usage)) => eprintln!("account usage: {usage}"),
+                        Some(Err(error)) => eprintln!("account usage failed: {error}"),
+                        None => {}
+                    }
                     for problem in listing.problems {
                         eprintln!("{problem}");
                     }
