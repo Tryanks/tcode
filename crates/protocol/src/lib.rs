@@ -444,10 +444,10 @@ pub use wire::{
 // outside_updated_at. SettledSessions, FindSettledSessions and ThreadFamily
 // return the remaining threads as a SessionPage.
 //
-// Unreleased: ItemContent gains PlanModeEntered (`plan_mode_entered`) with an
-// optional `reason` for harnesses entering plan mode. The RefreshModels
-// command lists one native harness's models again.
-pub const PROTOCOL_VERSION: u32 = 35;
+// Version 36 (v0.5.5): ItemContent gains PlanModeEntered (`plan_mode_entered`)
+// with an optional `reason`. The RefreshModels command lists one native
+// harness's models again.
+pub const PROTOCOL_VERSION: u32 = 36;
 
 #[cfg(test)]
 mod tests;
