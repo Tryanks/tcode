@@ -1671,9 +1671,6 @@ fn reverted_files(files: &Value) -> RewindFiles {
     }
 }
 
-/// The attachments of a restored prompt that are files on this machine. An
-/// inline attachment (Tcode sends its images as `data:` URLs) has no path to
-/// put back in a composer, so the prompt comes back without it.
 /// The prompt's images that are local files: the composer takes images
 /// alone, and an inline (`data:`) one has no path to hand it.
 fn local_attachments(files: &Value) -> Vec<String> {
@@ -1687,34 +1684,11 @@ fn local_attachments(files: &Value) -> Vec<String> {
                 .is_some_and(|mime| mime.starts_with("image/"))
         })
         .filter_map(|file| {
-            let path = file
-                .pointer("/source/uri")?
-                .as_str()?
-                .strip_prefix("file://")?;
-            Some(percent_decode(path))
+            let uri = url::Url::parse(file.pointer("/source/uri")?.as_str()?).ok()?;
+            let path = uri.to_file_path().ok()?;
+            Some(path.to_string_lossy().into_owned())
         })
         .collect()
-}
-
-/// `decodeURIComponent` of a `file://` URL's path.
-fn percent_decode(path: &str) -> String {
-    let bytes = path.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%'
-            && let Some(byte) = path
-                .get(index + 1..index + 3)
-                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-        {
-            decoded.push(byte);
-            index += 3;
-        } else {
-            decoded.push(bytes[index]);
-            index += 1;
-        }
-    }
-    String::from_utf8_lossy(&decoded).into_owned()
 }
 
 fn form_question(field: &Value) -> Option<UserInputQuestion> {
