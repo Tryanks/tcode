@@ -172,6 +172,13 @@ fn render_incomplete_timeline(output: &mut String, timeline: &Timeline) {
                     output.push_str(markdown);
                     output.push_str("\n\n");
                 }
+                EntryContent::Item(ItemContent::PlanModeEntered { reason }) => {
+                    output.push_str("#### Entered plan mode\n\n");
+                    if let Some(reason) = reason {
+                        output.push_str(reason);
+                        output.push_str("\n\n");
+                    }
+                }
                 EntryContent::Item(ItemContent::Reasoning { .. }) => {}
                 activity => output.push_str(&format!("- Activity: `{activity:?}`\n")),
             }

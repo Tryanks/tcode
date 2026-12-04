@@ -391,6 +391,9 @@ fn searchable_text(content: &EntryContent) -> Option<(SearchKind, String)> {
         ItemContent::AssistantMessage { text, .. } | ItemContent::Plan { markdown: text } => {
             (SearchKind::AssistantMessage, text.clone())
         }
+        ItemContent::PlanModeEntered {
+            reason: Some(reason),
+        } => (SearchKind::Other, reason.clone()),
         ItemContent::CommandExecution { command, .. } => {
             (SearchKind::CommandExecution, command.clone())
         }
@@ -420,7 +423,9 @@ fn searchable_text(content: &EntryContent) -> Option<(SearchKind, String)> {
             provider_kind,
             summary,
         } => (SearchKind::Other, format!("{provider_kind} {summary}")),
-        ItemContent::Reasoning { .. } => return None,
+        ItemContent::Reasoning { .. } | ItemContent::PlanModeEntered { reason: None } => {
+            return None;
+        }
     })
 }
 

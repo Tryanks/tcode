@@ -129,6 +129,8 @@ chat:
   steered: "Steered"
   plan_title: "Plan"
   plan_feedback_hint: "Approve the plan, or reply below to keep planning."
+  plan_mode_entered: "Entered plan mode"
+  plan_mode_entered_reason: "Entered plan mode · %{reason}"
   orchestrate_state_completed: "completed"
   orchestrate_state_failed: "failed"
   orchestrate_state_reported: "reported"

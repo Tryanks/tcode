@@ -465,6 +465,7 @@ fn tool_item_state(content: &ItemContent) -> Option<ToolState> {
         ItemContent::UserMessage { .. }
         | ItemContent::AssistantMessage { .. }
         | ItemContent::Plan { .. }
+        | ItemContent::PlanModeEntered { .. }
         | ItemContent::Reasoning { .. } => return None,
     };
     Some(match status {
@@ -784,7 +785,7 @@ impl LatestActivity {
         let clip = |text: &str| truncate_chars(&one_line(text), Self::MAX_CHARS);
         Some(match item {
             ItemContent::UserMessage { .. } => return None,
-            ItemContent::Reasoning { .. } => Self::Thinking,
+            ItemContent::Reasoning { .. } | ItemContent::PlanModeEntered { .. } => Self::Thinking,
             ItemContent::AssistantMessage { .. } | ItemContent::Plan { .. } => Self::Writing,
             ItemContent::CommandExecution { command, .. } => Self::Command {
                 text: clip(command),
@@ -2482,6 +2483,12 @@ fn merge_content(existing: EntryContent, incoming: EntryContent) -> EntryContent
             EntryContent::Item(ItemContent::Plan { markdown: new }),
         ) => EntryContent::Item(ItemContent::Plan {
             markdown: merge_text(old, new),
+        }),
+        (
+            EntryContent::Item(ItemContent::PlanModeEntered { reason: old }),
+            EntryContent::Item(ItemContent::PlanModeEntered { reason: new }),
+        ) => EntryContent::Item(ItemContent::PlanModeEntered {
+            reason: new.or(old),
         }),
         (
             EntryContent::Item(ItemContent::CommandExecution {

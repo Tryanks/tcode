@@ -256,6 +256,31 @@ impl TimelineView {
                 Segment::Plan(entry) => {
                     column = column.child(self.compose_plan(entry, cwd, cx));
                 }
+                Segment::PlanModeEntered(entry) => {
+                    let EntryContent::Item(ItemContent::PlanModeEntered { reason }) =
+                        &entry.content
+                    else {
+                        unreachable!();
+                    };
+                    let label = match reason.as_deref() {
+                        Some(reason) => crate::tr!(
+                            "chat.plan_mode_entered_reason",
+                            reason = crate::chat::model::one_line(reason)
+                        )
+                        .into_owned(),
+                        None => crate::tr!("chat.plan_mode_entered").into_owned(),
+                    };
+                    let key = format!("plan-mode-entered-{}", entry.id);
+                    let said = components::notices::Said {
+                        key: &key,
+                        icon: IconName::Map,
+                        tint: cx.theme().muted_foreground,
+                        message: &label,
+                        body: reason.as_deref(),
+                        expanded: false,
+                    };
+                    column = column.child(self.compose_said(index, said, cx));
+                }
                 Segment::Visualize(entry) => {
                     column = column.child(self.compose_visualize(entry, cx));
                 }
@@ -283,6 +308,7 @@ impl TimelineView {
                         icon: IconName::RefreshCw,
                         tint: cx.theme().muted_foreground,
                         message,
+                        body: None,
                         expanded: false,
                     };
                     column = column.child(self.compose_said(index, said, cx));
@@ -299,6 +325,7 @@ impl TimelineView {
                                     icon: IconName::TriangleAlert,
                                     tint,
                                     message,
+                                    body: None,
                                     expanded: false,
                                 },
                                 cx,

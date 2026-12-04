@@ -512,6 +512,9 @@ fn hash_entry_shape(content: &EntryContent, hash: &mut DefaultHasher) {
         | EntryContent::Feedback { text } => {
             text.len().hash(hash);
         }
+        EntryContent::Item(ItemContent::PlanModeEntered { reason }) => {
+            reason.as_ref().map(String::len).hash(hash);
+        }
         EntryContent::Item(ItemContent::CommandExecution {
             command,
             input,

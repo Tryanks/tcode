@@ -468,6 +468,11 @@ impl Activity {
                 | ItemContent::UserMessage { text, .. } => {
                     collect_references(text, &mut self.references);
                 }
+                ItemContent::PlanModeEntered { reason } => {
+                    if let Some(reason) = reason {
+                        collect_references(reason, &mut self.references);
+                    }
+                }
                 ItemContent::Reasoning { .. } | ItemContent::Other { .. } => {}
             },
             EntryContent::Steer { text, .. } | EntryContent::Feedback { text } => {
@@ -1194,6 +1199,12 @@ pub fn entry_text(content: &EntryContent) -> (&'static str, String) {
             }
             ItemContent::AssistantMessage { text, .. } => ("assistant_message", text.clone()),
             ItemContent::Plan { markdown } => ("plan", markdown.clone()),
+            ItemContent::PlanModeEntered { reason } => (
+                "plan_mode_entered",
+                reason
+                    .clone()
+                    .unwrap_or_else(|| "Entered plan mode".to_owned()),
+            ),
             ItemContent::Reasoning { text } => ("reasoning", text.clone()),
             ItemContent::CommandExecution {
                 command,

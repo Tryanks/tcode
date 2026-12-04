@@ -129,6 +129,8 @@ chat:
   steered: "追加指示済み"
   plan_title: "計画"
   plan_feedback_hint: "計画を承認するか、下に返信して計画を続けてください。"
+  plan_mode_entered: "プランモードに入りました"
+  plan_mode_entered_reason: "プランモードに入りました · %{reason}"
   orchestrate_state_completed: "完了"
   orchestrate_state_failed: "失敗"
   orchestrate_state_reported: "報告済み"
