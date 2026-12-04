@@ -337,50 +337,11 @@ fn read_child_media(media: &ChildMedia) -> Option<Attachment> {
     {
         return None;
     }
-    let path = file_uri_to_path(media.uri.as_deref()?)?;
+    let path = url::Url::parse(media.uri.as_deref()?)
+        .ok()?
+        .to_file_path()
+        .ok()?;
     super::read_image_file(&path, media.mime_type.as_deref())
-}
-
-fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?;
-    let path = if let Some(after_localhost) = rest.strip_prefix("localhost/") {
-        format!("/{after_localhost}")
-    } else if rest.starts_with('/') {
-        rest.to_owned()
-    } else {
-        return None;
-    };
-    let bytes = path.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%'
-            && let Some(byte) = path
-                .get(index + 1..index + 3)
-                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-        {
-            decoded.push(byte);
-            index += 3;
-        } else {
-            decoded.push(bytes[index]);
-            index += 1;
-        }
-    }
-    let decoded = String::from_utf8_lossy(&decoded).into_owned();
-    #[cfg(windows)]
-    let decoded = {
-        let bytes = decoded.as_bytes();
-        if bytes.len() >= 3
-            && bytes[0] == b'/'
-            && bytes[1].is_ascii_alphabetic()
-            && bytes[2] == b':'
-        {
-            decoded[1..].to_owned()
-        } else {
-            decoded
-        }
-    };
-    Some(PathBuf::from(decoded))
 }
 
 /// Incremental JSONL tailer and canonical mapper for one Antigravity subagent.
