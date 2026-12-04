@@ -2510,15 +2510,19 @@ pub struct TurnOptions {
     pub effort: Option<String>,
 }
 
-/// Where a static model catalog may refresh its data from. Claude's catalog is
-/// the t3code model manifest (see `claude_manifest`); the other providers
-/// discover their models from the CLI and ignore this.
+/// What a listing of a provider's models may do besides asking its CLI.
+/// Claude's catalog is the t3code model manifest (see `claude_manifest`),
+/// which `cache_dir` and `network` are for; the other providers discover
+/// their models from the CLI and ignore those.
 #[derive(Debug, Clone, Default)]
 pub struct CatalogRefresh {
     /// Directory holding the last good remote manifest (the tcode data dir).
     pub cache_dir: Option<PathBuf>,
     /// Whether a network fetch is allowed (the provider update-check setting).
     pub network: bool,
+    /// Whether to read the account's usage too, where the process started
+    /// for the models can ([`listing_reads_account_usage`]).
+    pub account_usage: bool,
 }
 
 /// List the provider's models (spawn, query, teardown). `launch_env` carries the
@@ -2536,7 +2540,16 @@ pub async fn list_models(
     processes: &SessionProcesses,
 ) -> Result<ModelListing, AgentError> {
     let models = match provider {
-        ProviderKind::Codex => codex::list_models(binary_path, launch_env, processes).await,
+        ProviderKind::Codex => {
+            let (models, usage) =
+                codex::list_models(binary_path, launch_env, refresh.account_usage, processes)
+                    .await?;
+            return Ok(ModelListing {
+                models,
+                problems: Vec::new(),
+                account_usage: usage.map(|usage| usage.map_err(|error| error.to_string())),
+            });
+        }
         ProviderKind::ClaudeCode => {
             return claude::list_models(binary_path, launch_env, refresh, processes).await;
         }
@@ -2553,7 +2566,15 @@ pub async fn list_models(
     Ok(ModelListing {
         models,
         problems: Vec::new(),
+        account_usage: None,
     })
+}
+
+/// Whether listing `provider`'s models reads its account's usage in the same
+/// process ([`ModelListing::account_usage`]), which then needs no process of
+/// its own.
+pub fn listing_reads_account_usage(provider: ProviderKind) -> bool {
+    provider == ProviderKind::Codex
 }
 
 /// A provider's models, and what of the catalog they came from could not be
@@ -2563,6 +2584,9 @@ pub async fn list_models(
 pub struct ModelListing {
     pub models: Vec<ModelSpec>,
     pub problems: Vec<String>,
+    /// The account's usage in the harness's own shape, or why it could not
+    /// be read, when [`CatalogRefresh::account_usage`] asked for it.
+    pub account_usage: Option<Result<serde_json::Value, String>>,
 }
 
 #[derive(Debug)]
@@ -3136,6 +3160,13 @@ pub enum AgentEvent {
     /// into the timeline / persisted to the JSONL log.
     ProviderCommands {
         commands: Vec<ProviderCommand>,
+    },
+    /// The models the harness offers, as a running session learned them: at
+    /// its start, or when the harness announced that its list changed.
+    /// Session metadata like [`Self::ProviderCommands`], and what the next
+    /// thread's model picker shows.
+    ProviderModels {
+        models: Vec<ModelSpec>,
     },
     /// The provider compacted its context window (Claude `system/compact_boundary`;
     /// Codex `contextCompaction` item). Rendered as a "Context compacted" work-log row.

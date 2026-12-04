@@ -2241,7 +2241,13 @@ async fn emit_provider_options(
     events: &Sender<AgentEvent>,
     emit_empty: bool,
 ) {
-    let event = state.lock_recover().provider_options();
+    let (event, models) = {
+        let mut state = state.lock_recover();
+        (state.provider_options(), state.changed_models())
+    };
+    if let Some(models) = models {
+        let _ = events.send(AgentEvent::ProviderModels { models }).await;
+    }
     if matches!(
         &event,
         AgentEvent::ProviderOptions { descriptors, .. } if descriptors.is_empty()
@@ -2528,6 +2534,32 @@ impl OptionRegistry {
             .find(|record| record.selection.id == MODEL_OPTION_ID)
             .and_then(|record| record.selection.value.as_str().map(str::to_string))
     }
+
+    /// The choices of the agent's model option, the one it is set to marked
+    /// as the default.
+    fn models(&self) -> Vec<crate::ModelSpec> {
+        self.records
+            .iter()
+            .find_map(|record| match &record.descriptor {
+                OptionDescriptor::Select {
+                    options,
+                    default_value,
+                    ..
+                } if record.selection.id == MODEL_OPTION_ID => Some(
+                    options
+                        .iter()
+                        .map(|option| crate::ModelSpec {
+                            is_default: default_value.as_deref() == Some(option.value.as_str()),
+                            id: option.value.clone(),
+                            display_name: option.label.clone(),
+                            options: Vec::new(),
+                        })
+                        .collect(),
+                ),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
 }
 
 /// What `session/new` offered an ACP agent's sessions on `provider`: the
@@ -2539,28 +2571,17 @@ pub(crate) fn catalog(
 ) -> crate::AcpCatalog {
     let mut registry = OptionRegistry::new(provider);
     registry.ingest(modes, config_options);
-    let mut catalog = crate::AcpCatalog::default();
-    for record in registry.records {
-        match record.descriptor {
-            OptionDescriptor::Select {
-                options,
-                default_value,
-                ..
-            } if record.selection.id == MODEL_OPTION_ID => {
-                catalog.models = options
-                    .into_iter()
-                    .map(|option| crate::ModelSpec {
-                        is_default: default_value.as_deref() == Some(option.value.as_str()),
-                        id: option.value,
-                        display_name: option.label,
-                        options: Vec::new(),
-                    })
-                    .collect();
-            }
-            descriptor => catalog.options.push(descriptor),
-        }
+    crate::AcpCatalog {
+        models: registry.models(),
+        options: registry
+            .records
+            .into_iter()
+            .map(|record| record.descriptor)
+            .filter(|descriptor| {
+                !matches!(descriptor, OptionDescriptor::Select { id, .. } if id == MODEL_OPTION_ID)
+            })
+            .collect(),
     }
-    catalog
 }
 
 fn descriptor_id(descriptor: &OptionDescriptor) -> &str {
@@ -2630,6 +2651,8 @@ pub(crate) struct State {
     terminals: HashMap<String, Arc<Terminal>>,
     usage: Option<TokenUsage>,
     options: OptionRegistry,
+    /// The models last sent as [`AgentEvent::ProviderModels`].
+    reported_models: Vec<crate::ModelSpec>,
     /// [`Dialect::owned_config_options`].
     owned_options: &'static [&'static str],
     /// A turn the agent started while another was still open.
@@ -2664,6 +2687,7 @@ impl State {
             terminals: HashMap::new(),
             usage: None,
             options: OptionRegistry::new(provider),
+            reported_models: Vec::new(),
             owned_options: &[],
             next_turn: None,
             modes: None,
@@ -2852,6 +2876,21 @@ impl State {
         }
         let id = mode_option_id(self.options.provider);
         self.options.select(id, Value::String(mode.0.to_string()));
+    }
+
+    /// The agent's models when they are not the ones last reported. Only an
+    /// agent from the registry lists its models in its model option alone;
+    /// the native ACP harnesses each have a catalog of their own.
+    fn changed_models(&mut self) -> Option<Vec<crate::ModelSpec>> {
+        if self.options.provider != ProviderKind::Acp {
+            return None;
+        }
+        let models = self.options.models();
+        if models == self.reported_models {
+            return None;
+        }
+        self.reported_models.clone_from(&models);
+        Some(models)
     }
 
     fn provider_options(&self) -> AgentEvent {
@@ -3076,6 +3115,9 @@ impl State {
                 let previous_model = self.options.current_model();
                 self.options.ingest(None, Some(&update.config_options));
                 let mut events = vec![self.provider_options()];
+                if let Some(models) = self.changed_models() {
+                    events.push(AgentEvent::ProviderModels { models });
+                }
                 if let Some(model) = self.options.current_model()
                     && Some(model.as_str()) != previous_model.as_deref()
                 {

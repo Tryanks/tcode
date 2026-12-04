@@ -213,6 +213,11 @@ impl AppState {
                 return;
             }
 
+            AgentEvent::ProviderModels { models } => {
+                self.adopt_session_models(session_id, models);
+                return;
+            }
+
             AgentEvent::ProviderOptions {
                 descriptors,
                 selections,

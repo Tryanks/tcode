@@ -1647,6 +1647,7 @@ fn startup_failure_reports_exit_status_and_stderr_tail() {
             env: vec![("LC_ALL".into(), "C".into())],
             home: None,
         },
+        false,
         &Default::default(),
     ))
     .unwrap_err()

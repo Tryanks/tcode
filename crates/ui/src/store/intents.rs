@@ -1517,6 +1517,9 @@ impl WorkspaceStore {
             model,
         });
     }
+    pub fn refresh_models(&mut self, provider: agent::ProviderKind) {
+        self.dispatch(Command::RefreshModels { provider });
+    }
     pub fn refresh_acp_catalog(&mut self, id: String) {
         self.dispatch(Command::RefreshAcpCatalog { id });
     }

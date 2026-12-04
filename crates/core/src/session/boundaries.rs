@@ -404,6 +404,7 @@ impl TurnBoundaries {
             | AgentEvent::UsageLimitReached { .. }
             | AgentEvent::SessionModel { .. }
             | AgentEvent::ProviderCommands { .. }
+            | AgentEvent::ProviderModels { .. }
             | AgentEvent::ProviderOptions { .. } => false,
         }
     }

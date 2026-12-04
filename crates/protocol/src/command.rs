@@ -266,6 +266,10 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
     },
+    /// List native harness `provider`'s models again.
+    RefreshModels {
+        provider: ProviderKind,
+    },
     /// List installed ACP agent `id`'s models and options again.
     RefreshAcpCatalog {
         id: String,
@@ -946,6 +950,7 @@ impl Command {
                 | Self::CheckProviderVersions
                 | Self::MeasureDiskUsage
                 | Self::RefreshAcpRegistry
+                | Self::RefreshModels { .. }
                 | Self::RefreshAcpCatalog { .. }
                 | Self::RefreshProviderPlugins { .. }
                 | Self::LoadBranches { .. }

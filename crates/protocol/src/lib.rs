@@ -445,7 +445,8 @@ pub use wire::{
 // return the remaining threads as a SessionPage.
 //
 // Unreleased: ItemContent gains PlanModeEntered (`plan_mode_entered`) with an
-// optional `reason` for harnesses entering plan mode.
+// optional `reason` for harnesses entering plan mode. The RefreshModels
+// command lists one native harness's models again.
 pub const PROTOCOL_VERSION: u32 = 35;
 
 #[cfg(test)]

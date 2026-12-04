@@ -1050,3 +1050,61 @@ fn antigravity_draft_shows_per_model_thought_level_and_passes_it_on_start() {
     played.fence(cx, &draft);
     assert!(!has_effort(cx.seen().status(&draft)));
 }
+
+/// A harness's models are the ones its own account sees. A running session
+/// of that account reports them and the next thread's picker has them, kept
+/// for the next start, with no harness started to ask. A session of another
+/// account of the harness says nothing about them.
+#[test]
+fn the_models_a_session_reports_become_its_harnesss() {
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("tcode-session-models");
+    let mut settings = Settings::default();
+    settings.profiles.insert(
+        "work".into(),
+        ProviderProfile {
+            kind: ProviderKind::Codex,
+            settings: ProviderSettings::default(),
+        },
+    );
+    tcode_services::settings::SettingsStore::new(store.root().clone())
+        .save(&settings)
+        .unwrap();
+    let cwd = store.root().join("thread");
+    stored_thread(&store, "theirs", ProviderKind::Codex, &cwd, |meta| {
+        meta.profile_id = Some("work".into());
+    });
+    stored_thread(&store, "ours", ProviderKind::Codex, &cwd, |_| {});
+    let (state, providers) = played_host(cx, &store);
+    state.subscribe(cx, Topic::Providers);
+    let models = |id: &str| {
+        vec![ModelSpec {
+            id: id.into(),
+            display_name: id.into(),
+            is_default: true,
+            options: Vec::new(),
+        }]
+    };
+
+    let theirs = first_turn(&state, cx, &providers, "theirs", 0);
+    theirs.play([AgentEvent::ProviderModels {
+        models: models("their-model"),
+    }]);
+    theirs.fence(cx, "theirs");
+    assert_eq!(
+        cx.seen()
+            .providers()
+            .model_catalogs
+            .get(&ProviderKind::Codex),
+        None
+    );
+
+    let ours = first_turn(&state, cx, &providers, "ours", 1);
+    ours.play([AgentEvent::ProviderModels {
+        models: models("our-model"),
+    }]);
+    cx.run_until_seen(|view| {
+        view.providers().model_catalogs.get(&ProviderKind::Codex) == Some(&models("our-model"))
+    });
+    assert_eq!(store.load_models(ProviderKind::Codex), models("our-model"));
+}

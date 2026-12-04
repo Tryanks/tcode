@@ -3254,6 +3254,7 @@ pub async fn list_models(
     Ok(crate::ModelListing {
         models: crate::claude_manifest::current().models_for_version(version),
         problems: crate::claude_manifest::problems(),
+        account_usage: None,
     })
 }
 
