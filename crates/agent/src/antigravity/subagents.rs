@@ -29,7 +29,7 @@ use smol::future;
 
 use super::record;
 use crate::acp_session::{State, TurnEnd};
-use crate::{AgentEvent, ItemContent, ItemStatus, ThreadItem, ToolFamily, TurnStatus};
+use crate::{AgentEvent, Attachment, ItemContent, ItemStatus, ThreadItem, ToolFamily, TurnStatus};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 
@@ -262,6 +262,16 @@ struct ChildStep {
     content: Option<String>,
     #[serde(default)]
     tool_calls: Option<Vec<ChildToolCall>>,
+    #[serde(default)]
+    media: Vec<ChildMedia>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChildMedia {
+    #[serde(default)]
+    mime_type: Option<String>,
+    #[serde(default)]
+    uri: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -278,7 +288,12 @@ struct PendingChildTool {
 }
 
 impl PendingChildTool {
-    fn content(&self, status: ItemStatus, output: Option<String>) -> ItemContent {
+    fn content(
+        &self,
+        status: ItemStatus,
+        output: Option<String>,
+        image_reads: Vec<Attachment>,
+    ) -> ItemContent {
         if self.name == "run_command" {
             let command = self
                 .input
@@ -310,10 +325,23 @@ impl PendingChildTool {
             input: self.input.clone(),
             output,
             status,
-            image_reads: Vec::new(),
+            image_reads,
             family,
         }
     }
+}
+
+fn read_child_media(media: &ChildMedia) -> Option<Attachment> {
+    if let Some(mime) = media.mime_type.as_deref()
+        && !mime.starts_with("image/")
+    {
+        return None;
+    }
+    let path = url::Url::parse(media.uri.as_deref()?)
+        .ok()?
+        .to_file_path()
+        .ok()?;
+    super::read_image_file(&path, media.mime_type.as_deref())
 }
 
 /// Incremental JSONL tailer and canonical mapper for one Antigravity subagent.
@@ -435,7 +463,7 @@ impl ChildTailer {
                             name,
                             input,
                         };
-                        let content = tool.content(ItemStatus::InProgress, None);
+                        let content = tool.content(ItemStatus::InProgress, None, Vec::new());
                         let id = tool.id.clone();
                         self.pending_tools.push_back(tool);
                         events.push(AgentEvent::ItemStarted(self.child_item(id, content)));
@@ -453,7 +481,7 @@ impl ChildTailer {
                 }
                 if step.status == "DONE" && !has_new_tools {
                     while let Some(tool) = self.pending_tools.pop_front() {
-                        let content = tool.content(ItemStatus::Completed, None);
+                        let content = tool.content(ItemStatus::Completed, None, Vec::new());
                         events.push(AgentEvent::ItemCompleted(self.child_item(tool.id, content)));
                     }
                     self.turn_done = true;
@@ -462,7 +490,9 @@ impl ChildTailer {
             "GENERIC" => {
                 if let Some(tool) = self.pending_tools.pop_front() {
                     let output = step.content.filter(|c| !c.trim().is_empty());
-                    let content = tool.content(ItemStatus::Completed, output);
+                    let image_reads: Vec<Attachment> =
+                        step.media.iter().filter_map(read_child_media).collect();
+                    let content = tool.content(ItemStatus::Completed, output, image_reads);
                     events.push(AgentEvent::ItemCompleted(self.child_item(tool.id, content)));
                 }
             }
@@ -1334,6 +1364,97 @@ mod tests {
                     ..
                 },
             }) if id == "call_res" && summary == "Finished"
+        )));
+    }
+
+    #[test]
+    fn subagent_media_steps_populate_image_reads() {
+        use base64::Engine as _;
+
+        const PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR4nGNgYPiPAw0pCQCpcD/BFMrqcwAAAABJRU5ErkJggg==";
+        let scratch = Scratch::new();
+        let media_dir = scratch.0.join("media files");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        let png_path = media_dir.join("step_1.png");
+        let pdf_path = media_dir.join("step_1.pdf");
+        std::fs::write(
+            &png_path,
+            base64::engine::general_purpose::STANDARD
+                .decode(PNG_B64)
+                .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(&pdf_path, b"%PDF-1.4\n").unwrap();
+        let file_uri = |path: &Path| {
+            let raw = path
+                .to_string_lossy()
+                .replace('\\', "/")
+                .replace(' ', "%20");
+            if raw.starts_with('/') {
+                format!("file://{raw}")
+            } else {
+                format!("file:///{raw}")
+            }
+        };
+
+        let mut watcher = WatcherState::new(scratch.0.clone(), "parent-img".into());
+        watcher.on_spawn(SpawnedSubagent {
+            tool_call_id: "call_img_sub".into(),
+            agent_type: "research".into(),
+            description: "Inspect screenshot".into(),
+            prompt: None,
+            model: None,
+        });
+        scratch.write_subagent(
+            "parent-img",
+            "child-img",
+            "research",
+            "Inspect screenshot",
+            "SUBAGENT_STATE_ALIVE",
+            1,
+        );
+        scratch.append_transcript(
+            "child-img",
+            &json!({
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "tool_calls": [{
+                    "name": "read_file",
+                    "args": { "Path": serde_json::to_string(&png_path).unwrap() }
+                }]
+            }),
+        );
+        scratch.append_transcript(
+            "child-img",
+            &json!({
+                "step_index": 2,
+                "type": "GENERIC",
+                "status": "DONE",
+                "content": "Showing binary file of type image/png",
+                "media": [
+                    { "mime_type": "image/png", "uri": file_uri(&png_path) },
+                    { "mime_type": "application/pdf", "uri": file_uri(&pdf_path) }
+                ]
+            }),
+        );
+
+        let events = watcher.poll();
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::ItemCompleted(ThreadItem {
+                parent_item_id: Some(parent),
+                content: ItemContent::ToolCall {
+                    name,
+                    image_reads,
+                    ..
+                },
+                ..
+            }) if parent == "call_img_sub"
+                && name == "read_file"
+                && image_reads.len() == 1
+                && image_reads[0].media_type == "image/png"
+                && image_reads[0].data_base64 == PNG_B64
         )));
     }
 }

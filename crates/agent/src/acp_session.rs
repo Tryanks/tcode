@@ -183,6 +183,16 @@ pub(crate) trait Dialect: Send + Sync + 'static {
         notification: acp::SessionNotification,
     ) -> Vec<AgentEvent>;
 
+    /// Async enrichment on the canonical events produced for a notification,
+    /// run after the session state lock is released and before emission.
+    fn enrich_events(
+        &self,
+        _cwd: &Path,
+        _events: &mut [AgentEvent],
+    ) -> impl Future<Output = ()> + Send {
+        async {}
+    }
+
     /// Dialect-specific tool name when the generic ACP mapping finds none
     /// (for example Antigravity's `Run mcp_<server>_<tool>` titles).
     fn tool_name(
@@ -1094,13 +1104,15 @@ async fn run_actor<D: Dialect>(
                     let update = (method == "session/update")
                         .then(|| acp::SessionNotification::deserialize(&params).ok())
                         .flatten();
-                    let events = {
+                    let (mut events, cwd) = {
                         let mut state = client.state.lock_recover();
-                        match update {
+                        let events = match update {
                             Some(update) => dialect.session_update(&mut state, update),
                             None => dialect.notification(&mut state, &method, params),
-                        }
+                        };
+                        (events, state.cwd().to_path_buf())
                     };
+                    dialect.enrich_events(&cwd, &mut events).await;
                     client.emit_all(events).await;
                     Ok(())
                 }
@@ -2660,6 +2672,11 @@ impl State {
             checkpoint: None,
             prompt_capabilities: acp::PromptCapabilities::default(),
         }
+    }
+
+    /// The session's working directory.
+    pub(crate) fn cwd(&self) -> &Path {
+        &self.cwd
     }
 
     /// Whether `session/load` is still answering.
