@@ -1197,4 +1197,73 @@ mod tests {
         let rendered = view.read_with(cx, |root, cx| root.markdown.read(cx).rendered_text());
         assert!(rendered.contains("调 council 让多模型评审团看图打分挑刺"));
     }
+
+    struct StyledOuterListRoot {
+        markdown: Option<Entity<MarkdownState>>,
+        list_state: ListState,
+    }
+
+    impl Render for StyledOuterListRoot {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            use crate::theme::ActiveTheme as _;
+            use crate::typography::TextRole as _;
+
+            let markdown = self.markdown.clone();
+            div()
+                .size_full()
+                .text_token(&cx.theme().tokens.typography.md)
+                .child(
+                    gpui::list(self.list_state.clone(), move |_, _, cx| {
+                        let Some(markdown) = markdown.clone() else {
+                            return div().into_any_element();
+                        };
+                        div()
+                            .w_full()
+                            .text_token(&crate::typography::chat_prose(cx))
+                            .debug_selector(|| "markdown-prose-host".into())
+                            .child(MarkdownView::new(&markdown).selectable(true))
+                            .into_any_element()
+                    })
+                    .size_full(),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn inline_flow_height_uses_inherited_text_style_inside_virtual_list(cx: &mut TestAppContext) {
+        cx.update(crate::test_client::init);
+        cx.update(crate::markdown::init);
+        let source = format!(
+            "See [preview.png](preview.png) and {}\n\nClosing line.",
+            "wrapped prose words ".repeat(40)
+        );
+        let (root, cx) = cx.add_window_view(|_, _| StyledOuterListRoot {
+            markdown: None,
+            list_state: ListState::new(0, ListAlignment::Top, px(100.)),
+        });
+        // Size the window before the message first lays out, as when opening a
+        // thread at phone width: `VirtualizedBlockList` takes its initial
+        // `ColumnLayout` measurement at this width without a later resize.
+        cx.simulate_resize(gpui::size(px(393.), px(852.)));
+        cx.update(|window, cx| _ = window.draw(cx));
+        root.update(cx, |root, cx| {
+            root.markdown = Some(cx.new(|cx| MarkdownState::new(&source, cx)));
+            root.list_state.reset(1);
+            cx.notify();
+        });
+        for _ in 0..2 {
+            cx.run_until_parked();
+            cx.update(|window, cx| _ = window.draw(cx));
+        }
+        let host = cx
+            .debug_bounds("markdown-prose-host")
+            .expect("markdown host is laid out");
+        let last = cx
+            .debug_bounds("markdown-block-1")
+            .expect("closing paragraph is painted");
+        assert!(
+            last.bottom() <= host.bottom() + px(0.5),
+            "closing paragraph ({last:?}) overflowed container ({host:?})"
+        );
+    }
 }

@@ -269,7 +269,12 @@ impl Element for InlineFlow {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let measure_items = self.items.iter().map(MeasureItem::from).collect::<Vec<_>>();
-        let line_height = window.line_height();
+        // Capture inherited text style and rem size before returning: Taffy
+        // runs the measure closure during `compute_layout`, after ancestor
+        // `with_text_style` and `with_rem_size` scopes have popped.
+        let text_style = window.text_style();
+        let rem_size = window.rem_size();
+        let line_height = text_style.line_height_in_pixels(rem_size);
         let element_sizes = self
             .items
             .iter()
@@ -315,7 +320,6 @@ impl Element for InlineFlow {
         let fallback = self.view.read(cx).render_fallback_flag();
         let layout_id = window.request_measured_layout(Default::default(), {
             move |known_dimensions, available_space, window, _| {
-                let text_style = window.text_style();
                 let wrap_width = if text_style.white_space == WhiteSpace::Normal {
                     known_dimensions.width.or(match available_space.width {
                         AvailableSpace::Definite(width) => Some(width),
@@ -342,6 +346,7 @@ impl Element for InlineFlow {
                         &measure_items,
                         &element_sizes,
                         &text_style,
+                        rem_size,
                         wrap_width,
                         window,
                     )
@@ -575,11 +580,12 @@ fn layout_flow(
     items: &[MeasureItem],
     element_sizes: &[Option<Size<Pixels>>],
     text_style: &TextStyle,
+    rem_size: Pixels,
     wrap_width: Option<Pixels>,
     window: &mut Window,
 ) -> InlineFlowLayout {
-    let line_height = window.line_height();
-    let font_size = text_style.font_size.to_pixels(window.rem_size());
+    let line_height = text_style.line_height_in_pixels(rem_size);
+    let font_size = text_style.font_size.to_pixels(rem_size);
     let total_len = items.iter().map(MeasureItem::len).sum::<usize>();
     if total_len == 0 {
         return InlineFlowLayout::default();
@@ -587,7 +593,14 @@ fn layout_flow(
     let mut fragments = Vec::new();
     let mut max_width = Pixels::ZERO;
     let mut y = Pixels::ZERO;
-    for line_range in line_ranges(items, element_sizes, text_style, wrap_width, window) {
+    for line_range in line_ranges(
+        items,
+        element_sizes,
+        text_style,
+        font_size,
+        wrap_width,
+        window,
+    ) {
         let mut line_fragments = Vec::new();
         let mut line_width = Pixels::ZERO;
         let mut actual_line_height = line_height;
@@ -731,6 +744,7 @@ fn line_ranges(
     items: &[MeasureItem],
     element_sizes: &[Option<Size<Pixels>>],
     text_style: &TextStyle,
+    font_size: Pixels,
     wrap_width: Option<Pixels>,
     window: &mut Window,
 ) -> Vec<Range<usize>> {
@@ -755,7 +769,6 @@ fn line_ranges(
     let Some(wrap_width) = wrap_width else {
         return segments;
     };
-    let font_size = text_style.font_size.to_pixels(window.rem_size());
     let mut ranges = Vec::new();
     for segment in segments {
         let mut fragments = Vec::new();
