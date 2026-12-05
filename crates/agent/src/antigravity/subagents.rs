@@ -713,9 +713,6 @@ impl ChildTailer {
                 }
                 if step.status == "DONE" && !has_new_tools {
                     while let Some(tool) = self.pending_tools.pop_front() {
-                        if matches!(tool.kind, PendingChildToolKind::NestedSubagent(_)) {
-                            continue;
-                        }
                         let content = tool.content(ItemStatus::Completed, None, Vec::new());
                         events.push(AgentEvent::ItemCompleted(self.child_item(tool.id, content)));
                     }
@@ -729,18 +726,27 @@ impl ChildTailer {
                         .content
                         .filter(|c| !c.trim().is_empty())
                         .or_else(|| step.error.filter(|e| !e.trim().is_empty()));
-                    if let PendingChildToolKind::NestedSubagent(spawn) = tool.kind {
-                        if step.status == "ERROR" {
-                            let failed = PendingChildTool {
-                                id: tool.id.clone(),
-                                kind: PendingChildToolKind::NestedSubagent(spawn),
+                    if let PendingChildToolKind::NestedSubagent(spawn) = &tool.kind {
+                        let ack = (step.status != "ERROR")
+                            .then(|| output.as_deref().and_then(parse_spawn_ack_text))
+                            .flatten();
+                        if let Some(ack) = ack {
+                            self.discovered_nested_spawns.push(NestedSpawnBinding {
+                                spawn: spawn.clone(),
+                                ack,
+                            });
+                        } else {
+                            // A spawn that failed, or whose child cannot be
+                            // named, has no transcript to follow; left open it
+                            // would hold its lead's process alive.
+                            let status = if step.status == "ERROR" {
+                                ItemStatus::Failed
+                            } else {
+                                ItemStatus::Completed
                             };
-                            let content = failed.content(ItemStatus::Failed, output, Vec::new());
+                            let content = tool.content(status, output, Vec::new());
                             events
                                 .push(AgentEvent::ItemCompleted(self.child_item(tool.id, content)));
-                        } else if let Some(ack) = output.as_deref().and_then(parse_spawn_ack_text) {
-                            self.discovered_nested_spawns
-                                .push(NestedSpawnBinding { spawn, ack });
                         }
                         return events;
                     }
@@ -872,9 +878,6 @@ impl ChildTailer {
     fn finish_open_tools_interrupted(&mut self) -> Vec<AgentEvent> {
         let mut events = Vec::new();
         while let Some(tool) = self.pending_tools.pop_front() {
-            if matches!(tool.kind, PendingChildToolKind::NestedSubagent(_)) {
-                continue;
-            }
             let content = tool.content(ItemStatus::Interrupted, None, Vec::new());
             events.push(AgentEvent::ItemCompleted(self.child_item(tool.id, content)));
         }

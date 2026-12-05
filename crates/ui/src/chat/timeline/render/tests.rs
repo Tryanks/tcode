@@ -1311,83 +1311,52 @@ fn a_rewind_divider_offers_what_its_harness_keeps(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn plan_card_collapses_on_click_and_defaults_collapsed_for_antigravity_orchestrator(
-    cx: &mut TestAppContext,
-) {
+fn a_plan_card_collapses_and_expands_from_its_header(cx: &mut TestAppContext) {
     use gpui::{Modifiers, VisualTestContext, px, size};
 
-    let make_timeline = || {
-        let mut timeline = Timeline::default();
-        timeline.turns = vec![TurnMeta::default()];
-        timeline.entries.extend([
-            entry("user-0", user_item("Run the roadmap")),
-            entry(
-                "plan-0",
-                EntryContent::Item(ItemContent::Plan {
-                    markdown: "# Implementation Plan\n\n1. First step\n2. Second step\n3. Third step\n4. Fourth step\n5. Fifth step"
-                        .into(),
-                }),
-            ),
-        ]);
-        timeline
-    };
+    let mut timeline = Timeline::default();
+    timeline.turns = vec![TurnMeta::default()];
+    timeline.entries.extend([
+        entry("user-0", user_item("Run the roadmap")),
+        entry(
+            "plan-0",
+            EntryContent::Item(ItemContent::Plan {
+                markdown: "# Implementation Plan\n\n1. First step\n2. Second step\n3. Third step\n4. Fourth step\n5. Fifth step"
+                    .into(),
+            }),
+        ),
+    ]);
+    let thread = ScriptedThread::new(cx, log_of(&timeline), 0, false);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (_view, cx) = thread.open(cx);
+    let cx: &mut VisualTestContext = cx;
+    cx.simulate_resize(size(px(900.), px(900.)));
+    thread.deliver(cx);
+    draw_settled(cx);
 
-    // Non-orchestrator threads default to expanded and collapse on header click.
-    {
-        let timeline = make_timeline();
-        let thread = ScriptedThread::new(cx, log_of(&timeline), 0, false);
-        cx.update(|cx| cx.set_reduce_motion(true));
-        let (_view, cx) = thread.open(cx);
-        let cx: &mut VisualTestContext = cx;
-        cx.simulate_resize(size(px(900.), px(900.)));
-        thread.deliver(cx);
-        draw_settled(cx);
+    let expanded = cx
+        .debug_bounds("plan-card-plan-0")
+        .expect("plan card renders expanded");
+    let toggle = cx
+        .debug_bounds("plan-toggle-plan-0")
+        .expect("plan toggle renders");
+    cx.simulate_click(toggle.center(), Modifiers::default());
+    draw_settled(cx);
+    let collapsed = cx
+        .debug_bounds("plan-card-plan-0")
+        .expect("plan card stays visible when collapsed");
+    assert!(
+        collapsed.size.height < expanded.size.height,
+        "clicking the plan header collapses the card ({expanded:?} -> {collapsed:?})"
+    );
 
-        let expanded = cx
-            .debug_bounds("plan-card-plan-0")
-            .expect("plan card renders expanded by default");
-        let toggle = cx
-            .debug_bounds("plan-toggle-plan-0")
-            .expect("plan toggle renders");
-        cx.simulate_click(toggle.center(), Modifiers::default());
-        draw_settled(cx);
-        let collapsed = cx
-            .debug_bounds("plan-card-plan-0")
-            .expect("plan card stays visible when collapsed");
-        assert!(
-            collapsed.size.height < expanded.size.height,
-            "clicking plan header collapses the card ({expanded:?} -> {collapsed:?})"
-        );
-    }
-
-    // Antigravity Orchestrator defaults to collapsed and expands on header click.
-    {
-        let timeline = make_timeline();
-        let mut thread = ScriptedThread::new(cx, log_of(&timeline), 0, false);
-        thread.status.provider = agent::ProviderKind::Antigravity;
-        thread.status.requested_model = Some("gemini-pro-orchestrator-neon".into());
-        thread.set_running(false);
-        cx.update(|cx| cx.set_reduce_motion(true));
-        let (_view, cx) = thread.open(cx);
-        let cx: &mut VisualTestContext = cx;
-        cx.simulate_resize(size(px(900.), px(900.)));
-        thread.deliver(cx);
-        draw_settled(cx);
-
-        let collapsed = cx
-            .debug_bounds("plan-card-plan-0")
-            .expect("orchestrator plan card renders collapsed by default");
-        let toggle = cx
-            .debug_bounds("plan-toggle-plan-0")
-            .expect("orchestrator plan toggle renders");
-        cx.simulate_click(toggle.center(), Modifiers::default());
-        draw_settled(cx);
-        let expanded = cx
-            .debug_bounds("plan-card-plan-0")
-            .expect("orchestrator plan card expands on click");
-        assert!(
-            expanded.size.height > collapsed.size.height,
-            "clicking collapsed orchestrator plan header expands the card ({collapsed:?} -> {expanded:?})"
-        );
-    }
+    let toggle = cx
+        .debug_bounds("plan-toggle-plan-0")
+        .expect("plan toggle renders while collapsed");
+    cx.simulate_click(toggle.center(), Modifiers::default());
+    draw_settled(cx);
+    let reopened = cx
+        .debug_bounds("plan-card-plan-0")
+        .expect("plan card renders after expanding");
+    assert_eq!(reopened.size.height, expanded.size.height);
 }

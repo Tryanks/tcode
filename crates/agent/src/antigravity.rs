@@ -1541,7 +1541,7 @@ mod tests {
             let connection = database.connect().unwrap();
             connection
                 .execute(
-                    "CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, PRIMARY KEY (idx))",
+                    "CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 3, PRIMARY KEY (idx))",
                     (),
                 )
                 .await

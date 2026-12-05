@@ -256,24 +256,22 @@ fn read_record_state(record: &Path) -> Result<Option<RecordState>, String> {
         };
         let mut has_generating_step = false;
         let mut running_steps = HashSet::new();
-        // Older test fixtures omit the `status` column; degrade cleanly when absent.
-        if let Ok(mut active_stmt) = connection
+        let mut active = connection
             .prepare(&format!(
                 "SELECT idx, status FROM steps WHERE status IN ({STEP_STATUS_RUNNING}, {STEP_STATUS_GENERATING})"
             ))
             .await
-            && let Ok(mut active_rows) = active_stmt.query(()).await
-        {
-            while let Ok(Some(row)) = active_rows.next().await {
-                if let (Ok(Value::Integer(index)), Ok(Value::Integer(status))) =
-                    (row.get_value(0), row.get_value(1))
-                {
-                    if status == STEP_STATUS_GENERATING {
-                        has_generating_step = true;
-                    } else if status == STEP_STATUS_RUNNING {
-                        running_steps.insert(index);
-                    }
+            .map_err(failed)?;
+        let mut active_rows = active.query(()).await.map_err(failed)?;
+        while let Some(row) = active_rows.next().await.map_err(failed)? {
+            match (row.get_value(0), row.get_value(1)) {
+                (Ok(Value::Integer(_)), Ok(Value::Integer(STEP_STATUS_GENERATING))) => {
+                    has_generating_step = true;
                 }
+                (Ok(Value::Integer(index)), Ok(Value::Integer(_))) => {
+                    running_steps.insert(index);
+                }
+                other => return Err(format!("an active step row read as {other:?}")),
             }
         }
         Ok(Some(RecordState {
@@ -421,7 +419,7 @@ mod tests {
             connection
                 .execute(
                     "CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, \
-                     PRIMARY KEY (idx))",
+                     status integer NOT NULL DEFAULT 3, PRIMARY KEY (idx))",
                     (),
                 )
                 .await
