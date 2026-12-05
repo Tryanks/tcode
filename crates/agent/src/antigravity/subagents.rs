@@ -2327,8 +2327,13 @@ mod tests {
             model: None,
         });
 
-        let ack_text = "Created the following subagent:\n{\n  \"conversationId\": \"child-two\",\n  \"workspaceUris\": [\"file:///tmp/wt-two\"]\n}\nThe subagent will send you a message.";
-        let ack = parse_spawn_ack(None, Some(&Value::String(ack_text.into()))).unwrap();
+        let worktree = scratch.0.join("wt-two");
+        let worktree_uri = url::Url::from_file_path(&worktree).unwrap().to_string();
+        let ack_text = format!(
+            "Created the following subagent:\n{}\nThe subagent will send you a message.",
+            json!({"conversationId": "child-two", "workspaceUris": [worktree_uri]})
+        );
+        let ack = parse_spawn_ack(None, Some(&Value::String(ack_text))).unwrap();
         let bound = watcher.on_spawn_bound("call_2", ack);
         assert!(matches!(
             bound.as_slice(),
@@ -2336,7 +2341,7 @@ mod tests {
                 from,
                 to,
                 parent_item_id: Some(parent),
-            }] if from == Path::new("/repo") && to == Path::new("/tmp/wt-two") && parent == "call_2"
+            }] if from == Path::new("/repo") && *to == worktree && parent == "call_2"
         ));
 
         // Child spawns a grandchild and yields waiting for it.
@@ -2362,7 +2367,10 @@ mod tests {
                 "step_index": 2,
                 "type": "GENERIC",
                 "status": "DONE",
-                "content": "Created the following subagent:\n{\n  \"conversationId\": \"grandchild-1\",\n  \"workspaceUris\": [\"file:///tmp/wt-two\"]\n}"
+                "content": format!(
+                    "Created the following subagent:\n{}",
+                    json!({"conversationId": "grandchild-1", "workspaceUris": [worktree_uri]})
+                )
             }),
         );
         scratch.append_transcript(
