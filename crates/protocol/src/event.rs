@@ -894,6 +894,32 @@ impl ThreadWakes {
     }
 }
 
+/// One provider-native subagent recorded in a thread's full history, as its
+/// host reports it independently of any paginated history window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NativeSubagentStatus {
+    /// The spawn item's id in the parent transcript (also the reattach key on
+    /// its mirror session's `native_subagent` field).
+    pub item_id: String,
+    pub agent_type: String,
+    pub description: String,
+    pub status: agent::ItemStatus,
+    /// True once the spawn call returned to the model while the subagent kept
+    /// running in the background (`AgentEvent::ItemBackgrounded`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
+    /// Compact single-line preview of the subagent's summary, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// Wall-clock time (unix ms) when the spawn item was first observed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<u64>,
+}
+
 /// One piece of a thread's background work as its host lists it: what the
 /// harness lists, and calls going on in the background that it does not.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -955,6 +981,11 @@ pub struct SessionStatus {
     /// going on in the background that it does not.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub background_tasks: Vec<BackgroundTaskStatus>,
+    /// Provider-native subagents recorded across the thread's full history,
+    /// oldest first: clients hold only a paginated window of entries and
+    /// cannot discover spawns outside it from the timeline alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub native_subagents: Vec<NativeSubagentStatus>,
     /// Backend-owned drafts used by provider-bound send-path assembly.
     pub review_comment_drafts: Vec<ReviewComment>,
     pub terminals: Vec<TerminalStatus>,

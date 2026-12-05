@@ -254,7 +254,7 @@ impl TimelineView {
                     ));
                 }
                 Segment::Plan(entry) => {
-                    column = column.child(self.compose_plan(entry, cwd, cx));
+                    column = column.child(self.compose_plan(index, entry, cwd, cx));
                 }
                 Segment::PlanModeEntered(entry) => {
                     let EntryContent::Item(ItemContent::PlanModeEntered { reason }) =
@@ -1257,6 +1257,7 @@ impl TimelineView {
     /// A proposed plan's block, carrying the decision its agent waits on.
     fn compose_plan(
         &self,
+        turn: usize,
         entry: &TimelineEntry,
         cwd: &Path,
         cx: &mut Context<Self>,
@@ -1292,6 +1293,9 @@ impl TimelineView {
                 )
             });
         });
+        // A plan opens expanded; the key marks one the user collapsed.
+        let toggle_key = format!("plan-collapsed:{}", entry.id);
+        let expanded = !self.expanded.contains(&toggle_key);
         let copy_key = format!("plan:{}", entry.id);
         let copied = self.copied.is(&copy_key);
         components::plan::plan_block(
@@ -1304,6 +1308,7 @@ impl TimelineView {
                 markdown,
                 compact: self.window_state.read(cx).compact,
                 copied,
+                expanded,
                 decision: request
                     .as_ref()
                     .map(|request| components::plan::PlanDecision {
@@ -1313,6 +1318,7 @@ impl TimelineView {
                     }),
                 motion: self.motion.clone(),
             },
+            cx.listener(move |this, _, _, cx| this.toggle_expanded(turn, &toggle_key, cx)),
             cx.listener(move |this, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(copy_text.to_string()));
                 this.mark_copied(copy_key.clone(), cx);

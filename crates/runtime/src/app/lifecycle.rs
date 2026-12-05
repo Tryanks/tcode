@@ -560,10 +560,12 @@ impl AppState {
         }
         self.park_terminal_workspace(&mut active);
         let native_rewind_pending = self.rewind_requests.contains_key(&active.meta.id);
+        let native_subagents_running = self.has_running_native_subagents(&active.meta.id);
         let has_work = active.turn_in_flight
             || active.delivery_in_flight.is_some()
             || !active.queue.is_empty()
             || active.background_task_count > 0
+            || native_subagents_running
             || native_rewind_pending;
         let parkable = active.draft
             || has_work
@@ -589,9 +591,13 @@ impl AppState {
     /// extend its process's life.
     pub(super) fn mark_resident_idle(&mut self, session_id: &str, cx: &mut HostCx) {
         let rewind_pending = self.rewind_requests.contains_key(session_id);
+        let native_subagents_running = self.has_running_native_subagents(session_id);
         // A draft holding text exists nowhere but here, so it never idles out.
         let Some(session) = self.residents.resident_mut(session_id).filter(|session| {
-            !rewind_pending && session.fully_idle() && !session.holds_draft_text()
+            !rewind_pending
+                && !native_subagents_running
+                && session.fully_idle()
+                && !session.holds_draft_text()
         }) else {
             return;
         };
@@ -606,7 +612,9 @@ impl AppState {
             .parked
             .iter()
             .filter(|(id, session)| {
-                session.fully_idle() && !self.rewind_requests.contains_key(id.as_str())
+                session.fully_idle()
+                    && !self.rewind_requests.contains_key(id.as_str())
+                    && !self.has_running_native_subagents(id.as_str())
             })
             .filter_map(|(id, session)| {
                 session.idle_since.map(|idle| {
@@ -670,6 +678,7 @@ impl AppState {
         cx: &mut HostCx,
     ) {
         let still_idle = !self.rewind_requests.contains_key(session_id)
+            && !self.has_running_native_subagents(session_id)
             && self.residents.resident(session_id).is_some_and(|session| {
                 session.idle_since == Some(idle_since) && session.fully_idle()
             });

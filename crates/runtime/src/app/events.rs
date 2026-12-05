@@ -632,6 +632,7 @@ impl AppState {
             let mut restart = false;
             // A restart would drop the answer of a rewind that stopped this turn.
             let rewinding = self.rewind_requests.contains_key(session_id);
+            let native_subagents_running = self.has_running_native_subagents(session_id);
             let is_active = if let Some(active) = self
                 .residents
                 .live
@@ -639,7 +640,8 @@ impl AppState {
                 .filter(|active| active.meta.id == session_id)
             {
                 active.turn_in_flight = false;
-                let restartable = active.background_task_count == 0 && !rewinding;
+                let restartable =
+                    active.background_task_count == 0 && !native_subagents_running && !rewinding;
                 restart = restartable
                     && !active.queue.is_empty()
                     && !active.queue_held

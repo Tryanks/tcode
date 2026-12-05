@@ -50,8 +50,8 @@ pub use event::{
     EventEnvelope, ExternalImportState, ExternalImportStatus, ForkAvailability, ForkStatus,
     GitActionRequest, GitStatusStatus, HarnessDescription, HarnessPermission, ImportFailure,
     IndexSnapshot, IndexSummary, InjectedChannel, InjectedInstructions, InjectedServer,
-    InjectedTools, LeftOrphan, MergeWorktreeFailure, NoticeSeverity, PendingRewind,
-    PluginCatalogState, PluginChallenge, PluginChallengeKind, PluginOperationTarget,
+    InjectedTools, LeftOrphan, MergeWorktreeFailure, NativeSubagentStatus, NoticeSeverity,
+    PendingRewind, PluginCatalogState, PluginChallenge, PluginChallengeKind, PluginOperationTarget,
     PluginStaleReason, PluginsDescription, ProviderDiskUsage, ProviderPluginCatalog,
     ProviderUpdateAvailable, ProviderUpdateRun, ProviderVersionStatus, ProvidersStatus,
     QueuedMessageStatus, RewindBlocked, RewindStatus, RuntimeEffect, RuntimeError, RuntimeNotice,
@@ -447,6 +447,11 @@ pub use wire::{
 // Version 36 (v0.5.5): ItemContent gains PlanModeEntered (`plan_mode_entered`)
 // with an optional `reason`. The RefreshModels command lists one native
 // harness's models again.
+//
+// Unreleased: SessionStatus gains native_subagents (NativeSubagentStatus),
+// carrying every provider-native subagent from the thread's full history so
+// clients need not load older timeline pages to list earlier or still-running
+// spawns.
 pub const PROTOCOL_VERSION: u32 = 36;
 
 #[cfg(test)]

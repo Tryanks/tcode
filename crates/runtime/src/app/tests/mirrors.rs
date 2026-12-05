@@ -893,3 +893,131 @@ fn loading_a_mirror_with_an_open_turn_and_no_live_parent_ends_it() {
     assert_eq!(timeline.turns[0].status, Some(TurnStatus::Interrupted));
     assert!(!cx.seen().status("mirror").activity.turn_running);
 }
+
+/// A live parent whose turn has ended keeps its provider process while a
+/// provider-native subagent mirror is still running, and reaps normally once
+/// that subagent finishes.
+#[test]
+fn running_native_subagent_holds_idle_reap_until_done() {
+    let cx = &mut TestAppContext::default();
+    let test_store = TestStore::new("tcode-native-subagent-idle-reap");
+    stored_thread(
+        &test_store,
+        "parent",
+        ProviderKind::Antigravity,
+        &test_store.root().join("parent"),
+        |_| {},
+    );
+    let (state, providers) = played_host(cx, &test_store);
+    state.subscribe(cx, Topic::Index);
+    let provider = first_turn(&state, cx, &providers, "parent", 0);
+
+    provider.play([
+        AgentEvent::ItemStarted(subagent_item(
+            "call_sub",
+            None,
+            "worker",
+            "Long running worker",
+            ItemStatus::InProgress,
+        )),
+        completed_turn("turn-0"),
+    ]);
+    cx.run_until_seen(|view| {
+        view.mirror("call_sub").is_some() && has_record(view, "parent", is_turn_end)
+    });
+
+    // Advancing past the idle grace must not kill the parent process while the
+    // native subagent still runs.
+    cx.clock
+        .advance(RESIDENT_IDLE_GRACE + Duration::from_secs(60));
+    provider.fence(cx, "parent");
+    assert!(
+        next_command(&provider.commands).is_err(),
+        "parent provider must stay alive while its native subagent runs"
+    );
+
+    // Once the subagent completes, the idle grace starts and reaps the process.
+    provider.play([AgentEvent::ItemCompleted(subagent_item(
+        "call_sub",
+        None,
+        "worker",
+        "Long running worker",
+        ItemStatus::Completed,
+    ))]);
+    cx.run_until_seen(|view| {
+        let mirror_id = &view.mirror("call_sub").unwrap().id;
+        has_record(view, mirror_id, is_turn_end)
+    });
+    cx.clock
+        .advance(RESIDENT_IDLE_GRACE + Duration::from_secs(60));
+    assert!(matches!(
+        provider.next_command(cx),
+        SessionCommand::Shutdown
+    ));
+}
+
+/// `SessionStatus::native_subagents` reports every provider-native subagent in
+/// the thread's full history (including earlier still-running background
+/// spawns), so clients with a paginated timeline window never miss them.
+#[test]
+fn session_status_lists_all_native_subagents_from_full_history() {
+    let cx = &mut TestAppContext::default();
+    let test_store = TestStore::new("tcode-native-subagent-status-list");
+    stored_thread(
+        &test_store,
+        "parent",
+        ProviderKind::ClaudeCode,
+        &test_store.root().join("parent"),
+        |_| {},
+    );
+    let (state, providers) = played_host(cx, &test_store);
+    state.subscribe(cx, Topic::Index);
+    state.subscribe(
+        cx,
+        Topic::SessionStatus {
+            session_id: "parent".into(),
+        },
+    );
+    let provider = first_turn(&state, cx, &providers, "parent", 0);
+
+    provider.play([
+        AgentEvent::ItemStarted(subagent_item(
+            "call_early",
+            None,
+            "Explore",
+            "Long background scan",
+            ItemStatus::InProgress,
+        )),
+        AgentEvent::ItemBackgrounded {
+            item_id: "call_early".into(),
+            parent_item_id: None,
+        },
+        AgentEvent::ItemCompleted(ThreadItem {
+            id: "call_recent".into(),
+            parent_item_id: None,
+            content: ItemContent::Subagent {
+                agent_type: "general".into(),
+                description: "Quick check".into(),
+                status: ItemStatus::Completed,
+                summary: Some("Line 1\n\n  Line 2".into()),
+                model: Some("claude-sonnet".into()),
+                effort: Some("high".into()),
+            },
+        }),
+        completed_turn("turn-0"),
+    ]);
+    cx.run_until_seen(|view| {
+        view.has_status("parent") && view.status("parent").native_subagents.len() == 2
+    });
+
+    let subs = &cx.seen().status("parent").native_subagents;
+    assert_eq!(subs[0].item_id, "call_early");
+    assert_eq!(subs[0].status, ItemStatus::InProgress);
+    assert!(subs[0].background);
+    assert_eq!(subs[1].item_id, "call_recent");
+    assert_eq!(subs[1].status, ItemStatus::Completed);
+    assert!(!subs[1].background);
+    assert_eq!(subs[1].preview.as_deref(), Some("Line 1 Line 2"));
+    assert_eq!(subs[1].model.as_deref(), Some("claude-sonnet"));
+    assert_eq!(subs[1].effort.as_deref(), Some("high"));
+}

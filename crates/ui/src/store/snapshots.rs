@@ -297,6 +297,7 @@ mod tests {
             project_id: Some("project-1".into()),
             queued_messages: Vec::new(),
             background_tasks: Vec::new(),
+            native_subagents: Vec::new(),
             review_comment_drafts: Vec::new(),
             terminals: Vec::new(),
             active_terminal_id: None,

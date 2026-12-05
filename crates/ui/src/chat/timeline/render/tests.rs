@@ -1309,3 +1309,54 @@ fn a_rewind_divider_offers_what_its_harness_keeps(cx: &mut TestAppContext) {
         );
     }
 }
+
+#[gpui::test]
+fn a_plan_card_collapses_and_expands_from_its_header(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, VisualTestContext, px, size};
+
+    let mut timeline = Timeline::default();
+    timeline.turns = vec![TurnMeta::default()];
+    timeline.entries.extend([
+        entry("user-0", user_item("Run the roadmap")),
+        entry(
+            "plan-0",
+            EntryContent::Item(ItemContent::Plan {
+                markdown: "# Implementation Plan\n\n1. First step\n2. Second step\n3. Third step\n4. Fourth step\n5. Fifth step"
+                    .into(),
+            }),
+        ),
+    ]);
+    let thread = ScriptedThread::new(cx, log_of(&timeline), 0, false);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (_view, cx) = thread.open(cx);
+    let cx: &mut VisualTestContext = cx;
+    cx.simulate_resize(size(px(900.), px(900.)));
+    thread.deliver(cx);
+    draw_settled(cx);
+
+    let expanded = cx
+        .debug_bounds("plan-card-plan-0")
+        .expect("plan card renders expanded");
+    let toggle = cx
+        .debug_bounds("plan-toggle-plan-0")
+        .expect("plan toggle renders");
+    cx.simulate_click(toggle.center(), Modifiers::default());
+    draw_settled(cx);
+    let collapsed = cx
+        .debug_bounds("plan-card-plan-0")
+        .expect("plan card stays visible when collapsed");
+    assert!(
+        collapsed.size.height < expanded.size.height,
+        "clicking the plan header collapses the card ({expanded:?} -> {collapsed:?})"
+    );
+
+    let toggle = cx
+        .debug_bounds("plan-toggle-plan-0")
+        .expect("plan toggle renders while collapsed");
+    cx.simulate_click(toggle.center(), Modifiers::default());
+    draw_settled(cx);
+    let reopened = cx
+        .debug_bounds("plan-card-plan-0")
+        .expect("plan card renders after expanding");
+    assert_eq!(reopened.size.height, expanded.size.height);
+}
