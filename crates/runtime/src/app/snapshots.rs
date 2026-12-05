@@ -1,6 +1,8 @@
 use super::*;
 use tcode_core::settlement::{AgentDelivery, AgentExecution};
-use tcode_protocol::{AgentStatus, BackgroundActivity, BackgroundTaskStatus, ThreadWakes};
+use tcode_protocol::{
+    AgentStatus, BackgroundActivity, BackgroundTaskStatus, NativeSubagentStatus, ThreadWakes,
+};
 
 pub(crate) struct DomainDiff {
     subscriptions: HashSet<Topic>,
@@ -1628,6 +1630,7 @@ impl AppState {
             acp_agent_id: meta.acp_agent_id.clone(),
             project_id: meta.project_id.clone(),
             background_tasks: session.background.statuses(&session.timeline),
+            native_subagents: native_subagents(&session.timeline),
             queued_messages: session
                 .queue
                 .iter()
@@ -1774,4 +1777,63 @@ impl AppState {
         self.enqueue_store_write(StoreWrite::Flush(completion), cx);
         barrier
     }
+}
+
+/// Cap single-line subagent previews in `SessionStatus` so large reports do not
+/// bloat every status push; the UI shows one elided line.
+const MAX_NATIVE_SUBAGENT_PREVIEW_CHARS: usize = 240;
+
+fn compact_preview(text: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut chars = 0usize;
+    for word in text.split_whitespace() {
+        if chars > 0 {
+            if chars >= MAX_NATIVE_SUBAGENT_PREVIEW_CHARS {
+                out.push('…');
+                break;
+            }
+            out.push(' ');
+            chars += 1;
+        }
+        for ch in word.chars() {
+            if chars >= MAX_NATIVE_SUBAGENT_PREVIEW_CHARS {
+                out.push('…');
+                return Some(out);
+            }
+            out.push(ch);
+            chars += 1;
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn native_subagents(timeline: &Timeline) -> Vec<NativeSubagentStatus> {
+    timeline
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            let EntryContent::Item(ItemContent::Subagent {
+                agent_type,
+                description,
+                status,
+                summary,
+                model,
+                effort,
+            }) = &entry.content
+            else {
+                return None;
+            };
+            Some(NativeSubagentStatus {
+                item_id: entry.id.clone(),
+                agent_type: agent_type.clone(),
+                description: description.clone(),
+                status: *status,
+                background: entry.background,
+                preview: summary.as_deref().and_then(compact_preview),
+                model: model.clone(),
+                effort: effort.clone(),
+                started_at: entry.ts,
+            })
+        })
+        .collect()
 }

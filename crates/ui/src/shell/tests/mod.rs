@@ -1975,6 +1975,7 @@ fn session_status(session: &str, cwd: &std::path::Path) -> tcode_protocol::Sessi
         project_id: None,
         queued_messages: Vec::new(),
         background_tasks: Vec::new(),
+        native_subagents: Vec::new(),
         review_comment_drafts: Vec::new(),
         terminals: Vec::new(),
         active_terminal_id: None,

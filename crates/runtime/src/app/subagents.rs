@@ -237,6 +237,11 @@ impl AppState {
             mirror.turn_in_flight = running;
         }
         if running && !open {
+            if let Some(owner_id) = self.native_subagent_owner_id(mirror_id)
+                && let Some(owner) = self.resident_mut(&owner_id)
+            {
+                owner.idle_since = None;
+            }
             self.record_event(
                 mirror_id,
                 &AgentEvent::TurnStarted {
@@ -255,16 +260,38 @@ impl AppState {
                 cx,
             );
             // The mirror no longer holds the thread whose provider runs it.
-            let mut owner = self.find_meta(mirror_id);
-            while let Some(meta) = owner.take_if(|meta| meta.native_subagent.is_some()) {
-                owner = meta
-                    .parent_session_id
-                    .and_then(|parent| self.find_meta(&parent));
-            }
-            if let Some(owner) = owner {
-                self.evaluate_thread_settlement(&owner.id, cx);
+            if let Some(owner_id) = self.native_subagent_owner_id(mirror_id) {
+                self.evaluate_thread_settlement(&owner_id, cx);
+                if !self.has_running_native_subagents(&owner_id) {
+                    self.mark_resident_idle(&owner_id, cx);
+                }
             }
         }
+    }
+
+    /// The root session whose provider process owns `mirror_id`.
+    fn native_subagent_owner_id(&self, mirror_id: &str) -> Option<String> {
+        let mut owner = self.find_meta(mirror_id);
+        while let Some(meta) = owner.take_if(|meta| meta.native_subagent.is_some()) {
+            owner = meta
+                .parent_session_id
+                .and_then(|parent| self.find_meta(&parent));
+        }
+        owner.map(|meta| meta.id)
+    }
+
+    /// Whether any provider-native subagent mirror under `session_id` (nested
+    /// mirrors included) still has an open turn running in its provider process.
+    pub(super) fn has_running_native_subagents(&self, session_id: &str) -> bool {
+        if self.native_subagent_turns.values().all(|running| !*running) {
+            return false;
+        }
+        let descendants = descendant_session_ids(&self.sessions, session_id);
+        self.sessions.iter().any(|meta| {
+            meta.native_subagent.is_some()
+                && descendants.contains(&meta.id)
+                && self.native_subagent_turns.get(&meta.id) == Some(&true)
+        })
     }
 
     /// The existing mirror for `subagent_item_id` anywhere under `session_id`:
@@ -277,6 +304,11 @@ impl AppState {
     ) -> Option<String> {
         let key = (session_id.to_string(), subagent_item_id.to_string());
         if let Some(id) = self.native_subagent_sessions.get(&key).cloned() {
+            if self.resident(&id).is_none()
+                && let Some(meta) = self.find_meta(&id)
+            {
+                self.load_background_session(meta, cx);
+            }
             return Some(id);
         }
         let descendants = descendant_session_ids(&self.sessions, session_id);

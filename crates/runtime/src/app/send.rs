@@ -165,13 +165,16 @@ impl AppState {
                 continue;
             }
 
+            let native_subagents_running = self.has_running_native_subagents(&session_id);
             let (restart, is_live, has_queue) = self
                 .residents
                 .parked
                 .get(&session_id)
                 .map(|parked| {
                     (
-                        parked.restart_required() && parked.background_task_count == 0,
+                        parked.restart_required()
+                            && parked.background_task_count == 0
+                            && !native_subagents_running,
                         matches!(parked.runtime, Runtime::Live(_)),
                         !parked.queue.is_empty(),
                     )
@@ -224,6 +227,7 @@ impl AppState {
         let rewinding = self
             .resident(target_id)
             .is_some_and(|active| self.rewind_requests.contains_key(&active.meta.id));
+        let native_subagents_running = self.has_running_native_subagents(target_id);
         let Some(active) = self.resident_mut(target_id) else {
             return;
         };
@@ -256,8 +260,9 @@ impl AppState {
         }
 
         let model_changed = active.model_changed_while_live();
-        // A restart would drop the rewind's answer.
-        let restart_deferred = active.settings_restart_deferred() || rewinding;
+        // A restart would drop the rewind's answer or running native subagents.
+        let restart_deferred =
+            active.settings_restart_deferred() || native_subagents_running || rewinding;
         if active.restart_required() {
             if restart_deferred {
                 log::info!(
@@ -757,23 +762,31 @@ impl AppState {
     /// A parked session finished a turn: keep working through its queue, then
     /// retain its provider for the bounded resident-idle grace period.
     pub(super) fn on_background_turn_completed(&mut self, session_id: &str, cx: &mut HostCx) {
+        let native_subagents_running = self.has_running_native_subagents(session_id);
         let Some(parked) = self.residents.parked.get_mut(session_id) else {
             return;
         };
         parked.turn_in_flight = false;
         let waiting = !parked.queue.is_empty() && !parked.queue_held;
-        if waiting && parked.restart_required() && parked.background_task_count == 0 {
+        if waiting
+            && parked.restart_required()
+            && parked.background_task_count == 0
+            && !native_subagents_running
+        {
             parked.restart_to_idle();
             self.ensure_session_started(session_id, cx);
             return;
         }
         if !waiting {
-            if parked.cwd_changed_while_live() && parked.background_task_count == 0 {
+            if parked.cwd_changed_while_live()
+                && parked.background_task_count == 0
+                && !native_subagents_running
+            {
                 parked.restart_to_idle();
             }
-            if parked.background_task_count > 0 {
+            if parked.background_task_count > 0 || native_subagents_running {
                 log::info!(
-                    "retaining parked session {session_id} for {} background task(s)",
+                    "retaining parked session {session_id} for {} background task(s) / running native subagents",
                     parked.background_task_count
                 );
                 return;

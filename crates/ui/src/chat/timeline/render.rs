@@ -254,7 +254,7 @@ impl TimelineView {
                     ));
                 }
                 Segment::Plan(entry) => {
-                    column = column.child(self.compose_plan(entry, cwd, cx));
+                    column = column.child(self.compose_plan(index, entry, cwd, cx));
                 }
                 Segment::PlanModeEntered(entry) => {
                     let EntryContent::Item(ItemContent::PlanModeEntered { reason }) =
@@ -1257,6 +1257,7 @@ impl TimelineView {
     /// A proposed plan's block, carrying the decision its agent waits on.
     fn compose_plan(
         &self,
+        turn: usize,
         entry: &TimelineEntry,
         cwd: &Path,
         cx: &mut Context<Self>,
@@ -1292,6 +1293,10 @@ impl TimelineView {
                 )
             });
         });
+        let default_collapsed = request.is_none() && self.plan_default_collapsed(cx);
+        let toggle_key = format!("plan-expand:{}", entry.id);
+        let toggled = self.expanded.contains(&toggle_key);
+        let expanded = if default_collapsed { toggled } else { !toggled };
         let copy_key = format!("plan:{}", entry.id);
         let copied = self.copied.is(&copy_key);
         components::plan::plan_block(
@@ -1304,6 +1309,7 @@ impl TimelineView {
                 markdown,
                 compact: self.window_state.read(cx).compact,
                 copied,
+                expanded,
                 decision: request
                     .as_ref()
                     .map(|request| components::plan::PlanDecision {
@@ -1313,12 +1319,40 @@ impl TimelineView {
                     }),
                 motion: self.motion.clone(),
             },
+            cx.listener(move |this, _, _, cx| this.toggle_expanded(turn, &toggle_key, cx)),
             cx.listener(move |this, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(copy_text.to_string()));
                 this.mark_copied(copy_key.clone(), cx);
             }),
             cx,
         )
+    }
+
+    /// Antigravity Orchestrator emits frequent internal plan handoffs between
+    /// its planning and execution models, so collapse its plan cards by default
+    /// unless a card awaits user approval.
+    fn plan_default_collapsed(&self, cx: &App) -> bool {
+        let store = self.workspace_store.read(cx);
+        let Some(session_id) = self.session_id.as_deref() else {
+            return false;
+        };
+        let status = store.session_status_for(Some(session_id), cx);
+        let meta = store.thread_meta(session_id);
+        let provider = status
+            .map(|status| status.provider)
+            .or_else(|| meta.map(|meta| meta.provider));
+        if provider != Some(agent::ProviderKind::Antigravity) {
+            return false;
+        }
+        let model = status
+            .and_then(|status| {
+                status
+                    .running_model
+                    .as_deref()
+                    .or(status.requested_model.as_deref())
+            })
+            .or_else(|| meta.and_then(|meta| meta.model.as_deref()));
+        model.is_some_and(|model| model.to_ascii_lowercase().contains("orchestrator"))
     }
 
     pub(in crate::chat) fn sync_deciding_plan(&mut self, cx: &mut Context<Self>) {

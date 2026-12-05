@@ -256,8 +256,94 @@ impl Agents {
                 })
                 .map(|row| row.task.id.clone())
         };
+        struct NativeRowInput<'a> {
+            item_id: &'a str,
+            agent_type: &'a str,
+            description: &'a str,
+            status: ItemStatus,
+            background: bool,
+            preview: Option<&'a str>,
+            model: Option<&'a str>,
+            effort: Option<&'a str>,
+            started_at: Option<u64>,
+        }
         let mut native = Vec::new();
         let mut settled_native = Vec::new();
+        let mut seen_native = std::collections::HashSet::new();
+        let provider = parent.map(|parent| parent.provider);
+        let profile_id = parent.and_then(|parent| parent.profile_id.clone());
+        let mut push_native = |sub: NativeRowInput<'_>| {
+            if !seen_native.insert(sub.item_id.to_owned()) {
+                return;
+            }
+            let mirror = live.iter().find(|meta| {
+                meta.parent_session_id.as_deref() == Some(parent_id)
+                    && meta.native_subagent.as_deref() == Some(sub.item_id)
+            });
+            let execution = match sub.status {
+                ItemStatus::InProgress if sub.background => AgentExecution::Background,
+                ItemStatus::InProgress => AgentExecution::Working,
+                ItemStatus::Completed => AgentExecution::Finished,
+                ItemStatus::Interrupted => AgentExecution::Interrupted,
+                ItemStatus::Failed | ItemStatus::Declined => AgentExecution::Failed,
+            };
+            let group = if mirror.is_some_and(|meta| meta.is_settled()) {
+                &mut settled_native
+            } else {
+                &mut native
+            };
+            group.push(AgentRow {
+                key: sub.item_id.to_owned(),
+                title: Some(compact(sub.description))
+                    .filter(|title| !title.is_empty())
+                    .unwrap_or_else(|| sub.agent_type.to_owned()),
+                provider,
+                profile_id: profile_id.clone(),
+                model: sub.model.map(str::to_owned),
+                effort: sub.effort.map(str::to_owned),
+                execution: Some(execution),
+                attention: attention(mirror.map(|meta| meta.id.as_str())),
+                // It runs in its lead's process, on its lead's checkout.
+                branch: None,
+                delivery: None,
+                report: AgentReport::None,
+                archived: false,
+                activity: running_activity(mirror.map(|meta| meta.id.as_str()), execution),
+                preview: sub.preview.map(compact).filter(|s| !s.is_empty()),
+                open: mirror.map(|meta| meta.id.clone()),
+                agent: None,
+                stop_task: execution
+                    .running()
+                    .then(|| stop_task(sub.item_id))
+                    .flatten(),
+                managed_by: provider.map(|provider| provider.display_name()),
+                agent_type: Some(sub.agent_type.to_owned()),
+                // A native subagent's end is not reported, only its start.
+                started_at: sub.started_at.filter(|_| execution.running()),
+                ended_at: None,
+                machine: None,
+                standing: None,
+                note: None,
+                elsewhere: None,
+                closed: None,
+                remote: None,
+            });
+        };
+        if let Some(status) = status {
+            for sub in &status.native_subagents {
+                push_native(NativeRowInput {
+                    item_id: &sub.item_id,
+                    agent_type: &sub.agent_type,
+                    description: &sub.description,
+                    status: sub.status,
+                    background: sub.background,
+                    preview: sub.preview.as_deref(),
+                    model: sub.model.as_deref(),
+                    effort: sub.effort.as_deref(),
+                    started_at: sub.started_at,
+                });
+            }
+        }
         store.with_entries_for(
             Some(parent_id),
             |timeline| {
@@ -273,61 +359,23 @@ impl Agents {
                     else {
                         continue;
                     };
-                    let mirror = live.iter().find(|meta| {
-                        meta.parent_session_id.as_deref() == Some(parent_id)
-                            && meta.native_subagent.as_deref() == Some(entry.id.as_str())
-                    });
-                    let provider = parent.map(|parent| parent.provider);
-                    let execution = match status {
-                        ItemStatus::InProgress if entry.background => AgentExecution::Background,
-                        ItemStatus::InProgress => AgentExecution::Working,
-                        ItemStatus::Completed => AgentExecution::Finished,
-                        ItemStatus::Interrupted => AgentExecution::Interrupted,
-                        ItemStatus::Failed | ItemStatus::Declined => AgentExecution::Failed,
-                    };
-                    let group = if mirror.is_some_and(|meta| meta.is_settled()) {
-                        &mut settled_native
-                    } else {
-                        &mut native
-                    };
-                    group.push(AgentRow {
-                        key: entry.id.clone(),
-                        title: Some(compact(description))
-                            .filter(|title| !title.is_empty())
-                            .unwrap_or_else(|| agent_type.clone()),
-                        provider,
-                        profile_id: parent.and_then(|parent| parent.profile_id.clone()),
-                        model: model.clone(),
-                        effort: effort.clone(),
-                        execution: Some(execution),
-                        attention: attention(mirror.map(|meta| meta.id.as_str())),
-                        // It runs in its lead's process, on its lead's checkout.
-                        branch: None,
-                        delivery: None,
-                        report: AgentReport::None,
-                        archived: false,
-                        activity: running_activity(mirror.map(|meta| meta.id.as_str()), execution),
-                        preview: summary.as_deref().map(compact).filter(|s| !s.is_empty()),
-                        open: mirror.map(|meta| meta.id.clone()),
-                        agent: None,
-                        stop_task: execution.running().then(|| stop_task(&entry.id)).flatten(),
-                        managed_by: provider.map(|provider| provider.display_name()),
-                        agent_type: Some(agent_type.clone()),
-                        // A native subagent's end is not reported, only its start.
-                        started_at: entry.ts.filter(|_| execution.running()),
-                        ended_at: None,
-                        machine: None,
-                        standing: None,
-                        note: None,
-                        elsewhere: None,
-                        closed: None,
-                        remote: None,
+                    push_native(NativeRowInput {
+                        item_id: &entry.id,
+                        agent_type,
+                        description,
+                        status: *status,
+                        background: entry.background,
+                        preview: summary.as_deref(),
+                        model: model.as_deref(),
+                        effort: effort.as_deref(),
+                        started_at: entry.ts,
                     });
                 }
             },
             cx,
         );
         native.reverse();
+        native.sort_by_key(|row| !row.execution.is_some_and(AgentExecution::running));
         settled_native.reverse();
 
         let mut dispatched: Vec<_> = live
@@ -547,7 +595,13 @@ impl Agents {
             1 => parts.push(crate::tr!("agents.summary_answer_one").into_owned()),
             count => parts.push(crate::tr!("agents.summary_answer", count = count).into_owned()),
         }
-        match self.running.len() {
+        let running = self.running.len()
+            + self
+                .native
+                .iter()
+                .filter(|row| row.execution.is_some_and(AgentExecution::running))
+                .count();
+        match running {
             0 => {}
             1 => parts.push(crate::tr!("agents.summary_running_one").into_owned()),
             count => parts.push(crate::tr!("agents.summary_running", count = count).into_owned()),

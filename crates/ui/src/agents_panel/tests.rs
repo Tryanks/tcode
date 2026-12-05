@@ -298,6 +298,10 @@ fn a_running_agents_activity_gives_way_to_its_result(cx: &mut TestAppContext) {
             (Some(LatestActivity::Thinking), None)
         ]
     );
+    assert_eq!(
+        store.read_with(cx, |store, cx| Agents::of(store, "lead", cx).summary()),
+        Some(crate::tr!("agents.summary_running", count = 2).into_owned()),
+    );
 
     let (_, cx) = cx.add_window_view(|window, cx| {
         let panel = cx.new(|cx| super::AgentsPanel::new(store.clone(), Some("lead".into()), cx));
@@ -473,5 +477,210 @@ fn settle_all_button_sends_the_lead_command(cx: &mut TestAppContext) {
             session_id: "lead".into()
         }]
     );
+    link.close();
+}
+
+/// Native subagents spawned before the client's loaded timeline page still
+/// appear in `Agents::of` via `SessionStatus::native_subagents`, keep running
+/// spawns ahead of finished ones, and do not duplicate once older history loads.
+#[gpui::test]
+fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplicate(
+    cx: &mut TestAppContext,
+) {
+    use agent::{AgentEvent, ItemContent, ItemStatus, ThreadItem};
+    use tcode_core::settlement::AgentExecution;
+    use tcode_protocol::NativeSubagentStatus;
+
+    let (to_host, _requests) = async_channel::unbounded();
+    let (incoming, from_host) = async_channel::unbounded();
+    let link = tcode_client::HostLink::new(to_host, from_host);
+    let store = cx.new(|cx| {
+        WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
+    });
+    let thread = |id: &str, parent: Option<&str>, native: Option<&str>| {
+        let mut meta = SessionMeta::new(ProviderKind::ClaudeCode, "/project".into(), None);
+        meta.id = id.into();
+        meta.title = id.into();
+        meta.parent_session_id = parent.map(str::to_owned);
+        meta.native_subagent = native.map(str::to_owned);
+        meta
+    };
+    let line = |topic, event| {
+        tcode_protocol::encode_line(&HostMessage::Event(EventEnvelope {
+            request_id: None,
+            topic,
+            event,
+        }))
+        .unwrap()
+    };
+    let index = IndexSnapshot {
+        sessions: vec![
+            thread("lead", None, None),
+            thread("mirror_early", Some("lead"), Some("spawn_early")),
+            thread("mirror_recent", Some("lead"), Some("spawn_recent")),
+        ],
+        projects: vec![],
+        summary: Default::default(),
+    };
+    crate::store::tests::seed_full_scope(
+        &store,
+        &incoming,
+        vec![line(Topic::Index, ServerEvent::IndexSnapshot(index))],
+        cx,
+    );
+    let mut driver = crate::store::tests::LocalHostDriver::from_link(link.clone());
+    store.update(cx, |store, cx| store.show_alone("lead".into(), cx));
+
+    let mut status = crate::store::tests::draft_status();
+    status.session_id = "lead".into();
+    status.provider = ProviderKind::ClaudeCode;
+    status.draft = false;
+    status.native_subagents = vec![
+        NativeSubagentStatus {
+            item_id: "spawn_early".into(),
+            agent_type: "Explore".into(),
+            description: "Earlier background worker".into(),
+            status: ItemStatus::InProgress,
+            background: true,
+            preview: None,
+            model: Some("claude-sonnet".into()),
+            effort: None,
+            started_at: Some(1_000),
+        },
+        NativeSubagentStatus {
+            item_id: "spawn_recent".into(),
+            agent_type: "Explore".into(),
+            description: "Recent finished worker".into(),
+            status: ItemStatus::Completed,
+            background: false,
+            preview: Some("Done".into()),
+            model: None,
+            effort: None,
+            started_at: Some(2_000),
+        },
+    ];
+    let recent_spawn = ThreadItem {
+        id: "spawn_recent".into(),
+        parent_item_id: None,
+        content: ItemContent::Subagent {
+            agent_type: "Explore".into(),
+            description: "Recent finished worker".into(),
+            status: ItemStatus::Completed,
+            summary: Some("Done".into()),
+            model: None,
+            effort: None,
+        },
+    };
+    let events_topic = Topic::SessionEvents {
+        session_id: "lead".into(),
+    };
+    // Tail page only contains `spawn_recent`; `spawn_early` is above the window.
+    for msg in [
+        line(
+            Topic::SessionStatus {
+                session_id: "lead".into(),
+            },
+            ServerEvent::SessionStatusReplaced(Box::new(status)),
+        ),
+        line(
+            events_topic.clone(),
+            ServerEvent::SessionSnapshot {
+                total: 100,
+                total_turns: 10,
+                truncated: true,
+                from: 98,
+                end: 100,
+                records: vec![
+                    AgentEvent::TurnStarted {
+                        turn_id: "turn-9".into(),
+                    }
+                    .into(),
+                    AgentEvent::ItemCompleted(recent_spawn.clone()).into(),
+                ],
+            },
+        ),
+    ] {
+        incoming.try_send(msg).unwrap();
+    }
+    driver.wait_until(cx, "lead status and tail page", |cx| {
+        store.read_with(cx, |store, cx| {
+            store
+                .session_status_for(Some("lead"), cx)
+                .is_some_and(|s| s.native_subagents.len() == 2)
+        })
+    });
+
+    let assert_consistent = |cx: &mut TestAppContext| {
+        store.read_with(cx, |store, cx| {
+            let agents = Agents::of(store, "lead", cx);
+            assert_eq!(agents.count(), 2);
+            assert_eq!(
+                agents.summary(),
+                Some(crate::tr!("agents.summary_running_one").into_owned()),
+            );
+            let lines = agents.lines();
+            assert_eq!(
+                lines.iter().map(|l| l.key.as_str()).collect::<Vec<_>>(),
+                vec!["spawn_early", "spawn_recent"]
+            );
+            assert_eq!(lines[0].execution, Some(AgentExecution::Background));
+            assert_eq!(lines[0].open.as_deref(), Some("mirror_early"));
+            assert_eq!(lines[1].execution, Some(AgentExecution::Finished));
+            assert_eq!(lines[1].preview.as_deref(), Some("Done"));
+        });
+    };
+    assert_consistent(cx);
+
+    // Loading the full history window containing `spawn_early` must keep the
+    // exact same list and count without duplicating rows.
+    let early_spawn = ThreadItem {
+        id: "spawn_early".into(),
+        parent_item_id: None,
+        content: ItemContent::Subagent {
+            agent_type: "Explore".into(),
+            description: "Earlier background worker".into(),
+            status: ItemStatus::InProgress,
+            summary: None,
+            model: Some("claude-sonnet".into()),
+            effort: None,
+        },
+    };
+    incoming
+        .try_send(line(
+            events_topic,
+            ServerEvent::SessionSnapshot {
+                total: 100,
+                total_turns: 10,
+                truncated: false,
+                from: 0,
+                end: 100,
+                records: vec![
+                    AgentEvent::TurnStarted {
+                        turn_id: "turn-0".into(),
+                    }
+                    .into(),
+                    AgentEvent::ItemStarted(early_spawn).into(),
+                    AgentEvent::ItemBackgrounded {
+                        item_id: "spawn_early".into(),
+                        parent_item_id: None,
+                    }
+                    .into(),
+                    AgentEvent::TurnStarted {
+                        turn_id: "turn-9".into(),
+                    }
+                    .into(),
+                    AgentEvent::ItemCompleted(recent_spawn).into(),
+                ],
+            },
+        ))
+        .unwrap();
+    driver.wait_until(cx, "full history loaded", |cx| {
+        store.read_with(cx, |store, cx| {
+            store
+                .with_entries_for(Some("lead"), |timeline| timeline.entries.len(), cx)
+                .is_some_and(|n| n >= 2)
+        })
+    });
+    assert_consistent(cx);
     link.close();
 }
