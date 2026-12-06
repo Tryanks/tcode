@@ -14,6 +14,7 @@ fn main() {
 
     println!("cargo:rerun-if-changed=../../assets/icons/app/tcode.rc");
     println!("cargo:rerun-if-changed=../../assets/icons/app/tcode.ico");
+    println!("cargo:rerun-if-changed=../../assets/icons/app/tcode.manifest.xml");
 
     if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
         // GPUI requests, prepaints and paints the element tree recursively on
@@ -24,12 +25,16 @@ fn main() {
         if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
             println!("cargo:rustc-link-arg-bins=/STACK:{}", 8 * 1024 * 1024);
         }
+        // gpui-base and gpui-kit turn on gpui-fast's
+        // `windows-manifest-provided-by-host`, so the manifest GPUI needs
+        // (Common-Controls v6 for TaskDialogIndirect, per-monitor DPI) is ours
+        // to embed; without it the loader refuses to start tcode.exe.
         embed_resource::compile_for(
             "../../assets/icons/app/tcode.rc",
             ["tcode"],
             embed_resource::NONE,
         )
-        .manifest_optional()
-        .expect("failed to embed the Tcode application icon");
+        .manifest_required()
+        .expect("failed to embed the Tcode application icon and manifest");
     }
 }
