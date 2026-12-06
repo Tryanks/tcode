@@ -448,11 +448,10 @@ pub use wire::{
 // with an optional `reason`. The RefreshModels command lists one native
 // harness's models again.
 //
-// Unreleased: SessionStatus gains native_subagents (NativeSubagentStatus),
-// carrying every provider-native subagent from the thread's full history so
-// clients need not load older timeline pages to list earlier or still-running
-// spawns.
-pub const PROTOCOL_VERSION: u32 = 36;
+// Version 37 (v0.5.6): SessionStatus gains native_subagents
+// (NativeSubagentStatus), every provider-native subagent from the thread's
+// full history.
+pub const PROTOCOL_VERSION: u32 = 37;
 
 #[cfg(test)]
 mod tests;
