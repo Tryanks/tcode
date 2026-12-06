@@ -892,6 +892,71 @@ fn antigravity_full_access_restarts_while_wire_modes_switch_live() {
     assert!(leaving.options_pending_restart);
 }
 
+/// Starting Antigravity in launch-only `full-access` via extra CLI launch args
+/// (`--dangerously-skip-permissions`) when the thread had no explicit mode
+/// selection adopts `full-access` without flagging a restart or restarting on
+/// the next turn.
+#[test]
+fn antigravity_launch_arg_full_access_does_not_flag_restart() {
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("tcode-antigravity-launch-arg-full-access");
+    stored_thread(
+        &store,
+        "ag",
+        ProviderKind::Antigravity,
+        &store.root().join("ag"),
+        |_| {},
+    );
+    let (state, providers) = played_host(cx, &store);
+    let played = first_turn(&state, cx, &providers, "ag", 0);
+    played.play([
+        AgentEvent::ProviderOptions {
+            descriptors: vec![permission_control(ProviderKind::Antigravity).unwrap()],
+            selections: vec![OptionSelection {
+                id: "mode".into(),
+                value: serde_json::json!("full-access"),
+            }],
+        },
+        completed_turn("turn"),
+    ]);
+    cx.run_until_seen(|view| view.status("ag").running_turn.is_none());
+    while next_command(&played.commands).is_ok() {}
+
+    let status = cx.seen().status("ag").clone();
+    assert!(!status.options_pending_restart);
+    assert_eq!(
+        status
+            .provider_option_selections
+            .iter()
+            .find(|selection| selection.id == "mode")
+            .map(|selection| &selection.value),
+        Some(&serde_json::json!("full-access"))
+    );
+    assert_eq!(
+        status
+            .provider_option_requested_selections
+            .iter()
+            .find(|selection| selection.id == "mode")
+            .map(|selection| &selection.value),
+        Some(&serde_json::json!("full-access"))
+    );
+
+    // Follow-up turn runs directly on the live process without restarting.
+    state.send(cx, "ag", "follow-up");
+    let (delivery_id, text) = played.next_turn(cx);
+    assert_eq!(text, "follow-up");
+    played.play([AgentEvent::TurnAccepted { delivery_id }]);
+    played.fence(cx, "ag");
+    assert!(
+        !cx.seen()
+            .timeline("ag")
+            .entries
+            .iter()
+            .any(|entry| matches!(entry.content, EntryContent::SettingsKept)),
+        "a thread launched with `--dangerously-skip-permissions` must not report SettingsKept"
+    );
+}
+
 /// Before an Antigravity process starts, a draft exposes the selected (or
 /// default) model's catalog options, drops them on a model that lacks them,
 /// passes the chosen effort when the first turn starts, and yields to the
