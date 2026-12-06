@@ -73,9 +73,9 @@ pub enum ItemKind {
     Other,
 }
 
-const SCOPE: &str = "Which projects the call covers: the caller's own (project), named ones ({\"projects\": [ids]}) or the whole host (host). Omit for the caller's own project.";
+const SCOPE: &str = "Project scope: \"project\" (default), {\"projects\": [ids]}, or \"host\".";
 
-const MACHINE: &str = "Another machine of this machine's group, by the id list_machines gives, to run the call there: the thread, project and anchor ids it names are that machine's, and the answer names the machine. There you reach its projects and models, and of its threads only those this machine started there. Omit for this machine.";
+const MACHINE: &str = "Target machine id from list_machines; omit for this machine.";
 
 /// A tool's parameters with the machine of the group the call is for.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -359,118 +359,82 @@ pub enum Workspace {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct StartThreadParams {
     #[serde(default)]
-    #[schemars(description = "The project the thread belongs to; omit for this thread's project.")]
+    #[schemars(description = "Target project id; omit for this thread's project.")]
     pub project_id: Option<String>,
     #[serde(default)]
-    #[schemars(
-        description = "Working directory relative to the project root, inside it; default the project root, or this thread's own directory for a subagent in this thread's project."
-    )]
+    #[schemars(description = "Relative cwd inside the project root.")]
     pub cwd: Option<String>,
     #[serde(default)]
     #[schemars(
-        description = "local (the checkout) or worktree. worktree is only for a subagent: when its directory is a Git repository root it runs on branch tcode/<thread-id> in a dedicated worktree, and the response names the path and branch; when no worktree can be made the call fails and no thread starts. Omitted, a subagent follows Settings → Control subagent worktree isolation and any other thread is local."
+        description = "local or worktree (subagents only; defaults to local, or subagent worktree isolation setting)."
     )]
     pub workspace: Option<Workspace>,
     #[serde(default)]
-    #[schemars(
-        description = "Start the thread as this thread's subagent (default false): a child shown in this thread's Subagents view, whose report_result reaches you as a message when its turn ends, as do its approval requests and questions. Each message you send it opens a new report it owes you; settle it with update_threads once you accept the result."
-    )]
+    #[schemars(description = "Start as this thread's subagent (default false).")]
     pub subagent: Option<bool>,
-    #[schemars(
-        description = "Provider name as list_providers lists it, for example claude, codex or acp."
-    )]
+    #[schemars(description = "Provider id from list_providers (e.g. claude, codex, acp).")]
     pub provider: String,
     #[serde(default)]
-    #[schemars(
-        description = "Installed ACP agent id from list_providers' acp_agents (for example gemini); required when provider is acp and refused for native providers."
-    )]
+    #[schemars(description = "ACP agent id from list_providers; required only for provider=acp.")]
     pub acp_agent: Option<String>,
     #[serde(default)]
-    #[schemars(
-        description = "Model id from list_providers; omit for the provider's default. Refused when provider is acp; pass options: {\"acp:model\": \"...\"} instead."
-    )]
+    #[schemars(description = "Model id from list_providers (omit for default; refused for acp).")]
     pub model: Option<String>,
     #[serde(default)]
-    #[schemars(
-        description = "Provider profile id from list_providers; omit for the built-in profile."
-    )]
+    #[schemars(description = "Profile id from list_providers; omit for built-in.")]
     pub profile: Option<String>,
     #[serde(default)]
     #[schemars(
-        description = "Provider option id → value, as list_providers describes them (for acp, pass acp:model for the model and acp:cfg:<id> for agent config options). The permission mode is not settable: the project's default applies, or for a subagent the one Settings → Control subagent approvals chooses."
+        description = "Provider options map (e.g. reasoningEffort; acp:model / acp:cfg:<id> for acp). Permission mode is refused."
     )]
     pub options: Option<serde_json::Map<String, serde_json::Value>>,
     #[serde(default)]
-    #[schemars(description = "Thread title; omit to let Tcode title it.")]
+    #[schemars(description = "Thread title; omit to auto-title.")]
     pub title: Option<String>,
-    #[schemars(
-        description = "The first message of the thread, sent as from this thread (origin agent)."
-    )]
+    #[schemars(description = "First message text.")]
     pub message: String,
     #[serde(default)]
-    #[schemars(description = "Image paths already in a thread's attachments folder.")]
+    #[schemars(description = "Image paths already inside a thread's attachments folder.")]
     pub attachments: Option<Vec<String>>,
-    #[schemars(
-        description = "Idempotency key, stored on the thread: a retry after a failure or restart returns the same thread."
-    )]
+    #[schemars(description = "Idempotency key for safe retries.")]
     pub request_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct StartThreadOnMachineParams {
-    #[schemars(
-        description = "The machine of the group to start it on, by the id list_machines gives."
-    )]
+    #[schemars(description = "Target machine id from list_machines.")]
     pub machine: String,
-    #[schemars(
-        description = "A project on that machine, as list_projects with that machine lists it."
-    )]
+    #[schemars(description = "Project id on that machine from list_projects.")]
     pub project_id: String,
     #[serde(default)]
-    #[schemars(
-        description = "Working directory relative to the project root on that machine, inside it; default the root."
-    )]
+    #[schemars(description = "Relative cwd inside the project root.")]
     pub cwd: Option<String>,
     #[serde(default)]
-    #[schemars(
-        description = "local (the checkout) or worktree, as for start_thread: worktree only for a subagent; omitted, a subagent follows that machine's subagent worktree isolation."
-    )]
+    #[schemars(description = "local or worktree (subagents only).")]
     pub workspace: Option<Workspace>,
     #[serde(default)]
-    #[schemars(
-        description = "Start the thread as this thread's subagent (default false): its report_result, approval requests and questions reach you as messages here; it is an ordinary thread on that machine."
-    )]
+    #[schemars(description = "Start as this thread's subagent (default false).")]
     pub subagent: Option<bool>,
-    #[schemars(
-        description = "Provider name as list_providers with that machine lists it, for example claude, codex or acp."
-    )]
+    #[schemars(description = "Provider id from list_providers on that machine.")]
     pub provider: String,
     #[serde(default)]
-    #[schemars(description = "Installed ACP agent id on that machine; only when provider is acp.")]
+    #[schemars(description = "ACP agent id on that machine; only for provider=acp.")]
     pub acp_agent: Option<String>,
     #[serde(default)]
-    #[schemars(
-        description = "Model id from list_providers with that machine; omit for the provider's default. Refused when provider is acp."
-    )]
+    #[schemars(description = "Model id from list_providers on that machine (refused for acp).")]
     pub model: Option<String>,
     #[serde(default)]
-    #[schemars(description = "Provider profile id from list_providers with that machine.")]
+    #[schemars(description = "Profile id on that machine.")]
     pub profile: Option<String>,
     #[serde(default)]
-    #[schemars(
-        description = "Provider option id → value, as list_providers with that machine describes them; never the permission mode."
-    )]
+    #[schemars(description = "Provider options map (never permission mode).")]
     pub options: Option<serde_json::Map<String, serde_json::Value>>,
     #[serde(default)]
-    #[schemars(description = "Thread title; omit to let that machine title it.")]
+    #[schemars(description = "Thread title; omit to auto-title.")]
     pub title: Option<String>,
-    #[schemars(
-        description = "The first message of the thread, sent as from this thread (origin agent)."
-    )]
+    #[schemars(description = "First message text.")]
     pub message: String,
-    #[schemars(
-        description = "Idempotency key: a retry with the same key returns the same thread and starts nothing."
-    )]
+    #[schemars(description = "Idempotency key for safe retries.")]
     pub request_id: String,
 }
 
@@ -554,7 +518,7 @@ pub struct RunChange {
     #[schemars(description = "The thread id.")]
     pub thread_id: String,
     #[schemars(
-        description = "One of interrupt, {\"retry\": {\"turn\"}}, compact, {\"set_model\": {\"model\"}} (a model of the thread's own provider and profile), {\"set_option\": {\"id\", \"value\"}}, fork, {\"fork_at\": {\"turn\"}} (a new thread holding everything through that finished turn, answer included, as outline numbers them, where the provider of the thread forks at a turn), {\"steer_queued\": {\"id\"}}, {\"drop_queued\": {\"id\"}}, or cancel (your own subagent only: stop it and drop its queue without delivering its result)."
+        description = "interrupt, {\"retry\":{\"turn\"}}, compact, {\"set_model\":{\"model\"}}, {\"set_option\":{\"id\",\"value\"}}, fork, {\"fork_at\":{\"turn\"}}, {\"steer_queued\":{\"id\"}}, {\"drop_queued\":{\"id\"}}, or cancel."
     )]
     pub op: RunOp,
 }
@@ -771,9 +735,7 @@ pub struct RewindParams {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PatchSettingsParams {
-    #[schemars(
-        description = "A settings patch as {\"type\": <patch>, \"content\": <value>}, as get_settings shows the fields. Credentials, hosting, whether threads are given tcode_control and the settlement automation tier are always refused."
-    )]
+    #[schemars(description = "Settings patch as {\"type\": <patch>, \"content\": <value>}.")]
     pub patch: serde_json::Value,
 }
 
