@@ -294,16 +294,7 @@ pub(crate) fn corners_of(corners: Corners<Pixels>) -> CornersRefinement<Absolute
 }
 
 impl gpui::Element for Ringed {
-    type RequestLayoutState = AnyElement;
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!(AnyElement, ());
 
     fn request_layout(
         &mut self,

@@ -105,16 +105,11 @@ pub struct MarkdownViewPrepaintState {
 }
 
 impl Element for MarkdownView {
-    type RequestLayoutState = (Entity<MarkdownState>, AnyElement);
-    type PrepaintState = MarkdownViewPrepaintState;
-
-    fn id(&self) -> Option<ElementId> {
-        Some(self.id.clone())
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!(
+        (Entity<MarkdownState>, AnyElement),
+        MarkdownViewPrepaintState,
+        this => Some(this.id.clone())
+    );
 
     fn request_layout(
         &mut self,

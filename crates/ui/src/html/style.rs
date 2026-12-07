@@ -392,24 +392,19 @@ impl ComputedStyle {
             }
         }
 
-        if let Some(wrap) = self.flex_wrap {
-            style.flex_wrap = Some(wrap);
+        macro_rules! copy_opt {
+            ($($dst:expr => $src:expr),* $(,)?) => {
+                $(if let Some(v) = $src { $dst = Some(v); })*
+            };
         }
-        if let Some(jc) = self.justify_content {
-            style.justify_content = Some(jc);
-        }
-        if let Some(ai) = self.align_items {
-            style.align_items = Some(ai);
-        }
-        if let Some(ac) = self.align_content {
-            style.align_content = Some(ac);
-        }
-        if let Some(gap) = self.col_gap {
-            style.gap.width = Some(gap);
-        }
-        if let Some(gap) = self.row_gap {
-            style.gap.height = Some(gap);
-        }
+        copy_opt!(
+            style.flex_wrap => self.flex_wrap,
+            style.justify_content => self.justify_content,
+            style.align_items => self.align_items,
+            style.align_content => self.align_content,
+            style.gap.width => self.col_gap,
+            style.gap.height => self.row_gap,
+        );
     }
 
     pub(crate) fn apply_radii(
@@ -431,13 +426,14 @@ impl ComputedStyle {
     }
 
     fn apply_box_to(&self, style: &mut StyleRefinement) {
+        macro_rules! set_opt {
+            ($($dst:expr => $src:expr),* $(,)?) => {
+                $(if let Some(v) = $src { $dst = Some(v); })*
+            };
+        }
         if self.visibility == Visibility::Hidden {
             style.visibility = Some(Visibility::Hidden);
         }
-        if let Some(op) = self.opacity {
-            style.opacity = Some(op);
-        }
-
         if self.position == Position::Absolute {
             style.position = Some(Position::Absolute);
         }
@@ -454,23 +450,17 @@ impl ComputedStyle {
             }
             other => other,
         };
-        if self.width.is_some() {
-            style.size.width = sized(self.width, chrome_x);
-        }
-        if self.height.is_some() {
-            style.size.height = sized(self.height, chrome_y);
-        }
-        if self.min_width.is_some() {
-            style.min_size.width = sized(self.min_width, chrome_x);
-        }
-        if self.min_height.is_some() {
-            style.min_size.height = sized(self.min_height, chrome_y);
-        }
-        if self.max_width.is_some() {
-            style.max_size.width = sized(self.max_width, chrome_x);
-        }
-        if self.max_height.is_some() {
-            style.max_size.height = sized(self.max_height, chrome_y);
+        for (dst, src, chrome) in [
+            (&mut style.size.width, self.width, chrome_x),
+            (&mut style.size.height, self.height, chrome_y),
+            (&mut style.min_size.width, self.min_width, chrome_x),
+            (&mut style.min_size.height, self.min_height, chrome_y),
+            (&mut style.max_size.width, self.max_width, chrome_x),
+            (&mut style.max_size.height, self.max_height, chrome_y),
+        ] {
+            if src.is_some() {
+                *dst = sized(src, chrome);
+            }
         }
         if self.translate != (0.0, 0.0) && self.position != Position::Absolute {
             if self.inset[LEFT].is_none() && self.inset[RIGHT].is_none() {
@@ -480,10 +470,6 @@ impl ComputedStyle {
                 style.inset.top = Some(px(self.translate.1).into());
             }
         }
-        if self.aspect_ratio.is_some() {
-            style.aspect_ratio = self.aspect_ratio;
-        }
-
         apply_edges(&mut style.margin, self.margin);
         if self.margin_auto_x {
             style.margin.left = Some(Length::Auto);
@@ -492,14 +478,15 @@ impl ComputedStyle {
         apply_edges(&mut style.padding, self.padding);
 
         let plan = self.border_plan();
-        let widths = [
+        for (((border, padding), width), padded) in [
             (&mut style.border_widths.top, &mut style.padding.top),
             (&mut style.border_widths.right, &mut style.padding.right),
             (&mut style.border_widths.bottom, &mut style.padding.bottom),
             (&mut style.border_widths.left, &mut style.padding.left),
-        ];
-        for (((border, padding), width), padded) in
-            widths.into_iter().zip(self.border_w).zip(plan.padded)
+        ]
+        .into_iter()
+        .zip(self.border_w)
+        .zip(plan.padded)
         {
             if padded > 0.0 {
                 *border = Some(px(0.0).into());
@@ -514,33 +501,22 @@ impl ComputedStyle {
                 *border = width;
             }
         }
-        if let Some(color) = plan.color {
-            style.border_color = Some(color);
-        }
         if self.border_style != BorderStyle::Solid {
             style.border_style = Some(self.border_style);
         }
         self.apply_radii(&mut style.corner_radii, None);
 
-        if let Some(grow) = self.flex_grow {
-            style.flex_grow = Some(grow);
-        }
-        if let Some(shrink) = self.flex_shrink {
-            style.flex_shrink = Some(shrink);
-        }
-        if let Some(basis) = self.flex_basis {
-            style.flex_basis = Some(basis);
-        }
-        if let Some(aself) = self.align_self {
-            style.align_self = Some(aself);
-        }
-        if let Some(loc) = &self.grid_location {
-            style.grid_location = Some(loc.clone());
-        }
-
-        if let Some(bg) = self.background.as_ref().filter(|_| self.gradient.is_none()) {
-            style.background = Some(bg.clone());
-        }
+        set_opt!(
+            style.opacity => self.opacity,
+            style.aspect_ratio => self.aspect_ratio,
+            style.border_color => plan.color,
+            style.flex_grow => self.flex_grow,
+            style.flex_shrink => self.flex_shrink,
+            style.flex_basis => self.flex_basis,
+            style.align_self => self.align_self,
+            style.grid_location => self.grid_location.clone(),
+            style.background => self.background.as_ref().filter(|_| self.gradient.is_none()).cloned(),
+        );
         if !self.box_shadows.is_empty() {
             style.box_shadow = Some(self.box_shadows.clone());
         }
@@ -548,27 +524,26 @@ impl ComputedStyle {
             Overflow::Scroll => Overflow::Hidden,
             other => other,
         };
-        if let Some(ox) = self.overflow_x {
-            style.overflow.x = Some(clip(ox));
-        }
-        if let Some(oy) = self.overflow_y {
-            style.overflow.y = Some(clip(oy));
-        }
+        set_opt!(
+            style.overflow.x => self.overflow_x.map(clip),
+            style.overflow.y => self.overflow_y.map(clip),
+        );
 
         self.apply_text_to(style);
         if matches!(self.white_space, WhiteSpaceMode::NoWrap) {
             style.text.white_space = Some(WhiteSpace::Nowrap);
         }
-        if self.text_ellipsis
+        if (self.text_ellipsis
             && matches!(self.white_space, WhiteSpaceMode::NoWrap)
-            && matches!(self.overflow_x, Some(Overflow::Hidden))
+            && matches!(self.overflow_x, Some(Overflow::Hidden)))
+            || (self.line_clamp.is_some() && matches!(self.overflow_y, Some(Overflow::Hidden)))
         {
-            style.text.text_overflow = Some(gpui::TextOverflow::Truncate(SharedString::from("…")));
-        }
-        if let Some(lines) = self.line_clamp
-            && matches!(self.overflow_y, Some(Overflow::Hidden))
-        {
-            style.text.line_clamp = Some(lines);
+            if let Some(lines) = self
+                .line_clamp
+                .filter(|_| matches!(self.overflow_y, Some(Overflow::Hidden)))
+            {
+                style.text.line_clamp = Some(lines);
+            }
             style.text.text_overflow = Some(gpui::TextOverflow::Truncate(SharedString::from("…")));
         }
     }
@@ -852,6 +827,11 @@ fn cost(value: &str) -> usize {
     1 + value.len() / 16
 }
 
+fn set_bg(style: &mut ComputedStyle, bg: Hsla) {
+    style.background_hsla = Some(bg);
+    style.background = Some(Fill::Color(bg.into()));
+}
+
 fn apply_ua_defaults(style: &mut ComputedStyle, el: &ElementData, theme: &Palette) {
     match el.tag.as_str() {
         "span" | "a" | "strong" | "b" | "em" | "i" | "u" | "s" | "del" | "strike" | "small"
@@ -957,17 +937,11 @@ fn apply_ua_defaults(style: &mut ComputedStyle, el: &ElementData, theme: &Palett
             let h: DefiniteLength = px(12.0).into();
             style.padding = [Some(v), Some(h), Some(v), Some(h)];
             style.radius = [Some(px(6.0).into()); 4];
-            let bg = theme.muted;
-            style.background_hsla = Some(bg);
-            style.background = Some(Fill::Color(bg.into()));
+            set_bg(style, theme.muted);
             style.overflow_x = Some(Overflow::Scroll);
             style.margin[BOTTOM] = Some(px(8.0).into());
         }
-        "mark" => {
-            let bg = theme.warning.opacity(0.25);
-            style.background_hsla = Some(bg);
-            style.background = Some(Fill::Color(bg.into()));
-        }
+        "mark" => set_bg(style, theme.warning.opacity(0.25)),
         "blockquote" => {
             style.border_w[LEFT] = Some(px(3.0).into());
             style.border_color = Some(theme.border);
@@ -980,8 +954,7 @@ fn apply_ua_defaults(style: &mut ComputedStyle, el: &ElementData, theme: &Palett
             style.width = Some(relative(1.0).into());
             style.margin[TOP] = Some(px(10.0).into());
             style.margin[BOTTOM] = Some(px(10.0).into());
-            style.background_hsla = Some(theme.border);
-            style.background = Some(Fill::Color(theme.border.into()));
+            set_bg(style, theme.border);
         }
         "dt" => {
             style.font_weight = FontWeight::SEMIBOLD;
@@ -1099,19 +1072,17 @@ fn apply_declaration(
         "height" => style.height = unsigned(parse_length(val, em)),
         "min-width" => style.min_width = unsigned(parse_length(val, em)),
         "min-height" => style.min_height = unsigned(parse_length(val, em)),
-        "max-width" => {
-            style.max_width = if val.eq_ignore_ascii_case("none") {
+        "max-width" | "max-height" => {
+            let v = if val.eq_ignore_ascii_case("none") {
                 None
             } else {
                 unsigned(parse_length(val, em))
             };
-        }
-        "max-height" => {
-            style.max_height = if val.eq_ignore_ascii_case("none") {
-                None
+            if decl.name == "max-width" {
+                style.max_width = v;
             } else {
-                unsigned(parse_length(val, em))
-            };
+                style.max_height = v;
+            }
         }
         "aspect-ratio" => {
             style.aspect_ratio = parse_aspect_ratio(val);
@@ -1157,16 +1128,15 @@ fn apply_declaration(
             style.padding[side_index(decl.name.strip_prefix("padding-").unwrap())] =
                 unsigned(parse_definite(val, em));
         }
-        "padding-inline" => {
-            if let Some([l, r]) = all_unsigned(parse_two(val, em, parse_definite)) {
-                style.padding[LEFT] = Some(l);
-                style.padding[RIGHT] = Some(r);
-            }
-        }
-        "padding-block" => {
-            if let Some([t, b]) = all_unsigned(parse_two(val, em, parse_definite)) {
-                style.padding[TOP] = Some(t);
-                style.padding[BOTTOM] = Some(b);
+        "padding-inline" | "padding-block" => {
+            if let Some([a, b]) = all_unsigned(parse_two(val, em, parse_definite)) {
+                let (i, j) = if decl.name == "padding-inline" {
+                    (LEFT, RIGHT)
+                } else {
+                    (TOP, BOTTOM)
+                };
+                style.padding[i] = Some(a);
+                style.padding[j] = Some(b);
             }
         }
         "border" => {
@@ -1182,10 +1152,15 @@ fn apply_declaration(
                 style.border_side_color = [None; 4];
             }
         }
-        "border-top" => apply_side_border(val, em, style, TOP, dark),
-        "border-right" => apply_side_border(val, em, style, RIGHT, dark),
-        "border-bottom" => apply_side_border(val, em, style, BOTTOM, dark),
-        "border-left" => apply_side_border(val, em, style, LEFT, dark),
+        "border-top" | "border-right" | "border-bottom" | "border-left" => {
+            apply_side_border(
+                val,
+                em,
+                style,
+                side_index(decl.name.strip_prefix("border-").unwrap()),
+                dark,
+            );
+        }
         "border-width" => {
             if let Some(parts) = all_unsigned(parse_four(val, em, parse_border_width)) {
                 style.border_w = parts.map(Some);
@@ -1351,9 +1326,7 @@ fn apply_declaration(
 
         "background-color" => {
             if let Some(c) = parse_color_for_mode(val, dark) {
-                let resolved = c.resolve(style.color);
-                style.background_hsla = Some(resolved);
-                style.background = Some(Fill::Color(resolved.into()));
+                set_bg(style, c.resolve(style.color));
             }
         }
         "background" | "background-image" => {
@@ -1365,19 +1338,11 @@ fn apply_declaration(
                 style.background = Some(Fill::Color(grad));
                 style.background_hsla = None;
                 style.gradient = stops.map(Rc::new);
-            } else if let Some(c) = parse_color_for_mode(val, dark) {
-                let resolved = c.resolve(style.color);
-                style.background_hsla = Some(resolved);
-                style.background = Some(Fill::Color(resolved.into()));
-            } else {
-                for tok in val.split_whitespace() {
-                    if let Some(c) = parse_color_for_mode(tok, dark) {
-                        let resolved = c.resolve(style.color);
-                        style.background_hsla = Some(resolved);
-                        style.background = Some(Fill::Color(resolved.into()));
-                        break;
-                    }
-                }
+            } else if let Some(c) = parse_color_for_mode(val, dark).or_else(|| {
+                val.split_whitespace()
+                    .find_map(|t| parse_color_for_mode(t, dark))
+            }) {
+                set_bg(style, c.resolve(style.color));
             }
         }
         "box-shadow" => {
@@ -1543,24 +1508,28 @@ fn apply_edges<T: Clone + Default + std::fmt::Debug + PartialEq>(
     }
 }
 
-fn parse_flex_direction(val: &str) -> Option<FlexDirection> {
-    Some(match val.to_ascii_lowercase().as_str() {
-        "row" => FlexDirection::Row,
-        "row-reverse" => FlexDirection::RowReverse,
-        "column" => FlexDirection::Column,
-        "column-reverse" => FlexDirection::ColumnReverse,
-        _ => return None,
-    })
+macro_rules! kw_parser {
+    ($name:ident -> $ty:ty { $($($pat:literal)|+ => $val:expr),* $(,)? }) => {
+        fn $name(val: &str) -> Option<$ty> {
+            Some(match val.to_ascii_lowercase().as_str() {
+                $($($pat)|+ => $val,)*
+                _ => return None,
+            })
+        }
+    };
 }
 
-fn parse_flex_wrap(val: &str) -> Option<FlexWrap> {
-    Some(match val.to_ascii_lowercase().as_str() {
-        "wrap" => FlexWrap::Wrap,
-        "wrap-reverse" => FlexWrap::WrapReverse,
-        "nowrap" => FlexWrap::NoWrap,
-        _ => return None,
-    })
-}
+kw_parser!(parse_flex_direction -> FlexDirection {
+    "row" => FlexDirection::Row,
+    "row-reverse" => FlexDirection::RowReverse,
+    "column" => FlexDirection::Column,
+    "column-reverse" => FlexDirection::ColumnReverse,
+});
+kw_parser!(parse_flex_wrap -> FlexWrap {
+    "wrap" => FlexWrap::Wrap,
+    "wrap-reverse" => FlexWrap::WrapReverse,
+    "nowrap" => FlexWrap::NoWrap,
+});
 
 fn apply_side_border(val: &str, em: f32, style: &mut ComputedStyle, side: usize, dark: bool) {
     let (w, bs, color) = parse_border_shorthand(val, em, style.color, dark);
@@ -1750,71 +1719,48 @@ fn apply_flex_shorthand(style: &mut ComputedStyle, val: &str, em: f32) {
     }
 }
 
-fn parse_justify_content(val: &str) -> Option<JustifyContent> {
-    Some(match val.to_ascii_lowercase().as_str() {
-        "flex-start" | "start" | "left" => JustifyContent::Start,
-        "flex-end" | "end" | "right" => JustifyContent::End,
-        "center" => JustifyContent::Center,
-        "space-between" => JustifyContent::SpaceBetween,
-        "space-around" => JustifyContent::SpaceAround,
-        "space-evenly" => JustifyContent::SpaceEvenly,
-        "stretch" => JustifyContent::Stretch,
-        _ => return None,
-    })
-}
-
-fn parse_align_items(val: &str) -> Option<AlignItems> {
-    Some(match val.to_ascii_lowercase().as_str() {
-        "flex-start" | "start" => AlignItems::FlexStart,
-        "flex-end" | "end" => AlignItems::FlexEnd,
-        "center" => AlignItems::Center,
-        "baseline" => AlignItems::Baseline,
-        "stretch" => AlignItems::Stretch,
-        _ => return None,
-    })
-}
-
-fn parse_align_self(val: &str) -> Option<AlignSelf> {
-    Some(match val.to_ascii_lowercase().as_str() {
-        "flex-start" | "start" => AlignSelf::FlexStart,
-        "flex-end" | "end" => AlignSelf::FlexEnd,
-        "center" => AlignSelf::Center,
-        "baseline" => AlignSelf::Baseline,
-        "stretch" => AlignSelf::Stretch,
-        _ => return None,
-    })
-}
-
-fn parse_align_content(val: &str) -> Option<AlignContent> {
-    Some(match val.to_ascii_lowercase().as_str() {
-        "flex-start" | "start" => AlignContent::FlexStart,
-        "flex-end" | "end" => AlignContent::FlexEnd,
-        "center" => AlignContent::Center,
-        "space-between" => AlignContent::SpaceBetween,
-        "space-around" => AlignContent::SpaceAround,
-        "space-evenly" => AlignContent::SpaceEvenly,
-        "stretch" => AlignContent::Stretch,
-        _ => return None,
-    })
-}
-
-fn parse_overflow(val: &str) -> Option<Overflow> {
-    Some(match val.to_ascii_lowercase().as_str() {
-        "visible" => Overflow::Visible,
-        "hidden" | "clip" => Overflow::Hidden,
-        "scroll" | "auto" => Overflow::Scroll,
-        _ => return None,
-    })
-}
-
-fn parse_text_align(val: &str) -> Option<TextAlign> {
-    Some(match val.to_ascii_lowercase().as_str() {
-        "left" | "start" => TextAlign::Left,
-        "center" => TextAlign::Center,
-        "right" | "end" => TextAlign::Right,
-        _ => return None,
-    })
-}
+kw_parser!(parse_justify_content -> JustifyContent {
+    "flex-start" | "start" | "left" => JustifyContent::Start,
+    "flex-end" | "end" | "right" => JustifyContent::End,
+    "center" => JustifyContent::Center,
+    "space-between" => JustifyContent::SpaceBetween,
+    "space-around" => JustifyContent::SpaceAround,
+    "space-evenly" => JustifyContent::SpaceEvenly,
+    "stretch" => JustifyContent::Stretch,
+});
+kw_parser!(parse_align_items -> AlignItems {
+    "flex-start" | "start" => AlignItems::FlexStart,
+    "flex-end" | "end" => AlignItems::FlexEnd,
+    "center" => AlignItems::Center,
+    "baseline" => AlignItems::Baseline,
+    "stretch" => AlignItems::Stretch,
+});
+kw_parser!(parse_align_self -> AlignSelf {
+    "flex-start" | "start" => AlignSelf::FlexStart,
+    "flex-end" | "end" => AlignSelf::FlexEnd,
+    "center" => AlignSelf::Center,
+    "baseline" => AlignSelf::Baseline,
+    "stretch" => AlignSelf::Stretch,
+});
+kw_parser!(parse_align_content -> AlignContent {
+    "flex-start" | "start" => AlignContent::FlexStart,
+    "flex-end" | "end" => AlignContent::FlexEnd,
+    "center" => AlignContent::Center,
+    "space-between" => AlignContent::SpaceBetween,
+    "space-around" => AlignContent::SpaceAround,
+    "space-evenly" => AlignContent::SpaceEvenly,
+    "stretch" => AlignContent::Stretch,
+});
+kw_parser!(parse_overflow -> Overflow {
+    "visible" => Overflow::Visible,
+    "hidden" | "clip" => Overflow::Hidden,
+    "scroll" | "auto" => Overflow::Scroll,
+});
+kw_parser!(parse_text_align -> TextAlign {
+    "left" | "start" => TextAlign::Left,
+    "center" => TextAlign::Center,
+    "right" | "end" => TextAlign::Right,
+});
 
 fn parse_font_weight(val: &str) -> Option<FontWeight> {
     match val.to_ascii_lowercase().as_str() {

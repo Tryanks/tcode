@@ -2,7 +2,6 @@ use crate::motion::STEP;
 use std::path::PathBuf;
 
 use crate::overlay::{DialogActions, OverlayExt as _};
-use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::checkbox::Checkbox;
@@ -307,23 +306,12 @@ impl Render for ChangeProjectRootDialog {
                     )
                 }),
             )
-            .children(
-                crate::motion::shown(
-                    "change-project-root-error",
-                    self.error.clone(),
-                    STEP,
-                    window,
-                    cx,
-                )
-                .map(|error| {
-                    error.fold(
-                        div()
-                            .text_secondary(false, cx)
-                            .text_color(cx.theme().danger)
-                            .child(error.value.clone()),
-                    )
-                }),
-            )
+            .children(crate::material::shown_error(
+                "change-project-root-error",
+                self.error.clone(),
+                window,
+                cx,
+            ))
     }
 }
 

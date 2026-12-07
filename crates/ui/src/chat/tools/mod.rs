@@ -808,6 +808,36 @@ pub(in crate::chat) fn thumbnails_titled(
     ))
 }
 
+pub(super) fn toggle_section(
+    key: String,
+    label: impl Into<SharedString>,
+    body: Option<AnyElement>,
+    on_click: ClickHandler,
+    cx: &App,
+) -> AnyElement {
+    let toggle = format!("{key}-toggle");
+    let control = h_flex().child(
+        div()
+            .debug_selector({
+                let toggle = toggle.clone();
+                move || toggle.clone()
+            })
+            .child(super::components::changed_files::quiet_control(
+                SharedString::from(toggle),
+                label.into(),
+                on_click,
+                cx,
+            )),
+    );
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap_1()
+        .child(control)
+        .children(body)
+        .into_any_element()
+}
+
 pub(in crate::chat) fn code_section(
     call: &Call<'_>,
     code: &str,
@@ -823,28 +853,8 @@ pub(in crate::chat) fn code_section(
     } else {
         crate::tr!("tools.code_lines", count = lines)
     };
-    let toggle = format!("{key}-toggle");
-    let control = h_flex().child(
-        div()
-            .debug_selector({
-                let toggle = toggle.clone();
-                move || toggle.clone()
-            })
-            .child(super::components::changed_files::quiet_control(
-                SharedString::from(toggle),
-                label.into_owned().into(),
-                on_click,
-                ctx.app(),
-            )),
-    );
-    let block = open.then(|| code_block(key, code, language, ctx));
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .gap_1()
-        .child(control)
-        .children(block)
-        .into_any_element()
+    let block = open.then(|| code_block(key.clone(), code, language, ctx));
+    toggle_section(key, label.into_owned(), block, on_click, ctx.app())
 }
 
 fn code_block(key: String, code: &str, language: &str, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
@@ -890,28 +900,8 @@ pub(in crate::chat) fn raw_section(
     } else {
         crate::tr!("tools.show_raw")
     };
-    let toggle = format!("{key}-toggle");
-    let control = h_flex().child(
-        div()
-            .debug_selector({
-                let toggle = toggle.clone();
-                move || toggle.clone()
-            })
-            .child(super::components::changed_files::quiet_control(
-                SharedString::from(toggle),
-                label.into_owned().into(),
-                on_click,
-                ctx.app(),
-            )),
-    );
     let raw = open.then(|| bounded_text(entry, "output", text, true, Bound::HEAD, ctx));
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .gap_1()
-        .child(control)
-        .children(raw)
-        .into_any_element()
+    toggle_section(key, label.into_owned(), raw, on_click, ctx.app())
 }
 
 pub(in crate::chat) fn display_path(path: &str, cwd: &Path) -> String {

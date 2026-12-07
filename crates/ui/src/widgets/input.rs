@@ -89,22 +89,8 @@ impl Input {
             placeholder: None,
         }
     }
-    pub fn appearance(mut self, appearance: bool) -> Self {
-        self.appearance = appearance;
-        self
-    }
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.aria_label = Some(label.into());
-        self
-    }
-    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
-        self.placeholder = Some(placeholder.into());
-        self
-    }
+    crate::builders!(val => pub appearance(bool), pub disabled(bool));
+    crate::builders!(into into => pub aria_label(impl Into<SharedString>), pub placeholder(impl Into<SharedString>));
 }
 
 fn render_touch_selection(state: &State, window: &Window, cx: &App) -> Vec<AnyElement> {
@@ -454,24 +440,10 @@ impl Textarea {
             input: Input::from_textarea(state),
         }
     }
-    pub fn appearance(mut self, value: bool) -> Self {
-        self.input = self.input.appearance(value);
-        self
-    }
-    pub fn disabled(mut self, value: bool) -> Self {
-        self.input = self.input.disabled(value);
-        self
-    }
+    crate::builders!(delegate input => pub appearance(value: bool), pub disabled(value: bool),
+        pub aria_label(label: impl Into<SharedString>), pub placeholder(placeholder: impl Into<SharedString>));
     pub fn h(mut self, value: impl Into<DefiniteLength>) -> Self {
         self.input.height = Some(value.into());
-        self
-    }
-    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.input = self.input.aria_label(label);
-        self
-    }
-    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
-        self.input = self.input.placeholder(placeholder);
         self
     }
 }
@@ -499,10 +471,7 @@ impl NumberInput {
             accessibility_label: None,
         }
     }
-    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.accessibility_label = Some(label.into());
-        self
-    }
+    crate::builders!(into into => pub accessibility_label(impl Into<SharedString>));
 }
 
 impl RenderOnce for NumberInput {

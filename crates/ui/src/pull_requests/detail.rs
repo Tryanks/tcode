@@ -10,8 +10,7 @@ use gpui::{
 };
 use gpui_base::{h_flex, v_flex};
 use tcode_core::pull_request::{
-    ChecksState, Mergeability, PullRequestKey, PullRequestSource, PullRequestState, ReviewDecision,
-    ThreadPullRequestLink,
+    Mergeability, PullRequestKey, PullRequestSource, PullRequestState, ThreadPullRequestLink,
 };
 use tcode_protocol::{
     Command, ProtocolError, PullRequestConversation, PullRequestFile, PullRequestFiles,
@@ -968,6 +967,13 @@ impl PullRequestView {
                     },
                 ))
         };
+        macro_rules! push_chip {
+            ($part:literal, $shown:expr, $icon:expr, $color:expr, $label:expr) => {
+                has_chip |= !$shown.leaving();
+                drawn = true;
+                chips = chips.child($shown.fade(chip($part, $icon, $color, $label, window, cx)));
+            };
+        }
         if let Some(checks) = crate::motion::shown(
             id("checks"),
             open.and_then(|s| s.checks_state),
@@ -975,33 +981,14 @@ impl PullRequestView {
             window,
             cx,
         ) {
-            has_chip |= !checks.leaving();
-            drawn = true;
-            let (icon, color, label) = match checks.value {
-                ChecksState::Passing => (
-                    IconName::CircleCheck,
-                    cx.theme().success,
-                    "pull_requests.checks_passing",
-                ),
-                ChecksState::Failing => (
-                    IconName::CircleX,
-                    cx.theme().danger,
-                    "pull_requests.checks_failing",
-                ),
-                ChecksState::Pending => (
-                    IconName::CircleDashed,
-                    cx.theme().warning,
-                    "pull_requests.checks_pending",
-                ),
-            };
-            chips = chips.child(checks.fade(chip(
+            let (icon, color, label) = super::checks_appearance(checks.value, cx);
+            push_chip!(
                 "checks",
+                checks,
                 icon,
                 color,
-                crate::tr!(label).into_owned(),
-                window,
-                cx,
-            )));
+                crate::tr!(label).into_owned()
+            );
         }
         if let Some(review) = crate::motion::shown(
             id("review"),
@@ -1010,33 +997,14 @@ impl PullRequestView {
             window,
             cx,
         ) {
-            has_chip |= !review.leaving();
-            drawn = true;
-            let (icon, color, label) = match review.value {
-                ReviewDecision::Approved => (
-                    IconName::BadgeCheck,
-                    cx.theme().success,
-                    "pull_requests.review_approved",
-                ),
-                ReviewDecision::ChangesRequested => (
-                    IconName::MessageSquareWarning,
-                    cx.theme().danger,
-                    "pull_requests.review_changes_requested",
-                ),
-                ReviewDecision::Required => (
-                    IconName::MessageSquareMore,
-                    cx.theme().muted_foreground,
-                    "pull_requests.review_required",
-                ),
-            };
-            chips = chips.child(review.fade(chip(
+            let (icon, color, label) = super::review_appearance(review.value, cx);
+            push_chip!(
                 "review",
+                review,
                 icon,
                 color,
-                crate::tr!(label).into_owned(),
-                window,
-                cx,
-            )));
+                crate::tr!(label).into_owned()
+            );
         }
         let behind = open.and_then(|snapshot| self.behind(&key, snapshot, cx));
         if let Some(behind) = crate::motion::shown(id("behind"), behind, STEP, window, cx) {
@@ -1053,16 +1021,15 @@ impl PullRequestView {
             window,
             cx,
         ) {
-            has_chip |= !conflict.leaving();
-            drawn = true;
-            chips = chips.child(conflict.fade(chip(
+            let label =
+                crate::tr!("pull_requests.conflict", base = conflict.value.clone()).into_owned();
+            push_chip!(
                 "conflict",
+                conflict,
                 IconName::GitMergeConflict,
                 cx.theme().warning,
-                crate::tr!("pull_requests.conflict", base = conflict.value.clone()).into_owned(),
-                window,
-                cx,
-            )));
+                label
+            );
         }
         let selector = self.stack_offer(cx).map(|offer| {
             let target = (!self.read_only(cx))

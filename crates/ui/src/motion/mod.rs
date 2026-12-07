@@ -254,16 +254,7 @@ pub(crate) enum RevealLayout {
 }
 
 impl gpui::Element for Reveal {
-    type RequestLayoutState = RevealLayout;
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        Some(self.id.clone())
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!(RevealLayout, (), this => Some(this.id.clone()));
 
     fn request_layout(
         &mut self,
@@ -754,16 +745,7 @@ struct WrapElement {
 }
 
 impl gpui::Element for WrapElement {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        self.id.clone()
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!((), (), this => this.id.clone());
 
     fn request_layout(
         &mut self,

@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ContentMask, Element, ElementId, Entity, GlobalElementId, HighlightStyle, Hsla,
+    App, Bounds, ContentMask, Element, Entity, GlobalElementId, HighlightStyle, Hsla,
     InspectorElementId, LayoutId, Overflow, Pixels, ShapedLine, SharedString, Style, TextAlign,
     TextRun, TextStyle, Window, point, px, size,
 };
@@ -47,16 +47,7 @@ pub struct FadeTextLayout {
 }
 
 impl Element for FadeText {
-    type RequestLayoutState = FadeTextLayout;
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!(FadeTextLayout, ());
 
     fn request_layout(
         &mut self,

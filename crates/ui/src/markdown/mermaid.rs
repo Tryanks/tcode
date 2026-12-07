@@ -9,7 +9,7 @@ use std::{
 use crate::motion::Instant;
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Context, Element, ElementId, Entity, GlobalElementId,
+    AnyElement, App, AvailableSpace, Bounds, Context, Element, Entity, GlobalElementId,
     InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, MouseButton, ObjectFit,
     ParentElement as _, Pixels, RenderImage, Role, SharedString, StatefulInteractiveElement as _,
     Style, Styled, StyledImage as _, SvgRenderer, Task, Window, div, img,
@@ -762,16 +762,7 @@ impl<E> Fitted<E> {
 }
 
 impl<E: IntoElement + Styled + 'static> Element for Fitted<E> {
-    type RequestLayoutState = ();
-    type PrepaintState = Option<AnyElement>;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!((), Option<AnyElement>);
 
     fn request_layout(
         &mut self,

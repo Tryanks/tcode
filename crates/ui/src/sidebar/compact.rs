@@ -76,18 +76,18 @@ impl SessionsSidebar {
 
             let mut rows = Vec::new();
             let mut folds: Vec<f32> = Vec::new();
-            let thread_rows = |visible: Vec<Listed>, recent: bool| {
+            let thread_rows = |this: &Self, visible: Vec<Listed>, recent: bool| {
                 let mut rows = Vec::new();
                 let last = visible.len().saturating_sub(1);
                 for (index, (host, meta)) in visible.into_iter().enumerate() {
                     let (Some(store), Some(of)) = (
-                        self.store_of(host),
+                        this.store_of(host),
                         lists.iter().find(|lists| lists.host == *host),
                     ) else {
                         continue;
                     };
-                    let listed = self.listed((host, meta));
-                    let state = self.thread_row_state(
+                    let listed = this.listed((host, meta));
+                    let state = this.thread_row_state(
                         store.read(cx),
                         &listed,
                         &of.flags,
@@ -180,7 +180,7 @@ impl SessionsSidebar {
                         key: format!("{key}-pinned"),
                         label: crate::tr!("sidebar.pinned_caption").into_owned().into(),
                     });
-                    rows.extend(thread_rows(pinned, true));
+                    rows.extend(thread_rows(self, pinned, true));
                     if !active.is_empty() {
                         rows.push(CompactListRow::Caption {
                             key: format!("{key}-active"),
@@ -188,35 +188,26 @@ impl SessionsSidebar {
                         });
                     }
                 }
-                rows.extend(thread_rows(active, true));
+                rows.extend(thread_rows(self, active, true));
                 if pinned_and_active_empty && count > 0 {
                     rows.push(CompactListRow::Empty {
                         key: format!("{key}-empty"),
                     });
                 }
                 if count > 0 {
-                    rows.push(CompactListRow::Settled {
-                        key: key.into(),
-                        shelf: shelf.clone(),
-                        count,
-                    });
-                    let mut visible = settled;
-                    self.limit_settled_rows(&shelf, &mut visible);
-                    let hidden = count - visible.len();
-                    let more = self.settled_more_count(&shelf, hidden);
-                    let (shelf_folds, more_factor) =
-                        self.shelf_factors(&shelf, &visible, more.is_some());
-                    folds.resize(rows.len(), 1.);
-                    rows.extend(thread_rows(visible, true));
-                    folds.extend(shelf_folds);
-                    if let Some(count) = more {
-                        rows.push(CompactListRow::More {
-                            key: format!("{key}-more"),
-                            shelf,
-                            count,
-                        });
-                        folds.push(more_factor);
-                    }
+                    let (settled, shelf_folds, more, more_factor) = self.prepare_compact_settled(
+                        &mut rows, &mut folds, key, &shelf, count, settled,
+                    );
+                    rows.extend(thread_rows(self, settled, true));
+                    push_compact_settled_tail(
+                        &mut rows,
+                        &mut folds,
+                        key,
+                        shelf,
+                        shelf_folds,
+                        more,
+                        more_factor,
+                    );
                 }
             } else {
                 for ((host, _, groups), of) in hosts.iter().zip(lists.iter()) {
@@ -254,31 +245,24 @@ impl SessionsSidebar {
                             let (active, settled, count) =
                                 project_group_threads(group, &of.settled, self.selected_on(host));
                             let count = count.max(settled.len());
-                            rows.extend(thread_rows(tagged(host, active).collect(), false));
+                            rows.extend(thread_rows(self, tagged(host, active).collect(), false));
                             if count > 0 {
                                 let shelf = Shelf::Project(project.clone());
-                                rows.push(CompactListRow::Settled {
-                                    key: key.into(),
-                                    shelf: shelf.clone(),
-                                    count,
-                                });
-                                let mut settled: Vec<Listed> = tagged(host, settled).collect();
-                                self.limit_settled_rows(&shelf, &mut settled);
-                                let hidden = count - settled.len();
-                                let more = self.settled_more_count(&shelf, hidden);
-                                let (shelf_folds, more_factor) =
-                                    self.shelf_factors(&shelf, &settled, more.is_some());
-                                folds.resize(rows.len(), 1.);
-                                rows.extend(thread_rows(settled, false));
-                                folds.extend(shelf_folds);
-                                if let Some(count) = more {
-                                    rows.push(CompactListRow::More {
-                                        key: format!("{key}-more"),
-                                        shelf,
-                                        count,
-                                    });
-                                    folds.push(more_factor);
-                                }
+                                let settled: Vec<Listed> = tagged(host, settled).collect();
+                                let (settled, shelf_folds, more, more_factor) = self
+                                    .prepare_compact_settled(
+                                        &mut rows, &mut folds, key, &shelf, count, settled,
+                                    );
+                                rows.extend(thread_rows(self, settled, false));
+                                push_compact_settled_tail(
+                                    &mut rows,
+                                    &mut folds,
+                                    key,
+                                    shelf,
+                                    shelf_folds,
+                                    more,
+                                    more_factor,
+                                );
                             }
                             folds.resize(rows.len(), 1.);
                             let progress = self.fold_progress(&project_key, !collapsed);
@@ -677,63 +661,37 @@ impl SessionsSidebar {
             cx,
         );
 
-        v_flex()
-            .size_full()
-            .bg(crate::material::content_surface(cx))
-            .text_color(cx.theme().foreground)
-            .on_action(cx.listener(Self::on_link_pull_request))
-            .on_action(cx.listener(Self::on_rename))
-            .on_action(cx.listener(Self::on_regenerate_title))
-            .on_action(cx.listener(Self::on_stop_title))
-            .on_action(cx.listener(Self::on_fork))
-            .on_action(cx.listener(Self::on_merge_worktree))
-            .on_action(cx.listener(Self::on_move_to_project))
-            .on_action(cx.listener(Self::on_mark_unread))
-            .on_action(cx.listener(Self::on_copy_path))
-            .on_action(cx.listener(Self::on_copy_id))
-            .on_action(cx.listener(Self::on_export_jsonl))
-            .on_action(cx.listener(Self::on_export_markdown))
-            .on_action(cx.listener(Self::on_settle))
-            .on_action(cx.listener(Self::on_auto_settle))
-            .on_action(cx.listener(Self::on_follow_up))
-            .on_action(cx.listener(Self::on_park))
-            .on_action(cx.listener(Self::on_stop_watches))
-            .on_action(cx.listener(Self::on_make_active))
-            .on_action(cx.listener(Self::on_pin))
-            .on_action(cx.listener(Self::on_unpin))
-            .on_action(cx.listener(Self::on_move))
-            .on_action(cx.listener(Self::on_arrange))
-            .on_action(cx.listener(Self::on_archive))
-            .on_action(cx.listener(Self::on_delete))
-            .on_action(cx.listener(Self::on_add_project))
-            .on_action(cx.listener(Self::on_sort_projects))
-            .on_action(cx.listener(Self::on_manage_hosts))
-            .on_action(cx.listener(Self::on_host_settings))
-            .on_action(cx.listener(Self::on_leave_host))
-            .child(self.render_compact_search(cx))
-            .child(
-                bar("compact-layout-bar", Bar::Section, true, cx)
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_secondary(true, cx)
-                            .child(crate::widgets::fade_text(match layout {
-                                SidebarLayout::Flat => crate::tr!("sidebar.recent"),
-                                SidebarLayout::Grouped => crate::tr!("sidebar.by_project"),
-                            })),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(|| "compact-layout-toggle".into())
-                            .child(self.render_layout_toggle(layout, cx)),
-                    ),
-            )
-            .when(!self.threads_loading(cx), |list| {
-                list.child(self.pending_thread_rows(window, cx))
-            })
-            .child(body)
-            .into_any_element()
+        Self::attach_thread_actions(
+            v_flex()
+                .size_full()
+                .bg(crate::material::content_surface(cx))
+                .text_color(cx.theme().foreground),
+            cx,
+        )
+        .child(self.render_compact_search(cx))
+        .child(
+            bar("compact-layout-bar", Bar::Section, true, cx)
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_secondary(true, cx)
+                        .child(crate::widgets::fade_text(match layout {
+                            SidebarLayout::Flat => crate::tr!("sidebar.recent"),
+                            SidebarLayout::Grouped => crate::tr!("sidebar.by_project"),
+                        })),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "compact-layout-toggle".into())
+                        .child(self.render_layout_toggle(layout, cx)),
+                ),
+        )
+        .when(!self.threads_loading(cx), |list| {
+            list.child(self.pending_thread_rows(window, cx))
+        })
+        .child(body)
+        .into_any_element()
     }
 
     pub(super) fn render_compact_search(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -962,5 +920,46 @@ impl SessionsSidebar {
             }))
             .child(lines.flex_1());
         self.thread_context_menu(row, meta, state, working, true, cx)
+    }
+
+    fn prepare_compact_settled<'a>(
+        &mut self,
+        rows: &mut Vec<CompactListRow>,
+        folds: &mut Vec<f32>,
+        key: &str,
+        shelf: &Shelf,
+        count: usize,
+        mut settled: Vec<Listed<'a>>,
+    ) -> (Vec<Listed<'a>>, Vec<f32>, Option<usize>, f32) {
+        rows.push(CompactListRow::Settled {
+            key: key.into(),
+            shelf: shelf.clone(),
+            count,
+        });
+        self.limit_settled_rows(shelf, &mut settled);
+        let more = self.settled_more_count(shelf, count - settled.len());
+        let (shelf_folds, more_factor) = self.shelf_factors(shelf, &settled, more.is_some());
+        folds.resize(rows.len(), 1.);
+        (settled, shelf_folds, more, more_factor)
+    }
+}
+
+fn push_compact_settled_tail(
+    rows: &mut Vec<CompactListRow>,
+    folds: &mut Vec<f32>,
+    key: &str,
+    shelf: Shelf,
+    shelf_folds: Vec<f32>,
+    more: Option<usize>,
+    more_factor: f32,
+) {
+    folds.extend(shelf_folds);
+    if let Some(count) = more {
+        rows.push(CompactListRow::More {
+            key: format!("{key}-more"),
+            shelf,
+            count,
+        });
+        folds.push(more_factor);
     }
 }

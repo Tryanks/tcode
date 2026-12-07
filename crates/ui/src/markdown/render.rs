@@ -6,14 +6,12 @@ use crate::recent_cache::RecentCache;
 use crate::scroll::ScrollableElement as _;
 use crate::theme::ActiveTheme as _;
 use crate::widgets::copy::copy_button;
-use crate::widgets::tooltip::{Tooltip, tooltip_area};
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Display, Element, ElementId, Entity, EntityId,
-    FlexDirection, FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle,
-    InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, ListState, MouseButton,
-    ObjectFit, ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _,
-    Style, Styled as _, StyledImage as _, StyledText, TextLayout, Window, div, img,
-    prelude::FluentBuilder as _, px, relative, rems, size,
+    AnyElement, App, AvailableSpace, Bounds, Display, Element, Entity, EntityId, FlexDirection,
+    FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle, InspectorElementId,
+    InteractiveElement as _, IntoElement, LayoutId, ListState, MouseButton, ObjectFit,
+    ParentElement as _, Pixels, SharedString, Style, Styled as _, StyledImage as _, StyledText,
+    TextLayout, Window, div, img, prelude::FluentBuilder as _, px, relative, rems, size,
 };
 use gpui_base::{h_flex, v_flex};
 
@@ -22,7 +20,7 @@ use crate::highlight;
 use super::{
     fitted_image::FittedImage,
     inline::{Inline, InlineState},
-    inline_flow::{InlineCodeStyle, InlineFlow, InlineFlowItem},
+    inline_flow::{InlineCodeStyle, InlineFlow, InlineFlowItem, TextRun, image_with_actions},
     mermaid,
     nodes::{BlockNode, CodeBlock, ColumnumnAlign, HeldHighlights, Paragraph, Table, TextMark},
     selection::RunOrigin,
@@ -437,16 +435,7 @@ impl VirtualizedBlockList {
 }
 
 impl Element for VirtualizedBlockList {
-    type RequestLayoutState = Option<ColumnLayout>;
-    type PrepaintState = Option<AnyElement>;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!(Option<ColumnLayout>, Option<AnyElement>);
 
     fn request_layout(
         &mut self,
@@ -813,68 +802,16 @@ fn render_paragraph(
             .flex_wrap()
             .gap_1()
             .children(images.enumerate().map(move |(ix, image)| {
-                let title = image.title();
-                let tooltip_title = title.clone();
-                let view = view.clone();
-                let source = view.read(cx).image_source(&image.url);
-                let opened = view.read(cx).opened_image_source(&image.url);
                 let image_owner = view.clone();
-                let link = image.link.clone();
-                let has_link = link.is_some();
-                let context_view = view.clone();
-                let context_url = image.url.clone();
-                let context_title = title.clone();
-                let label = if !title.trim().is_empty() {
-                    title.clone()
-                } else if let Some(link) = &link {
-                    link.url.to_string()
-                } else {
-                    crate::tr!("markdown.open_image").into_owned()
-                };
-                let role = if link.is_some() {
-                    Role::Link
-                } else {
-                    Role::Button
-                };
-                let image =
-                    crate::material::accessible_clickable(img(source.clone()), ix, role, label, cx)
-                        .object_fit(ObjectFit::Contain)
-                        .with_fallback(crate::image_viewer::unpreviewed(true, true, cx))
-                        .cursor_pointer()
-                        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
-                            context_view.update(cx, |state, cx| {
-                                state.set_pending_context(
-                                    Some(PendingContextTarget::Image {
-                                        url: context_url.clone(),
-                                        title: context_title.clone(),
-                                    }),
-                                    cx,
-                                )
-                            });
-                        })
-                        .on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            if let Some(link) = &link {
-                                MarkdownState::open_link(&view, &link.url, window, cx);
-                            } else {
-                                crate::image_viewer::open(
-                                    opened.clone(),
-                                    title.clone(),
-                                    window,
-                                    cx,
-                                );
-                            }
-                        });
-                let image =
-                    FittedImage::new(source, image, &image_owner, format!("{id}/image/{ix}"), cx);
-                if has_link {
-                    tooltip_area(("image-tooltip", ix), image, move |_, _| {
-                        Tooltip::new(tooltip_title.clone())
-                    })
-                    .into_any_element()
-                } else {
-                    image.into_any_element()
-                }
+                let path = format!("{id}/image/{ix}");
+                image_with_actions(
+                    ix,
+                    &view,
+                    (&image.url, image.link.as_ref(), &image.title()),
+                    true,
+                    |image, source, cx| FittedImage::new(source, image, &image_owner, path, cx),
+                    cx,
+                )
             }))
             .into_any_element();
     }
@@ -962,52 +899,89 @@ fn marks_for_node(marks: &[(Range<usize>, TextMark)], offset: usize, cx: &mut Ap
 }
 
 fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<InlineFlowItem> {
-    let mut items = Vec::new();
-    let mut text = String::new();
-    let mut links = Vec::new();
-    let mut highlights = Vec::new();
-    let mut fonts = Vec::new();
-    let mut segment_state: Option<Arc<std::sync::Mutex<InlineState>>> = None;
-    let mut child_end = 0;
-    let mut segment_base = 0;
-    let flush_text = |items: &mut Vec<InlineFlowItem>,
-                      text: &mut String,
-                      links: &mut Vec<(Range<usize>, super::nodes::LinkMark)>,
-                      highlights: &mut Vec<(Range<usize>, HighlightStyle)>,
-                      fonts: &mut Vec<(Range<usize>, SharedString)>,
-                      segment_state: &mut Option<Arc<std::sync::Mutex<InlineState>>>,
-                      base: usize| {
-        if text.is_empty() {
-            return;
+    struct TextAcc {
+        items: Vec<InlineFlowItem>,
+        text: String,
+        links: LinkRuns,
+        highlights: HighlightRuns,
+        fonts: FontOverrides,
+        state: Option<Arc<std::sync::Mutex<InlineState>>>,
+        base: usize,
+        fallback: Arc<std::sync::Mutex<InlineState>>,
+    }
+    impl TextAcc {
+        fn flush(&mut self) {
+            if self.text.is_empty() {
+                return;
+            }
+            let state = self.state.take().unwrap_or_else(|| self.fallback.clone());
+            state.lock().unwrap().set_text(self.text.clone().into());
+            self.items.push(InlineFlowItem::Text {
+                state,
+                base: self.base,
+                run: TextRun {
+                    text: std::mem::take(&mut self.text).into(),
+                    links: std::mem::take(&mut self.links),
+                    highlights: std::mem::take(&mut self.highlights),
+                    font_overrides: std::mem::take(&mut self.fonts),
+                    code_style: None,
+                },
+            });
         }
-        let state = segment_state
-            .take()
-            .unwrap_or_else(|| paragraph.state.clone());
-        state.lock().unwrap().set_text(text.clone().into());
-        items.push(InlineFlowItem::Text {
-            state,
-            base,
-            text: std::mem::take(text).into(),
-            links: std::mem::take(links),
-            highlights: std::mem::take(highlights),
-            font_overrides: std::mem::take(fonts),
-            code_style: None,
-        });
+        fn push_run(
+            &mut self,
+            start: usize,
+            slice: &str,
+            marks: &[(Range<usize>, TextMark)],
+            state: impl FnOnce() -> Arc<std::sync::Mutex<InlineState>>,
+            cx: &mut App,
+        ) {
+            if self.text.is_empty() {
+                self.state = Some(state());
+                self.base = start;
+            }
+            let offset = self.text.len();
+            self.text.push_str(slice);
+            let (node_links, node_highlights, node_fonts) = marks_for_node(marks, offset, cx);
+            extend_links(&mut self.links, node_links);
+            self.highlights =
+                gpui::combine_highlights(std::mem::take(&mut self.highlights), node_highlights)
+                    .collect();
+            self.fonts.extend(node_fonts);
+        }
+    }
+    let code_run = |text: SharedString, marks: &[(Range<usize>, TextMark)], cx: &mut App| {
+        let (links, highlights, font_overrides) = marks_for_node(marks, 0, cx);
+        TextRun {
+            text,
+            links,
+            highlights: gpui::combine_highlights(std::iter::empty(), highlights).collect(),
+            font_overrides,
+            code_style: Some(InlineCodeStyle {
+                font_family: cx.theme().mono_font_family.clone(),
+                font_size: cx.theme().tokens.typography.mono_md.size,
+                background: cx.theme().tokens.colors.muted,
+                radius: crate::material::radius_chip(cx),
+            }),
+        }
     };
+    let mut acc = TextAcc {
+        items: Vec::new(),
+        text: String::new(),
+        links: Vec::new(),
+        highlights: Vec::new(),
+        fonts: Vec::new(),
+        state: None,
+        base: 0,
+        fallback: paragraph.state.clone(),
+    };
+    let mut child_end = 0;
     for (ix, child) in paragraph.children.iter().enumerate() {
         let child_start = child_end;
         child_end += child.rendered_text().len();
         if let Some(math) = &child.math {
-            flush_text(
-                &mut items,
-                &mut text,
-                &mut links,
-                &mut highlights,
-                &mut fonts,
-                &mut segment_state,
-                segment_base,
-            );
-            items.push(InlineFlowItem::Math {
+            acc.flush();
+            acc.items.push(InlineFlowItem::Math {
                 math: math.clone(),
                 state: child.state.clone(),
                 base: child_start,
@@ -1016,72 +990,33 @@ fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<Inlin
             continue;
         }
         if let Some(link) = super::image_link::for_node(child) {
-            flush_text(
-                &mut items,
-                &mut text,
-                &mut links,
-                &mut highlights,
-                &mut fonts,
-                &mut segment_state,
-                segment_base,
-            );
-            items.push(InlineFlowItem::ImageLink {
+            acc.flush();
+            acc.items.push(InlineFlowItem::ImageLink {
                 url: link.url.clone(),
                 label: child.text.clone(),
             });
             continue;
         }
         if let Some(image) = &child.image {
-            flush_text(
-                &mut items,
-                &mut text,
-                &mut links,
-                &mut highlights,
-                &mut fonts,
-                &mut segment_state,
-                segment_base,
-            );
-            items.push(InlineFlowItem::Image {
+            acc.flush();
+            acc.items.push(InlineFlowItem::Image {
                 url: image.url.clone(),
                 link: image.link.clone(),
                 title: image.title(),
             });
             continue;
         }
-
-        let inline_code_style = |cx: &App| InlineCodeStyle {
-            font_family: cx.theme().mono_font_family.clone(),
-            font_size: cx.theme().tokens.typography.mono_md.size,
-            background: cx.theme().tokens.colors.muted,
-            radius: crate::material::radius_chip(cx),
-        };
-        let has_code = child.marks.iter().any(|(_, mark)| mark.code);
-        if has_code {
+        if child.marks.iter().any(|(_, mark)| mark.code) {
             if child.marks.len() == 1
                 && child.marks[0].0 == (0..child.text.len())
                 && child.marks[0].1.code
             {
-                flush_text(
-                    &mut items,
-                    &mut text,
-                    &mut links,
-                    &mut highlights,
-                    &mut fonts,
-                    &mut segment_state,
-                    segment_base,
-                );
-                let (code_links, code_highlights, code_fonts) = marks_for_node(&child.marks, 0, cx);
-                let code_highlights =
-                    gpui::combine_highlights(std::iter::empty(), code_highlights).collect();
+                acc.flush();
                 child.state.lock().unwrap().set_text(child.text.clone());
-                items.push(InlineFlowItem::Text {
+                acc.items.push(InlineFlowItem::Text {
                     state: child.state.clone(),
                     base: child_start,
-                    text: child.text.clone(),
-                    links: code_links,
-                    highlights: code_highlights,
-                    font_overrides: code_fonts,
-                    code_style: Some(inline_code_style(cx)),
+                    run: code_run(child.text.clone(), &child.marks, cx),
                 });
                 continue;
             }
@@ -1095,67 +1030,35 @@ fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<Inlin
                 let slice = &child.text[start..end];
                 let slice_marks = [(0..slice.len(), mark.clone())];
                 if mark.code {
-                    flush_text(
-                        &mut items,
-                        &mut text,
-                        &mut links,
-                        &mut highlights,
-                        &mut fonts,
-                        &mut segment_state,
-                        segment_base,
-                    );
-                    let (code_links, code_highlights, code_fonts) =
-                        marks_for_node(&slice_marks, 0, cx);
-                    let code_highlights =
-                        gpui::combine_highlights(std::iter::empty(), code_highlights).collect();
+                    acc.flush();
                     let shared: SharedString = slice.to_string().into();
-                    items.push(InlineFlowItem::Text {
+                    acc.items.push(InlineFlowItem::Text {
                         state: InlineState::shared(shared.clone()),
                         base: child_start + start,
-                        text: shared,
-                        links: code_links,
-                        highlights: code_highlights,
-                        font_overrides: code_fonts,
-                        code_style: Some(inline_code_style(cx)),
+                        run: code_run(shared, &slice_marks, cx),
                     });
                 } else {
-                    if text.is_empty() {
-                        segment_state = Some(InlineState::shared(SharedString::default()));
-                        segment_base = child_start + start;
-                    }
-                    let offset = text.len();
-                    text.push_str(slice);
-                    let (node_links, node_highlights, node_fonts) =
-                        marks_for_node(&slice_marks, offset, cx);
-                    extend_links(&mut links, node_links);
-                    highlights = gpui::combine_highlights(highlights, node_highlights).collect();
-                    fonts.extend(node_fonts);
+                    acc.push_run(
+                        child_start + start,
+                        slice,
+                        &slice_marks,
+                        || InlineState::shared(SharedString::default()),
+                        cx,
+                    );
                 }
             }
             continue;
         }
-
-        if text.is_empty() {
-            segment_state = Some(child.state.clone());
-            segment_base = child_start;
-        }
-        let offset = text.len();
-        text.push_str(&child.text);
-        let (node_links, node_highlights, node_fonts) = marks_for_node(&child.marks, offset, cx);
-        extend_links(&mut links, node_links);
-        highlights = gpui::combine_highlights(highlights, node_highlights).collect();
-        fonts.extend(node_fonts);
+        acc.push_run(
+            child_start,
+            &child.text,
+            &child.marks,
+            || child.state.clone(),
+            cx,
+        );
     }
-    flush_text(
-        &mut items,
-        &mut text,
-        &mut links,
-        &mut highlights,
-        &mut fonts,
-        &mut segment_state,
-        segment_base,
-    );
-    items
+    acc.flush();
+    acc.items
 }
 
 fn span_id(path: &str, span: &Range<usize>) -> SharedString {
@@ -1398,14 +1301,7 @@ struct CodeSliceMeasure {
 }
 
 impl Element for CodeSliceMeasure {
-    type RequestLayoutState = AnyElement;
-    type PrepaintState = ();
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!(AnyElement, ());
     fn request_layout(
         &mut self,
         _: Option<&GlobalElementId>,

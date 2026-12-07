@@ -1,9 +1,9 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Div, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, ParentElement as _, Pixels, SharedString,
-    Styled as _, Window, div, px, size,
+    AnyElement, App, AvailableSpace, Bounds, Div, Element, GlobalElementId, InspectorElementId,
+    IntoElement, LayoutId, ParentElement as _, Pixels, SharedString, Styled as _, Window, div, px,
+    size,
 };
 
 #[derive(Clone, Default)]
@@ -155,16 +155,7 @@ fn lerp(from: Pixels, to: Pixels, t: f32) -> Pixels {
 }
 
 impl Element for Morph {
-    type RequestLayoutState = ();
-    type PrepaintState = Option<AnyElement>;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!((), Option<AnyElement>);
 
     fn request_layout(
         &mut self,

@@ -131,4 +131,47 @@ pub(crate) fn preview_backend() -> bool {
     cfg!(preview_backend)
 }
 
+macro_rules! element_head {
+    ($layout:ty, $prepaint:ty) => {
+        crate::element_head!($layout, $prepaint, _this => None);
+    };
+    ($layout:ty, $prepaint:ty, $this:ident => $id:expr) => {
+        type RequestLayoutState = $layout;
+        type PrepaintState = $prepaint;
+        fn id(&self) -> Option<gpui::ElementId> {
+            let $this = self;
+            $id
+        }
+        fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+            None
+        }
+    };
+}
+pub(crate) use element_head;
+
+macro_rules! builders {
+    (flag => $( $vis:vis $name:ident ),* $(,)?) => {
+        $( $vis fn $name(mut self) -> Self { self.$name = true; self } )*
+    };
+    (val => $( $vis:vis $name:ident ($ty:ty) ),* $(,)?) => {
+        $( $vis fn $name(mut self, value: $ty) -> Self { self.$name = value; self } )*
+    };
+    (some => $( $vis:vis $name:ident ($ty:ty) ),* $(,)?) => {
+        $( $vis fn $name(mut self, value: $ty) -> Self { self.$name = Some(value); self } )*
+    };
+    (into => $( $vis:vis $name:ident ($ty:ty) ),* $(,)?) => {
+        $( $vis fn $name(mut self, value: $ty) -> Self { self.$name = value.into(); self } )*
+    };
+    (into $target:ident => $( $vis:vis $name:ident ($ty:ty) ),* $(,)?) => {
+        $( $vis fn $name(mut self, value: $ty) -> Self { self.$name = Some(value.$target()); self } )*
+    };
+    (rc => $( $vis:vis $name:ident ($ty:ty) ),* $(,)?) => {
+        $( $vis fn $name(mut self, handler: $ty) -> Self { self.$name = Some(std::rc::Rc::new(handler)); self } )*
+    };
+    (delegate $field:ident => $( $vis:vis $name:ident ($($arg:ident: $ty:ty),*) ),* $(,)?) => {
+        $( $vis fn $name(mut self $(, $arg: $ty)*) -> Self { self.$field = self.$field.$name($($arg),*); self } )*
+    };
+}
+pub(crate) use builders;
+
 mod pull_requests;

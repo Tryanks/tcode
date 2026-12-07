@@ -1,6 +1,25 @@
 use super::*;
 use crate::motion::STEP;
 
+fn open_beside_menu(
+    menu: crate::widgets::menu::PopupMenu,
+    id: &ThreadKey,
+    separator: bool,
+    window: &Window,
+    cx: &App,
+) -> crate::widgets::menu::PopupMenu {
+    let open_beside = crate::shell::pane_controls(window, cx)
+        .map(|panes| panes.split_right || crate::shell::shown_in_pane(id, cx));
+    menu.when_some(open_beside, |menu, enabled| {
+        let menu = menu.menu_with_enable(
+            crate::tr!("panes.open_beside").into_owned(),
+            Box::new(crate::panes::OpenInNewPane(id.clone())),
+            enabled,
+        );
+        if separator { menu.separator() } else { menu }
+    })
+}
+
 impl SessionsSidebar {
     pub(crate) fn set_shown(this: &Entity<Self>, shown: ShownThreads, cx: &mut App) {
         if this.read(cx).shown != shown {
@@ -426,36 +445,16 @@ impl SessionsSidebar {
             .context_menu(move |menu, window, cx| {
                 let id = thread.clone();
                 if draft {
-                    let open_beside = crate::shell::pane_controls(window, cx)
-                        .map(|panes| panes.split_right || crate::shell::shown_in_pane(&id, cx));
-                    return menu
-                        .when_some(open_beside, |menu, enabled| {
-                            menu.menu_with_enable(
-                                crate::tr!("panes.open_beside").into_owned(),
-                                Box::new(crate::panes::OpenInNewPane(id.clone())),
-                                enabled,
-                            )
+                    return open_beside_menu(menu, &id, false, window, cx).when(full, |menu| {
+                        menu.menu_element(Box::new(ThreadDelete(id.clone())), |_, cx| {
+                            div()
+                                .text_color(cx.theme().danger)
+                                .child(crate::widgets::fade_text(crate::tr!("sidebar.ctx_delete")))
                         })
-                        .when(full, |menu| {
-                            menu.menu_element(Box::new(ThreadDelete(id.clone())), |_, cx| {
-                                div().text_color(cx.theme().danger).child(
-                                    crate::widgets::fade_text(crate::tr!("sidebar.ctx_delete")),
-                                )
-                            })
-                        });
+                    });
                 }
                 if view_only {
-                    let open_beside = crate::shell::pane_controls(window, cx)
-                        .map(|panes| panes.split_right || crate::shell::shown_in_pane(&id, cx));
-                    return menu
-                        .when_some(open_beside, |menu, enabled| {
-                            menu.menu_with_enable(
-                                crate::tr!("panes.open_beside").into_owned(),
-                                Box::new(crate::panes::OpenInNewPane(id.clone())),
-                                enabled,
-                            )
-                            .separator()
-                        })
+                    return open_beside_menu(menu, &id, true, window, cx)
                         .menu(
                             crate::tr!("sidebar.ctx_copy_path").into_owned(),
                             Box::new(ThreadCopyPath(id.clone())),
@@ -478,173 +477,164 @@ impl SessionsSidebar {
                     .upgrade()
                     .filter(|_| !settled && full)
                     .and_then(|sidebar| sidebar.read(cx).move_bounds(&id, cx));
-                let open_beside = crate::shell::pane_controls(window, cx)
-                    .map(|panes| panes.split_right || crate::shell::shown_in_pane(&thread, cx));
-                menu.when_some(open_beside, |menu, enabled| {
-                    menu.menu_with_enable(
-                        crate::tr!("panes.open_beside").into_owned(),
-                        Box::new(crate::panes::OpenInNewPane(id.clone())),
-                        enabled,
+                open_beside_menu(menu, &id, true, window, cx)
+                    .menu(
+                        crate::tr!("sidebar.ctx_rename").into_owned(),
+                        Box::new(ThreadRename(id.clone())),
+                    )
+                    .when(title_generating, |menu| {
+                        menu.menu(
+                            crate::tr!("sidebar.ctx_stop_title").into_owned(),
+                            Box::new(ThreadStopTitle(id.clone())),
+                        )
+                    })
+                    .when(!title_generating, |menu| {
+                        menu.menu(
+                            crate::tr!("sidebar.ctx_regenerate_title").into_owned(),
+                            Box::new(ThreadRegenerateTitle(id.clone())),
+                        )
+                    })
+                    .when(can_fork, |menu| {
+                        menu.menu(
+                            crate::tr!("sidebar.ctx_fork").into_owned(),
+                            Box::new(ThreadFork(id.clone())),
+                        )
+                    })
+                    .when(is_worktree, |menu| {
+                        menu.menu(
+                            crate::tr!("sidebar.ctx_merge_worktree").into_owned(),
+                            Box::new(ThreadMergeWorktree(id.clone())),
+                        )
+                    })
+                    .when(!is_worktree, |menu| {
+                        menu.menu(
+                            crate::tr!("sidebar.ctx_move_thread").into_owned(),
+                            Box::new(ThreadMoveToProject(id.clone())),
+                        )
+                    })
+                    .menu(
+                        crate::tr!("pull_requests.link_menu").into_owned(),
+                        Box::new(ThreadLinkPullRequest(id.clone())),
+                    )
+                    .menu(
+                        crate::tr!("sidebar.ctx_mark_unread").into_owned(),
+                        Box::new(ThreadMarkUnread(id.clone())),
                     )
                     .separator()
-                })
-                .menu(
-                    crate::tr!("sidebar.ctx_rename").into_owned(),
-                    Box::new(ThreadRename(id.clone())),
-                )
-                .when(title_generating, |menu| {
-                    menu.menu(
-                        crate::tr!("sidebar.ctx_stop_title").into_owned(),
-                        Box::new(ThreadStopTitle(id.clone())),
-                    )
-                })
-                .when(!title_generating, |menu| {
-                    menu.menu(
-                        crate::tr!("sidebar.ctx_regenerate_title").into_owned(),
-                        Box::new(ThreadRegenerateTitle(id.clone())),
-                    )
-                })
-                .when(can_fork, |menu| {
-                    menu.menu(
-                        crate::tr!("sidebar.ctx_fork").into_owned(),
-                        Box::new(ThreadFork(id.clone())),
-                    )
-                })
-                .when(is_worktree, |menu| {
-                    menu.menu(
-                        crate::tr!("sidebar.ctx_merge_worktree").into_owned(),
-                        Box::new(ThreadMergeWorktree(id.clone())),
-                    )
-                })
-                .when(!is_worktree, |menu| {
-                    menu.menu(
-                        crate::tr!("sidebar.ctx_move_thread").into_owned(),
-                        Box::new(ThreadMoveToProject(id.clone())),
-                    )
-                })
-                .menu(
-                    crate::tr!("pull_requests.link_menu").into_owned(),
-                    Box::new(ThreadLinkPullRequest(id.clone())),
-                )
-                .menu(
-                    crate::tr!("sidebar.ctx_mark_unread").into_owned(),
-                    Box::new(ThreadMarkUnread(id.clone())),
-                )
-                .separator()
-                .menu(
-                    if section == ThreadSection::Pinned {
-                        crate::tr!("sidebar.ctx_unpin").into_owned()
-                    } else {
-                        crate::tr!("sidebar.ctx_pin").into_owned()
-                    },
-                    if section == ThreadSection::Pinned {
-                        Box::new(ThreadUnpin(id.clone())) as Box<dyn Action>
-                    } else {
-                        Box::new(ThreadPin(id.clone()))
-                    },
-                )
-                .menu_with_enable(
-                    if settled {
-                        crate::tr!("sidebar.ctx_unsettle").into_owned()
-                    } else {
-                        crate::tr!("sidebar.ctx_settle").into_owned()
-                    },
-                    if settled {
-                        Box::new(ThreadMakeActive(id.clone())) as Box<dyn Action>
-                    } else {
-                        Box::new(ThreadSettle(id.clone()))
-                    },
-                    settled || !settle_blocked,
-                )
-                .when_some(moves, |menu, (up, down)| {
-                    menu.menu_with_enable(
-                        crate::tr!("sidebar.ctx_move_up").into_owned(),
-                        Box::new(ThreadMove(id.clone(), false)),
-                        up,
+                    .menu(
+                        if section == ThreadSection::Pinned {
+                            crate::tr!("sidebar.ctx_unpin").into_owned()
+                        } else {
+                            crate::tr!("sidebar.ctx_pin").into_owned()
+                        },
+                        if section == ThreadSection::Pinned {
+                            Box::new(ThreadUnpin(id.clone())) as Box<dyn Action>
+                        } else {
+                            Box::new(ThreadPin(id.clone()))
+                        },
                     )
                     .menu_with_enable(
-                        crate::tr!("sidebar.ctx_move_down").into_owned(),
-                        Box::new(ThreadMove(id.clone(), true)),
-                        down,
+                        if settled {
+                            crate::tr!("sidebar.ctx_unsettle").into_owned()
+                        } else {
+                            crate::tr!("sidebar.ctx_settle").into_owned()
+                        },
+                        if settled {
+                            Box::new(ThreadMakeActive(id.clone())) as Box<dyn Action>
+                        } else {
+                            Box::new(ThreadSettle(id.clone()))
+                        },
+                        settled || !settle_blocked,
                     )
-                })
-                .when(compact, |menu| {
-                    menu.menu(
-                        crate::tr!("sidebar.ctx_arrange").into_owned(),
-                        Box::new(ThreadArrange(id.clone())),
-                    )
-                })
-                .separator()
-                .menu(
-                    if follow_up {
-                        crate::tr!("control.follow_up.remove")
-                    } else {
-                        crate::tr!("control.follow_up.add")
-                    }
-                    .into_owned(),
-                    Box::new(ThreadFollowUp(id.clone(), !follow_up)),
-                )
-                .menu(
-                    if parked {
-                        crate::tr!("control.follow_up.unpark")
-                    } else {
-                        crate::tr!("control.follow_up.park")
-                    }
-                    .into_owned(),
-                    Box::new(ThreadPark(id.clone(), !parked)),
-                )
-                .when(watching, |menu| {
-                    menu.menu(
-                        crate::tr!("sidebar.ctx_stop_watches").into_owned(),
-                        Box::new(ThreadStopWatches(id.clone())),
-                    )
-                })
-                .separator()
-                .label(crate::tr!("sidebar.ctx_auto_settle"))
-                .menu_with_check(
-                    crate::tr!("sidebar.ctx_auto_settle_enabled"),
-                    auto_settle_enabled,
-                    Box::new(ThreadAutoSettle(id.clone(), true)),
-                )
-                .menu_with_check(
-                    crate::tr!("sidebar.ctx_auto_settle_disabled"),
-                    !auto_settle_enabled,
-                    Box::new(ThreadAutoSettle(id.clone(), false)),
-                )
-                .separator()
-                .menu(
-                    crate::tr!("sidebar.ctx_copy_path").into_owned(),
-                    Box::new(ThreadCopyPath(id.clone())),
-                )
-                .menu(
-                    crate::tr!("sidebar.ctx_copy_id").into_owned(),
-                    Box::new(ThreadCopyId(id.clone())),
-                )
-                .separator()
-                .menu(
-                    crate::tr!("sidebar.ctx_export_jsonl").into_owned(),
-                    Box::new(ThreadExportJsonl(id.clone())),
-                )
-                .menu(
-                    crate::tr!("sidebar.ctx_export_markdown").into_owned(),
-                    Box::new(ThreadExportMarkdown(id.clone())),
-                )
-                .separator()
-                .menu_with_enable(
-                    crate::tr!("sidebar.archive").into_owned(),
-                    Box::new(ThreadArchive(id.clone())),
-                    !running,
-                )
-                .when(full, |menu| {
-                    menu.menu_element(Box::new(ThreadDelete(id.clone())), |_, cx| {
-                        div()
-                            .text_color(cx.theme().danger)
-                            .child(crate::widgets::fade_text(crate::tr!("sidebar.ctx_delete")))
+                    .when_some(moves, |menu, (up, down)| {
+                        menu.menu_with_enable(
+                            crate::tr!("sidebar.ctx_move_up").into_owned(),
+                            Box::new(ThreadMove(id.clone(), false)),
+                            up,
+                        )
+                        .menu_with_enable(
+                            crate::tr!("sidebar.ctx_move_down").into_owned(),
+                            Box::new(ThreadMove(id.clone(), true)),
+                            down,
+                        )
                     })
-                })
-                .when_some(share.as_ref(), |menu, share| {
-                    spaces::share_items(menu, share, true, cx)
-                })
+                    .when(compact, |menu| {
+                        menu.menu(
+                            crate::tr!("sidebar.ctx_arrange").into_owned(),
+                            Box::new(ThreadArrange(id.clone())),
+                        )
+                    })
+                    .separator()
+                    .menu(
+                        if follow_up {
+                            crate::tr!("control.follow_up.remove")
+                        } else {
+                            crate::tr!("control.follow_up.add")
+                        }
+                        .into_owned(),
+                        Box::new(ThreadFollowUp(id.clone(), !follow_up)),
+                    )
+                    .menu(
+                        if parked {
+                            crate::tr!("control.follow_up.unpark")
+                        } else {
+                            crate::tr!("control.follow_up.park")
+                        }
+                        .into_owned(),
+                        Box::new(ThreadPark(id.clone(), !parked)),
+                    )
+                    .when(watching, |menu| {
+                        menu.menu(
+                            crate::tr!("sidebar.ctx_stop_watches").into_owned(),
+                            Box::new(ThreadStopWatches(id.clone())),
+                        )
+                    })
+                    .separator()
+                    .label(crate::tr!("sidebar.ctx_auto_settle"))
+                    .menu_with_check(
+                        crate::tr!("sidebar.ctx_auto_settle_enabled"),
+                        auto_settle_enabled,
+                        Box::new(ThreadAutoSettle(id.clone(), true)),
+                    )
+                    .menu_with_check(
+                        crate::tr!("sidebar.ctx_auto_settle_disabled"),
+                        !auto_settle_enabled,
+                        Box::new(ThreadAutoSettle(id.clone(), false)),
+                    )
+                    .separator()
+                    .menu(
+                        crate::tr!("sidebar.ctx_copy_path").into_owned(),
+                        Box::new(ThreadCopyPath(id.clone())),
+                    )
+                    .menu(
+                        crate::tr!("sidebar.ctx_copy_id").into_owned(),
+                        Box::new(ThreadCopyId(id.clone())),
+                    )
+                    .separator()
+                    .menu(
+                        crate::tr!("sidebar.ctx_export_jsonl").into_owned(),
+                        Box::new(ThreadExportJsonl(id.clone())),
+                    )
+                    .menu(
+                        crate::tr!("sidebar.ctx_export_markdown").into_owned(),
+                        Box::new(ThreadExportMarkdown(id.clone())),
+                    )
+                    .separator()
+                    .menu_with_enable(
+                        crate::tr!("sidebar.archive").into_owned(),
+                        Box::new(ThreadArchive(id.clone())),
+                        !running,
+                    )
+                    .when(full, |menu| {
+                        menu.menu_element(Box::new(ThreadDelete(id.clone())), |_, cx| {
+                            div()
+                                .text_color(cx.theme().danger)
+                                .child(crate::widgets::fade_text(crate::tr!("sidebar.ctx_delete")))
+                        })
+                    })
+                    .when_some(share.as_ref(), |menu, share| {
+                        spaces::share_items(menu, share, true, cx)
+                    })
             })
             .touch(compact);
         if compact {

@@ -193,16 +193,7 @@ pub(super) struct Slots {
 }
 
 impl gpui::Element for Slots {
-    type RequestLayoutState = ();
-    type PrepaintState = Option<AnyElement>;
-
-    fn id(&self) -> Option<gpui::ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!((), Option<AnyElement>);
 
     fn request_layout(
         &mut self,

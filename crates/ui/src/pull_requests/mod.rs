@@ -619,6 +619,25 @@ struct ChangeWatch {
     watching: bool,
 }
 
+fn spawn_command_toast(
+    store: &Entity<WorkspaceStore>,
+    command: Command,
+    notify: fn(String) -> Notification,
+    message: impl FnOnce(tcode_protocol::ProtocolError) -> String + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let task = store.update(cx, |store, cx| store.command(command, cx));
+    window
+        .spawn(cx, async move |cx| {
+            if let Err(error) = task.await {
+                let text = message(error);
+                _ = cx.update(|window, cx| window.push_notification(notify(text), cx));
+            }
+        })
+        .detach();
+}
+
 fn change_watch<T: 'static>(
     store: &Entity<WorkspaceStore>,
     session_id: Option<String>,
@@ -630,34 +649,25 @@ fn change_watch<T: 'static>(
         return;
     };
     let number = action.key.number;
-    let task = store.update(cx, |store, cx| {
-        store.command(
-            Command::WatchPullRequest {
-                session_id,
-                key: action.key.clone(),
-                watching: action.watching,
-            },
-            cx,
-        )
-    });
-    cx.spawn_in(window, async move |_, cx| {
-        if let Err(error) = task.await {
-            _ = cx.update(|window, cx| {
-                window.push_notification(
-                    Notification::warning(
-                        crate::tr!(
-                            "pull_requests.watch_failed",
-                            number = number.to_string(),
-                            reason = error.message
-                        )
-                        .into_owned(),
-                    ),
-                    cx,
-                )
-            });
-        }
-    })
-    .detach();
+    spawn_command_toast(
+        store,
+        Command::WatchPullRequest {
+            session_id,
+            key: action.key.clone(),
+            watching: action.watching,
+        },
+        Notification::warning,
+        move |error| {
+            crate::tr!(
+                "pull_requests.watch_failed",
+                number = number.to_string(),
+                reason = error.message
+            )
+            .into_owned()
+        },
+        window,
+        cx,
+    );
 }
 fn set_watches_paused(
     store: &Entity<WorkspaceStore>,
@@ -666,27 +676,14 @@ fn set_watches_paused(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let task = store.update(cx, |store, cx| {
-        store.command(
-            Command::SetPullRequestWatchesPaused { session_id, paused },
-            cx,
-        )
-    });
-    window
-        .spawn(cx, async move |cx| {
-            if let Err(error) = task.await {
-                _ = cx.update(|window, cx| {
-                    window.push_notification(
-                        Notification::warning(
-                            crate::tr!("pull_requests.monitoring_failed", reason = error.message)
-                                .into_owned(),
-                        ),
-                        cx,
-                    )
-                });
-            }
-        })
-        .detach();
+    spawn_command_toast(
+        store,
+        Command::SetPullRequestWatchesPaused { session_id, paused },
+        Notification::warning,
+        |error| crate::tr!("pull_requests.monitoring_failed", reason = error.message).into_owned(),
+        window,
+        cx,
+    );
 }
 fn change_link<T: 'static>(
     store: &Entity<WorkspaceStore>,
@@ -709,21 +706,14 @@ fn change_link<T: 'static>(
             key: action.key.clone(),
         }
     };
-    let task = store.update(cx, |store, cx| store.command(command, cx));
-    cx.spawn_in(window, async move |_, cx| {
-        if let Err(error) = task.await {
-            _ = cx.update(|window, cx| {
-                window.push_notification(
-                    Notification::error(
-                        crate::tr!("pull_requests.update_failed", reason = error.message)
-                            .into_owned(),
-                    ),
-                    cx,
-                )
-            });
-        }
-    })
-    .detach();
+    spawn_command_toast(
+        store,
+        command,
+        Notification::error,
+        |error| crate::tr!("pull_requests.update_failed", reason = error.message).into_owned(),
+        window,
+        cx,
+    );
 }
 
 pub(crate) fn host_terms(store: &WorkspaceStore, host: &str) -> &'static HostTerms {

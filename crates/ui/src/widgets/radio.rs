@@ -33,25 +33,10 @@ impl RadioOption {
         }
     }
 
-    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
-        self.description = Some(description.into());
-        self
-    }
-
-    pub fn badge(mut self, badge: impl IntoElement) -> Self {
-        self.badge = Some(badge.into_any_element());
-        self
-    }
-
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
-        self
-    }
-
-    pub fn on_select(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_select = Some(Rc::new(handler));
-        self
-    }
+    crate::builders!(into into => pub description(impl Into<SharedString>));
+    crate::builders!(into into_any_element => pub badge(impl IntoElement));
+    crate::builders!(val => pub selected(bool));
+    crate::builders!(rc => pub on_select(impl Fn(&mut Window, &mut App) + 'static));
 }
 
 impl FluentBuilder for RadioOption {}
@@ -74,15 +59,7 @@ impl RadioList {
         }
     }
 
-    pub fn compact(mut self, compact: bool) -> Self {
-        self.compact = compact;
-        self
-    }
-
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
+    crate::builders!(val => pub compact(bool), pub disabled(bool));
 
     pub fn options(mut self, options: impl IntoIterator<Item = RadioOption>) -> Self {
         self.options.extend(options);

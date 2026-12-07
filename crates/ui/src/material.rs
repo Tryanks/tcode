@@ -373,16 +373,7 @@ fn around(
 }
 
 impl<E: IntoElement + Styled + 'static> gpui::Element for Raised<E> {
-    type RequestLayoutState = RaisedLayout;
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!(RaisedLayout, ());
 
     fn request_layout(
         &mut self,
@@ -1081,16 +1072,7 @@ pub struct ClickableLayout {
 impl<E: gpui::Element + gpui::InteractiveElement + Styled + 'static> gpui::Element
     for Clickable<E>
 {
-    type RequestLayoutState = ClickableLayout;
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!(ClickableLayout, ());
 
     fn request_layout(
         &mut self,
@@ -1224,4 +1206,20 @@ pub fn loading_skeleton(cx: &gpui::App) -> gpui::AnyElement {
                 )
         }))
         .into_any_element()
+}
+
+pub(crate) fn shown_error(
+    id: impl Into<ElementId>,
+    error: Option<String>,
+    window: &mut gpui::Window,
+    cx: &mut App,
+) -> Option<gpui::AnyElement> {
+    crate::motion::shown(id, error, STEP, window, cx).map(|error| {
+        error.fold(
+            div()
+                .text_secondary(false, cx)
+                .text_color(cx.theme().danger)
+                .child(error.value.clone()),
+        )
+    })
 }

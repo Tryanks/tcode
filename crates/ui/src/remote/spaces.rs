@@ -1522,20 +1522,28 @@ mod section {
             }
 
             let approvals = [
-                SpaceApproval::Any,
-                SpaceApproval::NoUnrestricted,
-                SpaceApproval::ReviewedOnly,
+                (SpaceApproval::Any, "any"),
+                (SpaceApproval::NoUnrestricted, "no_unrestricted"),
+                (SpaceApproval::ReviewedOnly, "reviewed_only"),
             ];
-            let approval_key = |approval: SpaceApproval| match approval {
-                SpaceApproval::Any => "space_policy.approval.any",
-                SpaceApproval::NoUnrestricted => "space_policy.approval.no_unrestricted",
-                SpaceApproval::ReviewedOnly => "space_policy.approval.reviewed_only",
+            let approval_key = |a: SpaceApproval, suffix: &str| {
+                let name = approvals.iter().find(|(v, _)| *v == a).unwrap().1;
+                format!("space_policy.approval.{name}{suffix}")
             };
-            let items: Vec<(String, bool, SetSpacePolicy)> = approvals
+            let checked_menu = |btn: Button, items: Vec<(String, bool, SetSpacePolicy)>| {
+                btn.dropdown_menu(move |mut menu, _, _| {
+                    for (label, checked, action) in &items {
+                        menu =
+                            menu.menu_with_check(label.clone(), *checked, Box::new(action.clone()));
+                    }
+                    menu
+                })
+            };
+            let items = approvals
                 .into_iter()
-                .map(|approval| {
+                .map(|(approval, name)| {
                     (
-                        crate::tr!(approval_key(approval)).into_owned(),
+                        crate::tr!(&format!("space_policy.approval.{name}")).into_owned(),
                         policy.approval == approval,
                         set(SpacePolicy {
                             approval,
@@ -1552,90 +1560,50 @@ mod section {
                         .child(div().child(crate::widgets::fade_text(crate::tr!(
                             "space_policy.approval.title"
                         ))))
-                        .child(div().text_secondary(compact, cx).child(crate::tr!(
-                            match policy.approval {
-                                SpaceApproval::Any => "space_policy.approval.any_description",
-                                SpaceApproval::NoUnrestricted => {
-                                    "space_policy.approval.no_unrestricted_description"
-                                }
-                                SpaceApproval::ReviewedOnly => {
-                                    "space_policy.approval.reviewed_only_description"
-                                }
-                            }
-                        ))),
+                        .child(
+                            div()
+                                .text_secondary(compact, cx)
+                                .child(crate::tr!(&approval_key(policy.approval, "_description"))),
+                        ),
                 )
-                .child(
+                .child(checked_menu(
                     Button::new(SharedString::from(format!("space-approval-{space_id}")))
                         .ghost()
                         .outline()
                         .compact()
-                        .label(crate::tr!(approval_key(policy.approval)))
-                        .dropdown_menu(move |mut menu, _, _| {
-                            for (label, checked, action) in &items {
-                                menu = menu.menu_with_check(
-                                    label.clone(),
-                                    *checked,
-                                    Box::new(action.clone()),
-                                );
-                            }
-                            menu
-                        }),
-                )
+                        .label(crate::tr!(&approval_key(policy.approval, ""))),
+                    items,
+                ))
                 .into_any_element();
 
             type Field = fn(&mut SpacePolicy) -> &mut bool;
-            let switches: [(&str, &str, &str, Field); 5] = [
-                (
-                    "terminals",
-                    "space_policy.terminals.title",
-                    "space_policy.terminals.description",
-                    |policy| &mut policy.terminals,
-                ),
-                (
-                    "git-remote",
-                    "space_policy.git_remote.title",
-                    "space_policy.git_remote.description",
-                    |policy| &mut policy.git_remote,
-                ),
-                (
-                    "preview",
-                    "space_policy.preview.title",
-                    "space_policy.preview.description",
-                    |policy| &mut policy.preview,
-                ),
-                (
-                    "computer-use",
-                    "space_policy.computer_use.title",
-                    "space_policy.computer_use.description",
-                    |policy| &mut policy.computer_use,
-                ),
-                (
-                    "editor",
-                    "space_policy.editor.title",
-                    "space_policy.editor.description",
-                    |policy| &mut policy.editor,
-                ),
+            let switches: [(&str, &str, Field); 5] = [
+                ("terminals", "terminals", |p| &mut p.terminals),
+                ("git-remote", "git_remote", |p| &mut p.git_remote),
+                ("preview", "preview", |p| &mut p.preview),
+                ("computer-use", "computer_use", |p| &mut p.computer_use),
+                ("editor", "editor", |p| &mut p.editor),
             ];
             let switch_rows = switches
                 .into_iter()
-                .map(|(key, title, description, field)| {
-                    let mut current = policy.clone();
-                    let checked = *field(&mut current);
-                    let action = {
-                        let mut next = policy.clone();
-                        *field(&mut next) = !checked;
-                        set(next)
-                    };
+                .map(|(id, key, field)| {
+                    let mut next = policy.clone();
+                    let checked = *field(&mut next);
+                    *field(&mut next) = !checked;
+                    let action = set(next);
                     ToggleRow::new(
-                        SharedString::from(format!("space-{key}-{space_id}")),
-                        crate::tr!(title),
+                        SharedString::from(format!("space-{id}-{space_id}")),
+                        crate::tr!(&format!("space_policy.{key}.title")),
                         checked,
                         compact,
                         move |_: &bool, window, cx| {
                             window.dispatch_action(Box::new(action.clone()), cx)
                         },
                     )
-                    .description(crate::tr!(description, machine = machine))
+                    .description(crate::tr!(
+                        &format!("space_policy.{key}.description"),
+                        machine = machine
+                    ))
                     .into_any_element()
                 })
                 .collect();

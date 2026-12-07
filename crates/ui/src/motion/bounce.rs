@@ -103,16 +103,7 @@ impl BounceState {
 }
 
 impl Element for Bounce {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        Some(self.id.clone())
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!((), (), this => Some(this.id.clone()));
 
     fn request_layout(
         &mut self,

@@ -119,16 +119,7 @@ struct TooltipArea {
 }
 
 impl Element for TooltipArea {
-    type RequestLayoutState = ();
-    type PrepaintState = (Entity<TooltipOwner>, Hitbox);
-
-    fn id(&self) -> Option<ElementId> {
-        Some(self.id.clone())
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!((), (Entity<TooltipOwner>, Hitbox), this => Some(this.id.clone()));
 
     fn request_layout(
         &mut self,

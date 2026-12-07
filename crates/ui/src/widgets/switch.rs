@@ -8,7 +8,6 @@ use gpui::{
 use gpui_base::StyledExt as _;
 use gpui_base::motion::{Transition, transition};
 use gpui_base::{SwitchThumb, SwitchTrack};
-use std::rc::Rc;
 
 #[derive(IntoElement)]
 pub struct Switch {
@@ -35,30 +34,9 @@ impl Switch {
             tooltip: None,
         }
     }
-    pub fn checked(mut self, checked: bool) -> Self {
-        self.checked = checked;
-        self
-    }
-    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
-        self.label = Some(label.into());
-        self
-    }
-    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.aria_label = Some(label.into());
-        self
-    }
-    pub fn on_click(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
-    pub fn tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
-        self.tooltip = Some(tooltip.into());
-        self
-    }
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
+    crate::builders!(val => pub checked(bool), pub disabled(bool));
+    crate::builders!(into into => pub label(impl Into<SharedString>), pub aria_label(impl Into<SharedString>), pub tooltip(impl Into<SharedString>));
+    crate::builders!(rc => pub on_click(impl Fn(&bool, &mut Window, &mut App) + 'static));
 }
 impl Styled for Switch {
     fn style(&mut self) -> &mut StyleRefinement {

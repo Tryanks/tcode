@@ -25,12 +25,12 @@
 use crate::motion::Instant;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, DispatchPhase, Element, ElementId, Entity, Global,
-    GlobalElementId, HitboxBehavior, HitboxId, InspectorElementId, InteractiveElement as _,
-    IntoElement, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, PlatformInput, Point, RenderOnce, ScrollDelta, ScrollEvent,
-    ScrollHandle, ScrollSource, Stateful, StatefulInteractiveElement, Styled as _, TouchPhase,
-    Window, anchored, canvas, deferred, div, point, px,
+    AnyElement, App, Bounds, Context, DispatchPhase, Element, Entity, Global, GlobalElementId,
+    HitboxBehavior, HitboxId, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+    Pixels, PlatformInput, Point, RenderOnce, ScrollDelta, ScrollEvent, ScrollHandle, ScrollSource,
+    Stateful, StatefulInteractiveElement, Styled as _, TouchPhase, Window, anchored, canvas,
+    deferred, div, point, px,
 };
 use gpui::{LineCap, LineJoin, PathBuilder, PathStyle, StrokeOptions};
 use gpui_base::ScrollbarHandle;
@@ -125,16 +125,7 @@ impl<H> RoomReport<H> {
 }
 
 impl<H: ScrollbarHandle + Clone + 'static> Element for RoomReport<H> {
-    type RequestLayoutState = ();
-    type PrepaintState = HitboxId;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!((), HitboxId);
 
     fn request_layout(
         &mut self,

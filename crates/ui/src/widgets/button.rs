@@ -125,14 +125,10 @@ impl Button {
             motion: None,
         }
     }
-    pub fn outline(mut self) -> Self {
-        self.outline = true;
-        self
-    }
-    pub fn touch(mut self, touch: bool) -> Self {
-        self.touch = touch;
-        self
-    }
+    crate::builders!(flag => pub outline, pub square, pub compact);
+    crate::builders!(val => pub touch(bool), pub loading(bool), pub disabled(bool), pub selected(bool));
+    crate::builders!(into into => pub label(impl Into<SharedString>), pub icon(impl Into<Icon>), pub tooltip(impl Into<SharedString>), pub aria_label(impl Into<SharedString>));
+    crate::builders!(rc => pub on_click(impl Fn(&ClickEvent, &mut Window, &mut App) + 'static), pub on_hover(impl Fn(&bool, &mut Window, &mut App) + 'static));
     pub fn touch_in_row(mut self, touch: bool) -> Self {
         self.touch = touch;
         self.touch_in_row = true;
@@ -141,10 +137,6 @@ impl Button {
     pub fn chip(mut self) -> Self {
         self.chip = true;
         self.rounded = ButtonRounded::Chip;
-        self
-    }
-    pub fn square(mut self) -> Self {
-        self.square = true;
         self
     }
     pub fn rounded(mut self, rounded: impl Into<Pixels>) -> Self {
@@ -165,49 +157,6 @@ impl Button {
     }
     pub(crate) fn motion(mut self, motion: &crate::motion::owned::Owned) -> Self {
         self.motion = Some(motion.scope(format!("button:{}", self.id)));
-        self
-    }
-    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
-        self.label = Some(label.into());
-        self
-    }
-    pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
-        self.icon = Some(icon.into());
-        self
-    }
-    pub fn tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
-        self.tooltip = Some(tooltip.into());
-        self
-    }
-    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.aria_label = Some(label.into());
-        self
-    }
-    pub fn compact(mut self) -> Self {
-        self.compact = true;
-        self
-    }
-    pub fn loading(mut self, loading: bool) -> Self {
-        self.loading = loading;
-        self
-    }
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
-        self
-    }
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
-    pub fn on_hover(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
-        self.on_hover = Some(Rc::new(handler));
         self
     }
     pub(crate) fn press_action(mut self, then: super::popover::SheetToggle) -> Self {

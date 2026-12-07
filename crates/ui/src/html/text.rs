@@ -2,9 +2,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, CursorStyle, Element, ElementId, GlobalElementId, HighlightStyle, Hitbox,
-    HitboxBehavior, InspectorElementId, LayoutId, Pixels, SharedString, StyledText, TextLayout,
-    Window,
+    App, Bounds, CursorStyle, Element, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior,
+    InspectorElementId, LayoutId, Pixels, SharedString, StyledText, TextLayout, Window,
 };
 
 use crate::markdown::nodes::TextPosition;
@@ -226,16 +225,7 @@ pub(super) struct Run {
 }
 
 impl Element for Run {
-    type RequestLayoutState = ();
-    type PrepaintState = Option<Hitbox>;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!((), Option<Hitbox>);
 
     fn request_layout(
         &mut self,

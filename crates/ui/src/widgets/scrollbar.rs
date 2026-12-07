@@ -425,16 +425,7 @@ struct Bar {
 }
 
 impl Element for Scrollbar {
-    type RequestLayoutState = ();
-    type PrepaintState = Prepainted;
-
-    fn id(&self) -> Option<ElementId> {
-        Some(self.id.clone())
-    }
-
-    fn source_location(&self) -> Option<&'static Location<'static>> {
-        None
-    }
+    crate::element_head!((), Prepainted, this => Some(this.id.clone()));
 
     fn request_layout(
         &mut self,

@@ -369,16 +369,7 @@ struct Mark {
 }
 
 impl gpui::Element for Mark {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!((), ());
 
     fn request_layout(
         &mut self,

@@ -47,6 +47,15 @@ pub(super) struct InlineFlow {
     items: Vec<InlineFlowItem>,
 }
 
+#[derive(Clone)]
+pub(super) struct TextRun {
+    pub(super) text: SharedString,
+    pub(super) links: Vec<(Range<usize>, LinkMark)>,
+    pub(super) highlights: Vec<(Range<usize>, HighlightStyle)>,
+    pub(super) font_overrides: Vec<(Range<usize>, SharedString)>,
+    pub(super) code_style: Option<InlineCodeStyle>,
+}
+
 pub(super) enum InlineFlowItem {
     Math {
         math: super::math_parse::MathSpan,
@@ -57,11 +66,7 @@ pub(super) enum InlineFlowItem {
     Text {
         state: Arc<Mutex<InlineState>>,
         base: usize,
-        text: SharedString,
-        links: Vec<(Range<usize>, LinkMark)>,
-        highlights: Vec<(Range<usize>, HighlightStyle)>,
-        font_overrides: Vec<(Range<usize>, SharedString)>,
-        code_style: Option<InlineCodeStyle>,
+        run: TextRun,
     },
     Image {
         url: SharedUri,
@@ -92,11 +97,7 @@ enum PositionedFragment {
         origin: gpui::Point<Pixels>,
         size: Size<Pixels>,
         source_range: Range<usize>,
-        text: SharedString,
-        links: Vec<(Range<usize>, LinkMark)>,
-        highlights: Vec<(Range<usize>, HighlightStyle)>,
-        font_overrides: Vec<(Range<usize>, SharedString)>,
-        code_style: Option<InlineCodeStyle>,
+        run: TextRun,
     },
     Element {
         item_ix: usize,
@@ -106,14 +107,7 @@ enum PositionedFragment {
 }
 
 enum MeasureItem {
-    Text {
-        text: SharedString,
-        links: Vec<(Range<usize>, LinkMark)>,
-        highlights: Vec<(Range<usize>, HighlightStyle)>,
-        font_overrides: Vec<(Range<usize>, SharedString)>,
-        code_style: Option<InlineCodeStyle>,
-        breaks: Vec<usize>,
-    },
+    Text { run: TextRun, breaks: Vec<usize> },
     Image,
     ImageLink,
 }
@@ -126,13 +120,7 @@ struct LineFragmentLayout {
 }
 
 enum LineFragmentKind {
-    Text {
-        text: SharedString,
-        links: Vec<(Range<usize>, LinkMark)>,
-        highlights: Vec<(Range<usize>, HighlightStyle)>,
-        font_overrides: Vec<(Range<usize>, SharedString)>,
-        code_style: Option<InlineCodeStyle>,
-    },
+    Text(TextRun),
     Element,
 }
 
@@ -154,97 +142,74 @@ impl InlineFlow {
     fn image_glide(&self, ix: usize, cx: &App) -> crate::motion::GlideState {
         self.view.read(cx).glide(&format!("{}/image/{ix}", self.id))
     }
+}
 
-    #[allow(clippy::too_many_arguments)]
-    fn image_element(
-        ix: usize,
-        path: &str,
-        view: Entity<MarkdownState>,
-        url: &SharedUri,
-        link: &Option<LinkMark>,
-        title: &str,
-        size: Size<Pixels>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> AnyElement {
-        let source = view.read(cx).image_source(url);
-        let arrived = crate::motion::image_arrival(
-            crate::motion::Clock::from(&view.read(cx).motion()),
-            path.to_owned(),
-            &source,
-            STEP,
-            window,
-            cx,
-        );
-        let opened = view.read(cx).opened_image_source(url);
-        let link = link.clone();
-        let has_link = link.is_some();
-        let title = title.to_string();
-        let tooltip_title = title.clone();
-        let context_view = view.clone();
-        let context_url = url.clone();
-        let context_title = title.clone();
-        let label = if !title.trim().is_empty() {
-            title.clone()
-        } else if let Some(link) = &link {
-            link.url.to_string()
-        } else {
-            crate::tr!("markdown.open_image").into_owned()
-        };
-        let role = if link.is_some() {
-            Role::Link
-        } else {
-            Role::Button
-        };
-        let image = crate::material::accessible_clickable(img(source), ix, role, label, cx)
-            .object_fit(ObjectFit::Contain)
-            .opacity(arrived)
-            .with_fallback(crate::image_viewer::unpreviewed(false, true, cx))
-            .max_w(relative(1.))
-            .w(size.width)
-            .h(size.height)
-            .cursor_pointer()
-            .on_mouse_down(MouseButton::Right, move |_, _, cx| {
-                context_view.update(cx, |state, cx| {
-                    state.set_pending_context(
-                        Some(PendingContextTarget::Image {
-                            url: context_url.clone(),
-                            title: context_title.clone(),
-                        }),
-                        cx,
-                    )
-                });
-            })
-            .on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                if let Some(link) = &link {
-                    MarkdownState::open_link(&view, &link.url, window, cx);
-                } else {
-                    crate::image_viewer::open(opened.clone(), title.clone(), window, cx);
-                }
+pub(super) fn image_with_actions<E: IntoElement>(
+    ix: usize,
+    view: &Entity<MarkdownState>,
+    (url, link, title): (&SharedUri, Option<&LinkMark>, &str),
+    grow_unpreviewed: bool,
+    wrap: impl FnOnce(crate::material::Clickable<gpui::Img>, gpui::ImageSource, &mut App) -> E,
+    cx: &mut App,
+) -> AnyElement {
+    let source = view.read(cx).image_source(url);
+    let opened = view.read(cx).opened_image_source(url);
+    let link = link.cloned();
+    let has_link = link.is_some();
+    let title = title.to_owned();
+    let tooltip_title = title.clone();
+    let context_view = view.clone();
+    let context_url = url.clone();
+    let context_title = title.clone();
+    let view = view.clone();
+    let label = if !title.trim().is_empty() {
+        title.clone()
+    } else if let Some(link) = &link {
+        link.url.to_string()
+    } else {
+        crate::tr!("markdown.open_image").into_owned()
+    };
+    let role = if has_link { Role::Link } else { Role::Button };
+    let image = crate::material::accessible_clickable(img(source.clone()), ix, role, label, cx)
+        .object_fit(ObjectFit::Contain)
+        .with_fallback(crate::image_viewer::unpreviewed(grow_unpreviewed, true, cx))
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+            context_view.update(cx, |state, cx| {
+                state.set_pending_context(
+                    Some(PendingContextTarget::Image {
+                        url: context_url.clone(),
+                        title: context_title.clone(),
+                    }),
+                    cx,
+                )
             });
-        if has_link {
-            tooltip_area(("image-tooltip", ix), image, move |_, _| {
-                Tooltip::new(tooltip_title.clone())
-            })
-            .into_any_element()
-        } else {
-            image.into_any_element()
-        }
+        })
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            if let Some(link) = &link {
+                MarkdownState::open_link(&view, &link.url, window, cx);
+            } else {
+                crate::image_viewer::open(opened.clone(), title.clone(), window, cx);
+            }
+        });
+    let wrapped = wrap(image, source, cx);
+    if has_link {
+        tooltip_area(("image-tooltip", ix), wrapped, move |_, _| {
+            Tooltip::new(tooltip_title.clone())
+        })
+        .into_any_element()
+    } else {
+        wrapped.into_any_element()
     }
 }
 
 impl Element for InlineFlow {
-    type RequestLayoutState = InlineFlowLayoutState;
-    type PrepaintState = Vec<AnyElement>;
-
-    fn id(&self) -> Option<ElementId> {
-        Some(self.id.clone())
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!(
+        InlineFlowLayoutState,
+        Vec<AnyElement>,
+        this => Some(this.id.clone())
+    );
 
     fn request_layout(
         &mut self,
@@ -369,25 +334,20 @@ impl Element for InlineFlow {
             .unwrap_or_default();
         let mut elements = Vec::with_capacity(fragments.len());
         for fragment in fragments {
-            match fragment {
+            let (origin, fragment_size, mut element) = match fragment {
                 PositionedFragment::Text {
                     item_ix,
                     origin,
                     size: fragment_size,
                     source_range,
-                    text,
-                    links,
-                    highlights,
-                    font_overrides,
-                    code_style,
+                    run,
                 } => {
                     let (state, base) = match &self.items[item_ix] {
-                        InlineFlowItem::Text {
-                            state,
-                            base,
-                            text: source,
-                            ..
-                        } if source_range == (0..source.len()) => (state.clone(), *base),
+                        InlineFlowItem::Text { state, base, run }
+                            if source_range == (0..run.text.len()) =>
+                        {
+                            (state.clone(), *base)
+                        }
                         InlineFlowItem::Text { base, .. } => {
                             (Arc::new(Mutex::new(InlineState::default())), *base)
                         }
@@ -395,18 +355,18 @@ impl Element for InlineFlow {
                     };
                     let run_origin =
                         RunOrigin::new(self.path.clone()).offset(base + source_range.start);
-                    let len = text.len();
-                    state.lock().unwrap().set_text(text);
+                    let len = run.text.len();
+                    state.lock().unwrap().set_text(run.text);
                     let inline = Inline::new(
                         elements.len(),
                         self.view.clone(),
                         state,
-                        links,
-                        highlights,
-                        font_overrides,
+                        run.links,
+                        run.highlights,
+                        run.font_overrides,
                     )
                     .origin(Some(run_origin.clone()));
-                    let mut element = match code_style {
+                    let element = match run.code_style {
                         Some(code) => {
                             let line_height = code.line_height();
                             let fades = self.view.read(cx).fades(&run_origin, len);
@@ -426,35 +386,39 @@ impl Element for InlineFlow {
                         }
                         None => inline.into_any_element(),
                     };
-                    element.prepaint_as_root(
-                        bounds.origin + origin,
-                        size(
-                            AvailableSpace::Definite(fragment_size.width),
-                            AvailableSpace::Definite(fragment_size.height),
-                        ),
-                        window,
-                        cx,
-                    );
-                    elements.push(element);
+                    (origin, fragment_size, element)
                 }
                 PositionedFragment::Element {
                     item_ix,
                     origin,
                     size: fragment_size,
                 } => {
-                    let mut element = match &self.items[item_ix] {
+                    let element = match &self.items[item_ix] {
                         InlineFlowItem::Image { url, link, title } => {
                             self.image_glide(item_ix, cx)
                                 .painted_at(fragment_size, window);
-                            Self::image_element(
-                                elements.len(),
-                                &format!("{}/image/{item_ix}", self.id),
-                                self.view.clone(),
-                                url,
-                                link,
-                                title,
-                                fragment_size,
-                                window,
+                            let path = format!("{}/image/{item_ix}", self.id);
+                            let idx = elements.len();
+                            image_with_actions(
+                                idx,
+                                &self.view,
+                                (url, link.as_ref(), title),
+                                false,
+                                |image, source, cx| {
+                                    let arrived = crate::motion::image_arrival(
+                                        crate::motion::Clock::from(&self.view.read(cx).motion()),
+                                        path,
+                                        &source,
+                                        STEP,
+                                        window,
+                                        cx,
+                                    );
+                                    image
+                                        .opacity(arrived)
+                                        .max_w(relative(1.))
+                                        .w(fragment_size.width)
+                                        .h(fragment_size.height)
+                                },
                                 cx,
                             )
                         }
@@ -480,18 +444,19 @@ impl Element for InlineFlow {
                         }
                         InlineFlowItem::Text { .. } => unreachable!(),
                     };
-                    element.prepaint_as_root(
-                        bounds.origin + origin,
-                        size(
-                            AvailableSpace::Definite(fragment_size.width),
-                            AvailableSpace::Definite(fragment_size.height),
-                        ),
-                        window,
-                        cx,
-                    );
-                    elements.push(element);
+                    (origin, fragment_size, element)
                 }
-            }
+            };
+            element.prepaint_as_root(
+                bounds.origin + origin,
+                size(
+                    AvailableSpace::Definite(fragment_size.width),
+                    AvailableSpace::Definite(fragment_size.height),
+                ),
+                window,
+                cx,
+            );
+            elements.push(element);
         }
         elements
     }
@@ -515,27 +480,19 @@ impl Element for InlineFlow {
 impl From<&InlineFlowItem> for MeasureItem {
     fn from(item: &InlineFlowItem) -> Self {
         match item {
-            InlineFlowItem::Text {
-                text,
-                links,
-                highlights,
-                font_overrides,
-                code_style,
-                ..
-            } => Self::Text {
-                text: if text.contains(['\n', '\r']) {
-                    text.replace(['\n', '\r'], " ").into()
-                } else {
-                    text.clone()
+            InlineFlowItem::Text { run, .. } => Self::Text {
+                run: TextRun {
+                    text: if run.text.contains(['\n', '\r']) {
+                        run.text.replace(['\n', '\r'], " ").into()
+                    } else {
+                        run.text.clone()
+                    },
+                    ..run.clone()
                 },
-                links: links.clone(),
-                highlights: highlights.clone(),
-                font_overrides: font_overrides.clone(),
-                code_style: code_style.clone(),
-                breaks: if code_style.is_some() {
+                breaks: if run.code_style.is_some() {
                     Vec::new()
                 } else {
-                    text.match_indices('\n').map(|(at, _)| at).collect()
+                    run.text.match_indices('\n').map(|(at, _)| at).collect()
                 },
             },
             InlineFlowItem::Math { .. } | InlineFlowItem::Image { .. } => Self::Image,
@@ -547,7 +504,7 @@ impl From<&InlineFlowItem> for MeasureItem {
 impl MeasureItem {
     fn len(&self) -> usize {
         match self {
-            Self::Text { text, .. } => text.len(),
+            Self::Text { run, .. } => run.text.len(),
             Self::Image | Self::ImageLink => ELEMENT_LEN,
         }
     }
@@ -593,11 +550,14 @@ fn layout_flow(
             }
             match item {
                 MeasureItem::Text {
-                    text,
-                    links,
-                    highlights,
-                    font_overrides,
-                    code_style,
+                    run:
+                        TextRun {
+                            text,
+                            links,
+                            highlights,
+                            font_overrides,
+                            code_style,
+                        },
                     ..
                 } => {
                     let local_start = text.floor_char_boundary(
@@ -649,13 +609,13 @@ fn layout_flow(
                         actual_line_height = actual_line_height.max(height);
                         line_fragments.push(LineFragmentLayout {
                             item_ix,
-                            kind: LineFragmentKind::Text {
+                            kind: LineFragmentKind::Text(TextRun {
                                 text: subtext,
                                 links,
                                 highlights,
                                 font_overrides,
                                 code_style: code_style.clone(),
-                            },
+                            }),
                             size: size(width, height),
                             source_range: local_start..local_end,
                         });
@@ -682,22 +642,12 @@ fn layout_flow(
         for fragment in line_fragments {
             let origin = point(x, y + (actual_line_height - fragment.size.height) / 2.);
             let positioned = match fragment.kind {
-                LineFragmentKind::Text {
-                    text,
-                    links,
-                    highlights,
-                    font_overrides,
-                    code_style,
-                } => PositionedFragment::Text {
+                LineFragmentKind::Text(run) => PositionedFragment::Text {
                     item_ix: fragment.item_ix,
                     origin,
                     size: fragment.size,
                     source_range: fragment.source_range,
-                    text,
-                    links,
-                    highlights,
-                    font_overrides,
-                    code_style,
+                    run,
                 },
                 LineFragmentKind::Element => PositionedFragment::Element {
                     item_ix: fragment.item_ix,
@@ -754,9 +704,13 @@ fn line_ranges(
             if from < to {
                 fragments.push(match item {
                     MeasureItem::Text {
-                        text,
-                        highlights,
-                        code_style: Some(code),
+                        run:
+                            TextRun {
+                                text,
+                                highlights,
+                                code_style: Some(code),
+                                ..
+                            },
                         ..
                     } => {
                         let mut code_text_style = text_style.clone();
@@ -770,7 +724,10 @@ fn line_ranges(
                             + INLINE_CODE_PADDING_X * 2.;
                         WrapLineFragment::element(width, text.len())
                     }
-                    MeasureItem::Text { text, .. } => {
+                    MeasureItem::Text {
+                        run: TextRun { text, .. },
+                        ..
+                    } => {
                         let start = text.floor_char_boundary((from - item_start).min(text.len()));
                         let end = text.ceil_char_boundary((to - item_start).min(text.len()));
                         WrapLineFragment::text(&text[start..end])

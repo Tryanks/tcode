@@ -205,17 +205,12 @@ impl Render for MoveThreadDialog {
                 "sidebar.move_thread_confirm",
                 provider = provider
             )))
-            .children(
-                crate::motion::shown("move-thread-error", self.error.clone(), STEP, window, cx)
-                    .map(|error| {
-                        error.fold(
-                            div()
-                                .text_secondary(false, cx)
-                                .text_color(cx.theme().danger)
-                                .child(error.value.clone()),
-                        )
-                    }),
-            )
+            .children(crate::material::shown_error(
+                "move-thread-error",
+                self.error.clone(),
+                window,
+                cx,
+            ))
     }
 }
 

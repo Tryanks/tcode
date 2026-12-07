@@ -903,17 +903,12 @@ impl Render for AddProjectDialog {
             .when_some(path_hint, |column, hint| {
                 column.child(div().text_secondary(false, cx).child(hint))
             })
-            .children(
-                crate::motion::shown("add-project-error", self.error.clone(), STEP, window, cx)
-                    .map(|error| {
-                        error.fold(
-                            div()
-                                .text_secondary(false, cx)
-                                .text_color(cx.theme().danger)
-                                .child(error.value.clone()),
-                        )
-                    }),
-            )
+            .children(crate::material::shown_error(
+                "add-project-error",
+                self.error.clone(),
+                window,
+                cx,
+            ))
             .child(
                 div()
                     .id("add-project-list")

@@ -23,64 +23,45 @@ pub(super) struct PresentedRuntimeEvent {
 pub(super) fn present_runtime_event(event: &RuntimeEvent) -> PresentedRuntimeEvent {
     let (severity, message) = match event {
         RuntimeEvent::Error(error) => {
+            let err_msg = |key: &str, err: &str| crate::tr!(key, error = err).into_owned();
             let message = match error {
-                RuntimeError::External(message) | RuntimeError::ProviderMessage(message) => {
-                    message.clone()
-                }
+                RuntimeError::External(m) | RuntimeError::ProviderMessage(m) => m.clone(),
                 RuntimeError::PersistSettings { error } => {
-                    crate::tr!("errors.persist_settings", error = error).into_owned()
+                    err_msg("errors.persist_settings", error)
                 }
                 RuntimeError::SettingsUnreadable { error } => {
-                    crate::tr!("errors.settings_unreadable", error = error).into_owned()
+                    err_msg("errors.settings_unreadable", error)
                 }
-                RuntimeError::FileUnreadable { error } => {
-                    crate::tr!("errors.file_unreadable", error = error).into_owned()
-                }
-                RuntimeError::McpUnavailable { error } => {
-                    crate::tr!("errors.mcp_unavailable", error = error).into_owned()
-                }
-                RuntimeError::TerminalStart { error } => {
-                    crate::tr!("errors.terminal_start", error = error).into_owned()
-                }
+                RuntimeError::FileUnreadable { error } => err_msg("errors.file_unreadable", error),
+                RuntimeError::McpUnavailable { error } => err_msg("errors.mcp_unavailable", error),
+                RuntimeError::TerminalStart { error } => err_msg("errors.terminal_start", error),
                 RuntimeError::TerminalRestart { error } => {
-                    crate::tr!("errors.terminal_restart", error = error).into_owned()
+                    err_msg("errors.terminal_restart", error)
                 }
-                RuntimeError::PersistProject { error } => {
-                    crate::tr!("errors.persist_project", error = error).into_owned()
-                }
-                RuntimeError::WorktreeRemove { error } => {
-                    crate::tr!("errors.worktree_remove", error = error).into_owned()
-                }
+                RuntimeError::PersistProject { error } => err_msg("errors.persist_project", error),
+                RuntimeError::WorktreeRemove { error } => err_msg("errors.worktree_remove", error),
                 RuntimeError::OrphanSweepSkipped { error } => {
-                    crate::tr!("errors.orphan_sweep_skipped", error = error).into_owned()
+                    err_msg("errors.orphan_sweep_skipped", error)
                 }
+                RuntimeError::MoveLeftBehind { error } => err_msg("errors.move_left_behind", error),
+                RuntimeError::DeleteSession { error } => err_msg("errors.delete_session", error),
+                RuntimeError::DeleteProject { error } => err_msg("errors.delete_project", error),
+                RuntimeError::PersistEvent { error } => err_msg("errors.persist_event", error),
+                RuntimeError::WorktreeAdd { error } => err_msg("errors.worktree_add", error),
+                RuntimeError::PersistSession { error } => err_msg("errors.persist_session", error),
+                RuntimeError::PersistSessionIndex { error } => {
+                    err_msg("errors.persist_session_index", error)
+                }
+                RuntimeError::ProfileConfig { error } => err_msg("errors.profile_config", error),
                 RuntimeError::OrphansLeft { left } => crate::tr!(
                     "errors.orphans_left",
                     worktrees = left
                         .iter()
-                        .map(|orphan| format!("{}: {}", orphan.path.display(), orphan.error))
+                        .map(|o| format!("{}: {}", o.path.display(), o.error))
                         .collect::<Vec<_>>()
                         .join("\n")
                 )
                 .into_owned(),
-                RuntimeError::MoveLeftBehind { error } => {
-                    crate::tr!("errors.move_left_behind", error = error).into_owned()
-                }
-                RuntimeError::DeleteSession { error } => {
-                    crate::tr!("errors.delete_session", error = error).into_owned()
-                }
-                RuntimeError::DeleteProject { error } => {
-                    crate::tr!("errors.delete_project", error = error).into_owned()
-                }
-                RuntimeError::PersistEvent { error } => {
-                    crate::tr!("errors.persist_event", error = error).into_owned()
-                }
-                RuntimeError::WorktreeAdd { error } => {
-                    crate::tr!("errors.worktree_add", error = error).into_owned()
-                }
-                RuntimeError::PersistSession { error } => {
-                    crate::tr!("errors.persist_session", error = error).into_owned()
-                }
                 RuntimeError::TitleGenerationFailed => {
                     crate::tr!("errors.title_generation_failed").into_owned()
                 }
@@ -125,12 +106,6 @@ pub(super) fn present_runtime_event(event: &RuntimeEvent) -> PresentedRuntimeEve
                     harness,
                     reason: None,
                 } => crate::tr!("errors.provider_closed", harness = harness).into_owned(),
-                RuntimeError::PersistSessionIndex { error } => {
-                    crate::tr!("errors.persist_session_index", error = error).into_owned()
-                }
-                RuntimeError::ProfileConfig { error } => {
-                    crate::tr!("errors.profile_config", error = error).into_owned()
-                }
             };
             (RuntimeEventSeverity::Error, message)
         }
@@ -165,25 +140,22 @@ pub(super) fn present_runtime_event(event: &RuntimeEvent) -> PresentedRuntimeEve
                     crate::tr!("notice.worktree_merged_commit").into_owned()
                 }
                 RuntimeNotice::WorktreeMergeFailed { reason, detail } => match reason {
-                    MergeWorktreeFailure::Missing => {
-                        crate::tr!("notice.worktree_merge_missing").into_owned()
-                    }
-                    MergeWorktreeFailure::DirtyWorktree => {
-                        crate::tr!("notice.worktree_merge_dirty_worktree").into_owned()
-                    }
-                    MergeWorktreeFailure::DestinationDetached => {
-                        crate::tr!("notice.worktree_merge_destination_detached").into_owned()
-                    }
-                    MergeWorktreeFailure::DirtyDestination => {
-                        crate::tr!("notice.worktree_merge_dirty_destination").into_owned()
-                    }
-                    MergeWorktreeFailure::DivergedConflict => {
-                        crate::tr!("notice.worktree_merge_conflict").into_owned()
-                    }
                     MergeWorktreeFailure::Git => crate::tr!(
                         "notice.worktree_merge_git_error",
                         error = detail.as_deref().unwrap_or_default()
                     )
+                    .into_owned(),
+                    _ => crate::tr!(match reason {
+                        MergeWorktreeFailure::Missing => "notice.worktree_merge_missing",
+                        MergeWorktreeFailure::DirtyWorktree =>
+                            "notice.worktree_merge_dirty_worktree",
+                        MergeWorktreeFailure::DestinationDetached =>
+                            "notice.worktree_merge_destination_detached",
+                        MergeWorktreeFailure::DirtyDestination =>
+                            "notice.worktree_merge_dirty_destination",
+                        MergeWorktreeFailure::DivergedConflict => "notice.worktree_merge_conflict",
+                        MergeWorktreeFailure::Git => unreachable!(),
+                    })
                     .into_owned(),
                 },
             };
@@ -224,32 +196,15 @@ pub(super) enum RuntimeToastAction {
 }
 
 fn git_action_toast_titles(action: GitAction) -> (String, String) {
-    match action {
-        GitAction::Commit => (
-            crate::tr!("git.toast.committing").into_owned(),
-            crate::tr!("git.toast.committed").into_owned(),
-        ),
-        GitAction::CommitPush => (
-            crate::tr!("git.toast.committing_pushing").into_owned(),
-            crate::tr!("git.toast.committed_pushed").into_owned(),
-        ),
-        GitAction::Push => (
-            crate::tr!("git.toast.pushing").into_owned(),
-            crate::tr!("git.toast.pushed").into_owned(),
-        ),
-        GitAction::Pull => (
-            crate::tr!("git.toast.pulling").into_owned(),
-            crate::tr!("git.toast.pulled").into_owned(),
-        ),
-        GitAction::PublishBranch => (
-            crate::tr!("git.toast.publishing").into_owned(),
-            crate::tr!("git.toast.published").into_owned(),
-        ),
-        GitAction::InitializeGit => (
-            crate::tr!("git.toast.initializing").into_owned(),
-            crate::tr!("git.toast.initialized").into_owned(),
-        ),
-    }
+    let (a, b) = match action {
+        GitAction::Commit => ("git.toast.committing", "git.toast.committed"),
+        GitAction::CommitPush => ("git.toast.committing_pushing", "git.toast.committed_pushed"),
+        GitAction::Push => ("git.toast.pushing", "git.toast.pushed"),
+        GitAction::Pull => ("git.toast.pulling", "git.toast.pulled"),
+        GitAction::PublishBranch => ("git.toast.publishing", "git.toast.published"),
+        GitAction::InitializeGit => ("git.toast.initializing", "git.toast.initialized"),
+    };
+    (crate::tr!(a).into_owned(), crate::tr!(b).into_owned())
 }
 
 fn plugin_operation_name(target: &PluginOperationTarget) -> &str {

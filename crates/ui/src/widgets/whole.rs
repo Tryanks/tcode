@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, App, Bounds, ContentMask, Element, ElementId, GlobalElementId, InspectorElementId,
+    AnyElement, App, Bounds, ContentMask, Element, GlobalElementId, InspectorElementId,
     IntoElement, LayoutId, Pixels, Window,
 };
 
@@ -16,16 +16,7 @@ pub(crate) struct Whole {
 }
 
 impl Element for Whole {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!((), ());
 
     fn request_layout(
         &mut self,

@@ -39,22 +39,8 @@ impl Choice {
             on_select: None,
         }
     }
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
-        self
-    }
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-    pub fn recommended(mut self, recommended: bool) -> Self {
-        self.recommended = recommended;
-        self
-    }
-    pub fn on_select(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_select = Some(Rc::new(handler));
-        self
-    }
+    crate::builders!(val => pub selected(bool), pub disabled(bool), pub recommended(bool));
+    crate::builders!(rc => pub on_select(impl Fn(&mut Window, &mut App) + 'static));
 }
 
 #[derive(IntoElement)]
@@ -76,14 +62,8 @@ impl ChoiceGroup {
             style: StyleRefinement::default(),
         }
     }
-    pub fn compact(mut self, compact: bool) -> Self {
-        self.compact = compact;
-        self
-    }
-    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.aria_label = Some(label.into());
-        self
-    }
+    crate::builders!(val => pub compact(bool));
+    crate::builders!(into into => pub aria_label(impl Into<SharedString>));
     pub fn choice(mut self, choice: Choice) -> Self {
         self.choices.push(choice);
         self

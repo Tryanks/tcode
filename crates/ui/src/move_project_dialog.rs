@@ -606,17 +606,12 @@ impl Render for MoveProjectDialog {
                     )
                 }),
             )
-            .children(
-                crate::motion::shown("move-project-error", self.error.clone(), STEP, window, cx)
-                    .map(|error| {
-                        error.fold(
-                            div()
-                                .text_secondary(false, cx)
-                                .text_color(cx.theme().danger)
-                                .child(error.value.clone()),
-                        )
-                    }),
-            )
+            .children(crate::material::shown_error(
+                "move-project-error",
+                self.error.clone(),
+                window,
+                cx,
+            ))
     }
 }
 
@@ -947,17 +942,12 @@ impl Render for MoveProgress {
                     machine = machine
                 )))
             })
-            .children(
-                crate::motion::shown("move-progress-error", self.error.clone(), STEP, window, cx)
-                    .map(|error| {
-                        error.fold(
-                            div()
-                                .text_secondary(false, cx)
-                                .text_color(cx.theme().danger)
-                                .child(error.value.clone()),
-                        )
-                    }),
-            )
+            .children(crate::material::shown_error(
+                "move-progress-error",
+                self.error.clone(),
+                window,
+                cx,
+            ))
             .into_any_element()
     }
 }

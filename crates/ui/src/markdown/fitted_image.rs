@@ -1,7 +1,7 @@
 use crate::motion::STEP;
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, Entity, GlobalElementId,
-    ImageSource, InspectorElementId, IntoElement, LayoutId, ObjectFit, Pixels, Size, Style, Styled,
+    AnyElement, App, AvailableSpace, Bounds, Element, Entity, GlobalElementId, ImageSource,
+    InspectorElementId, IntoElement, LayoutId, ObjectFit, Pixels, Size, Style, Styled,
     StyledImage as _, WeakEntity, Window, div, img, px, relative, size,
 };
 
@@ -56,16 +56,7 @@ impl<E: IntoElement + Styled + 'static> FittedImage<E> {
 }
 
 impl<E: IntoElement + Styled + 'static> Element for FittedImage<E> {
-    type RequestLayoutState = FittedLayout;
-    type PrepaintState = Option<AnyElement>;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!(FittedLayout, Option<AnyElement>);
 
     fn request_layout(
         &mut self,

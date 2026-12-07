@@ -116,23 +116,8 @@ pub(in crate::chat) fn section_of(
     let key = format!("tool-tree-{}", call.id());
     let open = ctx.is_open(&key);
     let on_click = ctx.toggle(call.entry, key.clone());
-    let label = count;
-    let cx = ctx.app();
-    let toggle = format!("{key}-toggle");
-    let control = h_flex().child(
-        div()
-            .debug_selector({
-                let toggle = toggle.clone();
-                move || toggle.clone()
-            })
-            .child(super::super::components::changed_files::quiet_control(
-                SharedString::from(toggle),
-                label.into(),
-                on_click,
-                cx,
-            )),
-    );
     let rows = open.then(|| {
+        let cx = ctx.app();
         let theme = cx.theme();
         let mono = theme.mono_font_family.clone();
         let shown = &nodes[..nodes.len().min(MAX_ROWS)];
@@ -232,17 +217,12 @@ pub(in crate::chat) fn section_of(
             .children(beyond)
             .autoscroll_target()
     });
-    Some(
-        section(
-            caption,
-            v_flex()
-                .w_full()
-                .min_w_0()
-                .gap_1()
-                .child(control)
-                .children(rows),
-            cx,
-        )
-        .into_any_element(),
-    )
+    let body = super::toggle_section(
+        key,
+        count,
+        rows.map(|rows| rows.into_any_element()),
+        on_click,
+        ctx.app(),
+    );
+    Some(section(caption, body, ctx.app()).into_any_element())
 }

@@ -65,22 +65,8 @@ impl Default for DialogButtons {
 }
 
 impl DialogButtons {
-    pub fn ok_text(mut self, text: impl Into<SharedString>) -> Self {
-        self.ok_text = Some(text.into());
-        self
-    }
-    pub fn cancel_text(mut self, text: impl Into<SharedString>) -> Self {
-        self.cancel_text = Some(text.into());
-        self
-    }
-    pub fn ok_variant(mut self, variant: ButtonVariant) -> Self {
-        self.ok_variant = variant;
-        self
-    }
-    pub fn show_cancel(mut self, show: bool) -> Self {
-        self.show_cancel = show;
-        self
-    }
+    crate::builders!(into into => pub ok_text(impl Into<SharedString>), pub cancel_text(impl Into<SharedString>));
+    crate::builders!(val => pub ok_variant(ButtonVariant), pub show_cancel(bool));
     fn on_ok(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static,
@@ -227,30 +213,25 @@ impl DialogBase {
         on_cancel: Decision,
         on_close: Closed,
     ) -> AnyElement {
+        macro_rules! configure {
+            ($base:expr) => {
+                $base
+                    .layer(layer, topmost)
+                    .focus_handle(focus)
+                    .close_on_escape(keyboard)
+                    .backdrop(backdrop)
+                    .popup(popup)
+                    .on_ok(move |event, window, cx| on_ok(event, window, cx))
+                    .on_cancel(move |event, window, cx| on_cancel(event, window, cx))
+                    .on_close(move |event, window, cx| on_close(event, window, cx))
+                    .request_close(|_, window, cx| window.close_dialog(cx))
+            };
+        }
         match self {
-            Self::Dialog(base) => base
-                .layer(layer, topmost)
-                .focus_handle(focus)
-                .close_on_escape(keyboard)
-                .close_on_backdrop_press(overlay_closable)
-                .backdrop(backdrop)
-                .popup(popup)
-                .on_ok(move |event, window, cx| on_ok(event, window, cx))
-                .on_cancel(move |event, window, cx| on_cancel(event, window, cx))
-                .on_close(move |event, window, cx| on_close(event, window, cx))
-                .request_close(|_, window, cx| window.close_dialog(cx))
-                .into_any_element(),
-            Self::Alert(base) => base
-                .layer(layer, topmost)
-                .focus_handle(focus)
-                .close_on_escape(keyboard)
-                .backdrop(backdrop)
-                .popup(popup)
-                .on_ok(move |event, window, cx| on_ok(event, window, cx))
-                .on_cancel(move |event, window, cx| on_cancel(event, window, cx))
-                .on_close(move |event, window, cx| on_close(event, window, cx))
-                .request_close(|_, window, cx| window.close_dialog(cx))
-                .into_any_element(),
+            Self::Dialog(base) => {
+                configure!(base.close_on_backdrop_press(overlay_closable)).into_any_element()
+            }
+            Self::Alert(base) => configure!(base).into_any_element(),
         }
     }
 }
@@ -377,37 +358,18 @@ impl Dialog {
         this.overlay_closable = false;
         this
     }
-    pub fn title(mut self, title: impl IntoElement) -> Self {
-        self.title = Some(title.into_any_element());
-        self
-    }
+    crate::builders!(into into_any_element => pub title(impl IntoElement), pub footer(impl IntoElement));
+    crate::builders!(flag => pub fill, pub sheet);
+    crate::builders!(val => pub button_props(DialogButtons), pub close_button(bool), pub overlay_closable(bool), pub keyboard(bool));
+    crate::builders!(delegate button_props =>
+        pub on_ok(handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static),
+        pub on_cancel(handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static)
+    );
     pub fn content<F>(mut self, builder: F) -> Self
     where
         F: Fn(DialogContent, &mut Window, &mut App) -> DialogContent + 'static,
     {
         self.content = Some(Rc::new(builder));
-        self
-    }
-    pub fn footer(mut self, footer: impl IntoElement) -> Self {
-        self.footer = Some(footer.into_any_element());
-        self
-    }
-    pub fn button_props(mut self, props: DialogButtons) -> Self {
-        self.button_props = props;
-        self
-    }
-    pub fn close_button(mut self, value: bool) -> Self {
-        self.close_button = value;
-        self
-    }
-
-    pub fn fill(mut self) -> Self {
-        self.fill = true;
-        self
-    }
-
-    pub fn sheet(mut self) -> Self {
-        self.sheet = true;
         self
     }
     pub fn w(mut self, width: impl Into<Pixels>) -> Self {
@@ -422,28 +384,6 @@ impl Dialog {
     }
     pub fn max_w(mut self, width: impl Into<Pixels>) -> Self {
         self.max_width = Some(width.into());
-        self
-    }
-    pub fn overlay_closable(mut self, value: bool) -> Self {
-        self.overlay_closable = value;
-        self
-    }
-    pub fn keyboard(mut self, value: bool) -> Self {
-        self.keyboard = value;
-        self
-    }
-    pub fn on_ok(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static,
-    ) -> Self {
-        self.button_props = self.button_props.on_ok(handler);
-        self
-    }
-    pub fn on_cancel(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static,
-    ) -> Self {
-        self.button_props = self.button_props.on_cancel(handler);
         self
     }
     pub fn on_close(
@@ -659,61 +599,20 @@ impl AlertDialog {
             button_props: DialogButtons::default(),
         }
     }
-    pub fn title(mut self, title: impl IntoElement) -> Self {
-        self.title = Some(title.into_any_element());
-        self
-    }
-    pub fn description(mut self, description: impl IntoElement) -> Self {
-        self.description = Some(description.into_any_element());
-        self
-    }
-    pub fn footer(mut self, footer: impl IntoElement) -> Self {
-        self.footer = Some(footer.into_any_element());
-        self
-    }
-    pub fn button_props(mut self, props: DialogButtons) -> Self {
-        self.button_props = props;
-        self
-    }
-    pub fn width(mut self, width: impl Into<Pixels>) -> Self {
-        self.base = self.base.width(width);
-        self
-    }
+    crate::builders!(into into_any_element => pub title(impl IntoElement), pub description(impl IntoElement), pub footer(impl IntoElement));
+    crate::builders!(val => pub button_props(DialogButtons));
+    crate::builders!(delegate base => pub width(width: impl Into<Pixels>), pub close_button(value: bool), pub keyboard(value: bool),
+        pub on_close(handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static));
+    crate::builders!(delegate button_props =>
+        pub on_ok(handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static),
+        pub on_cancel(handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static)
+    );
     pub fn wide(mut self) -> Self {
         self.base = self.base.wide();
         self
     }
     pub fn show_cancel(mut self, value: bool) -> Self {
         self.button_props.show_cancel = value;
-        self
-    }
-    pub fn close_button(mut self, value: bool) -> Self {
-        self.base = self.base.close_button(value);
-        self
-    }
-    pub fn keyboard(mut self, value: bool) -> Self {
-        self.base = self.base.keyboard(value);
-        self
-    }
-    pub fn on_ok(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static,
-    ) -> Self {
-        self.button_props = self.button_props.on_ok(handler);
-        self
-    }
-    pub fn on_cancel(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static,
-    ) -> Self {
-        self.button_props = self.button_props.on_cancel(handler);
-        self
-    }
-    pub fn on_close(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.base = self.base.on_close(handler);
         self
     }
 

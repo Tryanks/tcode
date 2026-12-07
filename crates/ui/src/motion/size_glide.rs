@@ -186,16 +186,7 @@ pub(crate) enum GlideLayout {
 }
 
 impl Element for SizeGlide {
-    type RequestLayoutState = GlideLayout;
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!(GlideLayout, ());
 
     fn request_layout(
         &mut self,
