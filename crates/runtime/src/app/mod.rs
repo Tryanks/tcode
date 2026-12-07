@@ -771,10 +771,6 @@ impl AppState {
     }
 
     fn emit_domain(&self, topic: Topic, event: ServerEvent, cx: &mut HostCx) {
-        cx.emit(HostEvent::Domain(EventEnvelope {
-            request_id: None,
-            topic,
-            event,
-        }));
+        cx.emit_domain(topic, event);
     }
 }

@@ -31,30 +31,118 @@ pub(super) struct PullRequestRegistration {
     pub(super) instructions: String,
 }
 
+pub(super) trait TokenRegistry {
+    fn register_token(&self, session_id: &str) -> String;
+    fn revoke_token(&self, session_id: &str, token: &str);
+}
+
+macro_rules! impl_token_registry {
+    ($($t:ty)*) => {
+        $(impl TokenRegistry for $t {
+            fn register_token(&self, id: &str) -> String { self.register(id) }
+            fn revoke_token(&self, _: &str, token: &str) { self.revoke(token); }
+        })*
+    };
+}
+
+impl_token_registry! {
+    preview_mcp::TokenRegistry visualize_mcp::TokenRegistry
+    control_mcp::TokenRegistry pull_request_mcp::TokenRegistry
+}
+
+impl TokenRegistry for computer_use_mcp::TokenRegistry {
+    fn register_token(&self, id: &str) -> String {
+        self.register(id)
+    }
+    fn revoke_token(&self, id: &str, token: &str) {
+        self.revoke(id, token);
+    }
+}
+
+pub(super) struct McpSlot<T, V = agent::McpRegistration> {
+    pub(super) url: Option<String>,
+    pub(super) tokens: Option<T>,
+    pub(super) registrations: HashMap<String, V>,
+}
+
+impl<T, V> Default for McpSlot<T, V> {
+    fn default() -> Self {
+        Self {
+            url: None,
+            tokens: None,
+            registrations: HashMap::new(),
+        }
+    }
+}
+
+impl<T: TokenRegistry, V> McpSlot<T, V> {
+    pub(super) fn attach(&mut self, url: String, tokens: T) {
+        self.url = Some(url);
+        self.tokens = Some(tokens);
+    }
+
+    pub(super) fn revoke_with(&mut self, session_id: &str, token_of: impl FnOnce(&V) -> &str) {
+        if let Some(reg) = self.registrations.remove(session_id)
+            && let Some(tokens) = &self.tokens
+        {
+            tokens.revoke_token(session_id, token_of(&reg));
+        }
+    }
+}
+
+impl<T: TokenRegistry> McpSlot<T, agent::McpRegistration> {
+    pub(super) fn register(
+        &mut self,
+        name: &'static str,
+        session_id: &str,
+    ) -> Option<agent::McpRegistration> {
+        if let Some(reg) = self.registrations.get(session_id) {
+            return Some(reg.clone());
+        }
+        let bearer_token = self.tokens.as_ref()?.register_token(session_id);
+        let reg = agent::McpRegistration {
+            name: name.into(),
+            url: self.url.clone()?,
+            bearer_token,
+        };
+        self.registrations
+            .insert(session_id.to_owned(), reg.clone());
+        Some(reg)
+    }
+
+    pub(super) fn revoke(&mut self, session_id: &str) {
+        self.revoke_with(session_id, |reg| &reg.bearer_token);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct McpWiring {
-    pub(super) pull_request_url: Option<String>,
-    pub(super) pull_request_tokens: Option<pull_request_mcp::TokenRegistry>,
+    pub(super) pull_request: McpSlot<pull_request_mcp::TokenRegistry, PullRequestRegistration>,
     pub(super) pull_request_hosts: Option<pull_request_mcp::HostNames>,
-    pub(super) pull_request_registrations: HashMap<String, PullRequestRegistration>,
-    pub(super) preview_url: Option<String>,
-    pub(super) preview_tokens: Option<preview_mcp::TokenRegistry>,
-    pub(super) preview_registrations: HashMap<String, agent::McpRegistration>,
-    pub(super) computer_use_url: Option<String>,
-    pub(super) computer_use_tokens: Option<computer_use_mcp::TokenRegistry>,
-    pub(super) computer_use_registrations: HashMap<String, agent::McpRegistration>,
-    pub(super) control_url: Option<String>,
-    pub(super) control_tokens: Option<control_mcp::TokenRegistry>,
-    pub(super) control_registrations: HashMap<String, agent::McpRegistration>,
+    pub(super) preview: McpSlot<preview_mcp::TokenRegistry>,
+    pub(super) computer_use: McpSlot<computer_use_mcp::TokenRegistry>,
+    pub(super) control: McpSlot<control_mcp::TokenRegistry>,
     pub(super) control_requests: Option<smol::channel::Receiver<control_mcp::BrokerRequest>>,
     pub(super) control_thread_access:
         Arc<std::sync::Mutex<HashMap<String, control_mcp::ThreadAccess>>>,
     pub(super) control_source: Option<control_mcp::AccessSource>,
-    pub(super) visualize_url: Option<String>,
-    pub(super) visualize_tokens: Option<visualize_mcp::TokenRegistry>,
-    pub(super) visualize_registrations: HashMap<String, agent::McpRegistration>,
+    pub(super) visualize: McpSlot<visualize_mcp::TokenRegistry>,
     pub(super) visualize_offered: Option<visualize_mcp::Offered>,
     pub(super) unavailable: Option<String>,
+}
+
+pub(super) fn pump_channel<Req: Send + 'static>(
+    rx: Option<async_channel::Receiver<Req>>,
+    cx: &mut HostCx,
+    handler: fn(&mut AppState, Req, &mut HostCx),
+) {
+    let Some(rx) = rx else { return };
+    let host = cx.clone();
+    cx.spawn_detached(async move {
+        while let Ok(request) = rx.recv().await {
+            host.enqueue(move |state, cx| handler(state, request, cx));
+        }
+    });
 }
 
 impl AppState {
@@ -63,8 +151,7 @@ impl AppState {
     }
 
     pub fn attach_preview_mcp(&mut self, url: String, tokens: preview_mcp::TokenRegistry) {
-        self.mcp.preview_url = Some(url);
-        self.mcp.preview_tokens = Some(tokens);
+        self.mcp.preview.attach(url, tokens);
     }
 
     pub fn attach_computer_use_mcp(
@@ -72,20 +159,18 @@ impl AppState {
         url: String,
         tokens: computer_use_mcp::TokenRegistry,
     ) {
-        self.mcp.computer_use_url = Some(url);
-        self.mcp.computer_use_tokens = Some(tokens);
+        self.mcp.computer_use.attach(url, tokens);
     }
 
     pub fn attach_visualize_mcp(&mut self, server: visualize_mcp::VisualizeMcpServer) {
         server.offered.set(self.settings.visualize.enabled);
-        self.mcp.visualize_url = Some(server.url);
-        self.mcp.visualize_tokens = Some(server.tokens);
+        self.mcp.visualize.attach(server.url, server.tokens);
         self.mcp.visualize_offered = Some(server.offered);
     }
 
     pub(super) fn visualize_offered(&self, meta: &SessionMeta) -> bool {
         self.settings.visualize.enabled
-            && self.mcp.visualize_url.is_some()
+            && self.mcp.visualize.url.is_some()
             && meta.provider.caps().mcp_servers
     }
 
@@ -95,34 +180,28 @@ impl AppState {
         }
     }
 
-    pub(super) fn visualize_registration_for(
+    pub(super) fn revoke_mcp_registrations(
         &mut self,
-        meta: &SessionMeta,
-    ) -> Option<agent::McpRegistration> {
-        if !self.visualize_offered(meta) {
-            return None;
-        }
-        if let Some(registration) = self.mcp.visualize_registrations.get(&meta.id) {
-            return Some(registration.clone());
-        }
-        let token = self.mcp.visualize_tokens.as_ref()?.register(&meta.id);
-        let registration = agent::McpRegistration {
-            name: agent::McpRegistration::SERVER_NAME_VISUALIZE.into(),
-            url: self.mcp.visualize_url.clone()?,
-            bearer_token: token,
-        };
+        session_id: &str,
+        include_computer_use: bool,
+    ) {
+        self.mcp.preview.revoke(session_id);
         self.mcp
-            .visualize_registrations
-            .insert(meta.id.clone(), registration.clone());
-        Some(registration)
-    }
-
-    pub(super) fn revoke_visualize_registration(&mut self, session_id: &str) {
-        if let Some(registration) = self.mcp.visualize_registrations.remove(session_id)
-            && let Some(tokens) = &self.mcp.visualize_tokens
-        {
-            tokens.revoke(&registration.bearer_token);
+            .pull_request
+            .revoke_with(session_id, |reg| &reg.registration.bearer_token);
+        if include_computer_use {
+            self.mcp.computer_use.revoke(session_id);
         }
+        self.mcp.control.revoke(session_id);
+        self.mcp
+            .control_thread_access
+            .lock()
+            .unwrap()
+            .remove(session_id);
+        if let Some(source) = &self.mcp.control_source {
+            source.forget(session_id);
+        }
+        self.mcp.visualize.revoke(session_id);
     }
 
     pub(super) fn mcp_server_instructions(
@@ -134,25 +213,25 @@ impl AppState {
             (
                 agent::McpRegistration::SERVER_NAME_PULL_REQUESTS,
                 pull_request_mcp::INSTRUCTIONS,
-                self.mcp.pull_request_registrations.contains_key(id),
+                self.mcp.pull_request.registrations.contains_key(id),
             ),
             (
                 agent::McpRegistration::SERVER_NAME_PREVIEW,
                 preview_mcp::INSTRUCTIONS,
-                self.mcp.preview_registrations.contains_key(id),
+                self.mcp.preview.registrations.contains_key(id),
             ),
             (
                 agent::McpRegistration::SERVER_NAME_COMPUTER_USE,
                 computer_use_mcp::tools::INSTRUCTIONS,
-                self.mcp.computer_use_registrations.contains_key(id),
+                self.mcp.computer_use.registrations.contains_key(id),
             ),
             (
                 agent::McpRegistration::SERVER_NAME_VISUALIZE,
                 visualize_mcp::INSTRUCTIONS,
-                self.mcp.visualize_registrations.contains_key(id),
+                self.mcp.visualize.registrations.contains_key(id),
             ),
         ];
-        let control_instructions = self.mcp.control_registrations.contains_key(id).then(|| {
+        let control_instructions = self.mcp.control.registrations.contains_key(id).then(|| {
             let access = self.control_access(meta);
             control_mcp::instructions(access.subagent, access.machines)
         });
@@ -178,9 +257,9 @@ impl AppState {
             return None;
         }
         let pull_requests = self.pull_request_tools_offered(provider);
-        let preview = self.mcp.preview_url.is_some();
+        let preview = self.mcp.preview.url.is_some();
         let computer_use =
-            computer_use_attaches(provider, &self.settings) && self.mcp.computer_use_url.is_some();
+            computer_use_attaches(provider, &self.settings) && self.mcp.computer_use.url.is_some();
         let control = self.control_offered(meta);
         let visualize = self.visualize_offered(meta);
         if !(pull_requests || preview || computer_use || control || visualize) {
@@ -230,23 +309,16 @@ impl AppState {
             });
             tools.extend(listed);
         };
-        if pull_requests {
-            offer(
-                agent::McpRegistration::SERVER_NAME_PULL_REQUESTS,
-                pull_request_mcp::tool_descriptions(&self.pull_request_tool_hosts(id)),
-            );
+        if let Some(list) = pull_requests
+            .then(|| pull_request_mcp::tool_descriptions(&self.pull_request_tool_hosts(id)))
+        {
+            offer(agent::McpRegistration::SERVER_NAME_PULL_REQUESTS, list);
         }
-        if preview {
-            offer(
-                agent::McpRegistration::SERVER_NAME_PREVIEW,
-                preview_mcp::tool_descriptions(),
-            );
+        if let Some(list) = preview.then(preview_mcp::tool_descriptions) {
+            offer(agent::McpRegistration::SERVER_NAME_PREVIEW, list);
         }
-        if computer_use {
-            offer(
-                agent::McpRegistration::SERVER_NAME_COMPUTER_USE,
-                computer_use_mcp::tools::tool_descriptions(),
-            );
+        if let Some(list) = computer_use.then(computer_use_mcp::tools::tool_descriptions) {
+            offer(agent::McpRegistration::SERVER_NAME_COMPUTER_USE, list);
         }
         if control {
             offer(
@@ -258,11 +330,8 @@ impl AppState {
                     .unwrap_or_else(|| control_mcp::tool_descriptions(&self.control_access(meta))),
             );
         }
-        if visualize {
-            offer(
-                agent::McpRegistration::SERVER_NAME_VISUALIZE,
-                visualize_mcp::tool_descriptions(),
-            );
+        if let Some(list) = visualize.then(visualize_mcp::tool_descriptions) {
+            offer(agent::McpRegistration::SERVER_NAME_VISUALIZE, list);
         }
         Some(tcode_protocol::InjectedTools {
             tools,
@@ -272,56 +341,10 @@ impl AppState {
         })
     }
 
-    pub(super) fn computer_use_registration_for(
-        &mut self,
-        meta: &SessionMeta,
-    ) -> Option<agent::McpRegistration> {
-        if let Some(registration) = self.mcp.computer_use_registrations.get(&meta.id) {
-            return Some(registration.clone());
-        }
-        let token = self.mcp.computer_use_tokens.as_ref()?.register(&meta.id);
-        let registration = agent::McpRegistration {
-            name: agent::McpRegistration::SERVER_NAME_COMPUTER_USE.into(),
-            url: self.mcp.computer_use_url.clone()?,
-            bearer_token: token,
-        };
-        self.mcp
-            .computer_use_registrations
-            .insert(meta.id.clone(), registration.clone());
-        Some(registration)
-    }
-
     pub(super) fn cancel_computer_use_feedback(&self, session_id: &str) {
-        if let Some(tokens) = &self.mcp.computer_use_tokens {
+        if let Some(tokens) = &self.mcp.computer_use.tokens {
             tokens.cancel(session_id);
         }
-    }
-
-    pub(super) fn revoke_computer_use_registration(&mut self, session_id: &str) {
-        if let Some(registration) = self.mcp.computer_use_registrations.remove(session_id)
-            && let Some(tokens) = &self.mcp.computer_use_tokens
-        {
-            tokens.revoke(session_id, &registration.bearer_token);
-        }
-    }
-
-    pub(super) fn preview_registration_for(
-        &mut self,
-        meta: &SessionMeta,
-    ) -> Option<agent::McpRegistration> {
-        if let Some(registration) = self.mcp.preview_registrations.get(&meta.id) {
-            return Some(registration.clone());
-        }
-        let token = self.mcp.preview_tokens.as_ref()?.register(&meta.id);
-        let registration = agent::McpRegistration {
-            name: agent::McpRegistration::SERVER_NAME_PREVIEW.into(),
-            url: self.mcp.preview_url.clone()?,
-            bearer_token: token,
-        };
-        self.mcp
-            .preview_registrations
-            .insert(meta.id.clone(), registration.clone());
-        Some(registration)
     }
 
     pub(super) fn install_subagent(
@@ -485,18 +508,15 @@ impl AppState {
         expectation: Option<ChildExpectation>,
         cx: &mut HostCx,
     ) {
-        let Some(mut meta) = self.find_meta(thread_id) else {
-            return;
-        };
-        if meta.expectation == expectation {
-            return;
-        }
-        meta.expectation = expectation;
-        meta.updated_at = cx.clock().unix_secs();
-        if let Some(child) = self.resident_mut(thread_id) {
-            child.meta = meta.clone();
-        }
-        self.persist_meta(&meta, cx);
+        let now = cx.clock().unix_secs();
+        self.update_meta(thread_id, false, cx, |meta| {
+            if meta.expectation == expectation {
+                return false;
+            }
+            meta.expectation = expectation;
+            meta.updated_at = now;
+            true
+        });
     }
 
     pub(super) fn deliver_to_child(

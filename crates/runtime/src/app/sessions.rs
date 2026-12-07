@@ -177,11 +177,10 @@ impl AppState {
         project.icon_path = path;
         let project = project.clone();
         if refresh_default {
-            cx.emit(HostEvent::Domain(EventEnvelope {
-                request_id: None,
-                topic: Topic::Index,
-                event: ServerEvent::IndexUpsertProject(project.clone()),
-            }));
+            cx.emit_domain(
+                Topic::Index,
+                ServerEvent::IndexUpsertProject(project.clone()),
+            );
         }
         self.enqueue_store_write(StoreWrite::UpsertProject(project), cx);
         Ok(())
@@ -835,16 +834,15 @@ impl AppState {
                 self.external_imports.remove(project_id);
             }
         }
-        cx.emit(HostEvent::Domain(EventEnvelope {
-            request_id: None,
-            topic: Topic::ExternalImport {
+        cx.emit_domain(
+            Topic::ExternalImport {
                 project_id: project_id.to_string(),
             },
-            event: ServerEvent::ExternalImportStatusReplaced {
+            ServerEvent::ExternalImportStatusReplaced {
                 project_id: project_id.to_string(),
                 status,
             },
-        }));
+        );
     }
 
     pub fn search_session_content(
@@ -1286,114 +1284,124 @@ impl AppState {
         Some(effects)
     }
 
-    pub fn unsettle_session(&mut self, id: &str, cx: &mut HostCx) {
-        let Some(mut meta) = self.find_meta(id).filter(|meta| meta.archived_at.is_none()) else {
-            return;
+    pub(super) fn update_meta(
+        &mut self,
+        id: &str,
+        unarchived_only: bool,
+        cx: &mut HostCx,
+        f: impl FnOnce(&mut SessionMeta) -> bool,
+    ) -> bool {
+        let Some(mut meta) = self
+            .find_meta(id)
+            .filter(|meta| !unarchived_only || meta.archived_at.is_none())
+        else {
+            return false;
         };
-        if meta.settled_override == Some(SettledOverride::Active) {
-            return;
+        if !f(&mut meta) {
+            return false;
         }
-        meta.settled_override = Some(SettledOverride::Active);
-        meta.settled_at = None;
-        meta.unsettled_at = Some(cx.clock().unix_secs());
-        if let Some(session) = self.resident_mut(id) {
-            session.meta = meta.clone();
-        }
-        self.persist_meta(&meta, cx);
+        self.store_meta(meta, cx);
+        true
+    }
+
+    pub(super) fn update_unarchived_meta(
+        &mut self,
+        id: &str,
+        cx: &mut HostCx,
+        f: impl FnOnce(&mut SessionMeta) -> bool,
+    ) -> bool {
+        self.update_meta(id, true, cx, f)
+    }
+
+    pub fn unsettle_session(&mut self, id: &str, cx: &mut HostCx) {
+        let now = cx.clock().unix_secs();
+        self.update_unarchived_meta(id, cx, |meta| {
+            if meta.settled_override == Some(SettledOverride::Active) {
+                return false;
+            }
+            meta.settled_override = Some(SettledOverride::Active);
+            meta.settled_at = None;
+            meta.unsettled_at = Some(now);
+            true
+        });
     }
 
     pub fn pin_session(&mut self, id: &str, order_key: Option<String>, cx: &mut HostCx) {
-        let Some(mut meta) = self.find_meta(id).filter(|meta| meta.archived_at.is_none()) else {
-            return;
-        };
-        let promotes = meta.is_settled();
-        if meta.pinned_at.is_some() && !promotes {
-            return;
-        }
-        if meta.pinned_at.is_none() {
-            meta.pinned_at = Some(cx.clock().unix_secs());
-            meta.pin_order = order_key;
-        }
-        if promotes {
-            meta.settled_override = Some(SettledOverride::Active);
-            meta.settled_at = None;
-        }
-        if let Some(session) = self.resident_mut(id) {
-            session.meta = meta.clone();
-        }
-        self.persist_meta(&meta, cx);
+        let now = cx.clock().unix_secs();
+        self.update_unarchived_meta(id, cx, |meta| {
+            let promotes = meta.is_settled();
+            if meta.pinned_at.is_some() && !promotes {
+                return false;
+            }
+            if meta.pinned_at.is_none() {
+                meta.pinned_at = Some(now);
+                meta.pin_order = order_key;
+            }
+            if promotes {
+                meta.settled_override = Some(SettledOverride::Active);
+                meta.settled_at = None;
+            }
+            true
+        });
     }
 
     pub fn unpin_session(&mut self, id: &str, cx: &mut HostCx) {
-        let Some(mut meta) = self.find_meta(id).filter(|meta| meta.archived_at.is_none()) else {
-            return;
-        };
-        if meta.pinned_at.is_none() {
-            return;
-        }
-        meta.pinned_at = None;
-        meta.pin_order = None;
-        if let Some(session) = self.resident_mut(id) {
-            session.meta = meta.clone();
-        }
-        self.persist_meta(&meta, cx);
+        self.update_unarchived_meta(id, cx, |meta| {
+            if meta.pinned_at.is_none() {
+                return false;
+            }
+            meta.pinned_at = None;
+            meta.pin_order = None;
+            true
+        });
     }
 
     pub fn reorder_pinned(&mut self, id: &str, order_key: String, cx: &mut HostCx) {
-        let Some(mut meta) = self.find_meta(id).filter(|meta| meta.archived_at.is_none()) else {
-            return;
-        };
-        if meta.pin_order.as_deref() == Some(order_key.as_str()) {
-            return;
-        }
-        meta.pin_order = Some(order_key);
-        if let Some(session) = self.resident_mut(id) {
-            session.meta = meta.clone();
-        }
-        self.persist_meta(&meta, cx);
+        self.update_unarchived_meta(id, cx, |meta| {
+            if meta.pin_order.as_deref() == Some(order_key.as_str()) {
+                return false;
+            }
+            meta.pin_order = Some(order_key);
+            true
+        });
     }
 
     pub fn set_auto_settle(&mut self, id: &str, enabled: bool, cx: &mut HostCx) {
-        let Some(mut meta) = self.find_meta(id).filter(|meta| meta.archived_at.is_none()) else {
-            return;
-        };
-        if enabled == meta.auto_settle_disabled_at.is_none() {
-            return;
+        let now = cx.clock().unix_secs();
+        if self.update_unarchived_meta(id, cx, |meta| {
+            if enabled == meta.auto_settle_disabled_at.is_none() {
+                return false;
+            }
+            meta.auto_settle_disabled_at = (!enabled).then_some(now);
+            true
+        }) {
+            self.evaluate_thread_settlement(id, cx);
         }
-        meta.auto_settle_disabled_at = (!enabled).then(|| cx.clock().unix_secs());
-        if let Some(session) = self.resident_mut(id) {
-            session.meta = meta.clone();
-        }
-        self.persist_meta(&meta, cx);
-        self.evaluate_thread_settlement(id, cx);
     }
 
     pub(super) fn reactivate_session(&mut self, id: &str, cx: &mut HostCx) {
-        let Some(mut meta) = self.find_meta(id).filter(|meta| meta.archived_at.is_none()) else {
-            return;
-        };
-        let withdraws_self_settle = meta.self_settle.is_some()
-            && cx.origin.unwrap_or(MessageOrigin::Human) == MessageOrigin::Human;
-        if !withdraws_self_settle
-            && meta.settled_override.is_none()
-            && meta.settled_at.is_none()
-            && meta.cancelled_at.is_none()
-        {
-            return;
-        }
-        if withdraws_self_settle {
-            meta.self_settle = None;
-        }
-        if meta.is_settled() {
-            meta.unsettled_at = Some(cx.clock().unix_secs());
-        }
-        meta.settled_override = None;
-        meta.settled_at = None;
-        meta.cancelled_at = None;
-        if let Some(session) = self.resident_mut(id) {
-            session.meta = meta.clone();
-        }
-        self.persist_meta(&meta, cx);
+        let human = cx.origin.unwrap_or(MessageOrigin::Human) == MessageOrigin::Human;
+        let now = cx.clock().unix_secs();
+        self.update_unarchived_meta(id, cx, |meta| {
+            let withdraws_self_settle = meta.self_settle.is_some() && human;
+            if !withdraws_self_settle
+                && meta.settled_override.is_none()
+                && meta.settled_at.is_none()
+                && meta.cancelled_at.is_none()
+            {
+                return false;
+            }
+            if withdraws_self_settle {
+                meta.self_settle = None;
+            }
+            if meta.is_settled() {
+                meta.unsettled_at = Some(now);
+            }
+            meta.settled_override = None;
+            meta.settled_at = None;
+            meta.cancelled_at = None;
+            true
+        });
     }
 
     pub fn archive_session(&mut self, session_id: &str, cx: &mut HostCx) {
@@ -1461,10 +1469,7 @@ impl AppState {
             self.terminal_workspaces
                 .remove(&ConversationDestination::Thread(id.to_string()));
             self.drop_background(id, cx);
-            self.revoke_preview_registration(id);
-            self.revoke_pull_request_registration(id);
-            self.revoke_control_registration(id);
-            self.revoke_visualize_registration(id);
+            self.revoke_mcp_registrations(id, false);
         }
         for id in &ids {
             self.close_orchestrator_children(id, cx);
@@ -1697,6 +1702,35 @@ impl AppState {
         self.remove_project_and_threads(project_id, &session_ids, false, cx)
     }
 
+    pub(super) fn descendant_ids_for_roots<'a>(
+        &self,
+        roots: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<String> {
+        let mut ids = Vec::new();
+        let mut seen = HashSet::new();
+        for root in roots {
+            if seen.contains(root) {
+                continue;
+            }
+            for id in descendant_session_ids(&self.sessions, root) {
+                if seen.insert(id.clone()) {
+                    ids.push(id);
+                }
+            }
+        }
+        ids
+    }
+
+    pub(super) fn project_descendant_ids(&self, project_id: &str) -> Vec<String> {
+        let roots: Vec<&str> = self
+            .sessions
+            .iter()
+            .filter(|meta| meta.project_id.as_deref() == Some(project_id))
+            .map(|meta| meta.id.as_str())
+            .collect();
+        self.descendant_ids_for_roots(roots)
+    }
+
     pub(super) fn remove_project_and_threads(
         &mut self,
         project_id: &str,
@@ -1728,18 +1762,7 @@ impl AppState {
         let draft_uploads = self.remove_thread_uploads(drafts, cx);
         let draft_destination = ConversationDestination::ProjectDraft(project_id.to_string());
         self.terminal_workspaces.remove(&draft_destination);
-        let mut ids = Vec::new();
-        let mut seen = HashSet::new();
-        for session_id in session_ids {
-            if seen.contains(session_id) {
-                continue;
-            }
-            for id in descendant_session_ids(&self.sessions, session_id) {
-                if seen.insert(id.clone()) {
-                    ids.push(id);
-                }
-            }
-        }
+        let ids = self.descendant_ids_for_roots(session_ids.iter().map(String::as_str));
         let uploads = self.delete_session_ids(&ids, remove_worktrees, cx);
         self.enqueue_store_write(StoreWrite::RemoveProject(project_id.to_string()), cx);
         self.settings

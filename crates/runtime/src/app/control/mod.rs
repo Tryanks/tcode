@@ -110,8 +110,7 @@ impl Caller {
 
 impl AppState {
     pub fn attach_control_mcp(&mut self, server: control_mcp::ControlMcpServer) {
-        self.mcp.control_url = Some(server.url);
-        self.mcp.control_tokens = Some(server.tokens);
+        self.mcp.control.attach(server.url, server.tokens);
         self.mcp.control_requests = Some(server.requests);
         let access = self.mcp.control_thread_access.clone();
         self.mcp.control_source = Some(server.access.clone());
@@ -121,23 +120,19 @@ impl AppState {
     }
 
     pub fn pump_control_requests(&mut self, cx: &mut HostCx) {
-        let Some(requests) = self.mcp.control_requests.take() else {
-            return;
-        };
-        let host_cx = cx.clone();
-        HostCx::spawn_detached(cx, async move {
-            while let Ok(request) = requests.recv().await {
-                let control_mcp::BrokerRequest {
-                    thread_id,
-                    op,
-                    machine,
-                    reply,
-                } = request;
-                host_cx.enqueue(move |state, cx| {
-                    state.handle_control_call(thread_id, op, machine, reply, cx)
-                });
-            }
-        });
+        crate::app::orchestrate::pump_channel(
+            self.mcp.control_requests.take(),
+            cx,
+            |state, request, cx| {
+                state.handle_control_call(
+                    request.thread_id,
+                    request.op,
+                    request.machine,
+                    request.reply,
+                    cx,
+                );
+            },
+        );
     }
 
     pub(super) fn control_access(&self, meta: &SessionMeta) -> ThreadAccess {
@@ -163,7 +158,7 @@ impl AppState {
 
     pub(super) fn control_offered(&self, meta: &SessionMeta) -> bool {
         self.settings.control.enabled
-            && self.mcp.control_url.is_some()
+            && self.mcp.control.url.is_some()
             && meta.provider.caps().mcp_servers
     }
 
@@ -174,44 +169,19 @@ impl AppState {
         if !self.control_offered(meta) {
             return None;
         }
-        if let Some(registration) = self.mcp.control_registrations.get(&meta.id) {
-            return Some(registration.clone());
-        }
-        let token = self.mcp.control_tokens.as_ref()?.register(&meta.id);
-        let registration = agent::McpRegistration {
-            name: agent::McpRegistration::SERVER_NAME_CONTROL.into(),
-            url: self.mcp.control_url.clone()?,
-            bearer_token: token,
-        };
-        self.mcp
-            .control_registrations
-            .insert(meta.id.clone(), registration.clone());
-        self.mcp
-            .control_thread_access
-            .lock()
-            .unwrap()
-            .insert(meta.id.clone(), self.control_access(meta));
+        let registration = self
+            .mcp
+            .control
+            .register(agent::McpRegistration::SERVER_NAME_CONTROL, &meta.id)?;
+        let mut table = self.mcp.control_thread_access.lock().unwrap();
+        table
+            .entry(meta.id.clone())
+            .or_insert_with(|| self.control_access(meta));
         Some(registration)
     }
 
-    pub(super) fn revoke_control_registration(&mut self, session_id: &str) {
-        if let Some(registration) = self.mcp.control_registrations.remove(session_id)
-            && let Some(tokens) = &self.mcp.control_tokens
-        {
-            tokens.revoke(&registration.bearer_token);
-        }
-        self.mcp
-            .control_thread_access
-            .lock()
-            .unwrap()
-            .remove(session_id);
-        if let Some(source) = &self.mcp.control_source {
-            source.forget(session_id);
-        }
-    }
-
     pub(in crate::app) fn refresh_control_access(&mut self) {
-        let registered: Vec<String> = self.mcp.control_registrations.keys().cloned().collect();
+        let registered: Vec<String> = self.mcp.control.registrations.keys().cloned().collect();
         let access: Vec<(String, ThreadAccess)> = registered
             .into_iter()
             .filter_map(|id| {

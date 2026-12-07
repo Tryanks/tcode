@@ -92,11 +92,7 @@ impl AppState {
             let servers = self.rank_dev_servers(Some(&dir));
             let sent = self.dev_servers.threads.remove(&session_id);
             if sent.is_none_or(|(_, sent)| sent != servers) {
-                cx.emit(HostEvent::Domain(EventEnvelope {
-                    request_id: None,
-                    topic,
-                    event: ServerEvent::DevServersReplaced(servers.clone()),
-                }));
+                cx.emit_domain(topic, ServerEvent::DevServersReplaced(servers.clone()));
             }
             kept.insert(session_id, (dir, servers));
         }

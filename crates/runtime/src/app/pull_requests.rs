@@ -128,26 +128,24 @@ impl AppState {
         cx: &mut HostCx,
     ) {
         let Some(server) = server else { return };
-        self.mcp.pull_request_url = Some(server.url);
-        self.mcp.pull_request_tokens = Some(server.tokens);
+        self.mcp.pull_request.attach(server.url, server.tokens);
         self.mcp.pull_request_hosts = Some(server.hosts);
         self.name_pull_request_hosts();
-        let host = cx.clone();
-        cx.spawn_detached(async move {
-            while let Ok(request) = server.requests.recv().await {
-                host.enqueue(move |state, cx| state.handle_pull_request_request(request, cx));
-            }
-        });
+        crate::app::orchestrate::pump_channel(
+            Some(server.requests),
+            cx,
+            Self::handle_pull_request_request,
+        );
     }
     pub(super) fn pull_request_registration_for(
         &mut self,
         meta: &SessionMeta,
     ) -> Option<agent::McpRegistration> {
-        if let Some(existing) = self.mcp.pull_request_registrations.get(&meta.id) {
+        if let Some(existing) = self.mcp.pull_request.registrations.get(&meta.id) {
             return Some(existing.registration.clone());
         }
-        let url = self.mcp.pull_request_url.clone()?;
-        let bearer_token = self.mcp.pull_request_tokens.as_ref()?.register(&meta.id);
+        let url = self.mcp.pull_request.url.clone()?;
+        let bearer_token = self.mcp.pull_request.tokens.as_ref()?.register(&meta.id);
         let names = self
             .mcp
             .pull_request_hosts
@@ -160,7 +158,7 @@ impl AppState {
             bearer_token,
         };
         let instructions = pull_request::linking_instructions(&self.pull_request_hosts());
-        self.mcp.pull_request_registrations.insert(
+        self.mcp.pull_request.registrations.insert(
             meta.id.clone(),
             PullRequestRegistration {
                 registration: registration.clone(),
@@ -171,18 +169,20 @@ impl AppState {
         Some(registration)
     }
     pub(super) fn pull_request_tools_offered(&self, provider: ProviderKind) -> bool {
-        provider.caps().mcp_servers && self.mcp.pull_request_url.is_some()
+        provider.caps().mcp_servers && self.mcp.pull_request.url.is_some()
     }
     pub(super) fn pull_request_instructions(&self, session_id: &str) -> String {
         self.mcp
-            .pull_request_registrations
+            .pull_request
+            .registrations
             .get(session_id)
             .map(|existing| existing.instructions.clone())
             .unwrap_or_else(|| pull_request::linking_instructions(&self.pull_request_hosts()))
     }
     pub(super) fn pull_request_tool_hosts(&self, session_id: &str) -> String {
         self.mcp
-            .pull_request_registrations
+            .pull_request
+            .registrations
             .get(session_id)
             .map(|existing| existing.hosts.clone())
             .unwrap_or_else(|| pull_request::host_names(&self.pull_request_hosts()))
@@ -195,13 +195,6 @@ impl AppState {
                 .values()
                 .map(|choice| choice.kind),
         )
-    }
-    pub(super) fn revoke_pull_request_registration(&mut self, session_id: &str) {
-        if let Some(existing) = self.mcp.pull_request_registrations.remove(session_id)
-            && let Some(tokens) = &self.mcp.pull_request_tokens
-        {
-            tokens.revoke(&existing.registration.bearer_token);
-        }
     }
     pub(super) fn handle_pull_request_request(
         &mut self,
@@ -222,7 +215,7 @@ impl AppState {
             ));
             return;
         }
-        if !self.mcp.pull_request_registrations.contains_key(&meta.id) {
+        if !self.mcp.pull_request.registrations.contains_key(&meta.id) {
             let _ = request.reply.try_send(Err(
                 "Pull request tools are unavailable for this thread.".into(),
             ));

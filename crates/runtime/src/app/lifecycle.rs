@@ -101,7 +101,9 @@ impl AppState {
             if let Some(error) = self.mcp.unavailable.take() {
                 self.report_error(RuntimeError::McpUnavailable { error }, cx);
             }
-            self.preview_registration_for(&meta)
+            self.mcp
+                .preview
+                .register(agent::McpRegistration::SERVER_NAME_PREVIEW, &meta.id)
         } else {
             None
         };
@@ -111,12 +113,21 @@ impl AppState {
             None
         };
         let computer_use_registration = if computer_use_attaches(meta.provider, &self.settings) {
-            self.computer_use_registration_for(&meta)
+            self.mcp
+                .computer_use
+                .register(agent::McpRegistration::SERVER_NAME_COMPUTER_USE, &meta.id)
         } else {
             None
         };
         let control_registration = self.control_registration_for(&meta);
-        let visualize_registration = self.visualize_registration_for(&meta);
+        let visualize_registration = self
+            .visualize_offered(&meta)
+            .then(|| {
+                self.mcp
+                    .visualize
+                    .register(agent::McpRegistration::SERVER_NAME_VISUALIZE, &meta.id)
+            })
+            .flatten();
         let server_instructions = (!meta.provider.caps().mcp_server_instructions)
             .then(|| self.mcp_server_instructions(&meta))
             .filter(|servers| !servers.is_empty())
@@ -460,7 +471,7 @@ impl AppState {
     }
 
     pub(crate) fn shutdown_active(&mut self, target_id: &str, cx: &mut HostCx) {
-        self.revoke_computer_use_registration(target_id);
+        self.mcp.computer_use.revoke(target_id);
         if let Some(session_id) = self
             .resident(target_id)
             .map(|session| session.meta.id.as_str())
@@ -483,12 +494,13 @@ impl AppState {
         self.stop_pull_request_workers();
         for id in self
             .mcp
-            .computer_use_registrations
+            .computer_use
+            .registrations
             .keys()
             .cloned()
             .collect::<Vec<_>>()
         {
-            self.revoke_computer_use_registration(&id);
+            self.mcp.computer_use.revoke(&id);
         }
         for id in self.residents.live.keys().cloned().collect::<Vec<_>>() {
             self.shutdown_active(&id, cx);
@@ -639,7 +651,7 @@ impl AppState {
     }
 
     pub(super) fn drop_background(&mut self, session_id: &str, cx: &mut HostCx) {
-        self.revoke_computer_use_registration(session_id);
+        self.mcp.computer_use.revoke(session_id);
         self.clear_approvals(session_id);
         self.drop_rewind_requests(session_id);
         if let Some(parked) = self.residents.take_parked(session_id) {
@@ -662,24 +674,9 @@ impl AppState {
             .collect();
         for child_id in child_ids {
             self.drop_background(&child_id, cx);
-            self.revoke_preview_registration(&child_id);
-            self.revoke_pull_request_registration(&child_id);
-            self.revoke_control_registration(&child_id);
-            self.revoke_visualize_registration(&child_id);
+            self.revoke_mcp_registrations(&child_id, false);
         }
-        self.revoke_preview_registration(parent_id);
-        self.revoke_pull_request_registration(parent_id);
-        self.revoke_computer_use_registration(parent_id);
-        self.revoke_control_registration(parent_id);
-        self.revoke_visualize_registration(parent_id);
-    }
-
-    pub(super) fn revoke_preview_registration(&mut self, session_id: &str) {
-        if let Some(registration) = self.mcp.preview_registrations.remove(session_id)
-            && let Some(tokens) = &self.mcp.preview_tokens
-        {
-            tokens.revoke(&registration.bearer_token);
-        }
+        self.revoke_mcp_registrations(parent_id, true);
     }
 
     pub(super) fn report_error(&mut self, error: RuntimeError, cx: &mut HostCx) {

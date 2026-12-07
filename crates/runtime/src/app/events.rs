@@ -542,9 +542,6 @@ impl AppState {
                 .as_ref()
                 .is_some_and(|retry| retry.retry_at.is_some())
         });
-        if matches!(event, AgentEvent::TurnCompleted { .. }) && retry_pending {
-            return;
-        }
         if matches!(event, AgentEvent::TurnRetry { retry: None }) {
             if let Some(status) = self
                 .resident(session_id)
@@ -553,9 +550,6 @@ impl AppState {
                 self.settle_child_expectation(session_id, status, cx);
             }
             let _ = self.dispatch_next_queued(session_id, cx);
-        }
-        if matches!(event, AgentEvent::TurnCompleted { .. }) {
-            self.cancel_computer_use_feedback(session_id);
         }
         if let AgentEvent::ApprovalRequested(request) = &event
             && !self.decline_for_space(session_id, request)
@@ -568,7 +562,11 @@ impl AppState {
             self.fire_control_watches(session_id, WatchEvent::NeedsInput, cx);
         }
 
-        if matches!(event, AgentEvent::TurnCompleted { .. }) {
+        if let AgentEvent::TurnCompleted { status, .. } = &event {
+            if retry_pending {
+                return;
+            }
+            self.cancel_computer_use_feedback(session_id);
             if let Some(resident) = self.resident_mut(session_id) {
                 resident.interrupt_requested = false;
                 resident.interrupt_requested_at = None;
@@ -605,19 +603,15 @@ impl AppState {
                     self.report_error(RuntimeError::ProcessGone, cx);
                 }
                 self.mark_resident_idle(session_id, cx);
-            }
-            if !is_active {
+            } else {
                 self.on_background_turn_completed(session_id, cx);
             }
-        }
-        if matches!(event, AgentEvent::TurnCompleted { .. })
-            && self
+            if self
                 .resident(session_id)
                 .is_some_and(|session| session.requested_command.is_some())
-        {
-            self.resume_provider_queue(session_id, cx);
-        }
-        if let AgentEvent::TurnCompleted { status, .. } = &event {
+            {
+                self.resume_provider_queue(session_id, cx);
+            }
             self.settle_child_expectation(session_id, *status, cx);
             let woken_by_control = self
                 .resident_mut(session_id)

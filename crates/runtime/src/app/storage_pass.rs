@@ -102,11 +102,10 @@ impl AppState {
             return;
         }
         self.storage_migration.clone_from(&migration);
-        cx.emit(HostEvent::Domain(EventEnvelope {
-            request_id: None,
-            topic: Topic::StorageMigration,
-            event: ServerEvent::StorageMigrationReplaced(migration),
-        }));
+        cx.emit_domain(
+            Topic::StorageMigration,
+            ServerEvent::StorageMigrationReplaced(migration),
+        );
     }
 }
 

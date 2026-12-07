@@ -212,14 +212,14 @@ impl AppState {
 
     fn apply_turn_tools(&self, session_id: &str) {
         let policy = self.turn_policy(session_id);
-        if let Some(tokens) = &self.mcp.computer_use_tokens {
+        if let Some(tokens) = &self.mcp.computer_use.tokens {
             if policy.is_some_and(|policy| !policy.computer_use) {
                 tokens.suspend(session_id);
             } else {
                 tokens.resume(session_id);
             }
         }
-        if let Some(tokens) = &self.mcp.preview_tokens {
+        if let Some(tokens) = &self.mcp.preview.tokens {
             if policy.is_some_and(|policy| !policy.preview) {
                 tokens.suspend(session_id);
             } else {

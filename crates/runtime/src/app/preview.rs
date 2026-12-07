@@ -50,15 +50,7 @@ impl AppState {
         requests: Option<async_channel::Receiver<preview_mcp::BrokerRequest>>,
         cx: &mut HostCx,
     ) {
-        let Some(requests) = requests else {
-            return;
-        };
-        let host = cx.clone();
-        cx.spawn_detached(async move {
-            while let Ok(request) = requests.recv().await {
-                host.enqueue(move |state, cx| state.route_preview(request, cx));
-            }
-        });
+        crate::app::orchestrate::pump_channel(requests, cx, Self::route_preview);
     }
 
     pub(crate) fn route_preview(&mut self, broker: preview_mcp::BrokerRequest, cx: &mut HostCx) {
@@ -95,15 +87,14 @@ impl AppState {
                 kind,
             },
         );
-        cx.emit(HostEvent::Domain(EventEnvelope {
-            request_id: None,
-            topic: Topic::Preview { client: renderer },
-            event: ServerEvent::PreviewRequest {
+        cx.emit_domain(
+            Topic::Preview { client: renderer },
+            ServerEvent::PreviewRequest {
                 request_id,
                 session_id,
                 request: broker.op,
             },
-        }));
+        );
         let host = cx.clone();
         cx.spawn_detached(async move {
             caller.closed().await;
@@ -118,13 +109,12 @@ impl AppState {
         let Some((client, _)) = self.previews.clients.get(&pending.client_id) else {
             return;
         };
-        cx.emit(HostEvent::Domain(EventEnvelope {
-            request_id: None,
-            topic: Topic::Preview {
+        cx.emit_domain(
+            Topic::Preview {
                 client: client.clone(),
             },
-            event: ServerEvent::PreviewRequestCancelled { request_id },
-        }));
+            ServerEvent::PreviewRequestCancelled { request_id },
+        );
     }
 
     pub(crate) fn cancel_previews_of(&mut self, session_id: &str) {
@@ -361,13 +351,12 @@ impl AppState {
     }
 
     fn publish_preview_rendering(&self, client: &PreviewClient, cx: &mut HostCx) {
-        cx.emit(HostEvent::Domain(EventEnvelope {
-            request_id: None,
-            topic: Topic::Preview {
+        cx.emit_domain(
+            Topic::Preview {
                 client: client.clone(),
             },
-            event: ServerEvent::PreviewRenderingReplaced(self.preview_rendering_snapshot(client)),
-        }));
+            ServerEvent::PreviewRenderingReplaced(self.preview_rendering_snapshot(client)),
+        );
     }
 
     fn publish_preview_session(&self, session_id: &str, cx: &mut HostCx) {
@@ -375,13 +364,10 @@ impl AppState {
             session_id: session_id.to_owned(),
         };
         if self.subscriptions.contains(&topic) {
-            cx.emit(HostEvent::Domain(EventEnvelope {
-                request_id: None,
+            cx.emit_domain(
                 topic,
-                event: ServerEvent::PreviewSessionReplaced(
-                    self.preview_session_snapshot(session_id),
-                ),
-            }));
+                ServerEvent::PreviewSessionReplaced(self.preview_session_snapshot(session_id)),
+            );
         }
     }
 }

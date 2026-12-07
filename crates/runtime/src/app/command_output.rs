@@ -201,11 +201,7 @@ impl AppState {
                     };
                     if let Some(event) = event {
                         feed.held = Held::Same(frame);
-                        cx.emit(HostEvent::Domain(EventEnvelope {
-                            request_id: None,
-                            topic: topic.clone(),
-                            event,
-                        }));
+                        cx.emit_domain(topic.clone(), event);
                     }
                 }
                 state.schedule_command_output(&topic, cx);

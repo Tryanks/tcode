@@ -173,48 +173,31 @@ impl ActiveSession {
     ) -> Self {
         let live_cwd = meta.cwd.clone();
         let live_profile_id = meta.profile_id.clone();
-        Self {
-            meta,
-            timeline: Timeline::default(),
-            git_branch: None,
-            branches: Vec::new(),
-            draft,
-            draft_device_id: None,
-            pending_relay: None,
-            runtime: Runtime::Idle,
-            provider_processes: agent::SessionProcesses::default(),
-            queue_held: false,
-            live_model: None,
-            live_cwd,
-            live_profile_id,
-            live_option_selections: Vec::new(),
-            collaboration_brief: None,
-            live_collaboration_brief: None,
-            confirmed_option_selections: Vec::new(),
-            confirmed_model: None,
-            settings_apply_in_flight: None,
-            settings_refused: None,
-            draft_workspace: WorkspaceMode::LocalCheckout,
-            preparing_worktree: false,
-            queue: Vec::new(),
-            next_queue_id: 0,
-            delivery_in_flight: None,
-            pending_steers: Vec::new(),
-            turn_space: None,
-            turn_policy: None,
-            turn_in_flight: false,
-            turn_woken_by_control: false,
-            interrupt_requested: false,
-            interrupt_requested_at: None,
-            requested_command: None,
-            background_task_count: 0,
-            background: Default::default(),
-            mcp_servers_attached: true,
-            idle_since: None,
-            provider_commands,
-            provider_options: Vec::new(),
-            terminal_workspace: TerminalWorkspace::default(),
-            _pump: None,
+        macro_rules! active_session {
+            ([$($f:ident : $v:expr;)*] [$($z:ident)*]) => {
+                Self { $($f: $v,)* $($z: Default::default(),)* }
+            };
+        }
+        active_session! {
+            [
+                meta: meta;
+                draft: draft;
+                runtime: Runtime::Idle;
+                live_cwd: live_cwd;
+                live_profile_id: live_profile_id;
+                draft_workspace: WorkspaceMode::LocalCheckout;
+                mcp_servers_attached: true;
+                provider_commands: provider_commands;
+            ]
+            [
+                timeline git_branch branches draft_device_id pending_relay provider_processes
+                queue_held live_model live_option_selections collaboration_brief
+                live_collaboration_brief confirmed_option_selections confirmed_model
+                settings_apply_in_flight settings_refused preparing_worktree queue next_queue_id
+                delivery_in_flight pending_steers turn_space turn_policy turn_in_flight
+                turn_woken_by_control interrupt_requested interrupt_requested_at requested_command
+                background_task_count background idle_since provider_options terminal_workspace _pump
+            ]
         }
     }
 

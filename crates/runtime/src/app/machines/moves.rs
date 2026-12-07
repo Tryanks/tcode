@@ -272,19 +272,10 @@ impl AppState {
     }
 
     fn moving_threads(&self, project_id: &str) -> Vec<SessionMeta> {
-        let mut ids = Vec::new();
-        let mut seen = HashSet::new();
-        for meta in self.sessions.iter() {
-            if meta.project_id.as_deref() != Some(project_id) {
-                continue;
-            }
-            for id in descendant_session_ids(self.sessions.iter(), &meta.id) {
-                if seen.insert(id.clone()) {
-                    ids.push(id);
-                }
-            }
-        }
-        ids.iter().filter_map(|id| self.find_meta(id)).collect()
+        self.project_descendant_ids(project_id)
+            .iter()
+            .filter_map(|id| self.find_meta(id))
+            .collect()
     }
 
     fn local_blockers(&self, project: &Project, threads: &[SessionMeta]) -> Vec<MoveBlocker> {
@@ -755,11 +746,10 @@ impl AppState {
     }
 
     fn publish_project_moves(&self, cx: &mut HostCx) {
-        cx.emit(HostEvent::Domain(EventEnvelope {
-            request_id: None,
-            topic: Topic::ProjectMoves,
-            event: ServerEvent::ProjectMovesReplaced(self.project_moves_snapshot()),
-        }));
+        cx.emit_domain(
+            Topic::ProjectMoves,
+            ServerEvent::ProjectMovesReplaced(self.project_moves_snapshot()),
+        );
     }
 
     fn let_moved_project_go(

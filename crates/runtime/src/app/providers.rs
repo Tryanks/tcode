@@ -1610,21 +1610,15 @@ impl AppState {
         profile_id: Option<&str>,
         acp_agent_id: Option<&str>,
     ) -> Option<CommandsCacheKey> {
-        let home = match provider {
-            ProviderKind::Acp => None,
-            ProviderKind::Codex
-            | ProviderKind::ClaudeCode
-            | ProviderKind::Pi
-            | ProviderKind::OpenCode
-            | ProviderKind::Cursor
-            | ProviderKind::Grok
-            | ProviderKind::Antigravity => self
-                .settings
-                .resolved_profile(
-                    profile_id.unwrap_or_else(|| Settings::builtin_profile_id(provider)),
-                )
-                .and_then(|profile| profile.settings.home_path),
-        };
+        let home = (provider != ProviderKind::Acp)
+            .then(|| {
+                self.settings
+                    .resolved_profile(
+                        profile_id.unwrap_or_else(|| Settings::builtin_profile_id(provider)),
+                    )
+                    .and_then(|profile| profile.settings.home_path)
+            })
+            .flatten();
         CommandsCacheKey::new(provider, home, acp_agent_id)
     }
 
@@ -1685,29 +1679,24 @@ impl AppState {
     ) -> impl std::future::Future<Output = Result<LaunchEnv, String>> + use<> {
         let acp = self.settings.acp_agent(agent_id).map(|agent| {
             let id = Settings::acp_secret_id(&agent.id);
-            let names = agent
-                .env
-                .iter()
-                .filter(|var| var.sensitive)
-                .map(|var| var.name.clone())
-                .collect();
+            let names = sensitive_env_names(&agent.env);
             let writes = self.pending_secret_writes(&id, &names);
-            (id, agent.env.clone(), writes)
+            (id, agent.env.clone(), names, writes)
         });
         let store = self.settings_store.clone();
         let host_cx = cx.clone();
         async move {
-            let Some((id, env, writes)) = acp else {
+            let Some((id, env, names, writes)) = acp else {
                 return Ok(LaunchEnv::default());
             };
             await_secret_writes(writes).await?;
-            let secrets = if env.iter().any(|var| var.sensitive) {
+            let secrets = if names.is_empty() {
+                Default::default()
+            } else {
                 host_cx
                     .unblock(move || store.profile_secrets(&id))
                     .await
                     .map_err(|error| error.to_string())?
-            } else {
-                Default::default()
             };
             Ok(LaunchEnv {
                 env: env_pairs(&env, &secrets),
@@ -1728,20 +1717,14 @@ impl AppState {
         let profile = settings.resolved_profile(&profile_id);
         let harness_id = profile
             .as_ref()
-            .map(|profile| Settings::harness_secret_id(profile.kind));
-        let sensitive = |env: &[EnvVar]| -> HashSet<String> {
-            env.iter()
-                .filter(|var| var.sensitive && !var.name.trim().is_empty())
-                .map(|var| var.name.clone())
-                .collect()
-        };
+            .map(|p| Settings::harness_secret_id(p.kind));
         let own = profile
             .as_ref()
-            .map(|profile| sensitive(&profile.settings.env))
+            .map(|p| sensitive_env_names(&p.settings.env))
             .unwrap_or_default();
         let shared = profile
             .as_ref()
-            .map(|profile| sensitive(&profile.shared_env))
+            .map(|p| sensitive_env_names(&p.shared_env))
             .unwrap_or_default();
         let writes: Vec<_> = self
             .pending_secret_writes(&profile_id, &own)
@@ -1767,9 +1750,10 @@ impl AppState {
                 .unblock(move || {
                     let read = |id: &str, names: &HashSet<String>| {
                         if names.is_empty() {
-                            return Ok(Default::default());
+                            Ok(Default::default())
+                        } else {
+                            store.profile_secrets(id).map_err(|e| e.to_string())
                         }
-                        store.profile_secrets(id).map_err(|error| error.to_string())
                     };
                     let secrets = read(&profile_id, &own)?;
                     let shared_secrets = match &harness_id {
@@ -2106,6 +2090,13 @@ pub(super) fn session_options(
         processes: Default::default(),
         clock: Default::default(),
     })
+}
+
+fn sensitive_env_names(env: &[EnvVar]) -> HashSet<String> {
+    env.iter()
+        .filter(|var| var.sensitive && !var.name.trim().is_empty())
+        .map(|var| var.name.clone())
+        .collect()
 }
 
 fn claude_shares_credentials(version: Option<&str>, account_profiles: usize) -> bool {

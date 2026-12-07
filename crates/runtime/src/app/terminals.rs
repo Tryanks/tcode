@@ -19,11 +19,7 @@ impl AppState {
     }
 
     fn emit_terminal(&mut self, terminal_id: u64, event: ServerEvent, cx: &mut HostCx) {
-        cx.emit(HostEvent::Domain(EventEnvelope {
-            request_id: None,
-            topic: Topic::Terminal { terminal_id },
-            event,
-        }));
+        cx.emit_domain(Topic::Terminal { terminal_id }, event);
     }
 
     pub(crate) fn refresh_terminal_projection(&mut self, terminal_id: u64, cx: &HostCx) {

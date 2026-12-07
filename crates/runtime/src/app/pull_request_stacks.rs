@@ -44,6 +44,10 @@ fn stack_key(key: &PullRequestKey, stack: u64) -> StackKey {
     (key.host.clone(), key.repository.clone(), stack)
 }
 
+fn stack_op_key(op: &PullRequestStackOperation) -> StackKey {
+    (op.host.clone(), op.repository.clone(), op.stack)
+}
+
 fn shows_stack(meta: &SessionMeta, (host, repository, number): &StackKey) -> bool {
     meta.pull_requests.iter().any(|link| {
         link.visible()
@@ -448,14 +452,22 @@ impl AppState {
         self.put_stack_operation(stack, Some(operation), cx);
     }
 
-    pub(super) fn drop_ended_rebases(&mut self, cx: &mut HostCx) {
-        let ended: HashSet<StackKey> = self
-            .sessions
+    fn unique_stack_operations(&self) -> Vec<PullRequestStackOperation> {
+        let mut seen = HashSet::new();
+        self.sessions
             .iter()
             .filter_map(|meta| self.find_meta(&meta.id))
             .flat_map(|meta| meta.pull_request_operations)
-            .filter(|operation| matches!(operation.kind, StackOperationKind::RebaseEnded { .. }))
-            .map(|operation| (operation.host, operation.repository, operation.stack))
+            .filter(|op| seen.insert(stack_op_key(op)))
+            .collect()
+    }
+
+    pub(super) fn drop_ended_rebases(&mut self, cx: &mut HostCx) {
+        let ended: Vec<_> = self
+            .unique_stack_operations()
+            .into_iter()
+            .filter(|op| matches!(op.kind, StackOperationKind::RebaseEnded { .. }))
+            .map(|op| stack_op_key(&op))
             .collect();
         for stack in ended {
             self.put_stack_operation(&stack, None, cx);
@@ -463,26 +475,8 @@ impl AppState {
     }
 
     pub(super) fn resume_stack_operations(&mut self, cx: &mut HostCx) {
-        let mut seen = HashSet::new();
-        let operations: Vec<_> = self
-            .sessions
-            .iter()
-            .filter_map(|meta| self.find_meta(&meta.id))
-            .flat_map(|meta| meta.pull_request_operations)
-            .filter(|operation| {
-                seen.insert((
-                    operation.host.clone(),
-                    operation.repository.clone(),
-                    operation.stack,
-                ))
-            })
-            .collect();
-        for operation in operations {
-            let stack = (
-                operation.host.clone(),
-                operation.repository.clone(),
-                operation.stack,
-            );
+        for operation in self.unique_stack_operations() {
+            let stack = stack_op_key(&operation);
             match &operation.kind {
                 StackOperationKind::Merging { .. } => self.follow_stack_merge(operation, cx),
                 StackOperationKind::Rebasing { layers } => {
@@ -501,27 +495,8 @@ impl AppState {
         key: Option<(&PullRequestKey, PullRequestState)>,
         cx: &mut HostCx,
     ) {
-        let mut seen = HashSet::new();
-        let unconfirmed: Vec<_> = self
-            .sessions
-            .iter()
-            .filter_map(|meta| self.find_meta(&meta.id))
-            .flat_map(|meta| meta.pull_request_operations)
-            .filter(|operation| {
-                matches!(operation.kind, StackOperationKind::MergeUnconfirmed { .. })
-                    && seen.insert((
-                        operation.host.clone(),
-                        operation.repository.clone(),
-                        operation.stack,
-                    ))
-            })
-            .collect();
-        for mut operation in unconfirmed {
-            let stack = (
-                operation.host.clone(),
-                operation.repository.clone(),
-                operation.stack,
-            );
+        for mut operation in self.unique_stack_operations() {
+            let stack = stack_op_key(&operation);
             let StackOperationKind::MergeUnconfirmed {
                 target,
                 layers,

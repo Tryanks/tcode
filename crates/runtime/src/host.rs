@@ -73,6 +73,14 @@ impl HostCx {
         self.send_message(HostMessage::Event(envelope));
     }
 
+    pub(crate) fn emit_domain(&mut self, topic: Topic, event: ServerEvent) {
+        self.emit(HostEvent::Domain(EventEnvelope {
+            request_id: None,
+            topic,
+            event,
+        }));
+    }
+
     pub(crate) fn send_message(&self, message: HostMessage) {
         let line = match encode_line(&message) {
             Ok(line) => line,

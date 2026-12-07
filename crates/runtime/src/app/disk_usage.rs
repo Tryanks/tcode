@@ -54,10 +54,9 @@ impl AppState {
     }
 
     fn emit_disk_usage(&self, cx: &mut HostCx) {
-        cx.emit(HostEvent::Domain(EventEnvelope {
-            request_id: None,
-            topic: Topic::DiskUsage,
-            event: ServerEvent::DiskUsageReplaced(self.disk_usage.clone()),
-        }));
+        cx.emit_domain(
+            Topic::DiskUsage,
+            ServerEvent::DiskUsageReplaced(self.disk_usage.clone()),
+        );
     }
 }
