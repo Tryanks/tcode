@@ -284,13 +284,7 @@ fn workspace_chip(
                     .items_center()
                     .cursor_pointer()
                     .text_body(compact, cx)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .child(crate::widgets::fade_text(label)),
-                    )
+                    .child(crate::widgets::fade_flex(label))
                     .when(selected, |this| {
                         this.child(Icon::new(IconName::Check).text_color(cx.theme().primary))
                     })
@@ -308,7 +302,7 @@ fn workspace_chip(
                 )
                 .child(
                     workspace_row(
-                        crate::tr!("composer.local_checkout").into_owned().into(),
+                        crate::tr!("composer.local_checkout").into(),
                         !worktree_selected,
                         cx,
                     )
@@ -325,7 +319,7 @@ fn workspace_chip(
                 )
                 .child(
                     workspace_row(
-                        crate::tr!("composer.new_worktree").into_owned().into(),
+                        crate::tr!("composer.new_worktree").into(),
                         worktree_selected,
                         cx,
                     )
@@ -347,10 +341,7 @@ fn workspace_chip(
 }
 
 fn fading(label: impl Into<gpui::SharedString>) -> gpui::Div {
-    div()
-        .min_w_0()
-        .overflow_hidden()
-        .child(crate::widgets::fade_text(label))
+    crate::widgets::fade_box(label)
 }
 
 fn branch_row(
@@ -372,13 +363,7 @@ fn branch_row(
                 .items_center()
                 .cursor_pointer()
                 .text_body(compact, cx)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(crate::widgets::fade_text(name.to_string())),
-                )
+                .child(crate::widgets::fade_flex(name.to_string()))
                 .when(is_current, |this| {
                     this.child(Icon::new(IconName::Check).text_color(cx.theme().primary))
                 })

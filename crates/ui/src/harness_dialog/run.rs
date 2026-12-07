@@ -11,24 +11,22 @@ impl HarnessDialog {
         let mut rows = Vec::new();
         rows.extend(self.default_permission_row(description, cx));
         if let Some(binary) = description.binary_name.clone() {
-            rows.push(
-                self.field_row(
-                    Field::Binary,
-                    crate::tr!("providers.harness.binary").into_owned(),
-                    shared.then(|| crate::tr!("providers.harness.all_accounts").into_owned()),
-                    Some(
-                        crate::tr!("providers.harness.binary_placeholder", binary = binary)
-                            .into_owned(),
-                    ),
-                    window,
-                    cx,
-                ),
-            );
+            rows.push(self.field_row(
+                Field::Binary,
+                crate::tr_s!("providers.harness.binary"),
+                shared.then(|| crate::tr_s!("providers.harness.all_accounts")),
+                Some(crate::tr_s!(
+                    "providers.harness.binary_placeholder",
+                    binary = binary
+                )),
+                window,
+                cx,
+            ));
         }
         if !shared && let Some(variable) = description.config_dir_env.clone() {
             rows.push(self.field_row(
                 Field::ConfigDir,
-                crate::tr!("providers.harness.config_dir").into_owned(),
+                crate::tr_s!("providers.harness.config_dir"),
                 Some(variable),
                 description.default_config_dir.clone(),
                 window,
@@ -38,8 +36,8 @@ impl HarnessDialog {
         if description.launch_args {
             rows.push(self.field_row(
                 Field::LaunchArgs,
-                crate::tr!("providers.launch_args").into_owned(),
-                shared.then(|| crate::tr!("providers.harness.all_accounts").into_owned()),
+                crate::tr_s!("providers.launch_args"),
+                shared.then(|| crate::tr_s!("providers.harness.all_accounts")),
                 None,
                 window,
                 cx,
@@ -60,8 +58,8 @@ impl HarnessDialog {
                     .debug_selector(move || selector.clone())
                     .child(
                         ToggleRow::new(
-                            SharedString::from(format!("harness-toggle-{toggle}")),
-                            crate::tr!(&format!("providers.toggle.{toggle}")).into_owned(),
+                            crate::ss!("harness-toggle-{toggle}"),
+                            crate::tr_s!(&format!("providers.toggle.{toggle}")),
                             enabled,
                             self.compact(),
                             cx.listener(move |this, checked: &bool, _, cx| {
@@ -75,9 +73,7 @@ impl HarnessDialog {
                                 )
                             }),
                         )
-                        .description(
-                            crate::tr!(&format!("providers.toggle.{toggle}_help")).into_owned(),
-                        ),
+                        .description(crate::tr_s!(&format!("providers.toggle.{toggle}_help"))),
                     )
                     .into_any_element(),
             );
@@ -91,12 +87,8 @@ impl HarnessDialog {
                 .py(px(10.))
                 .gap_1()
                 .child(row_labels(
-                    crate::tr!("providers.env.title").into_owned(),
-                    shared.then(|| {
-                        crate::tr!("providers.harness.all_accounts")
-                            .into_owned()
-                            .into()
-                    }),
+                    crate::tr_s!("providers.env.title"),
+                    shared.then(|| crate::tr_s!("providers.harness.all_accounts").into()),
                     None,
                     self.compact(),
                     cx,
@@ -108,11 +100,7 @@ impl HarnessDialog {
         v_flex()
             .w_full()
             .debug_selector(|| "harness-run".into())
-            .child(self.group(
-                Some(crate::tr!("providers.harness.run").into_owned()),
-                rows,
-                cx,
-            ))
+            .child(self.group(Some(crate::tr_s!("providers.harness.run")), rows, cx))
             .into_any_element()
     }
 
@@ -145,7 +133,7 @@ impl HarnessDialog {
                 let (label, description) = crate::i18n::permission_option(&id, option);
                 crate::settings_rows::SelectRowOption {
                     value: option.value.clone(),
-                    id: SharedString::from(format!("harness-permission-{}", option.value)),
+                    id: crate::ss!("harness-permission-{}", option.value),
                     label: label.into(),
                     description: description.map(Into::into),
                     selected: Some(&option.value) == current.as_ref(),
@@ -172,14 +160,8 @@ impl HarnessDialog {
             "harness-permission-popover",
             "harness-permission-menu",
             320.,
-            crate::tr!("providers.harness.default_permission")
-                .into_owned()
-                .into(),
-            Some(
-                crate::tr!("providers.harness.default_permission_help")
-                    .into_owned()
-                    .into(),
-            ),
+            crate::tr_s!("providers.harness.default_permission").into(),
+            Some(crate::tr_s!("providers.harness.default_permission_help").into()),
             selected.into(),
             options,
             reset,
@@ -200,7 +182,7 @@ impl HarnessDialog {
     pub(super) fn render_native_mcp(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let rows = match self.native_mcp.as_ref()? {
             Ok(servers) if servers.is_empty() => vec![self.row(
-                crate::tr!("providers.harness.native_mcp_empty").into_owned(),
+                crate::tr_s!("providers.harness.native_mcp_empty"),
                 None,
                 None,
                 cx,
@@ -212,8 +194,7 @@ impl HarnessDialog {
                     let target = if server.enabled {
                         server.target.clone()
                     } else {
-                        crate::tr!("providers.harness.native_mcp_off", target = server.target)
-                            .into_owned()
+                        crate::tr_s!("providers.harness.native_mcp_off", target = server.target)
                     };
                     div()
                         .w_full()
@@ -223,7 +204,7 @@ impl HarnessDialog {
                 })
                 .collect(),
             Err(error) => vec![self.row(
-                crate::tr!("providers.harness.native_mcp_failed").into_owned(),
+                crate::tr_s!("providers.harness.native_mcp_failed"),
                 Some(error.clone()),
                 None,
                 cx,
@@ -234,11 +215,7 @@ impl HarnessDialog {
             v_flex()
                 .w_full()
                 .debug_selector(|| "harness-native-mcp".into())
-                .child(self.group(
-                    Some(crate::tr!("providers.harness.native_mcp").into_owned()),
-                    rows,
-                    cx,
-                ))
+                .child(self.group(Some(crate::tr_s!("providers.harness.native_mcp")), rows, cx))
                 .child(crate::settings_rows::footnote(
                     crate::tr!("providers.harness.native_mcp_help", name = name),
                     self.compact(),
@@ -262,7 +239,7 @@ impl HarnessDialog {
                     crate::material::group_row(cx),
                     "harness-plugins",
                     gpui::Role::Button,
-                    crate::tr!("providers.harness.plugins").into_owned(),
+                    crate::tr_s!("providers.harness.plugins"),
                     cx,
                 )
                 .debug_selector(|| "harness-plugins".into())
@@ -270,12 +247,8 @@ impl HarnessDialog {
                 .relative()
                 .child(crate::material::row_hover(px(0.), cx))
                 .child(row_labels(
-                    crate::tr!("providers.harness.plugins").into_owned(),
-                    Some(
-                        crate::tr!("providers.harness.plugins_help")
-                            .into_owned()
-                            .into(),
-                    ),
+                    crate::tr_s!("providers.harness.plugins"),
+                    Some(crate::tr_s!("providers.harness.plugins_help").into()),
                     None,
                     self.compact(),
                     cx,
@@ -289,23 +262,23 @@ impl HarnessDialog {
         }
         if !description.mcp_servers {
             rows.push(self.row(
-                crate::tr!("providers.harness.mcp").into_owned(),
-                Some(crate::tr!("providers.mcp_unavailable").into_owned()),
+                crate::tr_s!("providers.harness.mcp"),
+                Some(crate::tr_s!("providers.mcp_unavailable")),
                 None,
                 cx,
             ));
         }
         if description.native_computer_use {
             rows.push(self.row(
-                crate::tr!("providers.harness.computer_use").into_owned(),
-                Some(crate::tr!("providers.native_computer_use", name = name).into_owned()),
+                crate::tr_s!("providers.harness.computer_use"),
+                Some(crate::tr_s!("providers.native_computer_use", name = name)),
                 None,
                 cx,
             ));
         }
         (!rows.is_empty()).then(|| {
             self.group(
-                Some(crate::tr!("providers.harness.integrations").into_owned()),
+                Some(crate::tr_s!("providers.harness.integrations")),
                 rows,
                 cx,
             )

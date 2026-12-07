@@ -774,23 +774,19 @@ impl RenderOnce for SelectionArea {
                 });
             })
             .items([
-                EditMenuItem::new(
-                    "copy",
-                    crate::tr!("edit_menu.copy").into_owned(),
-                    move |_, cx| {
-                        let text = copy.read(cx).selected_text(cx);
-                        if !text.is_empty() {
-                            cx.write_to_clipboard(ClipboardItem::new_string(text));
-                        }
-                        copy.update(cx, |document, cx| {
-                            document.touch.menu_open = false;
-                            cx.notify();
-                        });
-                    },
-                ),
+                EditMenuItem::new("copy", crate::tr_s!("edit_menu.copy"), move |_, cx| {
+                    let text = copy.read(cx).selected_text(cx);
+                    if !text.is_empty() {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }
+                    copy.update(cx, |document, cx| {
+                        document.touch.menu_open = false;
+                        cx.notify();
+                    });
+                }),
                 EditMenuItem::new(
                     "select-all",
-                    crate::tr!("edit_menu.select_all").into_owned(),
+                    crate::tr_s!("edit_menu.select_all"),
                     move |_, cx| {
                         select_all.update(cx, |document, cx| {
                             if let Some(entry) = document.span().map(|(start, _)| start.entry) {

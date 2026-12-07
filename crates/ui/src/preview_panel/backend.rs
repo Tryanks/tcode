@@ -614,31 +614,26 @@ impl PreviewPanel {
             let content = match layer {
                 0 => self.render_note(
                     IconName::Globe,
-                    crate::tr!("preview.url_placeholder").into_owned(),
+                    crate::tr_s!("preview.url_placeholder"),
                     None,
                     cx,
                 ),
-                1 => self.render_note(
-                    IconName::Globe,
-                    crate::tr!("preview.starting").into_owned(),
-                    None,
-                    cx,
-                ),
+                1 => self.render_note(IconName::Globe, crate::tr_s!("preview.starting"), None, cx),
                 2 => self.render_note(
                     IconName::TriangleAlert,
-                    crate::tr!("preview.unavailable").into_owned(),
+                    crate::tr_s!("preview.unavailable"),
                     Some(
                         self.lifecycle()
                             .read(cx)
                             .unavailable_error()
                             .map(str::to_owned)
-                            .unwrap_or_else(|| crate::tr!("preview.unavailable_hint").into_owned()),
+                            .unwrap_or_else(|| crate::tr_s!("preview.unavailable_hint")),
                     ),
                     cx,
                 ),
                 3 => self.render_note(
                     IconName::Globe,
-                    crate::tr!("preview.no_session").into_owned(),
+                    crate::tr_s!("preview.no_session"),
                     None,
                     cx,
                 ),
@@ -669,15 +664,12 @@ impl PreviewPanel {
                 .py(cx.theme().tokens.spacing.xs)
                 .text_token(&cx.theme().tokens.typography.xs)
                 .text_color(cx.theme().danger)
-                .child(
-                    crate::tr!(
-                        "preview.load_error",
-                        url = error.url,
-                        message = error.message,
-                        code = error.code
-                    )
-                    .into_owned(),
-                );
+                .child(crate::tr!(
+                    "preview.load_error",
+                    url = error.url,
+                    message = error.message,
+                    code = error.code
+                ));
             return v_flex()
                 .size_full()
                 .child(div().flex_none().child(shown.fold(banner)))
@@ -694,7 +686,7 @@ impl PreviewPanel {
                         .px(cx.theme().tokens.spacing.sm)
                         .py(cx.theme().tokens.spacing.xs)
                         .text_secondary(false, cx)
-                        .child(crate::tr!("preview.remote_forwarding").into_owned()),
+                        .child(crate::tr!("preview.remote_forwarding")),
                 )
                 .child(body)
                 .into_any_element();
@@ -715,13 +707,11 @@ impl PreviewPanel {
 
         let browser = self.store.read(cx).preview_browser_settings();
         if !browser.enabled {
-            let _ = reply.try_send(Err(crate::tr!("browser.disabled_error").into_owned()));
+            let _ = reply.try_send(Err(crate::tr_s!("browser.disabled_error")));
             return;
         }
         if matches!(&op, PreviewRequest::Evaluate { .. }) && !browser.allow_evaluate {
-            let _ = reply.try_send(Err(
-                crate::tr!("browser.evaluate_disabled_error").into_owned()
-            ));
+            let _ = reply.try_send(Err(crate::tr_s!("browser.evaluate_disabled_error")));
             return;
         }
 

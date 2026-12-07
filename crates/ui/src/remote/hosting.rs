@@ -118,14 +118,14 @@ impl RemoteController {
                 },
             )
             .map_err(|error| match error.kind() {
-                std::io::ErrorKind::AddrInUse => crate::tr!("remote.host.port_in_use").into_owned(),
+                std::io::ErrorKind::AddrInUse => crate::tr_s!("remote.host.port_in_use"),
                 _ => error.to_string(),
             })
         });
         let host = match started {
             Ok(host) => host,
             Err(reason) => {
-                let failure = crate::tr!("remote.host.start_failed", reason = reason).into_owned();
+                let failure = crate::tr_s!("remote.host.start_failed", reason = reason);
                 self.start_failure = Some(failure.clone());
                 return Err(failure);
             }
@@ -199,7 +199,7 @@ impl RemoteController {
     pub fn hosting(&self, action: HostingAction) -> Result<HostingState, String> {
         self.host
             .as_ref()
-            .ok_or_else(|| crate::tr!("spaces.not_hosting").into_owned())?
+            .ok_or_else(|| crate::tr_s!("spaces.not_hosting"))?
             .hosting(action)
             .map_err(|error| error.message)
     }
@@ -235,7 +235,7 @@ fn traverse_sources(setting: &TraverseSetting) -> Result<Vec<ManifestSource>, St
             TraverseInstance::Official => Ok(ManifestSource::Official),
             TraverseInstance::Custom { url } => custom_traverse_url(url)
                 .map(ManifestSource::Custom)
-                .ok_or_else(|| crate::tr!("remote.traverse.invalid_url").into_owned()),
+                .ok_or_else(|| crate::tr_s!("remote.traverse.invalid_url")),
         })
         .collect()
 }
@@ -458,12 +458,8 @@ impl HostingPanel {
             )));
         }
         let labels = field_labels(
-            crate::tr!("remote.host_name.title").into_owned().into(),
-            Some(
-                crate::tr!("remote.host_name.description")
-                    .into_owned()
-                    .into(),
-            ),
+            crate::tr!("remote.host_name.title").into(),
+            Some(crate::tr_s!("remote.host_name.description").into()),
             compact,
             cx,
         );

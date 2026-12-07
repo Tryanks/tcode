@@ -971,9 +971,9 @@ impl AppShell {
             if left_out > 0 {
                 window.push_notification(
                     Notification::info(if left_out == 1 {
-                        crate::tr!("panes.spread_agents_left_out_one").into_owned()
+                        crate::tr_s!("panes.spread_agents_left_out_one")
                     } else {
-                        crate::tr!("panes.spread_agents_left_out", count = left_out).into_owned()
+                        crate::tr_s!("panes.spread_agents_left_out", count = left_out)
                     }),
                     cx,
                 );

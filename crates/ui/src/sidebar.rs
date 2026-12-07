@@ -364,11 +364,7 @@ fn nested_fold(outer: f32, inner: f32) -> f32 {
 }
 
 fn sidebar_label(text: impl Into<SharedString>) -> gpui::Div {
-    div()
-        .flex_1()
-        .min_w_0()
-        .overflow_hidden()
-        .child(crate::widgets::fade_text(text))
+    crate::widgets::fade_flex(text)
 }
 
 fn collapse_chevron(progress: f32, cx: &App) -> Icon {
@@ -433,29 +429,26 @@ fn keeps_going(state: &ThreadRowState) -> Option<String> {
     let (tasks, agents) = state.background;
     let mut parts = Vec::new();
     if tasks > 0 {
-        parts.push(crate::tr!("sidebar.keeps_background", count = tasks).into_owned());
+        parts.push(crate::tr_s!("sidebar.keeps_background", count = tasks));
     }
     if agents > 0 {
-        parts.push(crate::tr!("sidebar.keeps_agents", count = agents).into_owned());
+        parts.push(crate::tr_s!("sidebar.keeps_agents", count = agents));
     }
     let wakes = &state.wakes;
     parts.extend(
         wakes
             .pull_requests
             .iter()
-            .map(|key| crate::tr!("background.keeps_watch", number = key.number).into_owned()),
+            .map(|key| crate::tr_s!("background.keeps_watch", number = key.number)),
     );
     if let Some(at) = wakes.scheduled_at {
-        parts.push(
-            crate::tr!(
-                "sidebar.keeps_scheduled",
-                time = crate::chat::model::format_local_time(at.saturating_mul(1000))
-            )
-            .into_owned(),
-        );
+        parts.push(crate::tr_s!(
+            "sidebar.keeps_scheduled",
+            time = crate::chat::model::format_local_time(at.saturating_mul(1000))
+        ));
     }
     if wakes.notify > 0 {
-        parts.push(crate::tr!("sidebar.keeps_notify", count = wakes.notify).into_owned());
+        parts.push(crate::tr_s!("sidebar.keeps_notify", count = wakes.notify));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
@@ -1264,9 +1257,7 @@ pub(crate) fn confirm_delete(
                     open_delete_confirmation(store, session_id, title, ok_text, count, window, cx)
                 }
                 Err(error) => window.push_notification(
-                    Notification::error(
-                        crate::tr!("settings.archived_failed", error = error).into_owned(),
-                    ),
+                    Notification::error(crate::tr!("settings.archived_failed", error = error)),
                     cx,
                 ),
             });

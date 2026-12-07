@@ -137,7 +137,7 @@ impl Composer {
         let title = if !question.header.trim().is_empty() {
             question.header.clone()
         } else {
-            crate::tr!("userinput.async_header").into_owned()
+            crate::tr_s!("userinput.async_header")
         };
         let mut strip = crate::material::accessible_clickable(
             event_card::header(true, cx),
@@ -523,11 +523,11 @@ impl Composer {
                                 .child(div().child(option.label.clone())),
                         )
                         .when(!option.description.is_empty(), |this| {
-                            this.child(
-                                div()
-                                    .text_secondary(self.compact, cx)
-                                    .child(option.description.clone()),
-                            )
+                            this.child(crate::typography::secondary(
+                                option.description.clone(),
+                                self.compact,
+                                cx,
+                            ))
                         }),
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -556,11 +556,11 @@ impl Composer {
                 v_flex()
                     .w_full()
                     .gap_2()
-                    .child(
-                        div()
-                            .text_body(self.compact, cx)
-                            .child(question.question.clone()),
-                    )
+                    .child(crate::typography::body(
+                        question.question.clone(),
+                        self.compact,
+                        cx,
+                    ))
                     .when(!question.options.is_empty(), |this| this.child(options)),
             )
             .into_any_element()

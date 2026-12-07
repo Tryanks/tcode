@@ -106,10 +106,10 @@ impl LocalPermissions {
             let _ = this.update_in(cx, |this, window, cx| match written {
                 Ok(_) => this.relaunch_now(window, cx),
                 Err(error) => window.push_notification(
-                    Notification::error(
-                        crate::tr!("permissions.relaunch_failed", error = error.message)
-                            .into_owned(),
-                    ),
+                    Notification::error(crate::tr!(
+                        "permissions.relaunch_failed",
+                        error = error.message
+                    )),
                     cx,
                 ),
             });
@@ -124,10 +124,10 @@ impl LocalPermissions {
                     .update(cx, |store, _cx| store.clear_relaunch_marker());
             }
             window.push_notification(
-                Notification::error(
-                    crate::tr!("permissions.relaunch_failed", error = error.to_string())
-                        .into_owned(),
-                ),
+                Notification::error(crate::tr!(
+                    "permissions.relaunch_failed",
+                    error = error.to_string()
+                )),
                 cx,
             );
             return;
@@ -222,12 +222,16 @@ impl LocalPermissions {
                     .flex_1()
                     .min_w_0()
                     .gap_0p5()
-                    .child(
-                        div()
-                            .text_body(compact, cx)
-                            .child(crate::widgets::fade_text(crate::tr!(name_key))),
-                    )
-                    .child(div().text_secondary(compact, cx).child(crate::tr!(why_key))),
+                    .child(crate::typography::body(
+                        crate::widgets::fade_text(crate::tr!(name_key)),
+                        compact,
+                        cx,
+                    ))
+                    .child(crate::typography::secondary(
+                        crate::tr!(why_key),
+                        compact,
+                        cx,
+                    )),
             )
             .child(controls)
             .into_any_element()

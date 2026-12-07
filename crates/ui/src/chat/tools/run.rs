@@ -91,12 +91,15 @@ impl TimelineView {
                 "tools.actions",
                 calls.len(),
             ))))
-            .chip((failed > 0).then(|| {
-                Chip::Warning(crate::tr!("tools.actions_failed", count = failed).into_owned())
-            }))
-            .chip((declined > 0).then(|| {
-                Chip::Warning(crate::tr!("tools.actions_declined", count = declined).into_owned())
-            }));
+            .chip(
+                (failed > 0)
+                    .then(|| Chip::Warning(crate::tr_s!("tools.actions_failed", count = failed))),
+            )
+            .chip(
+                (declined > 0).then(|| {
+                    Chip::Warning(crate::tr_s!("tools.actions_declined", count = declined))
+                }),
+            );
         let elapsed_ms = match (first.ts, run.last().and_then(|entry| entry.finished_ts)) {
             (Some(start), Some(end)) if !running => Some(end.saturating_sub(start)),
             _ => None,

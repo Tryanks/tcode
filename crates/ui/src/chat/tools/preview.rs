@@ -223,7 +223,7 @@ impl ToolView for Preview<'_> {
                 let timed_out = page
                     .as_ref()
                     .filter(|page| page.get("matched").and_then(Value::as_bool) == Some(false))
-                    .map(|_| Chip::Warning(crate::tr!("tools.timed_out").into_owned()));
+                    .map(|_| Chip::Warning(crate::tr_s!("tools.timed_out")));
                 Header::new(IconName::Hourglass, Verb("wait_for"))
                     .argument(Argument::plain(condition))
                     .chip(timed_out)

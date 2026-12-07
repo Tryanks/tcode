@@ -107,31 +107,32 @@ impl ChatView {
                 .on_click(cx.listener(|this, _, _, cx| this.open_project_picker(cx)))
         };
 
-        let add_project =
-            self.workspace_store.read(cx).may_operate().then(|| {
-                Button::new("new-thread-add-project")
-                    .motion(&self.motion)
-                    .ghost()
-                    .chip()
-                    .aria_label(crate::tr!("sidebar.add_project"))
-                    .child(
-                        h_flex()
-                            .gap_1p5()
-                            .items_center()
-                            .child(
-                                Icon::empty()
-                                    .path("icons/folder-plus.svg")
-                                    .size_3p5()
-                                    .text_color(muted),
-                            )
-                            .child(div().text_body(false, cx).child(crate::widgets::fade_text(
-                                crate::tr!("sidebar.add_project"),
-                            ))),
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        crate::add_project_dialog::open(this.workspace_store.clone(), window, cx);
-                    }))
-            });
+        let add_project = self.workspace_store.read(cx).may_operate().then(|| {
+            Button::new("new-thread-add-project")
+                .motion(&self.motion)
+                .ghost()
+                .chip()
+                .aria_label(crate::tr!("sidebar.add_project"))
+                .child(
+                    h_flex()
+                        .gap_1p5()
+                        .items_center()
+                        .child(
+                            Icon::empty()
+                                .path("icons/folder-plus.svg")
+                                .size_3p5()
+                                .text_color(muted),
+                        )
+                        .child(crate::typography::body(
+                            crate::widgets::fade_text(crate::tr!("sidebar.add_project")),
+                            false,
+                            cx,
+                        )),
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    crate::add_project_dialog::open(this.workspace_store.clone(), window, cx);
+                }))
+        });
         let title = h_flex()
             .flex_wrap()
             .justify_center()
@@ -162,16 +163,17 @@ impl ChatView {
                                 .size_3p5()
                                 .text_color(muted)
                                 .into_any_element(),
-                            div()
-                                .text_body(false, cx)
-                                .child(crate::widgets::fade_text(crate::tr!("sidebar.quick_chat")))
-                                .into_any_element(),
+                            crate::typography::body(
+                                crate::widgets::fade_text(crate::tr!("sidebar.quick_chat")),
+                                false,
+                                cx,
+                            )
+                            .into_any_element(),
                         ))
                         .children(add_project),
                 ),
             Some(project) => {
-                let sentence =
-                    crate::tr!(crate::i18n::variant_key("chat.slogan_project", seed)).into_owned();
+                let sentence = crate::tr_s!(crate::i18n::variant_key("chat.slogan_project", seed));
                 let (before, after) = sentence
                     .split_once("%{project}")
                     .unwrap_or((sentence.as_str(), ""));
@@ -240,7 +242,7 @@ impl ChatView {
                             let id = meta.id.clone();
                             move || format!("new-thread-recent-{id}")
                         }),
-                    SharedString::from(format!("new-thread-recent-{}", meta.id)),
+                    crate::ss!("new-thread-recent-{}", meta.id),
                     Role::Button,
                     meta.title.clone(),
                     cx,

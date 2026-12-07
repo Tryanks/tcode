@@ -139,5 +139,5 @@ pub(crate) fn action_label(key: &str) -> String {
         action::MOVE => "control.action.move",
         _ => return key.to_owned(),
     };
-    crate::tr!(key).into_owned()
+    crate::tr_s!(key)
 }

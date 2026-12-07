@@ -74,13 +74,13 @@ impl Composer {
                 let (entries, empty) = match self.workspace.as_ref().map(|(_, listed)| listed) {
                     Some(Err(reason)) => (
                         &[][..],
-                        crate::tr!("composer.files_failed", reason = reason).into_owned(),
+                        crate::tr_s!("composer.files_failed", reason = reason),
                     ),
                     Some(Ok(listing)) => (
                         listing.entries.as_slice(),
-                        crate::tr!("composer.no_files").into_owned(),
+                        crate::tr_s!("composer.no_files"),
                     ),
-                    None => (&[][..], crate::tr!("composer.no_files").into_owned()),
+                    None => (&[][..], crate::tr_s!("composer.no_files")),
                 };
                 let threads = self.thread_rows(&trigger.query, cx);
                 let file_group = (!threads.is_empty()).then_some("composer.group_files");
@@ -148,7 +148,7 @@ impl Composer {
                     .filter(|(name, _, _)| fuzzy_score(&trigger.query, name).is_some())
                     .map(|(name, desc, accept)| MenuRow {
                         primary: format!("/{name}"),
-                        secondary: crate::tr!(desc, provider = harness).into_owned(),
+                        secondary: crate::tr_s!(desc, provider = harness),
                         icon: MenuIcon::Command,
                         accept,
                         group: Some("composer.group_builtin"),
@@ -293,16 +293,15 @@ impl Composer {
         let Some((_, Ok(listing))) = self.workspace.as_ref() else {
             return None;
         };
-        let truncated = listing.truncated.then(|| {
-            crate::tr!("composer.files_truncated", count = listing.entries.len()).into_owned()
-        });
+        let truncated = listing
+            .truncated
+            .then(|| crate::tr_s!("composer.files_truncated", count = listing.entries.len()));
         let unreadable = listing.unreadable.first().map(|reason| {
-            crate::tr!(
+            crate::tr_s!(
                 "composer.files_unreadable",
                 count = listing.unreadable.len(),
                 reason = reason
             )
-            .into_owned()
         });
         let note: Vec<String> = truncated.into_iter().chain(unreadable).collect();
         (!note.is_empty()).then(|| note.join("\n"))
@@ -328,7 +327,7 @@ impl Composer {
             .harness_name_for(self.session_id.as_deref(), cx);
         let list = if rows.is_empty() {
             let text: gpui::SharedString = if loading {
-                crate::tr!("composer.searching").into_owned().into()
+                crate::tr!("composer.searching").into()
             } else {
                 empty_text.into()
             };
@@ -379,9 +378,10 @@ impl Composer {
                             .gap_0p5()
                             .when_some(headers[index], |col, group| {
                                 col.child(div().px_2().pt_1p5().pb_0p5().text_caption(cx).child(
-                                    crate::widgets::fade_text(
-                                        crate::tr!(group, provider = harness).into_owned(),
-                                    ),
+                                    crate::widgets::fade_text(crate::tr!(
+                                        group,
+                                        provider = harness
+                                    )),
                                 ))
                             })
                             .child(render_menu_row(
@@ -438,12 +438,11 @@ fn render_menu_row(
         MenuIcon::Skill => Icon::empty().path("icons/ruler.svg"),
         MenuIcon::Thread => Icon::new(IconName::MessageSquare),
     };
-    let accessible_label = crate::tr!(
+    let accessible_label = crate::tr_s!(
         "composer.trigger_option",
         primary = row.primary.clone(),
         secondary = row.secondary.clone()
-    )
-    .into_owned();
+    );
     crate::material::menu_item_frame(
         compact,
         crate::material::ItemFill::highlight(is_active, cx.theme().list_active),

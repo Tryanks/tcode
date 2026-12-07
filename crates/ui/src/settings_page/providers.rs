@@ -35,17 +35,15 @@ impl SettingsPage {
                     .host_now_secs(cx)
                     .saturating_sub(checked_at),
             );
-            crate::tr!("providers.checked", when = ago).into_owned()
+            crate::tr_s!("providers.checked", when = ago)
         });
         if let Some(checked) = crate::motion::shown("providers-checked", checked, STEP, window, cx)
         {
-            header = header.child(
-                checked.fade(
-                    div()
-                        .text_secondary(compact, cx)
-                        .child(crate::widgets::fade_text(checked.value.clone())),
-                ),
-            );
+            header = header.child(checked.fade(crate::typography::secondary(
+                crate::widgets::fade_text(checked.value.clone()),
+                compact,
+                cx,
+            )));
         }
         let update_available = self.store.read(cx).tcode_update_status().update_available;
         if let Some(update) = crate::motion::shown(
@@ -62,7 +60,7 @@ impl SettingsPage {
                 .outline()
                 .xsmall()
                 .icon(IconName::Plus)
-                .label(crate::tr!("providers.acp.add_agent").into_owned())
+                .label(crate::tr!("providers.acp.add_agent"))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_acp_dialog(window, cx);
                 })),
@@ -166,20 +164,19 @@ impl SettingsPage {
                         .w_full()
                         .gap_2()
                         .px(px(crate::material::CARD_INSET))
-                        .child(
-                            div().text_secondary(compact, cx).child(
-                                crate::tr!(
-                                    "providers.update_progress",
-                                    provider = run
-                                        .current
-                                        .map(|provider| provider.display_name())
-                                        .unwrap_or_default(),
-                                    completed = run.completed,
-                                    total = run.total
-                                )
-                                .into_owned(),
+                        .child(crate::typography::secondary(
+                            crate::tr!(
+                                "providers.update_progress",
+                                provider = run
+                                    .current
+                                    .map(|provider| provider.display_name())
+                                    .unwrap_or_default(),
+                                completed = run.completed,
+                                total = run.total
                             ),
-                        )
+                            compact,
+                            cx,
+                        ))
                         .child(
                             crate::widgets::progress::Progress::new("provider-update-progress")
                                 .value(100. * run.completed as f32 / run.total.max(1) as f32),
@@ -191,19 +188,24 @@ impl SettingsPage {
             section = section.child(
                 crate::material::notice(cx.theme().warning, cx)
                     .debug_selector(|| "providers-login-shell-unread".into())
-                    .child(div().flex_1().min_w_0().text_secondary(compact, cx).child(
-                        crate::tr!("providers.login_shell_unread", error = error).into_owned(),
-                    )),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_secondary(compact, cx)
+                            .child(crate::tr!("providers.login_shell_unread", error = error)),
+                    ),
             );
         }
         if let Some(error) = self.store.read(cx).tcode_update_status().check_error {
-            section = section.child(
-                crate::material::notice(cx.theme().warning, cx)
-                    .debug_selector(|| "providers-tcode-update-unchecked".into())
-                    .child(div().flex_1().min_w_0().text_secondary(compact, cx).child(
-                        crate::tr!("providers.tcode_update_unchecked", error = error).into_owned(),
-                    )),
-            );
+            section =
+                section.child(
+                    crate::material::notice(cx.theme().warning, cx)
+                        .debug_selector(|| "providers-tcode-update-unchecked".into())
+                        .child(div().flex_1().min_w_0().text_secondary(compact, cx).child(
+                            crate::tr!("providers.tcode_update_unchecked", error = error),
+                        )),
+                );
         }
         section = section.child(crate::material::group(cx).child(provider_rows));
         section.child(div().pt(crate::material::section_gap(cx)).child(

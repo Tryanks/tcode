@@ -91,22 +91,22 @@ impl TerminalDrawer {
                         move |menu, _, _| {
                             let item = |kind| Box::new(TerminalTabMenu { id, kind });
                             menu.menu(
-                                crate::tr!("terminal.restart").into_owned(),
+                                crate::tr_s!("terminal.restart"),
                                 item(TerminalTabMenuKind::Restart),
                             )
                             .menu_with_enable(
-                                crate::tr!("terminal.split_horizontal").into_owned(),
+                                crate::tr_s!("terminal.split_horizontal"),
                                 item(TerminalTabMenuKind::SplitHorizontal),
                                 can_split,
                             )
                             .menu_with_enable(
-                                crate::tr!("terminal.split_vertical").into_owned(),
+                                crate::tr_s!("terminal.split_vertical"),
                                 item(TerminalTabMenuKind::SplitVertical),
                                 can_split,
                             )
                             .separator()
                             .menu(
-                                crate::tr!("terminal.close_tab").into_owned(),
+                                crate::tr_s!("terminal.close_tab"),
                                 item(TerminalTabMenuKind::Close),
                             )
                         }
@@ -175,23 +175,23 @@ impl TerminalDrawer {
                     .flex_none()
                     .dropdown_menu(move |menu, _, _| {
                         menu.menu_with_enable(
-                            crate::tr!("terminal.split_horizontal").into_owned(),
+                            crate::tr_s!("terminal.split_horizontal"),
                             Box::new(TerminalOverflow::SplitHorizontal),
                             can_split,
                         )
                         .menu_with_enable(
-                            crate::tr!("terminal.split_vertical").into_owned(),
+                            crate::tr_s!("terminal.split_vertical"),
                             Box::new(TerminalOverflow::SplitVertical),
                             can_split,
                         )
                         .menu_with_enable(
-                            crate::tr!("terminal.restart").into_owned(),
+                            crate::tr_s!("terminal.restart"),
                             Box::new(TerminalOverflow::Restart),
                             active_exited,
                         )
                         .separator()
                         .menu(
-                            crate::tr!("terminal.close").into_owned(),
+                            crate::tr_s!("terminal.close"),
                             Box::new(TerminalOverflow::Close),
                         )
                     }),

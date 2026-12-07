@@ -196,10 +196,10 @@ pub(in crate::chat) fn section_of(
         let beyond = (nodes.len() > MAX_ROWS).then(|| {
             div()
                 .text_color(theme.muted_foreground)
-                .child(
-                    crate::tr!("tools.elements_not_shown", count = nodes.len() - MAX_ROWS)
-                        .into_owned(),
-                )
+                .child(crate::tr!(
+                    "tools.elements_not_shown",
+                    count = nodes.len() - MAX_ROWS
+                ))
                 .into_any_element()
         });
         v_flex()

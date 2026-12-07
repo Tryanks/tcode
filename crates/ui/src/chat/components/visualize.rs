@@ -131,7 +131,7 @@ pub(crate) fn visualization(
             .gap_2()
             .items_center()
             .child(Spinner::new().small())
-            .child(note(crate::tr!("chat.visualize_building").into_owned()))
+            .child(note(crate::tr_s!("chat.visualize_building")))
             .into_any_element(),
         Shown::Unreadable(why) => note(why),
         Shown::Page { state, html } => {
@@ -148,7 +148,7 @@ pub(crate) fn visualization(
                 .child(view)
                 .context_menu(move |menu, _, _| {
                     menu.menu_with_icon(
-                        crate::tr!("chat.copy_html").into_owned(),
+                        crate::tr_s!("chat.copy_html"),
                         IconName::Copy,
                         Box::new(CopyText(html.to_string())),
                     )

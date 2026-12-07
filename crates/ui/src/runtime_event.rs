@@ -23,7 +23,7 @@ pub(super) struct PresentedRuntimeEvent {
 pub(super) fn present_runtime_event(event: &RuntimeEvent) -> PresentedRuntimeEvent {
     let (severity, message) = match event {
         RuntimeEvent::Error(error) => {
-            let err_msg = |key: &str, err: &str| crate::tr!(key, error = err).into_owned();
+            let err_msg = |key: &str, err: &str| crate::tr_s!(key, error = err);
             let message = match error {
                 RuntimeError::External(m) | RuntimeError::ProviderMessage(m) => m.clone(),
                 RuntimeError::PersistSettings { error } => {
@@ -53,59 +53,53 @@ pub(super) fn present_runtime_event(event: &RuntimeEvent) -> PresentedRuntimeEve
                     err_msg("errors.persist_session_index", error)
                 }
                 RuntimeError::ProfileConfig { error } => err_msg("errors.profile_config", error),
-                RuntimeError::OrphansLeft { left } => crate::tr!(
+                RuntimeError::OrphansLeft { left } => crate::tr_s!(
                     "errors.orphans_left",
                     worktrees = left
                         .iter()
                         .map(|o| format!("{}: {}", o.path.display(), o.error))
                         .collect::<Vec<_>>()
                         .join("\n")
-                )
-                .into_owned(),
+                ),
                 RuntimeError::TitleGenerationFailed => {
-                    crate::tr!("errors.title_generation_failed").into_owned()
+                    crate::tr_s!("errors.title_generation_failed")
                 }
                 RuntimeError::TitleGenerationEmpty => {
-                    crate::tr!("errors.title_generation_empty").into_owned()
+                    crate::tr_s!("errors.title_generation_empty")
                 }
-                RuntimeError::TitleAttachmentUnreadable { path, error } => crate::tr!(
+                RuntimeError::TitleAttachmentUnreadable { path, error } => crate::tr_s!(
                     "errors.title_attachment_unreadable",
                     path = path.display().to_string(),
                     error = error
-                )
-                .into_owned(),
-                RuntimeError::ProcessGone => crate::tr!("errors.process_gone").into_owned(),
+                ),
+                RuntimeError::ProcessGone => crate::tr_s!("errors.process_gone"),
                 RuntimeError::SteerUnsupported { agent } => {
-                    crate::tr!("composer.steer_unsupported", agent = agent).into_owned()
+                    crate::tr_s!("composer.steer_unsupported", agent = agent)
                 }
-                RuntimeError::DirtyTree => crate::tr!("notice.dirty_tree").into_owned(),
+                RuntimeError::DirtyTree => crate::tr_s!("notice.dirty_tree"),
                 RuntimeError::ProviderStart { harness, error } => {
-                    crate::tr!("errors.provider_start", harness = harness, error = error)
-                        .into_owned()
+                    crate::tr_s!("errors.provider_start", harness = harness, error = error)
                 }
-                RuntimeError::ProviderBatchLineBreak { program } => crate::tr!(
+                RuntimeError::ProviderBatchLineBreak { program } => crate::tr_s!(
                     "errors.provider_batch_line_break",
                     program = program.to_string_lossy()
-                )
-                .into_owned(),
-                RuntimeError::WorkingDirectoryMissing { cwd, .. } => crate::tr!(
+                ),
+                RuntimeError::WorkingDirectoryMissing { cwd, .. } => crate::tr_s!(
                     "errors.working_directory_missing",
                     cwd = cwd.to_string_lossy()
-                )
-                .into_owned(),
+                ),
                 RuntimeError::ProviderClosed {
                     harness,
                     reason: Some(reason),
-                } => crate::tr!(
+                } => crate::tr_s!(
                     "errors.provider_closed_reason",
                     harness = harness,
                     reason = reason
-                )
-                .into_owned(),
+                ),
                 RuntimeError::ProviderClosed {
                     harness,
                     reason: None,
-                } => crate::tr!("errors.provider_closed", harness = harness).into_owned(),
+                } => crate::tr_s!("errors.provider_closed", harness = harness),
             };
             (RuntimeEventSeverity::Error, message)
         }
@@ -116,36 +110,34 @@ pub(super) fn present_runtime_event(event: &RuntimeEvent) -> PresentedRuntimeEve
             };
             let message = match notice {
                 RuntimeNotice::UsageLimitReached { harness } => {
-                    crate::tr!("notice.usage_limit_reached", harness = harness).into_owned()
+                    crate::tr_s!("notice.usage_limit_reached", harness = harness)
                 }
                 RuntimeNotice::TcodeUpdateAvailable { version } => {
-                    crate::tr!("notice.tcode_update_available", version = version).into_owned()
+                    crate::tr_s!("notice.tcode_update_available", version = version)
                 }
                 RuntimeNotice::SwitchedBranch { branch } => {
-                    crate::tr!("notice.switched_branch", branch = branch).into_owned()
+                    crate::tr_s!("notice.switched_branch", branch = branch)
                 }
                 RuntimeNotice::WorktreeSeeded {
                     copied_files,
                     skipped,
-                } => crate::tr!(
+                } => crate::tr_s!(
                     "notice.worktree_seeded",
                     copied = copied_files,
                     skipped = skipped.len()
-                )
-                .into_owned(),
+                ),
                 RuntimeNotice::WorktreeMergedFastForward => {
-                    crate::tr!("notice.worktree_merged_fast_forward").into_owned()
+                    crate::tr_s!("notice.worktree_merged_fast_forward")
                 }
                 RuntimeNotice::WorktreeMergedCommit => {
-                    crate::tr!("notice.worktree_merged_commit").into_owned()
+                    crate::tr_s!("notice.worktree_merged_commit")
                 }
                 RuntimeNotice::WorktreeMergeFailed { reason, detail } => match reason {
-                    MergeWorktreeFailure::Git => crate::tr!(
+                    MergeWorktreeFailure::Git => crate::tr_s!(
                         "notice.worktree_merge_git_error",
                         error = detail.as_deref().unwrap_or_default()
-                    )
-                    .into_owned(),
-                    _ => crate::tr!(match reason {
+                    ),
+                    _ => crate::tr_s!(match reason {
                         MergeWorktreeFailure::Missing => "notice.worktree_merge_missing",
                         MergeWorktreeFailure::DirtyWorktree =>
                             "notice.worktree_merge_dirty_worktree",
@@ -155,8 +147,7 @@ pub(super) fn present_runtime_event(event: &RuntimeEvent) -> PresentedRuntimeEve
                             "notice.worktree_merge_dirty_destination",
                         MergeWorktreeFailure::DivergedConflict => "notice.worktree_merge_conflict",
                         MergeWorktreeFailure::Git => unreachable!(),
-                    })
-                    .into_owned(),
+                    }),
                 },
             };
             (severity, message)
@@ -204,7 +195,7 @@ fn git_action_toast_titles(action: GitAction) -> (String, String) {
         GitAction::PublishBranch => ("git.toast.publishing", "git.toast.published"),
         GitAction::InitializeGit => ("git.toast.initializing", "git.toast.initialized"),
     };
-    (crate::tr!(a).into_owned(), crate::tr!(b).into_owned())
+    (crate::tr_s!(a), crate::tr_s!(b))
 }
 
 fn plugin_operation_name(target: &PluginOperationTarget) -> &str {
@@ -265,7 +256,7 @@ fn plugin_operation_toast_titles(target: &PluginOperationTarget) -> [String; 3] 
             ],
         ),
     };
-    keys.map(|key| crate::tr!(key, name = name).into_owned())
+    keys.map(|key| crate::tr_s!(key, name = name))
 }
 
 pub(super) fn present_runtime_toast(toast: &RuntimeToast) -> PresentedRuntimeToast {
@@ -277,14 +268,13 @@ pub(super) fn present_runtime_toast(toast: &RuntimeToast) -> PresentedRuntimeToa
                 .map(|update| update.provider)
                 .collect();
             let title = if let [update] = updates.as_slice() {
-                crate::tr!(
+                crate::tr_s!(
                     "providers.updates_available_one",
                     provider = update.provider.display_name(),
                     version = &update.version
                 )
-                .into_owned()
             } else {
-                crate::tr!("providers.updates_available_many", count = updates.len()).into_owned()
+                crate::tr_s!("providers.updates_available_many", count = updates.len())
             };
             return PresentedRuntimeToast {
                 disposition: RuntimeToastDisposition::Push,
@@ -312,18 +302,17 @@ pub(super) fn present_runtime_toast(toast: &RuntimeToast) -> PresentedRuntimeToa
                 crate::i18n::join_list(run.failed.iter().map(|provider| provider.display_name()));
             let title = if finished {
                 if run.failed.is_empty() {
-                    crate::tr!("providers.updated_count", count = run.completed).into_owned()
+                    crate::tr_s!("providers.updated_count", count = run.completed)
                 } else {
-                    crate::tr!(
+                    crate::tr_s!(
                         "providers.update_result",
                         updated = run.completed - run.failed.len(),
                         failed = run.failed.len(),
                         providers = &failed
                     )
-                    .into_owned()
                 }
             } else {
-                crate::tr!(
+                crate::tr_s!(
                     "providers.update_progress",
                     provider = run
                         .current
@@ -332,7 +321,6 @@ pub(super) fn present_runtime_toast(toast: &RuntimeToast) -> PresentedRuntimeToa
                     completed = run.completed,
                     total = run.total
                 )
-                .into_owned()
             };
             return PresentedRuntimeToast {
                 disposition: if finished {
@@ -352,9 +340,8 @@ pub(super) fn present_runtime_toast(toast: &RuntimeToast) -> PresentedRuntimeToa
                     ToastKind::Warning
                 },
                 title,
-                detail: (!failed.is_empty()).then(|| {
-                    crate::tr!("providers.update_failures", providers = failed).into_owned()
-                }),
+                detail: (!failed.is_empty())
+                    .then(|| crate::tr_s!("providers.update_failures", providers = failed)),
                 action: (!finished).then_some(RuntimeToastAction::CancelProviderUpdate),
                 progress: (!finished)
                     .then_some(100. * run.completed as f32 / run.total.max(1) as f32),
@@ -363,29 +350,27 @@ pub(super) fn present_runtime_toast(toast: &RuntimeToast) -> PresentedRuntimeToa
         RuntimeToast::ProviderUpdateCancelled { operation, run } => (
             RuntimeToastDisposition::Finish(*operation),
             ToastKind::Info,
-            crate::tr!(
+            crate::tr_s!(
                 "providers.update_stopped",
                 provider = run
                     .current
                     .map(|provider| provider.display_name())
                     .unwrap_or_default()
-            )
-            .into_owned(),
+            ),
             (!run.failed.is_empty()).then(|| {
-                crate::tr!(
+                crate::tr_s!(
                     "providers.update_failures",
                     providers = crate::i18n::join_list(
                         run.failed.iter().map(|provider| provider.display_name())
                     )
                 )
-                .into_owned()
             }),
             None,
         ),
         RuntimeToast::GitBusy => (
             RuntimeToastDisposition::Push,
             ToastKind::Warning,
-            crate::tr!("git.toast.busy").into_owned(),
+            crate::tr_s!("git.toast.busy"),
             None,
             None,
         ),
@@ -410,21 +395,21 @@ pub(super) fn present_runtime_toast(toast: &RuntimeToast) -> PresentedRuntimeToa
         } => (
             RuntimeToastDisposition::Finish(*operation),
             ToastKind::Error,
-            crate::tr!("git.toast.failed").into_owned(),
+            crate::tr_s!("git.toast.failed"),
             Some(detail.clone()),
             Some(RuntimeToastAction::RetryGit(retry.clone())),
         ),
         RuntimeToast::CommitMessageGenerated { message } => (
             RuntimeToastDisposition::Push,
             ToastKind::Info,
-            crate::tr!("git.toast.message_generated").into_owned(),
+            crate::tr_s!("git.toast.message_generated"),
             Some(message.clone()),
             None,
         ),
         RuntimeToast::CommitMessageFailed { detail } => (
             RuntimeToastDisposition::Push,
             ToastKind::Error,
-            crate::tr!("git.toast.failed").into_owned(),
+            crate::tr_s!("git.toast.failed"),
             Some(detail.clone()),
             None,
         ),
@@ -435,21 +420,21 @@ pub(super) fn present_runtime_toast(toast: &RuntimeToast) -> PresentedRuntimeToa
         } => (
             RuntimeToastDisposition::Start(*operation),
             ToastKind::Loading,
-            crate::tr!("providers.acp.installing", name = name).into_owned(),
+            crate::tr_s!("providers.acp.installing", name = name),
             None,
             Some(RuntimeToastAction::CancelAcpInstall(id.clone())),
         ),
         RuntimeToast::AcpInstallCancelled { operation, name } => (
             RuntimeToastDisposition::Finish(*operation),
             ToastKind::Info,
-            crate::tr!("providers.acp.install_cancelled", name = name).into_owned(),
+            crate::tr_s!("providers.acp.install_cancelled", name = name),
             None,
             None,
         ),
         RuntimeToast::AcpInstallSucceeded { operation, name } => (
             RuntimeToastDisposition::Finish(*operation),
             ToastKind::Success,
-            crate::tr!("providers.acp.installed_toast", name = name).into_owned(),
+            crate::tr_s!("providers.acp.installed_toast", name = name),
             None,
             None,
         ),
@@ -460,7 +445,7 @@ pub(super) fn present_runtime_toast(toast: &RuntimeToast) -> PresentedRuntimeToa
         } => (
             RuntimeToastDisposition::Finish(*operation),
             ToastKind::Error,
-            crate::tr!("providers.acp.install_failed", name = name).into_owned(),
+            crate::tr_s!("providers.acp.install_failed", name = name),
             Some(detail.clone()),
             None,
         ),
@@ -485,11 +470,10 @@ pub(super) fn present_runtime_toast(toast: &RuntimeToast) -> PresentedRuntimeToa
         } => (
             RuntimeToastDisposition::Finish(*operation),
             ToastKind::Info,
-            crate::tr!(
+            crate::tr_s!(
                 "providers.plugins.toast.cancelled",
                 name = plugin_operation_name(target)
-            )
-            .into_owned(),
+            ),
             None,
             None,
         ),

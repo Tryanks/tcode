@@ -27,7 +27,7 @@ const TILE_GAP: f32 = 8.;
 
 pub(crate) fn label(project: &Project) -> String {
     if project.quick_chat {
-        crate::tr!("sidebar.quick_chat").into_owned()
+        crate::tr_s!("sidebar.quick_chat")
     } else {
         project.name.clone()
     }
@@ -35,7 +35,7 @@ pub(crate) fn label(project: &Project) -> String {
 
 pub(crate) fn group_label(project: &Project) -> String {
     if project.quick_chat {
-        crate::tr!("sidebar.quick_chats").into_owned()
+        crate::tr_s!("sidebar.quick_chats")
     } else {
         project.name.clone()
     }
@@ -200,7 +200,7 @@ impl Picker {
                         this.entries = entries;
                     }
                     Err(error) => this.error = Some(error.message),
-                    _ => this.error = Some(crate::tr!("project_icon.load_failed").into_owned()),
+                    _ => this.error = Some(crate::tr_s!("project_icon.load_failed")),
                 }
                 cx.notify();
             });
@@ -253,7 +253,7 @@ impl Picker {
             let source = images::icon_thumbnail(self.store.read(cx).image_host(), path.clone());
             let arrived = crate::motion::image_arrival(
                 crate::motion::Clock::Element,
-                SharedString::from(format!("icon-thumbnail-{}", entry.name)),
+                crate::ss!("icon-thumbnail-{}", entry.name),
                 &source,
                 STEP,
                 window,
@@ -270,7 +270,7 @@ impl Picker {
                 })
                 .into_any_element()
         };
-        let id = SharedString::from(format!("icon-file-{}", entry.name));
+        let id = crate::ss!("icon-file-{}", entry.name);
         let (border, bg) = if is_selected {
             (cx.theme().primary, cx.theme().accent)
         } else {
@@ -368,7 +368,7 @@ impl Render for Picker {
             .read(cx)
             .remote_host_name()
             .map(str::to_owned)
-            .unwrap_or_else(|| crate::tr!("project_icon.this_machine").into_owned());
+            .unwrap_or_else(|| crate::tr_s!("project_icon.this_machine"));
         let matches: Rc<Vec<usize>> = Rc::new(
             (0..self.entries.len())
                 .filter(|&index| self.entries[index].name.to_lowercase().contains(&search))
@@ -447,12 +447,12 @@ impl Render for Picker {
                     ))
                     .child(
                         v_flex()
-                            .child(
-                                div()
-                                    .text_body(false, cx)
-                                    .child(crate::widgets::fade_text(self.project.name.clone())),
-                            )
-                            .child(div().text_secondary(false, cx).child(host)),
+                            .child(crate::typography::body(
+                                crate::widgets::fade_text(self.project.name.clone()),
+                                false,
+                                cx,
+                            ))
+                            .child(crate::typography::secondary(host, false, cx)),
                     ),
             )
             .child(
@@ -552,15 +552,15 @@ impl Render for Picker {
                     )
                 },
             )
-            .child(
-                div().text_secondary(false, cx).child(
-                    self.entries
-                        .iter()
-                        .find(|entry| Some(&entry.path) == selected.as_ref())
-                        .map(|entry| entry.name.clone())
-                        .unwrap_or_else(|| crate::tr!("project_icon.hint").into_owned()),
-                ),
-            )
+            .child(crate::typography::secondary(
+                self.entries
+                    .iter()
+                    .find(|entry| Some(&entry.path) == selected.as_ref())
+                    .map(|entry| entry.name.clone())
+                    .unwrap_or_else(|| crate::tr_s!("project_icon.hint")),
+                false,
+                cx,
+            ))
             .child(
                 h_flex()
                     .gap_2()

@@ -84,7 +84,7 @@ pub(crate) fn plan_block(
         CardTone::Neutral
     };
     let subtitle = (!expanded).then(|| plan_preview(text)).flatten();
-    let toggle_id = SharedString::from(format!("plan-toggle-{id}"));
+    let toggle_id = crate::ss!("plan-toggle-{id}");
     let toggle_selector = format!("plan-toggle-{id}");
     let chevron = Icon::new(if expanded {
         IconName::ChevronDown
@@ -107,7 +107,7 @@ pub(crate) fn plan_block(
                 .on_click(on_toggle)
                 .child(event_card::icon_tile(IconName::Map, cx))
                 .child(event_card::header_text(
-                    crate::tr!("chat.plan_title").into_owned(),
+                    crate::tr_s!("chat.plan_title"),
                     subtitle,
                     cx,
                 ))
@@ -119,7 +119,7 @@ pub(crate) fn plan_block(
         for option in decision.options {
             let on_choose = decision.on_choose.clone();
             let option_id = option.id.clone();
-            let button = Button::new(SharedString::from(format!("plan-option-{}", option.id)))
+            let button = Button::new(crate::ss!("plan-option-{}", option.id))
                 .motion(&motion)
                 .chip()
                 .touch(compact)
@@ -145,7 +145,7 @@ pub(crate) fn plan_block(
                     .flex_1()
                     .min_w_0()
                     .text_secondary(compact, cx)
-                    .child(crate::tr!("chat.plan_feedback_hint").into_owned()),
+                    .child(crate::tr!("chat.plan_feedback_hint")),
             )
             .child(choices)
     });
@@ -153,7 +153,7 @@ pub(crate) fn plan_block(
         menu_items(menu, window, cx)
     };
     event_card::event_card(tone, cx)
-        .id(SharedString::from(format!("plan-{id}")))
+        .id(crate::ss!("plan-{id}"))
         .debug_selector({
             let id = id.to_owned();
             move || format!("plan-card-{id}")

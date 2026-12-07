@@ -75,7 +75,7 @@ struct Search<'a> {
 impl ToolView for Search<'_> {
     fn header(&self, _call: &Call<'_>, _cwd: &Path) -> Header {
         let count = (!self.links.is_empty())
-            .then(|| Chip::Count(crate::tr!("tools.links", count = self.links.len()).into_owned()));
+            .then(|| Chip::Count(crate::tr_s!("tools.links", count = self.links.len())));
         search_item_header(self.query).chip(count)
     }
 
@@ -127,11 +127,11 @@ impl ToolView for Search<'_> {
                 .on_click(move |_, _, cx| cx.open_url(&url))
                 .context_menu(move |menu, _, _| {
                     menu.menu(
-                        crate::tr!("chat.open").into_owned(),
+                        crate::tr_s!("chat.open"),
                         Box::new(OpenUrl(menu_url.clone())),
                     )
                     .menu(
-                        crate::tr!("tools.copy_url").into_owned(),
+                        crate::tr_s!("tools.copy_url"),
                         Box::new(CopyText(menu_url.clone())),
                     )
                 })

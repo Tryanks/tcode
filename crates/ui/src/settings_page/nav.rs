@@ -73,7 +73,7 @@ impl SettingsPage {
     pub(super) fn group_caption(&self, group: SectionGroup, cx: &mut Context<Self>) -> AnyElement {
         let (label, selector) = match group {
             SectionGroup::Device => (
-                crate::tr!("settings.this_device").into_owned(),
+                crate::tr_s!("settings.this_device"),
                 "settings-device-caption",
             ),
             SectionGroup::Machine if self.settings_hosts(cx).len() > 1 => {
@@ -83,8 +83,8 @@ impl SettingsPage {
                 let name = crate::machines::own_name(&self.store, cx);
                 let label = self.store.read(cx).space_label().unwrap_or_else(|| {
                     name.map_or_else(
-                        || crate::tr!("settings.machine_settings_fallback").into_owned(),
-                        |name| crate::tr!("settings.machine_settings", name = name).into_owned(),
+                        || crate::tr_s!("settings.machine_settings_fallback"),
+                        |name| crate::tr_s!("settings.machine_settings", name = name),
                     )
                 });
                 (label, "settings-machine-caption")
@@ -138,7 +138,7 @@ impl SettingsPage {
                 "settings-host-popover",
                 "settings-host-menu",
                 200.,
-                crate::tr!("settings.choose_host").into_owned().into(),
+                crate::tr!("settings.choose_host").into(),
                 options,
                 self.window_state.read(cx).compact,
                 |host, _, cx| crate::shell::choose_settings_host(host, cx),

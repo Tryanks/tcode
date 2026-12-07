@@ -160,18 +160,21 @@ pub(super) fn summary(rail: &RailView, _cx: &App) -> Option<SharedString> {
     let mut parts = Vec::new();
     match (commands.running, commands.total) {
         (0, 0) => {}
-        (0, 1) => parts.push(crate::tr!("rail.commands_one").into_owned()),
-        (0, total) => parts.push(crate::tr!("rail.commands", count = total).into_owned()),
-        (running, _) => {
-            parts.push(crate::tr!("rail.commands_running", count = running).into_owned())
-        }
+        (0, 1) => parts.push(crate::tr_s!("rail.commands_one")),
+        (0, total) => parts.push(crate::tr_s!("rail.commands", count = total)),
+        (running, _) => parts.push(crate::tr_s!("rail.commands_running", count = running)),
     }
     if commands.background > 0 {
-        parts
-            .push(crate::tr!("rail.commands_background", count = commands.background).into_owned());
+        parts.push(crate::tr_s!(
+            "rail.commands_background",
+            count = commands.background
+        ));
     }
     if commands.failed > 0 {
-        parts.push(crate::tr!("rail.commands_failed", count = commands.failed).into_owned());
+        parts.push(crate::tr_s!(
+            "rail.commands_failed",
+            count = commands.failed
+        ));
     }
     (!parts.is_empty()).then(|| parts.join(" · ").into())
 }
@@ -339,7 +342,7 @@ fn row(
         }
         Mark::Running => line.started_ms.map(|since| {
             crate::widgets::clock::Clock::since(
-                SharedString::from(format!("rail-command-elapsed-{key}")),
+                crate::ss!("rail-command-elapsed-{key}"),
                 store.read(cx).host_moment_here(since),
                 |elapsed| crate::chat::model::format_elapsed_seconds(elapsed).into(),
             )
@@ -397,7 +400,7 @@ fn row(
     let selector = key.clone();
     crate::material::accessible_clickable(
         h_flex(),
-        SharedString::from(format!("rail-command-{key}")),
+        crate::ss!("rail-command-{key}"),
         Role::Button,
         label,
         cx,
@@ -466,7 +469,7 @@ fn mark(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let id = SharedString::from(format!("rail-command-mark-{key}"));
+    let id = crate::ss!("rail-command-mark-{key}");
     let glyph = match mark {
         Mark::Running => Glyph::Spinner,
         Mark::Background if !ended => Glyph::Breathing,
@@ -484,7 +487,7 @@ fn mark(
                 Glyph::Spinner => return Spinner::new().color(theme.primary).into_any_element(),
                 Glyph::Breathing => {
                     return div()
-                        .id(SharedString::from(format!("{id}-background")))
+                        .id(crate::ss!("{id}-background"))
                         .flex_none()
                         .child(crate::widgets::breathing::BreathingDot::new(theme.primary))
                         .with_tooltip(|_, _| Tooltip::new(crate::tr!("tools.status.background")))
@@ -499,14 +502,7 @@ fn mark(
                 Mark::Declined => (IconName::Ban, theme.muted_foreground),
                 Mark::Background => (IconName::CircleQuestionMark, theme.muted_foreground),
             };
-            crate::motion::status_icon(
-                SharedString::from(format!("{id}-icon")),
-                icon,
-                color,
-                STEP,
-                window,
-                cx,
-            )
+            crate::motion::status_icon(crate::ss!("{id}-icon"), icon, color, STEP, window, cx)
         },
     )
 }

@@ -167,7 +167,7 @@ pub(super) fn image_with_actions<E: IntoElement>(
     } else if let Some(link) = &link {
         link.url.to_string()
     } else {
-        crate::tr!("markdown.open_image").into_owned()
+        crate::tr_s!("markdown.open_image")
     };
     let role = if has_link { Role::Link } else { Role::Button };
     let image = crate::material::accessible_clickable(img(source.clone()), ix, role, label, cx)

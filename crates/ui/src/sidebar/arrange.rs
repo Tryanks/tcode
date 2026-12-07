@@ -939,10 +939,10 @@ impl SessionsSidebar {
     ) -> gpui::AnyElement {
         let drag = self.drag.as_ref().filter(|drag| drag.scope == scope);
         let targeted = drag.map(|drag| drag.target(scope.as_ref()) == Some(section));
-        let id = SharedString::from(format!("drag-boundary-{section:?}"));
+        let id = crate::ss!("drag-boundary-{section:?}");
         let shown = crate::motion::shown(id.clone(), targeted.filter(|_| !empty), STEP, window, cx);
         let target = crate::motion::shown(
-            SharedString::from(format!("drag-boundary-target-{section:?}")),
+            crate::ss!("drag-boundary-target-{section:?}"),
             targeted.filter(|_| empty).map(|_| ()),
             STEP,
             window,
@@ -1173,10 +1173,9 @@ impl SessionsSidebar {
                             self.arrange_list_state.clone(),
                             cx.processor(move |this, index: usize, window, cx| {
                                 let factor = folds.get(index).copied().unwrap_or(1.);
-                                let key =
-                                    SharedString::from(format!("arrange-{}", rows[index].key()));
+                                let key = crate::ss!("arrange-{}", rows[index].key());
                                 let folded = this.fold_row(
-                                    SharedString::from(format!("{key}-fold")),
+                                    crate::ss!("{key}-fold"),
                                     factor,
                                     window,
                                     cx,
@@ -1207,10 +1206,7 @@ impl SessionsSidebar {
             .and_then(|drag| drag.target(scope.as_ref()));
         let mut caption_color = |section: ThreadSection| {
             transition(
-                (
-                    SharedString::from(format!("arrange-caption-{section:?}")),
-                    "color",
-                ),
+                (crate::ss!("arrange-caption-{section:?}"), "color"),
                 if target == Some(section) {
                     cx.theme().primary
                 } else {
@@ -1338,7 +1334,7 @@ impl SessionsSidebar {
         );
         let handle = crate::material::accessible_clickable(
             div(),
-            SharedString::from(format!("arrange-handle-{name}")),
+            crate::ss!("arrange-handle-{name}"),
             Role::Button,
             crate::tr!("sidebar.arrange_handle", title = meta.title.clone()),
             cx,
@@ -1367,7 +1363,7 @@ impl SessionsSidebar {
             None => handle,
         };
         crate::material::list_row(
-            SharedString::from(format!("arrange-row-{name}")),
+            crate::ss!("arrange-row-{name}"),
             meta.title.clone().into(),
             cx,
         )

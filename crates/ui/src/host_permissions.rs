@@ -120,15 +120,17 @@ impl Render for HostPermissions {
                             );
                         }
                         if let Some(host) = self.store.read(cx).remote_host_name() {
-                            body = body.child(div().text_secondary(compact, cx).child(
-                                crate::tr!("permissions.manage_on_host", host = host).into_owned(),
+                            body = body.child(crate::typography::secondary(
+                                crate::tr!("permissions.manage_on_host", host = host),
+                                compact,
+                                cx,
                             ));
                         }
-                        body = body.child(
-                            div()
-                                .text_secondary(compact, cx)
-                                .child(crate::tr!("permissions.restart_on_host")),
-                        );
+                        body = body.child(crate::typography::secondary(
+                            crate::tr!("permissions.restart_on_host"),
+                            compact,
+                            cx,
+                        ));
                     }
                     Some(Ok(ComputerUsePermissions::NotRequired)) => {
                         body = body.child(crate::tr!("permissions.not_required"));
@@ -143,7 +145,7 @@ impl Render for HostPermissions {
                                     .text_color(cx.theme().danger_foreground)
                                     .child(crate::tr!("permissions.check_failed")),
                             )
-                            .child(div().text_secondary(compact, cx).child(error.clone()));
+                            .child(crate::typography::secondary(error.clone(), compact, cx));
                     }
                     None => {
                         body = body.child(crate::tr!(if *connected {

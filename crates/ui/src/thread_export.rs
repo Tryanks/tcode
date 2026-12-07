@@ -48,12 +48,11 @@ fn open_delivery_dialog(
     cx: &mut App,
 ) {
     let name = artifact.suggested_name.clone();
-    let summary = crate::tr!(
+    let summary = crate::tr_s!(
         "export.ready",
         name = name.clone(),
         size = format_size(artifact.bytes.len() as u64)
-    )
-    .into_owned();
+    );
     let can_download = store.read(cx).supports_artifact_delivery();
     window.open_dialog(cx, move |builder, _, _| {
         let summary = summary.clone();
@@ -64,7 +63,7 @@ fn open_delivery_dialog(
         let directory = directory.clone();
         builder
             .sheet()
-            .title(crate::tr!("export.title").into_owned())
+            .title(crate::tr_s!("export.title"))
             .content(move |content, _, cx| {
                 content.child(
                     v_flex().gap_1().child(

@@ -185,7 +185,7 @@ pub(crate) fn render_steps(
     let mut seen = std::collections::HashMap::<&str, usize>::new();
     let keyed = steps.iter().map(|step| {
         let repeat = seen.entry(step.step.as_str()).or_default();
-        let key = SharedString::from(format!("{repeat}:{}", step.step));
+        let key = crate::ss!("{repeat}:{}", step.step);
         *repeat += 1;
         (key, step.clone())
     });
@@ -208,8 +208,8 @@ fn render_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> 
     let foreground = cx.theme().foreground;
     let primary = cx.theme().primary;
     let status = step.status;
-    let marker_id = SharedString::from(format!("plan-step-marker-{key}"));
-    let text_id = SharedString::from(format!("plan-step-text-{key}"));
+    let marker_id = crate::ss!("plan-step-marker-{key}");
+    let text_id = crate::ss!("plan-step-text-{key}");
     let marker = crate::motion::Sampled::new(move |window, cx| {
         crate::motion::cross_fade_part(marker_id, status, STEP, window, cx, move |status, _, _| {
             match status {
@@ -244,7 +244,7 @@ fn render_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> 
 
     let key = key.clone();
     h_flex()
-        .id(SharedString::from(format!("plan-step-{key}")))
+        .id(crate::ss!("plan-step-{key}"))
         .debug_selector(move || format!("plan-step-{key}"))
         .w_full()
         .py_1()
@@ -270,7 +270,7 @@ fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &Ap
     let (muted, foreground, primary) = (theme.muted_foreground, theme.foreground, theme.primary);
     let status = step.status;
     let completed = status == PlanStepStatus::Completed;
-    let text_id = SharedString::from(format!("plan-step-text-{key}"));
+    let text_id = crate::ss!("plan-step-text-{key}");
     let label = step.step.clone();
     let text = crate::motion::Sampled::new(move |window, cx| {
         let color = gpui_base::motion::transition(
@@ -292,7 +292,7 @@ fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &Ap
             .child(label)
             .into_any_element()
     });
-    let spinner_id = SharedString::from(format!("plan-step-spinner-{key}"));
+    let spinner_id = crate::ss!("plan-step-spinner-{key}");
     let line_height = if compact {
         cx.theme().tokens.typography.md.line_height
     } else {
@@ -315,7 +315,7 @@ fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &Ap
 
     let key = key.clone();
     h_flex()
-        .id(SharedString::from(format!("plan-step-{key}")))
+        .id(crate::ss!("plan-step-{key}"))
         .debug_selector(move || format!("plan-step-{key}"))
         .w_full()
         .py_1()

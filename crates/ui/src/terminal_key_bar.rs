@@ -236,21 +236,21 @@ impl Render for TerminalKeyBar {
             .child(self.key_button(
                 "terminal-key-escape",
                 "Esc",
-                crate::tr!("terminal.key_escape").into_owned(),
+                crate::tr_s!("terminal.key_escape"),
                 TerminalKey::Escape,
                 cx,
             ))
             .child(self.key_button(
                 "terminal-key-tab",
                 "Tab",
-                crate::tr!("terminal.key_tab").into_owned(),
+                crate::tr_s!("terminal.key_tab"),
                 TerminalKey::Tab,
                 cx,
             ))
             .child(self.modifier_button(
                 "terminal-key-control",
                 "Ctrl",
-                crate::tr!("terminal.key_control").into_owned(),
+                crate::tr_s!("terminal.key_control"),
                 self.encoder.modifiers.control,
                 true,
                 cx,
@@ -258,7 +258,7 @@ impl Render for TerminalKeyBar {
             .child(self.modifier_button(
                 "terminal-key-alt",
                 "Alt",
-                crate::tr!("terminal.key_alt").into_owned(),
+                crate::tr_s!("terminal.key_alt"),
                 self.encoder.modifiers.alt,
                 false,
                 cx,
@@ -286,13 +286,7 @@ impl Render for TerminalKeyBar {
         ];
         let mut tail = h_flex().flex_none().pr(px(material::COMPACT_PAGE_INSET));
         for (id, label, translation, key) in arrows {
-            tail = tail.child(self.key_button(
-                id,
-                label,
-                crate::tr!(translation).into_owned(),
-                key,
-                cx,
-            ));
+            tail = tail.child(self.key_button(id, label, crate::tr_s!(translation), key, cx));
         }
 
         for (id, label, translation, key) in [
@@ -309,20 +303,14 @@ impl Render for TerminalKeyBar {
                 TerminalKey::Control('d'),
             ),
         ] {
-            tail = tail.child(self.key_button(
-                id,
-                label,
-                crate::tr!(translation).into_owned(),
-                key,
-                cx,
-            ));
+            tail = tail.child(self.key_button(id, label, crate::tr_s!(translation), key, cx));
         }
 
         for (id, symbol) in SYMBOL_KEYS {
             tail = tail.child(self.key_button(
                 id,
                 symbol.to_string(),
-                crate::tr!("terminal.key_symbol", symbol = symbol).into_owned(),
+                crate::tr_s!("terminal.key_symbol", symbol = symbol),
                 TerminalKey::Symbol(symbol),
                 cx,
             ));

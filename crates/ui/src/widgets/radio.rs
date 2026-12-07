@@ -182,7 +182,7 @@ fn option_row(
                 .children(
                     option
                         .description
-                        .map(|text| div().text_secondary(compact, cx).child(text)),
+                        .map(|text| crate::typography::secondary(text, compact, cx)),
                 ),
         )
         .into_any_element()

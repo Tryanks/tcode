@@ -926,17 +926,18 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> Option<HostKey> {
         let name = match &target {
-            AttachmentTarget::Local => crate::tr!("hosts.this_computer").into_owned(),
+            AttachmentTarget::Local => crate::tr_s!("hosts.this_computer"),
             AttachmentTarget::Remote(host) => host.title().to_owned(),
         };
         let open = match Attachment::open(target, local, self.client.clone(), cx) {
             Ok(open) => open?,
             Err(error) => {
                 window.push_notification(
-                    Notification::error(
-                        crate::tr!("errors.outbox_unreadable", host = name, error = error)
-                            .into_owned(),
-                    ),
+                    Notification::error(crate::tr!(
+                        "errors.outbox_unreadable",
+                        host = name,
+                        error = error
+                    )),
                     cx,
                 );
                 return None;

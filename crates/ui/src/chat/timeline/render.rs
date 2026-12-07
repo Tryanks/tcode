@@ -227,12 +227,11 @@ impl TimelineView {
                         unreachable!();
                     };
                     let label = match reason.as_deref() {
-                        Some(reason) => crate::tr!(
+                        Some(reason) => crate::tr_s!(
                             "chat.plan_mode_entered_reason",
                             reason = crate::chat::model::one_line(reason)
-                        )
-                        .into_owned(),
-                        None => crate::tr!("chat.plan_mode_entered").into_owned(),
+                        ),
+                        None => crate::tr_s!("chat.plan_mode_entered"),
                     };
                     let key = format!("plan-mode-entered-{}", entry.id);
                     let said = components::notices::Said {
@@ -549,7 +548,7 @@ impl TimelineView {
                 .map(|start| self.workspace_store.read(cx).host_moment_here(start));
             let turn = turn.clone();
             trailing = true;
-            let status_key = SharedString::from(format!("turn-status-{number}"));
+            let status_key = crate::ss!("turn-status-{number}");
             self.shared.arrive(
                 &status_key,
                 &SharedString::from(row.identity.to_string()),
@@ -1055,7 +1054,7 @@ impl TimelineView {
             })
             .collect();
         let steer = steering.map(|steering| {
-            let key = SharedString::from(format!("steer-{entry_id}"));
+            let key = crate::ss!("steer-{entry_id}");
             let site = SharedString::new_static(match steering {
                 SteeringStatus::Pending => "trailer",
                 SteeringStatus::Accepted => "flow",
@@ -1379,7 +1378,7 @@ impl TimelineView {
         let exists = glyph.is_some();
         let store = self.workspace_store.clone();
         let host = self.agent_host(cx);
-        let origin = SharedString::from(format!("callback-{key}"));
+        let origin = crate::ss!("callback-{key}");
         let beside = machine.is_none();
         let on_open = exists.then(|| {
             let origin = origin.clone();
@@ -1472,11 +1471,10 @@ impl TimelineView {
             return Some(match waits {
                 Some(false) => CallbackRequest::Gone,
                 _ => CallbackRequest::Elsewhere(
-                    crate::tr!(
+                    crate::tr_s!(
                         "machines.dispatch.answer_there",
                         machine = machine.name.as_str()
                     )
-                    .into_owned()
                     .into(),
                 ),
             });
@@ -1827,7 +1825,7 @@ impl TimelineView {
             let segment_counts = work_log_counts(folded);
             let mut capsule_label = work_log_capsule_label(&segment_counts, folded.len());
             if capsule_label.is_empty() {
-                capsule_label = crate::tr!("chat.work_log").into_owned();
+                capsule_label = crate::tr_s!("chat.work_log");
             }
             if running_in_folded > 0 {
                 let running_label = crate::tr!("chat.work_log_running", count = running_in_folded);
@@ -2024,7 +2022,7 @@ impl TimelineView {
         ) {
             return row;
         }
-        let key = SharedString::from(format!("activity-{}", entry.id));
+        let key = crate::ss!("activity-{}", entry.id);
         self.shared
             .arrive(&key, &SharedString::new_static(site), cx);
         self.shared.element(key, row).into_any_element()
@@ -2229,7 +2227,7 @@ impl TimelineView {
                 cx,
             )
             .unwrap_or(false);
-        let label = crate::tr!("chat.copy_output").into_owned();
+        let label = crate::tr_s!("chat.copy_output");
         let whole_output = (elided && copy.iter().any(|(item, _)| *item == label)).then(|| {
             copy.retain(|(item, _)| *item != label);
             (
@@ -2337,7 +2335,7 @@ impl TimelineView {
         let selector = item.clone();
         let chat = self.chat.clone();
         h_flex()
-            .id(SharedString::from(format!("background-link-{item_id}")))
+            .id(crate::ss!("background-link-{item_id}"))
             .debug_selector(move || format!("background-link-{selector}"))
             .flex_none()
             .gap_0p5()
@@ -2362,13 +2360,13 @@ impl TimelineView {
         let selector = item.clone();
         let store = self.workspace_store.clone();
         let session_id = self.session_id.clone();
-        Button::new(SharedString::from(format!("move-to-background-{item_id}")))
+        Button::new(crate::ss!("move-to-background-{item_id}"))
             .motion(&self.motion)
             .debug_selector(move || format!("move-to-background-{selector}"))
             .ghost()
             .xsmall()
             .focusable(false)
-            .label(crate::tr!("background.move").into_owned())
+            .label(crate::tr!("background.move"))
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 if let Some(session_id) = session_id.clone() {
@@ -2626,22 +2624,19 @@ impl TimelineView {
                         Ok(tcode_protocol::CommandResponse::PullRequestLinked {
                             key,
                             already_linked,
-                        }) => crate::overlay::Notification::info(
-                            crate::tr!(
-                                if already_linked {
-                                    "pull_requests.already_linked"
-                                } else {
-                                    "pull_requests.linked_toast"
-                                },
-                                number = key.number.to_string()
-                            )
-                            .into_owned(),
-                        ),
+                        }) => crate::overlay::Notification::info(crate::tr!(
+                            if already_linked {
+                                "pull_requests.already_linked"
+                            } else {
+                                "pull_requests.linked_toast"
+                            },
+                            number = key.number.to_string()
+                        )),
                         Ok(_) => return,
-                        Err(error) => crate::overlay::Notification::error(
-                            crate::tr!("pull_requests.link_failed", reason = error.message)
-                                .into_owned(),
-                        ),
+                        Err(error) => crate::overlay::Notification::error(crate::tr!(
+                            "pull_requests.link_failed",
+                            reason = error.message
+                        )),
                     },
                     cx,
                 )

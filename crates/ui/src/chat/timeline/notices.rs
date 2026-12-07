@@ -138,7 +138,7 @@ impl TimelineView {
         }
         let said = crate::i18n::join_list(counted.into_iter().map(|(label, count)| {
             if count > 1 {
-                crate::tr!("chat.control_action_times", action = label, count = count).into_owned()
+                crate::tr_s!("chat.control_action_times", action = label, count = count)
             } else {
                 label
             }
@@ -274,12 +274,11 @@ impl TimelineView {
             .as_deref()
             .filter(|reason| !reason.is_empty())
             .map(|reason| {
-                crate::tr!(
+                crate::tr_s!(
                     "chat.model_rerouted",
                     harness = harness.as_str(),
                     reason = reason
                 )
-                .into_owned()
             });
         let back = from
             .clone()
@@ -288,7 +287,7 @@ impl TimelineView {
             .filter(|(from, meta)| meta.model.as_deref() != Some(from.as_str()))
             .zip(self.session_id.clone())
             .map(|((from, meta), session_id)| {
-                let label = crate::tr!("chat.model_switch_back", model = name(&from)).into_owned();
+                let label = crate::tr_s!("chat.model_switch_back", model = name(&from));
                 let (provider, profile_id, acp_agent_id) = (
                     meta.provider,
                     meta.profile_id.clone(),

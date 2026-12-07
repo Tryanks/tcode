@@ -136,9 +136,7 @@ impl MediaSlots {
 }
 
 fn failed(error: impl std::fmt::Display) -> SharedString {
-    crate::tr!("html.picture_failed", error = error)
-        .into_owned()
-        .into()
+    crate::tr_s!("html.picture_failed", error = error).into()
 }
 
 pub(crate) fn draw_svg(xml: &str, scale: f32, renderer: &SvgRenderer) -> Drawn {
@@ -452,7 +450,7 @@ pub(crate) fn draw_data_image(data_uri: &str, renderer: &SvgRenderer) -> Drawn {
     let (meta, payload) = data_uri
         .strip_prefix("data:")
         .and_then(|rest| rest.split_once(','))
-        .ok_or_else(|| crate::tr!("html.data_uri_malformed").into_owned())?;
+        .ok_or_else(|| crate::tr_s!("html.data_uri_malformed"))?;
     let meta_lower = meta.to_ascii_lowercase();
     let bytes = if meta_lower.contains(";base64") {
         base64::engine::general_purpose::STANDARD
@@ -476,9 +474,7 @@ pub(crate) fn draw_data_image(data_uri: &str, renderer: &SvgRenderer) -> Drawn {
     };
     let (w, h) = reader()?.into_dimensions().map_err(failed)?;
     if w as f32 * h as f32 > raster::MAX_PIXELS {
-        return Err(crate::tr!("html.image_too_large", width = w, height = h)
-            .into_owned()
-            .into());
+        return Err(crate::tr_s!("html.image_too_large", width = w, height = h).into());
     }
     let mut bgra = reader()?.decode().map_err(failed)?.into_rgba8();
     for pixel in bgra.as_chunks_mut::<4>().0 {

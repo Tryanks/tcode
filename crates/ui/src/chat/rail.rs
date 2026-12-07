@@ -632,7 +632,7 @@ impl RailView {
         let fit = card.fit(self, cx);
         let body = card.body(self, window, cx).map(|body| {
             div()
-                .id(SharedString::from(format!("rail-card-body-{key}")))
+                .id(crate::ss!("rail-card-body-{key}"))
                 .relative()
                 .size_full()
                 .opacity(presence)

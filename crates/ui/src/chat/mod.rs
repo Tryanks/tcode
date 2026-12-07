@@ -891,12 +891,11 @@ impl ChatView {
             );
             let status = (failure.is_some() || !acknowledged).then(|| {
                 let line = failure.clone().unwrap_or_else(|| {
-                    crate::tr!(if waiting {
+                    crate::tr_s!(if waiting {
                         "chat.waiting_connection"
                     } else {
                         "chat.sending"
                     })
-                    .into_owned()
                 });
                 (line, failure.is_some())
             });
@@ -929,7 +928,7 @@ impl ChatView {
                             .justify_end()
                             .gap_2()
                             .child(
-                                Button::new(SharedString::from(format!("retry-{key}")))
+                                Button::new(crate::ss!("retry-{key}"))
                                     .motion(&motion)
                                     .ghost()
                                     .small()
@@ -942,7 +941,7 @@ impl ChatView {
                                     }),
                             )
                             .child(
-                                Button::new(SharedString::from(format!("discard-{key}")))
+                                Button::new(crate::ss!("discard-{key}"))
                                     .motion(&motion)
                                     .ghost()
                                     .small()
@@ -958,7 +957,7 @@ impl ChatView {
                 });
             delivery_rows.push(
                 v_flex()
-                    .id(SharedString::from(format!("delivery-{key}")))
+                    .id(crate::ss!("delivery-{key}"))
                     .debug_selector(|| "pending-delivery-bubble".into())
                     .w_full()
                     .max_w(px(CONTENT_MAX_WIDTH))

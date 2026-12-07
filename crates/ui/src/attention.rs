@@ -56,9 +56,7 @@ impl Notices {
         let notification = SystemNotification {
             tag: tag.clone(),
             title: meta.title.clone().into(),
-            body: crate::tr!("attention.waiting", harness = read.harness_name_of(meta))
-                .into_owned()
-                .into(),
+            body: crate::tr_s!("attention.waiting", harness = read.harness_name_of(meta)).into(),
             actions: Vec::new(),
         };
         if !cx.has_global::<Self>() {

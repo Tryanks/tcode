@@ -120,7 +120,7 @@ fn nav_subtitle(text: impl Into<SharedString>, cx: &App) -> AnyElement {
 }
 
 fn compact_label(key: &str) -> String {
-    crate::tr!(format!("mobile.{key}")).into_owned()
+    crate::tr_s!(format!("mobile.{key}"))
 }
 
 impl AppShell {
@@ -441,7 +441,7 @@ impl AppShell {
     pub(super) fn machines_action(&self, cx: &mut Context<Self>) -> AnyElement {
         nav_icon_button(
             "compact-machines",
-            crate::tr!("hosts.title").into_owned(),
+            crate::tr_s!("hosts.title"),
             IconName::Monitor,
         )
         .debug_selector(|| "compact-machines".into())
@@ -452,7 +452,7 @@ impl AppShell {
     pub(super) fn palette_action(&self, cx: &mut Context<Self>) -> AnyElement {
         nav_icon_button(
             "compact-open-palette",
-            crate::tr!("sidebar.search").into_owned(),
+            crate::tr_s!("sidebar.search"),
             IconName::Search,
         )
         .debug_selector(|| "compact-open-palette".into())
@@ -473,7 +473,7 @@ impl AppShell {
             .debug_selector(|| "hosts-page".into())
             .child(nav_bar(
                 back,
-                crate::tr!("hosts.title").into_owned().into(),
+                crate::tr!("hosts.title").into(),
                 None,
                 self.column
                     .as_ref()
@@ -497,7 +497,7 @@ impl AppShell {
         page_surface(window, cx)
             .child(nav_bar(
                 back,
-                crate::tr!("hosts.pair.page_title").into_owned().into(),
+                crate::tr!("hosts.pair.page_title").into(),
                 None,
                 vec![],
                 window,
@@ -547,19 +547,19 @@ impl AppShell {
         let title = if destination == Destination::SettingsSection
             && self.destination(cx) == Destination::SettingsThreadRules
         {
-            crate::tr!("settings.threads").into_owned().into()
+            crate::tr!("settings.threads").into()
         } else if destination == Destination::SettingsSection
             && self.destination(cx) == Destination::SettingsSourceControlHost
         {
-            crate::tr!("settings.source_control").into_owned().into()
+            crate::tr!("settings.source_control").into()
         } else if destination == Destination::SettingsSection
             && self.destination(cx) == Destination::SettingsHarness
         {
-            crate::tr!("settings.providers").into_owned().into()
+            crate::tr!("settings.providers").into()
         } else if detail {
             settings.read(cx).section_title(cx)
         } else {
-            crate::tr!("settings.title").into_owned().into()
+            crate::tr!("settings.title").into()
         };
         let body = settings.update(cx, |page, cx| {
             if detail {
@@ -622,7 +622,7 @@ impl AppShell {
                 .debug_selector(|| "compact-threads-page".into())
                 .child(nav_bar(
                     back,
-                    crate::tr!("mobile.threads").into_owned().into(),
+                    crate::tr!("mobile.threads").into(),
                     None,
                     vec![],
                     window,
@@ -649,7 +649,7 @@ impl AppShell {
                             crate::remote::connection_label(&store.connection_state()).into()
                         }),
                     ),
-                    None => (crate::tr!("mobile.threads").into_owned().into(), None),
+                    None => (crate::tr!("mobile.threads").into(), None),
                 },
             };
         let sidebar = self.sidebar.clone();
@@ -723,7 +723,7 @@ impl AppShell {
             .justify_center()
             .gap(cx.theme().tokens.spacing.md)
             .px(px(crate::material::COMPACT_PAGE_INSET))
-            .child(div().text_title(cx).child(crate::tr!("mobile.no_hosts")))
+            .child(crate::typography::title(crate::tr!("mobile.no_hosts"), cx))
             .child(
                 div()
                     .text_secondary(self.compact(cx), cx)
@@ -905,7 +905,7 @@ impl AppShell {
                     self.palette_action(cx),
                     nav_icon_button(
                         "compact-panels",
-                        crate::tr!("chat.panels").into_owned(),
+                        crate::tr_s!("chat.panels"),
                         IconName::PanelRight,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -968,35 +968,31 @@ impl AppShell {
         });
         let shell = cx.entity();
         let segments = [
-            (
-                "terminal",
-                crate::tr!("terminal.title").into_owned(),
-                terminal,
-            ),
+            ("terminal", crate::tr_s!("terminal.title"), terminal),
             (
                 "diff",
-                crate::tr!("diff.title").into_owned(),
+                crate::tr_s!("diff.title"),
                 selected_panel.map_or(!terminal && panel.right_tab == RightTab::Diff, |id| {
                     id == "diff"
                 }),
             ),
             (
                 "plan",
-                crate::tr!("tasks.tab").into_owned(),
+                crate::tr_s!("tasks.tab"),
                 selected_panel.map_or(!terminal && panel.right_tab == RightTab::Plan, |id| {
                     id == "plan"
                 }),
             ),
             (
                 "agents",
-                crate::tr!("agents.title").into_owned(),
+                crate::tr_s!("agents.title"),
                 selected_panel.map_or(!terminal && panel.right_tab == RightTab::Agents, |id| {
                     id == "agents"
                 }),
             ),
             (
                 "pr",
-                crate::tr!("pull_requests.title").into_owned(),
+                crate::tr_s!("pull_requests.title"),
                 selected_panel.map_or(
                     !terminal && panel.right_tab == RightTab::PullRequests,
                     |id| id == "pr",
@@ -1004,7 +1000,7 @@ impl AppShell {
             ),
             (
                 "preview",
-                crate::tr!("preview.title").into_owned(),
+                crate::tr_s!("preview.title"),
                 selected_panel.map_or(!terminal && panel.right_tab == RightTab::Preview, |id| {
                     id == "preview"
                 }),
@@ -1014,7 +1010,7 @@ impl AppShell {
         .filter(|(id, _, _)| (*id != "preview" || show_preview) && (*id != "agents" || show_agents))
         .map(|(id, label, selected)| {
             let shell = shell.clone();
-            TabItem::new(SharedString::from(format!("compact-panel-{id}")), label)
+            TabItem::new(crate::ss!("compact-panel-{id}"), label)
                 .selected(selected)
                 .on_click(move |_, _, cx| {
                     shell.update(cx, |shell, cx| shell.show_panel(id, cx));
@@ -1081,7 +1077,7 @@ impl AppShell {
         page_surface(window, cx)
             .child(nav_bar(
                 back,
-                crate::tr!("chat.panels").into_owned().into(),
+                crate::tr!("chat.panels").into(),
                 None,
                 vec![],
                 window,

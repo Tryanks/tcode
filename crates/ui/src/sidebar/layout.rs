@@ -55,16 +55,12 @@ impl SessionsSidebar {
                 };
                 let factor = frame.folds.get(index).copied().unwrap_or(1.);
                 let name = row.key(&frame.lists);
-                let fold_id = SharedString::from(format!("grouped-fold-{}-{}", name.0, name.1));
+                let fold_id = crate::ss!("grouped-fold-{}-{}", name.0, name.1);
                 let folded = this.fold_row(fold_id, factor, window, cx, |this, window, cx| {
                     this.render_grouped_row(index, row, &frame.lists, window, cx)
                 });
                 let key = presence::row_key(&name);
-                let folded = flip.row(
-                    index,
-                    SharedString::from(format!("grouped-{}-{}", name.0, name.1)),
-                    folded,
-                );
+                let folded = flip.row(index, crate::ss!("grouped-{}-{}", name.0, name.1), folded);
                 this.grouped_presence.around(key, cx).draw(
                     "grouped-row",
                     key,
@@ -259,16 +255,12 @@ impl SessionsSidebar {
             cx.processor(move |this, index: usize, window, cx| {
                 let factor = frame.folds.get(index).copied().unwrap_or(1.);
                 let name = frame.rows.get(index).map_or(("", ""), FlatListRow::key);
-                let fold_id = SharedString::from(format!("flat-fold-{}-{}", name.0, name.1));
+                let fold_id = crate::ss!("flat-fold-{}-{}", name.0, name.1);
                 let folded = this.fold_row(fold_id, factor, window, cx, |this, window, cx| {
                     this.render_flat_row(&frame, index, window, cx)
                 });
                 let key = presence::row_key(name);
-                let folded = flip.row(
-                    index,
-                    SharedString::from(format!("flat-{}-{}", name.0, name.1)),
-                    folded,
-                );
+                let folded = flip.row(index, crate::ss!("flat-{}-{}", name.0, name.1), folded);
                 this.flat_presence.around(key, cx).draw(
                     "flat-row",
                     key,

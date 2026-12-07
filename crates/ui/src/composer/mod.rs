@@ -1362,13 +1362,10 @@ impl Composer {
                     DesktopAction::Steer => arrow(
                         "steer-turn",
                         "composer.steer_tooltip",
-                        Some(
-                            crate::tr!(
-                                "composer.queue_hint",
-                                shortcut = format_secondary_shortcut("enter", cx)
-                            )
-                            .into_owned(),
-                        ),
+                        Some(crate::tr_s!(
+                            "composer.queue_hint",
+                            shortcut = format_secondary_shortcut("enter", cx)
+                        )),
                     ),
                     DesktopAction::Stop => self.render_stop(cx).into_any_element(),
                     DesktopAction::Preparing => div()
@@ -1536,12 +1533,12 @@ impl Composer {
             }))
             .context_menu(move |menu, _, _| {
                 menu.menu(
-                    crate::tr!("chat.copy_text").into_owned(),
+                    crate::tr_s!("chat.copy_text"),
                     Box::new(CopyText(text.clone())),
                 )
                 .separator()
                 .menu(
-                    crate::tr!("composer.remove_context").into_owned(),
+                    crate::tr_s!("composer.remove_context"),
                     Box::new(remove_menu.clone()),
                 )
             })

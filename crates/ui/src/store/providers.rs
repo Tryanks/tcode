@@ -35,7 +35,7 @@ impl WorkspaceStore {
                 )
                 .to_owned(),
                 provider: agent::ProviderKind::Acp,
-                name: crate::tr!("space_policy.acp_agents").into_owned(),
+                name: crate::tr_s!("space_policy.acp_agents"),
                 models: Vec::new(),
                 acp_agents: acp
                     .into_iter()

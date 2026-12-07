@@ -2,13 +2,12 @@ use crate::motion::STEP;
 use std::path::PathBuf;
 
 use crate::overlay::{DialogActions, OverlayExt as _};
-use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::checkbox::Checkbox;
 use crate::widgets::input::{Input, InputState};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-    Styled as _, Window, div, prelude::FluentBuilder as _,
+    Styled as _, Window, prelude::FluentBuilder as _,
 };
 use gpui_base::{h_flex, v_flex};
 
@@ -48,13 +47,10 @@ pub(super) fn open(
         let confirm = content.clone();
         builder
             .wide()
-            .title(
-                crate::tr!(
-                    "sidebar.change_project_root_title",
-                    project = project_name.clone()
-                )
-                .into_owned(),
-            )
+            .title(crate::tr_s!(
+                "sidebar.change_project_root_title",
+                project = project_name.clone()
+            ))
             .content(move |content_el, _, _| content_el.child(dialog_content.clone()))
             .footer(render_footer(&footer))
             .on_ok(move |_, window, cx| {
@@ -81,21 +77,20 @@ pub(super) fn open_missing_directory(
         let remove_store = store.clone();
         let remove_id = project_id.clone();
         builder
-            .title(crate::tr!("sidebar.missing_directory_title").into_owned())
+            .title(crate::tr_s!("sidebar.missing_directory_title"))
             .content({
                 let project_name = project_name.clone();
                 let cwd = cwd.clone();
                 move |content_el, _, cx| {
-                    content_el.child(
-                        div().text_secondary(false, cx).child(
-                            crate::tr!(
-                                "sidebar.missing_directory_description",
-                                project = project_name.clone(),
-                                path = cwd.clone()
-                            )
-                            .into_owned(),
+                    content_el.child(crate::typography::secondary(
+                        crate::tr!(
+                            "sidebar.missing_directory_description",
+                            project = project_name.clone(),
+                            path = cwd.clone()
                         ),
-                    )
+                        false,
+                        cx,
+                    ))
                 }
             })
             .footer(
@@ -138,8 +133,8 @@ impl ChangeProjectRootDialog {
         cx: &mut Context<Self>,
     ) -> Self {
         let placeholder = match store.read(cx).remote_host_name() {
-            Some(host) => crate::tr!("sidebar.host_path_placeholder", host = host).into_owned(),
-            None => crate::tr!("sidebar.path_placeholder").into_owned(),
+            Some(host) => crate::tr_s!("sidebar.host_path_placeholder", host = host),
+            None => crate::tr_s!("sidebar.path_placeholder"),
         };
         let path_input = cx.new(|cx| {
             let mut input = InputState::new(window, cx).placeholder(placeholder);
@@ -167,7 +162,7 @@ impl ChangeProjectRootDialog {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(crate::tr!("sidebar.select_project").into_owned().into()),
+            prompt: Some(crate::tr!("sidebar.select_project").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(mut paths))) = rx.await
@@ -193,7 +188,7 @@ impl ChangeProjectRootDialog {
         }
         let typed = self.path_input.read(cx).value().trim().to_owned();
         if typed.is_empty() {
-            self.error = Some(crate::tr!("sidebar.path_required").into_owned());
+            self.error = Some(crate::tr_s!("sidebar.path_required"));
             cx.notify();
             return;
         }
@@ -220,7 +215,7 @@ impl ChangeProjectRootDialog {
     }
 
     fn fail(&mut self, reason: String, cx: &mut Context<Self>) {
-        self.error = Some(crate::tr!("sidebar.path_rejected", reason = reason).into_owned());
+        self.error = Some(crate::tr_s!("sidebar.path_rejected", reason = reason));
         cx.notify();
     }
 }
@@ -232,26 +227,25 @@ impl Render for ChangeProjectRootDialog {
             .store
             .read(cx)
             .remote_host_name()
-            .map(|host| crate::tr!("sidebar.host_path_hint", host = host).into_owned());
+            .map(|host| crate::tr_s!("sidebar.host_path_hint", host = host));
         v_flex()
             .gap_4()
-            .child(
-                div()
-                    .text_secondary(false, cx)
-                    .child(crate::tr!("sidebar.change_project_root_description")),
-            )
+            .child(crate::typography::secondary(
+                crate::tr!("sidebar.change_project_root_description"),
+                false,
+                cx,
+            ))
             .child(
                 v_flex()
                     .gap_1()
-                    .child(
-                        div().text_secondary(false, cx).child(
-                            crate::tr!(
-                                "sidebar.change_project_root_current",
-                                path = self.current_root.to_string_lossy().into_owned()
-                            )
-                            .into_owned(),
+                    .child(crate::typography::secondary(
+                        crate::tr!(
+                            "sidebar.change_project_root_current",
+                            path = self.current_root.to_string_lossy().into_owned()
                         ),
-                    )
+                        false,
+                        cx,
+                    ))
                     .child(
                         h_flex()
                             .w_full()
@@ -268,7 +262,7 @@ impl Render for ChangeProjectRootDialog {
                             }),
                     )
                     .when_some(path_hint, |column, hint| {
-                        column.child(div().text_secondary(false, cx).child(hint))
+                        column.child(crate::typography::secondary(hint, false, cx))
                     }),
             )
             .child(
@@ -278,17 +272,17 @@ impl Render for ChangeProjectRootDialog {
                         Checkbox::new("move-project-files")
                             .checked(self.move_files)
                             .disabled(self.busy)
-                            .label(crate::tr!("sidebar.change_project_root_move").into_owned())
+                            .label(crate::tr!("sidebar.change_project_root_move"))
                             .on_click(cx.listener(|dialog, checked: &bool, _window, cx| {
                                 dialog.move_files = *checked;
                                 cx.notify();
                             })),
                     )
-                    .child(
-                        div()
-                            .text_secondary(false, cx)
-                            .child(crate::tr!("sidebar.change_project_root_move_help")),
-                    ),
+                    .child(crate::typography::secondary(
+                        crate::tr!("sidebar.change_project_root_move_help"),
+                        false,
+                        cx,
+                    )),
             )
             .children(
                 crate::motion::shown(
@@ -299,11 +293,11 @@ impl Render for ChangeProjectRootDialog {
                     cx,
                 )
                 .map(|working| {
-                    working.fold(
-                        div()
-                            .text_secondary(false, cx)
-                            .child(crate::tr!("sidebar.change_project_root_working")),
-                    )
+                    working.fold(crate::typography::secondary(
+                        crate::tr!("sidebar.change_project_root_working"),
+                        false,
+                        cx,
+                    ))
                 }),
             )
             .children(crate::material::shown_error(

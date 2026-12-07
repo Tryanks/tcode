@@ -39,7 +39,7 @@ pub fn format_percentage(percentage: Option<f32>) -> Option<String> {
 
 pub fn format_tokens(value: Option<u64>) -> String {
     let Some(v) = value else {
-        return crate::tr!("composer.context_unknown").into_owned();
+        return crate::tr_s!("composer.context_unknown");
     };
     let v = v as f64;
     if v < 1_000.0 {

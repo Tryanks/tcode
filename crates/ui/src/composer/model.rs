@@ -325,14 +325,11 @@ pub(super) fn traits_chip_label(spec: &ModelSpec, states: &OptionStates) -> Opti
                     continue;
                 };
                 if *role == agent::OptionRole::Speed {
-                    parts.push(
-                        crate::tr!(if on {
-                            "composer.trait_fast"
-                        } else {
-                            "composer.trait_normal"
-                        })
-                        .into_owned(),
-                    );
+                    parts.push(crate::tr_s!(if on {
+                        "composer.trait_fast"
+                    } else {
+                        "composer.trait_normal"
+                    }));
                 } else {
                     let state = crate::tr!(if on { "composer.on" } else { "composer.off" });
                     parts.push(format!("{label} {state}"));
@@ -473,7 +470,7 @@ pub(super) fn current_model_name(catalog: &[ModelSpec], model: Option<&str>) -> 
             .find(|m| m.id == id)
             .map(|m| m.display_name.clone())
             .unwrap_or_else(|| id.to_string()),
-        None => crate::tr!("composer.default_model").into_owned(),
+        None => crate::tr_s!("composer.default_model"),
     }
 }
 
@@ -483,7 +480,7 @@ pub(super) fn current_model_name_resolved(
     model: Option<&str>,
 ) -> String {
     let Some(id) = model else {
-        return crate::tr!("composer.default_model").into_owned();
+        return crate::tr_s!("composer.default_model");
     };
     resolved
         .iter()

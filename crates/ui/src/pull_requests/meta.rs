@@ -116,13 +116,13 @@ impl MetaChip {
                 tooltip,
             } => {
                 let (verdict, icon, color) = (
-                    SharedString::from(format!("pr-reviewer-verdict-{name}")),
+                    crate::ss!("pr-reviewer-verdict-{name}"),
                     icon.clone(),
                     *color,
                 );
                 let tooltip = tooltip.clone();
                 h_flex()
-                    .id(SharedString::from(format!("pr-reviewer-{name}")))
+                    .id(crate::ss!("pr-reviewer-{name}"))
                     .gap_1()
                     .items_center()
                     .when_some(avatar.clone(), |chip, (login, source)| {
@@ -140,7 +140,7 @@ impl MetaChip {
                 color,
                 description,
             } => h_flex()
-                .id(SharedString::from(format!("pr-label-{name}")))
+                .id(crate::ss!("pr-label-{name}"))
                 .px(cx.theme().tokens.spacing.sm)
                 .gap_1()
                 .items_center()
@@ -362,12 +362,11 @@ impl PullRequestView {
                 };
                 let team = state.reviewer.kind == PullRequestReviewerKind::Team;
                 let name = state.reviewer.login.clone();
-                let tooltip = crate::tr!(
+                let tooltip = crate::tr_s!(
                     "pull_requests.meta.reviewer_state",
                     login = name.clone(),
                     state = crate::tr!(word).into_owned()
-                )
-                .into_owned();
+                );
                 let avatar = (!team).then(|| {
                     (
                         state.reviewer.login.clone(),
@@ -375,7 +374,7 @@ impl PullRequestView {
                     )
                 });
                 (
-                    SharedString::from(format!("reviewer-{name}")),
+                    crate::ss!("reviewer-{name}"),
                     MetaChip::Reviewer {
                         name,
                         avatar,
@@ -391,7 +390,7 @@ impl PullRequestView {
             .iter()
             .map(|label| {
                 (
-                    SharedString::from(format!("label-{}", label.name)),
+                    crate::ss!("label-{}", label.name),
                     MetaChip::Label {
                         name: label.name.clone(),
                         color: label_color(label.color.as_deref(), cx),
@@ -410,14 +409,11 @@ impl PullRequestView {
                 SharedString::from("caption"),
                 MetaChip::Caption {
                     icon,
-                    title: crate::tr!(title).into_owned(),
+                    title: crate::tr_s!(title),
                 },
             )];
             if chips.is_empty() {
-                parts.push((
-                    "empty".into(),
-                    MetaChip::Empty(crate::tr!(empty).into_owned()),
-                ));
+                parts.push(("empty".into(), MetaChip::Empty(crate::tr_s!(empty))));
             }
             parts.extend(chips);
             if edit.is_some() {
@@ -487,16 +483,15 @@ impl PullRequestView {
             PickerKind::Labels => Sheet::Labels,
             PickerKind::Reviewers => Sheet::Reviewers,
         };
-        let title = crate::tr!(match kind {
+        let title = crate::tr_s!(match kind {
             PickerKind::Labels => "pull_requests.meta.labels_title",
             PickerKind::Reviewers => "pull_requests.meta.reviewers_title",
-        })
-        .into_owned();
+        });
         let id = match kind {
             PickerKind::Labels => "pr-labels-edit",
             PickerKind::Reviewers => "pr-reviewers-edit",
         };
-        let popover = Popover::new(SharedString::from(format!("{id}-picker")))
+        let popover = Popover::new(crate::ss!("{id}-picker"))
             .open(self.sheet_open(&sheet))
             .on_open_change({
                 let view = view.clone();
@@ -559,10 +554,10 @@ impl PullRequestView {
                 .py_2()
                 .text_secondary(compact, cx)
                 .text_color(cx.theme().warning)
-                .child(
-                    crate::tr!("pull_requests.meta.read_failed", reason = reason(error))
-                        .into_owned(),
-                )
+                .child(crate::tr!(
+                    "pull_requests.meta.read_failed",
+                    reason = reason(error)
+                ))
                 .into_any_element(),
             (None, None) => loading_line(row_height, compact, cx).into_any_element(),
             (Some(rows), None) if rows.is_empty() => material::empty_row(
@@ -622,11 +617,11 @@ impl PullRequestView {
                                 .gap_2()
                                 .items_center()
                                 .child(lead)
-                                .child(
-                                    div()
-                                        .text_body(compact, cx)
-                                        .child(crate::widgets::fade_text(row.key.clone())),
-                                )
+                                .child(crate::typography::body(
+                                    crate::widgets::fade_text(row.key.clone()),
+                                    compact,
+                                    cx,
+                                ))
                                 .children(row.secondary.clone().map(|secondary| {
                                     div()
                                         .flex_1()
@@ -714,13 +709,12 @@ impl PullRequestView {
                             .loading(applying)
                             .disabled(changes == 0)
                             .label(match changes {
-                                0 => crate::tr!("pull_requests.meta.apply").into_owned(),
-                                1 => crate::tr!("pull_requests.meta.apply_count_one").into_owned(),
-                                _ => crate::tr!(
+                                0 => crate::tr_s!("pull_requests.meta.apply"),
+                                1 => crate::tr_s!("pull_requests.meta.apply_count_one"),
+                                _ => crate::tr_s!(
                                     "pull_requests.meta.apply_count",
                                     count = changes.to_string()
-                                )
-                                .into_owned(),
+                                ),
                             })
                             .on_click(move |_, window, cx| {
                                 apply_view.update(cx, |view, cx| view.apply_picker(window, cx))

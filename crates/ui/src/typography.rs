@@ -1,5 +1,7 @@
 use crate::theme::ActiveTheme as _;
-use gpui::{App, Hsla, Pixels, SharedString, Styled, Window};
+use gpui::{
+    App, Div, Hsla, IntoElement, ParentElement as _, Pixels, SharedString, Styled, Window, div,
+};
 use gpui_base::TextStyleToken;
 
 pub trait TextRole: Styled + Sized {
@@ -58,6 +60,30 @@ pub trait TextRole: Styled + Sized {
 }
 
 impl<T: Styled> TextRole for T {}
+
+pub(crate) fn body(text: impl IntoElement, compact: bool, cx: &App) -> Div {
+    div().text_body(compact, cx).child(text)
+}
+
+pub(crate) fn title(text: impl IntoElement, cx: &App) -> Div {
+    div().text_title(cx).child(text)
+}
+
+pub(crate) fn caption(text: impl IntoElement, cx: &App) -> Div {
+    div().text_caption(cx).child(text)
+}
+
+pub(crate) fn secondary(text: impl IntoElement, compact: bool, cx: &App) -> Div {
+    div().text_secondary(compact, cx).child(text)
+}
+
+pub(crate) fn meta_mono(text: impl IntoElement, compact: bool, cx: &App) -> Div {
+    div().text_meta_mono(compact, cx).child(text)
+}
+
+pub(crate) fn code(text: impl IntoElement, cx: &App) -> Div {
+    div().text_code(cx).child(text)
+}
 
 pub(crate) fn chat_prose(cx: &App) -> TextStyleToken {
     let mut prose = cx.theme().tokens.typography.md;

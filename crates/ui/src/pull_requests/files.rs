@@ -271,15 +271,12 @@ impl PullRequestView {
                     Err(error) => {
                         page.files_view.texts.remove(&path);
                         page.files_view.pending_expand = None;
-                        page.files_view.text_failure = Some(
-                            crate::tr!(
-                                "pull_requests.files.text_failed",
-                                path = path,
-                                revision = head.get(..7).unwrap_or(&head).to_owned(),
-                                reason = reason(&error)
-                            )
-                            .into_owned(),
-                        );
+                        page.files_view.text_failure = Some(crate::tr_s!(
+                            "pull_requests.files.text_failed",
+                            path = path,
+                            revision = head.get(..7).unwrap_or(&head).to_owned(),
+                            reason = reason(&error)
+                        ));
                         return;
                     }
                 };
@@ -392,13 +389,10 @@ impl PullRequestView {
                             page.viewed_marks.remove(path);
                         }
                         window.push_notification(
-                            Notification::error(
-                                crate::tr!(
-                                    "pull_requests.files.viewed_failed",
-                                    reason = reason(&error)
-                                )
-                                .into_owned(),
-                            ),
+                            Notification::error(crate::tr!(
+                                "pull_requests.files.viewed_failed",
+                                reason = reason(&error)
+                            )),
                             cx,
                         );
                     }
@@ -599,7 +593,7 @@ impl PullRequestView {
             .map(|comment| comment.body.lines().next().unwrap_or_default().to_owned())
             .unwrap_or_default();
         let id = thread.id.clone();
-        let row_id = SharedString::from(format!("pr-off-diff-{}", thread.id));
+        let row_id = crate::ss!("pr-off-diff-{}", thread.id);
         let (fill, on_hover) = crate::motion::hover_fill(
             crate::motion::Clock::Element,
             row_id.clone(),
@@ -627,7 +621,7 @@ impl PullRequestView {
         )
         .when(thread.outdated, |row| {
             row.child(material::semantic_chip(
-                crate::tr!("pull_requests.conversation.outdated").into_owned(),
+                crate::tr!("pull_requests.conversation.outdated"),
                 cx.theme().secondary,
                 muted,
                 cx,
@@ -725,21 +719,18 @@ impl PullRequestView {
                 file,
                 false,
                 div()
-                    .id(SharedString::from(format!("pr-viewed-unknown-{file}")))
+                    .id(crate::ss!("pr-viewed-unknown-{file}"))
                     .flex_none()
                     .child(
                         Icon::new(IconName::CircleQuestionMark)
                             .text_color(cx.theme().muted_foreground),
                     )
                     .with_tooltip(move |_, _| {
-                        Tooltip::new(
-                            crate::tr!(if unreadable {
-                                "pull_requests.files.viewed_unreadable"
-                            } else {
-                                "pull_requests.files.viewed_unknown"
-                            })
-                            .into_owned(),
-                        )
+                        Tooltip::new(crate::tr!(if unreadable {
+                            "pull_requests.files.viewed_unreadable"
+                        } else {
+                            "pull_requests.files.viewed_unknown"
+                        }))
                     })
                     .into_any_element(),
                 cx,
@@ -757,7 +748,7 @@ impl PullRequestView {
         }
         .into_owned();
         let view = cx.entity();
-        let mut checkbox = Checkbox::new(SharedString::from(format!("pr-viewed-{file}")))
+        let mut checkbox = Checkbox::new(crate::ss!("pr-viewed-{file}"))
             .checked(checked)
             .disabled(read_only)
             .on_click(move |checked, window, cx| {
@@ -772,7 +763,7 @@ impl PullRequestView {
             file,
             true,
             div()
-                .id(SharedString::from(format!("pr-viewed-box-{file}")))
+                .id(crate::ss!("pr-viewed-box-{file}"))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -907,21 +898,21 @@ impl PullRequestView {
                 "pr-files-wrap",
                 IconName::Menu,
                 wrap,
-                crate::tr!("diff.toggle_wrap").into_owned(),
+                crate::tr_s!("diff.toggle_wrap"),
             ),
             (
                 FilesOption::Whitespace,
                 "pr-files-whitespace",
                 IconName::Eye,
                 self.ignore_ws,
-                crate::tr!("diff.toggle_whitespace").into_owned(),
+                crate::tr_s!("diff.toggle_whitespace"),
             ),
             (
                 FilesOption::Invisibles,
                 "pr-files-invisibles",
                 IconName::CaseSensitive,
                 self.show_invisibles,
-                crate::tr!("diff.toggle_invisibles").into_owned(),
+                crate::tr_s!("diff.toggle_invisibles"),
             ),
         ];
         let gap = cx.theme().tokens.spacing.xs;
@@ -959,7 +950,7 @@ impl PullRequestView {
                     if can_start_review {
                         menu = menu
                             .menu(
-                                crate::tr!("pull_requests.review.entry_menu").into_owned(),
+                                crate::tr_s!("pull_requests.review.entry_menu"),
                                 Box::new(FilesOption::Review),
                             )
                             .separator();
@@ -968,12 +959,11 @@ impl PullRequestView {
                         menu = menu.menu_with_check(label.clone(), *on, Box::new(*option));
                     }
                     menu.separator().menu(
-                        crate::tr!(if all_collapsed {
+                        crate::tr_s!(if all_collapsed {
                             "pull_requests.files.expand_all"
                         } else {
                             "pull_requests.files.collapse_all"
-                        })
-                        .into_owned(),
+                        }),
                         Box::new(if all_collapsed {
                             FilesOption::ExpandAll
                         } else {
@@ -1100,13 +1090,13 @@ impl PullRequestView {
         material::selectable_row_gliding(
             material::accessible_clickable(
                 h_flex(),
-                SharedString::from(format!("pr-file-row-{in_popover}-{index}")),
+                crate::ss!("pr-file-row-{in_popover}-{index}"),
                 gpui::Role::Button,
                 file.path.clone(),
                 cx,
             ),
             &self.motion,
-            SharedString::from(format!("pr-file-fill-{in_popover}-{index}")),
+            crate::ss!("pr-file-fill-{in_popover}-{index}"),
             top == Some(index) && !in_popover,
             compact,
             cx,
@@ -1204,7 +1194,7 @@ impl PullRequestView {
             );
         let popover = Popover::new("pr-file-jump-popover").trigger(trigger);
         let popover = if compact {
-            popover.bottom_sheet(crate::tr!("pull_requests.detail.files").into_owned())
+            popover.bottom_sheet(crate::tr!("pull_requests.detail.files"))
         } else {
             popover
         };
@@ -1279,11 +1269,7 @@ impl PullRequestView {
             return match &page.files.error {
                 Some(error) => {
                     let error = error.clone();
-                    self.failure(
-                        &error,
-                        crate::tr!("pull_requests.files.load_failed").into_owned(),
-                        cx,
-                    )
+                    self.failure(&error, crate::tr_s!("pull_requests.files.load_failed"), cx)
                 }
                 None => material::loading_skeleton(cx),
             };
@@ -1292,7 +1278,7 @@ impl PullRequestView {
         if files.files.is_empty() && files.next_cursor.is_none() {
             return material::empty_state(
                 Icon::new(IconName::File),
-                crate::tr!("pull_requests.files.empty_title").into_owned(),
+                crate::tr_s!("pull_requests.files.empty_title"),
                 String::new(),
                 cx,
             )
@@ -1472,10 +1458,9 @@ impl PullRequestView {
             return div().into_any_element();
         };
         let (icon, text) = match entry.patch {
-            PullRequestPatch::Binary => (
-                IconName::Binary,
-                crate::tr!("pull_requests.files.binary").into_owned(),
-            ),
+            PullRequestPatch::Binary => {
+                (IconName::Binary, crate::tr_s!("pull_requests.files.binary"))
+            }
             PullRequestPatch::Oversized => (
                 IconName::FileX,
                 match entry.additions.zip(entry.deletions) {
@@ -1493,11 +1478,10 @@ impl PullRequestView {
             ),
             PullRequestPatch::Withheld => (
                 IconName::FileX,
-                crate::tr!(
+                crate::tr_s!(
                     "pull_requests.files.withheld",
                     host_name = self.host_name(cx)
-                )
-                .into_owned(),
+                ),
             ),
             PullRequestPatch::Hunks(_) => return div().into_any_element(),
         };
@@ -1514,7 +1498,7 @@ impl PullRequestView {
             .child(div().flex_1().min_w_0().child(text))
             .children(url.map(|url| {
                 let host_name = self.host_name(cx);
-                Button::new(SharedString::from(format!("pr-file-open-{file}")))
+                Button::new(crate::ss!("pr-file-open-{file}"))
                     .ghost()
                     .xsmall()
                     .icon(IconName::ExternalLink)
@@ -1583,12 +1567,13 @@ impl DiffListHost for PullRequestView {
             Some(TextState::Loading) => GapState::Loading,
             Some(TextState::Loaded { .. }) if expandable => GapState::Expandable,
             Some(TextState::Loaded { .. }) | Some(TextState::Unreadable) => GapState::Fixed(None),
-            Some(TextState::Missing) => GapState::Fixed(Some(
-                crate::tr!("pull_requests.files.side_missing", revision = short).into_owned(),
-            )),
-            Some(TextState::Oversized) => GapState::Fixed(Some(
-                crate::tr!("pull_requests.files.too_large_to_expand").into_owned(),
-            )),
+            Some(TextState::Missing) => GapState::Fixed(Some(crate::tr_s!(
+                "pull_requests.files.side_missing",
+                revision = short
+            ))),
+            Some(TextState::Oversized) => GapState::Fixed(Some(crate::tr_s!(
+                "pull_requests.files.too_large_to_expand"
+            ))),
             None => GapState::Expandable,
         }
     }
@@ -1623,21 +1608,18 @@ impl DiffListHost for PullRequestView {
         let path = self.files_of()?.get(file)?.path.clone();
         let collapsed = self.collapsed(&path);
         let muted = cx.theme().muted_foreground;
-        let id = SharedString::from(format!("pr-file-chevron-{file}"));
+        let id = crate::ss!("pr-file-chevron-{file}");
         Some(
             div()
                 .id(id.clone())
                 .flex_none()
                 .child(crate::widgets::Chevron::new(id, !collapsed).text_color(muted))
                 .with_tooltip(move |_, _| {
-                    Tooltip::new(
-                        crate::tr!(if collapsed {
-                            "pull_requests.files.expand_file"
-                        } else {
-                            "pull_requests.files.collapse_file"
-                        })
-                        .into_owned(),
-                    )
+                    Tooltip::new(crate::tr!(if collapsed {
+                        "pull_requests.files.expand_file"
+                    } else {
+                        "pull_requests.files.collapse_file"
+                    }))
                 })
                 .into_any_element(),
         )
@@ -1695,12 +1677,12 @@ impl DiffListHost for PullRequestView {
         let host_name = self.host_name(cx);
         Rc::new(move |menu, _, _| {
             menu.menu(
-                crate::tr!("pull_requests.files.copy_path").into_owned(),
+                crate::tr_s!("pull_requests.files.copy_path"),
                 Box::new(CopyText(path.clone())),
             )
             .when_some(url.clone(), |menu, url| {
                 menu.menu(
-                    crate::tr!("pull_requests.open_on_host", host_name = &host_name).into_owned(),
+                    crate::tr_s!("pull_requests.open_on_host", host_name = &host_name),
                     Box::new(OpenUrl(url)),
                 )
             })

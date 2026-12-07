@@ -116,7 +116,7 @@ impl SessionsSidebar {
         selectable_row(
             crate::material::accessible_clickable(
                 h_flex(),
-                SharedString::from(format!("settled-more-{key}")),
+                crate::ss!("settled-more-{key}"),
                 Role::Button,
                 crate::tr!("sidebar.show_more_settled", count = count),
                 cx,
@@ -162,7 +162,7 @@ impl SessionsSidebar {
             Some(_) => cx.theme().sidebar_foreground,
         };
         let color = transition(
-            (SharedString::from(format!("settled-{key}")), "color"),
+            (crate::ss!("settled-{key}"), "color"),
             color,
             gpui_base::motion::Transition::new(STEP),
             window,
@@ -179,7 +179,7 @@ impl SessionsSidebar {
         };
         crate::material::accessible_clickable(
             h_flex(),
-            SharedString::from(format!("settled-{key}")),
+            crate::ss!("settled-{key}"),
             Role::Button,
             crate::tr!("sidebar.settled"),
             cx,

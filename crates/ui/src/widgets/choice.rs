@@ -157,9 +157,7 @@ fn render_choice(
     );
     let focus = crate::motion::focus_ring::handle(&id, window, cx);
     let accessible: SharedString = if recommended {
-        crate::tr!("choice.recommended_option", label = label.clone())
-            .into_owned()
-            .into()
+        crate::tr_s!("choice.recommended_option", label = label.clone()).into()
     } else {
         label.clone()
     };

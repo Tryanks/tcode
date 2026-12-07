@@ -28,12 +28,12 @@ impl PluginsSettingsPanel {
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .child(div().text_body(self.touch, cx).child(kind.display_name()))
-                        .child(
-                            div()
-                                .text_secondary(self.touch, cx)
-                                .child(subtitle.into_owned()),
-                        ),
+                        .child(crate::typography::body(kind.display_name(), self.touch, cx))
+                        .child(crate::typography::secondary(
+                            subtitle.into_owned(),
+                            self.touch,
+                            cx,
+                        )),
                 )
                 .child(Icon::new(IconName::ChevronRight).text_color(cx.theme().muted_foreground))
                 .on_click(cx.listener(move |this, _, _, cx| this.open(Page::Harness, kind, cx)))
@@ -52,10 +52,7 @@ impl PluginsSettingsPanel {
             })
             .child(if empty {
                 material::grouped(
-                    vec![note_row(
-                        crate::tr!("providers.plugins.no_providers").into_owned(),
-                        cx,
-                    )],
+                    vec![note_row(crate::tr_s!("providers.plugins.no_providers"), cx)],
                     cx,
                 )
                 .into_any_element()
@@ -84,12 +81,12 @@ impl PluginsSettingsPanel {
                     material::group_row_stacked(cx)
                         .debug_selector(move || id.clone())
                         .gap_0p5()
-                        .child(div().text_body(self.touch, cx).child(name))
-                        .child(
-                            div()
-                                .text_secondary(self.touch, cx)
-                                .child(line.into_owned()),
-                        )
+                        .child(crate::typography::body(name, self.touch, cx))
+                        .child(crate::typography::secondary(
+                            line.into_owned(),
+                            self.touch,
+                            cx,
+                        ))
                         .into_any_element(),
                 )
             })
@@ -133,13 +130,12 @@ impl PluginsSettingsPanel {
             .map(|harness| {
                 let installed = rows(&self.accounts(harness, cx), false, PluginScope::User).len();
                 let key = tcode_core::settings::provider_key(harness);
-                TabItem::new(
-                    SharedString::from(format!("plugins-tab-{key}")),
-                    harness.display_name(),
-                )
-                .count(installed)
-                .selected(harness == kind)
-                .on_click(cx.listener(move |this, _, _, cx| this.open(Page::Harness, harness, cx)))
+                TabItem::new(crate::ss!("plugins-tab-{key}"), harness.display_name())
+                    .count(installed)
+                    .selected(harness == kind)
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.open(Page::Harness, harness, cx)),
+                    )
             })
             .collect::<Vec<_>>();
         TabBar::new("plugins-harness-tabs")
@@ -181,11 +177,7 @@ impl PluginsSettingsPanel {
             material::section_gap(cx)
         });
         if self.touch {
-            page = page.child(self.back_bar(
-                crate::tr!("settings.plugins").into_owned(),
-                self.touch,
-                cx,
-            ));
+            page = page.child(self.back_bar(crate::tr_s!("settings.plugins"), self.touch, cx));
         } else {
             page = page.child(self.harness_tabs(kind, cx));
         }
@@ -195,13 +187,12 @@ impl PluginsSettingsPanel {
         }
         page = page.children(self.failures(&accounts, kind, cx));
 
-        let caption = crate::tr!("providers.plugins.user_scope").into_owned();
+        let caption = crate::tr_s!("providers.plugins.user_scope");
         let note = (!management.supports(PluginActionKind::Enable)).then(|| {
-            crate::tr!(
+            crate::tr_s!(
                 "providers.plugins.no_enablement",
                 name = kind.display_name()
             )
-            .into_owned()
         });
         let listing = columns.iter().all(|account| {
             account.user.is_none()
@@ -213,12 +204,12 @@ impl PluginsSettingsPanel {
         });
         let body = if user_rows.is_empty() {
             if listing {
-                note_card(crate::tr!("providers.plugins.listing").into_owned(), cx)
+                note_card(crate::tr_s!("providers.plugins.listing"), cx)
             } else if columns
                 .iter()
                 .any(|account| account.user.as_ref().is_some_and(stopped))
             {
-                note_card(crate::tr!("providers.plugins.stopped").into_owned(), cx)
+                note_card(crate::tr_s!("providers.plugins.stopped"), cx)
             } else {
                 self.empty_user(kind, &accounts, cx)
             }
@@ -251,7 +242,7 @@ impl PluginsSettingsPanel {
                 cx,
             );
             page = page.child(self.section(
-                crate::tr!("providers.plugins.managed_scope").into_owned(),
+                crate::tr_s!("providers.plugins.managed_scope"),
                 None,
                 &columns,
                 compact,
@@ -338,16 +329,17 @@ impl PluginsSettingsPanel {
             self.install_button("plugins-browse", kind, accounts, compact, cx)
                 .debug_selector(|| "plugins-browse".into())
         });
-        let description = div().text_secondary(self.touch, cx).child(
+        let description = crate::typography::secondary(
             if home_path_of(self.store.read(cx), kind) {
-                crate::tr!("providers.plugins.where_kept").into_owned()
+                crate::tr_s!("providers.plugins.where_kept")
             } else {
-                crate::tr!(
+                crate::tr_s!(
                     "providers.plugins.where_kept_shared",
                     name = kind.display_name()
                 )
-                .into_owned()
             },
+            self.touch,
+            cx,
         );
         if compact {
             v_flex()
@@ -391,15 +383,12 @@ impl PluginsSettingsPanel {
         let shown = columns.first().map(|account| account.id.clone());
         let items = accounts.iter().map(|account| {
             let id = account.id.clone();
-            TabItem::new(
-                SharedString::from(format!("plugins-column-{id}")),
-                account.name.clone(),
-            )
-            .selected(shown.as_ref() == Some(&account.id))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.column = Some(id.clone());
-                cx.notify();
-            }))
+            TabItem::new(crate::ss!("plugins-column-{id}"), account.name.clone())
+                .selected(shown.as_ref() == Some(&account.id))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.column = Some(id.clone());
+                    cx.notify();
+                }))
         });
         TabBar::new("plugins-columns")
             .segmented()

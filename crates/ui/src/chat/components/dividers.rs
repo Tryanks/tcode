@@ -20,7 +20,7 @@ fn divider_in(
     motion: Option<&crate::motion::owned::Owned>,
     cx: &App,
 ) -> AnyElement {
-    let label_id = SharedString::from(format!("{id}-label"));
+    let label_id = crate::ss!("{id}-label");
     let motion = motion.cloned();
     let label = crate::motion::Sampled::new(move |window, cx| {
         let build = |label: &String, _: &mut gpui::Window, _: &mut App| {
@@ -70,7 +70,7 @@ pub(crate) fn context_compacted_divider(
     cx: &App,
 ) -> AnyElement {
     let label = if compaction.in_progress {
-        crate::tr!("chat.context_compacting").into_owned()
+        crate::tr_s!("chat.context_compacting")
     } else {
         let auto = compaction.trigger.as_deref() == Some("auto");
         let label = match (auto, compaction.pre_tokens) {
@@ -94,7 +94,7 @@ pub(crate) fn context_compacted_divider(
         }
     };
     divider_in(
-        SharedString::from(format!("context-compacted-{id}")),
+        crate::ss!("context-compacted-{id}"),
         label,
         cx.theme().muted_foreground,
         Some(IconName::Minimize2),
@@ -110,13 +110,12 @@ pub(crate) fn session_moved_divider(
     cx: &App,
 ) -> AnyElement {
     divider_in(
-        SharedString::from(format!("moved-{id}")),
-        crate::tr!(
+        crate::ss!("moved-{id}"),
+        crate::tr_s!(
             "chat.session_moved",
             from = from.to_string_lossy(),
             to = to.to_string_lossy()
-        )
-        .into_owned(),
+        ),
         cx.theme().muted_foreground,
         Some(IconName::ArrowRightLeft),
         None,
@@ -126,8 +125,8 @@ pub(crate) fn session_moved_divider(
 
 pub(crate) fn thread_moved_divider(id: &str, from: &str, cx: &App) -> AnyElement {
     divider_in(
-        SharedString::from(format!("thread-moved-{id}")),
-        crate::tr!("machines.moved_in.from", machine = from).into_owned(),
+        crate::ss!("thread-moved-{id}"),
+        crate::tr_s!("machines.moved_in.from", machine = from),
         cx.theme().muted_foreground,
         Some(IconName::ArrowRightLeft),
         None,
@@ -171,7 +170,7 @@ pub(crate) fn worktree_divider(
         super::notices::alert_line(format!("worktree-{id}"), label, cx)
     } else {
         divider(
-            SharedString::from(format!("worktree-{id}")),
+            crate::ss!("worktree-{id}"),
             label,
             cx.theme().muted_foreground,
             cx,
@@ -205,15 +204,15 @@ pub(crate) fn rewind_reason(failure: &agent::RewindFailure, harness: &str) -> St
 
 pub(crate) fn rewound_label(rewound: &tcode_core::session::Rewound, harness: &str) -> String {
     let mut label = if !rewound.mode.includes_conversation() {
-        crate::tr!("rewind.divider.files").into_owned()
+        crate::tr_s!("rewind.divider.files")
     } else if rewound.later_history == agent::LaterHistory::Branch {
-        crate::tr!("rewind.divider.branch").into_owned()
+        crate::tr_s!("rewind.divider.branch")
     } else if rewound.removed.is_empty() {
-        crate::tr!("rewind.divider.conversation").into_owned()
+        crate::tr_s!("rewind.divider.conversation")
     } else if rewound.removed_turns == 1 {
-        crate::tr!("rewind.divider.turns_one").into_owned()
+        crate::tr_s!("rewind.divider.turns_one")
     } else {
-        crate::tr!("rewind.divider.turns", count = rewound.removed_turns.max(1)).into_owned()
+        crate::tr_s!("rewind.divider.turns", count = rewound.removed_turns.max(1))
     };
     if let Some(incomplete) = &rewound.incomplete {
         let reason = rewind_reason(&incomplete.failure, harness);

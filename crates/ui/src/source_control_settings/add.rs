@@ -71,7 +71,7 @@ impl AddHost {
             }
         };
         if self.listed.contains(&host) {
-            self.error = Some(crate::tr!("source_control.error_exists", host = &host).into_owned());
+            self.error = Some(crate::tr_s!("source_control.error_exists", host = &host));
             return cx.notify();
         }
         let kind = self.kind;
@@ -93,7 +93,7 @@ impl AddHost {
         self.error = None;
         self.input.update(cx, |input, cx| {
             input.set_placeholder(
-                crate::tr!(&format!("source_control.host_placeholder_{}", slug(kind))).into_owned(),
+                crate::tr_s!(&format!("source_control.host_placeholder_{}", slug(kind))),
                 window,
                 cx,
             );
@@ -108,7 +108,7 @@ impl AddHost {
     fn tile(&self, index: usize, kind: HostKind, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let checked = kind == self.kind;
-        let id = SharedString::from(format!("source-control-kind-{}", slug(kind)));
+        let id = crate::ss!("source-control-kind-{}", slug(kind));
         let selector = id.to_string();
         Radio::new(id)
             .debug_selector(move || selector)
@@ -138,11 +138,11 @@ impl AddHost {
                     .child(mark(kind).flex_none())
                     .child(crate::widgets::fade_text(kind.terms().name)),
             )
-            .child(
-                div().text_secondary(false, cx).child(
-                    crate::tr!(&format!("source_control.cover_{}", slug(kind))).into_owned(),
-                ),
-            )
+            .child(crate::typography::secondary(
+                crate::tr!(&format!("source_control.cover_{}", slug(kind))),
+                false,
+                cx,
+            ))
             .into_any_element()
     }
 }
@@ -167,20 +167,15 @@ impl Render for AddHost {
             .enumerate()
             .map(|(index, kind)| self.tile(index, kind, cx))
             .collect();
-        let label = |text: SharedString| {
-            div()
-                .text_caption(cx)
-                .child(crate::widgets::fade_text(text))
-        };
+        let label =
+            |text: SharedString| crate::typography::caption(crate::widgets::fade_text(text), cx);
         div().w_full().child(
             v_flex()
                 .gap_2()
-                .child(label(
-                    crate::tr!("source_control.kind_label").into_owned().into(),
-                ))
+                .child(label(crate::tr!("source_control.kind_label").into()))
                 .child(
                     RadioGroup::new("source-control-kinds")
-                        .aria_label(crate::tr!("source_control.kind_label").into_owned())
+                        .aria_label(crate::tr!("source_control.kind_label"))
                         .grid()
                         .grid_cols(if compact { 2 } else { 3 })
                         .gap_2()
@@ -282,7 +277,7 @@ pub(super) fn open(
         }
         let confirm = add.clone();
         dialog
-            .title(crate::tr!("source_control.add_host").into_owned())
+            .title(crate::tr_s!("source_control.add_host"))
             .footer(
                 DialogActions::new()
                     .child(

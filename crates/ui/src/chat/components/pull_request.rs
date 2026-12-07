@@ -78,12 +78,12 @@ pub(crate) fn record_card(id: &str, record: PullRequestRecord, cx: &App) -> AnyE
                 div()
                     .min_w_0()
                     .font_family(typography.mono.clone())
-                    .child(SharedString::from(format!("{head} → {base}"))),
+                    .child(crate::ss!("{head} → {base}")),
             )
         });
     let link = record.on_open.map(|on_open| {
         let selector = format!("pull-request-record-open-{id}");
-        let label = SharedString::from(crate::tr!("pull_requests.record_open").into_owned());
+        let label = SharedString::from(crate::tr_s!("pull_requests.record_open"));
         crate::material::accessible_clickable(
             div(),
             SharedString::from(selector.clone()),
@@ -96,7 +96,7 @@ pub(crate) fn record_card(id: &str, record: PullRequestRecord, cx: &App) -> AnyE
         .text_color(theme.primary)
         .on_click(move |event, window, cx| on_open(event, window, cx))
         .debug_selector(move || selector)
-        .child(SharedString::from(format!("{label} ›")))
+        .child(crate::ss!("{label} ›"))
     });
     let selector = format!("pull-request-record-{id}");
     v_flex()
@@ -182,9 +182,9 @@ pub(crate) fn update_card(
         let muted = cx.theme().muted_foreground;
         let header = crate::material::accessible_clickable(
             event_card::header(true, cx),
-            SharedString::from(format!("pull-request-update-toggle-{key}")),
+            crate::ss!("pull-request-update-toggle-{key}"),
             Role::Button,
-            SharedString::from(format!("{title} · {kinds}")),
+            crate::ss!("{title} · {kinds}"),
             cx,
         )
         .aria_expanded(expanded)
@@ -201,7 +201,7 @@ pub(crate) fn update_card(
         .child(
             crate::widgets::Chevron::owned_icon(
                 &motion,
-                SharedString::from(format!("pull-request-update-chevron-{key}")),
+                crate::ss!("pull-request-update-chevron-{key}"),
                 expanded,
                 window,
                 cx,
@@ -220,9 +220,7 @@ pub(crate) fn update_card(
                 fold.fold(
                     event_card::section(cx).child(
                         div()
-                            .id(SharedString::from(format!(
-                                "pull-request-update-body-{key}"
-                            )))
+                            .id(crate::ss!("pull-request-update-body-{key}"))
                             .w_full()
                             .max_h(px(BODY_MAX_HEIGHT))
                             .overflow_y_scroll_area()

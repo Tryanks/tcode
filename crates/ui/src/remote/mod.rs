@@ -277,33 +277,32 @@ fn confirm_and_open(
         let settings_file = settings_file.clone();
         dialog
             .close_button(false)
-            .title(crate::tr!("editor.zed.remote_title").into_owned())
+            .title(crate::tr_s!("editor.zed.remote_title"))
             .content(move |content, window, cx| {
                 let compact = crate::window_seam::window_is_compact(window, cx);
-                let line = |text: gpui::SharedString| div().text_secondary(compact, cx).child(text);
+                let line =
+                    |text: gpui::SharedString| crate::typography::secondary(text, compact, cx);
                 content.child(
                     v_flex()
                         .gap_3()
                         .debug_selector(|| "remote-zed-note".into())
                         .child(line(
-                            crate::tr!("editor.zed.remote_channel", machine = machine_name.clone())
-                                .into_owned()
-                                .into(),
-                        ))
-                        .child(line(
-                            crate::tr!("editor.zed.remote_server", machine = machine_name.clone())
-                                .into_owned()
-                                .into(),
-                        ))
-                        .child(line(
-                            crate::tr!("editor.zed.remote_only_zed").into_owned().into(),
-                        ))
-                        .children(settings_file.clone().map(|file| {
-                            line(
-                                crate::tr!("editor.zed.remote_settings", file = file)
-                                    .into_owned()
-                                    .into(),
+                            crate::tr_s!(
+                                "editor.zed.remote_channel",
+                                machine = machine_name.clone()
                             )
+                            .into(),
+                        ))
+                        .child(line(
+                            crate::tr_s!(
+                                "editor.zed.remote_server",
+                                machine = machine_name.clone()
+                            )
+                            .into(),
+                        ))
+                        .child(line(crate::tr!("editor.zed.remote_only_zed").into()))
+                        .children(settings_file.clone().map(|file| {
+                            line(crate::tr_s!("editor.zed.remote_settings", file = file).into())
                         }))
                         .child(
                             crate::widgets::checkbox::Checkbox::new("remote-zed-note-dismiss")
@@ -358,7 +357,7 @@ fn report<T: 'static>(
             if let Err(error) = task.await {
                 let _ = cx.update(|window, cx| {
                     window.push_notification(
-                        Notification::error(crate::tr!(failed, error = error).into_owned()),
+                        Notification::error(crate::tr!(failed, error = error)),
                         cx,
                     );
                 });
@@ -405,7 +404,7 @@ fn footnote_with_docs(
         .gap_1()
         .child(crate::settings_rows::external_link(
             format!("remote-docs-{anchor}"),
-            crate::tr!("remote.learn_more").into_owned().into(),
+            crate::tr!("remote.learn_more").into(),
             format!("https://github.com/Tryanks/tcode/blob/main/docs/remote.md#{anchor}"),
         ))
 }
@@ -504,9 +503,9 @@ fn submit_actions(
     dialog
         .on_ok(move |_, window, cx| ok(window, cx))
         .footer(DialogActions::cancel_primary(
-            SharedString::from(format!("{id}-cancel")),
+            crate::ss!("{id}-cancel"),
             crate::tr!("spaces.cancel"),
-            Button::new(SharedString::from(format!("{id}-ok")))
+            Button::new(crate::ss!("{id}-ok"))
                 .debug_selector(move || format!("{id}-ok"))
                 .primary()
                 .label(confirm)
@@ -661,8 +660,7 @@ impl RemotePanel {
                         if panel.form.fill_invite(&value, window, cx) {
                             panel.submit(window, cx);
                         } else {
-                            panel.form.error =
-                                Some(crate::tr!("hosts.pair.bad_invite").into_owned());
+                            panel.form.error = Some(crate::tr_s!("hosts.pair.bad_invite"));
                         }
                     }
                     Ok(None) => {}
@@ -703,14 +701,11 @@ impl RemotePanel {
             let attachment = cx.global::<ClientAttachment>();
             if let Err(error) = attachment.save_host(host.clone()) {
                 window.push_notification(
-                    Notification::error(
-                        crate::tr!(
-                            "hosts.pair.unsaved",
-                            name = host.title(),
-                            error = error.to_string()
-                        )
-                        .into_owned(),
-                    ),
+                    Notification::error(crate::tr!(
+                        "hosts.pair.unsaved",
+                        name = host.title(),
+                        error = error.to_string()
+                    )),
                     cx,
                 );
             }
@@ -736,10 +731,7 @@ impl RemotePanel {
             })
             .unwrap_or(cx.theme().success);
         let color = gpui_base::motion::transition(
-            (
-                SharedString::from(format!("host-status-{host_id}")),
-                "color",
-            ),
+            (crate::ss!("host-status-{host_id}"), "color"),
             color,
             gpui_base::motion::Transition::new(STEP),
             window,
@@ -773,10 +765,10 @@ impl RemotePanel {
                             .debug_selector(|| "hosts-local-failure".into())
                             .text_secondary(compact, cx)
                             .text_color(cx.theme().danger_foreground)
-                            .child(
-                                crate::tr!("hosts.local.unavailable", reason = shown.value.clone())
-                                    .into_owned(),
-                            ),
+                            .child(crate::tr!(
+                                "hosts.local.unavailable",
+                                reason = shown.value.clone()
+                            )),
                     )
                 });
             let current = crate::motion::shown(
@@ -821,12 +813,12 @@ impl RemotePanel {
             });
             group_entry(
                 "hosts-local",
-                crate::tr!("hosts.this_computer").into_owned().into(),
+                crate::tr!("hosts.this_computer").into(),
                 compact,
                 cx,
             )
             .child(entry_body(
-                crate::tr!("hosts.this_computer").into_owned().into(),
+                crate::tr!("hosts.this_computer").into(),
                 failure.into_iter().collect(),
                 cx,
             ))
@@ -849,18 +841,14 @@ impl RemotePanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let subtitle: SharedString = if group.includes_local {
-            crate::tr!("hosts.group_machines_with_local", count = group.total)
-                .into_owned()
-                .into()
+            crate::tr_s!("hosts.group_machines_with_local", count = group.total).into()
         } else if group.total == 1 {
-            crate::tr!("hosts.group_machine_one").into_owned().into()
+            crate::tr!("hosts.group_machine_one").into()
         } else {
-            crate::tr!("hosts.group_machines", count = group.total)
-                .into_owned()
-                .into()
+            crate::tr_s!("hosts.group_machines", count = group.total).into()
         };
         let current = crate::motion::shown(
-            SharedString::from(format!("host-group-current-{}", group.id)),
+            crate::ss!("host-group-current-{}", group.id),
             group.active.then_some(()),
             STEP,
             window,
@@ -910,7 +898,7 @@ impl RemotePanel {
             && !self.fixed_machine;
         let name = SharedString::from(host.title().to_owned());
         let connect_host = host.clone();
-        let part = |part: &str| SharedString::from(format!("host-{part}-{}", host.host_id));
+        let part = |part: &str| crate::ss!("host-{part}-{}", host.host_id);
         let reason = crate::motion::shown(
             part("reason"),
             reason
@@ -939,7 +927,7 @@ impl RemotePanel {
         )
         .map(|shown| {
             shown.fade(
-                Button::new(SharedString::from(format!("repair-{}", host.host_id)))
+                Button::new(crate::ss!("repair-{}", host.host_id))
                     .primary()
                     .compact()
                     .label(crate::tr!("hosts.pair_again"))
@@ -953,14 +941,14 @@ impl RemotePanel {
         let mut lines = Vec::new();
         if host.label.is_some() {
             lines.push(secondary_line(
-                crate::tr!("machines.label.machine_name", name = host.name.as_str()).into_owned(),
+                crate::tr_s!("machines.label.machine_name", name = host.name.as_str()),
                 compact,
                 cx,
             ));
         }
         if let Some(space) = host.space_name.as_deref() {
             lines.push(secondary_line(
-                crate::tr!("member.space", space = space).into_owned(),
+                crate::tr_s!("member.space", space = space),
                 compact,
                 cx,
             ));
@@ -974,7 +962,7 @@ impl RemotePanel {
         }
         lines.extend(reason);
         let row = group_entry(
-            SharedString::from(format!("host-{}", host.host_id)),
+            crate::ss!("host-{}", host.host_id),
             name.clone(),
             compact,
             cx,
@@ -1020,7 +1008,7 @@ impl RemotePanel {
             .position(|store| store.read(cx).host_key() == key)
             .filter(|_| self.stores.len() > 1);
         let last = self.stores.len().saturating_sub(1);
-        let label = crate::tr!("hosts.actions", name = host.title()).into_owned();
+        let label = crate::tr_s!("hosts.actions", name = host.title());
         div()
             .flex_none()
             .size(px(crate::material::TOUCH_TARGET))
@@ -1029,7 +1017,7 @@ impl RemotePanel {
             .justify_center()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
-                Button::new(SharedString::from(format!("host-menu-{host_id}")))
+                Button::new(crate::ss!("host-menu-{host_id}"))
                     .ghost()
                     .icon(IconName::Ellipsis)
                     .aria_label(label)
@@ -1037,13 +1025,13 @@ impl RemotePanel {
                         let menu = menu
                             .when(labels, |menu| {
                                 menu.menu(
-                                    crate::tr!("machines.label.set").into_owned(),
+                                    crate::tr_s!("machines.label.set"),
                                     Box::new(SetHostLabel(host_id.clone())),
                                 )
                             })
                             .when_some(include_group.clone(), |menu, group_id| {
                                 menu.menu(
-                                    crate::tr!("hosts.include_in_group").into_owned(),
+                                    crate::tr_s!("hosts.include_in_group"),
                                     Box::new(IncludeHostInGroup {
                                         group_id,
                                         host_id: host_id.clone(),
@@ -1052,7 +1040,7 @@ impl RemotePanel {
                             })
                             .when(place.is_some_and(|place| place > 0), |menu| {
                                 menu.menu(
-                                    crate::tr!("hosts.move_up").into_owned(),
+                                    crate::tr_s!("hosts.move_up"),
                                     Box::new(MoveHost {
                                         host_id: host_id.clone(),
                                         earlier: true,
@@ -1061,7 +1049,7 @@ impl RemotePanel {
                             })
                             .when(place.is_some_and(|place| place < last), |menu| {
                                 menu.menu(
-                                    crate::tr!("hosts.move_down").into_owned(),
+                                    crate::tr_s!("hosts.move_down"),
                                     Box::new(MoveHost {
                                         host_id: host_id.clone(),
                                         earlier: false,
@@ -1070,12 +1058,12 @@ impl RemotePanel {
                             })
                             .when(current, |menu| {
                                 menu.menu(
-                                    crate::tr!("hosts.disconnect").into_owned(),
+                                    crate::tr_s!("hosts.disconnect"),
                                     Box::new(DisconnectHost(host_id.clone())),
                                 )
                             });
                         menu.menu(
-                            crate::tr!("hosts.forget").into_owned(),
+                            crate::tr_s!("hosts.forget"),
                             Box::new(ForgetHost(host_id.clone())),
                         )
                     }),
@@ -1178,7 +1166,7 @@ impl RemotePanel {
             let group_name: SharedString =
                 crate::workspace::group_name(group_id, &members, local_group.as_ref())
                     .map(str::to_owned)
-                    .unwrap_or_else(|| crate::tr!("group.section").into_owned())
+                    .unwrap_or_else(|| crate::tr_s!("group.section"))
                     .into();
             let header = self.group_header_row(
                 GroupHeader {
@@ -1206,7 +1194,7 @@ impl RemotePanel {
                 })
                 .collect();
             let member_rows = crate::motion::keyed(
-                SharedString::from(format!("hosts-group-{group_id}")),
+                crate::ss!("hosts-group-{group_id}"),
                 member_items,
                 STEP,
                 window,
@@ -1424,27 +1412,19 @@ impl RemotePanel {
         let mut rows: Vec<AnyElement> = Vec::new();
         if scannable {
             rows.push(
-                entry(
-                    "hosts-scan",
-                    crate::tr!("hosts.pair.scan").into_owned().into(),
-                    cx,
-                )
-                .on_click(cx.listener(|panel, _, _, cx| panel.scan(cx)))
-                .into_any_element(),
+                entry("hosts-scan", crate::tr!("hosts.pair.scan").into(), cx)
+                    .on_click(cx.listener(|panel, _, _, cx| panel.scan(cx)))
+                    .into_any_element(),
             );
         }
         rows.push(
-            entry(
-                "hosts-pair",
-                crate::tr!("hosts.pair.paste").into_owned().into(),
-                cx,
-            )
-            .on_click(cx.listener(|panel, _, _, cx| {
-                panel
-                    .window_state
-                    .update(cx, |state, cx| state.go(Destination::Pair, cx));
-            }))
-            .into_any_element(),
+            entry("hosts-pair", crate::tr!("hosts.pair.paste").into(), cx)
+                .on_click(cx.listener(|panel, _, _, cx| {
+                    panel
+                        .window_state
+                        .update(cx, |state, cx| state.go(Destination::Pair, cx));
+                }))
+                .into_any_element(),
         );
         let in_row = |line: AnyElement, cx: &App| group_row(cx).child(line);
         rows.extend(self.attempt_status(compact, in_row, window, cx));
@@ -1489,7 +1469,7 @@ impl RemotePanel {
                 self.form.error.clone().or_else(|| {
                     self.form
                         .invalid(cx)
-                        .then(|| crate::tr!("hosts.pair.bad_invite").into_owned())
+                        .then(|| crate::tr_s!("hosts.pair.bad_invite"))
                 })
             })
             .flatten();
@@ -1527,7 +1507,7 @@ impl RemotePanel {
         )?;
         let invalid = self.form.typed_address(cx).is_err();
         let error = if invalid {
-            Some(crate::tr!("hosts.pair.bad_address").into_owned())
+            Some(crate::tr_s!("hosts.pair.bad_address"))
         } else {
             self.form.address_error(cx).map(str::to_owned)
         };
@@ -1554,11 +1534,11 @@ impl RemotePanel {
                         v_flex()
                             .w_full()
                             .gap_1p5()
-                            .child(
-                                div()
-                                    .text_body(compact, cx)
-                                    .child(crate::tr!("hosts.pair.address")),
-                            )
+                            .child(crate::typography::body(
+                                crate::tr!("hosts.pair.address"),
+                                compact,
+                                cx,
+                            ))
                             .child(
                                 div()
                                     .text_secondary(compact, cx)
@@ -1627,7 +1607,7 @@ impl RemotePanel {
             let form = group_row_stacked(cx)
                 .child(crate::settings_rows::row_labels(
                     crate::tr!("hosts.pair.invitation"),
-                    Some(crate::tr!("hosts.pair.description").into_owned().into()),
+                    Some(crate::tr!("hosts.pair.description").into()),
                     None,
                     false,
                     cx,
@@ -1662,13 +1642,10 @@ impl RemotePanel {
                 v_flex()
                     .w_full()
                     .gap_1p5()
-                    .child(
-                        div()
-                            .text_caption(cx)
-                            .child(crate::widgets::fade_text(crate::tr!(
-                                "hosts.pair.invitation"
-                            ))),
-                    )
+                    .child(crate::typography::caption(
+                        crate::widgets::fade_text(crate::tr!("hosts.pair.invitation")),
+                        cx,
+                    ))
                     .child(reflow.part("field", field)),
             )
             .children(self.attempt_status(compact, as_is, window, cx))
@@ -1852,22 +1829,19 @@ impl RemotePanel {
             return;
         };
         let panel = cx.entity().downgrade();
-        let title = crate::tr!("hosts.forget_title", name = name.as_str()).into_owned();
+        let title = crate::tr_s!("hosts.forget_title", name = name.as_str());
         confirm_destructive(
             title,
-            crate::tr!("hosts.forget_description").into_owned(),
-            crate::tr!("hosts.forget").into_owned(),
+            crate::tr_s!("hosts.forget_description"),
+            crate::tr_s!("hosts.forget"),
             move |window, cx| {
                 if let Err(error) = cx.global::<ClientAttachment>().remove_host(&id) {
                     window.push_notification(
-                        Notification::error(
-                            crate::tr!(
-                                "hosts.forget_failed",
-                                name = name.as_str(),
-                                error = error.to_string()
-                            )
-                            .into_owned(),
-                        ),
+                        Notification::error(crate::tr!(
+                            "hosts.forget_failed",
+                            name = name.as_str(),
+                            error = error.to_string()
+                        )),
                         cx,
                     );
                 }
@@ -1922,17 +1896,17 @@ fn connection_line(state: &tcode_client::ConnectionState, pair_again_shown: bool
     match state {
         ConnectionState::Connected { path } | ConnectionState::Syncing { path } => match path {
             Some(path) if path.probing_direct => {
-                crate::tr!("remote.path.probing_direct").into_owned()
+                crate::tr_s!("remote.path.probing_direct")
             }
             Some(path) => format!(
                 "{} · {}",
                 path_label(Some(path)),
                 crate::tr!("remote.state.connected")
             ),
-            None => crate::tr!("remote.state.connected").into_owned(),
+            None => crate::tr_s!("remote.state.connected"),
         },
         ConnectionState::Reconnecting { .. } => {
-            crate::tr!("remote.state.reconnecting").into_owned()
+            crate::tr_s!("remote.state.reconnecting")
         }
         ConnectionState::Offline { reason } => format!(
             "{} · {}",
@@ -1976,7 +1950,7 @@ pub(crate) fn connection_failure(
 fn failure_description(reason: &tcode_client::ConnectionFailure, pair_again_shown: bool) -> String {
     match reason {
         tcode_client::ConnectionFailure::Unreachable(Some(cause)) => {
-            crate::tr!("remote.failure.unreachable_cause", reason = cause).into_owned()
+            crate::tr_s!("remote.failure.unreachable_cause", reason = cause)
         }
         reason => failure_label(reason, pair_again_shown),
     }

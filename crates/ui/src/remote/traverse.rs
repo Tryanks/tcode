@@ -153,9 +153,7 @@ impl TraversePanel {
             return None;
         }
         Some(match custom_traverse_url(&value) {
-            None => Err(crate::tr!("remote.traverse.invalid_url")
-                .into_owned()
-                .into()),
+            None => Err(crate::tr_s!("remote.traverse.invalid_url").into()),
             Some(url)
                 if self
                     .typed_urls(cx)
@@ -163,7 +161,7 @@ impl TraversePanel {
                     .flatten()
                     .any(|typed| typed.as_ref() == Ok(&url)) =>
             {
-                Err(crate::tr!("remote.traverse.duplicate").into_owned().into())
+                Err(crate::tr!("remote.traverse.duplicate").into())
             }
             Some(url) => Ok(url),
         })
@@ -267,7 +265,7 @@ impl TraversePanel {
                     statuses.iter().find(|status| status.source == status_key)
                 });
                 let chip = crate::motion::shown(
-                    SharedString::from(format!("remote-traverse-chip-{key}")),
+                    crate::ss!("remote-traverse-chip-{key}"),
                     enabled.then_some(()),
                     STEP,
                     window,
@@ -289,37 +287,31 @@ impl TraversePanel {
                             .content(status_detail(key, status, window, cx)),
                         )
                 });
-                let switch_id = SharedString::from(format!("remote-traverse-{index}"));
+                let switch_id = crate::ss!("remote-traverse-{index}");
                 let set_enabled = cx.listener(move |this, checked: &bool, window, cx| {
                     this.set_enabled(index, *checked, window, cx);
                 });
                 let element = match (input, url) {
                     (Some(input), Some(url)) => {
                         let description = match url {
-                            Ok(_) => crate::tr!("remote.traverse.url_description")
-                                .into_owned()
-                                .into(),
+                            Ok(_) => crate::tr_s!("remote.traverse.url_description").into(),
                             Err(error) => error.clone(),
                         };
-                        let remove = Button::new(SharedString::from(format!(
-                            "remote-traverse-remove-{index}"
-                        )))
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::Close)
-                        .aria_label(crate::tr!("remote.traverse.remove"))
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
+                        let remove = Button::new(crate::ss!("remote-traverse-remove-{index}"))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Close)
+                            .aria_label(crate::tr!("remote.traverse.remove"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 this.remove(index, window, cx);
-                            },
-                        ));
+                            }));
                         let labels = field_labels(
-                            crate::tr!("remote.traverse.custom").into_owned().into(),
+                            crate::tr!("remote.traverse.custom").into(),
                             Some(description),
                             compact,
                             cx,
                         );
-                        let id = SharedString::from(format!("remote-traverse-field-{key}"));
+                        let id = crate::ss!("remote-traverse-field-{key}");
                         let rest = h_flex()
                             .gap_3()
                             .items_center()
@@ -372,9 +364,7 @@ impl TraversePanel {
         let addition = self.typed_addition(cx);
         let add_description = match &addition {
             Some(Err(error)) => error.clone(),
-            _ => crate::tr!("remote.traverse.url_description")
-                .into_owned()
-                .into(),
+            _ => crate::tr_s!("remote.traverse.url_description").into(),
         };
         let add = Button::new("remote-traverse-add")
             .ghost()
@@ -387,7 +377,7 @@ impl TraversePanel {
                 this.add(window, cx);
             }));
         let labels = field_labels(
-            crate::tr!("remote.traverse.add_title").into_owned().into(),
+            crate::tr!("remote.traverse.add_title").into(),
             Some(add_description),
             compact,
             cx,
@@ -528,7 +518,7 @@ fn status_chip(
 ) -> AnyElement {
     let (label, tone) = chip_style(status.map(|status| status.manifest.state), cx);
     let chip = crate::motion::cross_fade(
-        SharedString::from(format!("remote-traverse-state-{key}")),
+        crate::ss!("remote-traverse-state-{key}"),
         (label.clone(), tone),
         STEP,
         window,
@@ -541,14 +531,14 @@ fn status_chip(
     );
     let disclosure = status.is_some();
     let turned = gpui_base::motion::transition(
-        SharedString::from(format!("remote-traverse-chevron-{key}")),
+        crate::ss!("remote-traverse-chevron-{key}"),
         if expanded { 1. } else { 0. },
         gpui_base::motion::Transition::new(STEP),
         window,
         cx,
     );
     let chevron = crate::motion::shown(
-        SharedString::from(format!("remote-traverse-chevron-shown-{key}")),
+        crate::ss!("remote-traverse-chevron-shown-{key}"),
         disclosure.then_some(()),
         STEP,
         window,
@@ -560,7 +550,7 @@ fn status_chip(
             Icon::new(IconName::ChevronDown).rotate(gpui::radians(std::f32::consts::PI * turned)),
         )
     });
-    let id = SharedString::from(format!("remote-traverse-status-{index}"));
+    let id = crate::ss!("remote-traverse-status-{index}");
     let muted = cx.theme().muted_foreground;
     let selector = move || format!("remote-traverse-status-{index}");
     if disclosure {
@@ -607,9 +597,7 @@ fn status_detail(
 ) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     let danger = cx.theme().danger;
-    let id = move |part: &str, key: &str| {
-        SharedString::from(format!("remote-traverse-{source}-{part}-{key}"))
-    };
+    let id = move |part: &str, key: &str| crate::ss!("remote-traverse-{source}-{part}-{key}");
     let heading = |text: SharedString, cx: &App| {
         div()
             .pt(cx.theme().tokens.spacing.xs)
@@ -622,12 +610,7 @@ fn status_detail(
             .gap_3()
             .items_center()
             .justify_between()
-            .child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(crate::widgets::fade_text(name)),
-            )
+            .child(crate::widgets::fade_box(name))
             .child(value)
     };
     let gap = cx.theme().tokens.spacing.sm;
@@ -647,13 +630,10 @@ fn status_detail(
     let manifest = &status.manifest;
     let mut manifest_value = vec![manifest_word(manifest.state).to_string()];
     if let Some(fetched) = manifest.fetched_unix {
-        manifest_value.push(
-            crate::tr!(
-                "remote.traverse.status.fetched",
-                time = crate::time::humanize_ago(crate::time::now_secs(cx).saturating_sub(fetched))
-            )
-            .into_owned(),
-        );
+        manifest_value.push(crate::tr_s!(
+            "remote.traverse.status.fetched",
+            time = crate::time::humanize_ago(crate::time::now_secs(cx).saturating_sub(fetched))
+        ));
     }
     let manifest_error = error(
         id("manifest", "error"),
@@ -667,7 +647,7 @@ fn status_detail(
         .text_token(&cx.theme().tokens.typography.xs)
         .child(with_error(
             line(
-                crate::tr!("remote.traverse.status.manifest").into_owned(),
+                crate::tr_s!("remote.traverse.status.manifest"),
                 div()
                     .flex_none()
                     .text_color(muted)
@@ -682,11 +662,8 @@ fn status_detail(
     };
     let relays_title = titled(
         "relays",
-        (!status.relays.is_empty()).then(|| {
-            crate::tr!("remote.traverse.status.relays_title")
-                .into_owned()
-                .into()
-        }),
+        (!status.relays.is_empty())
+            .then(|| crate::tr_s!("remote.traverse.status.relays_title").into()),
         window,
         cx,
     );
@@ -714,7 +691,7 @@ fn status_detail(
             )
             .map(|shown| {
                 shown.fade(crate::material::semantic_chip(
-                    crate::tr!("remote.traverse.status.home").into_owned(),
+                    crate::tr!("remote.traverse.status.home"),
                     cx.theme().success.opacity(0.15),
                     cx.theme().success,
                     cx,
@@ -746,11 +723,8 @@ fn status_detail(
     );
     let lookups_title = titled(
         "lookups",
-        (!status.lookups.is_empty()).then(|| {
-            crate::tr!("remote.traverse.status.lookups_title")
-                .into_owned()
-                .into()
-        }),
+        (!status.lookups.is_empty())
+            .then(|| crate::tr_s!("remote.traverse.status.lookups_title").into()),
         window,
         cx,
     );

@@ -1120,8 +1120,8 @@ impl TerminalDrawer {
         terminal.model_mut().clear_damage();
         let status = exited.then(|| {
             exit_code
-                .map(|code| crate::tr!("terminal.exited_code", code = code).into_owned())
-                .unwrap_or_else(|| crate::tr!("terminal.exited").into_owned())
+                .map(|code| crate::tr_s!("terminal.exited_code", code = code))
+                .unwrap_or_else(|| crate::tr_s!("terminal.exited"))
         });
         let (cell_height, muted) = (self.cell_height, cx.theme().muted_foreground);
         grid = grid.child(crate::motion::Sampled::new(
@@ -1263,27 +1263,27 @@ impl TerminalDrawer {
                         )
                         .unwrap_or(false);
                     menu.menu_with_enable(
-                        crate::tr!("terminal.copy").into_owned(),
+                        crate::tr_s!("terminal.copy"),
                         Box::new(TerminalCopy(terminal_id)),
                         has_selection,
                     )
                     .when(!cfg!(target_family = "wasm"), |menu| {
                         menu.menu(
-                            crate::tr!("terminal.paste").into_owned(),
+                            crate::tr_s!("terminal.paste"),
                             Box::new(TerminalPaste(terminal_id)),
                         )
                     })
                     .menu(
-                        crate::tr!("terminal.select_all").into_owned(),
+                        crate::tr_s!("terminal.select_all"),
                         Box::new(TerminalSelectAll(terminal_id)),
                     )
                     .menu(
-                        crate::tr!("terminal.clear").into_owned(),
+                        crate::tr_s!("terminal.clear"),
                         Box::new(TerminalClear(terminal_id)),
                     )
                     .separator()
                     .menu_with_enable(
-                        crate::tr!("terminal.add_context").into_owned(),
+                        crate::tr_s!("terminal.add_context"),
                         Box::new(TerminalAddContext(terminal_id)),
                         has_selection,
                     )

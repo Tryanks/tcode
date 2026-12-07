@@ -63,10 +63,10 @@ pub(crate) fn image_tiles(
         .collect();
     tile_row(
         host,
-        SharedString::from(format!(
+        crate::ss!(
             "image-tiles-{}",
             entries.first().map_or("", |entry| entry.id.as_str())
-        )),
+        ),
         tiles,
         session_id,
         motion,
@@ -96,7 +96,7 @@ impl Tile {
     }
 
     pub(crate) fn key(&self) -> SharedString {
-        SharedString::from(format!("image-read-{}-{}", self.entry_id, self.index))
+        crate::ss!("image-read-{}-{}", self.entry_id, self.index)
     }
 }
 
@@ -178,7 +178,7 @@ pub(crate) fn item_tile(
             .bg(cx.theme().muted)
             .child(crate::motion::Sampled::new({
                 let source = preview();
-                let id = SharedString::from(format!("image-read-{entry_id}-{index}"));
+                let id = crate::ss!("image-read-{entry_id}-{index}");
                 let motion = motion.clone();
                 move |window, cx| {
                     let arrived = crate::motion::image_arrival(
@@ -199,7 +199,7 @@ pub(crate) fn item_tile(
                         .into_any_element()
                 }
             })),
-        SharedString::from(format!("image-read-{entry_id}-{index}")),
+        crate::ss!("image-read-{entry_id}-{index}"),
         Role::Button,
         title.clone(),
         cx,

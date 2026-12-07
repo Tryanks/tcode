@@ -33,25 +33,19 @@ pub(crate) fn usage_line(goal: &Goal) -> String {
         parts.push(crate::chat::model::format_elapsed_seconds(secs * 1000));
     }
     match (goal.tokens_used, goal.token_budget) {
-        (used, Some(budget)) => parts.push(
-            crate::tr!(
-                "composer.goal_tokens_of_budget",
-                used = crate::context_meter::format_tokens(Some(used.unwrap_or(0))),
-                budget = crate::context_meter::format_tokens(Some(budget))
-            )
-            .into_owned(),
-        ),
-        (Some(used), None) if used > 0 => parts.push(
-            crate::tr!(
-                "composer.goal_tokens",
-                used = crate::context_meter::format_tokens(Some(used))
-            )
-            .into_owned(),
-        ),
+        (used, Some(budget)) => parts.push(crate::tr_s!(
+            "composer.goal_tokens_of_budget",
+            used = crate::context_meter::format_tokens(Some(used.unwrap_or(0))),
+            budget = crate::context_meter::format_tokens(Some(budget))
+        )),
+        (Some(used), None) if used > 0 => parts.push(crate::tr_s!(
+            "composer.goal_tokens",
+            used = crate::context_meter::format_tokens(Some(used))
+        )),
         _ => {}
     }
     if let Some(checks) = goal.checks.filter(|checks| *checks > 0) {
-        parts.push(crate::tr!("composer.goal_checks", count = checks).into_owned());
+        parts.push(crate::tr_s!("composer.goal_checks", count = checks));
     }
     parts.join(" · ")
 }
@@ -159,13 +153,7 @@ impl Composer {
                         status = status_label(goal.status)
                     ))),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(crate::widgets::fade_text(usage)),
-            )
+            .child(crate::widgets::fade_flex(usage))
             .children(pause)
             .child(
                 Button::new("goal-edit")
@@ -216,7 +204,7 @@ impl Composer {
             .children(last_check)
             .context_menu(move |menu, _, _| {
                 menu.menu(
-                    crate::tr!("chat.copy_text").into_owned(),
+                    crate::tr_s!("chat.copy_text"),
                     Box::new(CopyText(objective.clone())),
                 )
             })

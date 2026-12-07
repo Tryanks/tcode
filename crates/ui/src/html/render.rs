@@ -1837,7 +1837,7 @@ fn render_svg_element(
             ctx.frame.used.insert(held);
             let label = match el.attr("aria-label") {
                 Some(label) => label.to_owned(),
-                None => crate::tr!("html.drawing").into_owned(),
+                None => crate::tr_s!("html.drawing"),
             };
             render_raster_box(node_id, &pic, style, label, ctx)
         }
@@ -1895,7 +1895,7 @@ fn render_img_element(
         Some((_, RasterState::Ready(pic))) => {
             let label = match alt {
                 Some(alt) => alt.to_owned(),
-                None => crate::tr!("html.image").into_owned(),
+                None => crate::tr_s!("html.image"),
             };
             render_raster_box(node_id, &pic, style, label, ctx)
         }

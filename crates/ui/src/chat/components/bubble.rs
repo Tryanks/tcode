@@ -9,8 +9,8 @@ use crate::typography::TextRole as _;
 use crate::widgets::menu::{ContextMenuExt as _, PopupMenu};
 use gpui::{
     AnyElement, App, ClickEvent, Entity, InteractiveElement as _, IntoElement as _, ObjectFit,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Window, div, img, prelude::FluentBuilder as _, px,
+    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    Window, div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_base::{h_flex, v_flex};
 use std::rc::Rc;
@@ -70,7 +70,7 @@ fn bubble_menu_items(copy_text: Arc<str>, rewind: Option<RewindMenu>) -> MenuExt
         };
         match &rewind {
             Some(rewind) => menu.separator().menu_with_enable(
-                crate::tr!("rewind.action_menu").into_owned(),
+                crate::tr_s!("rewind.action_menu"),
                 Box::new(OpenRewind {
                     key: rewind.key.clone(),
                     turn: rewind.turn,
@@ -103,25 +103,24 @@ fn file_chip(entry_id: &str, index: usize, path: &str, cx: &App) -> AnyElement {
         .parent()
         .map(|parent| parent.to_string_lossy().into_owned())
         .filter(|parent| !parent.is_empty());
-    let mut chip =
-        crate::widgets::Button::new(SharedString::from(format!("user-file-{entry_id}-{index}")))
-            .secondary()
-            .small()
-            .chip()
-            .debug_selector(move || format!("user-file-{index}"))
-            .aria_label(name.clone())
-            .max_w(px(420.))
-            .overflow_hidden()
-            .tooltip(menu_path.clone())
-            .icon(IconName::File)
-            .child(
-                div()
-                    .flex_none()
-                    .max_w(px(220.))
-                    .overflow_hidden()
-                    .text_meta_mono(false, cx)
-                    .child(crate::widgets::fade_text(name)),
-            );
+    let mut chip = crate::widgets::Button::new(crate::ss!("user-file-{entry_id}-{index}"))
+        .secondary()
+        .small()
+        .chip()
+        .debug_selector(move || format!("user-file-{index}"))
+        .aria_label(name.clone())
+        .max_w(px(420.))
+        .overflow_hidden()
+        .tooltip(menu_path.clone())
+        .icon(IconName::File)
+        .child(
+            div()
+                .flex_none()
+                .max_w(px(220.))
+                .overflow_hidden()
+                .text_meta_mono(false, cx)
+                .child(crate::widgets::fade_text(name)),
+        );
     if let Some(folder) = folder {
         chip = chip.child(
             div()
@@ -149,11 +148,11 @@ pub(crate) fn rewind_button(
 ) -> crate::widgets::Button {
     let key = menu.key.clone();
     action_button(
-        SharedString::from(format!("rewind-{key}")),
+        crate::ss!("rewind-{key}"),
         IconName::Undo,
         menu.blocked
             .clone()
-            .unwrap_or_else(|| crate::tr!("rewind.action").into_owned()),
+            .unwrap_or_else(|| crate::tr_s!("rewind.action")),
         cx,
     )
     .disabled(menu.blocked.is_some())
@@ -217,7 +216,7 @@ pub(crate) fn user_bubble(
         )
     });
 
-    let hover_key = SharedString::from(format!("user-{entry_id}"));
+    let hover_key = crate::ss!("user-{entry_id}");
     let reveals = !pinned && !compact;
     let reveal = if reveals {
         hover.reveal(&hover_key, window, cx)
@@ -231,7 +230,7 @@ pub(crate) fn user_bubble(
             .motion(&motion)
             .debug_selector(move || selector)
     });
-    let rewind_id = SharedString::from(format!("rewind-fold-{entry_id}"));
+    let rewind_id = crate::ss!("rewind-fold-{entry_id}");
     let actions = crate::motion::Sampled::new({
         let motion = motion.clone();
         move |window, cx| {
@@ -276,9 +275,9 @@ pub(crate) fn user_bubble(
                     let path = PathBuf::from(path);
                     crate::material::accessible_clickable(
                         div(),
-                        SharedString::from(format!("user-image-{entry_id}-{image_index}")),
+                        crate::ss!("user-image-{entry_id}-{image_index}"),
                         Role::Button,
-                        crate::tr!("markdown.open_image").into_owned(),
+                        crate::tr_s!("markdown.open_image"),
                         cx,
                     )
                     .size(px(120.))
@@ -288,7 +287,7 @@ pub(crate) fn user_bubble(
                     .cursor_pointer()
                     .child(crate::motion::Sampled::new({
                         let source = crate::store::image_preview(image_host, path, 120., true);
-                        let id = SharedString::from(format!("user-image-{entry_id}-{image_index}"));
+                        let id = crate::ss!("user-image-{entry_id}-{image_index}");
                         let motion = motion.clone();
                         move |window, cx| {
                             let arrived = crate::motion::image_arrival(

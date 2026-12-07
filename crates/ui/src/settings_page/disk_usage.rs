@@ -38,8 +38,7 @@ impl SettingsPage {
                     cx,
                 ))
                 .child(crate::settings_rows::footnote(
-                    crate::tr!("settings.disk_usage.caption", dir = usage.tcode.dir.clone())
-                        .into_owned(),
+                    crate::tr_s!("settings.disk_usage.caption", dir = usage.tcode.dir.clone()),
                     compact,
                     cx,
                 ))
@@ -77,9 +76,9 @@ impl SettingsPage {
                     .gap_1()
                     .debug_selector(|| "disk-usage-remeasuring".into())
                     .child(crate::widgets::spinner::Spinner::new().xsmall())
-                    .child(crate::widgets::fade_text(
-                        crate::tr!("settings.disk_usage.measuring").into_owned(),
-                    ))
+                    .child(crate::widgets::fade_text(crate::tr!(
+                        "settings.disk_usage.measuring"
+                    )))
             } else {
                 let ago = humanize_ago(
                     self.store
@@ -87,9 +86,10 @@ impl SettingsPage {
                         .host_now_secs(cx)
                         .saturating_sub(usage.measured_at),
                 );
-                h_flex().child(crate::widgets::fade_text(
-                    crate::tr!("settings.disk_usage.measured", ago = ago).into_owned(),
-                ))
+                h_flex().child(crate::widgets::fade_text(crate::tr!(
+                    "settings.disk_usage.measured",
+                    ago = ago
+                )))
             }
         });
         h_flex()
@@ -197,9 +197,9 @@ impl SettingsPage {
                     .justify_between()
                     .gap_3()
                     .text_body(compact, cx)
-                    .child(crate::widgets::fade_text(
-                        crate::tr!("settings.disk_usage.tcode").into_owned(),
-                    ))
+                    .child(crate::widgets::fade_text(crate::tr!(
+                        "settings.disk_usage.tcode"
+                    )))
                     .child(div().flex_none().child(format_size(total))),
             )
             .child(bar)
@@ -219,11 +219,10 @@ impl SettingsPage {
         let only = provider.accounts.first().filter(|_| !several);
         let detail = match only {
             Some(account) => account.dirs.join(", "),
-            None => crate::tr!(
+            None => crate::tr_s!(
                 "settings.disk_usage.accounts",
                 count = provider.accounts.len()
-            )
-            .into_owned(),
+            ),
         };
         let unfolds = several || only.is_some_and(|account| !account.parts.is_empty());
         let open = unfolds && self.disk_usage_open.contains(&kind);
@@ -237,7 +236,7 @@ impl SettingsPage {
                 slot.child(
                     crate::widgets::Chevron::owned_icon(
                         &self.motion,
-                        SharedString::from(format!("disk-usage-chevron-{key}")),
+                        crate::ss!("disk-usage-chevron-{key}"),
                         open,
                         window,
                         cx,
@@ -261,7 +260,7 @@ impl SettingsPage {
         let header = if unfolds {
             crate::material::accessible_clickable(
                 header,
-                SharedString::from(format!("disk-usage-provider-{key}")),
+                crate::ss!("disk-usage-provider-{key}"),
                 Role::Button,
                 name,
                 cx,
@@ -322,13 +321,10 @@ impl SettingsPage {
             .debug_selector(move || format!("disk-usage-provider-{key}"))
             .child(header)
             .child(
-                crate::widgets::Collapsible::new(
-                    SharedString::from(format!("disk-usage-fold-{key}")),
-                    open,
-                )
-                .motion(&self.motion)
-                .w_full()
-                .content(lines),
+                crate::widgets::Collapsible::new(crate::ss!("disk-usage-fold-{key}"), open)
+                    .motion(&self.motion)
+                    .w_full()
+                    .content(lines),
             )
             .into_any_element()
     }

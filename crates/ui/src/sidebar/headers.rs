@@ -72,13 +72,7 @@ impl SessionsSidebar {
                     .update(cx, |state, cx| state.open_palette(cx));
             }))
             .child(Icon::new(IconName::Search).flex_none())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(crate::widgets::fade_text(label)),
-            )
+            .child(crate::widgets::fade_flex(label))
     }
 
     pub(super) fn render_machine_control(
@@ -101,7 +95,7 @@ impl SessionsSidebar {
         let view_only = !self.sectioned() && store.view_only();
 
         let (name, detail): (SharedString, Option<SharedString>) = match title {
-            None => (crate::tr!("hosts.title").into_owned().into(), None),
+            None => (crate::tr!("hosts.title").into(), None),
             Some(title) => (
                 title,
                 match store.host_key() {
@@ -145,13 +139,7 @@ impl SessionsSidebar {
                     .items_center()
                     .text_body(false, cx)
                     .children(dot.map(crate::material::status_dot))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .child(crate::widgets::fade_text(name)),
-                    )
+                    .child(crate::widgets::fade_flex(name))
                     .when(view_only, |row| {
                         row.child(view_only_mark("sidebar-hosts-view-only".into(), false, cx))
                     })
@@ -359,7 +347,7 @@ impl SessionsSidebar {
             .tooltip(crate::tr!("sidebar.filter_project"))
             .dropdown_menu(move |menu, _window, _cx| {
                 let mut menu = menu.menu_with_check(
-                    crate::tr!("sidebar.all_projects").into_owned(),
+                    crate::tr_s!("sidebar.all_projects"),
                     filter_for_menu.is_none(),
                     Box::new(FilterProject(None)),
                 );
@@ -504,7 +492,7 @@ impl SessionsSidebar {
         let header_label = if quick_chat {
             name.clone()
         } else {
-            crate::tr!("sidebar.project", name = name.clone()).into_owned()
+            crate::tr_s!("sidebar.project", name = name.clone())
         };
         let new_thread_label: SharedString = if quick_chat {
             crate::tr!("sidebar.quick_chat")
@@ -512,14 +500,14 @@ impl SessionsSidebar {
             crate::tr!("sidebar.create_thread")
         }
         .into();
-        let plus_id = gpui::ElementId::from(SharedString::from(format!("new-thread-{name_id}")));
+        let plus_id = gpui::ElementId::from(crate::ss!("new-thread-{name_id}"));
         let (plus_focus, plus_focused) =
             crate::motion::focus_ring::focus_reveal(&plus_id, true, window, cx);
         let hover = self
             .hover_progress(&group_key, window, cx)
             .max(plus_focused);
         let unread_dot = crate::motion::shown(
-            SharedString::from(format!("project-unread-{name_id}")),
+            crate::ss!("project-unread-{name_id}"),
             has_unread.then_some(()),
             STEP,
             window,
@@ -535,7 +523,7 @@ impl SessionsSidebar {
         let header = selectable_row(
             crate::material::accessible_clickable(
                 h_flex(),
-                gpui::SharedString::from(format!("project-header-{name_id}")),
+                crate::ss!("project-header-{name_id}"),
                 Role::Button,
                 header_label,
                 cx,
@@ -622,7 +610,7 @@ impl SessionsSidebar {
         let header = header
             .context_menu(move |menu, _window, cx| {
                 let id = menu_project.clone();
-                let delete_label = crate::tr!("sidebar.remove_project").into_owned();
+                let delete_label = crate::tr_s!("sidebar.remove_project");
                 menu.when(full, |menu| {
                     menu.menu(
                         crate::tr!("project_icon.title"),
@@ -644,7 +632,7 @@ impl SessionsSidebar {
                 })
                 .when(!view_only, |menu| {
                     menu.menu_with_enable(
-                        crate::tr!("sidebar.archive_all").into_owned(),
+                        crate::tr_s!("sidebar.archive_all"),
                         Box::new(ProjectArchiveAll(id.clone())),
                         can_archive,
                     )
@@ -659,7 +647,7 @@ impl SessionsSidebar {
                 })
                 .when(local, |menu| {
                     menu.menu(
-                        crate::tr!("sidebar.reveal_project").into_owned(),
+                        crate::tr_s!("sidebar.reveal_project"),
                         Box::new(ProjectReveal(id)),
                     )
                 })
@@ -719,14 +707,14 @@ impl SessionsSidebar {
                     );
                 }
             }))
-            .child(
-                div()
-                    .text_secondary(false, cx)
-                    .child(crate::widgets::fade_text(line)),
-            )
+            .child(crate::typography::secondary(
+                crate::widgets::fade_text(line),
+                false,
+                cx,
+            ))
             .child(
                 crate::move_project_dialog::status_bar(
-                    SharedString::from(format!("project-move-bar-{name_id}")),
+                    crate::ss!("project-move-bar-{name_id}"),
                     status,
                     cx,
                 )
@@ -774,7 +762,7 @@ impl SessionsSidebar {
         let refused = failure == Some(tcode_client::ConnectionFailure::AuthenticationRejected);
         let view_only = up && store.view_only();
         let id = host.name();
-        let part = |part: &str| SharedString::from(format!("host-{part}-{id}"));
+        let part = |part: &str| crate::ss!("host-{part}-{id}");
         let dot = transition(
             (part("dot"), "connection"),
             cx.theme().connection_color(&state),
@@ -862,7 +850,7 @@ impl SessionsSidebar {
         let heading = selectable_row(
             crate::material::accessible_clickable(
                 h_flex(),
-                SharedString::from(format!("host-heading-{id}")),
+                crate::ss!("host-heading-{id}"),
                 Role::Button,
                 crate::tr!("sidebar.host", name = parts.title.clone()),
                 cx,
@@ -967,7 +955,7 @@ impl SessionsSidebar {
                 };
                 item.child(
                     div().w_full().pl(px(THREAD_INDENT)).child(
-                        Button::new(SharedString::from(format!("show-more-{name}")))
+                        Button::new(crate::ss!("show-more-{name}"))
                             .text()
                             .xsmall()
                             .label(label.clone())

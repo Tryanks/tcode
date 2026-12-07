@@ -175,7 +175,7 @@ pub(super) fn body(
             let source = preview(shot);
             let arrived = crate::motion::image_arrival(
                 crate::motion::Clock::from(&rail.motion),
-                SharedString::from(format!("rail-screen-{}-{}", shot.entry_id, shot.index)),
+                crate::ss!("rail-screen-{}-{}", shot.entry_id, shot.index),
                 &source,
                 STEP,
                 window,
@@ -223,7 +223,7 @@ pub(super) fn body(
 
     let name: SharedString = current
         .label()
-        .unwrap_or_else(|| crate::tr!("chat.rail_screen").into_owned())
+        .unwrap_or_else(|| crate::tr_s!("chat.rail_screen"))
         .into();
     let open = {
         let session_id = session_id.clone();

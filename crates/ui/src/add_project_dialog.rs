@@ -148,7 +148,7 @@ pub(super) fn open(store: Entity<WorkspaceStore>, window: &mut Window, cx: &mut 
         let confirm = content.clone();
         builder
             .wide()
-            .title(crate::tr!("sidebar.add_project").into_owned())
+            .title(crate::tr_s!("sidebar.add_project"))
             .content(move |content_el, _, _| content_el.child(dialog_content.clone()))
             .footer(render_add_footer(&content, cx))
             .on_ok(move |_, window, cx| {
@@ -162,9 +162,9 @@ impl AddProjectDialog {
     fn new(store: Entity<WorkspaceStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let placeholder = match store.read(cx).remote_host_name() {
             Some(host) => {
-                crate::tr!("sidebar.add_project_placeholder_host", host = host).into_owned()
+                crate::tr_s!("sidebar.add_project_placeholder_host", host = host)
             }
-            None => crate::tr!("sidebar.add_project_placeholder").into_owned(),
+            None => crate::tr_s!("sidebar.add_project_placeholder"),
         };
         let path_input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let subscriptions = vec![
@@ -567,10 +567,7 @@ impl AddProjectDialog {
                     dialog.pending_created_project = Some(id);
                     dialog.open_created_project(window, cx);
                 }
-                Ok(_) => dialog.fail(
-                    crate::tr!("sidebar.create_project_no_response").into_owned(),
-                    cx,
-                ),
+                Ok(_) => dialog.fail(crate::tr_s!("sidebar.create_project_no_response"), cx),
                 Err(error) => dialog.fail(error.message, cx),
             });
         })
@@ -592,7 +589,7 @@ impl AddProjectDialog {
     }
 
     fn fail(&mut self, reason: String, cx: &mut Context<Self>) {
-        self.error = Some(crate::tr!("sidebar.path_rejected", reason = reason).into_owned());
+        self.error = Some(crate::tr_s!("sidebar.path_rejected", reason = reason));
         cx.notify();
     }
 
@@ -629,11 +626,10 @@ impl AddProjectDialog {
                 });
                 let reason = match started {
                     Err(error) => error.message,
-                    _ => crate::tr!("sidebar.import_refused").into_owned(),
+                    _ => crate::tr_s!("sidebar.import_refused"),
                 };
                 let _ = this.update_in(cx, |dialog, _, cx| {
-                    dialog.error =
-                        Some(crate::tr!("sidebar.import_failed", reason = reason).into_owned());
+                    dialog.error = Some(crate::tr_s!("sidebar.import_failed", reason = reason));
                     cx.notify();
                 });
                 return;
@@ -646,7 +642,7 @@ impl AddProjectDialog {
                 window.open_dialog(cx, move |builder, _, _| {
                     let progress_content = content.clone();
                     builder
-                        .title(crate::tr!("sidebar.importing").into_owned())
+                        .title(crate::tr_s!("sidebar.importing"))
                         .close_button(false)
                         .overlay_closable(false)
                         .keyboard(false)
@@ -681,9 +677,9 @@ impl AddProjectDialog {
                     );
                     let count = recent.threads.len();
                     let tag = if count == 1 {
-                        crate::tr!("sidebar.recent_import_count_one").into_owned()
+                        crate::tr_s!("sidebar.recent_import_count_one")
                     } else {
-                        crate::tr!("sidebar.recent_import_count", count = count).into_owned()
+                        crate::tr_s!("sidebar.recent_import_count", count = count)
                     };
                     (
                         IconName::History,
@@ -710,11 +706,11 @@ impl AddProjectDialog {
                             h_flex()
                                 .gap_2()
                                 .child(tag_chip(tag, cx))
-                                .child(
-                                    div()
-                                        .text_secondary(false, cx)
-                                        .child(crate::widgets::fade_text(ago)),
-                                )
+                                .child(crate::typography::secondary(
+                                    crate::widgets::fade_text(ago),
+                                    false,
+                                    cx,
+                                ))
                                 .into_any_element(),
                         ),
                         false,
@@ -728,14 +724,9 @@ impl AddProjectDialog {
                 ),
                 Row::Folder { name, project, .. } => (
                     IconName::Folder,
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(crate::widgets::fade_text(name.clone()))
-                        .into_any_element(),
+                    crate::widgets::fade_box(name.clone()).into_any_element(),
                     project.then(|| {
-                        tag_chip(crate::tr!("sidebar.already_project").into_owned(), cx)
-                            .into_any_element()
+                        tag_chip(crate::tr_s!("sidebar.already_project"), cx).into_any_element()
                     }),
                     false,
                 ),
@@ -755,11 +746,7 @@ impl AddProjectDialog {
                     };
                     (
                         IconName::Plus,
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .child(crate::widgets::fade_text(label.into_owned()))
-                            .into_any_element(),
+                        crate::widgets::fade_box(label.into_owned()).into_any_element(),
                         None,
                         true,
                     )
@@ -816,19 +803,19 @@ impl Render for AddProjectDialog {
             if rows.recents_from == Some(index) {
                 let label = match &host {
                     Some(host) => {
-                        crate::tr!("sidebar.recent_activity_host", host = host).into_owned()
+                        crate::tr_s!("sidebar.recent_activity_host", host = host)
                     }
-                    None => crate::tr!("sidebar.recent_activity").into_owned(),
+                    None => crate::tr_s!("sidebar.recent_activity"),
                 };
                 children.push(caption(
                     label,
-                    Some(crate::tr!("sidebar.recent_section_hint").into_owned()),
+                    Some(crate::tr_s!("sidebar.recent_section_hint")),
                     cx,
                 ));
             }
             if index == rows.folders_from {
                 children.push(caption(
-                    crate::tr!("sidebar.folders").into_owned(),
+                    crate::tr_s!("sidebar.folders"),
                     Some(rows.directory.clone()),
                     cx,
                 ));
@@ -837,30 +824,29 @@ impl Render for AddProjectDialog {
         }
         if rows.folders_from == rows.rows.len() {
             children.push(caption(
-                crate::tr!("sidebar.folders").into_owned(),
+                crate::tr_s!("sidebar.folders"),
                 Some(rows.directory.clone()),
                 cx,
             ));
         }
         let note = if rows.new_folder_missing {
-            Some((crate::tr!("sidebar.new_folder_missing").into_owned(), false))
+            Some((crate::tr_s!("sidebar.new_folder_missing"), false))
         } else if let Some(error) = &rows.error {
             Some((
-                crate::tr!("sidebar.folders_failed", reason = error.clone()).into_owned(),
+                crate::tr_s!("sidebar.folders_failed", reason = error.clone()),
                 true,
             ))
         } else if typed.trim().is_empty() {
             match &self.recent {
                 RecentState::Failed(error) => Some((
-                    crate::tr!("sidebar.recent_failed", reason = error.clone()).into_owned(),
+                    crate::tr_s!("sidebar.recent_failed", reason = error.clone()),
                     true,
                 )),
                 RecentState::Ready(recent) if !recent.unreadable.is_empty() => Some((
-                    crate::tr!(
+                    crate::tr_s!(
                         "sidebar.recent_unreadable",
                         reason = recent.unreadable.join("; ")
-                    )
-                    .into_owned(),
+                    ),
                     true,
                 )),
                 _ => None,
@@ -885,7 +871,7 @@ impl Render for AddProjectDialog {
             fit_viewport(LIST_HEIGHT, window.viewport_size().height - px(LIST_CHROME));
         let path_hint = host
             .as_ref()
-            .map(|host| crate::tr!("sidebar.host_path_hint", host = host).into_owned());
+            .map(|host| crate::tr_s!("sidebar.host_path_hint", host = host));
         let modifier = if cfg!(target_os = "macos") {
             "⌘"
         } else {
@@ -901,7 +887,7 @@ impl Render for AddProjectDialog {
             .capture_action(cx.listener(Self::select_down))
             .child(Input::new(&self.path_input).w_full())
             .when_some(path_hint, |column, hint| {
-                column.child(div().text_secondary(false, cx).child(hint))
+                column.child(crate::typography::secondary(hint, false, cx))
             })
             .children(crate::material::shown_error(
                 "add-project-error",
@@ -913,7 +899,7 @@ impl Render for AddProjectDialog {
                 div()
                     .id("add-project-list")
                     .role(gpui::Role::ListBox)
-                    .aria_label(crate::tr!("sidebar.add_project").into_owned())
+                    .aria_label(crate::tr!("sidebar.add_project"))
                     .w_full()
                     .h(list_height)
                     .overflow_y_scroll_area()
@@ -923,11 +909,11 @@ impl Render for AddProjectDialog {
             .when(loading, |column| {
                 column.child(Progress::new("add-project-loading").loading(true))
             })
-            .child(
-                div().text_secondary(false, cx).child(
-                    crate::tr!("sidebar.add_project_keys", modifier = modifier).into_owned(),
-                ),
-            )
+            .child(crate::typography::secondary(
+                crate::tr!("sidebar.add_project_keys", modifier = modifier),
+                false,
+                cx,
+            ))
     }
 }
 
@@ -1038,26 +1024,28 @@ impl Render for ImportProgress {
         if let Some((done, total, tool)) = running {
             layers.push((
                 0,
-                div()
-                    .text_secondary(false, cx)
-                    .child(crate::tr!(
+                crate::typography::secondary(
+                    crate::tr!(
                         "sidebar.import_progress",
                         done = done,
                         total = total,
                         tool = tool
-                    ))
-                    .into_any_element(),
+                    ),
+                    false,
+                    cx,
+                )
+                .into_any_element(),
             ));
         }
         if let Some((imported, skipped, failed)) = summary {
             let failures = (!failed.is_empty()).then(|| {
                 v_flex()
                     .gap_1()
-                    .child(
-                        div()
-                            .text_secondary(false, cx)
-                            .child(crate::tr!("sidebar.import_failures", count = failed.len())),
-                    )
+                    .child(crate::typography::secondary(
+                        crate::tr!("sidebar.import_failures", count = failed.len()),
+                        false,
+                        cx,
+                    ))
                     .child(
                         div()
                             .id("external-import-failures")
@@ -1077,11 +1065,14 @@ impl Render for ImportProgress {
                 1,
                 v_flex()
                     .gap_3()
-                    .child(div().text_title(cx).child(crate::tr!(
-                        "sidebar.import_summary",
-                        imported = imported,
-                        skipped = skipped
-                    )))
+                    .child(crate::typography::title(
+                        crate::tr!(
+                            "sidebar.import_summary",
+                            imported = imported,
+                            skipped = skipped
+                        ),
+                        cx,
+                    ))
                     .children(failures)
                     .child(
                         h_flex().w_full().justify_end().child(
@@ -1119,31 +1110,30 @@ fn render_add_footer(dialog: &Entity<AddProjectDialog>, cx: &App) -> AnyElement 
             root,
             project: true,
         } => (
-            crate::tr!("sidebar.summary_open", path = root.clone()).into_owned(),
-            crate::tr!("sidebar.open").into_owned().into(),
+            crate::tr_s!("sidebar.summary_open", path = root.clone()),
+            crate::tr!("sidebar.open").into(),
             true,
         ),
         Primary::Add {
             root,
             project: false,
         } => (
-            crate::tr!("sidebar.summary_add", path = root.clone()).into_owned(),
-            crate::tr!("sidebar.action_add").into_owned().into(),
+            crate::tr_s!("sidebar.summary_add", path = root.clone()),
+            crate::tr!("sidebar.action_add").into(),
             true,
         ),
         Primary::Recent(recent) => (
-            crate::tr!(
+            crate::tr_s!(
                 "sidebar.summary_recent",
                 path = recent.path.display().to_string(),
                 count = recent.threads.len(),
                 tools = tool_counts(&recent.threads)
-            )
-            .into_owned(),
-            crate::tr!("sidebar.action_recent").into_owned().into(),
+            ),
+            crate::tr!("sidebar.action_recent").into(),
             true,
         ),
         Primary::Create { parent, name } => (
-            crate::tr!(
+            crate::tr_s!(
                 "sidebar.summary_create",
                 path = format!(
                     "{}{name}",
@@ -1151,14 +1141,13 @@ fn render_add_footer(dialog: &Entity<AddProjectDialog>, cx: &App) -> AnyElement 
                         this.store.read(cx).settings_ref().new_project_dir()
                     }))
                 )
-            )
-            .into_owned(),
-            crate::tr!("sidebar.action_create").into_owned().into(),
+            ),
+            crate::tr!("sidebar.action_create").into(),
             true,
         ),
         Primary::Nothing => (
-            crate::tr!("sidebar.summary_empty").into_owned(),
-            crate::tr!("sidebar.action_add").into_owned().into(),
+            crate::tr_s!("sidebar.summary_empty"),
+            crate::tr!("sidebar.action_add").into(),
             false,
         ),
     };
@@ -1285,9 +1274,9 @@ fn tool_counts(threads: &[ExternalThread]) -> String {
         counts.get(&source).map(|&count| {
             let tool = source.display_name();
             if count == 1 {
-                crate::tr!("sidebar.recent_tool_threads_one", tool = tool).into_owned()
+                crate::tr_s!("sidebar.recent_tool_threads_one", tool = tool)
             } else {
-                crate::tr!("sidebar.recent_tool_threads", tool = tool, count = count).into_owned()
+                crate::tr_s!("sidebar.recent_tool_threads", tool = tool, count = count)
             }
         })
     })

@@ -115,7 +115,7 @@ impl PairForm {
             Err(PairError::Unreachable(_)) => {
                 self.unreachable = self.attempted.clone();
                 self.address_error = self.attempted_address.map(|address| {
-                    crate::tr!("hosts.pair.address_unreachable", address = address).into_owned()
+                    crate::tr_s!("hosts.pair.address_unreachable", address = address)
                 });
                 None
             }
@@ -161,25 +161,25 @@ impl PairForm {
 }
 
 pub fn joined_message(host: &PairedHost) -> Option<String> {
-    host.space_name.as_ref().map(|space| {
-        crate::tr!("member.joined", space = space, machine = host.title()).into_owned()
-    })
+    host.space_name
+        .as_ref()
+        .map(|space| crate::tr_s!("member.joined", space = space, machine = host.title()))
 }
 
 pub fn pair_error(error: &PairError) -> String {
     match error {
-        PairError::Invalid => crate::tr!("hosts.pair.rejected").into_owned(),
-        PairError::AlreadyMember => crate::tr!("member.already_member").into_owned(),
-        PairError::SpaceUnavailable => crate::tr!("member.space_unavailable").into_owned(),
-        PairError::Disabled => crate::tr!("hosts.pair.disabled").into_owned(),
-        PairError::Protocol(_) => crate::tr!("hosts.pair.unconfirmed").into_owned(),
-        PairError::Busy => crate::tr!("hosts.pair.busy").into_owned(),
-        PairError::Lost(reason) => crate::tr!("hosts.pair.lost", reason = reason).into_owned(),
+        PairError::Invalid => crate::tr_s!("hosts.pair.rejected"),
+        PairError::AlreadyMember => crate::tr_s!("member.already_member"),
+        PairError::SpaceUnavailable => crate::tr_s!("member.space_unavailable"),
+        PairError::Disabled => crate::tr_s!("hosts.pair.disabled"),
+        PairError::Protocol(_) => crate::tr_s!("hosts.pair.unconfirmed"),
+        PairError::Busy => crate::tr_s!("hosts.pair.busy"),
+        PairError::Lost(reason) => crate::tr_s!("hosts.pair.lost", reason = reason),
         PairError::Unreachable(reason) | PairError::Device(reason) => {
-            crate::tr!("hosts.pair.failed", reason = reason).into_owned()
+            crate::tr_s!("hosts.pair.failed", reason = reason)
         }
         PairError::Unsupported => {
-            crate::tr!("hosts.pair.failed", reason = error.to_string()).into_owned()
+            crate::tr_s!("hosts.pair.failed", reason = error.to_string())
         }
     }
 }

@@ -8,8 +8,7 @@ use agent::{
 };
 use gpui::{
     AnyElement, App, Axis, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_base::{Radio, RadioGroup, h_flex, v_flex};
 use tcode_core::session::{EntryContent, Rewound, TimelineEntry};
@@ -95,13 +94,13 @@ fn counted(key_one: &str, key: &str, count: usize) -> String {
 fn summary(panel: &Panel) -> String {
     let target = &panel.target;
     if !panel.selected.includes_conversation() {
-        return crate::tr!("rewind.summary.files_only").into_owned();
+        return crate::tr_s!("rewind.summary.files_only");
     }
     if target.rewind.later_history == LaterHistory::Branch {
-        return crate::tr!("rewind.summary.branch").into_owned();
+        return crate::tr_s!("rewind.summary.branch");
     }
     if panel.steer {
-        return crate::tr!("rewind.summary.steer").into_owned();
+        return crate::tr_s!("rewind.summary.steer");
     }
     let count = target.later_turns.max(1);
     if target.returns {
@@ -141,7 +140,7 @@ pub(crate) fn dialog(
             && panel.target.rewind.later_history == LaterHistory::Truncated
     });
     let cancel = Button::new("rewind-cancel")
-        .label(crate::tr!("rewind.cancel").into_owned())
+        .label(crate::tr!("rewind.cancel"))
         .touch(compact)
         .on_click({
             let cancel = actions.cancel.clone();
@@ -149,7 +148,7 @@ pub(crate) fn dialog(
         });
     let confirm = panel.is_some().then(|| {
         Button::new("rewind-confirm")
-            .label(crate::tr!("rewind.confirm").into_owned())
+            .label(crate::tr!("rewind.confirm"))
             .touch(compact)
             .when(destructive, |button| button.danger())
             .when(!destructive, |button| button.primary())
@@ -163,7 +162,7 @@ pub(crate) fn dialog(
     let closed = actions.closed.clone();
     dialog
         .sheet()
-        .title(crate::tr!("rewind.title").into_owned())
+        .title(crate::tr_s!("rewind.title"))
         .content(move |content, _, _| content.children(body.take()))
         .footer(DialogActions::new().child(cancel).children(confirm))
         .on_close(move |_, window, cx| closed(window, cx))
@@ -177,7 +176,7 @@ fn panel_body(panel: Panel, actions: &PanelActions, compact: bool, cx: &App) -> 
         let group = panel.choices.iter().enumerate().fold(
             RadioGroup::new("rewind-choices")
                 .axis(Axis::Vertical)
-                .aria_label(crate::tr!("rewind.restore").into_owned()),
+                .aria_label(crate::tr!("rewind.restore")),
             |group, (index, &mode)| {
                 let select = actions.select.clone();
                 let checked = mode == panel.selected;
@@ -186,11 +185,10 @@ fn panel_body(panel: Panel, actions: &PanelActions, compact: bool, cx: &App) -> 
         );
         v_flex()
             .gap_1()
-            .child(
-                div()
-                    .text_caption(cx)
-                    .child(crate::widgets::fade_text(crate::tr!("rewind.restore"))),
-            )
+            .child(crate::typography::caption(
+                crate::widgets::fade_text(crate::tr!("rewind.restore")),
+                cx,
+            ))
             .child(group)
             .into_any_element()
     });
@@ -200,16 +198,15 @@ fn panel_body(panel: Panel, actions: &PanelActions, compact: bool, cx: &App) -> 
             h_flex()
                 .gap_1()
                 .debug_selector(move || format!("rewind-option-{mode:?}"))
-                .child(
-                    div()
-                        .text_caption(cx)
-                        .child(crate::widgets::fade_text(crate::tr!("rewind.restore"))),
-                )
-                .child(
-                    div()
-                        .text_secondary(compact, cx)
-                        .child(crate::widgets::fade_text(mode_label(mode))),
-                )
+                .child(crate::typography::caption(
+                    crate::widgets::fade_text(crate::tr!("rewind.restore")),
+                    cx,
+                ))
+                .child(crate::typography::secondary(
+                    crate::widgets::fade_text(mode_label(mode)),
+                    compact,
+                    cx,
+                ))
                 .into_any_element(),
         )
     });
@@ -220,15 +217,13 @@ fn panel_body(panel: Panel, actions: &PanelActions, compact: bool, cx: &App) -> 
     let includes_files = panel.selected.includes_files();
     let target = &panel.target;
     let notes = [
-        (panel.no_files).then(|| crate::tr!("rewind.preview.no_files").into_owned()),
-        (includes_files && !target.rewind.restores_command_edits).then(|| {
-            crate::tr!("rewind.note.command_edits", harness = harness.as_str()).into_owned()
-        }),
-        (includes_files && target.worktree)
-            .then(|| crate::tr!("rewind.note.worktree").into_owned()),
+        (panel.no_files).then(|| crate::tr_s!("rewind.preview.no_files")),
+        (includes_files && !target.rewind.restores_command_edits)
+            .then(|| crate::tr_s!("rewind.note.command_edits", harness = harness.as_str())),
+        (includes_files && target.worktree).then(|| crate::tr_s!("rewind.note.worktree")),
         target
             .turn_running
-            .then(|| crate::tr!("rewind.note.running").into_owned()),
+            .then(|| crate::tr_s!("rewind.note.running")),
         (target.queued > 0).then(|| {
             counted(
                 "rewind.note.queued_one",
@@ -246,7 +241,7 @@ fn panel_body(panel: Panel, actions: &PanelActions, compact: bool, cx: &App) -> 
         panel
             .selected
             .includes_conversation()
-            .then(|| crate::tr!("rewind.summary.prompt_back").into_owned()),
+            .then(|| crate::tr_s!("rewind.summary.prompt_back")),
     ];
     v_flex()
         .id("rewind-panel")
@@ -290,7 +285,7 @@ fn choice_row(
         .when(checked, |indicator| {
             indicator.child(div().size(px(6.)).rounded_full().bg(ring))
         });
-    Radio::new(SharedString::from(format!("rewind-option-{mode:?}")))
+    Radio::new(crate::ss!("rewind-option-{mode:?}"))
         .checked(checked)
         .set_position(index + 1, count)
         .accessibility_label(mode_label(mode))
@@ -387,18 +382,15 @@ fn preview_block(
         PreviewState::Refused(failure) => div()
             .text_token(xs)
             .text_color(cx.theme().warning)
-            .child(
-                crate::tr!(
-                    "rewind.preview.unavailable",
-                    reason = super::dividers::rewind_reason(failure, harness)
-                )
-                .into_owned(),
-            )
+            .child(crate::tr!(
+                "rewind.preview.unavailable",
+                reason = super::dividers::rewind_reason(failure, harness)
+            ))
             .into_any_element(),
         PreviewState::Failed(error) => div()
             .text_token(xs)
             .text_color(cx.theme().warning)
-            .child(crate::tr!("rewind.preview.unavailable", reason = error).into_owned())
+            .child(crate::tr!("rewind.preview.unavailable", reason = error))
             .into_any_element(),
         PreviewState::Ready(preview) => {
             let files = &preview.files;
@@ -408,9 +400,9 @@ fn preview_block(
                     .xsmall()
                     .aria_expanded(expanded)
                     .label(if expanded {
-                        crate::tr!("rewind.preview.hide_files").into_owned()
+                        crate::tr_s!("rewind.preview.hide_files")
                     } else {
-                        crate::tr!("rewind.preview.show_files").into_owned()
+                        crate::tr_s!("rewind.preview.show_files")
                     })
                     .on_click({
                         let toggle = actions.toggle_files.clone();
@@ -498,13 +490,10 @@ fn preview_block(
                     ))
             });
             let skipped = (files.skipped_links > 0).then(|| {
-                div().text_token(xs).text_color(muted).child(
-                    crate::tr!(
-                        "rewind.preview.skipped_links",
-                        count = files.skipped_links.to_string()
-                    )
-                    .into_owned(),
-                )
+                div().text_token(xs).text_color(muted).child(crate::tr!(
+                    "rewind.preview.skipped_links",
+                    count = files.skipped_links.to_string()
+                ))
             });
             v_flex()
                 .w_full()
@@ -550,7 +539,7 @@ pub(crate) fn rewound_divider(
     let motion = motion.clone();
     crate::motion::Sampled::new(move |window, cx| {
         let label_element = if removable {
-            Button::new(SharedString::from(format!("rewound-toggle-{key}")))
+            Button::new(crate::ss!("rewound-toggle-{key}"))
                 .motion(&motion)
                 .ghost()
                 .small()
@@ -559,7 +548,7 @@ pub(crate) fn rewound_divider(
                 .icon(
                     crate::widgets::Chevron::owned_icon(
                         &motion,
-                        SharedString::from(format!("rewound-chevron-{key}")),
+                        crate::ss!("rewound-chevron-{key}"),
                         expanded,
                         window,
                         cx,
@@ -588,13 +577,13 @@ pub(crate) fn rewound_divider(
                 .into_any_element()
         };
         let undo_button = |on_undo: &Handler| {
-            Button::new(SharedString::from(format!("rewound-undo-{key}")))
+            Button::new(crate::ss!("rewound-undo-{key}"))
                 .text()
                 .xsmall()
                 .label(if branch {
-                    crate::tr!("rewind.return_to_branch").into_owned()
+                    crate::tr_s!("rewind.return_to_branch")
                 } else {
-                    crate::tr!("rewind.undo").into_owned()
+                    crate::tr_s!("rewind.undo")
                 })
                 .on_click({
                     let on_undo = on_undo.clone();
@@ -620,10 +609,10 @@ pub(crate) fn rewound_divider(
                 .children(on_undo.as_ref().map(undo_button))
                 .into_any_element(),
             DividerUndo::OpenBranch(on_open) => {
-                Button::new(SharedString::from(format!("rewound-open-branch-{key}")))
+                Button::new(crate::ss!("rewound-open-branch-{key}"))
                     .text()
                     .xsmall()
-                    .label(crate::tr!("rewind.open_branch").into_owned())
+                    .label(crate::tr!("rewind.open_branch"))
                     .on_click({
                         let on_open = on_open.clone();
                         move |_, window, cx| on_open(window, cx)
@@ -641,7 +630,7 @@ pub(crate) fn rewound_divider(
                 .into_any_element(),
         });
         let row = h_flex()
-            .id(SharedString::from(format!("rewound-{key}")))
+            .id(crate::ss!("rewound-{key}"))
             .debug_selector({
                 let selector = format!("rewound-{key}");
                 move || selector
@@ -697,9 +686,9 @@ fn removed_turns(key: &str, rewound: &Rewound, harness: &str, cx: &App) -> AnyEl
                     .text_token(&cx.theme().tokens.typography.xs)
                     .text_color(muted)
                     .child(if *work == 1 {
-                        crate::tr!("chat.work_log_tool_one").into_owned()
+                        crate::tr_s!("chat.work_log_tool_one")
                     } else {
-                        crate::tr!("chat.work_log_tools", count = work.to_string()).into_owned()
+                        crate::tr_s!("chat.work_log_tools", count = work.to_string())
                     })
                     .into_any_element(),
             );
@@ -725,7 +714,7 @@ fn removed_turns(key: &str, rewound: &Rewound, harness: &str, cx: &App) -> AnyEl
             | EntryContent::Steer { text, .. }
             | EntryContent::Feedback { text } => {
                 flush(&mut work, &mut rows);
-                rows.push(said(crate::tr!("rewind.you").into_owned(), text.trim()));
+                rows.push(said(crate::tr_s!("rewind.you"), text.trim()));
             }
             EntryContent::Item(ItemContent::AssistantMessage { text, .. })
             | EntryContent::Item(ItemContent::Plan { markdown: text })
@@ -753,7 +742,7 @@ fn removed_turns(key: &str, rewound: &Rewound, harness: &str, cx: &App) -> AnyEl
         .block_mouse_except_scroll()
         .child(
             div()
-                .id(SharedString::from(format!("rewound-removed-{key}")))
+                .id(crate::ss!("rewound-removed-{key}"))
                 .debug_selector({
                     let selector = format!("rewound-removed-{key}");
                     move || selector

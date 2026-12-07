@@ -58,12 +58,7 @@ pub(super) fn badge(
         )
         .aria_label(label.clone())
         .tooltip(url.clone())
-        .child(
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .child(crate::widgets::fade_text(label.clone())),
-        )
+        .child(crate::widgets::fade_box(label.clone()))
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             let source = view.read(cx).opened_image_source(&url.to_string().into());

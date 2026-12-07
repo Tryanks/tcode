@@ -19,8 +19,7 @@ impl HarnessDialog {
                     value(self, Field::AddKey, cx),
                 );
                 if base_url.is_empty() || key.is_empty() {
-                    self.add_error =
-                        Some(crate::tr!("providers.harness.endpoint_required").into_owned());
+                    self.add_error = Some(crate::tr_s!("providers.harness.endpoint_required"));
                     cx.notify();
                     return;
                 }
@@ -64,20 +63,18 @@ impl HarnessDialog {
                             }
                             Ok(other) => {
                                 log::error!("unexpected create-account response: {other:?}");
-                                this.add_error = Some(
-                                    crate::tr!("providers.account.create_failed").into_owned(),
-                                );
+                                this.add_error =
+                                    Some(crate::tr_s!("providers.account.create_failed"));
                             }
                             Err(error) => {
                                 this.add_error = Some(match error.code.as_str() {
                                     "profile_exists" => {
-                                        crate::tr!("providers.account.profile_exists").into_owned()
+                                        crate::tr_s!("providers.account.profile_exists")
                                     }
-                                    _ => crate::tr!(
+                                    _ => crate::tr_s!(
                                         "providers.account.create_failed_reason",
                                         reason = error.message
-                                    )
-                                    .into_owned(),
+                                    ),
                                 });
                             }
                         }

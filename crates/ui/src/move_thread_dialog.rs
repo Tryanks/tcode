@@ -39,7 +39,7 @@ pub(crate) fn open(
         let content = dialog.clone();
         builder
             .sheet()
-            .title(crate::tr!("sidebar.move_thread_title").into_owned())
+            .title(crate::tr_s!("sidebar.move_thread_title"))
             .content(move |body, _, _| body.child(content.clone()))
             .footer(render_footer(&dialog, cx))
     });
@@ -72,10 +72,10 @@ impl MoveThreadDialog {
                     Ok(_) => window.close_dialog(cx),
                     Err(error) => {
                         window.refresh();
-                        dialog.error = Some(
-                            crate::tr!("sidebar.move_thread_failed", reason = error.message)
-                                .into_owned(),
-                        );
+                        dialog.error = Some(crate::tr_s!(
+                            "sidebar.move_thread_failed",
+                            reason = error.message
+                        ));
                         cx.notify();
                     }
                 }
@@ -112,19 +112,18 @@ impl Render for MoveThreadDialog {
             cx,
             |_, project, window, cx| {
                 let Some(project) = project else {
-                    return div()
-                        .text_secondary(false, cx)
-                        .child(crate::tr!("sidebar.move_thread_empty"))
-                        .into_any_element();
+                    return crate::typography::secondary(
+                        crate::tr!("sidebar.move_thread_empty"),
+                        false,
+                        cx,
+                    )
+                    .into_any_element();
                 };
                 let selected = self.selected.as_deref() == Some(project.id.as_str());
                 let id = project.id.clone();
                 let root = project.root.to_string_lossy().into_owned();
                 let fill = gpui_base::motion::transition(
-                    gpui::ElementId::from(SharedString::from(format!(
-                        "move-thread-project-fill-{}",
-                        project.id
-                    ))),
+                    gpui::ElementId::from(crate::ss!("move-thread-project-fill-{}", project.id)),
                     if selected {
                         cx.theme().list_active
                     } else {
@@ -143,10 +142,7 @@ impl Render for MoveThreadDialog {
                             crate::material::ItemFill::Hover,
                             cx,
                         )
-                        .id(SharedString::from(format!(
-                            "move-thread-project-{}",
-                            project.id
-                        )))
+                        .id(crate::ss!("move-thread-project-{}", project.id))
                         .role(gpui::Role::ListBoxOption)
                         .aria_label(format!("{}: {root}", project.name))
                         .aria_selected(selected)
@@ -163,11 +159,11 @@ impl Render for MoveThreadDialog {
                             v_flex()
                                 .flex_1()
                                 .min_w_0()
-                                .child(
-                                    div()
-                                        .text_body(false, cx)
-                                        .child(crate::widgets::fade_text(project.name.clone())),
-                                )
+                                .child(crate::typography::body(
+                                    crate::widgets::fade_text(project.name.clone()),
+                                    false,
+                                    cx,
+                                ))
                                 .child(
                                     div()
                                         .text_secondary(false, cx)
@@ -182,7 +178,7 @@ impl Render for MoveThreadDialog {
         let list = v_flex()
             .id("move-thread-projects")
             .role(gpui::Role::ListBox)
-            .aria_label(crate::tr!("sidebar.move_thread_title").into_owned())
+            .aria_label(crate::tr!("sidebar.move_thread_title"))
             .w_full()
             .max_h(gpui::px(320.))
             .overflow_y_scroll()
@@ -195,16 +191,17 @@ impl Render for MoveThreadDialog {
             .iter()
             .find(|meta| meta.id == self.session_id)
             .map_or_else(
-                || crate::tr!("providers.harness.unnamed").into_owned(),
+                || crate::tr_s!("providers.harness.unnamed"),
                 |meta| crate::settings::provider_label(meta.provider).to_owned(),
             );
         v_flex()
             .gap_3()
             .child(list)
-            .child(div().text_secondary(false, cx).child(crate::tr!(
-                "sidebar.move_thread_confirm",
-                provider = provider
-            )))
+            .child(crate::typography::secondary(
+                crate::tr!("sidebar.move_thread_confirm", provider = provider),
+                false,
+                cx,
+            ))
             .children(crate::material::shown_error(
                 "move-thread-error",
                 self.error.clone(),

@@ -53,11 +53,11 @@ impl PluginsSettingsPanel {
                     )
                     .child(
                         div().debug_selector(move || id.clone()).child(
-                            Switch::new(SharedString::from(format!(
+                            Switch::new(crate::ss!(
                                 "plugin-project-switch-{}-{}",
                                 scope_key(scope),
                                 row.entry.id
-                            )))
+                            ))
                             .checked(on)
                             .disabled(busy || via.is_none())
                             .on_click(cx.listener(
@@ -151,10 +151,10 @@ impl PluginsSettingsPanel {
                     .ghost()
                     .xsmall()
                     .disabled(account.busy())
-                    .label(
-                        crate::tr!("providers.plugins.install_in", name = account.name)
-                            .into_owned(),
-                    )
+                    .label(crate::tr!(
+                        "providers.plugins.install_in",
+                        name = account.name
+                    ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.run(
                             &account_id,
@@ -242,7 +242,7 @@ impl PluginsSettingsPanel {
                 ] {
                     if offers(entry, action) {
                         items.push((
-                            crate::tr!(key, name = account.name).into_owned(),
+                            crate::tr_s!(key, name = account.name),
                             RunPluginAction {
                                 profile_id: account.id.clone(),
                                 entry_id: entry.id.clone(),
@@ -272,9 +272,7 @@ impl PluginsSettingsPanel {
                     .xsmall()
                     .disabled(busy)
                     .icon(IconName::Ellipsis)
-                    .tooltip(
-                        crate::tr!("providers.plugins.more", name = row.entry.name).into_owned(),
-                    )
+                    .tooltip(crate::tr!("providers.plugins.more", name = row.entry.name))
                     .dropdown_menu(move |mut menu, _, _| {
                         for (label, action) in &items {
                             menu = menu.menu(label.clone(), Box::new(action.clone()));
@@ -299,7 +297,7 @@ impl PluginsSettingsPanel {
         let label = project
             .as_ref()
             .map(|project| project.name.clone())
-            .unwrap_or_else(|| crate::tr!("providers.plugins.pick_project").into_owned());
+            .unwrap_or_else(|| crate::tr_s!("providers.plugins.pick_project"));
         let picker = Button::new("plugins-project-picker")
             .debug_selector(|| "plugins-project-picker".into())
             .outline()
@@ -322,15 +320,12 @@ impl PluginsSettingsPanel {
             .items_center()
             .gap_2()
             .child(picker)
-            .child(crate::widgets::fade_text(
-                crate::tr!("providers.plugins.project_shared").into_owned(),
-            ))
+            .child(crate::widgets::fade_text(crate::tr!(
+                "providers.plugins.project_shared"
+            )))
             .into_any_element();
         let body = match &project {
-            None => note_card(
-                crate::tr!("providers.plugins.project_needed").into_owned(),
-                cx,
-            ),
+            None => note_card(crate::tr_s!("providers.plugins.project_needed"), cx),
             Some(_) => {
                 let project_rows = {
                     let mut rows_found = rows(columns, true, PluginScope::Project);
@@ -362,17 +357,14 @@ impl PluginsSettingsPanel {
                         cx,
                     )
                 } else if listing {
-                    note_card(crate::tr!("providers.plugins.listing").into_owned(), cx)
+                    note_card(crate::tr_s!("providers.plugins.listing"), cx)
                 } else if columns
                     .iter()
                     .any(|account| account.project.as_ref().is_some_and(stopped))
                 {
-                    note_card(crate::tr!("providers.plugins.stopped").into_owned(), cx)
+                    note_card(crate::tr_s!("providers.plugins.stopped"), cx)
                 } else {
-                    note_card(
-                        crate::tr!("providers.plugins.no_project_plugins").into_owned(),
-                        cx,
-                    )
+                    note_card(crate::tr_s!("providers.plugins.no_project_plugins"), cx)
                 }
             }
         };
@@ -380,8 +372,8 @@ impl PluginsSettingsPanel {
             && plugins_of(self.store.read(cx), kind)
                 .scopes
                 .contains(&PluginScope::Local))
-        .then(|| crate::tr!("providers.plugins.local_note").into_owned());
-        let caption = crate::tr!("providers.plugins.project_scope").into_owned();
+        .then(|| crate::tr_s!("providers.plugins.local_note"));
+        let caption = crate::tr_s!("providers.plugins.project_scope");
         self.section(caption, Some(lead), &[], compact, body, note, cx)
     }
 }

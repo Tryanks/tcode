@@ -5,14 +5,14 @@ use crate::theme::ActiveTheme as _;
 
 pub(crate) fn window_label(window: &UsageWindow) -> String {
     let base = match window.kind {
-        UsageWindowKind::FiveHour => crate::tr!("usage.window.five_hour").into_owned(),
-        UsageWindowKind::Weekly => crate::tr!("usage.window.weekly").into_owned(),
+        UsageWindowKind::FiveHour => crate::tr_s!("usage.window.five_hour"),
+        UsageWindowKind::Weekly => crate::tr_s!("usage.window.weekly"),
         UsageWindowKind::Other { minutes } => {
-            crate::tr!("usage.window.minutes", count = minutes).into_owned()
+            crate::tr_s!("usage.window.minutes", count = minutes)
         }
     };
     match &window.scope {
-        Some(scope) => crate::tr!("usage.window.scoped", window = base, scope = scope).into_owned(),
+        Some(scope) => crate::tr_s!("usage.window.scoped", window = base, scope = scope),
         None => base,
     }
 }
@@ -20,10 +20,10 @@ pub(crate) fn window_label(window: &UsageWindow) -> String {
 pub(crate) fn resets_label(resets_at: Option<u64>, now: u64) -> Option<String> {
     let resets_at = resets_at?;
     if resets_at <= now {
-        return Some(crate::tr!("usage.resets_now").into_owned());
+        return Some(crate::tr_s!("usage.resets_now"));
     }
     let duration = crate::time::format_span(resets_at - now);
-    Some(crate::tr!("usage.resets_in", duration = duration).into_owned())
+    Some(crate::tr_s!("usage.resets_in", duration = duration))
 }
 
 pub(crate) fn percent_label(pct: f32) -> String {

@@ -91,10 +91,10 @@ impl NoContext {
     fn describe(&self) -> String {
         match self {
             Self::Unreadable(reason) => {
-                crate::tr!("diff.context_unreadable", reason = reason).into_owned()
+                crate::tr_s!("diff.context_unreadable", reason = reason)
             }
-            Self::NotText => crate::tr!("diff.context_not_text").into_owned(),
-            Self::Changed => crate::tr!("diff.context_changed").into_owned(),
+            Self::NotText => crate::tr_s!("diff.context_not_text"),
+            Self::Changed => crate::tr_s!("diff.context_changed"),
         }
     }
 }
@@ -827,20 +827,20 @@ impl DiffPanel {
                 .icon_only(icon_only)
                 .w_full()
                 .item(
-                    TabItem::new("diff-tab", crate::tr!("diff.title").into_owned())
+                    TabItem::new("diff-tab", crate::tr_s!("diff.title"))
                         .icon(IconName::File)
                         .selected(active == RightTab::Diff)
                         .on_click(move |_, _, cx| select_diff(RightTab::Diff, cx)),
                 )
                 .item(
-                    TabItem::new("plan-tab", crate::tr!("tasks.tab").into_owned())
+                    TabItem::new("plan-tab", crate::tr_s!("tasks.tab"))
                         .icon(IconName::Map)
                         .selected(active == RightTab::Plan)
                         .on_click(move |_, _, cx| select_plan(RightTab::Plan, cx)),
                 );
             let tabs = if let Some(listed) = agents {
                 tabs.item(
-                    TabItem::new("agents-tab", crate::tr!("agents.title").into_owned())
+                    TabItem::new("agents-tab", crate::tr_s!("agents.title"))
                         .icon(IconName::Bot)
                         .selected(active == RightTab::Agents)
                         .count(listed)
@@ -850,14 +850,11 @@ impl DiffPanel {
                 tabs
             };
             tabs.item(
-                TabItem::new(
-                    "pull-requests-tab",
-                    crate::tr!("pull_requests.title").into_owned(),
-                )
-                .icon(IconName::GitPullRequest)
-                .selected(active == RightTab::PullRequests)
-                .count(count)
-                .on_click(move |_, _, cx| select_pr(RightTab::PullRequests, cx)),
+                TabItem::new("pull-requests-tab", crate::tr_s!("pull_requests.title"))
+                    .icon(IconName::GitPullRequest)
+                    .selected(active == RightTab::PullRequests)
+                    .count(count)
+                    .on_click(move |_, _, cx| select_pr(RightTab::PullRequests, cx)),
             )
         };
         let measured = self.tab_icons.get();
@@ -874,7 +871,7 @@ impl DiffPanel {
                 .zip(self.session_id.as_deref())
                 .map(|(lead, agent)| {
                     let title = Agents::of(store, lead, cx).title(store, agent);
-                    crate::tr!("diff.agent_subject", title = title.as_str()).into_owned()
+                    crate::tr_s!("diff.agent_subject", title = title.as_str())
                 })
         };
         let subject = self
@@ -888,12 +885,7 @@ impl DiffPanel {
                         .flex_shrink(1.)
                         .min_w_0()
                         .max_w(px(SUBJECT_WIDEST))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .child(crate::widgets::fade_text(label)),
-                        ),
+                        .child(crate::widgets::fade_box(label)),
                 )
             });
         let tabs = canvas(
@@ -1111,11 +1103,11 @@ impl DiffPanel {
             .collect();
         let label = match selected_scope {
             Some(DiffScope::Turn(turn)) => {
-                crate::tr!("diff.turn", count = self.turn_number(&session, turn, cx)).into_owned()
+                crate::tr_s!("diff.turn", count = self.turn_number(&session, turn, cx))
             }
-            Some(DiffScope::WorkingTree) => crate::tr!("diff.working_tree").into_owned(),
-            Some(DiffScope::Branch) => crate::tr!("diff.branch_changes").into_owned(),
-            None => crate::tr!("diff.no_changes").into_owned(),
+            Some(DiffScope::WorkingTree) => crate::tr_s!("diff.working_tree"),
+            Some(DiffScope::Branch) => crate::tr_s!("diff.branch_changes"),
+            None => crate::tr_s!("diff.no_changes"),
         };
         let muted = cx.theme().muted_foreground;
         let panel = cx.entity();
@@ -1221,13 +1213,13 @@ impl DiffPanel {
                         .gap_0p5()
                         .child(scope_row(
                             "diff-scope-working",
-                            crate::tr!("diff.working_tree").into_owned().into(),
+                            crate::tr!("diff.working_tree").into(),
                             DiffScope::WorkingTree,
                             cx,
                         ))
                         .child(scope_row(
                             "diff-scope-branch",
-                            crate::tr!("diff.branch_changes").into_owned().into(),
+                            crate::tr!("diff.branch_changes").into(),
                             DiffScope::Branch,
                             cx,
                         ))
@@ -1376,21 +1368,21 @@ impl DiffPanel {
                 "diff-wrap",
                 IconName::Menu,
                 wrap_on,
-                crate::tr!("diff.toggle_wrap").into_owned(),
+                crate::tr_s!("diff.toggle_wrap"),
             ),
             (
                 DiffViewOption::Whitespace,
                 "diff-whitespace",
                 IconName::Eye,
                 self.ignore_ws,
-                crate::tr!("diff.toggle_whitespace").into_owned(),
+                crate::tr_s!("diff.toggle_whitespace"),
             ),
             (
                 DiffViewOption::Invisibles,
                 "diff-invisibles",
                 IconName::CaseSensitive,
                 self.show_invisibles,
-                crate::tr!("diff.toggle_invisibles").into_owned(),
+                crate::tr_s!("diff.toggle_invisibles"),
             ),
         ];
         let mut toolbar =
@@ -1547,7 +1539,7 @@ impl DiffPanel {
         if fade.shows(0) {
             layers.push((
                 0,
-                column(self.render_status(crate::tr!("diff.loading").into_owned(), cx)),
+                column(self.render_status(crate::tr_s!("diff.loading"), cx)),
             ));
         }
         if !loading {
@@ -1563,7 +1555,7 @@ impl DiffPanel {
     fn render_loaded(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(cache) = self.cache.as_ref() else {
             if self.loading_key.is_some() || self.render_loading_key.is_some() {
-                return self.render_status(crate::tr!("diff.loading").into_owned(), cx);
+                return self.render_status(crate::tr_s!("diff.loading"), cx);
             }
             return self.render_empty(cx);
         };
@@ -1597,7 +1589,7 @@ impl DiffPanel {
             .filter(|preview| preview.session == cache.session && preview.scope == cache.scope);
         let truncated = preview
             .is_some_and(|preview| preview.result.truncated)
-            .then(|| crate::tr!("diff.truncated").into_owned());
+            .then(|| crate::tr_s!("diff.truncated"));
         let error = preview.and_then(|preview| preview.result.error.clone());
         let partial = match cache.scope {
             DiffScope::Turn(turn) => self
@@ -1612,7 +1604,7 @@ impl DiffPanel {
                 .unwrap_or_default(),
             DiffScope::WorkingTree | DiffScope::Branch => false,
         }
-        .then(|| crate::tr!("diff.turn_partial").into_owned());
+        .then(|| crate::tr_s!("diff.turn_partial"));
         for (id, notice) in [
             ("diff-turn-partial", partial),
             ("diff-truncated", truncated),
@@ -1779,7 +1771,7 @@ fn turn_row(
     let session = session.to_string();
     let popover = popover.clone();
     let number = panel.read(cx).turn_number(&session, turn, cx);
-    let label: gpui::SharedString = crate::tr!("diff.turn", count = number).into_owned().into();
+    let label: gpui::SharedString = crate::tr!("diff.turn", count = number).into();
     menu_row(
         ("diff-turn-item", turn).into(),
         label.clone(),
@@ -1787,13 +1779,7 @@ fn turn_row(
         compact,
         cx,
     )
-    .child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .overflow_hidden()
-            .child(crate::widgets::fade_text(label)),
-    )
+    .child(crate::widgets::fade_flex(label))
     .when(selected, |this| this.child(Icon::new(IconName::Check)))
     .on_click(move |_, window, cx| {
         panel.update(cx, |this, cx| {
@@ -1820,20 +1806,12 @@ fn base_row(
     let chosen = branch.to_string();
     menu_row(
         ("diff-base-item", index).into(),
-        crate::tr!("diff.base_branch", branch = branch)
-            .into_owned()
-            .into(),
+        crate::tr_s!("diff.base_branch", branch = branch).into(),
         selected,
         compact,
         cx,
     )
-    .child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .overflow_hidden()
-            .child(crate::widgets::fade_text(branch.to_string())),
-    )
+    .child(crate::widgets::fade_flex(branch.to_string()))
     .when(selected, |row| row.child(Icon::new(IconName::Check)))
     .on_click(move |_, window, cx| on_pick(chosen.clone(), window, cx))
     .into_any_element()

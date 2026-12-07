@@ -581,13 +581,12 @@ impl PluginsSettingsPanel {
                         v_flex()
                             .w_full()
                             .gap_1p5()
-                            .child(
-                                div()
-                                    .text_caption(cx)
-                                    .child(crate::tr!("providers.plugins.marketplace_source")),
-                            )
+                            .child(crate::typography::caption(
+                                crate::tr!("providers.plugins.marketplace_source"),
+                                cx,
+                            ))
                             .child(Input::new(&field))
-                            .child(div().text_secondary(false, cx).child(help.clone()))
+                            .child(crate::typography::secondary(help.clone(), false, cx))
                             .when(in_project.is_some(), |column| {
                                 column.child(
                                     Checkbox::new("plugin-package-in-project")
@@ -613,13 +612,10 @@ impl PluginsSettingsPanel {
                                 let panel = panel.clone();
                                 let selector = format!("plugin-marketplace-account-{id}");
                                 div().debug_selector(move || selector.clone()).child(
-                                    Checkbox::new(SharedString::from(format!(
-                                        "plugin-marketplace-account-{id}"
-                                    )))
-                                    .label(account.name.clone())
-                                    .checked(chosen.contains(&id))
-                                    .on_click(
-                                        move |checked, _, cx| {
+                                    Checkbox::new(crate::ss!("plugin-marketplace-account-{id}"))
+                                        .label(account.name.clone())
+                                        .checked(chosen.contains(&id))
+                                        .on_click(move |checked, _, cx| {
                                             let id = id.clone();
                                             let checked = *checked;
                                             panel.update(cx, |panel, cx| {
@@ -630,8 +626,7 @@ impl PluginsSettingsPanel {
                                                 }
                                                 cx.notify();
                                             });
-                                        },
-                                    ),
+                                        }),
                                 )
                             })),
                     )
@@ -641,14 +636,14 @@ impl PluginsSettingsPanel {
                         .child(
                             Button::new("plugin-marketplace-cancel")
                                 .ghost()
-                                .label(crate::tr!("settings.cancel").into_owned())
+                                .label(crate::tr!("settings.cancel"))
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
                         .child(
                             Button::new("plugin-marketplace-submit")
                                 .debug_selector(|| "plugin-marketplace-submit".into())
                                 .primary()
-                                .label(crate::tr!("providers.plugins.add").into_owned())
+                                .label(crate::tr!("providers.plugins.add"))
                                 .on_click(move |_, window, cx| {
                                     let source = submit_input.read(cx).value().trim().to_string();
                                     let chosen = submit_panel.read(cx).marketplace_accounts.clone();

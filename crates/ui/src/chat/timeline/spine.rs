@@ -196,20 +196,16 @@ impl SpineView {
                 let mut clauses = Vec::new();
                 match mark.work {
                     0 => {}
-                    1 => clauses.push(crate::tr!("chat.work_log_tool_one").into_owned()),
-                    work => {
-                        clauses.push(crate::tr!("chat.work_log_tools", count = work).into_owned())
-                    }
+                    1 => clauses.push(crate::tr_s!("chat.work_log_tool_one")),
+                    work => clauses.push(crate::tr_s!("chat.work_log_tools", count = work)),
                 }
                 if let Some(elapsed) = elapsed {
                     clauses.push(crate::chat::model::format_elapsed_seconds(elapsed));
                 }
                 match mark.status {
-                    Some(TurnStatus::Failed) => {
-                        clauses.push(crate::tr!("chat.work_log_failed").into_owned())
-                    }
+                    Some(TurnStatus::Failed) => clauses.push(crate::tr_s!("chat.work_log_failed")),
                     Some(TurnStatus::Interrupted) => {
-                        clauses.push(crate::tr!("chat.work_log_interrupted").into_owned())
+                        clauses.push(crate::tr_s!("chat.work_log_interrupted"))
                     }
                     Some(TurnStatus::Completed) | None => {}
                 }

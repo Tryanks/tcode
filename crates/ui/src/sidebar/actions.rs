@@ -369,7 +369,7 @@ impl SessionsSidebar {
                         }
                         cx.notify();
                         let message = if settling && error.code == "thread_busy" {
-                            crate::tr!("sidebar.settle_refused").into_owned()
+                            crate::tr_s!("sidebar.settle_refused")
                         } else {
                             error.message
                         };
@@ -437,7 +437,7 @@ impl SessionsSidebar {
         }
         let count = undo.entries.len();
         let named = if undo.harnesses.is_empty() {
-            crate::tr!("providers.harness.unnamed").into_owned()
+            crate::tr_s!("providers.harness.unnamed")
         } else {
             crate::i18n::join_list(&undo.harnesses)
         };
@@ -678,13 +678,8 @@ impl SessionsSidebar {
             .map(|spaces| spaces.read(cx).sharing(&project.project_id))
             .filter(|names| !names.is_empty());
         let name = self.name(&project.host, &project.project_id);
-        let shown = crate::motion::shown(
-            SharedString::from(format!("shared-badge-{name}")),
-            names,
-            STEP,
-            window,
-            cx,
-        )?;
+        let shown =
+            crate::motion::shown(crate::ss!("shared-badge-{name}"), names, STEP, window, cx)?;
         Some(shown.fade(spaces::shared_badge(&name, &shown.value, cx)))
     }
 

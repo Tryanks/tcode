@@ -1,9 +1,9 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ContentMask, Element, Entity, GlobalElementId, HighlightStyle, Hsla,
-    InspectorElementId, LayoutId, Overflow, Pixels, ShapedLine, SharedString, Style, TextAlign,
-    TextRun, TextStyle, Window, point, px, size,
+    App, Bounds, ContentMask, Div, Element, Entity, GlobalElementId, HighlightStyle, Hsla,
+    InspectorElementId, LayoutId, Overflow, ParentElement as _, Pixels, ShapedLine, SharedString,
+    Style, Styled as _, TextAlign, TextRun, TextStyle, Window, div, point, px, size,
 };
 
 const FADE_EMS: f32 = 2.;
@@ -22,6 +22,14 @@ pub fn fade_text(text: impl Into<SharedString>) -> FadeText {
         highlights: Vec::new(),
         cut: None,
     }
+}
+
+pub fn fade_box(text: impl Into<SharedString>) -> Div {
+    div().min_w_0().overflow_hidden().child(fade_text(text))
+}
+
+pub fn fade_flex(text: impl Into<SharedString>) -> Div {
+    fade_box(text).flex_1()
 }
 
 impl FadeText {

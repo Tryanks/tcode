@@ -51,7 +51,7 @@ pub(crate) fn show(
         let name = store.read(cx).provider_profile_display_name(&profile_id);
         builder
             .sheet()
-            .title(crate::tr!("providers.login.title", name = name).into_owned())
+            .title(crate::tr_s!("providers.login.title", name = name))
             .content(move |body, _, _| body.child(content.clone()))
             .on_cancel(move |_, _, cx| {
                 cancel.update(cx, |dialog, cx| dialog.cancel(cx));
@@ -186,15 +186,14 @@ impl Render for ProviderLoginDialog {
                 })),
         );
         let body = match self.shown(cx) {
-            Shown::Waiting => v_flex().child(
-                div().text_secondary(false, cx).child(
-                    crate::tr!(
-                        "providers.login.waiting",
-                        name = self.provider.display_name()
-                    )
-                    .into_owned(),
+            Shown::Waiting => v_flex().child(crate::typography::secondary(
+                crate::tr!(
+                    "providers.login.waiting",
+                    name = self.provider.display_name()
                 ),
-            ),
+                false,
+                cx,
+            )),
             Shown::Code(url) => {
                 actions = actions.child(
                     Button::new("provider-login-continue")
@@ -204,11 +203,11 @@ impl Render for ProviderLoginDialog {
                 );
                 v_flex()
                     .gap_4()
-                    .child(
-                        div()
-                            .text_secondary(false, cx)
-                            .child(crate::tr!("providers.login.instructions")),
-                    )
+                    .child(crate::typography::secondary(
+                        crate::tr!("providers.login.instructions"),
+                        false,
+                        cx,
+                    ))
                     .when_some(url, |body, url| {
                         let copy = url.clone();
                         body.child(
@@ -234,11 +233,10 @@ impl Render for ProviderLoginDialog {
                     .child(
                         v_flex()
                             .gap_1p5()
-                            .child(
-                                div()
-                                    .text_caption(cx)
-                                    .child(crate::tr!("providers.login.code")),
-                            )
+                            .child(crate::typography::caption(
+                                crate::tr!("providers.login.code"),
+                                cx,
+                            ))
                             .child(Input::new(&self.code)),
                     )
             }
@@ -246,11 +244,11 @@ impl Render for ProviderLoginDialog {
                 let copy = code.clone();
                 v_flex()
                     .gap_4()
-                    .child(
-                        div()
-                            .text_secondary(false, cx)
-                            .child(crate::tr!("providers.login.device_instructions")),
-                    )
+                    .child(crate::typography::secondary(
+                        crate::tr!("providers.login.device_instructions"),
+                        false,
+                        cx,
+                    ))
                     .child(
                         h_flex()
                             .gap_2()
@@ -293,10 +291,7 @@ impl Render for ProviderLoginDialog {
                         div()
                             .text_secondary(false, cx)
                             .text_color(cx.theme().danger)
-                            .child(
-                                crate::tr!("providers.login.failed", message = message)
-                                    .into_owned(),
-                            ),
+                            .child(crate::tr!("providers.login.failed", message = message)),
                     )
                 })
             }

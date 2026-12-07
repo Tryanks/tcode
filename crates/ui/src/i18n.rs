@@ -315,6 +315,13 @@ macro_rules! tr {
     }};
 }
 
+#[macro_export]
+macro_rules! tr_s {
+    ($($tt:tt)*) => {{
+        $crate::tr!($($tt)*).into_owned()
+    }};
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::AppContext as _;

@@ -133,12 +133,11 @@ impl AppShell {
 
     pub(super) fn said_by(&self, store: &Entity<WorkspaceStore>, text: String, cx: &App) -> String {
         if self.links.len() > 1 {
-            crate::tr!(
+            crate::tr_s!(
                 "toast.on_host",
                 host = store.read(cx).host_title(),
                 message = text
             )
-            .into_owned()
         } else {
             text
         }
@@ -169,7 +168,7 @@ impl AppShell {
         let title = self.said_by(&store, title, cx);
         let (kind, message) = crate::pull_requests::watch_notice_toast(number, notice);
         let id = session_id.to_owned();
-        let slot = SharedString::from(format!("{}/{id}", store.read(cx).host_key().name()));
+        let slot = crate::ss!("{}/{id}", store.read(cx).host_key().name());
         window.push_notification(
             Notification::new()
                 .id1::<PullRequestWatchNotice>(slot.clone())
@@ -253,7 +252,7 @@ impl AppShell {
                 |error, window, cx| {
                     let text = match error {
                         Some(error) => error.message,
-                        None => crate::tr!("control.anchor_missing").into_owned(),
+                        None => crate::tr_s!("control.anchor_missing"),
                     };
                     window.push_notification(crate::overlay::Notification::warning(text), cx);
                 },

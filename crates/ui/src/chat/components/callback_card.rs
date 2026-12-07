@@ -98,7 +98,7 @@ pub(crate) fn callback_card(
         || full.chars().count() > PREVIEW_CHARS;
     let empty = full.is_empty();
     let full = if empty {
-        crate::tr!("chat.orchestrate_callback_empty").into_owned()
+        crate::tr_s!("chat.orchestrate_callback_empty")
     } else {
         full
     };
@@ -177,7 +177,7 @@ pub(crate) fn callback_card(
             .map(|fold| {
                 fold.fold(
                     div()
-                        .id(SharedString::from(format!("callback-body-{key}")))
+                        .id(crate::ss!("callback-body-{key}"))
                         .w_full()
                         .max_h(px(BODY_MAX_HEIGHT))
                         .overflow_y_scroll_area()
@@ -204,7 +204,7 @@ pub(crate) fn callback_card(
             .into_owned()
             .into();
             super::changed_files::quiet_control(
-                SharedString::from(format!("callback-card-toggle-{key}")),
+                crate::ss!("callback-card-toggle-{key}"),
                 label,
                 Box::new(on_toggle),
                 cx,
@@ -242,7 +242,7 @@ pub(crate) fn callback_card(
                 } else {
                     Some(
                         event_card::section(cx)
-                            .child(div().text_secondary(false, cx).child(refusal)),
+                            .child(crate::typography::secondary(refusal, false, cx)),
                     )
                 }
             }
@@ -312,7 +312,7 @@ fn settled(key: &str, lines: Vec<String>, cx: &App) -> AnyElement {
                         .size(px(14.))
                         .text_color(theme.muted_foreground),
                 )
-                .child(div().text_body(false, cx).child(first)),
+                .child(crate::typography::body(first, false, cx)),
         )
         .children(lines.map(|line| div().pl_6().text_secondary(false, cx).child(line)))
         .into_any_element()
@@ -340,13 +340,13 @@ fn question_form(
     };
     let multi = question.multi_select;
     let title = if question.header.trim().is_empty() {
-        crate::tr!("userinput.async_header").into_owned()
+        crate::tr_s!("userinput.async_header")
     } else {
         question.header.clone()
     };
     let nav = |id: &str, icon: IconName, delta: isize, disabled: bool, tooltip| {
         let act = act.clone();
-        Button::new(SharedString::from(format!("{id}-{key}")))
+        Button::new(crate::ss!("{id}-{key}"))
             .motion(motion)
             .ghost()
             .xsmall()
@@ -404,9 +404,7 @@ fn question_form(
 
     let selected = selections.get(&question.id).cloned().unwrap_or_default();
     let mut options = v_flex()
-        .id(SharedString::from(format!(
-            "callback-question-options-{key}"
-        )))
+        .id(crate::ss!("callback-question-options-{key}"))
         .role(Role::ListBox)
         .aria_label(question.question.clone())
         .w_full()
@@ -438,9 +436,7 @@ fn question_form(
         let act = act.clone();
         options = options.child(
             crate::material::menu_item_frame(false, crate::material::ItemFill::Hover, cx)
-                .id(SharedString::from(format!(
-                    "callback-question-option-{key}-{option_index}"
-                )))
+                .id(crate::ss!("callback-question-option-{key}-{option_index}"))
                 .debug_selector({
                     let selector = format!("callback-card-option-{key}-{option_index}");
                     move || selector
@@ -461,11 +457,11 @@ fn question_form(
                         .gap_0p5()
                         .child(div().child(option.label.clone()))
                         .when(!option.description.is_empty(), |this| {
-                            this.child(
-                                div()
-                                    .text_secondary(false, cx)
-                                    .child(option.description.clone()),
-                            )
+                            this.child(crate::typography::secondary(
+                                option.description.clone(),
+                                false,
+                                cx,
+                            ))
                         }),
                 )
                 .when(enabled, |row| {
@@ -501,7 +497,7 @@ fn question_form(
         )
         .child(div().flex_none().self_end().child({
             let act = act.clone();
-            Button::new(SharedString::from(format!("callback-question-send-{key}")))
+            Button::new(crate::ss!("callback-question-send-{key}"))
                 .motion(motion)
                 .ghost()
                 .xsmall()
@@ -522,23 +518,21 @@ fn question_form(
     let confirm = (multi && crate::composer::model::user_input_answered(question, &selections))
         .then(|| {
             let last = crate::composer::model::user_input_all_answered(&questions, &selections);
-            Button::new(SharedString::from(format!(
-                "callback-question-confirm-{key}"
-            )))
-            .motion(motion)
-            .primary()
-            .chip()
-            .disabled(!enabled)
-            .label(if last {
-                crate::tr!("userinput.done")
-            } else {
-                crate::tr!("userinput.next_question")
-            })
-            .debug_selector({
-                let selector = format!("callback-card-confirm-{key}");
-                move || selector
-            })
-            .on_click(move |_, window, cx| act(QuestionAction::Confirm, window, cx))
+            Button::new(crate::ss!("callback-question-confirm-{key}"))
+                .motion(motion)
+                .primary()
+                .chip()
+                .disabled(!enabled)
+                .label(if last {
+                    crate::tr!("userinput.done")
+                } else {
+                    crate::tr!("userinput.next_question")
+                })
+                .debug_selector({
+                    let selector = format!("callback-card-confirm-{key}");
+                    move || selector
+                })
+                .on_click(move |_, window, cx| act(QuestionAction::Confirm, window, cx))
         });
     let footer = h_flex()
         .w_full()
@@ -560,7 +554,11 @@ fn question_form(
         .w_full()
         .gap(theme.tokens.spacing.sm)
         .child(strip)
-        .child(div().text_body(false, cx).child(question.question.clone()))
+        .child(crate::typography::body(
+            question.question.clone(),
+            false,
+            cx,
+        ))
         .when(!question.options.is_empty(), |form| form.child(options))
         .child(typed_answer)
         .child(footer)
@@ -601,20 +599,19 @@ pub(crate) fn settled_lines(
 ) -> Vec<String> {
     match answer {
         agent::ChildRequestAnswer::Approval { decision, label } => vec![match decision {
-            agent::ApprovalDecision::Option(id) => crate::tr!(
+            agent::ApprovalDecision::Option(id) => crate::tr_s!(
                 "chat.callback_card.answered",
                 answer = label.as_deref().unwrap_or(id)
-            )
-            .into_owned(),
+            ),
             agent::ApprovalDecision::Cancel => {
-                crate::tr!("chat.callback_card.cancelled").into_owned()
+                crate::tr_s!("chat.callback_card.cancelled")
             }
             agent::ApprovalDecision::Feedback(text) => {
-                crate::tr!("chat.callback_card.declined", feedback = text).into_owned()
+                crate::tr_s!("chat.callback_card.declined", feedback = text)
             }
         }],
         agent::ChildRequestAnswer::Input { answers } if answers.is_empty() => {
-            vec![crate::tr!("chat.callback_card.unanswered").into_owned()]
+            vec![crate::tr_s!("chat.callback_card.unanswered")]
         }
         agent::ChildRequestAnswer::Input { answers } => {
             let questions = callback.questions().unwrap_or_default();
@@ -632,7 +629,7 @@ pub(crate) fn settled_lines(
                     other => other.to_string(),
                 };
                 if words.trim().is_empty() {
-                    crate::tr!("chat.callback_card.skipped").into_owned()
+                    crate::tr_s!("chat.callback_card.skipped")
                 } else {
                     one_line(&words)
                 }
@@ -650,7 +647,7 @@ pub(crate) fn settled_lines(
                 .iter()
                 .filter(|(id, _)| !questions.iter().any(|question| &question.id == *id))
                 .map(|(id, answer)| format!("{}: {}", one_line(id), value(answer)));
-            std::iter::once(crate::tr!("chat.callback_card.answered_plain").into_owned())
+            std::iter::once(crate::tr_s!("chat.callback_card.answered_plain"))
                 .chain(asked)
                 .chain(rest)
                 .collect()
@@ -675,13 +672,13 @@ fn open_child_link(
     reveal: f32,
     cx: &App,
 ) -> AnyElement {
-    let id = SharedString::from(format!("callback-open-{key}"));
+    let id = crate::ss!("callback-open-{key}");
     let primary = cx.theme().primary;
     crate::material::accessible_clickable(
         div(),
         id.clone(),
         Role::Link,
-        SharedString::from(crate::tr!("agents.open").into_owned()),
+        SharedString::from(crate::tr_s!("agents.open")),
         cx,
     )
     .relative()

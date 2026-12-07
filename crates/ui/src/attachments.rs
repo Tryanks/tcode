@@ -28,8 +28,8 @@ pub fn transfer_verdict(link: TransferLink, size: u64, remote_limit: u64) -> Tra
 pub(crate) fn attach_error_message(error: &AttachError) -> String {
     match error {
         AttachError::UnsupportedType { name } => {
-            crate::tr!("attach.unsupported_type", name = name).into_owned()
+            crate::tr_s!("attach.unsupported_type", name = name)
         }
-        AttachError::TooLarge { name } => crate::tr!("attach.too_large", name = name).into_owned(),
+        AttachError::TooLarge { name } => crate::tr_s!("attach.too_large", name = name),
     }
 }

@@ -186,7 +186,7 @@ impl DevicePreferences {
             .map(|installed| installed.0.read(cx));
         this.and_then(|this| this.saved.device_name.clone())
             .or_else(|| Some(this?.client.as_ref()?.device_name()))
-            .unwrap_or_else(|| crate::tr!("app.name").into_owned())
+            .unwrap_or_else(|| crate::tr_s!("app.name"))
     }
 
     pub(crate) fn device_name_overridden(cx: &App) -> bool {

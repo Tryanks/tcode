@@ -74,13 +74,10 @@ pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
             cx,
         )
         .flatten()?;
-    let mut parts = vec![
-        crate::tr!(
-            "diff.turn",
-            count = store.absolute_turn_for(session, turn) + 1
-        )
-        .into_owned(),
-    ];
+    let mut parts = vec![crate::tr_s!(
+        "diff.turn",
+        count = store.absolute_turn_for(session, turn) + 1
+    )];
     parts
         .extend(ended.map(|ms| {
             crate::time::humanize_ago(store.host_now_secs(cx).saturating_sub(ms / 1000))

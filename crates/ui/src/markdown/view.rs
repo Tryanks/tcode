@@ -218,15 +218,15 @@ impl Element for MarkdownView {
                             LinkTarget::Web(url) => menu
                                 .separator()
                                 .menu(
-                                    crate::tr!("markdown.link_open").into_owned(),
+                                    crate::tr_s!("markdown.link_open"),
                                     Box::new(OpenUrl(url.clone())),
                                 )
                                 .menu(
-                                    crate::tr!("markdown.link_copy_address").into_owned(),
+                                    crate::tr_s!("markdown.link_copy_address"),
                                     Box::new(CopyText(pending.raw_url.to_string())),
                                 )
                                 .menu(
-                                    crate::tr!("markdown.link_copy_text").into_owned(),
+                                    crate::tr_s!("markdown.link_copy_text"),
                                     Box::new(CopyText(pending.text.to_string())),
                                 )
                                 .when(
@@ -234,7 +234,7 @@ impl Element for MarkdownView {
                                         && tcode_core::pull_request::is_pull_request_url(&url),
                                     |menu| {
                                         menu.menu(
-                                            crate::tr!("pull_requests.link_to_thread").into_owned(),
+                                            crate::tr_s!("pull_requests.link_to_thread"),
                                             Box::new(crate::pull_requests::LinkUrl(url)),
                                         )
                                     },
@@ -244,29 +244,22 @@ impl Element for MarkdownView {
                                 .path_items(&path.to_string_lossy(), base_dir.as_deref()),
                             LinkTarget::Thread(anchor) => menu
                                 .separator()
+                                .menu(crate::tr_s!("markdown.link_open"), Box::new(anchor))
                                 .menu(
-                                    crate::tr!("markdown.link_open").into_owned(),
-                                    Box::new(anchor),
-                                )
-                                .menu(
-                                    crate::tr!("markdown.link_copy_address").into_owned(),
+                                    crate::tr_s!("markdown.link_copy_address"),
                                     Box::new(CopyText(pending.raw_url.to_string())),
                                 ),
                             LinkTarget::MachineThread(anchor) => menu
                                 .separator()
+                                .menu(crate::tr_s!("markdown.link_open"), Box::new(anchor))
                                 .menu(
-                                    crate::tr!("markdown.link_open").into_owned(),
-                                    Box::new(anchor),
-                                )
-                                .menu(
-                                    crate::tr!("markdown.link_copy_address").into_owned(),
+                                    crate::tr_s!("markdown.link_copy_address"),
                                     Box::new(CopyText(pending.raw_url.to_string())),
                                 ),
                         },
-                        Some(PendingContextTarget::CodeBlock(code)) => menu.separator().menu(
-                            crate::tr!("markdown.code_copy").into_owned(),
-                            Box::new(CopyText(code)),
-                        ),
+                        Some(PendingContextTarget::CodeBlock(code)) => menu
+                            .separator()
+                            .menu(crate::tr_s!("markdown.code_copy"), Box::new(CopyText(code))),
                         Some(PendingContextTarget::Math {
                             path,
                             latex,
@@ -274,17 +267,16 @@ impl Element for MarkdownView {
                         }) => menu
                             .separator()
                             .menu(
-                                crate::tr!("markdown.math_copy").into_owned(),
+                                crate::tr_s!("markdown.math_copy"),
                                 Box::new(CopyText(latex)),
                             )
                             .when_some(show_source, |menu, show_source| {
                                 menu.menu(
-                                    crate::tr!(if show_source {
+                                    crate::tr_s!(if show_source {
                                         "markdown.math_show_rendered"
                                     } else {
                                         "markdown.math_show_source"
-                                    })
-                                    .into_owned(),
+                                    }),
                                     Box::new(ShowMathSource {
                                         path,
                                         source: !show_source,
@@ -293,7 +285,7 @@ impl Element for MarkdownView {
                             }),
                         Some(PendingContextTarget::Image { url, title }) => {
                             let menu = menu.separator().menu(
-                                crate::tr!("markdown.open_image").into_owned(),
+                                crate::tr_s!("markdown.open_image"),
                                 Box::new(OpenImage {
                                     url: url.to_string(),
                                     title,
@@ -301,7 +293,7 @@ impl Element for MarkdownView {
                             );
                             match state.read(cx).resolve_link(&url, cx) {
                                 LinkTarget::Web(address) => menu.menu(
-                                    crate::tr!("markdown.image_copy_address").into_owned(),
+                                    crate::tr_s!("markdown.image_copy_address"),
                                     Box::new(CopyText(address)),
                                 ),
                                 LinkTarget::Local(path) => menu

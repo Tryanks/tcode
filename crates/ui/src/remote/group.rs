@@ -110,9 +110,9 @@ impl GroupSection {
         };
         let id = machine.id.clone();
         super::confirm_destructive(
-            crate::tr!("group.machines.remove_title", name = machine.title()).into_owned(),
-            crate::tr!("group.machines.remove_description").into_owned(),
-            crate::tr!("group.machines.remove").into_owned(),
+            crate::tr_s!("group.machines.remove_title", name = machine.title()),
+            crate::tr_s!("group.machines.remove_description"),
+            crate::tr_s!("group.machines.remove"),
             move |window, cx| {
                 let task = spaces.update(cx, |spaces, cx| {
                     spaces.act_group(GroupAction::RemoveMachine(id.clone()), cx)
@@ -165,9 +165,9 @@ impl GroupSection {
             ),
         };
         super::confirm_destructive(
-            crate::tr!(title).into_owned(),
-            crate::tr!(description).into_owned(),
-            crate::tr!(access_key(next)).into_owned(),
+            crate::tr_s!(title),
+            crate::tr_s!(description),
+            crate::tr_s!(access_key(next)),
             move |window, cx| {
                 let task = spaces.update(cx, |spaces, cx| {
                     spaces.act_group(GroupAction::SetDeviceAccess(next), cx)
@@ -236,7 +236,7 @@ impl GroupSection {
                 GroupDeviceAccess::View => "group-device-access-view",
                 GroupDeviceAccess::None => "group-device-access-none",
             }),
-            label: crate::tr!(access_key(access)).into_owned().into(),
+            label: crate::tr!(access_key(access)).into(),
             description: None,
             selected: access == current,
         })
@@ -247,13 +247,9 @@ impl GroupSection {
             "group-device-access-popover",
             "group-device-access-menu",
             200.,
-            crate::tr!("machines.access.title").into_owned().into(),
-            Some(
-                crate::tr!(access_description_key(current))
-                    .into_owned()
-                    .into(),
-            ),
-            crate::tr!(access_key(current)).into_owned().into(),
+            crate::tr!("machines.access.title").into(),
+            Some(crate::tr_s!(access_description_key(current)).into()),
+            crate::tr!(access_key(current)).into(),
             options,
             None,
             crate::settings_rows::flip_row(&self.motion, "group-device-access", compact),
@@ -272,9 +268,9 @@ impl GroupSection {
             return;
         };
         super::confirm_destructive(
-            crate::tr!("group.leave_title", name = group.name.clone()).into_owned(),
-            crate::tr!("group.leave_description").into_owned(),
-            crate::tr!("group.leave").into_owned(),
+            crate::tr_s!("group.leave_title", name = group.name.clone()),
+            crate::tr_s!("group.leave_description"),
+            crate::tr_s!("group.leave"),
             move |window, cx| {
                 let task = spaces.update(cx, |spaces, cx| spaces.act_group(GroupAction::Leave, cx));
                 report("group.failed", task, window, cx);
@@ -369,11 +365,10 @@ impl GroupSection {
                                 )
                                 .when(machine.label.is_some(), |column| {
                                     column.child(secondary(
-                                        crate::tr!(
+                                        crate::tr_s!(
                                             "machines.label.machine_name",
                                             name = machine.name.clone()
                                         )
-                                        .into_owned()
                                         .into(),
                                     ))
                                 })
@@ -387,38 +382,28 @@ impl GroupSection {
                             ))
                         })
                         .child(
-                            Button::new(SharedString::from(format!(
-                                "group-machine-rename-{}",
-                                machine.id
-                            )))
-                            .debug_selector({
-                                let id = machine.id.clone();
-                                move || format!("group-machine-rename-{id}")
-                            })
-                            .ghost()
-                            .compact()
-                            .label(crate::tr!("machines.label.rename"))
-                            .on_click(cx.listener(
-                                move |section, _, window, cx| {
+                            Button::new(crate::ss!("group-machine-rename-{}", machine.id))
+                                .debug_selector({
+                                    let id = machine.id.clone();
+                                    move || format!("group-machine-rename-{id}")
+                                })
+                                .ghost()
+                                .compact()
+                                .label(crate::tr!("machines.label.rename"))
+                                .on_click(cx.listener(move |section, _, window, cx| {
                                     section.rename(&rename, window, cx);
-                                },
-                            )),
+                                })),
                         )
                         .when(!machine.this_machine, |row| {
                             row.child(
-                                Button::new(SharedString::from(format!(
-                                    "group-machine-remove-{}",
-                                    machine.id
-                                )))
-                                .ghost()
-                                .compact()
-                                .danger()
-                                .label(crate::tr!("group.machines.remove"))
-                                .on_click(cx.listener(
-                                    move |section, _, window, cx| {
+                                Button::new(crate::ss!("group-machine-remove-{}", machine.id))
+                                    .ghost()
+                                    .compact()
+                                    .danger()
+                                    .label(crate::tr!("group.machines.remove"))
+                                    .on_click(cx.listener(move |section, _, window, cx| {
                                         section.remove_machine(&remove, window, cx);
-                                    },
-                                )),
+                                    })),
                             )
                         })
                         .into_any_element()
@@ -472,7 +457,7 @@ impl GroupSection {
                             ))),
                     )
                     .child(
-                        Button::new(SharedString::from(format!("group-admit-{id}")))
+                        Button::new(crate::ss!("group-admit-{id}"))
                             .ghost()
                             .outline()
                             .compact()
@@ -686,8 +671,8 @@ fn open_create(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
     open_input_dialog(
         (
             "group-create",
-            crate::tr!("group.create.title").into_owned(),
-            crate::tr!("group.create.confirm").into_owned().into(),
+            crate::tr_s!("group.create.title"),
+            crate::tr!("group.create.confirm").into(),
         ),
         name,
         Some((
@@ -728,7 +713,7 @@ fn open_join(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
                 .is_some_and(|invite| invite.group.is_some())
             {
                 window.push_notification(
-                    Notification::error(crate::tr!("group.join.not_a_group_link").into_owned()),
+                    Notification::error(crate::tr!("group.join.not_a_group_link")),
                     cx,
                 );
                 return false;
@@ -744,16 +729,13 @@ fn open_join(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
                     let result: Result<HostingState, String> = task.await;
                     let _ = cx.update(|window, cx| {
                         let notification = match result {
-                            Ok(state) => Notification::info(
-                                crate::tr!(
-                                    "group.join.joined",
-                                    name = state.group.map(|group| group.name).unwrap_or_default()
-                                )
-                                .into_owned(),
-                            ),
-                            Err(error) => Notification::error(
-                                crate::tr!("group.failed", error = error).into_owned(),
-                            ),
+                            Ok(state) => Notification::info(crate::tr!(
+                                "group.join.joined",
+                                name = state.group.map(|group| group.name).unwrap_or_default()
+                            )),
+                            Err(error) => {
+                                Notification::error(crate::tr!("group.failed", error = error))
+                            }
                         };
                         window.push_notification(notification, cx);
                     });
@@ -769,30 +751,29 @@ fn open_join(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
         let brought = brought.clone();
         submit_actions(
             dialog
-                .title(crate::tr!("group.join.title").into_owned())
+                .title(crate::tr_s!("group.join.title"))
                 .content(move |content, window, cx| {
                     let compact = crate::window_seam::window_is_compact(window, cx);
                     content.child(
                         v_flex()
                             .gap_3()
                             .debug_selector(|| "group-join-dialog".into())
-                            .child(
-                                div()
-                                    .text_secondary(compact, cx)
-                                    .child(crate::tr!("group.join.description")),
-                            )
+                            .child(crate::typography::secondary(
+                                crate::tr!("group.join.description"),
+                                compact,
+                                cx,
+                            ))
                             .child(Input::new(&link_field))
-                            .child(
-                                div().text_caption(cx).child(crate::widgets::fade_text(
-                                    crate::tr!("group.join.address"),
-                                )),
-                            )
+                            .child(crate::typography::caption(
+                                crate::widgets::fade_text(crate::tr!("group.join.address")),
+                                cx,
+                            ))
                             .child(Input::new(&address_field))
                             .child(brought_warning(&brought, compact, cx)),
                     )
                 }),
             "group-join",
-            crate::tr!("group.join.confirm").into_owned().into(),
+            crate::tr!("group.join.confirm").into(),
             submit.clone(),
         )
     });
@@ -813,20 +794,18 @@ pub(crate) fn open_label(
             .default_value(label.unwrap_or_default().to_owned())
     });
     let id = id.to_owned();
-    let title = crate::tr!("machines.label.title", name = label.unwrap_or(name)).into_owned();
+    let title = crate::tr_s!("machines.label.title", name = label.unwrap_or(name));
     open_input_dialog(
         (
             "group-label",
             title,
-            crate::tr!("machines.label.save").into_owned().into(),
+            crate::tr!("machines.label.save").into(),
         ),
         field,
         Some((
             Some("group-label-dialog"),
             Rc::new(|compact, cx| {
-                div()
-                    .text_secondary(compact, cx)
-                    .child(crate::tr!("machines.label.note"))
+                crate::typography::secondary(crate::tr!("machines.label.note"), compact, cx)
                     .into_any_element()
             }),
         )),
@@ -852,9 +831,9 @@ pub(crate) fn confirm_group_removal(
     cx: &mut App,
 ) {
     super::confirm_destructive(
-        crate::tr!("group.remove_device.title", name = device_name).into_owned(),
-        crate::tr!("group.remove_device.description", group = group_name).into_owned(),
-        crate::tr!("group.remove_device.action").into_owned(),
+        crate::tr_s!("group.remove_device.title", name = device_name),
+        crate::tr_s!("group.remove_device.description", group = group_name),
+        crate::tr_s!("group.remove_device.action"),
         on_ok,
         window,
         cx,
@@ -865,7 +844,7 @@ pub(crate) fn invitation_note(group: &str, compact: bool, cx: &App) -> AnyElemen
     div()
         .text_secondary(compact, cx)
         .debug_selector(|| "group-invitation-note".into())
-        .child(crate::tr!("group.invitation_note", name = group.to_owned()).into_owned())
+        .child(crate::tr!("group.invitation_note", name = group.to_owned()))
         .into_any_element()
 }
 

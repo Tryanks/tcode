@@ -12,7 +12,6 @@ use crate::{
     recent_cache::RecentCache,
     scroll::ScrollableElement as _,
     theme::ActiveTheme as _,
-    typography::TextRole as _,
     widgets::copy::{action_button, copy_button},
 };
 use gpui::{
@@ -99,7 +98,7 @@ pub(super) fn block(
     let latex = source.strip_suffix('\n').unwrap_or(source).to_string();
     let hover = view.read(cx).hover.clone();
     let buttons = view.read(cx).motion();
-    let hover_key = SharedString::from(format!("math-block-{path}"));
+    let hover_key = crate::ss!("math-block-{path}");
     let reveal = hover.reveal(&hover_key, window, cx);
 
     let toggle = tree.is_some().then(|| {
@@ -145,7 +144,7 @@ pub(super) fn block(
         .reflow(format!("{path}/actions"), u64::from(compact))
         .at_end();
     let actions = h_flex()
-        .id(SharedString::from(format!("math-actions-{path}")))
+        .id(crate::ss!("math-actions-{path}"))
         .on_hover(hover.on_hover(hover_key.clone()))
         .when(!beside, |actions| actions.absolute().top_1().right_1())
         .when(beside, |actions| actions.flex_none().mt_1())
@@ -154,11 +153,11 @@ pub(super) fn block(
         .rounded(crate::material::radius_card(cx))
         .bg(cx.theme().tokens.colors.muted)
         .when_some(error, |actions, error| {
-            actions.pl_2().child(
-                div()
-                    .text_secondary(false, cx)
-                    .child(crate::tr!("markdown.math_error", error = error).into_owned()),
-            )
+            actions.pl_2().child(crate::typography::secondary(
+                crate::tr!("markdown.math_error", error = error),
+                false,
+                cx,
+            ))
         })
         .children(toggle)
         .child(copy)

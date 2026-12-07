@@ -140,7 +140,7 @@ fn row(
         cx,
     );
     let watch = crate::motion::shown(
-        SharedString::from(format!("rail-pr-watch-{id}")),
+        crate::ss!("rail-pr-watch-{id}"),
         line.watched.then_some(line.key.number),
         STEP,
         window,
@@ -150,7 +150,7 @@ fn row(
         let number = shown.value;
         shown.fold_across(
             div()
-                .id(SharedString::from(format!("rail-pr-watch-{id}-tip")))
+                .id(crate::ss!("rail-pr-watch-{id}-tip"))
                 .pl_1()
                 .text_color(cx.theme().muted_foreground)
                 .child(crate::icon::Icon::new(IconName::Eye).xsmall())
@@ -169,7 +169,7 @@ fn row(
             line.review
                 .map(|review| crate::pull_requests::review_appearance(review, cx).2),
         )
-        .map(|key| crate::tr!(key).into_owned())
+        .map(|key| crate::tr_s!(key))
         .collect::<Vec<_>>()
         .join(" · ");
     let radius = crate::material::radius_card(cx);
@@ -178,7 +178,7 @@ fn row(
     let selector = id.clone();
     crate::material::accessible_clickable(
         h_flex(),
-        SharedString::from(format!("rail-pr-{id}")),
+        crate::ss!("rail-pr-{id}"),
         Role::Button,
         format!("{number} {title} · {detail}"),
         cx,
@@ -201,13 +201,7 @@ fn row(
             .text_color(cx.theme().muted_foreground)
             .child(number),
     )
-    .child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .overflow_hidden()
-            .child(crate::widgets::fade_text(title)),
-    )
+    .child(crate::widgets::fade_flex(title))
     .child(state)
     .children(checks)
     .children(review)
@@ -242,10 +236,10 @@ fn glyph(
     cx: &mut App,
 ) -> AnyElement {
     div()
-        .id(SharedString::from(format!("{id}-tip")))
+        .id(crate::ss!("{id}-tip"))
         .pl_1()
         .child(crate::motion::status_icon_sized(
-            SharedString::from(format!("{id}-icon")),
+            crate::ss!("{id}-icon"),
             icon,
             color,
             Size::XSmall,

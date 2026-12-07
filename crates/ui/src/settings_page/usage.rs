@@ -46,16 +46,14 @@ impl SettingsPage {
                     .host_now_secs(cx)
                     .saturating_sub(updated_at),
             );
-            crate::tr!("usage.updated", when = ago).into_owned()
+            crate::tr_s!("usage.updated", when = ago)
         });
         if let Some(updated) = crate::motion::shown("usage-updated", updated, STEP, window, cx) {
-            header = header.child(
-                updated.fade(
-                    div()
-                        .text_secondary(compact, cx)
-                        .child(crate::widgets::fade_text(updated.value.clone())),
-                ),
-            );
+            header = header.child(updated.fade(crate::typography::secondary(
+                crate::widgets::fade_text(updated.value.clone()),
+                compact,
+                cx,
+            )));
         }
         header = header.child(
             Button::new("refresh-usage")
@@ -80,11 +78,7 @@ impl SettingsPage {
         ) {
             section = section.child(div().w_full().pt_3().child(none.fade(
                 crate::material::grouped(
-                    vec![self.usage_note_row(
-                        crate::tr!("usage.no_profiles").into_owned(),
-                        None,
-                        cx,
-                    )],
+                    vec![self.usage_note_row(crate::tr_s!("usage.no_profiles"), None, cx)],
                     cx,
                 ),
             )));
@@ -128,7 +122,7 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let card_id = gpui::ElementId::from(SharedString::from(format!("usage-card-{profile_id}")));
+        let card_id = gpui::ElementId::from(crate::ss!("usage-card-{profile_id}"));
         let plan = crate::motion::shown(
             (card_id.clone(), "plan"),
             usage.and_then(|u| u.plan.clone()),
@@ -163,7 +157,7 @@ impl SettingsPage {
                     let error = match error.as_ref() {
                         Some(error) => {
                             error.fold(div().child(hairline(cx)).child(self.usage_note_row(
-                                crate::tr!("usage.unavailable").into_owned(),
+                                crate::tr_s!("usage.unavailable"),
                                 Some(error.value.clone()),
                                 cx,
                             )))
@@ -204,9 +198,9 @@ impl SettingsPage {
                     .child(hairline(cx))
                     .child(self.usage_note_row(
                         if slot == "checking" {
-                            crate::tr!("usage.checking").into_owned()
+                            crate::tr_s!("usage.checking")
                         } else {
-                            crate::tr!("usage.no_data").into_owned()
+                            crate::tr_s!("usage.no_data")
                         },
                         None,
                         cx,
@@ -272,15 +266,14 @@ impl SettingsPage {
                     .child(
                         v_flex()
                             .gap_0p5()
-                            .child(
-                                div()
-                                    .text_caption(cx)
-                                    .child(crate::widgets::fade_text(label.clone())),
-                            )
+                            .child(crate::typography::caption(
+                                crate::widgets::fade_text(label.clone()),
+                                cx,
+                            ))
                             .when_some(
                                 crate::usage::resets_label(window.resets_at, now),
                                 |col, label| {
-                                    col.child(div().text_secondary(compact, cx).child(label))
+                                    col.child(crate::typography::secondary(label, compact, cx))
                                 },
                             ),
                     )
@@ -292,12 +285,10 @@ impl SettingsPage {
                     ),
             )
             .child(
-                crate::widgets::progress::Progress::new(SharedString::from(format!(
-                    "usage-window-{label}"
-                )))
-                .small()
-                .color(fill)
-                .value(window.used_percent),
+                crate::widgets::progress::Progress::new(crate::ss!("usage-window-{label}"))
+                    .small()
+                    .color(fill)
+                    .value(window.used_percent),
             )
             .into_any_element()
     }

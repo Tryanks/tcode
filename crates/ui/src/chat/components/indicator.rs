@@ -92,7 +92,7 @@ pub(crate) fn shimmer_label(id: SharedString, label: Cow<'static, str>, cx: &App
         .children(char_starts.iter().enumerate().map(|(index, &start)| {
             let end = char_starts.get(index + 1).copied().unwrap_or(label.len());
             let glyph = SharedString::from(label[start..end].to_owned());
-            let animation_id = SharedString::from(format!("{id}-glyph-{index}"));
+            let animation_id = crate::ss!("{id}-glyph-{index}");
             let position = (index as f32 + 0.5) / char_count;
 
             div().child(StyledText::new(glyph)).with_animation(
@@ -126,7 +126,7 @@ pub(crate) fn working_indicator(
     let foreground = cx.theme().foreground;
     let mut pixels = div().grid().grid_cols(3).gap(px(1.5));
     for (cell, delay_ms) in DELAYS_MS.into_iter().enumerate() {
-        let animation_id = SharedString::from(format!("{id}-pixel-{cell}"));
+        let animation_id = crate::ss!("{id}-pixel-{cell}");
         pixels = pixels.child(
             div()
                 .size(px(4.))
@@ -176,11 +176,7 @@ pub(crate) fn working_indicator(
         .items_center()
         .text_color(cx.theme().muted_foreground)
         .child(pixels)
-        .child(shimmer_label(
-            SharedString::from(format!("{id}-label")),
-            label,
-            cx,
-        ))
+        .child(shimmer_label(crate::ss!("{id}-label"), label, cx))
         .children(timer)
         .into_any_element()
 }
@@ -219,15 +215,15 @@ pub(crate) fn turn_working_indicator(
         .text_body(false, cx)
         .text_color(muted)
         .child(WorkingIndicator {
-            id: SharedString::from(format!("working-{turn}")).into(),
+            id: crate::ss!("working-{turn}").into(),
             started_at,
             stopping,
         })
         .child(crate::motion::Sampled::new(move |window, cx| {
-            let id = SharedString::from(format!("served-model-{turn}"));
+            let id = crate::ss!("served-model-{turn}");
             match motion.shown(id.clone(), served_model, STEP, window, cx) {
                 Some(served) => {
-                    let tooltip = crate::tr!("chat.served_model_tooltip").into_owned();
+                    let tooltip = crate::tr_s!("chat.served_model_tooltip");
                     served.fade(
                         h_flex()
                             .id(id)
@@ -252,7 +248,7 @@ pub(crate) fn turn_working_indicator(
         let on_click = row.on_click.clone();
         crate::material::accessible_clickable(
             h_flex(),
-            SharedString::from(format!("working-activity-{}", row.id)),
+            crate::ss!("working-activity-{}", row.id),
             Role::Button,
             row.label.clone(),
             cx,
@@ -390,7 +386,7 @@ pub(crate) fn finished_turn_time(
         served_model,
     );
     turn_time_footer(
-        SharedString::from(format!("turn-time-{}", timestamp.unwrap_or_default())),
+        crate::ss!("turn-time-{}", timestamp.unwrap_or_default()),
         clauses,
         actions,
         before_time,

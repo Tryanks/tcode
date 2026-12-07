@@ -30,9 +30,10 @@ impl ToolView for Ask<'_> {
         let questions = self.questions;
         Header::new(IconName::CircleQuestionMark, Verb("ask"))
             .argument(Argument::plain(one_line(&questions[0].question)))
-            .chip((questions.len() > 1).then(|| {
-                Chip::Count(crate::tr!("tools.questions", count = questions.len()).into_owned())
-            }))
+            .chip(
+                (questions.len() > 1)
+                    .then(|| Chip::Count(crate::tr_s!("tools.questions", count = questions.len()))),
+            )
     }
 
     fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
@@ -107,7 +108,7 @@ impl ToolView for Ask<'_> {
                 .children(typed.map(|answer| {
                     div()
                         .text_color(theme.foreground)
-                        .child(crate::tr!("tools.answered", answer = answer).into_owned())
+                        .child(crate::tr!("tools.answered", answer = answer))
                 }))
                 .into_any_element()
         });

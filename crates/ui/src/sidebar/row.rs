@@ -233,7 +233,7 @@ impl RowShows {
         details.extend(self.status.as_ref().map(RowStatus::spoken));
         details.push(self.model.to_string());
         if self.pinned {
-            details.push(crate::tr!("sidebar.pinned").into_owned());
+            details.push(crate::tr_s!("sidebar.pinned"));
         }
         details
     }
@@ -311,7 +311,7 @@ impl SessionsSidebar {
         });
         let pin = if compact {
             crate::motion::shown(
-                SharedString::from(format!("compact-pin-{name}")),
+                crate::ss!("compact-pin-{name}"),
                 shows.pinned.then_some(()),
                 STEP,
                 window,
@@ -441,20 +441,17 @@ impl SessionsSidebar {
             },
         );
         let verb = crate::motion::shown(
-            SharedString::from(format!("row-verb-{name}")),
+            crate::ss!("row-verb-{name}"),
             status.map(|status| (status.kind, status.name.is_some())),
             STEP,
             window,
             cx,
         )
         .map(|shown| {
-            let glide = crate::motion::GlideState::keyed(
-                SharedString::from(format!("row-verb-width-{name}")),
-                window,
-                cx,
-            );
+            let glide =
+                crate::motion::GlideState::keyed(crate::ss!("row-verb-width-{name}"), window, cx);
             let word = crate::motion::cross_fade(
-                SharedString::from(format!("row-verb-swap-{name}")),
+                crate::ss!("row-verb-swap-{name}"),
                 shown.value,
                 STEP,
                 window,
@@ -495,31 +492,20 @@ impl SessionsSidebar {
                     .pr(STATUS_GAP)
                     .text_color(*color)
                     .child(div().flex_none().child("·"))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .child(crate::widgets::fade_text(who.clone())),
-                    )
+                    .child(crate::widgets::fade_box(who.clone()))
                     .into_any_element()
             },
         );
         let model = crate::motion::cross_fade(
-            SharedString::from(format!("row-model-{name}")),
+            crate::ss!("row-model-{name}"),
             shows.model.clone(),
             STEP,
             window,
             cx,
-            |model, _, _| {
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(crate::widgets::fade_text(model.clone()))
-                    .into_any_element()
-            },
+            |model, _, _| crate::widgets::fade_box(model.clone()).into_any_element(),
         );
         let spinner = crate::motion::shown(
-            SharedString::from(format!("title-spinner-{}", state.row_key)),
+            crate::ss!("title-spinner-{}", state.row_key),
             state.title_generating.then_some(()),
             STEP,
             window,
@@ -529,7 +515,7 @@ impl SessionsSidebar {
             shown.fold_across_gap(px(4.), Spinner::new().with_size(scale.glyph).color(muted))
         });
         let line_three = sized_text(h_flex(), scale.small)
-            .id(SharedString::from(format!("thread-status-{name}")))
+            .id(crate::ss!("thread-status-{name}"))
             .w_full()
             .min_w_0()
             .items_center()

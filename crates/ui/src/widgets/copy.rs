@@ -30,16 +30,16 @@ pub(crate) fn copy_button(
     cx: &App,
 ) -> Button {
     action_button(
-        SharedString::from(format!("copy-{key}")),
+        crate::ss!("copy-{key}"),
         if copied {
             IconName::Check
         } else {
             IconName::Copy
         },
         if copied {
-            crate::tr!("chat.copied").into_owned()
+            crate::tr_s!("chat.copied")
         } else {
-            crate::tr!("chat.copy").into_owned()
+            crate::tr_s!("chat.copy")
         },
         cx,
     )

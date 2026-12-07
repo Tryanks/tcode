@@ -1247,7 +1247,7 @@ fn render_code_lines(
     cx: &mut App,
 ) -> AnyElement {
     let scroll = view.read(cx).code_scroll(path);
-    let viewport_id = SharedString::from(format!("{path}-lines@{}", span.start));
+    let viewport_id = crate::ss!("{path}-lines@{}", span.start);
     let path = super::selection::render_path(path);
     let prepared = code.prepared();
     let highlighted = cached_highlights(code, &cx.theme().highlight_theme);
@@ -1655,7 +1655,7 @@ fn render_scroll_table(
         .pb(if options.is_last { px(0.) } else { BLOCK_GAP })
         .child(
             div()
-                .id(SharedString::from(format!("{}-viewport", options.path)))
+                .id(crate::ss!("{}-viewport", options.path))
                 .w_full()
                 .overflow_x_scroll_area()
                 .child(track),

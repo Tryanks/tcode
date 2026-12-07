@@ -93,16 +93,16 @@ impl Composer {
             } => detail_area(
                 v_flex()
                     .gap_1()
-                    .child(div().text_code(cx).child(command.clone()))
+                    .child(crate::typography::code(command.clone(), cx))
                     .when_some(description.clone(), |this, description| {
-                        this.child(div().text_secondary(self.compact, cx).child(description))
+                        this.child(crate::typography::secondary(description, self.compact, cx))
                     })
                     .when_some(cwd.clone(), |this, cwd| {
-                        this.child(
-                            div()
-                                .text_secondary(self.compact, cx)
-                                .child(crate::tr!("approval.in_directory", cwd = cwd)),
-                        )
+                        this.child(crate::typography::secondary(
+                            crate::tr!("approval.in_directory", cwd = cwd),
+                            self.compact,
+                            cx,
+                        ))
                     })
                     .into_any_element(),
             ),
@@ -135,13 +135,10 @@ impl Composer {
                     .into_any_element()
             }
             ApprovalKind::FileRead { detail } => {
-                detail_area(div().text_code(cx).child(detail.clone()).into_any_element())
+                detail_area(crate::typography::code(detail.clone(), cx).into_any_element())
             }
             ApprovalKind::Plan { markdown, .. } => detail_area(
-                div()
-                    .text_body(self.compact, cx)
-                    .child(markdown.clone())
-                    .into_any_element(),
+                crate::typography::body(markdown.clone(), self.compact, cx).into_any_element(),
             ),
             ApprovalKind::ToolUse {
                 name,
@@ -155,10 +152,14 @@ impl Composer {
                         .when(
                             !detail.is_empty() && *detail != *name && *detail != input,
                             |this| {
-                                this.child(div().text_body(self.compact, cx).child(detail.clone()))
+                                this.child(crate::typography::body(
+                                    detail.clone(),
+                                    self.compact,
+                                    cx,
+                                ))
                             },
                         )
-                        .child(div().text_code(cx).child(format!("{name} {input}")))
+                        .child(crate::typography::code(format!("{name} {input}"), cx))
                         .into_any_element(),
                 )
             }
@@ -248,11 +249,11 @@ impl Composer {
                     )
                 })
                 .when_some(request.blocked_path.clone(), |this, path| {
-                    this.child(
-                        div()
-                            .text_secondary(self.compact, cx)
-                            .child(crate::tr!("approval.blocked_path", path = path)),
-                    )
+                    this.child(crate::typography::secondary(
+                        crate::tr!("approval.blocked_path", path = path),
+                        self.compact,
+                        cx,
+                    ))
                 }),
         );
 
@@ -378,13 +379,7 @@ impl Composer {
                     .child(asker.agent_type.clone()),
             )
             .when(!description.is_empty(), |line| {
-                line.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(crate::widgets::fade_text(format!("· {description}"))),
-                )
+                line.child(crate::widgets::fade_flex(format!("· {description}")))
             })
             .into_any_element()
     }
@@ -447,7 +442,7 @@ pub(crate) fn approval_decisions(
             option.kind,
             ApprovalOptionKind::RejectOnce | ApprovalOptionKind::RejectAlways
         );
-        let id = gpui::SharedString::from(format!("{id}-option-{}", option.id));
+        let id = crate::ss!("{id}-option-{}", option.id);
         let decide = decide.clone();
         let button = Button::new(id.clone())
             .motion(motion)
@@ -468,7 +463,7 @@ pub(crate) fn approval_decisions(
         options = options.child(button);
     }
     let request_id = request.id.clone();
-    let cancel = gpui::SharedString::from(format!("{id}-cancel"));
+    let cancel = crate::ss!("{id}-cancel");
     h_flex()
         .w_full()
         .gap_2()

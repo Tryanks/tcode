@@ -209,16 +209,11 @@ impl Render for EnvEditor {
         } else {
             self.rows
                 .iter()
-                .map(|row| {
-                    (
-                        SharedString::from(format!("env-{}", row.key)),
-                        Some(row.key),
-                    )
-                })
+                .map(|row| (crate::ss!("env-{}", row.key), Some(row.key)))
                 .collect()
         };
         let rows = crate::motion::keyed(
-            SharedString::from(format!("{id}-rows")),
+            crate::ss!("{id}-rows"),
             rows,
             STEP,
             window,
@@ -257,7 +252,7 @@ impl Render for EnvEditor {
                             .child(Input::new(&row.value).placeholder(value_placeholder)),
                     )
                     .child(
-                        Switch::new(SharedString::from(format!("{id}-sensitive-{key}")))
+                        Switch::new(crate::ss!("{id}-sensitive-{key}"))
                             .checked(row.sensitive)
                             .tooltip(crate::tr!("providers.env.sensitive"))
                             .on_click(cx.listener(move |this, _: &bool, window, cx| {
@@ -265,7 +260,7 @@ impl Render for EnvEditor {
                             })),
                     )
                     .child(
-                        Button::new(SharedString::from(format!("{id}-remove-{key}")))
+                        Button::new(crate::ss!("{id}-remove-{key}"))
                             .ghost()
                             .xsmall()
                             .icon(IconName::Delete)
@@ -295,7 +290,7 @@ impl Render for EnvEditor {
                             }),
                     )
                     .child(
-                        Button::new(SharedString::from(format!("{id}-add")))
+                        Button::new(crate::ss!("{id}-add"))
                             .debug_selector({
                                 let id = id.clone();
                                 move || format!("{id}-add")

@@ -127,7 +127,7 @@ pub fn row_labels(
                 .child(div().min_w_0().text_body(compact, cx).child(title.into()))
                 .children(reset.into()),
         )
-        .children(description.map(|desc| div().text_secondary(compact, cx).child(desc)))
+        .children(description.map(|desc| crate::typography::secondary(desc, compact, cx)))
 }
 
 pub fn reset_action(
@@ -161,7 +161,7 @@ impl RenderOnce for ResetAction {
         ) else {
             return div().into_any_element();
         };
-        let label = crate::tr!("settings.reset_item").into_owned();
+        let label = crate::tr_s!("settings.reset_item");
         let on_reset = self.on_reset;
         shown.fade(
             div().pl_1().child(
@@ -417,24 +417,18 @@ impl RenderOnce for ToggleRow {
             on_toggle,
         } = self;
         let focus = window
-            .use_keyed_state(SharedString::from(format!("{id}-focus")), cx, |_, cx| {
+            .use_keyed_state(crate::ss!("{id}-focus"), cx, |_, cx| {
                 cx.focus_handle().tab_stop(true).tab_index(0)
             })
             .read(cx)
             .clone();
         let row_focus = focus.clone();
         let key_toggle = on_toggle.clone();
-        let error = crate::motion::shown(
-            SharedString::from(format!("{id}-error")),
-            error,
-            STEP,
-            window,
-            cx,
-        );
+        let error = crate::motion::shown(crate::ss!("{id}-error"), error, STEP, window, cx);
         let selector = id.clone();
         crate::material::accessible_clickable(
             crate::material::group_row(cx),
-            SharedString::from(format!("{id}-row")),
+            crate::ss!("{id}-row"),
             Role::Switch,
             title.clone(),
             cx,
@@ -490,13 +484,7 @@ pub fn dropdown_trigger(id: &'static str, label: impl Into<SharedString>, cx: &A
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(crate::widgets::fade_text(label.into())),
-                )
+                .child(crate::widgets::fade_flex(label.into()))
                 .child(Icon::new(IconName::ChevronDown).text_color(cx.theme().muted_foreground)),
         )
 }
@@ -601,7 +589,7 @@ pub(crate) fn select_menu<T: Clone + 'static>(
                                 .flex_1()
                                 .gap_0p5()
                                 .child(div().child(label))
-                                .child(div().text_secondary(compact, cx).child(description)),
+                                .child(crate::typography::secondary(description, compact, cx)),
                         )
                     } else {
                         item.child(div().flex_1().child(label))

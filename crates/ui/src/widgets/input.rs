@@ -118,7 +118,7 @@ fn render_touch_selection(state: &State, window: &Window, cx: &App) -> Vec<AnyEl
         let dispatch = dispatch.clone();
         items.push(EditMenuItem::new(
             "cut",
-            crate::tr!("edit_menu.cut").into_owned(),
+            crate::tr_s!("edit_menu.cut"),
             move |window, cx| dispatch(&gpui_base::input::Cut, window, cx),
         ));
     }
@@ -127,7 +127,7 @@ fn render_touch_selection(state: &State, window: &Window, cx: &App) -> Vec<AnyEl
         let state = state.clone();
         items.push(EditMenuItem::new(
             "copy",
-            crate::tr!("edit_menu.copy").into_owned(),
+            crate::tr_s!("edit_menu.copy"),
             move |window, cx| {
                 dispatch(&Copy, window, cx);
                 dispatch_state!(&state, |base| base
@@ -140,7 +140,7 @@ fn render_touch_selection(state: &State, window: &Window, cx: &App) -> Vec<AnyEl
         items.push(
             EditMenuItem::new(
                 "paste",
-                crate::tr!("edit_menu.paste").into_owned(),
+                crate::tr_s!("edit_menu.paste"),
                 move |window, cx| dispatch(&Paste, window, cx),
             )
             .native_paste(),
@@ -150,7 +150,7 @@ fn render_touch_selection(state: &State, window: &Window, cx: &App) -> Vec<AnyEl
         let state = state.clone();
         items.push(EditMenuItem::new(
             "select-all",
-            crate::tr!("edit_menu.select_all").into_owned(),
+            crate::tr_s!("edit_menu.select_all"),
             move |window, cx| {
                 dispatch_state!(&state, |base| base
                     .update(cx, |base, cx| base.select_all_from_edit_menu(window, cx)))
@@ -402,25 +402,25 @@ impl RenderOnce for Input {
                     let copyable = capabilities.is_copyable();
                     let has_selection = capabilities.has_selection();
                     menu.menu_with_enable(
-                        crate::tr!("edit_menu.cut").into_owned(),
+                        crate::tr_s!("edit_menu.cut"),
                         Box::new(InputMenu::Cut),
                         editable && copyable && has_selection,
                     )
                     .menu_with_enable(
-                        crate::tr!("edit_menu.copy").into_owned(),
+                        crate::tr_s!("edit_menu.copy"),
                         Box::new(InputMenu::Copy),
                         copyable && has_selection,
                     )
                     .when(!cfg!(target_family = "wasm"), |menu| {
                         menu.menu_with_enable(
-                            crate::tr!("edit_menu.paste").into_owned(),
+                            crate::tr_s!("edit_menu.paste"),
                             Box::new(InputMenu::Paste),
                             editable,
                         )
                     })
                     .separator()
                     .menu_with_enable(
-                        crate::tr!("edit_menu.select_all").into_owned(),
+                        crate::tr_s!("edit_menu.select_all"),
                         Box::new(InputMenu::SelectAll),
                         has_text,
                     )

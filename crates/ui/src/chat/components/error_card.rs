@@ -14,9 +14,7 @@ use gpui_base::h_flex;
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 fn retry_countdown(left_ms: u64) -> SharedString {
-    crate::tr!("chat.capacity_retry.countdown", seconds = left_ms / 1000)
-        .into_owned()
-        .into()
+    crate::tr_s!("chat.capacity_retry.countdown", seconds = left_ms / 1000).into()
 }
 
 pub(crate) enum LimitResume {
@@ -43,7 +41,7 @@ pub(crate) fn error_card(
     motion: &crate::motion::owned::Owned,
     cx: &App,
 ) -> AnyElement {
-    let copy = Button::new(SharedString::from(format!("copy-error:{id}")))
+    let copy = Button::new(crate::ss!("copy-error:{id}"))
         .motion(motion)
         .ghost()
         .xsmall()
@@ -67,7 +65,7 @@ pub(crate) fn error_card(
             .gap_2()
             .items_center()
             .child(
-                Button::new(SharedString::from(format!("retry-turn:{id}")))
+                Button::new(crate::ss!("retry-turn:{id}"))
                     .motion(motion)
                     .outline()
                     .xsmall()
@@ -77,7 +75,7 @@ pub(crate) fn error_card(
                                 retry_at.saturating_sub(crate::time::now_secs(cx)) * 1000,
                             ))
                             .child(Clock::until(
-                                SharedString::from(format!("retry-countdown:{id}")),
+                                crate::ss!("retry-countdown:{id}"),
                                 retry_at,
                                 retry_countdown,
                             )),
@@ -87,7 +85,7 @@ pub(crate) fn error_card(
             )
             .when(retry_at.is_some(), |row| {
                 row.child(
-                    Button::new(SharedString::from(format!("cancel-retry:{id}")))
+                    Button::new(crate::ss!("cancel-retry:{id}"))
                         .motion(motion)
                         .ghost()
                         .xsmall()
@@ -100,7 +98,7 @@ pub(crate) fn error_card(
             .gap_2()
             .items_center()
             .child(
-                Button::new(SharedString::from(format!("schedule-limit-resume:{id}")))
+                Button::new(crate::ss!("schedule-limit-resume:{id}"))
                     .motion(motion)
                     .outline()
                     .xsmall()
@@ -121,21 +119,20 @@ pub(crate) fn error_card(
                     .text_secondary(false, cx)
                     .text_color(cx.theme().danger_foreground)
                     .child(Clock::until(
-                        SharedString::from(format!("limit-resume-countdown:{id}")),
+                        crate::ss!("limit-resume-countdown:{id}"),
                         resets_at,
                         |left| {
-                            crate::tr!(
+                            crate::tr_s!(
                                 "chat.limit_resume.resumes_in",
                                 countdown = crate::time::format_countdown(left / 1000)
                             )
-                            .into_owned()
                             .into()
                         },
                     )),
             )
             .child(div().flex_1())
             .child(
-                Button::new(SharedString::from(format!("cancel-limit-resume:{id}")))
+                Button::new(crate::ss!("cancel-limit-resume:{id}"))
                     .motion(motion)
                     .ghost()
                     .xsmall()
@@ -153,7 +150,7 @@ pub(crate) fn error_card(
             cx,
         ))
         .child(event_card::header_text(
-            crate::tr!("chat.error_label").into_owned(),
+            crate::tr_s!("chat.error_label"),
             None,
             cx,
         ))
@@ -179,7 +176,7 @@ pub(crate) fn error_card(
             let message = message.to_string();
             move |menu, _, _| {
                 menu.menu(
-                    crate::tr!("chat.copy_error").into_owned(),
+                    crate::tr_s!("chat.copy_error"),
                     Box::new(CopyText(message.clone())),
                 )
             }

@@ -71,7 +71,7 @@ impl ToolView for Search<'_> {
             .filter(|_| call.status == agent::ItemStatus::Completed)
             .map(<[SearchHit]>::len)
             .filter(|count| *count > 0)
-            .map(|count| Chip::Count(crate::tr!("tools.results", count = count).into_owned()));
+            .map(|count| Chip::Count(crate::tr_s!("tools.results", count = count)));
         Header::new(icon, verb).argument(argument).chip(count)
     }
 
@@ -102,7 +102,7 @@ impl ToolView for Search<'_> {
             h_flex()
                 .child(div().debug_selector(move || selector.clone()).child(
                     super::super::components::changed_files::quiet_control(
-                        SharedString::from(format!("{key}-more")),
+                        crate::ss!("{key}-more"),
                         label.into(),
                         on_click,
                         ctx.app(),
@@ -122,7 +122,7 @@ impl ToolView for Search<'_> {
             .debug_selector(move || selector.clone())
             .child(
                 v_flex()
-                    .id(SharedString::from(format!("{key}-list")))
+                    .id(crate::ss!("{key}-list"))
                     .w_full()
                     .min_w_0()
                     .when(open, |list| list.max_h(px(360.)).overflow_y_scroll())

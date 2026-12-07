@@ -11,8 +11,7 @@ use crate::{
 use agent::ProviderKind;
 use gpui::{
     AnyElement, App, ClickEvent, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, rgb,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, rgb,
 };
 use gpui_base::{h_flex, v_flex};
 use tcode_core::provider_status::{AuthStatus, ProviderProbeDiagnostic, ProviderStatusKind};
@@ -36,14 +35,14 @@ pub(crate) fn row_summary(
         let line = if enabled {
             "ACP".to_owned()
         } else {
-            crate::tr!("providers.status.disabled").into_owned()
+            crate::tr_s!("providers.status.disabled")
         };
         return (line, None);
     }
     let builtin = profiles.first().and_then(|(_, snapshot)| snapshot.as_ref());
     let Some(builtin) = builtin.filter(|snapshot| !snapshot.checking && snapshot.status.is_some())
     else {
-        return (crate::tr!("providers.status.checking").into_owned(), None);
+        return (crate::tr_s!("providers.status.checking"), None);
     };
     let trouble = if !builtin.installed {
         Some(Trouble::NotInstalled)
@@ -76,9 +75,9 @@ pub(crate) fn row_summary(
             })
     };
     let line = if !enabled {
-        crate::tr!("providers.status.disabled").into_owned()
+        crate::tr_s!("providers.status.disabled")
     } else if profiles.len() > 1 {
-        crate::tr!("providers.harness.profile_count", count = profiles.len()).into_owned()
+        crate::tr_s!("providers.harness.profile_count", count = profiles.len())
     } else {
         builtin
             .auth
@@ -160,14 +159,13 @@ pub(crate) fn harness_row(
                 theme.warning_foreground,
             ),
         };
-        crate::material::semantic_chip(crate::tr!(label).into_owned(), bg.opacity(0.12), fg, cx)
-            .flex_none()
+        crate::material::semantic_chip(crate::tr!(label), bg.opacity(0.12), fg, cx).flex_none()
     });
     let store = store.clone();
     let toggled = harness.clone();
     let body = crate::material::accessible_clickable(
         h_flex(),
-        SharedString::from(format!("harness-row-{key}")),
+        crate::ss!("harness-row-{key}"),
         gpui::Role::Button,
         crate::tr!("providers.configure", name = name.clone()),
         cx,
@@ -220,7 +218,7 @@ pub(crate) fn harness_row(
     .when(update, |row| {
         row.child(
             div()
-                .id(SharedString::from(format!("harness-update-{key}")))
+                .id(crate::ss!("harness-update-{key}"))
                 .flex_none()
                 .child(
                     Icon::empty()
@@ -228,9 +226,7 @@ pub(crate) fn harness_row(
                         .text_color(cx.theme().info),
                 )
                 .with_tooltip(|_, _| {
-                    crate::widgets::tooltip::Tooltip::new(
-                        crate::tr!("providers.update_title").into_owned(),
-                    )
+                    crate::widgets::tooltip::Tooltip::new(crate::tr!("providers.update_title"))
                 }),
         )
     })
@@ -238,7 +234,7 @@ pub(crate) fn harness_row(
     crate::material::group_row(cx)
         .child(body)
         .child(
-            Switch::new(SharedString::from(format!("harness-enable-{key}")))
+            Switch::new(crate::ss!("harness-enable-{key}"))
                 .checked(enabled)
                 .tooltip(crate::tr!("providers.enable", name = name))
                 .on_click(move |checked: &bool, _, cx| {

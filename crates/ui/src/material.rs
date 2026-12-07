@@ -530,11 +530,10 @@ pub fn section(label: Option<SharedString>, cx: &App) -> Div {
         .w_full()
         .gap(cx.theme().tokens.spacing.md)
         .when_some(label, |section, label| {
-            section.child(
-                div()
-                    .text_caption(cx)
-                    .child(crate::widgets::fade_text(label)),
-            )
+            section.child(crate::typography::caption(
+                crate::widgets::fade_text(label),
+                cx,
+            ))
         })
 }
 

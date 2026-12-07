@@ -27,15 +27,12 @@ pub fn redact_email(email: &str) -> String {
 
 pub fn outdated_detail(name: &str, snapshot: &ProviderSnapshot) -> Option<String> {
     let supported = snapshot.supported_from.as_deref()?;
-    Some(
-        crate::tr!(
-            "providers.harness.outdated_detail",
-            name = name,
-            version = snapshot.version.as_deref().unwrap_or_default(),
-            supported = supported
-        )
-        .into_owned(),
-    )
+    Some(crate::tr_s!(
+        "providers.harness.outdated_detail",
+        name = name,
+        version = snapshot.version.as_deref().unwrap_or_default(),
+        supported = supported
+    ))
 }
 
 pub fn snapshot_detail(description: &HarnessDescription, snapshot: &ProviderSnapshot) -> String {
@@ -48,38 +45,37 @@ pub fn snapshot_detail(description: &HarnessDescription, snapshot: &ProviderSnap
         return message.to_owned();
     }
     let binary = description.binary_name.clone().unwrap_or_default();
-    let t = |key: &str| crate::tr!(key).into_owned();
+    let t = |key: &str| crate::tr_s!(key);
     match snapshot.diagnostic {
         Some(ProviderProbeDiagnostic::MissingCli) => {
-            crate::tr!("providers.probe.missing", binary = binary).into_owned()
+            crate::tr_s!("providers.probe.missing", binary = binary)
         }
         Some(ProviderProbeDiagnostic::FailedCli) => {
-            crate::tr!("providers.probe.failed_run", binary = binary).into_owned()
+            crate::tr_s!("providers.probe.failed_run", binary = binary)
         }
         Some(ProviderProbeDiagnostic::Unauthenticated) if description.account_login => {
             t("providers.probe.signed_out_here")
         }
         Some(ProviderProbeDiagnostic::Unauthenticated) => match &description.sign_in_command {
             Some(command) => {
-                crate::tr!("providers.probe.signed_out_command", command = command).into_owned()
+                crate::tr_s!("providers.probe.signed_out_command", command = command)
             }
-            None => crate::tr!("providers.probe.signed_out_provider", binary = binary).into_owned(),
+            None => crate::tr_s!("providers.probe.signed_out_provider", binary = binary),
         },
         Some(ProviderProbeDiagnostic::IndeterminateAuth) => {
-            crate::tr!("providers.probe.indeterminate_auth", binary = binary).into_owned()
+            crate::tr_s!("providers.probe.indeterminate_auth", binary = binary)
         }
         Some(ProviderProbeDiagnostic::SharedCredentials) => {
             t("providers.status.shared_credentials")
         }
-        Some(ProviderProbeDiagnostic::MissingApiKey) => crate::tr!(
+        Some(ProviderProbeDiagnostic::MissingApiKey) => crate::tr_s!(
             "providers.probe.missing_key",
             variable = description
                 .endpoint
                 .as_ref()
                 .map(|endpoint| endpoint.key_env.clone())
                 .unwrap_or_default()
-        )
-        .into_owned(),
+        ),
         None => String::new(),
     }
 }

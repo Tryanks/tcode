@@ -235,7 +235,7 @@ impl Composer {
                 .pb_1()
                 .text_token(&cx.theme().tokens.typography.xs)
                 .text_color(cx.theme().muted_foreground)
-                .child(crate::tr!("rewind.queue_held").into_owned())
+                .child(crate::tr!("rewind.queue_held"))
         });
         let strip = v_flex().w_full().children(held).child(strip);
         Some(super::super::column_fold(
@@ -286,11 +286,11 @@ impl Composer {
             });
             let scheduled = message.fire_at_unix_secs.is_some();
             let steer_tooltip = if scheduled {
-                crate::tr!("composer.send_now").into_owned()
+                crate::tr_s!("composer.send_now")
             } else if can_steer {
-                crate::tr!("composer.steer_queued").into_owned()
+                crate::tr_s!("composer.steer_queued")
             } else {
-                crate::tr!("composer.steer_unsupported_tooltip", agent = agent).into_owned()
+                crate::tr_s!("composer.steer_unsupported_tooltip", agent = agent)
             };
             let countdown = message.fire_at_unix_secs.map(|fire_at| {
                 crate::widgets::clock::Clock::until(
@@ -417,21 +417,21 @@ impl Composer {
                     let interactive = editable && self.interactive(cx);
                     move |menu, _, _| {
                         menu.menu(
-                            crate::tr!("chat.copy_text").into_owned(),
+                            crate::tr_s!("chat.copy_text"),
                             Box::new(CopyText(text.clone())),
                         )
                         .separator()
                         .menu_with_enable(
                             if scheduled {
-                                crate::tr!("composer.send_now").into_owned()
+                                crate::tr_s!("composer.send_now")
                             } else {
-                                crate::tr!("composer.steer_queued").into_owned()
+                                crate::tr_s!("composer.steer_queued")
                             },
                             Box::new(ComposerMenu::QueueSteer(id)),
                             interactive && (scheduled || can_steer),
                         )
                         .menu_with_enable(
-                            crate::tr!("composer.edit_queued").into_owned(),
+                            crate::tr_s!("composer.edit_queued"),
                             Box::new(ComposerMenu::QueueEdit {
                                 id,
                                 text: text.clone(),
@@ -439,7 +439,7 @@ impl Composer {
                             interactive,
                         )
                         .menu_with_enable(
-                            crate::tr!("composer.drop_queued").into_owned(),
+                            crate::tr_s!("composer.drop_queued"),
                             Box::new(ComposerMenu::QueueDrop(id)),
                             interactive,
                         )

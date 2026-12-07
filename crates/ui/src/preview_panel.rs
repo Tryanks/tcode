@@ -546,20 +546,20 @@ impl PreviewPanel {
             })
             .detach();
             menu.menu(
-                crate::tr!("preview.close_compact").into_owned(),
+                crate::tr_s!("preview.close_compact"),
                 Box::new(PreviewAction::Close),
             )
             .menu(
-                crate::tr!("preview.copy_url").into_owned(),
+                crate::tr_s!("preview.copy_url"),
                 Box::new(PreviewAction::CopyUrl),
             )
             .menu(
-                crate::tr!("preview.open_external").into_owned(),
+                crate::tr_s!("preview.open_external"),
                 Box::new(PreviewAction::OpenExternal),
             )
             .when(offer_ports, |menu| {
                 menu.menu_with_check(
-                    crate::tr!("preview.dev_servers").into_owned(),
+                    crate::tr_s!("preview.dev_servers"),
                     shows_dev_servers,
                     Box::new(PreviewAction::DevServers),
                 )

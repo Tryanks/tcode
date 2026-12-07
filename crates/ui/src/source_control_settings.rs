@@ -250,16 +250,16 @@ pub(crate) fn connected_as(login: &str, name: Option<&str>, cx: &App) -> AnyElem
 pub(crate) fn source_label(source: &CredentialSource) -> String {
     match source {
         CredentialSource::Saved | CredentialSource::SavedBearer => {
-            crate::tr!("source_control.order_saved").into_owned()
+            crate::tr_s!("source_control.order_saved")
         }
         CredentialSource::SavedBasic { email } => {
-            crate::tr!("source_control.source_api_token", email = email).into_owned()
+            crate::tr_s!("source_control.source_api_token", email = email)
         }
         CredentialSource::Env { name } => {
-            crate::tr!("source_control.source_env", name = name).into_owned()
+            crate::tr_s!("source_control.source_env", name = name)
         }
         CredentialSource::Cli { tool } => {
-            crate::tr!("source_control.order_cli", tool = tool).into_owned()
+            crate::tr_s!("source_control.order_cli", tool = tool)
         }
     }
 }
@@ -317,12 +317,7 @@ pub(crate) fn status_line(platform: &Platform, compact: bool, cx: &App) -> gpui:
                 .child(status_text(&standing, cx)),
         )
         .child(div().flex_none().child("·"))
-        .child(
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .child(crate::widgets::fade_text(detail)),
-        )
+        .child(crate::widgets::fade_box(detail))
 }
 
 pub(crate) struct ManageHost(pub String);
@@ -419,7 +414,7 @@ impl SourceControlPanel {
         let row_host = host.clone();
         crate::material::accessible_clickable(
             crate::material::group_row(cx),
-            SharedString::from(format!("source-control-row-{host}")),
+            crate::ss!("source-control-row-{host}"),
             Role::Button,
             host.clone(),
             cx,
@@ -465,7 +460,7 @@ impl SourceControlPanel {
     fn add_row(&self, listed: Vec<String>, cx: &mut Context<Self>) -> AnyElement {
         let compact = self.window_state.read(cx).compact;
         let store = self.store.clone();
-        let label = crate::tr!("source_control.add_host_menu").into_owned();
+        let label = crate::tr_s!("source_control.add_host_menu");
         crate::material::accessible_clickable(
             crate::material::group_row(cx),
             "source-control-add-host",
@@ -513,11 +508,11 @@ impl Render for SourceControlPanel {
         let add = self.add_row(names, cx);
         v_flex()
             .gap(crate::material::section_gap(cx))
-            .child(
-                div()
-                    .text_secondary(compact, cx)
-                    .child(crate::tr!("source_control.description").into_owned()),
-            )
+            .child(crate::typography::secondary(
+                crate::tr!("source_control.description"),
+                compact,
+                cx,
+            ))
             .child(
                 v_flex()
                     .child(crate::material::group_caption(
@@ -534,7 +529,7 @@ impl Render for SourceControlPanel {
                             .child(add),
                     )
                     .child(crate::settings_rows::footnote(
-                        crate::tr!("source_control.detection_note").into_owned(),
+                        crate::tr_s!("source_control.detection_note"),
                         compact,
                         cx,
                     )),

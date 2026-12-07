@@ -110,7 +110,7 @@ impl Render for ContextWindowDialog {
             cx,
         );
         let primary = cx.theme().primary;
-        let default_suffix = crate::tr!("composer.option_default").into_owned();
+        let default_suffix = crate::tr_s!("composer.option_default");
 
         let row = |id: gpui::SharedString, label: String, checked: bool, cx: &App| {
             crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
@@ -119,13 +119,7 @@ impl Render for ContextWindowDialog {
                 .items_center()
                 .cursor_pointer()
                 .text_body(compact, cx)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(crate::widgets::fade_text(label)),
-                )
+                .child(crate::widgets::fade_flex(label))
                 .when(checked, |row| {
                     row.child(Icon::new(IconName::Check).text_color(primary))
                 })
@@ -164,7 +158,7 @@ impl Render for ContextWindowDialog {
                 ),
             );
         }
-        let mut custom_label = crate::tr!("composer.context_window_custom").into_owned();
+        let mut custom_label = crate::tr_s!("composer.context_window_custom");
         if let Some(selected) = selected.filter(|_| custom_selected) {
             custom_label.push_str(&format!(" ({})", context_window::format(selected)));
         }
@@ -283,7 +277,7 @@ pub(in super::super) fn open(
         let apply = dialog.clone();
         builder
             .sheet()
-            .title(crate::tr!("composer.context_window_title").into_owned())
+            .title(crate::tr_s!("composer.context_window_title"))
             .content(move |content_el, _, _| content_el.child(content.clone()))
             .footer(
                 DialogActions::new()

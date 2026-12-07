@@ -25,7 +25,6 @@ use crate::terminal_drawer::{
     TERMINAL_CELL_HEIGHT, TERMINAL_CELL_WIDTH, TerminalPalette, layout_grid, paint_terminal_grid,
 };
 use crate::theme::{ActiveTheme as _, HighlightTheme};
-use crate::typography::TextRole as _;
 
 pub(in crate::chat) fn command_header(
     command: &str,
@@ -137,11 +136,11 @@ pub(in crate::chat) fn shell_body(run: ShellRun<'_>, ctx: &mut ToolCtx<'_, '_>) 
         .debug_selector(move || format!("tool-shell-{id}"))
         .child(panel)
         .when(silent, |body| {
-            body.child(
-                div()
-                    .text_secondary(false, cx)
-                    .child(crate::tr!("tools.no_output").into_owned()),
-            )
+            body.child(crate::typography::secondary(
+                crate::tr!("tools.no_output"),
+                false,
+                cx,
+            ))
         })
         .when(!input.is_empty(), |body| {
             body.child(
@@ -150,15 +149,15 @@ pub(in crate::chat) fn shell_body(run: ShellRun<'_>, ctx: &mut ToolCtx<'_, '_>) 
                         let id = entry.id.clone();
                         move || format!("tool-shell-input-{id}")
                     })
-                    .child(
-                        div()
-                            .text_secondary(false, cx)
-                            .child(crate::tr!("tools.typed_input").into_owned()),
-                    )
+                    .child(crate::typography::secondary(
+                        crate::tr!("tools.typed_input"),
+                        false,
+                        cx,
+                    ))
                     .children(
-                        input
-                            .iter()
-                            .map(|line| div().text_meta_mono(false, cx).child(format!("> {line}"))),
+                        input.iter().map(|line| {
+                            crate::typography::meta_mono(format!("> {line}"), false, cx)
+                        }),
                     ),
             )
         })
@@ -526,9 +525,7 @@ impl Panel {
                 } = handlers;
                 panel.child(
                     div()
-                        .id(gpui::SharedString::from(format!(
-                            "command-output-{output_id}"
-                        )))
+                        .id(crate::ss!("command-output-{output_id}"))
                         .debug_selector(move || format!("command-output-{output_id}"))
                         .overflow_hidden()
                         .cursor_text()

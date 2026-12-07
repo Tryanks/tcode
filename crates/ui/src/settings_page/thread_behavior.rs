@@ -227,9 +227,7 @@ impl SettingsPage {
             (
                 ProjectStart::Custom,
                 "project-start-custom",
-                crate::tr!("settings.project_start_dir.custom_description")
-                    .into_owned()
-                    .into(),
+                crate::tr_s!("settings.project_start_dir.custom_description").into(),
             ),
         ]
         .into_iter()
@@ -252,14 +250,8 @@ impl SettingsPage {
             "project-start-popover",
             "project-start-menu",
             320.,
-            crate::tr!("settings.project_start_dir.title")
-                .into_owned()
-                .into(),
-            Some(
-                crate::tr!("settings.project_start_dir.description")
-                    .into_owned()
-                    .into(),
-            ),
+            crate::tr_s!("settings.project_start_dir.title").into(),
+            Some(crate::tr_s!("settings.project_start_dir.description").into()),
             label(start),
             options,
             start_reset,
@@ -376,7 +368,7 @@ impl SettingsPage {
             value,
             id: id.into(),
             label: label(value),
-            description: Some(crate::tr!(description).into_owned().into()),
+            description: Some(crate::tr!(description).into()),
             selected: value == automation,
         })
         .collect();
@@ -385,14 +377,8 @@ impl SettingsPage {
             "settlement-automation-popover",
             "settlement-automation-menu",
             320.,
-            crate::tr!("control.settings.automation")
-                .into_owned()
-                .into(),
-            Some(
-                crate::tr!("control.settings.automation_description")
-                    .into_owned()
-                    .into(),
-            ),
+            crate::tr_s!("control.settings.automation").into(),
+            Some(crate::tr_s!("control.settings.automation_description").into()),
             label(automation),
             options,
             reset,
@@ -480,11 +466,10 @@ impl SettingsPage {
                 .map(days_label)
                 .into_iter()
                 .chain(rules.auto_settle_on_merge.map(|on| {
-                    crate::tr!(
+                    crate::tr_s!(
                         "settings.auto_settle.summary_merge",
                         value = on_off_label(on).to_string()
                     )
-                    .into_owned()
                     .into()
                 }))
                 .collect();
@@ -532,7 +517,7 @@ impl SettingsPage {
                         let edit = project.clone();
                         crate::material::accessible_clickable(
                             crate::material::group_row(cx),
-                            SharedString::from(format!("project-rules-{}", project.id)),
+                            crate::ss!("project-rules-{}", project.id),
                             Role::Button,
                             SharedString::from(project.name.clone()),
                             cx,
@@ -546,17 +531,13 @@ impl SettingsPage {
                             project,
                             16.,
                         ))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .child(crate::widgets::fade_text(project.name.clone())),
-                        )
+                        .child(crate::widgets::fade_flex(project.name.clone()))
                         .children(summary.map(|summary| {
-                            div()
-                                .text_secondary(true, cx)
-                                .child(crate::widgets::fade_text(summary))
+                            crate::typography::secondary(
+                                crate::widgets::fade_text(summary),
+                                true,
+                                cx,
+                            )
                         }))
                         .child(
                             Icon::new(IconName::ChevronRight)
@@ -590,17 +571,9 @@ impl SettingsPage {
                     "project-rules-popover",
                     "project-rules-menu",
                     240.,
-                    crate::tr!("settings.auto_settle.overrides")
-                        .into_owned()
-                        .into(),
-                    Some(
-                        crate::tr!("settings.auto_settle.overrides_description")
-                            .into_owned()
-                            .into(),
-                    ),
-                    crate::tr!("settings.auto_settle.add_override")
-                        .into_owned()
-                        .into(),
+                    crate::tr_s!("settings.auto_settle.overrides").into(),
+                    Some(crate::tr_s!("settings.auto_settle.overrides_description").into()),
+                    crate::tr_s!("settings.auto_settle.add_override").into(),
                     options,
                     None,
                     crate::settings_rows::flip_row(&self.motion, "add-project-rules", false),
@@ -645,13 +618,13 @@ impl SettingsPage {
                                     .flex_1()
                                     .child(crate::widgets::fade_text(project.name.clone())),
                             )
+                            .child(crate::typography::secondary(
+                                crate::widgets::fade_text(summary.clone()),
+                                false,
+                                cx,
+                            ))
                             .child(
-                                div()
-                                    .text_secondary(false, cx)
-                                    .child(crate::widgets::fade_text(summary.clone())),
-                            )
-                            .child(
-                                Button::new(SharedString::from(format!("edit-rules-{id}")))
+                                Button::new(crate::ss!("edit-rules-{id}"))
                                     .ghost()
                                     .xsmall()
                                     .label(crate::tr!("settings.auto_settle.edit"))
@@ -660,7 +633,7 @@ impl SettingsPage {
                                     })),
                             )
                             .child(
-                                Button::new(SharedString::from(format!("remove-rules-{id}")))
+                                Button::new(crate::ss!("remove-rules-{id}"))
                                     .ghost()
                                     .xsmall()
                                     .icon(IconName::Close)
@@ -716,7 +689,7 @@ impl SettingsPage {
 
 fn days_label(value: Option<f64>) -> SharedString {
     value.map_or_else(
-        || crate::tr!("settings.auto_settle.never").into_owned().into(),
+        || crate::tr!("settings.auto_settle.never").into(),
         |days| {
             if days == 1. {
                 crate::tr!("settings.auto_settle.days_value_one")
@@ -781,11 +754,10 @@ impl ProjectRulesEditor {
     }
 
     pub(super) fn title(&self) -> SharedString {
-        crate::tr!(
+        crate::tr_s!(
             "settings.auto_settle.dialog_title",
             project = self.project.name.clone()
         )
-        .into_owned()
         .into()
     }
 
@@ -834,16 +806,12 @@ impl Render for ProjectRulesEditor {
         let days_choices = vec![
             (
                 None,
-                crate::tr!(
+                crate::tr_s!(
                     "settings.auto_settle.use_default",
                     value = default.to_string()
-                )
-                .into_owned(),
+                ),
             ),
-            (
-                Some(None),
-                crate::tr!("settings.auto_settle.never").into_owned(),
-            ),
+            (Some(None), crate::tr_s!("settings.auto_settle.never")),
             (
                 Some(Some(
                     self.draft
@@ -851,7 +819,7 @@ impl Render for ProjectRulesEditor {
                         .flatten()
                         .unwrap_or(AUTO_SETTLE_DEFAULT_DAYS),
                 )),
-                crate::tr!("settings.auto_settle.after_days").into_owned(),
+                crate::tr_s!("settings.auto_settle.after_days"),
             ),
         ];
         let selected = self.draft.auto_settle_after_days;
@@ -863,11 +831,10 @@ impl Render for ProjectRulesEditor {
         let merge_choices = vec![
             (
                 None,
-                crate::tr!(
+                crate::tr_s!(
                     "settings.auto_settle.use_default",
                     value = on_off_label(settings.auto_settle_on_merge).to_string()
-                )
-                .into_owned(),
+                ),
             ),
             (Some(true), on_off_label(true).into()),
             (Some(false), on_off_label(false).into()),
@@ -880,14 +847,14 @@ impl Render for ProjectRulesEditor {
         let compact = crate::window_seam::window_is_compact(window, cx);
         let mut content = v_flex()
             .gap_3()
-            .child(
-                div()
-                    .text_body(compact, cx)
-                    .child(crate::tr!("settings.auto_settle.title")),
-            )
+            .child(crate::typography::body(
+                crate::tr!("settings.auto_settle.title"),
+                compact,
+                cx,
+            ))
             .child(rule_selector(
                 "project-auto-settle",
-                crate::tr!("settings.auto_settle.title").into_owned().into(),
+                crate::tr!("settings.auto_settle.title").into(),
                 days_choices,
                 days_index,
                 |editor, value| editor.draft.auto_settle_after_days = value,
@@ -906,11 +873,10 @@ impl Render for ProjectRulesEditor {
                 v_flex()
                     .w_full()
                     .gap_3()
-                    .child(
-                        div()
-                            .text_caption(cx)
-                            .child(crate::tr!("settings.auto_settle.days")),
-                    )
+                    .child(crate::typography::caption(
+                        crate::tr!("settings.auto_settle.days"),
+                        cx,
+                    ))
                     .child(
                         crate::widgets::input::NumberInput::new(&self.days)
                             .accessibility_label(crate::tr!("settings.auto_settle.days")),
@@ -919,9 +885,7 @@ impl Render for ProjectRulesEditor {
         );
         let merge = rule_selector(
             "project-auto-settle-merge",
-            crate::tr!("settings.auto_settle.on_merge")
-                .into_owned()
-                .into(),
+            crate::tr_s!("settings.auto_settle.on_merge").into(),
             merge_choices,
             merge_index,
             |editor, value| editor.draft.auto_settle_on_merge = value,
@@ -954,11 +918,11 @@ impl Render for ProjectRulesEditor {
             )
         });
         content
-            .child(
-                div()
-                    .text_body(compact, cx)
-                    .child(crate::tr!("settings.auto_settle.on_merge")),
-            )
+            .child(crate::typography::body(
+                crate::tr!("settings.auto_settle.on_merge"),
+                compact,
+                cx,
+            ))
             .child(v_flex().w_full().child(merge).child(save.render(layers)))
     }
 }
@@ -1016,7 +980,7 @@ fn rule_list<T: Clone + 'static>(
                 let checked = index == selected;
                 let editor = editor.clone();
                 let mark = gpui_base::motion::transition(
-                    SharedString::from(format!("{id}-check-{index}")),
+                    crate::ss!("{id}-check-{index}"),
                     if checked { 1. } else { 0. },
                     gpui_base::motion::Transition::new(STEP),
                     window,
@@ -1024,7 +988,7 @@ fn rule_list<T: Clone + 'static>(
                 );
                 crate::material::accessible_clickable(
                     crate::material::group_row(cx),
-                    (SharedString::from(format!("{id}-choice")), index),
+                    (crate::ss!("{id}-choice"), index),
                     Role::Button,
                     SharedString::from(label.clone()),
                     cx,
@@ -1068,7 +1032,7 @@ fn rule_dropdown<T: Clone + 'static>(
         .get(selected)
         .map(|(_, label)| label.clone())
         .unwrap_or_default();
-    let trigger = Button::new(SharedString::from(format!("{id}-choice")))
+    let trigger = Button::new(crate::ss!("{id}-choice"))
         .ghost()
         .outline()
         .compact()
@@ -1097,7 +1061,7 @@ fn rule_dropdown<T: Clone + 'static>(
     crate::settings_rows::select_menu(
         trigger,
         id,
-        SharedString::from(format!("{id}-menu")),
+        crate::ss!("{id}-menu"),
         240.,
         label,
         options,

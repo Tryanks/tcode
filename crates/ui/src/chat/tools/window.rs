@@ -27,9 +27,7 @@ impl Verb {
             ItemStatus::Completed | ItemStatus::Failed | ItemStatus::Interrupted => "done",
             ItemStatus::Declined => "asked",
         };
-        crate::tr!(&format!("tools.verb.{}.{form}", self.0))
-            .into_owned()
-            .into()
+        crate::tr_s!(&format!("tools.verb.{}.{form}", self.0)).into()
     }
 }
 
@@ -159,7 +157,7 @@ impl Header {
 
     pub(in crate::chat) fn verb_text(&self, status: ItemStatus) -> Option<SharedString> {
         if self.background {
-            return Some(crate::tr!("tools.status.background").into_owned().into());
+            return Some(crate::tr!("tools.status.background").into());
         }
         let status = if self.undone_when_failed && status == ItemStatus::Failed {
             ItemStatus::Declined
@@ -294,7 +292,7 @@ pub(in crate::chat) fn tool_window(
     let row: AnyElement = if folds {
         crate::material::accessible_clickable(
             row,
-            SharedString::from(format!("activity-row-{key}")),
+            crate::ss!("activity-row-{key}"),
             Role::Button,
             label,
             cx,
@@ -342,7 +340,7 @@ pub(in crate::chat) fn tool_window(
         Detail::None | Detail::Shut => None,
     };
     v_flex()
-        .id(SharedString::from(format!("tool-window-{key}")))
+        .id(crate::ss!("tool-window-{key}"))
         .w_full()
         .child(row)
         .when_some(error.filter(|_| !open), |window, error| {
@@ -415,7 +413,7 @@ fn header_row(
     let verb = verb.map(|text| {
         if shimmer && status == ItemStatus::InProgress && !background {
             super::super::components::indicator::shimmer_label(
-                SharedString::from(format!("tool-verb-{key}")),
+                crate::ss!("tool-verb-{key}"),
                 text.to_string().into(),
                 cx,
             )
@@ -544,12 +542,9 @@ fn header_row(
         })
         .when(folds, |row| {
             row.child(
-                crate::widgets::Chevron::new(
-                    SharedString::from(format!("tool-chevron-{key}")),
-                    open,
-                )
-                .owned(motion)
-                .text_color(muted),
+                crate::widgets::Chevron::new(crate::ss!("tool-chevron-{key}"), open)
+                    .owned(motion)
+                    .text_color(muted),
             )
         })
 }
@@ -559,10 +554,10 @@ fn chip_element(key: &str, chip: Chip, cx: &App) -> AnyElement {
     let mono = theme.mono_font_family.clone();
     let key = key.to_owned();
     let content: AnyElement = match chip {
-        Chip::Count(text) => div()
-            .text_meta_mono(false, cx)
-            .child(crate::widgets::fade_text(text))
-            .into_any_element(),
+        Chip::Count(text) => {
+            crate::typography::meta_mono(crate::widgets::fade_text(text), false, cx)
+                .into_any_element()
+        }
         Chip::Lines { added, deleted } => h_flex()
             .gap_2()
             .text_token(&theme.tokens.typography.xs)
@@ -571,7 +566,7 @@ fn chip_element(key: &str, chip: Chip, cx: &App) -> AnyElement {
             .child(div().text_color(theme.danger).child(format!("-{deleted}")))
             .into_any_element(),
         Chip::Exit(code) => crate::material::semantic_chip(
-            crate::tr!("tools.exit_code", code = code).into_owned(),
+            crate::tr!("tools.exit_code", code = code),
             theme.danger.opacity(0.12),
             theme.danger,
             cx,
@@ -629,7 +624,7 @@ fn status_glyph(
             failed: status == ItemStatus::Failed,
         },
     };
-    let id = SharedString::from(format!("tool-status-{key}"));
+    let id = crate::ss!("tool-status-{key}");
     let motion = motion.clone();
     let primary = cx.theme().primary;
     let muted = cx.theme().muted_foreground;

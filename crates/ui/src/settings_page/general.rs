@@ -92,13 +92,10 @@ impl SettingsPage {
                     .items_start()
                     .justify_between()
                     .gap_3()
-                    .child(
-                        div()
-                            .text_caption(cx)
-                            .child(crate::widgets::fade_text(crate::tr!(
-                                "settings.storage_migration.title"
-                            ))),
-                    )
+                    .child(crate::typography::caption(
+                        crate::widgets::fade_text(crate::tr!("settings.storage_migration.title")),
+                        cx,
+                    ))
                     .child(
                         div()
                             .flex_none()
@@ -112,11 +109,11 @@ impl SettingsPage {
                     .value(percent),
             )
             .when(migration.waiting_for_space, |row| {
-                row.child(
-                    div()
-                        .text_secondary(compact, cx)
-                        .child(crate::tr!("settings.storage_migration.waiting_for_space")),
-                )
+                row.child(crate::typography::secondary(
+                    crate::tr!("settings.storage_migration.waiting_for_space"),
+                    compact,
+                    cx,
+                ))
             });
         crate::settings_rows::settings_group(
             crate::tr!("settings.storage_migration.section"),
@@ -272,16 +269,15 @@ impl SettingsPage {
                 v_flex()
                     .w(px(320.))
                     .gap_2()
-                    .child(
-                        div()
-                            .text_title(cx)
-                            .child(crate::tr!("providers.tcode_update_title")),
-                    )
-                    .child(
-                        div()
-                            .text_secondary(false, cx)
-                            .child(crate::tr!("providers.tcode_update_message")),
-                    )
+                    .child(crate::typography::title(
+                        crate::tr!("providers.tcode_update_title"),
+                        cx,
+                    ))
+                    .child(crate::typography::secondary(
+                        crate::tr!("providers.tcode_update_message"),
+                        false,
+                        cx,
+                    ))
                     .child(
                         Button::new("view-tcode-release")
                             .primary()

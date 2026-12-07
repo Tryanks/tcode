@@ -161,10 +161,11 @@ impl Composer {
                     match metadata {
                         Ok(metadata) => composer.admit_file(path, name, metadata, window, cx),
                         Err(error) => window.push_notification(
-                            Notification::error(
-                                crate::tr!("attach.read_failed", name = name, error = error)
-                                    .into_owned(),
-                            ),
+                            Notification::error(crate::tr!(
+                                "attach.read_failed",
+                                name = name,
+                                error = error
+                            )),
                             cx,
                         ),
                     }
@@ -504,10 +505,11 @@ impl Composer {
                 }
                 tcode_client::host::DroppedEntry::Unreadable { name, error } => {
                     window.push_notification(
-                        Notification::error(
-                            crate::tr!("attach.read_failed", name = name, error = error)
-                                .into_owned(),
-                        ),
+                        Notification::error(crate::tr!(
+                            "attach.read_failed",
+                            name = name,
+                            error = error
+                        )),
                         cx,
                     );
                 }
@@ -527,13 +529,10 @@ impl Composer {
                     }
                 }
                 Err(error) => window.push_notification(
-                    Notification::error(
-                        crate::tr!(
-                            "attach.pick_failed",
-                            error = crate::i18n::device_failure(&error)
-                        )
-                        .into_owned(),
-                    ),
+                    Notification::error(crate::tr!(
+                        "attach.pick_failed",
+                        error = crate::i18n::device_failure(&error)
+                    )),
                     cx,
                 ),
             });
@@ -556,10 +555,10 @@ impl Composer {
                 Ok(Err(error)) => {
                     let _ = this.update_in(cx, |_, window, cx| {
                         window.push_notification(
-                            Notification::error(
-                                crate::tr!("attach.files_failed", error = error.to_string())
-                                    .into_owned(),
-                            ),
+                            Notification::error(crate::tr!(
+                                "attach.files_failed",
+                                error = error.to_string()
+                            )),
                             cx,
                         );
                     });
@@ -605,17 +604,16 @@ impl Composer {
                     .map_or(0, |(_, size)| sent.saturating_mul(100) / size);
                 (
                     Some(format!("{percent}%")),
-                    crate::tr!("attach.uploading", name = file.name).into_owned(),
+                    crate::tr_s!("attach.uploading", name = file.name),
                 )
             }
             FileState::Failed { error } => (
-                Some(crate::tr!("attach.upload_failed").into_owned()),
-                crate::tr!(
+                Some(crate::tr_s!("attach.upload_failed")),
+                crate::tr_s!(
                     "attach.upload_failed_detail",
                     name = file.name,
                     error = error
-                )
-                .into_owned(),
+                ),
             ),
         };
         let failed = matches!(file.state, FileState::Failed { .. });
@@ -676,7 +674,7 @@ impl Composer {
                     })),
             );
         }
-        let remove = crate::tr!("attach.remove_file").into_owned();
+        let remove = crate::tr_s!("attach.remove_file");
         chip.child(
             Button::new(id("file-x"))
                 .ghost()

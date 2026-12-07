@@ -41,38 +41,37 @@ pub(crate) fn format_span(secs: u64) -> String {
     let minutes = secs.div_ceil(60);
     if minutes >= 1_440 {
         let hours = secs.div_ceil(3_600);
-        crate::tr!("time.span_days", days = hours / 24, hours = hours % 24).into_owned()
+        crate::tr_s!("time.span_days", days = hours / 24, hours = hours % 24)
     } else if minutes >= 60 {
-        crate::tr!(
+        crate::tr_s!(
             "time.span_hours",
             hours = minutes / 60,
             minutes = minutes % 60
         )
-        .into_owned()
     } else {
-        crate::tr!("time.span_minutes", minutes = minutes).into_owned()
+        crate::tr_s!("time.span_minutes", minutes = minutes)
     }
 }
 
 pub fn humanize_ago(secs: u64) -> String {
     if secs < 60 {
-        crate::tr!("time.just_now").into_owned()
+        crate::tr_s!("time.just_now")
     } else if secs < 3600 {
-        crate::tr!("time.minutes_ago", count = secs / 60).into_owned()
+        crate::tr_s!("time.minutes_ago", count = secs / 60)
     } else if secs < 86_400 {
-        crate::tr!("time.hours_ago", count = secs / 3600).into_owned()
+        crate::tr_s!("time.hours_ago", count = secs / 3600)
     } else {
-        crate::tr!("time.days_ago", count = secs / 86_400).into_owned()
+        crate::tr_s!("time.days_ago", count = secs / 86_400)
     }
 }
 
 pub fn humanize_in(secs: u64) -> String {
     if secs < 3600 {
-        crate::tr!("time.in_minutes", count = secs.div_ceil(60).max(1)).into_owned()
+        crate::tr_s!("time.in_minutes", count = secs.div_ceil(60).max(1))
     } else if secs < 86_400 {
-        crate::tr!("time.in_hours", count = secs.div_ceil(3600)).into_owned()
+        crate::tr_s!("time.in_hours", count = secs.div_ceil(3600))
     } else {
-        crate::tr!("time.in_days", count = secs.div_ceil(86_400)).into_owned()
+        crate::tr_s!("time.in_days", count = secs.div_ceil(86_400))
     }
 }
 

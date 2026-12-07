@@ -61,9 +61,9 @@ impl AppShell {
         );
         let pairing = self.destination(cx) == Destination::Pair;
         let title: SharedString = if pairing {
-            crate::tr!("hosts.pair.page_title").into_owned().into()
+            crate::tr!("hosts.pair.page_title").into()
         } else {
-            crate::tr!("hosts.title").into_owned().into()
+            crate::tr!("hosts.title").into()
         };
         let gap = cx.theme().tokens.spacing.xs;
         let back =

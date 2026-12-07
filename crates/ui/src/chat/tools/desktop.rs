@@ -279,7 +279,7 @@ impl Condition {
             parts.push(reference.clone());
         }
         if self.until.as_deref() == Some("absent") {
-            parts.push(crate::tr!("tools.until_absent").into_owned());
+            parts.push(crate::tr_s!("tools.until_absent"));
         }
         parts.join(" ")
     }
@@ -378,13 +378,12 @@ impl Desktop<'_> {
                             .join(" → "),
                     ),
                 };
-                let steps = (act.actions.len() > 1).then(|| {
-                    Chip::Count(crate::tr!("tools.steps", count = act.actions.len()).into_owned())
-                });
+                let steps = (act.actions.len() > 1)
+                    .then(|| Chip::Count(crate::tr_s!("tools.steps", count = act.actions.len())));
                 let didnt = report
                     .as_ref()
                     .filter(|report| report.get("outcome").and_then(Value::as_str) == Some("didnt"))
-                    .map(|_| Chip::Warning(crate::tr!("tools.outcome.didnt").into_owned()));
+                    .map(|_| Chip::Warning(crate::tr_s!("tools.outcome.didnt")));
                 Header::new(IconName::Monitor, verb)
                     .argument(Argument::plain(argument))
                     .chip(steps)
@@ -395,7 +394,7 @@ impl Desktop<'_> {
                     .filter(|(report, _)| {
                         report.get("status").and_then(Value::as_str) == Some("timeout")
                     })
-                    .map(|_| Chip::Warning(crate::tr!("tools.timed_out").into_owned()));
+                    .map(|_| Chip::Warning(crate::tr_s!("tools.timed_out")));
                 Header::new(IconName::Hourglass, Verb("wait_for"))
                     .argument(Argument::plain(condition.describe()))
                     .chip(timed_out)
@@ -541,12 +540,7 @@ impl Desktop<'_> {
                         .text_color(theme.muted_foreground)
                         .child(crate::widgets::fade_text(crate::tr!("tools.expect.label"))),
                 )
-                .child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(crate::widgets::fade_text(condition.describe())),
-                )
+                .child(crate::widgets::fade_box(condition.describe()))
                 .child(
                     div()
                         .flex_none()

@@ -110,9 +110,7 @@ pub(crate) fn status_bar(
 }
 
 fn heading(label: impl Into<SharedString>, cx: &App) -> gpui::Div {
-    div()
-        .text_caption(cx)
-        .child(crate::widgets::fade_text(label.into()))
+    crate::typography::caption(crate::widgets::fade_text(label.into()), cx)
 }
 
 #[derive(Clone)]
@@ -147,7 +145,7 @@ pub(crate) fn open(
     let Some((project_name, _)) = store.read(cx).project_summary(&project_id) else {
         return;
     };
-    let title = crate::tr!("machines.move.title", project = project_name.clone()).into_owned();
+    let title = crate::tr_s!("machines.move.title", project = project_name.clone());
     let spaces = crate::remote::spaces::for_store(&store, cx);
     let dialog = cx.new(|cx| MoveProjectDialog {
         _spaces: spaces.map(|spaces| cx.observe(&spaces, |_, _, cx| cx.notify())),
@@ -258,7 +256,7 @@ impl MoveProjectDialog {
         };
         let root = self.root.read(cx).value().trim().to_owned();
         if root.is_empty() {
-            self.error = Some(crate::tr!("machines.move.root_required").into_owned());
+            self.error = Some(crate::tr_s!("machines.move.root_required"));
             cx.notify();
             return;
         }
@@ -323,10 +321,7 @@ impl MoveProjectDialog {
                 None => crate::tr!("machines.move.machine_unsaid"),
             };
             let fill = gpui_base::motion::transition(
-                gpui::ElementId::from(SharedString::from(format!(
-                    "move-project-machine-fill-{}",
-                    machine.id
-                ))),
+                gpui::ElementId::from(crate::ss!("move-project-machine-fill-{}", machine.id)),
                 if selected {
                     cx.theme().list_active
                 } else {
@@ -342,10 +337,7 @@ impl MoveProjectDialog {
                 .pt_0p5()
                 .child(
                     crate::material::menu_item_frame(false, crate::material::ItemFill::Hover, cx)
-                        .id(SharedString::from(format!(
-                            "move-project-machine-{}",
-                            machine.id
-                        )))
+                        .id(crate::ss!("move-project-machine-{}", machine.id))
                         .debug_selector({
                             let id = machine.id.clone();
                             move || format!("move-project-machine-{id}")
@@ -363,16 +355,16 @@ impl MoveProjectDialog {
                             v_flex()
                                 .flex_1()
                                 .min_w_0()
-                                .child(
-                                    div()
-                                        .text_body(false, cx)
-                                        .child(crate::widgets::fade_text(title.clone())),
-                                )
-                                .child(
-                                    div()
-                                        .text_secondary(false, cx)
-                                        .child(crate::widgets::fade_text(line)),
-                                ),
+                                .child(crate::typography::body(
+                                    crate::widgets::fade_text(title.clone()),
+                                    false,
+                                    cx,
+                                ))
+                                .child(crate::typography::secondary(
+                                    crate::widgets::fade_text(line),
+                                    false,
+                                    cx,
+                                )),
                         ),
                 )
                 .into_any_element()
@@ -395,7 +387,7 @@ impl MoveProjectDialog {
         machine: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let muted = |text: String| div().text_secondary(false, cx).child(text);
+        let muted = |text: String| crate::typography::secondary(text, false, cx);
         let section = |caption: SharedString, body: AnyElement| {
             v_flex().gap_1().child(heading(caption, cx)).child(body)
         };
@@ -418,12 +410,13 @@ impl MoveProjectDialog {
                         .disabled(self.busy),
                 ),
             )
-            .child(muted(
-                crate::tr!("machines.move.root_hint", machine = machine).into_owned(),
-            ));
+            .child(muted(crate::tr_s!(
+                "machines.move.root_hint",
+                machine = machine
+            )));
         let size = format_size(preview.bytes);
         let code = if preview.blockers.contains(&MoveBlocker::InsideRepository) {
-            crate::tr!("machines.move.code_inside_repository").into_owned()
+            crate::tr_s!("machines.move.code_inside_repository")
         } else if preview.git {
             let mut line = if preview.branches == 1 {
                 crate::tr!("machines.move.code_git_one", size = size)
@@ -442,7 +435,7 @@ impl MoveProjectDialog {
             }
             line
         } else {
-            crate::tr!("machines.move.code_folder", size = size).into_owned()
+            crate::tr_s!("machines.move.code_folder", size = size)
         };
         let mut threads = if preview.threads == 1 {
             crate::tr!("machines.move.threads_count_one")
@@ -495,12 +488,14 @@ impl MoveProjectDialog {
                                 .map(|file| div().child(crate::widgets::fade_text(file.clone()))),
                         )
                         .when(more > 0, |list| {
-                            list.child(div().text_secondary(false, cx).child(
-                                crate::tr!("machines.move.ignored_more", count = more).into_owned(),
+                            list.child(crate::typography::secondary(
+                                crate::tr!("machines.move.ignored_more", count = more),
+                                false,
+                                cx,
                             ))
                         }),
                 )
-                .child(muted(crate::tr!("machines.move.ignored_note").into_owned()))
+                .child(muted(crate::tr_s!("machines.move.ignored_note")))
         });
         let blockers = (!preview.blockers.is_empty()).then(|| {
             section(
@@ -540,7 +535,7 @@ impl MoveProjectDialog {
             .when(preview.relayed, |column| {
                 column.child(section(
                     crate::tr!("machines.move.path").into(),
-                    muted(crate::tr!("machines.move.relayed").into_owned()).into_any_element(),
+                    muted(crate::tr_s!("machines.move.relayed")).into_any_element(),
                 ))
             })
             .children(blockers)
@@ -560,9 +555,7 @@ impl Render for MoveProjectDialog {
                 Some(self.render_preview(&preview, machine, cx))
             }
             (Some(Preview::Loading), _) => Some(
-                div()
-                    .text_secondary(false, cx)
-                    .child(crate::tr!("machines.move.asking"))
+                crate::typography::secondary(crate::tr!("machines.move.asking"), false, cx)
                     .into_any_element(),
             ),
             (Some(Preview::Failed(reason)), _) => Some(
@@ -584,11 +577,15 @@ impl Render for MoveProjectDialog {
             .children(lower)
             .children(machine.map(|machine| {
                 let folder = self.ready().is_some_and(|preview| !preview.git);
-                div().text_secondary(false, cx).child(if folder {
-                    crate::tr!("machines.move.note_folder", machine = machine)
-                } else {
-                    crate::tr!("machines.move.note", machine = machine)
-                })
+                crate::typography::secondary(
+                    if folder {
+                        crate::tr!("machines.move.note_folder", machine = machine)
+                    } else {
+                        crate::tr!("machines.move.note", machine = machine)
+                    },
+                    false,
+                    cx,
+                )
             }))
             .children(
                 crate::motion::shown(
@@ -599,11 +596,11 @@ impl Render for MoveProjectDialog {
                     cx,
                 )
                 .map(|working| {
-                    working.fold(
-                        div()
-                            .text_secondary(false, cx)
-                            .child(crate::tr!("machines.move.working")),
-                    )
+                    working.fold(crate::typography::secondary(
+                        crate::tr!("machines.move.working"),
+                        false,
+                        cx,
+                    ))
                 }),
             )
             .children(crate::material::shown_error(
@@ -680,8 +677,7 @@ fn counted(key: &str, count: u32) -> std::borrow::Cow<'static, str> {
 fn refusal_sentence(error: &ProtocolError, machine: &str) -> String {
     let key = match error.code.as_str() {
         "invalid_move_root" => {
-            return crate::tr!("machines.move.refused.invalid_root", reason = error.message)
-                .into_owned();
+            return crate::tr_s!("machines.move.refused.invalid_root", reason = error.message);
         }
         "thread_exists" => "machines.move.refused.thread_exists",
         "move_blocked" => "machines.move.refused.blocked",
@@ -692,10 +688,10 @@ fn refusal_sentence(error: &ProtocolError, machine: &str) -> String {
         tcode_client::machines::NOT_MEMBER => "machines.move.refused.not_member",
         tcode_client::machines::NO_GROUP => "machines.move.refused.no_group",
         _ => {
-            return crate::tr!("machines.move.refused.other", reason = error.message).into_owned();
+            return crate::tr_s!("machines.move.refused.other", reason = error.message);
         }
     };
-    crate::tr!(key, machine = machine).into_owned()
+    crate::tr_s!(key, machine = machine)
 }
 
 struct MoveProgress {
@@ -718,11 +714,10 @@ pub(crate) fn open_progress(
     let Some((project_name, _)) = store.read(cx).project_summary(&project_id) else {
         return;
     };
-    let title = crate::tr!(
+    let title = crate::tr_s!(
         "machines.move.progress_title",
         project = project_name.clone()
-    )
-    .into_owned();
+    );
     let progress = cx.new(|cx| {
         store.update(cx, |store, _| store.watch_project_move(&project_id));
         cx.on_release(|progress: &mut MoveProgress, cx| {
@@ -910,20 +905,19 @@ impl Render for MoveProgress {
                         .font_semibold()
                         .child(title.into_owned()),
                 )
-                .child(
-                    div()
-                        .text_secondary(false, cx)
-                        .child(description.into_owned()),
-                )
+                .child(crate::typography::secondary(
+                    description.into_owned(),
+                    false,
+                    cx,
+                ))
                 .into_any_element();
         }
         let bytes = (status.total > 0).then(|| {
-            crate::tr!(
+            crate::tr_s!(
                 "machines.move.bytes",
                 done = format_size(status.done),
                 total = format_size(status.total)
             )
-            .into_owned()
         });
         v_flex()
             .gap_3()
@@ -935,12 +929,13 @@ impl Render for MoveProgress {
                     .child(status_line(&status, &machine, LineForm::Dialog)),
             )
             .child(status_bar("move-project-progress", &status, cx))
-            .children(bytes.map(|bytes| div().text_secondary(false, cx).child(bytes)))
+            .children(bytes.map(|bytes| crate::typography::secondary(bytes, false, cx)))
             .when(status.commit_unknown, |column| {
-                column.child(div().text_secondary(false, cx).child(crate::tr!(
-                    "machines.move.commit_unknown",
-                    machine = machine
-                )))
+                column.child(crate::typography::secondary(
+                    crate::tr!("machines.move.commit_unknown", machine = machine),
+                    false,
+                    cx,
+                ))
             })
             .children(crate::material::shown_error(
                 "move-progress-error",

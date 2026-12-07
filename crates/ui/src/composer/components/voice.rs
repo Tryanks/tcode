@@ -233,9 +233,8 @@ impl Composer {
             SpeechEvent::Error(error) => {
                 self.voice.insertion = None;
                 self.voice.pending_submit = None;
-                let notification = Notification::error(
-                    crate::tr!("composer.voice_error", error = error).into_owned(),
-                );
+                let notification =
+                    Notification::error(crate::tr!("composer.voice_error", error = error));
                 #[cfg(target_os = "macos")]
                 let notification = match error {
                     tcode_client::speech::SpeechError::Recognizer(error) if error.ends_with("(kLSRErrorDomain 201)") =>

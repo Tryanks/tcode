@@ -872,8 +872,8 @@ impl HarnessDialog {
         let page_title = match &self.page {
             Page::Overview => None,
             Page::Profile(id) => Some(store.provider_profile_short_name(id)),
-            Page::AddAccount => Some(crate::tr!("providers.harness.add_account").into_owned()),
-            Page::AddEndpoint => Some(crate::tr!("providers.harness.add_endpoint").into_owned()),
+            Page::AddAccount => Some(crate::tr_s!("providers.harness.add_account")),
+            Page::AddEndpoint => Some(crate::tr_s!("providers.harness.add_endpoint")),
         };
         if let Some(title) = page_title {
             let endpoint = matches!(self.page, Page::Profile(_)) && self.is_endpoint_profile(cx);
@@ -881,7 +881,7 @@ impl HarnessDialog {
                 .min_w_0()
                 .gap_1()
                 .items_start()
-                .child(div().text_secondary(false, cx).child(back(name, cx)))
+                .child(crate::typography::secondary(back(name, cx), false, cx))
                 .child(
                     h_flex()
                         .gap_2()
@@ -897,7 +897,10 @@ impl HarnessDialog {
                             },
                             |row, glyph| row.child(glyph),
                         )
-                        .child(div().text_title(cx).child(crate::widgets::fade_text(title)))
+                        .child(crate::typography::title(
+                            crate::widgets::fade_text(title),
+                            cx,
+                        ))
                         .when(endpoint, |row| row.child(endpoint_chip(cx))),
                 )
                 .into_any_element();
@@ -951,11 +954,16 @@ impl HarnessDialog {
                         h_flex()
                             .gap_2()
                             .items_center()
-                            .child(div().text_title(cx).child(crate::widgets::fade_text(name)))
+                            .child(crate::typography::title(
+                                crate::widgets::fade_text(name),
+                                cx,
+                            ))
                             .children(version.map(|version| {
-                                div()
-                                    .text_meta_mono(false, cx)
-                                    .child(format!("v{}", version.trim_start_matches('v')))
+                                crate::typography::meta_mono(
+                                    format!("v{}", version.trim_start_matches('v')),
+                                    false,
+                                    cx,
+                                )
                             }))
                             .when(matches!(self.harness, HarnessId::Acp(_)), |row| {
                                 row.child(crate::material::chip("ACP", cx))
@@ -1097,9 +1105,9 @@ fn delete_confirmation(
     let name = store.provider_profile_display_name(profile_id);
     let default_name = store.provider_profile_display_name(Settings::builtin_profile_id(kind));
     let mut body = if endpoint {
-        crate::tr!("providers.harness.delete_endpoint_body").into_owned()
+        crate::tr_s!("providers.harness.delete_endpoint_body")
     } else {
-        crate::tr!("providers.harness.delete_account_body").into_owned()
+        crate::tr_s!("providers.harness.delete_account_body")
     };
     let threads = store.threads_using_profile(profile_id);
     if threads > 0 {
@@ -1115,7 +1123,7 @@ fn delete_confirmation(
         body = format!("{body} {moved}");
     }
     (
-        crate::tr!("providers.delete_confirm_title", name = name).into_owned(),
+        crate::tr_s!("providers.delete_confirm_title", name = name),
         body,
     )
 }
@@ -1143,7 +1151,7 @@ pub(crate) fn set_harness_enabled(
 
 fn endpoint_chip(cx: &App) -> AnyElement {
     crate::material::semantic_chip(
-        crate::tr!("providers.harness.endpoint_profile").into_owned(),
+        crate::tr!("providers.harness.endpoint_profile"),
         cx.theme().info.opacity(0.12),
         cx.theme().info_foreground,
         cx,
@@ -1175,7 +1183,7 @@ fn account_summary(snapshot: Option<&ProviderSnapshot>) -> String {
     let Some(snapshot) =
         snapshot.filter(|snapshot| !snapshot.checking && snapshot.status.is_some())
     else {
-        return crate::tr!("providers.status.checking").into_owned();
+        return crate::tr_s!("providers.status.checking");
     };
     match snapshot.auth.as_ref() {
         Some(auth) if auth.status == AuthStatus::Authenticated => {
@@ -1192,7 +1200,7 @@ fn account_summary(snapshot: Option<&ProviderSnapshot>) -> String {
                 .join(" · ")
         }
         Some(auth) if auth.status == AuthStatus::Unauthenticated => {
-            crate::tr!("providers.harness.signed_out").into_owned()
+            crate::tr_s!("providers.harness.signed_out")
         }
         _ => String::new(),
     }

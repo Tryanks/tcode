@@ -281,15 +281,12 @@ impl Composer {
                             composer.pending_image_loads.saturating_sub(1);
                         cx.notify();
                         window.push_notification(
-                            Notification::error(
-                                crate::tr!(
-                                    "attach.relay_rejected",
-                                    name = result_name,
-                                    size = format_size(size as u64),
-                                    limit = format_size(remote_limit)
-                                )
-                                .into_owned(),
-                            ),
+                            Notification::error(crate::tr!(
+                                "attach.relay_rejected",
+                                name = result_name,
+                                size = format_size(size as u64),
+                                limit = format_size(remote_limit)
+                            )),
                             cx,
                         );
                     }
@@ -352,13 +349,13 @@ impl Composer {
         let message = match error {
             AddImageError::Attachment(err) => attach_error_message(&err),
             AddImageError::Read { name, error } => {
-                crate::tr!("attach.read_failed", name = name, error = error).into_owned()
+                crate::tr_s!("attach.read_failed", name = name, error = error)
             }
             AddImageError::Decode { name, error } => {
-                crate::tr!("attach.decode_failed", name = name, error = error).into_owned()
+                crate::tr_s!("attach.decode_failed", name = name, error = error)
             }
             AddImageError::Persist(err) => {
-                crate::tr!("errors.persist_event", error = err).into_owned()
+                crate::tr_s!("errors.persist_event", error = err)
             }
         };
         window.push_notification(Notification::error(message), cx);
@@ -423,13 +420,10 @@ impl Composer {
                     }
                 }
                 Err(error) => window.push_notification(
-                    Notification::error(
-                        crate::tr!(
-                            "attach.pick_failed",
-                            error = crate::i18n::device_failure(&error)
-                        )
-                        .into_owned(),
-                    ),
+                    Notification::error(crate::tr!(
+                        "attach.pick_failed",
+                        error = crate::i18n::device_failure(&error)
+                    )),
                     cx,
                 ),
             });
@@ -695,14 +689,14 @@ impl Composer {
             )
             .context_menu(move |menu, _, _| {
                 menu.menu(
-                    crate::tr!("markdown.open_image").into_owned(),
+                    crate::tr_s!("markdown.open_image"),
                     Box::new(ComposerMenu::ImageOpen(index)),
                 )
                 .separator()
                 .path_items(&menu_path, None)
                 .separator()
                 .menu(
-                    crate::tr!("composer.remove_image").into_owned(),
+                    crate::tr_s!("composer.remove_image"),
                     Box::new(ComposerMenu::ImageRemove(index)),
                 )
             })

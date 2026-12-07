@@ -65,7 +65,7 @@ impl ToolView for Harness<'_> {
                     _ => Verb("review_denied"),
                 };
                 let risk = risk.map(|risk| {
-                    let label = crate::tr!("tools.risk", level = risk).into_owned();
+                    let label = crate::tr_s!("tools.risk", level = risk);
                     if risk == "low" {
                         Chip::Count(label)
                     } else {

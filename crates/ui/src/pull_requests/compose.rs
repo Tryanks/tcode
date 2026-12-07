@@ -224,44 +224,35 @@ fn toast(
                 PullRequestActionResult::Rejected(rejection) => {
                     rejection_reason(rejection, host_name)
                 }
-                _ => crate::tr!("pull_requests.result.connection_lost").into_owned(),
+                _ => crate::tr_s!("pull_requests.result.connection_lost"),
             };
             if let Write::Review(_) = write {
                 return Some(
-                    Notification::error(
-                        crate::tr!(
-                            "pull_requests.result.review_partial_body",
-                            posted = crate::i18n::join_list(applied),
-                            not_posted = crate::i18n::join_list(unapplied),
-                            reason = reason
-                        )
-                        .into_owned(),
-                    )
-                    .title(
-                        crate::tr!("pull_requests.result.review_partial", number = number)
-                            .into_owned(),
-                    ),
+                    Notification::error(crate::tr!(
+                        "pull_requests.result.review_partial_body",
+                        posted = crate::i18n::join_list(applied),
+                        not_posted = crate::i18n::join_list(unapplied),
+                        reason = reason
+                    ))
+                    .title(crate::tr_s!(
+                        "pull_requests.result.review_partial",
+                        number = number
+                    )),
                 );
             }
-            Notification::warning(
-                crate::tr!(
-                    "pull_requests.result.partial_body",
-                    names = crate::i18n::join_list(unapplied),
-                    reason = reason
-                )
-                .into_owned(),
-            )
-            .title(
-                crate::tr!(
-                    if write == Write::Reviewers {
-                        "pull_requests.result.reviewers_partial"
-                    } else {
-                        "pull_requests.result.labels_partial"
-                    },
-                    number = number
-                )
-                .into_owned(),
-            )
+            Notification::warning(crate::tr!(
+                "pull_requests.result.partial_body",
+                names = crate::i18n::join_list(unapplied),
+                reason = reason
+            ))
+            .title(crate::tr_s!(
+                if write == Write::Reviewers {
+                    "pull_requests.result.reviewers_partial"
+                } else {
+                    "pull_requests.result.labels_partial"
+                },
+                number = number
+            ))
         }
         PullRequestActionResult::UpToDate
         | PullRequestActionResult::Queued { .. }
@@ -273,23 +264,20 @@ fn toast(
         | PullRequestActionResult::Rebased { .. }
         | PullRequestActionResult::RebaseStopped { .. } => return None,
         PullRequestActionResult::Uncertain => match write {
-            Write::Comment | Write::Edit => Notification::warning(
-                crate::tr!("pull_requests.result.uncertain_comment").into_owned(),
-            ),
-            Write::Review(_) => Notification::warning(
-                crate::tr!("pull_requests.result.uncertain_review").into_owned(),
-            ),
+            Write::Comment | Write::Edit => {
+                Notification::warning(crate::tr!("pull_requests.result.uncertain_comment"))
+            }
+            Write::Review(_) => {
+                Notification::warning(crate::tr!("pull_requests.result.uncertain_review"))
+            }
             Write::Reaction => return None,
-            Write::Resolve(_) | Write::Labels | Write::Reviewers => Notification::warning(
-                crate::tr!(
+            Write::Resolve(_) | Write::Labels | Write::Reviewers => {
+                Notification::warning(crate::tr!(
                     "pull_requests.result.uncertain_body",
                     message = crate::tr!("pull_requests.result.connection_lost").into_owned(),
                     host_name = host_name
-                )
-                .into_owned(),
-            )
-            .title(
-                crate::tr!(
+                ))
+                .title(crate::tr_s!(
                     "pull_requests.result.uncertain",
                     action = crate::tr!(match write {
                         Write::Labels => "pull_requests.result.action_labels",
@@ -298,9 +286,8 @@ fn toast(
                     })
                     .into_owned(),
                     number = number
-                )
-                .into_owned(),
-            ),
+                ))
+            }
         },
     };
     Some(note.autohide(*result == PullRequestActionResult::Applied))
@@ -447,10 +434,12 @@ impl PullRequestView {
         let host_name = super::host_name(self.store.read(cx), &key.host);
         if let Some(note) = toast(write, result, key.number, &host_name) {
             window.push_notification(
-                note.id1::<PullRequestWrite>(SharedString::from(format!(
+                note.id1::<PullRequestWrite>(crate::ss!(
                     "{}/{}#{}",
-                    key.host, key.repository, key.number
-                ))),
+                    key.host,
+                    key.repository,
+                    key.number
+                )),
                 cx,
             );
         }
@@ -487,13 +476,10 @@ impl PullRequestView {
                     )
                 {
                     window.push_notification(
-                        Notification::error(
-                            crate::tr!(
-                                "pull_requests.result.draft_failed",
-                                reason = super::detail::reason(error)
-                            )
-                            .into_owned(),
-                        ),
+                        Notification::error(crate::tr!(
+                            "pull_requests.result.draft_failed",
+                            reason = super::detail::reason(error)
+                        )),
                         cx,
                     );
                 }
@@ -740,15 +726,12 @@ impl PullRequestView {
             }
             Err(error) => {
                 let notice = match error.code.as_str() {
-                    "pull_request_not_in_diff" => Some(
-                        crate::tr!(
-                            "pull_requests.review.not_in_diff",
-                            host_name = self.host_name(cx)
-                        )
-                        .into_owned(),
-                    ),
+                    "pull_request_not_in_diff" => Some(crate::tr_s!(
+                        "pull_requests.review.not_in_diff",
+                        host_name = self.host_name(cx)
+                    )),
                     "pull_request_head_changed" => Some(
-                        crate::tr!("pull_requests.review.head_changed").into_owned()
+                        crate::tr_s!("pull_requests.review.head_changed")
                             + " · "
                             + &crate::tr!(
                                 "pull_requests.review.stale_title",
@@ -832,11 +815,10 @@ impl PullRequestView {
                 .child(warning(
                     format!("pr-editor-conflict-{slot:?}"),
                     conflict.then(|| {
-                        crate::tr!(
+                        crate::tr_s!(
                             "pull_requests.compose.edit_conflict",
                             host_name = this.host_name(cx)
                         )
-                        .into_owned()
                     }),
                     compact,
                     cx,
@@ -853,21 +835,20 @@ impl PullRequestView {
                         .gap_2()
                         .when(spec.cancel, |row| {
                             row.child(
-                                Button::new(SharedString::from(format!(
-                                    "pr-editor-cancel-{slot:?}"
-                                )))
-                                .ghost()
-                                .small()
-                                .disabled(submitting)
-                                .label(crate::tr!("pull_requests.compose.cancel"))
-                                .on_click(move |_, _, cx| {
-                                    cancel_view
-                                        .update(cx, |view, cx| view.close_editor(&cancel_slot, cx))
-                                }),
+                                Button::new(crate::ss!("pr-editor-cancel-{slot:?}"))
+                                    .ghost()
+                                    .small()
+                                    .disabled(submitting)
+                                    .label(crate::tr!("pull_requests.compose.cancel"))
+                                    .on_click(move |_, _, cx| {
+                                        cancel_view.update(cx, |view, cx| {
+                                            view.close_editor(&cancel_slot, cx)
+                                        })
+                                    }),
                             )
                         })
                         .child(
-                            Button::new(SharedString::from(format!("pr-editor-submit-{slot:?}")))
+                            Button::new(crate::ss!("pr-editor-submit-{slot:?}"))
                                 .primary()
                                 .small()
                                 .loading(submitting)
@@ -920,7 +901,7 @@ impl PullRequestView {
         let read_only = self.read_only(cx);
         let close_view = view.clone();
         let open_slot = slot.clone();
-        crate::widgets::Popover::new(SharedString::from(format!("pr-editor-sheet-{slot:?}")))
+        crate::widgets::Popover::new(crate::ss!("pr-editor-sheet-{slot:?}"))
             .bottom_sheet(sheet_title)
             .open(open)
             .on_open_change(move |open, _, cx| {
@@ -929,13 +910,13 @@ impl PullRequestView {
                 }
             })
             .trigger(
-                Button::new(SharedString::from(format!("pr-editor-row-{slot:?}")))
+                Button::new(crate::ss!("pr-editor-row-{slot:?}"))
                     .outline()
                     .w_full()
                     .with_size(px(material::TOUCH_TARGET))
                     .disabled(read_only)
                     .label(if read_only {
-                        crate::tr!("pull_requests.compose.read_only").into_owned()
+                        crate::tr_s!("pull_requests.compose.read_only")
                     } else {
                         row_label.to_string()
                     })

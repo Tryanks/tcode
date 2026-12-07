@@ -13,7 +13,7 @@ impl WorkspaceStore {
             .as_ref()?;
         let attribution = &held.attribution;
         if attribution.origins.get(entry_id) == Some(&tcode_core::session::MessageOrigin::Agent) {
-            return Some(crate::tr!("chat.from_orchestrator").into_owned());
+            return Some(crate::tr_s!("chat.from_orchestrator"));
         }
         let author = attribution.authors.get(entry_id)?;
         let own_id = self
@@ -27,7 +27,7 @@ impl WorkspaceStore {
             author
                 .as_ref()
                 .map(|author| author.name.clone())
-                .unwrap_or_else(|| crate::tr!("member.owner").into_owned())
+                .unwrap_or_else(|| crate::tr_s!("member.owner"))
         })
     }
 
@@ -189,7 +189,7 @@ impl WorkspaceStore {
             .or_else(|| {
                 (!self.delivery_messages_for(session_id, cx).is_empty()).then(|| {
                     (
-                        crate::tr!("chat.waiting_connection").into_owned(),
+                        crate::tr_s!("chat.waiting_connection"),
                         PathBuf::new(),
                         false,
                     )
@@ -375,7 +375,7 @@ impl WorkspaceStore {
 
     pub fn harness_name_for(&self, session_id: Option<&str>, cx: &App) -> String {
         let Some(status) = self.thread_status(session_id, cx) else {
-            return crate::tr!("providers.harness.unnamed").into_owned();
+            return crate::tr_s!("providers.harness.unnamed");
         };
         self.harness_name(
             status.acp_agent_id.as_deref(),

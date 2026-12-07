@@ -232,7 +232,7 @@ impl PopupMenu {
             let Some(entry) = &entry else {
                 return false;
             };
-            *label = Some(crate::tr!(entry.label).into_owned().into());
+            *label = Some(crate::tr!(entry.label).into());
             *action = Box::new(OpenPathInZed {
                 path: open.path.clone(),
                 host: Some(entry.host.clone()),
@@ -254,28 +254,28 @@ impl PopupMenu {
             .map(|base_dir| crate::workspace_walk::relativize_to_workspace(path, base_dir))
             .filter(|relative| relative != path);
         self.menu(
-            crate::tr!("chat.open").into_owned(),
+            crate::tr_s!("chat.open"),
             Box::new(OpenPath(path.to_string())),
         )
         .menu(
-            crate::tr!("chat.open_zed").into_owned(),
+            crate::tr_s!("chat.open_zed"),
             Box::new(OpenPathInZed {
                 path: path.to_string(),
                 host: None,
             }),
         )
         .menu(
-            crate::tr!("chat.reveal_in_file_manager").into_owned(),
+            crate::tr_s!("chat.reveal_in_file_manager"),
             Box::new(RevealPath(path.to_string())),
         )
         .separator()
         .menu(
-            crate::tr!("chat.copy_path").into_owned(),
+            crate::tr_s!("chat.copy_path"),
             Box::new(CopyText(path.to_string())),
         )
         .when_some(relative, |menu, relative| {
             menu.menu(
-                crate::tr!("markdown.path_copy_relative").into_owned(),
+                crate::tr_s!("markdown.path_copy_relative"),
                 Box::new(CopyText(relative)),
             )
         })
@@ -283,13 +283,13 @@ impl PopupMenu {
     pub fn selection_items(self, selected: String, select_all: bool) -> Self {
         let has_selection = !selected.is_empty();
         self.menu_with_enable(
-            crate::tr!("edit_menu.copy").into_owned(),
+            crate::tr_s!("edit_menu.copy"),
             Box::new(CopyText(selected)),
             has_selection,
         )
         .when(select_all, |menu| {
             menu.menu(
-                crate::tr!("edit_menu.select_all").into_owned(),
+                crate::tr_s!("edit_menu.select_all"),
                 Box::new(gpui_base::input::SelectAll),
             )
         })

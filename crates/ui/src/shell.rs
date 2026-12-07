@@ -643,8 +643,7 @@ impl AppShell {
             .into_iter()
             .flatten()
         {
-            let message =
-                crate::tr!("errors.file_unreadable", error = error.to_string()).into_owned();
+            let message = crate::tr_s!("errors.file_unreadable", error = error.to_string());
             cx.defer_in(window, move |_, window, cx| {
                 window.push_notification(Notification::error(message), cx);
             });

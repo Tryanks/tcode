@@ -3,9 +3,7 @@ use std::borrow::Cow;
 
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
-use gpui::{
-    App, Div, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, div, px,
-};
+use gpui::{App, Div, InteractiveElement as _, ParentElement as _, Styled as _, div, px};
 
 use tcode_core::notice::{CallbackEvent, HostNotice, OrchestrateCallback};
 
@@ -20,13 +18,12 @@ pub(crate) fn notice_label(notice: &HostNotice) -> String {
             .map(callback_label)
             .collect::<Vec<_>>()
             .join(" · "),
-        HostNotice::PullRequest { number, notice } => crate::tr!(
+        HostNotice::PullRequest { number, notice } => crate::tr_s!(
             "pull_requests.update_label",
             number = number.to_string(),
             kinds = crate::pull_requests::watch_notice_kinds(notice)
-        )
-        .into_owned(),
-        HostNotice::ReportReminder => crate::tr!("chat.report_reminder").into_owned(),
+        ),
+        HostNotice::ReportReminder => crate::tr_s!("chat.report_reminder"),
         HostNotice::Control(messages) => messages.join(" · "),
     }
 }
@@ -54,7 +51,7 @@ pub(crate) fn disclosure_body(key: &str, full_text: &str, cx: &App) -> Div {
         .block_mouse_except_scroll()
         .child(
             div()
-                .id(SharedString::from(format!("disclosure-body-{key}")))
+                .id(crate::ss!("disclosure-body-{key}"))
                 .w_full()
                 .max_h(px(DISCLOSURE_CARD_MAX_HEIGHT))
                 .overflow_y_scroll_area()

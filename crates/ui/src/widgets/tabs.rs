@@ -251,7 +251,7 @@ impl Glide {
         cx: &mut App,
     ) -> Self {
         let state = window.use_keyed_state((id.clone(), "glide"), cx, |_, _| Selection::default());
-        let progress_id = |change: u64| (id.clone(), SharedString::from(format!("glide-{change}")));
+        let progress_id = |change: u64| (id.clone(), crate::ss!("glide-{change}"));
         let settle = || Transition::new(STEP);
         let (to, change) = {
             let state = state.read(cx);
@@ -668,9 +668,7 @@ fn render_item(
     let focus = crate::motion::focus_ring::handle(&id, window, cx);
     let theme = cx.theme();
     let accessible = match tally {
-        Some(tally) => crate::tr!("tabs.with_count", label = label.clone(), count = tally)
-            .into_owned()
-            .into(),
+        Some(tally) => crate::tr_s!("tabs.with_count", label = label.clone(), count = tally).into(),
         None => label.clone(),
     };
     let gap = px(if compact { 8. } else { 6. });

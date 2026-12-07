@@ -45,16 +45,20 @@ pub(super) fn invitation_card(
         .flex_1()
         .min_w_0()
         .gap_3()
-        .child(
-            div()
-                .text_body(compact, cx)
-                .child(crate::tr!("hosts.invite.description")),
-        )
+        .child(crate::typography::body(
+            crate::tr!("hosts.invite.description"),
+            compact,
+            cx,
+        ))
         .children(group.map(|name| super::group::invitation_note(name, compact, cx)))
-        .child(div().text_secondary(compact, cx).child(crate::tr!(
-            "remote.invite.expires",
-            time = crate::time::format_countdown(remaining)
-        )))
+        .child(crate::typography::secondary(
+            crate::tr!(
+                "remote.invite.expires",
+                time = crate::time::format_countdown(remaining)
+            ),
+            compact,
+            cx,
+        ))
         .child(
             h_flex()
                 .gap_2()
@@ -68,7 +72,7 @@ pub(super) fn invitation_card(
                         .on_click(move |_, window, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                             window.push_notification(
-                                Notification::info(crate::tr!("remote.invite.copied").into_owned()),
+                                Notification::info(crate::tr!("remote.invite.copied")),
                                 cx,
                             );
                         }),
@@ -201,12 +205,7 @@ impl AccessSection {
         } else {
             devices
                 .into_iter()
-                .map(|device| {
-                    (
-                        SharedString::from(format!("device-{}", device.id)),
-                        Some(device),
-                    )
-                })
+                .map(|device| (crate::ss!("device-{}", device.id), Some(device)))
                 .collect()
         };
         let reflow = self
@@ -231,10 +230,7 @@ impl AccessSection {
                         && tcode_client::pairing::valid_host_id(&device.id)
                 });
                 let status_color = gpui_base::motion::transition(
-                    (
-                        SharedString::from(format!("device-status-{}", device.id)),
-                        "color",
-                    ),
+                    (crate::ss!("device-status-{}", device.id), "color"),
                     match &device.path {
                         Some(_) => cx.theme().success,
                         None => cx.theme().muted_foreground,
@@ -244,7 +240,7 @@ impl AccessSection {
                     cx,
                 );
                 let path = crate::motion::cross_fade(
-                    SharedString::from(format!("device-path-{}", device.id)),
+                    crate::ss!("device-path-{}", device.id),
                     super::path_label(device.path.as_ref()),
                     STEP,
                     window,
@@ -291,16 +287,12 @@ impl AccessSection {
                                 .when(compact, |controls| controls.w_full().justify_between())
                                 .child(path)
                                 .child(
-                                    Button::new(SharedString::from(format!(
-                                        "revoke-{}",
-                                        device.id
-                                    )))
-                                    .ghost()
-                                    .compact()
-                                    .danger()
-                                    .label(crate::tr!("remote.devices.revoke"))
-                                    .on_click(
-                                        move |_, window, cx| match in_group.clone() {
+                                    Button::new(crate::ss!("revoke-{}", device.id))
+                                        .ghost()
+                                        .compact()
+                                        .danger()
+                                        .label(crate::tr!("remote.devices.revoke"))
+                                        .on_click(move |_, window, cx| match in_group.clone() {
                                             Some(group) => super::group::confirm_group_removal(
                                                 name.clone(),
                                                 group,
@@ -309,20 +301,17 @@ impl AccessSection {
                                                 cx,
                                             ),
                                             None => super::confirm_destructive(
-                                                crate::tr!(
+                                                crate::tr_s!(
                                                     "remote.devices.revoke_title",
                                                     name = name.clone()
-                                                )
-                                                .into_owned(),
-                                                crate::tr!("remote.devices.revoke_description")
-                                                    .into_owned(),
-                                                crate::tr!("remote.devices.revoke").into_owned(),
+                                                ),
+                                                crate::tr_s!("remote.devices.revoke_description"),
+                                                crate::tr_s!("remote.devices.revoke"),
                                                 revoke.clone(),
                                                 window,
                                                 cx,
                                             ),
-                                        },
-                                    ),
+                                        }),
                                 ),
                         ),
                     )

@@ -144,11 +144,11 @@ impl CommitDialog {
                     .next()
                     .unwrap_or("update"),
             );
-            return crate::tr!("git.commit.confirm_feature", branch = branch).into_owned();
+            return crate::tr_s!("git.commit.confirm_feature", branch = branch);
         }
         match self.action {
-            GitAction::CommitPush => crate::tr!("git.commit.confirm_push").into_owned(),
-            _ => crate::tr!("git.commit.confirm").into_owned(),
+            GitAction::CommitPush => crate::tr_s!("git.commit.confirm_push"),
+            _ => crate::tr_s!("git.commit.confirm"),
         }
     }
 
@@ -216,7 +216,7 @@ impl Render for CommitDialog {
         let branch_label = self
             .branch
             .clone()
-            .unwrap_or_else(|| crate::tr!("git.commit.detached").into_owned());
+            .unwrap_or_else(|| crate::tr_s!("git.commit.detached"));
         let branch_row = h_flex()
             .w_full()
             .gap_1p5()
@@ -261,7 +261,7 @@ impl Render for CommitDialog {
                         .child(
                             Checkbox::new("commit-feature-branch")
                                 .checked(create)
-                                .label(crate::tr!("git.commit.create_feature_branch").into_owned())
+                                .label(crate::tr!("git.commit.create_feature_branch"))
                                 .on_click(cx.listener(|dialog, checked: &bool, _window, cx| {
                                     dialog.create_feature_branch = *checked;
                                     cx.notify();
@@ -276,14 +276,13 @@ impl Render for CommitDialog {
                 .w_full()
                 .justify_between()
                 .items_center()
-                .child(
-                    div()
-                        .text_caption(cx)
-                        .child(crate::widgets::fade_text(crate::tr!(
-                            "git.commit.files_count",
-                            count = self.files.len()
-                        ))),
-                );
+                .child(crate::typography::caption(
+                    crate::widgets::fade_text(crate::tr!(
+                        "git.commit.files_count",
+                        count = self.files.len()
+                    )),
+                    cx,
+                ));
         let file_list = if let Some(error) = &self.status_error {
             crate::material::empty_row(error.clone(), cx).into_any_element()
         } else if self.files.is_empty() {
@@ -330,13 +329,10 @@ impl Render for CommitDialog {
             .w_full()
             .justify_between()
             .items_center()
-            .child(
-                div()
-                    .text_caption(cx)
-                    .child(crate::widgets::fade_text(crate::tr!(
-                        "git.commit.message_label"
-                    ))),
-            )
+            .child(crate::typography::caption(
+                crate::widgets::fade_text(crate::tr!("git.commit.message_label")),
+                cx,
+            ))
             .child(
                 Button::new("commit-regenerate")
                     .ghost()

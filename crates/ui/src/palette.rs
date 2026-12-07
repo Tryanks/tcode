@@ -445,22 +445,22 @@ impl CommandPalette {
             }
         }
         push_action(
-            crate::tr!("palette.open_settings").into_owned(),
+            crate::tr_s!("palette.open_settings"),
             IconName::Settings,
             Action::OpenSettings,
         );
         push_action(
-            crate::tr!("palette.toggle_theme").into_owned(),
+            crate::tr_s!("palette.toggle_theme"),
             IconName::Moon,
             Action::ToggleTheme,
         );
         push_action(
-            crate::tr!("palette.toggle_diff").into_owned(),
+            crate::tr_s!("palette.toggle_diff"),
             IconName::PanelRight,
             Action::ToggleDiff,
         );
         push_action(
-            crate::tr!("palette.toggle_terminal").into_owned(),
+            crate::tr_s!("palette.toggle_terminal"),
             IconName::SquareTerminal,
             Action::ToggleTerminal,
         );
@@ -470,7 +470,7 @@ impl CommandPalette {
             .is_some_and(|(store, _)| store.read(cx).offers_preview())
         {
             push_action(
-                crate::tr!("palette.open_preview").into_owned(),
+                crate::tr_s!("palette.open_preview"),
                 IconName::Globe,
                 Action::OpenPreview,
             );
@@ -483,28 +483,28 @@ impl CommandPalette {
             };
             if panes.split_right {
                 push_action(
-                    crate::tr!("panes.split_right").into_owned(),
+                    crate::tr_s!("panes.split_right"),
                     IconName::Columns2,
                     pane(Box::new(SplitRight)),
                 );
             }
             if panes.split_down {
                 push_action(
-                    crate::tr!("panes.split_down").into_owned(),
+                    crate::tr_s!("panes.split_down"),
                     IconName::Rows2,
                     pane(Box::new(SplitDown)),
                 );
             }
             if panes.close {
                 push_action(
-                    crate::tr!("panes.close").into_owned(),
+                    crate::tr_s!("panes.close"),
                     IconName::Close,
                     pane(Box::new(ClosePane)),
                 );
             }
             if panes.close_others {
                 push_action(
-                    crate::tr!("panes.close_others").into_owned(),
+                    crate::tr_s!("panes.close_others"),
                     IconName::Close,
                     pane(Box::new(CloseOtherPanes)),
                 );
@@ -593,18 +593,18 @@ impl CommandPalette {
             let thread = store.thread_key(&meta.id);
             if meta.worktree.is_some() {
                 push_action(
-                    crate::tr!("palette.merge_worktree").into_owned(),
+                    crate::tr_s!("palette.merge_worktree"),
                     IconName::Inbox,
                     Action::MergeWorktree(thread.clone()),
                 );
             }
             for (label, format) in [
                 (
-                    crate::tr!("palette.export_jsonl").into_owned(),
+                    crate::tr_s!("palette.export_jsonl"),
                     ThreadExportFormat::Jsonl,
                 ),
                 (
-                    crate::tr!("palette.export_markdown").into_owned(),
+                    crate::tr_s!("palette.export_markdown"),
                     ThreadExportFormat::Markdown,
                 ),
             ] {
@@ -624,7 +624,7 @@ impl CommandPalette {
         let mut groups = Vec::new();
         if !actions.is_empty() {
             groups.push(Group {
-                label: crate::tr!("palette.actions").into_owned(),
+                label: crate::tr_s!("palette.actions"),
                 items: actions.into_iter().map(|(_, i)| i).collect(),
                 hits_of: None,
             });
@@ -683,11 +683,10 @@ impl CommandPalette {
             };
             if !found.unreadable.is_empty() {
                 groups.push(Group {
-                    label: crate::tr!(
+                    label: crate::tr_s!(
                         "palette.messages_unreadable",
                         reason = found.unreadable.join("; ")
-                    )
-                    .into_owned(),
+                    ),
                     items: Vec::new(),
                     hits_of: None,
                 });
@@ -719,7 +718,7 @@ impl CommandPalette {
             if found.truncated {
                 messages.push(Item {
                     icon: IconName::Plus,
-                    label: crate::tr!("palette.more_messages").into_owned(),
+                    label: crate::tr_s!("palette.more_messages"),
                     subtitle: None,
                     provider: None,
                     updated_at: None,
@@ -799,7 +798,7 @@ impl CommandPalette {
             }
             if !quick_seen {
                 push(
-                    crate::tr!("sidebar.quick_chat").into_owned(),
+                    crate::tr_s!("sidebar.quick_chat"),
                     None,
                     None,
                     Action::QuickChat(key.clone()),

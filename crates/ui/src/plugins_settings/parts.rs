@@ -53,15 +53,14 @@ pub(super) fn install_body(
                 .and_then(|entry| entry.source.marketplace.clone())
                 .or_else(|| marketplace.map(str::to_owned))
                 .map(|marketplace| {
-                    crate::tr!(
+                    crate::tr_s!(
                         "providers.plugins.no_marketplace",
                         name = account.name,
                         marketplace = marketplace
                     )
-                    .into_owned()
                 })
                 .unwrap_or_else(|| {
-                    crate::tr!("providers.plugins.not_offered", name = account.name).into_owned()
+                    crate::tr_s!("providers.plugins.not_offered", name = account.name)
                 })
         });
         v_flex()
@@ -73,27 +72,24 @@ pub(super) fn install_body(
                     .items_center()
                     .child(material::status_dot(account.color))
                     .child(
-                        Checkbox::new(SharedString::from(format!(
-                            "plugin-install-account-{}",
-                            account.id
-                        )))
-                        .label(account.name.clone())
-                        .checked(chosen.contains(&account.id))
-                        .disabled(scopes.is_empty())
-                        .on_click(move |checked, _, cx| {
-                            let checked = *checked;
-                            let id = id.clone();
-                            panel.update(cx, |this, cx| {
-                                if let Some(draft) = this.install.as_mut() {
-                                    if checked {
-                                        draft.accounts.insert(id);
-                                    } else {
-                                        draft.accounts.remove(&id);
+                        Checkbox::new(crate::ss!("plugin-install-account-{}", account.id))
+                            .label(account.name.clone())
+                            .checked(chosen.contains(&account.id))
+                            .disabled(scopes.is_empty())
+                            .on_click(move |checked, _, cx| {
+                                let checked = *checked;
+                                let id = id.clone();
+                                panel.update(cx, |this, cx| {
+                                    if let Some(draft) = this.install.as_mut() {
+                                        if checked {
+                                            draft.accounts.insert(id);
+                                        } else {
+                                            draft.accounts.remove(&id);
+                                        }
                                     }
-                                }
-                                cx.notify();
-                            });
-                        }),
+                                    cx.notify();
+                                });
+                            }),
                     ),
             )
             .children(reason.map(|reason| {
@@ -105,17 +101,15 @@ pub(super) fn install_body(
             }))
     });
     let scope_label = |scope: PluginScope| match scope {
-        PluginScope::Project => crate::tr!(
+        PluginScope::Project => crate::tr_s!(
             "providers.plugins.install_scope.project",
             project = project_name
-        )
-        .into_owned(),
-        PluginScope::Local => crate::tr!(
+        ),
+        PluginScope::Local => crate::tr_s!(
             "providers.plugins.install_scope.local",
             project = project_name
-        )
-        .into_owned(),
-        _ => crate::tr!("providers.plugins.install_scope.user").into_owned(),
+        ),
+        _ => crate::tr_s!("providers.plugins.install_scope.user"),
     };
     let scope_help = match scope {
         PluginScope::Project => crate::tr!("providers.plugins.install_scope.project_help"),
@@ -127,7 +121,7 @@ pub(super) fn install_body(
             let option = *option;
             let panel = panel.clone();
             Choice::new(
-                SharedString::from(format!("plugin-install-scope-{}", scope_key(option))),
+                crate::ss!("plugin-install-scope-{}", scope_key(option)),
                 scope_label(option),
             )
             .selected(option == scope)
@@ -142,11 +136,10 @@ pub(super) fn install_body(
         });
         v_flex()
             .gap_1()
-            .child(
-                div()
-                    .text_caption(cx)
-                    .child(crate::tr!("providers.plugins.scope_title")),
-            )
+            .child(crate::typography::caption(
+                crate::tr!("providers.plugins.scope_title"),
+                cx,
+            ))
             .child(
                 ChoiceGroup::new("plugin-install-scopes")
                     .compact(compact)
@@ -174,10 +167,13 @@ pub(super) fn install_body(
                 v_flex()
                     .debug_selector(move || selector.clone())
                     .gap_0p5()
-                    .child(div().text_code(cx).child(verbatim(line, cx)))
-                    .child(div().text_secondary(compact, cx).text_color(muted).child(
-                        crate::tr!("providers.plugins.runs_as", name = account.name).into_owned(),
-                    ))
+                    .child(crate::typography::code(verbatim(line, cx), cx))
+                    .child(
+                        div()
+                            .text_secondary(compact, cx)
+                            .text_color(muted)
+                            .child(crate::tr!("providers.plugins.runs_as", name = account.name)),
+                    )
                     .into_any_element(),
             )
         })
@@ -201,17 +197,16 @@ pub(super) fn install_body(
                 div()
                     .text_body(false, cx)
                     .font_medium()
-                    .child(crate::tr!("providers.plugins.install_title", name = name).into_owned()),
+                    .child(crate::tr!("providers.plugins.install_title", name = name)),
             )
         })
         .child(
             v_flex()
                 .gap_1p5()
-                .child(
-                    div()
-                        .text_caption(cx)
-                        .child(crate::tr!("providers.plugins.install_accounts")),
-                )
+                .child(crate::typography::caption(
+                    crate::tr!("providers.plugins.install_accounts"),
+                    cx,
+                ))
                 .children(account_rows),
         )
         .children(scopes)
@@ -227,7 +222,7 @@ pub(super) fn install_body(
                     row.child(
                         Button::new("plugin-install-cancel")
                             .ghost()
-                            .label(crate::tr!("settings.cancel").into_owned())
+                            .label(crate::tr!("settings.cancel"))
                             .on_click(move |_, _, cx| {
                                 cancel_panel.update(cx, |this, cx| {
                                     this.install = None;
@@ -243,10 +238,9 @@ pub(super) fn install_body(
                         .when(compact, |button| button.w_full())
                         .disabled(count == 0)
                         .label(if count > 1 {
-                            crate::tr!("providers.plugins.install_to_count", count = count)
-                                .into_owned()
+                            crate::tr_s!("providers.plugins.install_to_count", count = count)
                         } else {
-                            crate::tr!("providers.plugins.action.install").into_owned()
+                            crate::tr_s!("providers.plugins.action.install")
                         })
                         .on_click(move |_, _, cx| {
                             confirm_panel.update(cx, |this, cx| {
@@ -327,7 +321,7 @@ pub(super) fn components_line(
         }
     }
     if let Some(cost) = &entry.always_on {
-        parts.push(crate::tr!("providers.plugins.always_on", cost = cost).into_owned());
+        parts.push(crate::tr_s!("providers.plugins.always_on", cost = cost));
     }
     (!parts.is_empty()).then(|| {
         div()
@@ -368,12 +362,12 @@ pub(super) fn details(
                     .gap_2()
                     .text_secondary(false, cx)
                     .child(div().w(px(96.)).flex_none().text_color(muted).child(
-                        crate::widgets::fade_text(
-                            crate::tr!(format!("providers.plugins.declared.{key}")).into_owned(),
-                        ),
+                        crate::widgets::fade_text(crate::tr!(format!(
+                            "providers.plugins.declared.{key}"
+                        ))),
                     ))
                     .child(div().flex_1().min_w_0().child(if names.is_empty() {
-                        crate::tr!("providers.plugins.none_declared").into_owned()
+                        crate::tr_s!("providers.plugins.none_declared")
                     } else {
                         names.join(", ")
                     })),
@@ -393,47 +387,44 @@ pub(super) fn details(
             let Some(installation) = installation(cell, scope) else {
                 continue;
             };
-            col = col.child(
-                v_flex()
-                    .w_full()
-                    .gap_0p5()
-                    .text_secondary(false, cx)
-                    .child(
-                        h_flex()
-                            .gap_1p5()
-                            .items_center()
-                            .child(material::status_dot(account.color))
-                            .child(crate::widgets::fade_text(account.name.clone()))
-                            .child(
-                                div()
-                                    .text_color(muted)
-                                    .child(crate::widgets::fade_text(scope_label(scope))),
-                            )
-                            .children(
-                                installation
-                                    .version
-                                    .clone()
-                                    .map(|version| div().text_meta_mono(false, cx).child(version)),
-                            ),
-                    )
-                    .children(installation.location.as_ref().map(|location| {
-                        div()
-                            .pl_3()
-                            .text_meta_mono(false, cx)
-                            .child(location.display().to_string())
-                    })),
-            );
+            col =
+                col.child(
+                    v_flex()
+                        .w_full()
+                        .gap_0p5()
+                        .text_secondary(false, cx)
+                        .child(
+                            h_flex()
+                                .gap_1p5()
+                                .items_center()
+                                .child(material::status_dot(account.color))
+                                .child(crate::widgets::fade_text(account.name.clone()))
+                                .child(
+                                    div()
+                                        .text_color(muted)
+                                        .child(crate::widgets::fade_text(scope_label(scope))),
+                                )
+                                .children(installation.version.clone().map(|version| {
+                                    crate::typography::meta_mono(version, false, cx)
+                                })),
+                        )
+                        .children(installation.location.as_ref().map(|location| {
+                            div()
+                                .pl_3()
+                                .text_meta_mono(false, cx)
+                                .child(location.display().to_string())
+                        })),
+                );
         }
         for (key, text) in &cell.diagnostics {
             col = col.child(
                 v_flex()
                     .w_full()
                     .gap_0p5()
-                    .child(div().text_caption(cx).child(format!(
-                        "{} · {}",
-                        diagnostic_label(key),
-                        account.name
-                    )))
+                    .child(crate::typography::caption(
+                        format!("{} · {}", diagnostic_label(key), account.name),
+                        cx,
+                    ))
                     .child(
                         material::card(cx)
                             .w_full()
@@ -452,7 +443,7 @@ pub(super) fn challenge_body(challenge: &PluginChallenge, cx: &App) -> AnyElemen
         v_flex()
             .w_full()
             .gap_0p5()
-            .child(div().text_caption(cx).child(label))
+            .child(crate::typography::caption(label, cx))
             .child(div().w_full().text_code(cx).child(verbatim(value, cx)))
     };
     let body = match &challenge.kind {
@@ -472,22 +463,16 @@ pub(super) fn challenge_body(challenge: &PluginChallenge, cx: &App) -> AnyElemen
                 )
             })
             .child(field(
-                crate::tr!("providers.plugins.challenge.command")
-                    .into_owned()
-                    .into(),
+                crate::tr_s!("providers.plugins.challenge.command").into(),
                 command.clone(),
             ))
             .child(field(
-                crate::tr!("providers.plugins.challenge.sha256")
-                    .into_owned()
-                    .into(),
+                crate::tr_s!("providers.plugins.challenge.sha256").into(),
                 sha256.clone(),
             ))
             .when_some(mode.clone(), |col, mode| {
                 col.child(field(
-                    crate::tr!("providers.plugins.challenge.mode")
-                        .into_owned()
-                        .into(),
+                    crate::tr_s!("providers.plugins.challenge.mode").into(),
                     mode,
                 ))
             }),
@@ -539,7 +524,7 @@ pub(super) fn scope_key(scope: PluginScope) -> &'static str {
 }
 
 pub(super) fn scope_label(scope: PluginScope) -> String {
-    crate::tr!(format!("providers.plugins.scope.{}", scope_key(scope))).into_owned()
+    crate::tr_s!(format!("providers.plugins.scope.{}", scope_key(scope)))
 }
 
 pub(super) fn source_kind_label(kind: PluginSourceKind) -> String {
@@ -558,7 +543,7 @@ pub(super) fn source_kind_label(kind: PluginSourceKind) -> String {
 pub(super) fn diagnostic_label(key: &str) -> String {
     match key {
         "details" | "details_error" | "message" | "update_outcome" | "old_version"
-        | "new_version" => crate::tr!(format!("providers.plugins.diagnostic.{key}")).into_owned(),
+        | "new_version" => crate::tr_s!(format!("providers.plugins.diagnostic.{key}")),
         other => other.to_string(),
     }
 }

@@ -134,13 +134,13 @@ fn pane_items(menu: PopupMenu, panes: crate::shell::PaneControls) -> PopupMenu {
         (crate::tr!("panes.zoom"), IconName::Maximize2)
     };
     menu.menu_with_icon_and_enable(
-        crate::tr!("panes.split_right").into_owned(),
+        crate::tr_s!("panes.split_right"),
         IconName::Columns2,
         Box::new(SplitRight),
         panes.split_right,
     )
     .menu_with_icon_and_enable(
-        crate::tr!("panes.split_down").into_owned(),
+        crate::tr_s!("panes.split_down"),
         IconName::Rows2,
         Box::new(SplitDown),
         panes.split_down,
@@ -148,13 +148,13 @@ fn pane_items(menu: PopupMenu, panes: crate::shell::PaneControls) -> PopupMenu {
     .separator()
     .menu_with_icon_and_enable(zoom.into_owned(), zoom_icon, Box::new(ZoomPane), panes.zoom)
     .menu_with_icon_and_enable(
-        crate::tr!("panes.close").into_owned(),
+        crate::tr_s!("panes.close"),
         IconName::Close,
         Box::new(ClosePane),
         panes.close,
     )
     .menu_with_icon_and_enable(
-        crate::tr!("panes.close_others").into_owned(),
+        crate::tr_s!("panes.close_others"),
         IconName::Close,
         Box::new(CloseOtherPanes),
         panes.close_others,
@@ -270,13 +270,13 @@ impl ChatView {
                 cx,
                 |key, line, window, cx| {
                     let title = SharedString::from(if line.title.trim().is_empty() {
-                        crate::tr!("agents.untitled").into_owned()
+                        crate::tr_s!("agents.untitled")
                     } else {
                         line.title.clone()
                     });
                     let (store, host, open) = (store.clone(), host.clone(), line.open.clone());
                     let selector = format!("agent-chip-{key}");
-                    let chip = Button::new(SharedString::from(format!("agent-chip-{key}")))
+                    let chip = Button::new(crate::ss!("agent-chip-{key}"))
                         .motion(&self.motion)
                         .debug_selector(move || selector.clone())
                         .ghost()
@@ -297,12 +297,7 @@ impl ChatView {
                                     window,
                                     cx,
                                 ))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .child(crate::widgets::fade_text(title)),
-                                ),
+                                .child(crate::widgets::fade_box(title)),
                         )
                         .on_click(move |_, window, cx| {
                             if let Some(id) = open.clone() {
@@ -399,9 +394,7 @@ impl ChatView {
         compact: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let label: SharedString = crate::tr!("background.pill", count = count)
-            .into_owned()
-            .into();
+        let label: SharedString = crate::tr_s!("background.pill", count = count).into();
         let place = self.background_place("popover", cx)?;
         let view = cx.entity().downgrade();
         let pill = Button::new("background-pill")
@@ -485,9 +478,9 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Button {
         let label: SharedString = match count {
-            0 => crate::tr!("agents.title").into_owned(),
-            1 => crate::tr!("agents.pill_one").into_owned(),
-            count => crate::tr!("agents.pill", count = count).into_owned(),
+            0 => crate::tr_s!("agents.title"),
+            1 => crate::tr_s!("agents.pill_one"),
+            count => crate::tr_s!("agents.pill", count = count),
         }
         .into();
         Button::new("agents-pill")
@@ -565,9 +558,8 @@ impl ChatView {
         disabled: bool,
         tip: Option<SharedString>,
     ) -> Button {
-        let name: SharedString = crate::tr!("agents.back_to_parent", title = title.as_str())
-            .into_owned()
-            .into();
+        let name: SharedString =
+            crate::tr_s!("agents.back_to_parent", title = title.as_str()).into();
         Button::new("agent-parent-link")
             .motion(&self.motion)
             .debug_selector(|| "agent-parent-link".into())
@@ -577,12 +569,7 @@ impl ChatView {
             .icon(IconName::ArrowLeft)
             .disabled(disabled)
             .when(labelled, |link| {
-                link.max_w(px(160.)).child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(crate::widgets::fade_text(title)),
-                )
+                link.max_w(px(160.)).child(crate::widgets::fade_box(title))
             })
             .aria_label(name.clone())
             .tooltip(tip.unwrap_or(name))
@@ -625,7 +612,7 @@ impl ChatView {
 
     fn render_fork_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (title, thread_id) = self.fork_source(cx)?;
-        let label = crate::tr!("fork.forked_from", title = title).into_owned();
+        let label = crate::tr_s!("fork.forked_from", title = title);
         let link = Button::new("fork-origin")
             .motion(&self.motion)
             .debug_selector(|| "fork-origin".into())
@@ -636,12 +623,7 @@ impl ChatView {
             .max_w(px(240.))
             .icon(IconName::GitBranch)
             .disabled(thread_id.is_none())
-            .child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(crate::widgets::fade_text(SharedString::from(label))),
-            )
+            .child(crate::widgets::fade_box(SharedString::from(label)))
             .on_click({
                 let store = self.workspace_store.clone();
                 move |_, _, cx| {
@@ -726,7 +708,7 @@ impl ChatView {
         let panel = self.pull_requests.clone();
         Some(
             crate::widgets::Popover::new("phone-pull-requests")
-                .bottom_sheet(crate::tr!("pull_requests.title").into_owned())
+                .bottom_sheet(crate::tr!("pull_requests.title"))
                 .trigger(pill)
                 .content(move |_, _, _| panel.clone())
                 .into_any_element(),
@@ -1220,7 +1202,7 @@ impl ChatView {
         move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
             let menu = menu.when_some(title.clone(), |menu, title| {
                 menu.menu(
-                    crate::tr!("chat.copy_title").into_owned(),
+                    crate::tr_s!("chat.copy_title"),
                     Box::new(crate::widgets::menu::CopyText(title)),
                 )
             });
@@ -1228,25 +1210,25 @@ impl ChatView {
                 .separator()
                 .when(changes, |menu| {
                     menu.menu(
-                        crate::tr!("pull_requests.link_menu").into_owned(),
+                        crate::tr_s!("pull_requests.link_menu"),
                         Box::new(crate::pull_requests::OpenLinkDialog),
                     )
                 })
                 .when(movable, |menu| {
                     menu.menu(
-                        crate::tr!("sidebar.ctx_move_thread").into_owned(),
+                        crate::tr_s!("sidebar.ctx_move_thread"),
                         Box::new(OpenMoveThreadDialog),
                     )
                 })
                 .when(self_settles, |menu| {
                     menu.menu(
-                        crate::tr!("control.self_settle.revoke").into_owned(),
+                        crate::tr_s!("control.self_settle.revoke"),
                         Box::new(RevokeSelfSettle),
                     )
                 })
                 .when(agent_tools, |menu| {
                     menu.menu(
-                        crate::tr!("pull_requests.agent_sees").into_owned(),
+                        crate::tr_s!("pull_requests.agent_sees"),
                         Box::new(crate::pull_requests::ShowAgentTools),
                     )
                 });
@@ -1471,7 +1453,7 @@ impl ChatView {
                             rows.iter()
                                 .fold(menu, |menu, (key, checked, panel)| match checked {
                                     Some(checked) => menu.menu_with_check(
-                                        crate::tr!(*key).into_owned(),
+                                        crate::tr_s!(*key),
                                         *checked,
                                         Box::new(*panel),
                                     ),
@@ -1506,9 +1488,7 @@ impl ChatView {
         };
         let border = cx.theme().border;
 
-        let label: SharedString = crate::tr!(git_action_label_key(quick.label))
-            .into_owned()
-            .into();
+        let label: SharedString = crate::tr_s!(git_action_label_key(quick.label)).into();
         let main_icon = quick
             .action
             .map(git_action_icon)
@@ -1525,7 +1505,7 @@ impl ChatView {
             .when(labelled, |main| main.label(label.clone()));
         if quick.disabled {
             if let Some(hint) = quick.hint {
-                main = main.tooltip(crate::tr!(git_hint_key(hint)).into_owned());
+                main = main.tooltip(crate::tr!(git_hint_key(hint)));
             }
         } else if let Some(action) = quick.action {
             main = main
@@ -1551,9 +1531,8 @@ impl ChatView {
                 let popover = cx.entity();
                 let mut menu = v_flex().w(px(210.)).p_1().gap_0p5();
                 for (index, item) in items.clone().into_iter().enumerate() {
-                    let label: SharedString = crate::tr!(git_action_label_key(item.action))
-                        .into_owned()
-                        .into();
+                    let label: SharedString =
+                        crate::tr_s!(git_action_label_key(item.action)).into();
                     let action = item.action;
                     let disabled = item.disabled;
                     let popover = popover.clone();
@@ -1580,8 +1559,7 @@ impl ChatView {
                             .aria_label(label)
                             .text_color(muted);
                         if let Some(hint) = item.hint {
-                            let text: SharedString =
-                                crate::tr!(git_hint_key(hint)).into_owned().into();
+                            let text: SharedString = crate::tr!(git_hint_key(hint)).into();
                             row = row.with_tooltip(move |_, _| Tooltip::new(text.clone()));
                         }
                         row.into_any_element()
@@ -1691,7 +1669,7 @@ impl ChatView {
         window.open_dialog(cx, move |dlg, window, cx| {
             let content = dialog.clone();
             let footer_dialog = dialog.clone();
-            dlg.title(crate::tr!("git.commit.title").into_owned())
+            dlg.title(crate::tr_s!("git.commit.title"))
                 .wide()
                 .content(move |content_el, _window, _cx| content_el.child(content.clone()))
                 .footer(render_commit_footer(&footer_dialog, window, cx))
@@ -1754,7 +1732,7 @@ fn directory_items(
     use crate::widgets::menu::{CopyText, OpenPathInZed, RevealPath};
     menu.when_some(zed, |menu, label| {
         menu.menu_with_icon(
-            crate::tr!(label).into_owned(),
+            crate::tr_s!(label),
             IconName::ExternalLink,
             Box::new(OpenPathInZed {
                 path: cwd.to_owned(),
@@ -1763,12 +1741,12 @@ fn directory_items(
         )
     })
     .menu_with_icon(
-        crate::tr!("chat.reveal_in_file_manager").into_owned(),
+        crate::tr_s!("chat.reveal_in_file_manager"),
         IconName::FolderOpen,
         Box::new(RevealPath(cwd.to_owned())),
     )
     .menu_with_icon(
-        crate::tr!("chat.copy_path").into_owned(),
+        crate::tr_s!("chat.copy_path"),
         IconName::Copy,
         Box::new(CopyText(cwd.to_owned())),
     )

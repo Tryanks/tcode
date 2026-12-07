@@ -11,7 +11,6 @@ use std::{
 };
 
 use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 use crate::widgets::copy::CopiedMark;
 use gpui::{
     App, Bounds, ClipboardItem, Context, Entity, FocusHandle, ImageSource, IntoElement,
@@ -852,11 +851,11 @@ impl MarkdownState {
         v_flex()
             .w_full()
             .gap_1()
-            .child(
-                div()
-                    .text_secondary(false, cx)
-                    .child(crate::tr!("markdown.render_fallback").into_owned()),
-            )
+            .child(crate::typography::secondary(
+                crate::tr!("markdown.render_fallback"),
+                false,
+                cx,
+            ))
             .child(div().w_full().whitespace_normal().child(self.text.clone()))
             .on_prepaint(move |bounds, _, cx| {
                 state.update(cx, |state, _| state.update_layout(bounds));

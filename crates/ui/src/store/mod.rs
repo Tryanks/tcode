@@ -648,7 +648,7 @@ impl WorkspaceStore {
 
     pub(crate) fn host_title(&self) -> gpui::SharedString {
         match self.host_key() {
-            HostKey::Local => crate::tr!("hosts.this_computer").into_owned().into(),
+            HostKey::Local => crate::tr!("hosts.this_computer").into(),
             HostKey::Remote(_) => self.machine_label().into(),
         }
     }
@@ -658,7 +658,7 @@ impl WorkspaceStore {
         match &self.scope {
             WorkspaceScope::Full => self.group_label.as_deref().unwrap_or(machine).to_owned(),
             WorkspaceScope::Space { space_name, .. } => {
-                crate::tr!("member.connection", space = space_name, machine = machine).into_owned()
+                crate::tr_s!("member.connection", space = space_name, machine = machine)
             }
         }
     }
@@ -667,7 +667,7 @@ impl WorkspaceStore {
         match &self.scope {
             WorkspaceScope::Full => None,
             WorkspaceScope::Space { space_name, .. } => {
-                Some(crate::tr!("member.space", space = space_name).into_owned())
+                Some(crate::tr_s!("member.space", space = space_name))
             }
         }
     }
@@ -1930,9 +1930,9 @@ impl WorkspaceStore {
             return self.machine_label();
         }
         match self.thread_status(session_id, cx) {
-            Some(status) if status.draft => crate::tr!("chat.new_thread").into_owned(),
+            Some(status) if status.draft => crate::tr_s!("chat.new_thread"),
             Some(status) => status.title.clone(),
-            None => crate::tr!("app.name").into_owned(),
+            None => crate::tr_s!("app.name"),
         }
     }
 
@@ -1994,7 +1994,7 @@ impl WorkspaceStore {
     }
 
     pub(super) fn unavailable<T: 'static>(&self, cx: &mut App) -> Task<Result<T, String>> {
-        cx.spawn(async |_| Err(crate::tr!("member.unavailable").into_owned()))
+        cx.spawn(async |_| Err(crate::tr_s!("member.unavailable")))
     }
 
     pub fn scan_external_history(

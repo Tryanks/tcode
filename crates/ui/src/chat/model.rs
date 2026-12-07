@@ -509,51 +509,51 @@ pub(crate) fn work_log_capsule_label(counts: &WorkLogCounts, activity_count: usi
     let mut clauses = Vec::new();
     if counts.tools > 0 {
         clauses.push(if counts.tools == 1 {
-            crate::tr!("chat.work_log_tool_one").into_owned()
+            crate::tr_s!("chat.work_log_tool_one")
         } else {
-            crate::tr!("chat.work_log_tools", count = counts.tools).into_owned()
+            crate::tr_s!("chat.work_log_tools", count = counts.tools)
         });
     }
     if counts.computer > 0 {
         clauses.push(if counts.computer == 1 {
-            crate::tr!("chat.work_log_computer_one").into_owned()
+            crate::tr_s!("chat.work_log_computer_one")
         } else {
-            crate::tr!("chat.work_log_computer", count = counts.computer).into_owned()
+            crate::tr_s!("chat.work_log_computer", count = counts.computer)
         });
     }
     if counts.files > 0 {
         clauses.push(if counts.files == 1 {
-            crate::tr!("chat.work_log_edit_one").into_owned()
+            crate::tr_s!("chat.work_log_edit_one")
         } else {
-            crate::tr!("chat.work_log_edits", count = counts.files).into_owned()
+            crate::tr_s!("chat.work_log_edits", count = counts.files)
         });
     }
     if counts.commands > 0 {
         clauses.push(if counts.commands == 1 {
-            crate::tr!("chat.work_log_command_one").into_owned()
+            crate::tr_s!("chat.work_log_command_one")
         } else {
-            crate::tr!("chat.work_log_commands", count = counts.commands).into_owned()
+            crate::tr_s!("chat.work_log_commands", count = counts.commands)
         });
     }
     if counts.reads > 0 {
         clauses.push(if counts.reads == 1 {
-            crate::tr!("chat.work_log_read_one").into_owned()
+            crate::tr_s!("chat.work_log_read_one")
         } else {
-            crate::tr!("chat.work_log_reads", count = counts.reads).into_owned()
+            crate::tr_s!("chat.work_log_reads", count = counts.reads)
         });
     }
     if counts.searches > 0 {
         clauses.push(if counts.searches == 1 {
-            crate::tr!("chat.work_log_search_one").into_owned()
+            crate::tr_s!("chat.work_log_search_one")
         } else {
-            crate::tr!("chat.work_log_searches", count = counts.searches).into_owned()
+            crate::tr_s!("chat.work_log_searches", count = counts.searches)
         });
     }
     if clauses.is_empty() && activity_count > 0 {
         clauses.push(if activity_count == 1 {
-            crate::tr!("chat.work_log_activity_one").into_owned()
+            crate::tr_s!("chat.work_log_activity_one")
         } else {
-            crate::tr!("chat.work_log_activities", count = activity_count).into_owned()
+            crate::tr_s!("chat.work_log_activities", count = activity_count)
         });
     }
     clauses.join(" · ")
@@ -622,41 +622,37 @@ pub(crate) fn format_elapsed(elapsed_ms: u64) -> String {
     let secs = elapsed_ms / 1000;
     if secs < MINUTE {
         let tenths = elapsed_ms / 100;
-        crate::tr!(
+        crate::tr_s!(
             "time.duration_seconds",
             seconds = format!("{}.{}", tenths / 10, tenths % 10)
         )
-        .into_owned()
     } else if secs < HOUR {
-        crate::tr!(
+        crate::tr_s!(
             "time.duration_minutes",
             minutes = secs / MINUTE,
             seconds = format!("{:02}", secs % MINUTE)
         )
-        .into_owned()
     } else if secs < DAY {
-        crate::tr!(
+        crate::tr_s!(
             "time.duration_hours",
             hours = secs / HOUR,
             minutes = format!("{:02}", (secs % HOUR) / MINUTE),
             seconds = format!("{:02}", secs % MINUTE)
         )
-        .into_owned()
     } else {
-        crate::tr!(
+        crate::tr_s!(
             "time.duration_days",
             days = secs / DAY,
             hours = format!("{:02}", (secs % DAY) / HOUR),
             minutes = format!("{:02}", (secs % HOUR) / MINUTE)
         )
-        .into_owned()
     }
 }
 
 pub(crate) fn format_elapsed_seconds(elapsed_ms: u64) -> String {
     let secs = elapsed_ms / 1000;
     if secs < MINUTE {
-        crate::tr!("time.duration_seconds", seconds = secs).into_owned()
+        crate::tr_s!("time.duration_seconds", seconds = secs)
     } else {
         format_elapsed(elapsed_ms)
     }
@@ -690,8 +686,8 @@ pub(crate) fn format_cost_usd(cost: f64) -> String {
 pub(crate) fn turn_time_breakdown(timing: TurnTiming) -> String {
     let ai = timing.total_ms - timing.tool_ms;
     [
-        crate::tr!("chat.turn_ai", duration = format_elapsed(ai)).into_owned(),
-        crate::tr!("chat.turn_tools", duration = format_elapsed(timing.tool_ms)).into_owned(),
+        crate::tr_s!("chat.turn_ai", duration = format_elapsed(ai)),
+        crate::tr_s!("chat.turn_tools", duration = format_elapsed(timing.tool_ms)),
     ]
     .join(" · ")
 }
@@ -805,9 +801,8 @@ impl ChangeTotals {
     }
 
     pub(crate) fn uncounted_label(&self) -> Option<String> {
-        (self.uncounted > 0).then(|| {
-            crate::tr!("chat.changed_files_uncounted", count = self.uncounted).into_owned()
-        })
+        (self.uncounted > 0)
+            .then(|| crate::tr_s!("chat.changed_files_uncounted", count = self.uncounted))
     }
 }
 

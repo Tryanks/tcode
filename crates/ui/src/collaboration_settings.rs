@@ -225,7 +225,7 @@ impl CollaborationsPanel {
                 .iter()
                 .map(|collaboration| {
                     let name = if collaboration.name.trim().is_empty() {
-                        crate::tr!("collaborations.unnamed").into_owned()
+                        crate::tr_s!("collaborations.unnamed")
                     } else {
                         collaboration.name.clone()
                     };
@@ -238,10 +238,12 @@ impl CollaborationsPanel {
                             .items_center()
                             .child(model_pill(store, &collaboration.lead, true, compact, cx))
                             .child(if collaboration.members.is_empty() {
-                                div()
-                                    .text_secondary(compact, cx)
-                                    .child(crate::tr!("collaborations.members.none_short"))
-                                    .into_any_element()
+                                crate::typography::secondary(
+                                    crate::tr!("collaborations.members.none_short"),
+                                    compact,
+                                    cx,
+                                )
+                                .into_any_element()
                             } else {
                                 Icon::new(IconName::ArrowRight)
                                     .text_color(cx.theme().muted_foreground)
@@ -258,7 +260,7 @@ impl CollaborationsPanel {
                             .px(px(crate::material::CARD_INSET))
                             .py(px(12.))
                             .gap(cx.theme().tokens.spacing.sm),
-                        SharedString::from(format!("collaboration-{}", collaboration.id)),
+                        crate::ss!("collaboration-{}", collaboration.id),
                         Role::Button,
                         SharedString::from(name.clone()),
                         cx,
@@ -459,19 +461,17 @@ impl CollaborationsPanel {
     fn templates_group(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let (title, detail) = match &self.templates {
             Some(templates) => (
-                crate::tr!(
+                crate::tr_s!(
                     "collaborations.templates.count",
                     count = templates.roles.len().to_string()
-                )
-                .into_owned(),
-                crate::tr!(
+                ),
+                crate::tr_s!(
                     "collaborations.templates.updated",
                     date = templates.updated_at.as_str()
-                )
-                .into_owned(),
+                ),
             ),
             None => (
-                crate::tr!("collaborations.templates.loading").into_owned(),
+                crate::tr_s!("collaborations.templates.loading"),
                 String::new(),
             ),
         };
@@ -596,7 +596,7 @@ fn efforts_label(levels: &[(String, String)], efforts: &[String]) -> String {
         .collect();
     let label = |index: &usize| levels[*index].1.clone();
     match held.as_slice() {
-        [] => crate::tr!("collaborations.members.effort_default").into_owned(),
+        [] => crate::tr_s!("collaborations.members.effort_default"),
         [first, .., last] if last - first + 1 == held.len() => {
             format!("{} – {}", label(first), label(last))
         }
@@ -759,9 +759,9 @@ impl PlanDialog {
             let content = dialog.clone();
             builder
                 .title(if existing {
-                    crate::tr!("collaborations.dialog.edit").into_owned()
+                    crate::tr_s!("collaborations.dialog.edit")
                 } else {
-                    crate::tr!("collaborations.dialog.new").into_owned()
+                    crate::tr_s!("collaborations.dialog.new")
                 })
                 .wide()
                 .content(move |body, _, _| body.child(content.clone()))
@@ -835,7 +835,7 @@ impl PlanDialog {
         let collaboration = Collaboration {
             id: self.id.clone(),
             name: if name.is_empty() {
-                crate::tr!("collaborations.new_name").into_owned()
+                crate::tr_s!("collaborations.new_name")
             } else {
                 name
             },
@@ -874,7 +874,7 @@ impl PlanDialog {
             .min_w_0()
             .gap_0p5()
             .child(div().text_body(false, cx).font_medium().child(title.into()))
-            .child(div().text_secondary(false, cx).child(hint.into()))
+            .child(crate::typography::secondary(hint.into(), false, cx))
     }
 
     fn effort_menu(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -885,7 +885,7 @@ impl PlanDialog {
         }
         let levels = efforts.levels.clone();
         let dialog = cx.entity();
-        let id = SharedString::from(format!("collaboration-effort-{index}"));
+        let id = crate::ss!("collaboration-effort-{index}");
         let label = crate::tr!(
             "collaborations.members.effort",
             levels = efforts_label(&levels, &efforts.held(&member.efforts))
@@ -893,7 +893,7 @@ impl PlanDialog {
         Some(
             crate::material::overlay_popover(id.clone(), cx)
                 .trigger(
-                    Button::new(SharedString::from(format!("{id}-trigger")))
+                    Button::new(crate::ss!("{id}-trigger"))
                         .debug_selector(move || format!("collaboration-effort-{index}"))
                         .ghost()
                         .outline()
@@ -970,11 +970,11 @@ impl PlanDialog {
     fn template_menu(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let dialog = cx.entity();
         let roles = self.templates.roles.clone();
-        let id = SharedString::from(format!("collaboration-template-{index}"));
+        let id = crate::ss!("collaboration-template-{index}");
         crate::material::overlay_popover(id.clone(), cx)
             .anchor(gpui::Anchor::TopRight)
             .trigger(
-                Button::new(SharedString::from(format!("{id}-trigger")))
+                Button::new(crate::ss!("{id}-trigger"))
                     .ghost()
                     .outline()
                     .xsmall()
@@ -1024,7 +1024,7 @@ impl PlanDialog {
                     .collect();
                 rows.push(row(
                     roles.len(),
-                    crate::tr!("collaborations.members.template_none").into_owned(),
+                    crate::tr_s!("collaborations.members.template_none"),
                     true,
                     String::new(),
                 ));
@@ -1255,11 +1255,10 @@ impl GuideDialog {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let title = crate::tr!(
+        let title = crate::tr_s!(
             "collaborations.guide.dialog",
             model = model_name(store.read(cx), &model)
-        )
-        .into_owned();
+        );
         let dialog = cx.new(|cx| {
             let stored = store
                 .read(cx)
@@ -1385,11 +1384,11 @@ impl GuideDialog {
                             );
                         }),
                 )
-                .child(
-                    div()
-                        .text_secondary(false, cx)
-                        .child(crate::tr!("collaborations.guide.on_lead", model = on)),
-                )
+                .child(crate::typography::secondary(
+                    crate::tr!("collaborations.guide.on_lead", model = on),
+                    false,
+                    cx,
+                ))
         });
         DialogActions::new()
             .leading(research_button)
@@ -1421,11 +1420,11 @@ impl Render for GuideDialog {
         v_flex()
             .w_full()
             .gap(cx.theme().tokens.spacing.sm)
-            .child(
-                div()
-                    .text_secondary(false, cx)
-                    .child(crate::tr!("collaborations.guide.hint")),
-            )
+            .child(crate::typography::secondary(
+                crate::tr!("collaborations.guide.hint"),
+                false,
+                cx,
+            ))
             .child(
                 Textarea::new(&self.text)
                     .placeholder(crate::tr!("collaborations.guide.placeholder")),

@@ -458,7 +458,7 @@ impl Composer {
         let trigger = Button::new("context-meter")
             .motion(&self.button_motion())
             .debug_selector(|| "context-meter".into())
-            .aria_label(crate::tr!("composer.context_window_title").into_owned())
+            .aria_label(crate::tr!("composer.context_window_title"))
             .ghost()
             .with_size(px(BAR_ICON_SIZE))
             .square()
@@ -511,7 +511,7 @@ impl Composer {
         let pending = control.requested.is_some();
         let trigger = Button::new("permission-chip")
             .debug_selector(|| "permission-chip".into())
-            .aria_label(crate::tr!("permission.chip", value = label.clone()).into_owned())
+            .aria_label(crate::tr!("permission.chip", value = label.clone()))
             .ghost()
             .chip()
             .touch(self.compact)
@@ -525,12 +525,7 @@ impl Composer {
                     .text_chip(cx)
                     .text_color(muted)
                     .child(Icon::empty().path("icons/lock.svg"))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .child(crate::widgets::fade_text(label)),
-                    )
+                    .child(crate::widgets::fade_box(label))
                     .child(folding_suffix(
                         "permission-chip-pending",
                         pending,
@@ -722,7 +717,7 @@ fn collaboration_rows(store: &WorkspaceStore) -> Vec<ModelRow> {
             ModelRow {
                 model: Some(collaboration.lead.model.clone()),
                 name: if collaboration.name.trim().is_empty() {
-                    crate::tr!("collaborations.unnamed").into_owned()
+                    crate::tr_s!("collaborations.unnamed")
                 } else {
                     collaboration.name.clone()
                 },
@@ -920,7 +915,7 @@ fn render_model_pane(
         .w_full()
         .item(rail_icon(
             "rail-fav".into(),
-            crate::tr!("composer.favorites").into_owned().into(),
+            crate::tr!("composer.favorites").into(),
             Icon::new(IconName::Star),
             rail == PickerRail::Favorites,
             PickerRail::Favorites,
@@ -928,7 +923,7 @@ fn render_model_pane(
     if collaborations_rail {
         rail_col = rail_col.item(rail_icon(
             "rail-collaborations".into(),
-            crate::tr!("collaborations.rail").into_owned().into(),
+            crate::tr!("collaborations.rail").into(),
             Icon::empty().path("icons/users.svg"),
             rail == PickerRail::Collaborations,
             PickerRail::Collaborations,
@@ -951,7 +946,7 @@ fn render_model_pane(
         let glyph = profile_glyph(store_entity.read(cx), kind, Some(&id));
         let label = store_entity.read(cx).provider_profile_display_name(&id);
         rail_col = rail_col.item(rail_icon(
-            gpui::SharedString::from(format!("rail-profile-{id}")),
+            crate::ss!("rail-profile-{id}"),
             label.into(),
             glyph,
             rail == PickerRail::Profile(id.clone()),
@@ -960,7 +955,7 @@ fn render_model_pane(
     }
     for (id, name) in acp_agents {
         rail_col = rail_col.item(rail_icon(
-            gpui::SharedString::from(format!("rail-acp-{id}")),
+            crate::ss!("rail-acp-{id}"),
             gpui::SharedString::from(name.clone()),
             crate::provider_card::provider_glyph(ProviderKind::Acp),
             rail == PickerRail::Acp(id.clone()),
@@ -1149,12 +1144,7 @@ fn render_model_pane(
         "model-restart-note",
         pending_restart,
         move |cx| {
-            footer_note_bar(
-                crate::tr!("composer.restart_note").into_owned(),
-                compact,
-                cx,
-            )
-            .into_any_element()
+            footer_note_bar(crate::tr_s!("composer.restart_note"), compact, cx).into_any_element()
         },
     ));
 
@@ -1210,7 +1200,7 @@ fn render_compact_model_footer(
     let states = OptionStates::of(&composer_state);
     let effort = match effort_descriptor(&composer_state.active_option_descriptors) {
         Some(OptionDescriptor::Select { id, options, .. }) => {
-            let mut label = crate::tr!("composer.effort").into_owned();
+            let mut label = crate::tr_s!("composer.effort");
             if states.pending(id).is_some() {
                 label = format!("{label} · {}", crate::tr!("permission.pending"));
             }
@@ -1247,7 +1237,7 @@ fn render_compact_model_footer(
                 let value = option.value.clone();
                 let effort_id = effort_id.clone();
                 Choice::new(
-                    gpui::SharedString::from(format!("compact-effort-{}", option.value)),
+                    crate::ss!("compact-effort-{}", option.value),
                     option.label.clone(),
                 )
                 .selected(selected)
@@ -1269,7 +1259,7 @@ fn render_compact_model_footer(
             .choices(segments);
         footer = footer.child(group(label.into(), track, cx));
         if let Some(note) = states.unconfirmed_note(&effort_id) {
-            footer = footer.child(div().text_secondary(true, cx).child(note));
+            footer = footer.child(crate::typography::secondary(note, true, cx));
         }
     }
 
@@ -1284,7 +1274,7 @@ fn render_compact_model_footer(
                 let id = control.id.clone();
                 let value = row.value.clone();
                 Choice::new(
-                    gpui::SharedString::from(format!("compact-permission-{}", row.value)),
+                    crate::ss!("compact-permission-{}", row.value),
                     row.label.clone(),
                 )
                 .selected(shown == Some(&row.value))
@@ -1318,7 +1308,7 @@ fn render_compact_model_footer(
         };
         footer = footer.child(group(label.into(), track, cx));
         if let Some(note) = control.note.clone() {
-            footer = footer.child(div().text_secondary(true, cx).child(note));
+            footer = footer.child(crate::typography::secondary(note, true, cx));
         }
     } else {
         footer = footer.child(permission_notice(&composer_state, cx));
@@ -1365,7 +1355,7 @@ fn render_model_row(
     let store_fav = store_entity.clone();
     let popover_fav = popover.clone();
 
-    let accessible_label = crate::tr!("composer.model_option", model = name.clone()).into_owned();
+    let accessible_label = crate::tr_s!("composer.model_option", model = name.clone());
     crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
         .id(("model-row", index))
         .when(is_current, |row| {
@@ -1396,21 +1386,16 @@ fn render_model_row(
                         .gap_1p5()
                         .items_center()
                         .text_body(compact, cx)
-                        .child(
-                            div()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .child(crate::widgets::fade_text(name)),
-                        )
+                        .child(crate::widgets::fade_box(name))
                         .when(is_current, |this| {
                             this.child(Icon::new(IconName::Check).text_color(cx.theme().primary))
                         })
                         .when(is_pending, |this| {
-                            this.child(
-                                div()
-                                    .text_secondary(compact, cx)
-                                    .child(crate::tr!("permission.pending")),
-                            )
+                            this.child(crate::typography::secondary(
+                                crate::tr!("permission.pending"),
+                                compact,
+                                cx,
+                            ))
                         }),
                 )
                 .when(show_source || row.collaboration.is_some(), |this| {
@@ -1591,8 +1576,7 @@ impl PermissionControl {
                                 })
                                 .or_else(|| {
                                     refused.then(|| {
-                                        crate::tr!("space_policy.permission_unavailable")
-                                            .into_owned()
+                                        crate::tr_s!("space_policy.permission_unavailable")
                                     })
                                 }),
                         }
@@ -1674,7 +1658,7 @@ fn render_permission_pane(
     cx: &mut Context<PopoverState>,
 ) -> AnyElement {
     let primary = cx.theme().primary;
-    let caption = |text: gpui::SharedString| div().text_secondary(compact, cx).child(text);
+    let caption = |text: gpui::SharedString| crate::typography::secondary(text, compact, cx);
     let mut list = v_flex()
         .id("permission-menu")
         .role(Role::Menu)
@@ -1739,31 +1723,28 @@ fn render_permission_pane(
                             .items_center()
                             .flex_wrap()
                             .text_body(compact, cx)
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .child(crate::widgets::fade_text(option.label.clone())),
-                            )
+                            .child(crate::widgets::fade_box(option.label.clone()))
                             .when(option.recommended, |row| {
-                                row.child(div().text_secondary(compact, cx).child(
+                                row.child(crate::typography::secondary(
                                     crate::widgets::fade_text(crate::tr!("permission.recommended")),
+                                    compact,
+                                    cx,
                                 ))
                             })
                             .when(effective, |row| {
                                 row.child(Icon::new(IconName::Check).text_color(primary))
                             })
                             .child(folding_suffix(
-                                gpui::SharedString::from(format!("permission-row-pending-{index}")),
+                                crate::ss!("permission-row-pending-{index}"),
                                 pending,
                                 px(6.),
                                 move |cx| {
-                                    div()
-                                        .text_secondary(compact, cx)
-                                        .child(crate::widgets::fade_text(crate::tr!(
-                                            "permission.pending"
-                                        )))
-                                        .into_any_element()
+                                    crate::typography::secondary(
+                                        crate::widgets::fade_text(crate::tr!("permission.pending")),
+                                        compact,
+                                        cx,
+                                    )
+                                    .into_any_element()
                                 },
                             )),
                     )
@@ -1827,46 +1808,42 @@ fn render_effort_slider(
         .map(|level| level.value.as_str())
         .collect::<Vec<_>>()
         .join("|");
-    let state = window.use_keyed_state(
-        gpui::SharedString::from(format!("effort-slider-{key}")),
-        cx,
-        |_, cx| {
-            let store = store_entity.clone();
-            let session_id = session_id.clone();
-            let values: Vec<String> = levels.iter().map(|level| level.value.clone()).collect();
-            let mut applied = current;
-            cx.subscribe_self(move |_, event: &SliderEvent, cx| {
-                let SliderEvent::Change(value) = event else {
-                    return;
-                };
-                let index = value.end().round() as usize;
-                if index == applied {
-                    return;
-                }
-                let Some(value) = values.get(index) else {
-                    return;
-                };
-                applied = index;
-                let value = value.clone();
-                store.update(cx, |store, _cx| {
-                    store.set_active_option_for(
-                        session_id.clone().unwrap_or_default(),
-                        effort_id.clone(),
-                        Some(serde_json::Value::String(value)),
-                    );
-                });
-            })
-            .detach();
-            SliderState::new()
-                .min(0.)
-                .max((levels.len() - 1) as f32)
-                .step(1.)
-                .default_value(current as f32)
-        },
-    );
+    let state = window.use_keyed_state(crate::ss!("effort-slider-{key}"), cx, |_, cx| {
+        let store = store_entity.clone();
+        let session_id = session_id.clone();
+        let values: Vec<String> = levels.iter().map(|level| level.value.clone()).collect();
+        let mut applied = current;
+        cx.subscribe_self(move |_, event: &SliderEvent, cx| {
+            let SliderEvent::Change(value) = event else {
+                return;
+            };
+            let index = value.end().round() as usize;
+            if index == applied {
+                return;
+            }
+            let Some(value) = values.get(index) else {
+                return;
+            };
+            applied = index;
+            let value = value.clone();
+            store.update(cx, |store, _cx| {
+                store.set_active_option_for(
+                    session_id.clone().unwrap_or_default(),
+                    effort_id.clone(),
+                    Some(serde_json::Value::String(value)),
+                );
+            });
+        })
+        .detach();
+        SliderState::new()
+            .min(0.)
+            .max((levels.len() - 1) as f32)
+            .step(1.)
+            .default_value(current as f32)
+    });
     let shown = (state.read(cx).value().end().round() as usize).min(levels.len() - 1);
     let accent = gpui_base::motion::transition(
-        gpui::SharedString::from(format!("effort-accent-{key}")),
+        crate::ss!("effort-accent-{key}"),
         if shown == levels.len() - 1 {
             cx.theme().max_effort_accent()
         } else {
@@ -1877,7 +1854,7 @@ fn render_effort_slider(
         cx,
     );
     let level_label = crate::motion::cross_fade_part(
-        gpui::SharedString::from(format!("effort-label-{key}")),
+        crate::ss!("effort-label-{key}"),
         levels[shown].label.clone(),
         STEP,
         window,
@@ -1958,7 +1935,7 @@ fn render_traits_pane(
     cx: &mut Context<PopoverState>,
 ) -> AnyElement {
     let primary = cx.theme().primary;
-    let default_suffix = crate::tr!("composer.option_default").into_owned();
+    let default_suffix = crate::tr_s!("composer.option_default");
     let section_note = |id: &str, cx: &mut Context<PopoverState>| {
         states.unconfirmed_note(id).map(|note| {
             div()
@@ -2005,19 +1982,13 @@ fn render_traits_pane(
         let pop = popover.clone();
         let opt_id = id.to_owned();
         crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
-            .id(gpui::SharedString::from(format!("trait-opt-{id}-{index}")))
+            .id(crate::ss!("trait-opt-{id}-{index}"))
             .flex_none()
             .w_full()
             .items_center()
             .cursor_pointer()
             .text_body(compact, cx)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(crate::widgets::fade_text(text)),
-            )
+            .child(crate::widgets::fade_flex(text))
             .child(pending_mark(
                 format!("trait-opt-pending-{id}-{index}"),
                 is_pending,
@@ -2108,8 +2079,8 @@ fn render_traits_pane(
                 let running = states.running(id).and_then(serde_json::Value::as_bool);
                 let pending = states.pending(id).and_then(serde_json::Value::as_bool);
                 for (index, (value, text)) in [
-                    (true, crate::tr!("composer.on").into_owned()),
-                    (false, crate::tr!("composer.off").into_owned()),
+                    (true, crate::tr_s!("composer.on")),
+                    (false, crate::tr_s!("composer.off")),
                 ]
                 .into_iter()
                 .enumerate()
@@ -2298,7 +2269,7 @@ fn render_context_meter_pane(
 ) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     let overloaded = pct.map(context_meter::is_overloaded).unwrap_or(false);
-    let glide = |id: &str| gpui::SharedString::from(format!("context-pane-{id}"));
+    let glide = |id: &str| crate::ss!("context-pane-{id}");
     let bar_color: Hsla = gpui_base::motion::transition(
         glide("bar-color"),
         if overloaded {
@@ -2330,9 +2301,7 @@ fn render_context_meter_pane(
                 context_meter::format_tokens(Some(max))
             ))
             .into_any_element(),
-        _ => div()
-            .text_meta_mono(compact, cx)
-            .child(context_meter::format_tokens(used))
+        _ => crate::typography::meta_mono(context_meter::format_tokens(used), compact, cx)
             .into_any_element(),
     };
     pane = pane.child(
@@ -2345,16 +2314,13 @@ fn render_context_meter_pane(
                 h_flex()
                     .gap_1()
                     .items_center()
-                    .child(
-                        div()
-                            .text_caption(cx)
-                            .child(crate::widgets::fade_text(crate::tr!(
-                                "composer.context_window_title"
-                            ))),
-                    )
+                    .child(crate::typography::caption(
+                        crate::widgets::fade_text(crate::tr!("composer.context_window_title")),
+                        cx,
+                    ))
                     .when_some(edit_window, |title, (store, session_id)| {
                         let popover = cx.entity();
-                        let label = crate::tr!("composer.context_window_edit").into_owned();
+                        let label = crate::tr_s!("composer.context_window_edit");
                         title.child(
                             Button::new("context-window-edit")
                                 .debug_selector(|| "context-window-edit".into())
@@ -2411,11 +2377,11 @@ fn render_context_meter_pane(
         Some(agent::ContextFreshness::Compacting) => "chat.context_compacting",
         _ => "composer.context_updating",
     };
-    pane = pane.child(
-        div()
-            .text_secondary(compact, cx)
-            .child(crate::tr!(freshness)),
-    );
+    pane = pane.child(crate::typography::secondary(
+        crate::tr!(freshness),
+        compact,
+        cx,
+    ));
 
     if let Some(shown) = crate::motion::shown(
         glide("total"),
@@ -2464,7 +2430,7 @@ fn render_context_meter_pane(
             .map(crate::usage::plan_label)
             .unwrap_or_else(|| {
                 let ago = crate::time::humanize_ago(host_now.saturating_sub(account.fetched_at));
-                crate::tr!("usage.updated", when = ago).into_owned()
+                crate::tr_s!("usage.updated", when = ago)
             });
         section = section.child(
             h_flex()
@@ -2483,13 +2449,11 @@ fn render_context_meter_pane(
             window,
             cx,
         ) {
-            section = section.child(
-                unavailable.fold(
-                    div()
-                        .text_secondary(compact, cx)
-                        .child(crate::tr!("usage.unavailable")),
-                ),
-            );
+            section = section.child(unavailable.fold(crate::typography::secondary(
+                crate::tr!("usage.unavailable"),
+                compact,
+                cx,
+            )));
         }
         let now = host_now;
         for (index, limit) in account.windows.iter().enumerate() {
@@ -2546,7 +2510,7 @@ fn render_context_meter_pane(
                     )
                     .when_some(
                         crate::usage::resets_label(window_usage.resets_at, now),
-                        |col, label| col.child(div().text_secondary(compact, cx).child(label)),
+                        |col, label| col.child(crate::typography::secondary(label, compact, cx)),
                     ),
             );
         }

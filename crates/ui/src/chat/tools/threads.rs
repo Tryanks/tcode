@@ -257,7 +257,7 @@ impl Named {
 
     fn thread(&self, thread_id: &str) -> String {
         if thread_id == "self" {
-            return crate::tr!("tools.this_thread").into_owned();
+            return crate::tr_s!("tools.this_thread");
         }
         self.titles
             .get(thread_id)
@@ -592,7 +592,7 @@ fn thread_link(
     };
     link.context_menu(move |menu, _, _| {
         menu.menu(
-            crate::tr!("tools.copy_link").into_owned(),
+            crate::tr_s!("tools.copy_link"),
             Box::new(CopyText(url.clone())),
         )
     })

@@ -470,7 +470,7 @@ impl SessionsSidebar {
         for (key, open) in targets {
             let target = if open { 1. } else { 0. };
             let progress = transition(
-                SharedString::from(format!("fold-{scope}-{key}")),
+                crate::ss!("fold-{scope}-{key}"),
                 target,
                 gpui_base::motion::Transition::new(STEP),
                 window,

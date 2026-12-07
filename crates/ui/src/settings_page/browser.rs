@@ -82,8 +82,8 @@ impl SettingsPage {
         let option = |value, label_key: &'static str, desc_key: &'static str| SelectRowOption {
             value,
             id: label_key.into(),
-            label: crate::tr!(label_key).into_owned().into(),
-            description: Some(crate::tr!(desc_key).into_owned().into()),
+            label: crate::tr!(label_key).into(),
+            description: Some(crate::tr!(desc_key).into()),
             selected: value == mode,
         };
         crate::settings_rows::select_row(
@@ -91,14 +91,8 @@ impl SettingsPage {
             "cu-image-mode-popover",
             "cu-image-mode-menu",
             260.,
-            crate::tr!("computer_use.image_mode.title")
-                .into_owned()
-                .into(),
-            Some(
-                crate::tr!("computer_use.image_mode.description")
-                    .into_owned()
-                    .into(),
-            ),
+            crate::tr_s!("computer_use.image_mode.title").into(),
+            Some(crate::tr_s!("computer_use.image_mode.description").into()),
             label.into_owned().into(),
             vec![
                 option(

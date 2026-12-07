@@ -429,12 +429,9 @@ impl Popover {
             window,
             cx,
         );
-        let presence = gpui_base::motion::Presence::new(
-            gpui::SharedString::from(format!("{:?}-sheet", self.id)),
-            open,
-        )
-        .transition(gpui_base::motion::Transition::new(STEP))
-        .sample(window, cx);
+        let presence = gpui_base::motion::Presence::new(crate::ss!("{:?}-sheet", self.id), open)
+            .transition(gpui_base::motion::Transition::new(STEP))
+            .sample(window, cx);
         let progress = presence.progress;
         let toggle: SheetToggle = Rc::new({
             let state = state.clone();

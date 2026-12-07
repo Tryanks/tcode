@@ -54,10 +54,10 @@ impl Composer {
                     .flex_1()
                     .min_w_0()
                     .text_secondary(self.compact, cx)
-                    .child(
-                        crate::tr!("composer.stop_unanswered", harness = harness.as_str())
-                            .into_owned(),
-                    ),
+                    .child(crate::tr!(
+                        "composer.stop_unanswered",
+                        harness = harness.as_str()
+                    )),
             )
             .child(
                 Button::new("force-terminate")
@@ -66,7 +66,7 @@ impl Composer {
                     .danger()
                     .xsmall()
                     .touch(self.compact)
-                    .label(crate::tr!("composer.force_terminate").into_owned())
+                    .label(crate::tr!("composer.force_terminate"))
                     .disabled(!self.interactive(cx))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let session_id = this.session_id.clone().unwrap_or_default();

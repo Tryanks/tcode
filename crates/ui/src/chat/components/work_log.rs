@@ -85,18 +85,15 @@ pub(crate) fn work_log(
     .on_click(on_toggle)
     .child(fill)
     .child(
-        crate::widgets::Chevron::new(
-            SharedString::from(format!("worklog-chevron-{index}-{segment_id}")),
-            expanded,
-        )
-        .owned(&motion)
-        .text_color(muted),
+        crate::widgets::Chevron::new(crate::ss!("worklog-chevron-{index}-{segment_id}"), expanded)
+            .owned(&motion)
+            .text_color(muted),
     )
     .child(capsule_label.clone())
     .child(settled_state(
         &motion,
-        SharedString::from(format!("worklog-state-{index}-{segment_id}")),
-        SharedString::from(format!("worklog-running-{index}-{segment_id}")),
+        crate::ss!("worklog-state-{index}-{segment_id}"),
+        crate::ss!("worklog-running-{index}-{segment_id}"),
         running,
         outcome,
         capsule_label,

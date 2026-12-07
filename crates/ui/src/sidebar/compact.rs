@@ -178,13 +178,13 @@ impl SessionsSidebar {
                 if !pinned.is_empty() {
                     rows.push(CompactListRow::Caption {
                         key: format!("{key}-pinned"),
-                        label: crate::tr!("sidebar.pinned_caption").into_owned().into(),
+                        label: crate::tr!("sidebar.pinned_caption").into(),
                     });
                     rows.extend(thread_rows(self, pinned, true));
                     if !active.is_empty() {
                         rows.push(CompactListRow::Caption {
                             key: format!("{key}-active"),
-                            label: crate::tr!("sidebar.active_caption").into_owned().into(),
+                            label: crate::tr!("sidebar.active_caption").into(),
                         });
                     }
                 }
@@ -282,13 +282,12 @@ impl SessionsSidebar {
                                     project,
                                     name: crate::project_icon::group_label(&group.project).into(),
                                     label: if group.project.quick_chat {
-                                        crate::tr!("sidebar.quick_chats").into_owned()
+                                        crate::tr_s!("sidebar.quick_chats")
                                     } else {
-                                        crate::tr!(
+                                        crate::tr_s!(
                                             "sidebar.project",
                                             name = group.project.name.clone()
                                         )
-                                        .into_owned()
                                     }
                                     .into(),
                                     count: count.to_string().into(),
@@ -442,7 +441,7 @@ impl SessionsSidebar {
             |name, (thread, preview), _, cx| {
                 let thread = thread.clone();
                 crate::material::list_row(
-                    SharedString::from(format!("pending-thread-{name}")),
+                    crate::ss!("pending-thread-{name}"),
                     format!("{}, {preview}", crate::tr!("chat.waiting_connection")).into(),
                     cx,
                 )
@@ -452,9 +451,11 @@ impl SessionsSidebar {
                         .flex_1()
                         .min_w_0()
                         .gap(cx.theme().tokens.spacing.xs)
-                        .child(div().text_body(true, cx).child(crate::widgets::fade_text(
-                            crate::tr!("chat.waiting_connection"),
-                        )))
+                        .child(crate::typography::body(
+                            crate::widgets::fade_text(crate::tr!("chat.waiting_connection")),
+                            true,
+                            cx,
+                        ))
                         .child(
                             div()
                                 .text_secondary(true, cx)
@@ -624,13 +625,13 @@ impl SessionsSidebar {
                                 cx.processor(move |this, index: usize, window, cx| {
                                     let factor = model.folds.get(index).copied().unwrap_or(1.);
                                     let name = model.rows[index].key();
-                                    let folded = this.fold_row(SharedString::from(format!("compact-fold-{name}")), factor, window, cx, |this, window, cx| {
+                                    let folded = this.fold_row(crate::ss!("compact-fold-{name}"), factor, window, cx, |this, window, cx| {
                                         this.render_compact_row(&model.rows[index], window, cx)
                                     });
                                     let key = presence::row_key(name);
                                     let folded = this.compact_flip.row(
                                         index,
-                                        SharedString::from(format!("compact-{name}")),
+                                        crate::ss!("compact-{name}"),
                                         folded,
                                     );
                                     this.compact_presence.around(key, cx).draw(
@@ -673,14 +674,14 @@ impl SessionsSidebar {
             bar("compact-layout-bar", Bar::Section, true, cx)
                 .items_center()
                 .justify_between()
-                .child(
-                    div()
-                        .text_secondary(true, cx)
-                        .child(crate::widgets::fade_text(match layout {
-                            SidebarLayout::Flat => crate::tr!("sidebar.recent"),
-                            SidebarLayout::Grouped => crate::tr!("sidebar.by_project"),
-                        })),
-                )
+                .child(crate::typography::secondary(
+                    crate::widgets::fade_text(match layout {
+                        SidebarLayout::Flat => crate::tr!("sidebar.recent"),
+                        SidebarLayout::Grouped => crate::tr!("sidebar.by_project"),
+                    }),
+                    true,
+                    cx,
+                ))
                 .child(
                     div()
                         .debug_selector(|| "compact-layout-toggle".into())
@@ -739,13 +740,7 @@ impl SessionsSidebar {
         .text_body(true, cx)
         .font_semibold()
         .child(crate::material::status_dot(parts.dot))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .child(crate::widgets::fade_text(parts.title)),
-        )
+        .child(crate::widgets::fade_flex(parts.title))
         .children(parts.mark)
         .children(parts.pair)
         .child(parts.menu)
@@ -880,7 +875,7 @@ impl SessionsSidebar {
             cx,
         );
         let label = crate::i18n::join_list(
-            std::iter::once(crate::tr!("sidebar.thread", title = meta.title.clone()).into_owned())
+            std::iter::once(crate::tr_s!("sidebar.thread", title = meta.title.clone()))
                 .chain(shows.details())
                 .chain(crate::pull_requests::badge_label(&meta.pull_requests, cx)),
         );

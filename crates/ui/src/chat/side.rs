@@ -1135,7 +1135,7 @@ impl ChatView {
             .shown("side-badge", on_sheet.then_some(()), STEP, window, cx)
             .map(|shown| {
                 shown.fold_across(
-                    crate::material::chip(crate::tr!("agents.side_badge").into_owned(), cx)
+                    crate::material::chip(crate::tr_s!("agents.side_badge"), cx)
                         .debug_selector(|| "chat-side-badge".into()),
                 )
             });
@@ -1149,7 +1149,7 @@ impl ChatView {
                 cx,
             )
             .map(|shown| {
-                let name: SharedString = crate::tr!("agents.close_side").into_owned().into();
+                let name: SharedString = crate::tr!("agents.close_side").into();
                 shown.fold_across(
                     Button::new("side-close")
                         .motion(&self.motion)

@@ -891,9 +891,10 @@ impl SettingsPage {
                 }
                 Err(error) => page.store.update(cx, |_, cx| {
                     cx.emit(tcode_protocol::RuntimeNotification::Error(
-                        tcode_protocol::RuntimeError::External(
-                            crate::tr!("sidebar.folders_failed", reason = error).into_owned(),
-                        ),
+                        tcode_protocol::RuntimeError::External(crate::tr_s!(
+                            "sidebar.folders_failed",
+                            reason = error
+                        )),
                     ))
                 }),
             });
@@ -990,7 +991,7 @@ impl SettingsPage {
             let panel = panel.clone();
             dialog
                 .wide()
-                .title(crate::tr!("providers.acp.add_agent").into_owned())
+                .title(crate::tr_s!("providers.acp.add_agent"))
                 .content(move |content, _, _| {
                     content
                         .h(px(crate::overlay::DIALOG_LIST_HEIGHT))
@@ -1405,7 +1406,7 @@ impl SettingsPage {
         let option = |value, id: &'static str, label_key: &'static str| SelectRowOption {
             value,
             id: id.into(),
-            label: crate::tr!(label_key).into_owned().into(),
+            label: crate::tr!(label_key).into(),
             description: None,
             selected: value == mode,
         };
@@ -1414,7 +1415,7 @@ impl SettingsPage {
             "theme-popover",
             "theme-options-menu",
             160.,
-            crate::tr!("settings.theme.title").into_owned().into(),
+            crate::tr!("settings.theme.title").into(),
             None,
             label.into_owned().into(),
             vec![
@@ -1448,7 +1449,7 @@ impl SettingsPage {
         let option = |value, key: &'static str| SelectRowOption {
             value,
             id: key.into(),
-            label: crate::tr!(key).into_owned().into(),
+            label: crate::tr!(key).into(),
             description: None,
             selected: selected.as_deref() == value,
         };
@@ -1457,7 +1458,7 @@ impl SettingsPage {
             "language-popover",
             "language-options-menu",
             160.,
-            crate::tr!("settings.language.title").into_owned().into(),
+            crate::tr!("settings.language.title").into(),
             None,
             label.into_owned().into(),
             vec![

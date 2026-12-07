@@ -94,7 +94,7 @@ impl AcpPanel {
     ) -> AnyElement {
         let id = agent.id.clone();
         let state = crate::motion::CrossFade::new(
-            gpui::SharedString::from(format!("acp-install-state-{id}")),
+            crate::ss!("acp-install-state-{id}"),
             if agent.installed {
                 0
             } else if !agent.supported {
@@ -112,7 +112,7 @@ impl AcpPanel {
             layers.push((
                 0,
                 material::semantic_chip(
-                    crate::tr!("providers.acp.installed").into_owned(),
+                    crate::tr!("providers.acp.installed"),
                     cx.theme().success.opacity(0.12),
                     cx.theme().success_foreground,
                     cx,
@@ -124,7 +124,7 @@ impl AcpPanel {
             layers.push((
                 1,
                 material::semantic_chip(
-                    crate::tr!("providers.acp.unsupported").into_owned(),
+                    crate::tr!("providers.acp.unsupported"),
                     cx.theme().muted,
                     cx.theme().muted_foreground,
                     cx,
@@ -135,28 +135,25 @@ impl AcpPanel {
         if state.shows(2) {
             layers.push((
                 2,
-                Button::new(gpui::SharedString::from(format!(
-                    "acp-install-{}",
-                    agent.id
-                )))
-                .outline()
-                .xsmall()
-                .loading(agent.installing)
-                .label(crate::tr!("providers.acp.install").into_owned())
-                .on_click(cx.listener({
-                    let id = id.clone();
-                    move |this, _, _, cx| {
+                Button::new(crate::ss!("acp-install-{}", agent.id))
+                    .outline()
+                    .xsmall()
+                    .loading(agent.installing)
+                    .label(crate::tr!("providers.acp.install"))
+                    .on_click(cx.listener({
                         let id = id.clone();
-                        this.store.update(cx, |store, _cx| {
-                            store.install_acp_agent(id);
-                        });
-                    }
-                }))
-                .into_any_element(),
+                        move |this, _, _, cx| {
+                            let id = id.clone();
+                            this.store.update(cx, |store, _cx| {
+                                store.install_acp_agent(id);
+                            });
+                        }
+                    }))
+                    .into_any_element(),
             ));
         }
         material::group_row(cx)
-            .id(gpui::SharedString::from(format!("acp-market-row-{id}")))
+            .id(crate::ss!("acp-market-row-{id}"))
             .items_start()
             .relative()
             .child(crate::material::row_hover(gpui::px(0.), cx))
@@ -174,24 +171,23 @@ impl AcpPanel {
                         h_flex()
                             .gap_2()
                             .items_center()
-                            .child(
-                                div()
-                                    .text_title(cx)
-                                    .child(crate::widgets::fade_text(agent.name.clone())),
-                            )
+                            .child(crate::typography::title(
+                                crate::widgets::fade_text(agent.name.clone()),
+                                cx,
+                            ))
                             .when(!agent.version.is_empty(), |row| {
-                                row.child(
-                                    div()
-                                        .text_meta_mono(false, cx)
-                                        .child(format!("v{}", agent.version)),
-                                )
+                                row.child(crate::typography::meta_mono(
+                                    format!("v{}", agent.version),
+                                    false,
+                                    cx,
+                                ))
                             }),
                     )
-                    .child(
-                        div()
-                            .text_secondary(false, cx)
-                            .child(agent.description.clone()),
-                    ),
+                    .child(crate::typography::secondary(
+                        agent.description.clone(),
+                        false,
+                        cx,
+                    )),
             )
             .child(state.render(layers).flex_none())
             .into_any_element()
@@ -250,15 +246,15 @@ impl AcpPanel {
         let store = self.store.read(cx);
         let error = store.acp_registry_error();
         let notice = if !store.may_operate() {
-            Some((crate::tr!("providers.acp.owner_only").into_owned(), false))
+            Some((crate::tr_s!("providers.acp.owner_only"), false))
         } else if !store.acp_registry_loaded() {
             error.clone().map(|error| (error, true))
         } else if !market.is_empty() {
             None
         } else if store.acp_marketplace_items().is_empty() {
-            Some((crate::tr!("providers.acp.empty").into_owned(), false))
+            Some((crate::tr_s!("providers.acp.empty"), false))
         } else {
-            Some((crate::tr!("providers.acp.no_matches").into_owned(), false))
+            Some((crate::tr_s!("providers.acp.no_matches"), false))
         };
         let stale = error.filter(|_| notice.is_none());
         let state = crate::motion::CrossFade::new(
@@ -291,8 +287,7 @@ impl AcpPanel {
         if state.shows(1) {
             layers.push((
                 1,
-                material::empty_row(crate::tr!("providers.acp.loading").into_owned(), cx)
-                    .into_any_element(),
+                material::empty_row(crate::tr_s!("providers.acp.loading"), cx).into_any_element(),
             ));
         }
         if state.shows(2) {
@@ -375,7 +370,7 @@ impl AcpPanel {
                         .ghost()
                         .small()
                         .icon(IconName::Plus)
-                        .label(crate::tr!("providers.acp.custom").into_owned())
+                        .label(crate::tr!("providers.acp.custom"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.navigate(PanelView::CustomAcp, window, cx);
                         })),
@@ -398,21 +393,20 @@ impl AcpPanel {
                     .ghost()
                     .xsmall()
                     .icon(IconName::ArrowLeft)
-                    .label(crate::tr!("settings.back").into_owned())
+                    .label(crate::tr!("settings.back"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.navigate(PanelView::Home, window, cx);
                     })),
             )
-            .child(
-                div()
-                    .text_title(cx)
-                    .child(crate::tr!("providers.acp.custom").into_owned()),
-            )
-            .child(
-                div()
-                    .text_secondary(false, cx)
-                    .child(crate::tr!("providers.acp.custom_help").into_owned()),
-            )
+            .child(crate::typography::title(
+                crate::tr!("providers.acp.custom"),
+                cx,
+            ))
+            .child(crate::typography::secondary(
+                crate::tr!("providers.acp.custom_help"),
+                false,
+                cx,
+            ))
             .child(Input::new(&self.custom_name))
             .child(Input::new(&self.custom_command))
             .child(Input::new(&self.custom_args))
@@ -431,14 +425,14 @@ impl AcpPanel {
                         Button::new("acp-custom-cancel")
                             .ghost()
                             .xsmall()
-                            .label(crate::tr!("settings.cancel").into_owned())
+                            .label(crate::tr!("settings.cancel"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         Button::new("acp-custom-add")
                             .with_variant(ButtonVariant::Primary)
                             .xsmall()
-                            .label(crate::tr!("providers.acp.add").into_owned())
+                            .label(crate::tr!("providers.acp.add"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 let name = name.read(cx).value().to_string();
                                 let command = command.read(cx).value().to_string();

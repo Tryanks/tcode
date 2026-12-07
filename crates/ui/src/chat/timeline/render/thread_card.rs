@@ -81,7 +81,7 @@ impl Standing {
             Self::Unreachable => "machines.dispatch.unreachable",
             Self::MachineLeft => "machines.dispatch.machine_left",
         };
-        crate::tr!(key).into_owned().into()
+        crate::tr!(key).into()
     }
 
     fn status(self, cx: &App) -> AnyElement {
@@ -500,7 +500,7 @@ impl TimelineView {
             .children(failure)
             .children(message)
             .children(notes);
-        let origin = SharedString::from(format!("thread-card-{id}"));
+        let origin = crate::ss!("thread-card-{id}");
         let surface = match card.opens.clone() {
             Some(opens) => {
                 let store = self.workspace_store.clone();
@@ -508,16 +508,14 @@ impl TimelineView {
                 let origin = origin.clone();
                 crate::material::accessible_clickable(
                     surface,
-                    SharedString::from(format!("thread-card-{id}")),
+                    crate::ss!("thread-card-{id}"),
                     Role::Button,
                     label,
                     cx,
                 )
                 .debug_selector(selector)
                 .with_tooltip(|_, _| {
-                    crate::widgets::tooltip::Tooltip::new(
-                        crate::tr!("tools.open_thread").into_owned(),
-                    )
+                    crate::widgets::tooltip::Tooltip::new(crate::tr!("tools.open_thread"))
                 })
                 .rounded(radius)
                 .cursor_pointer()
@@ -545,7 +543,7 @@ impl TimelineView {
             }
             None => match card.closed.clone() {
                 Some(closed) => surface
-                    .id(SharedString::from(format!("thread-card-{id}")))
+                    .id(crate::ss!("thread-card-{id}"))
                     .debug_selector(selector)
                     .with_tooltip(move |_, _| {
                         crate::widgets::tooltip::Tooltip::new(closed.to_string())
@@ -556,7 +554,7 @@ impl TimelineView {
         };
         let copy = card.copy;
         let surface = h_flex()
-            .id(SharedString::from(format!("thread-card-menu-{id}")))
+            .id(crate::ss!("thread-card-menu-{id}"))
             .w_full()
             .child(surface)
             .context_menu(move |menu, _, _| {

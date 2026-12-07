@@ -17,7 +17,7 @@ impl HarnessDialog {
             .contains(&endpoint.key_env);
         let mut rows = vec![self.field_row(
             Field::BaseUrl,
-            crate::tr!("providers.third_party.base_url").into_owned(),
+            crate::tr_s!("providers.third_party.base_url"),
             Some(endpoint.base_url_env.clone()),
             None,
             window,
@@ -25,12 +25,12 @@ impl HarnessDialog {
         )];
         rows.push(self.field_row(
             Field::ApiKey,
-            crate::tr!("providers.third_party.key").into_owned(),
+            crate::tr_s!("providers.third_party.key"),
             Some(endpoint.key_env.clone()),
             Some(if stored {
-                crate::tr!("providers.harness.key_saved").into_owned()
+                crate::tr_s!("providers.harness.key_saved")
             } else {
-                crate::tr!("providers.third_party.key_hint").into_owned()
+                crate::tr_s!("providers.third_party.key_hint")
             }),
             window,
             cx,
@@ -38,18 +38,14 @@ impl HarnessDialog {
         if let Some(model_env) = endpoint.model_env.clone() {
             rows.push(self.field_row(
                 Field::Model,
-                crate::tr!("providers.third_party.model").into_owned(),
+                crate::tr_s!("providers.third_party.model"),
                 Some(model_env),
                 None,
                 window,
                 cx,
             ));
         }
-        self.group(
-            Some(crate::tr!("providers.harness.endpoint").into_owned()),
-            rows,
-            cx,
-        )
+        self.group(Some(crate::tr_s!("providers.harness.endpoint")), rows, cx)
     }
 
     pub(super) fn render_identity(
@@ -64,21 +60,16 @@ impl HarnessDialog {
             .provider_profile_display_name(profile_id);
         let name = self.field_row(
             Field::Name,
-            crate::tr!("providers.harness.name").into_owned(),
-            Some(crate::tr!("providers.harness.shown_as", name = shown_as).into_owned()),
+            crate::tr_s!("providers.harness.name"),
+            Some(crate::tr_s!("providers.harness.shown_as", name = shown_as)),
             None,
             window,
             cx,
         );
         let accent = self.render_accent(profile_id, window, cx);
-        let color = self.row(
-            crate::tr!("providers.accent").into_owned(),
-            None,
-            Some(accent),
-            cx,
-        );
+        let color = self.row(crate::tr_s!("providers.accent"), None, Some(accent), cx);
         self.group(
-            Some(crate::tr!("providers.harness.name").into_owned()),
+            Some(crate::tr_s!("providers.harness.name")),
             vec![name, color],
             cx,
         )
@@ -102,9 +93,8 @@ impl HarnessDialog {
                 .as_deref()
                 .is_some_and(|current| current.eq_ignore_ascii_case(preset));
             let value = u32::from_str_radix(preset.trim_start_matches('#'), 16).unwrap_or(0);
-            let label: SharedString = crate::tr!("providers.accent_select", color = hex.clone())
-                .into_owned()
-                .into();
+            let label: SharedString =
+                crate::tr_s!("providers.accent_select", color = hex.clone()).into();
             let profile = profile_id.to_owned();
             let border = transition(
                 ElementId::from(("accent-ring", index)),
@@ -179,13 +169,10 @@ impl HarnessDialog {
                     .ghost()
                     .small()
                     .w_full()
-                    .label(
-                        crate::tr!(
-                            "providers.harness.more_models",
-                            count = total - MODELS_SHOWN
-                        )
-                        .into_owned(),
-                    )
+                    .label(crate::tr!(
+                        "providers.harness.more_models",
+                        count = total - MODELS_SHOWN
+                    ))
                     .icon(IconName::ChevronDown)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.models_open = true;
@@ -215,11 +202,7 @@ impl HarnessDialog {
         let mut group = v_flex()
             .w_full()
             .debug_selector(|| "harness-models".into())
-            .child(self.group(
-                Some(crate::tr!("providers.models.title").into_owned()),
-                rows,
-                cx,
-            ));
+            .child(self.group(Some(crate::tr_s!("providers.models.title")), rows, cx));
         if let Some(error) =
             crate::motion::shown("slug-error", self.slug_error.clone(), STEP, window, cx)
         {
@@ -290,7 +273,7 @@ impl HarnessDialog {
                     })
                     .when(model.custom, |row| {
                         row.child(crate::material::chip(
-                            crate::tr!("providers.models.custom").into_owned(),
+                            crate::tr_s!("providers.models.custom"),
                             cx,
                         ))
                     }),

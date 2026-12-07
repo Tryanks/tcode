@@ -174,4 +174,11 @@ macro_rules! builders {
 }
 pub(crate) use builders;
 
+macro_rules! ss {
+    ($($tt:tt)*) => {
+        gpui::SharedString::from(format!($($tt)*))
+    };
+}
+pub(crate) use ss;
+
 mod pull_requests;

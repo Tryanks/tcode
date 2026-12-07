@@ -528,7 +528,7 @@ pub(crate) fn render_list<H: DiffListHost>(
     cx: &mut Context<H>,
 ) -> AnyElement {
     let fade = crate::motion::CrossFade::new(
-        gpui::SharedString::from(format!("{id}-layout")),
+        crate::ss!("{id}-layout"),
         usize::from(split),
         2,
         STEP,
@@ -1204,10 +1204,7 @@ fn render_gap<H: DiffListHost>(
     match host.gap_state(file_index, expandable) {
         GapState::Expandable => {}
         GapState::Loading => {
-            let id = gpui::SharedString::from(format!(
-                "diff-gap-loading-{file_index}-{}",
-                new_lines.start
-            ));
+            let id = crate::ss!("diff-gap-loading-{file_index}-{}", new_lines.start);
             return row
                 .child(crate::motion::Sampled::new(move |window, cx| {
                     let shown = crate::motion::appear(id, true, STEP, window, cx).progress;
@@ -1423,11 +1420,11 @@ fn render_code_row<H: DiffListHost>(
         .context_menu(move |menu, _, _| {
             let menu = menu
                 .menu(
-                    crate::tr!("diff.copy_line").into_owned(),
+                    crate::tr_s!("diff.copy_line"),
                     Box::new(CopyText(line.clone())),
                 )
                 .menu_with_enable(
-                    crate::tr!("diff.copy_selected_lines").into_owned(),
+                    crate::tr_s!("diff.copy_selected_lines"),
                     Box::new(DiffSelectionMenu::CopyLines),
                     selected_here,
                 );

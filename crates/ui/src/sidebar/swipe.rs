@@ -433,7 +433,7 @@ fn swiped_surface(
     let reveal = (offset / action_width(width).max(px(1.))).clamp(0., 1.);
     let scale = 0.6 + 0.4 * reveal;
     let under = (offset > px(0.)).then(|| {
-        let key = SharedString::from(format!("row-swipe-{id}"));
+        let key = crate::ss!("row-swipe-{id}");
         let fill = transition(
             (key.clone(), "fill"),
             uncovered.colors(cx).0,

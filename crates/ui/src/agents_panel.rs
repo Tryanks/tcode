@@ -503,13 +503,13 @@ impl Agents {
         };
         match waiting(Attention::Approval) {
             0 => {}
-            1 => parts.push(crate::tr!("agents.summary_approval_one").into_owned()),
-            count => parts.push(crate::tr!("agents.summary_approval", count = count).into_owned()),
+            1 => parts.push(crate::tr_s!("agents.summary_approval_one")),
+            count => parts.push(crate::tr_s!("agents.summary_approval", count = count)),
         }
         match waiting(Attention::Answer) {
             0 => {}
-            1 => parts.push(crate::tr!("agents.summary_answer_one").into_owned()),
-            count => parts.push(crate::tr!("agents.summary_answer", count = count).into_owned()),
+            1 => parts.push(crate::tr_s!("agents.summary_answer_one")),
+            count => parts.push(crate::tr_s!("agents.summary_answer", count = count)),
         }
         let running = self.running.len()
             + self
@@ -519,13 +519,13 @@ impl Agents {
                 .count();
         match running {
             0 => {}
-            1 => parts.push(crate::tr!("agents.summary_running_one").into_owned()),
-            count => parts.push(crate::tr!("agents.summary_running", count = count).into_owned()),
+            1 => parts.push(crate::tr_s!("agents.summary_running_one")),
+            count => parts.push(crate::tr_s!("agents.summary_running", count = count)),
         }
         match self.needs_settle.len() {
             0 => {}
-            1 => parts.push(crate::tr!("agents.summary_unsettled_one").into_owned()),
-            count => parts.push(crate::tr!("agents.summary_unsettled", count = count).into_owned()),
+            1 => parts.push(crate::tr_s!("agents.summary_unsettled_one")),
+            count => parts.push(crate::tr_s!("agents.summary_unsettled", count = count)),
         }
         (!parts.is_empty()).then(|| parts.join(" · "))
     }
@@ -535,7 +535,7 @@ impl Agents {
             .map(|heading| heading.title)
             .or_else(|| store.thread_meta(open).map(|meta| meta.title.clone()))
             .filter(|title| !title.trim().is_empty())
-            .unwrap_or_else(|| crate::tr!("agents.untitled").into_owned())
+            .unwrap_or_else(|| crate::tr_s!("agents.untitled"))
     }
 
     pub(crate) fn heading(&self, open: &str) -> Option<AgentHeading> {
@@ -663,7 +663,7 @@ pub(crate) fn activity_line(
     let id = format!("{surface}-activity-{key}");
     crate::motion::shown(SharedString::from(id.clone()), activity, STEP, window, cx).map(|shown| {
         let text = crate::motion::cross_fade_part(
-            SharedString::from(format!("{surface}-activity-text-{key}")),
+            crate::ss!("{surface}-activity-text-{key}"),
             shown.value.clone(),
             STEP,
             window,
@@ -747,18 +747,12 @@ pub(crate) enum AgentState {
 impl AgentState {
     pub(crate) fn label(self) -> SharedString {
         match self {
-            Self::Attention(Attention::Approval) => {
-                crate::tr!("mobile.approval").into_owned().into()
-            }
-            Self::Attention(Attention::Answer) => crate::tr!("mobile.answer").into_owned().into(),
-            Self::AwaitingSettle => crate::tr!("agents.delivery_awaiting").into_owned().into(),
+            Self::Attention(Attention::Approval) => crate::tr!("mobile.approval").into(),
+            Self::Attention(Attention::Answer) => crate::tr!("mobile.answer").into(),
+            Self::AwaitingSettle => crate::tr!("agents.delivery_awaiting").into(),
             Self::Execution(execution) => execution_label(execution),
-            Self::Unreachable => crate::tr!("machines.dispatch.unreachable")
-                .into_owned()
-                .into(),
-            Self::MachineLeft => crate::tr!("machines.dispatch.machine_left")
-                .into_owned()
-                .into(),
+            Self::Unreachable => crate::tr_s!("machines.dispatch.unreachable").into(),
+            Self::MachineLeft => crate::tr_s!("machines.dispatch.machine_left").into(),
         }
     }
 
@@ -874,7 +868,7 @@ pub(crate) fn execution_color(execution: AgentExecution, cx: &App) -> Hsla {
 }
 
 pub(crate) fn execution_label(execution: AgentExecution) -> SharedString {
-    crate::tr!(match execution {
+    crate::tr_s!(match execution {
         AgentExecution::Working => "agents.state_working",
         AgentExecution::Waiting => "agents.state_waiting",
         AgentExecution::Background => "agents.state_background",
@@ -883,7 +877,6 @@ pub(crate) fn execution_label(execution: AgentExecution) -> SharedString {
         AgentExecution::Cancelled => "agents.state_cancelled",
         AgentExecution::Interrupted => "agents.state_interrupted",
     })
-    .into_owned()
     .into()
 }
 
@@ -898,7 +891,7 @@ pub(crate) fn status_mark(
         Some(AgentExecution::Working | AgentExecution::Background)
     );
     let color = gpui_base::motion::transition(
-        SharedString::from(format!("agent-status-color-{key}")),
+        crate::ss!("agent-status-color-{key}"),
         execution
             .filter(|_| !working)
             .map_or(cx.theme().muted_foreground, |execution| {
@@ -909,7 +902,7 @@ pub(crate) fn status_mark(
         cx,
     );
     crate::motion::cross_fade_part(
-        SharedString::from(format!("agent-status-{key}")),
+        crate::ss!("agent-status-{key}"),
         working,
         STEP,
         window,
@@ -1086,7 +1079,7 @@ impl AgentsPanel {
                     if offered(RemoteChildOp::Interrupt) {
                         actions.push((
                             IconName::Square,
-                            crate::tr!("agents.stop").into_owned().into(),
+                            crate::tr!("agents.stop").into(),
                             op(RemoteChildOp::Interrupt),
                         ));
                     }
@@ -1095,7 +1088,7 @@ impl AgentsPanel {
                     if offered(RemoteChildOp::Settle) {
                         actions.push((
                             IconName::CircleCheck,
-                            crate::tr!("agents.settle").into_owned().into(),
+                            crate::tr!("agents.settle").into(),
                             op(RemoteChildOp::Settle),
                         ));
                     }
@@ -1105,7 +1098,7 @@ impl AgentsPanel {
             if offered(RemoteChildOp::Cancel) {
                 actions.push((
                     IconName::CircleX,
-                    crate::tr!("agents.cancel").into_owned().into(),
+                    crate::tr!("agents.cancel").into(),
                     op(RemoteChildOp::Cancel),
                 ));
             }
@@ -1114,7 +1107,7 @@ impl AgentsPanel {
         if let Some(task) = row.stop_task.clone() {
             actions.push((
                 IconName::Square,
-                crate::tr!("background.stop_task").into_owned().into(),
+                crate::tr!("background.stop_task").into(),
                 Box::new(AgentStopBackground(task)),
             ));
         }
@@ -1125,24 +1118,24 @@ impl AgentsPanel {
             Some(AgentDelivery::Running) => {
                 actions.push((
                     IconName::Square,
-                    crate::tr!("agents.stop").into_owned().into(),
+                    crate::tr!("agents.stop").into(),
                     Box::new(AgentStop(agent.clone())),
                 ));
                 actions.push((
                     IconName::CircleX,
-                    crate::tr!("agents.cancel").into_owned().into(),
+                    crate::tr!("agents.cancel").into(),
                     Box::new(AgentCancel(agent)),
                 ));
             }
             Some(AgentDelivery::AwaitingSettle) => {
                 actions.push((
                     IconName::CircleCheck,
-                    crate::tr!("agents.settle").into_owned().into(),
+                    crate::tr!("agents.settle").into(),
                     Box::new(AgentSettle(agent.clone())),
                 ));
                 actions.push((
                     IconName::CircleX,
-                    crate::tr!("agents.cancel").into_owned().into(),
+                    crate::tr!("agents.cancel").into(),
                     Box::new(AgentCancel(agent)),
                 ));
             }
@@ -1285,14 +1278,13 @@ impl Entries {
                 .into_any_element(),
             Entry::Row(row) => self.render_row(row, compact, window, cx),
             Entry::NativeCaption(provider) => material::list_caption(
-                crate::tr!(
+                crate::tr_s!(
                     "agents.provider_subagents",
                     provider = provider.map_or_else(
                         || crate::tr!("providers.harness.unnamed").into_owned(),
                         str::to_owned
                     )
                 )
-                .into_owned()
                 .into(),
                 compact,
                 cx,
@@ -1305,9 +1297,8 @@ impl Entries {
                 .child(crate::tr!("agents.readonly"))
                 .into_any_element(),
             Entry::SettledHeader { count, expanded } => {
-                let label: SharedString = crate::tr!("agents.settled_count", count = *count)
-                    .into_owned()
-                    .into();
+                let label: SharedString =
+                    crate::tr_s!("agents.settled_count", count = *count).into();
                 gpui_base::Button::new("agents-settled")
                     .accessibility_label(label.clone())
                     .aria_expanded(*expanded)
@@ -1359,9 +1350,9 @@ impl Entries {
         cx: &mut App,
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let group = SharedString::from(format!("agent-row-{}", row.key));
+        let group = crate::ss!("agent-row-{}", row.key);
         let title = if row.title.trim().is_empty() {
-            crate::tr!("agents.untitled").into_owned()
+            crate::tr_s!("agents.untitled")
         } else {
             row.title.clone()
         };
@@ -1375,7 +1366,7 @@ impl Entries {
         let elapsed = match row.started_at.filter(|_| row.clock_runs()) {
             Some(started) => Some(
                 crate::widgets::clock::Clock::since(
-                    SharedString::from(format!("agent-elapsed-{}", row.key)),
+                    crate::ss!("agent-elapsed-{}", row.key),
                     self.store.read(cx).host_moment_here(started),
                     |elapsed| crate::chat::format_elapsed_seconds(elapsed).into(),
                 )
@@ -1429,29 +1420,24 @@ impl Entries {
                             .children(actions.iter().enumerate().map(
                                 |(index, (icon, label, action))| {
                                     let action = action.boxed_clone();
-                                    Button::new(SharedString::from(format!(
-                                        "agent-action-{}-{index}",
-                                        row.key
-                                    )))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(Icon::new(icon.clone()).text_color(muted))
-                                    .aria_label(label.clone())
-                                    .tooltip(label.clone())
-                                    .track_focus(&focus[index])
-                                    .on_click(
-                                        move |_, window, cx| {
+                                    Button::new(crate::ss!("agent-action-{}-{index}", row.key))
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(Icon::new(icon.clone()).text_color(muted))
+                                        .aria_label(label.clone())
+                                        .tooltip(label.clone())
+                                        .track_focus(&focus[index])
+                                        .on_click(move |_, window, cx| {
                                             cx.stop_propagation();
                                             window.dispatch_action(action.boxed_clone(), cx);
-                                        },
-                                    )
+                                        })
                                 },
                             )),
                     )
                 })
         });
         let badges = crate::motion::keyed_across(
-            SharedString::from(format!("agent-badges-{}", row.key)),
+            crate::ss!("agent-badges-{}", row.key),
             AgentsPanel::delivery_badges(row),
             STEP,
             window,
@@ -1461,7 +1447,7 @@ impl Entries {
                     .pl_2()
                     .child(
                         AgentsPanel::badge(
-                            SharedString::from(crate::tr!(key.as_ref()).into_owned()),
+                            SharedString::from(crate::tr_s!(key.as_ref())),
                             *style,
                             cx,
                         )
@@ -1503,12 +1489,7 @@ impl Entries {
                     .flex_none(),
                 )
             })
-            .child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(crate::widgets::fade_text(row.detail())),
-            )
+            .child(crate::widgets::fade_box(row.detail()))
             .when_some(row.state(), |line, state| {
                 line.child(div().flex_none().child("·")).child(
                     div()
@@ -1530,7 +1511,7 @@ impl Entries {
         });
         let failed = row.execution == Some(AgentExecution::Failed);
         let preview = crate::motion::shown(
-            SharedString::from(format!("agent-preview-{}", row.key)),
+            crate::ss!("agent-preview-{}", row.key),
             row.result(),
             STEP,
             window,
@@ -1560,44 +1541,39 @@ impl Entries {
         let label = SharedString::from(title);
         let open = row.open.clone();
         let readonly = row.managed_by.and(row.agent_type.clone());
-        let base = material::panel_row(
-            SharedString::from(format!("agent-{}", row.key)),
-            label,
-            compact,
-            cx,
-        )
-        .child(self.hover.hitbox(row.key.clone()))
-        .child(content)
-        .when(compact && !actions.is_empty(), |row_el| {
-            let actions: Vec<_> = row
-                .open
-                .iter()
-                .map(|id| {
-                    (
-                        SharedString::from(crate::tr!("agents.open").into_owned()),
-                        Box::new(AgentOpen(id.clone())) as Box<dyn Action>,
-                    )
-                })
-                .chain(
-                    actions
-                        .iter()
-                        .map(|(_, label, action)| (label.clone(), action.boxed_clone())),
-                )
-                .collect();
-            row_el.child(
-                material::toolbar_icon_button(
-                    SharedString::from(format!("agent-more-{}", row.key)),
-                    IconName::Ellipsis,
-                    crate::tr!("mobile.more_actions"),
-                    true,
-                )
-                .dropdown_menu(move |menu, _, _| {
-                    actions.iter().fold(menu, |menu, (label, action)| {
-                        menu.menu(label.clone(), action.boxed_clone())
+        let base = material::panel_row(crate::ss!("agent-{}", row.key), label, compact, cx)
+            .child(self.hover.hitbox(row.key.clone()))
+            .child(content)
+            .when(compact && !actions.is_empty(), |row_el| {
+                let actions: Vec<_> = row
+                    .open
+                    .iter()
+                    .map(|id| {
+                        (
+                            SharedString::from(crate::tr_s!("agents.open")),
+                            Box::new(AgentOpen(id.clone())) as Box<dyn Action>,
+                        )
                     })
-                }),
-            )
-        });
+                    .chain(
+                        actions
+                            .iter()
+                            .map(|(_, label, action)| (label.clone(), action.boxed_clone())),
+                    )
+                    .collect();
+                row_el.child(
+                    material::toolbar_icon_button(
+                        crate::ss!("agent-more-{}", row.key),
+                        IconName::Ellipsis,
+                        crate::tr!("mobile.more_actions"),
+                        true,
+                    )
+                    .dropdown_menu(move |menu, _, _| {
+                        actions.iter().fold(menu, |menu, (label, action)| {
+                            menu.menu(label.clone(), action.boxed_clone())
+                        })
+                    }),
+                )
+            });
         let origins = self
             .session_id
             .as_deref()
@@ -1720,7 +1696,7 @@ impl AgentsPanel {
         }
         let row = |row: &AgentRow| {
             (
-                SharedString::from(format!("row-{}", row.key)),
+                crate::ss!("row-{}", row.key),
                 Entry::Row(Box::new(row.clone())),
             )
         };

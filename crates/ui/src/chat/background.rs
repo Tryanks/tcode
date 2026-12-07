@@ -70,12 +70,11 @@ impl Background {
     }
 
     pub(in crate::chat) fn summary(&self) -> SharedString {
-        crate::tr!(
+        crate::tr_s!(
             "background.running",
             harness = self.harness.as_str(),
             count = self.running()
         )
-        .into_owned()
         .into()
     }
 
@@ -192,7 +191,7 @@ pub(in crate::chat) fn stop_all(
         .outline()
         .xsmall()
         .text_secondary(false, cx)
-        .label(crate::tr!("background.stop_all").into_owned())
+        .label(crate::tr!("background.stop_all"))
         .on_click({
             let ask = ask.clone();
             move |_, window, cx| ask(window, cx)
@@ -216,14 +215,12 @@ pub(in crate::chat) fn body(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let rows = background.rows.iter().map(|row| {
-        (
-            SharedString::from(format!("{}-bg-{}", place.key, row.task.id)),
-            row.clone(),
-        )
-    });
+    let rows = background
+        .rows
+        .iter()
+        .map(|row| (crate::ss!("{}-bg-{}", place.key, row.task.id), row.clone()));
     let rows = crate::motion::keyed(
-        SharedString::from(format!("{}-background-rows", place.key)),
+        crate::ss!("{}-background-rows", place.key),
         rows,
         STEP,
         window,
@@ -295,7 +292,7 @@ fn wake_when_unanswered(
         return;
     }
     let redraw = place.redraw.clone();
-    let id = SharedString::from(format!("{}-bg-wake-{}-{since}", place.key, row.task.id));
+    let id = crate::ss!("{}-bg-wake-{}-{since}", place.key, row.task.id);
     window.use_keyed_state(id, cx, move |window, cx| {
         cx.spawn_in(window, async move |_, cx| {
             cx.background_executor().timer(left).await;
@@ -312,7 +309,7 @@ pub(in crate::chat) fn wash(
 ) -> Option<gpui::Hsla> {
     let accent = cx.theme().accent;
     crate::motion::shown(
-        SharedString::from(format!("{key}-wash")),
+        crate::ss!("{key}-wash"),
         highlighted.then_some(()),
         STEP,
         window,
@@ -338,7 +335,7 @@ pub(in crate::chat) fn controls(
     let elapsed = (elapsed && standing != Standing::Ended).then(|| {
         let first_seen = !task.started_reported;
         let clock = crate::widgets::clock::Clock::since(
-            SharedString::from(format!("{key}-elapsed")),
+            crate::ss!("{key}-elapsed"),
             place.store.read(cx).host_moment_here(task.started_at),
             if first_seen {
                 |elapsed| {
@@ -350,7 +347,7 @@ pub(in crate::chat) fn controls(
         );
         let harness = background.harness.clone();
         div()
-            .id(SharedString::from(format!("{key}-elapsed-wrap")))
+            .id(crate::ss!("{key}-elapsed-wrap"))
             .flex_none()
             .whitespace_nowrap()
             .child(clock)
@@ -364,7 +361,7 @@ pub(in crate::chat) fn controls(
             })
     });
     let state = crate::motion::cross_fade_part(
-        SharedString::from(format!("{key}-state")),
+        crate::ss!("{key}-state"),
         standing,
         STEP,
         window,
@@ -395,14 +392,14 @@ pub(in crate::chat) fn controls(
             let (store, session_id, task_id) =
                 (place.store.clone(), place.session_id.clone(), id.clone());
             let selector = format!("background-stop-{id}");
-            let button = Button::new(SharedString::from(format!("{key}-stop")))
+            let button = Button::new(crate::ss!("{key}-stop"))
                 .debug_selector(move || selector.clone())
                 .ghost()
                 .xsmall()
                 .touch(place.touch)
                 .tooltip(crate::tr!("background.stop_task"));
             let button = if place.touch {
-                button.label(crate::tr!("background.stop").into_owned())
+                button.label(crate::tr!("background.stop"))
             } else {
                 button.icon(IconName::Square)
             };
@@ -419,12 +416,12 @@ pub(in crate::chat) fn controls(
             place.session_id.clone(),
             background.harness.clone(),
         );
-        Button::new(SharedString::from(format!("{key}-force")))
+        Button::new(crate::ss!("{key}-force"))
             .debug_selector(|| "background-force-terminate".into())
             .danger()
             .xsmall()
             .touch(place.touch)
-            .label(crate::tr!("background.force_terminate").into_owned())
+            .label(crate::tr!("background.force_terminate"))
             .tooltip(crate::tr!(
                 "background.unanswered_detail",
                 harness = harness.as_str()
@@ -514,40 +511,34 @@ fn row(
     let item = task.item_id.clone();
     let place = place.clone();
     let selector = id.clone();
-    crate::material::accessible_clickable(
-        v_flex(),
-        SharedString::from(format!("{key}-row")),
-        Role::Button,
-        name,
-        cx,
-    )
-    .debug_selector(move || format!("background-row-{selector}"))
-    .relative()
-    .w_full()
-    .min_w_0()
-    .px_1()
-    .py_1()
-    .rounded(radius)
-    .when_some(wash, |row, wash| row.bg(wash))
-    .when(standing == Standing::Ended, |row| row.opacity(0.6))
-    .child(crate::material::row_hover(radius, cx))
-    .child(line)
-    .map(|row| match (transcript, item) {
-        (Some(mirror), _) => row.cursor_pointer().on_click(move |_, window, cx| {
-            let mirror = mirror.clone();
-            place.go(window, cx, move |chat, window, cx| {
-                chat.open_subagent(mirror, window, cx)
-            });
-        }),
-        (None, Some(item)) => row.cursor_pointer().on_click(move |_, window, cx| {
-            let item = item.clone();
-            place.go(window, cx, move |chat, window, cx| {
-                chat.locate_item(&item, window, cx)
-            });
-        }),
-        (None, None) => row,
-    })
-    .into_any_element()
+    crate::material::accessible_clickable(v_flex(), crate::ss!("{key}-row"), Role::Button, name, cx)
+        .debug_selector(move || format!("background-row-{selector}"))
+        .relative()
+        .w_full()
+        .min_w_0()
+        .px_1()
+        .py_1()
+        .rounded(radius)
+        .when_some(wash, |row, wash| row.bg(wash))
+        .when(standing == Standing::Ended, |row| row.opacity(0.6))
+        .child(crate::material::row_hover(radius, cx))
+        .child(line)
+        .map(|row| match (transcript, item) {
+            (Some(mirror), _) => row.cursor_pointer().on_click(move |_, window, cx| {
+                let mirror = mirror.clone();
+                place.go(window, cx, move |chat, window, cx| {
+                    chat.open_subagent(mirror, window, cx)
+                });
+            }),
+            (None, Some(item)) => row.cursor_pointer().on_click(move |_, window, cx| {
+                let item = item.clone();
+                place.go(window, cx, move |chat, window, cx| {
+                    chat.locate_item(&item, window, cx)
+                });
+            }),
+            (None, None) => row,
+        })
+        .into_any_element()
 }
 
 fn transcript(store: &WorkspaceStore, lead: &str, item: &str) -> Option<String> {

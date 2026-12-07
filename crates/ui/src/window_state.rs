@@ -136,7 +136,7 @@ impl Destination {
     }
 
     pub fn back_label(self) -> SharedString {
-        crate::tr!(match self {
+        crate::tr_s!(match self {
             Self::Hosts | Self::Pair => "hosts.title",
             Self::Threads | Self::ArrangeThreads => "mobile.threads",
             Self::Thread => "mobile.thread",
@@ -148,7 +148,6 @@ impl Destination {
             | Self::SettingsSourceControlHost
             | Self::SettingsHarness => "settings.title",
         })
-        .into_owned()
         .into()
     }
 }

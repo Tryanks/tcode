@@ -136,8 +136,7 @@ pub(crate) fn unpreviewed(
     let surface = framed.then(|| (cx.theme().muted, crate::material::radius_card(cx)));
     let caption_text = cx.theme().tokens.typography.xs;
     let spacing_xs = cx.theme().tokens.spacing.xs;
-    let caption =
-        caption.then(|| SharedString::from(crate::tr!("markdown.open_image").into_owned()));
+    let caption = caption.then(|| SharedString::from(crate::tr_s!("markdown.open_image")));
     move || {
         gpui_base::v_flex()
             .size_full()
@@ -258,7 +257,7 @@ impl ImageViewer {
         };
         let Some(host) = HostImages::link(host, cx) else {
             self.original_state = Some(OriginalState::Failed(
-                crate::tr!("image_viewer.load_failed").into_owned().into(),
+                crate::tr!("image_viewer.load_failed").into(),
             ));
             return;
         };
@@ -599,10 +598,8 @@ impl Render for ImageViewer {
             {
                 Placeholder::Message(match &self.original_state {
                     Some(OriginalState::Failed(message)) => message.clone(),
-                    Some(OriginalState::Cancelled) => {
-                        crate::tr!("image_viewer.cancelled").into_owned().into()
-                    }
-                    _ => crate::tr!("image_viewer.load_failed").into_owned().into(),
+                    Some(OriginalState::Cancelled) => crate::tr!("image_viewer.cancelled").into(),
+                    _ => crate::tr!("image_viewer.load_failed").into(),
                 })
             } else if self.target.is_none() || self.remote_progress {
                 Placeholder::Loading
@@ -680,7 +677,7 @@ impl Render for ImageViewer {
             crate::material::toolbar_icon_button(
                 "image-viewer-fit",
                 IconName::Minimize2,
-                crate::tr!("image_viewer.fit").into_owned(),
+                crate::tr_s!("image_viewer.fit"),
                 compact,
             )
             .on_click(cx.listener(|this, _, _, cx| this.set_placement(Placement::FIT, true, cx)))
@@ -688,7 +685,7 @@ impl Render for ImageViewer {
             crate::material::toolbar_icon_button(
                 "image-viewer-actual-size",
                 IconName::Maximize2,
-                crate::tr!("image_viewer.actual_size").into_owned(),
+                crate::tr_s!("image_viewer.actual_size"),
                 compact,
             )
             .disabled(self.actual_zoom() <= 1.)
@@ -727,19 +724,18 @@ impl Render for ImageViewer {
                 .occlude()
                 .map(|panel| match &transfer.value {
                     OriginalState::Loading { received, total } => panel
-                        .child(
-                            div()
-                                .text_secondary(false, cx)
-                                .child(crate::widgets::fade_text(match total {
-                                    Some(total) => crate::tr!(
-                                        "image_viewer.progress",
-                                        received = received.to_string(),
-                                        total = total.to_string()
-                                    )
-                                    .into_owned(),
-                                    None => crate::tr!("image_viewer.connecting").into_owned(),
-                                })),
-                        )
+                        .child(crate::typography::secondary(
+                            crate::widgets::fade_text(match total {
+                                Some(total) => crate::tr_s!(
+                                    "image_viewer.progress",
+                                    received = received.to_string(),
+                                    total = total.to_string()
+                                ),
+                                None => crate::tr_s!("image_viewer.connecting"),
+                            }),
+                            false,
+                            cx,
+                        ))
                         .child(
                             Button::new("image-viewer-cancel")
                                 .secondary()
@@ -783,7 +779,7 @@ impl Render for ImageViewer {
             crate::material::toolbar_icon_button(
                 "image-viewer-zoom-out",
                 IconName::ZoomOut,
-                crate::tr!("image_viewer.zoom_out").into_owned(),
+                crate::tr_s!("image_viewer.zoom_out"),
                 compact,
             )
             .disabled(!zoomed)
@@ -800,7 +796,7 @@ impl Render for ImageViewer {
             crate::material::toolbar_icon_button(
                 "image-viewer-zoom-in",
                 IconName::ZoomIn,
-                crate::tr!("image_viewer.zoom_in").into_owned(),
+                crate::tr_s!("image_viewer.zoom_in"),
                 compact,
             )
             .disabled(self.placement.zoom >= self.max_zoom())
@@ -811,7 +807,7 @@ impl Render for ImageViewer {
             crate::material::toolbar_icon_button(
                 "image-viewer-close",
                 IconName::Close,
-                crate::tr!("image_viewer.close").into_owned(),
+                crate::tr_s!("image_viewer.close"),
                 compact,
             )
             .on_click(cx.listener(|this, _, window, cx| {

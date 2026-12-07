@@ -163,9 +163,9 @@ fn agent_pill(
             .rounded_full()
             .bg(theme.muted_foreground)
             .text_color(theme.background),
-        SharedString::from(format!("{id}-remove")),
+        crate::ss!("{id}-remove"),
         Role::Button,
-        crate::tr!("control.agents.remove", name = label.as_str()).into_owned(),
+        crate::tr_s!("control.agents.remove", name = label.as_str()),
         cx,
     )
     .debug_selector({
@@ -425,8 +425,8 @@ impl SettingsPage {
                 if every {
                     let (set, profile_id) = (set.clone(), choice.profile_id.clone());
                     pills.push(agent_pill(
-                        SharedString::from(format!("control-agent-{}-every", choice.profile_id)),
-                        crate::tr!("control.agents.every_model").into_owned(),
+                        crate::ss!("control-agent-{}-every", choice.profile_id),
+                        crate::tr_s!("control.agents.every_model"),
                         true,
                         compact,
                         move |cx| set(&profile_id, None, cx),
@@ -444,7 +444,7 @@ impl SettingsPage {
                         added.iter().filter(|other| *other != id).cloned().collect();
                     let (set, choice) = (set.clone(), choice.clone());
                     pills.push(agent_pill(
-                        SharedString::from(format!("control-agent-{}-{id}", choice.profile_id)),
+                        crate::ss!("control-agent-{}-{id}", choice.profile_id),
                         name,
                         false,
                         compact,
@@ -546,177 +546,177 @@ impl SettingsPage {
             .agent_search
             .get(&profile_id)
             .map(|(search, _)| search.clone());
-        crate::material::overlay_popover(
-            SharedString::from(format!("control-agent-add-popover-{profile_id}")),
-            cx,
-        )
-        .anchor(gpui::Anchor::TopRight)
-        .trigger(trigger)
-        .content(move |_, window, cx| {
-            let grant = held(
-                &store.read(cx).settings_ref().control.agents,
-                std::slice::from_ref(&choice),
-            )
-            .into_iter()
-            .find(|grant| grant.profile_id == choice.profile_id);
-            let added: Vec<String> = grant
-                .as_ref()
-                .map(|grant| choice.added(grant).to_vec())
-                .unwrap_or_default();
-            let left: Vec<(String, String)> = choice
-                .items()
-                .iter()
-                .filter(|(id, _)| !added.contains(id))
-                .cloned()
-                .collect();
-            let query = search
-                .as_ref()
-                .map(|search| search.read(cx).value().to_lowercase())
-                .unwrap_or_default();
-            let popover = cx.entity();
-            let row = |index: usize,
-                       label: String,
-                       detail: Option<String>,
-                       accent: bool,
-                       then_close: bool,
-                       next: AgentGrant| {
-                let (set, popover, profile_id) =
-                    (set.clone(), popover.clone(), choice.profile_id.clone());
-                crate::material::accessible_clickable(
-                    crate::material::menu_item_frame(false, crate::material::ItemFill::Hover, cx),
-                    ("control-agent-add-row", index),
-                    Role::MenuItem,
-                    label.clone(),
-                    cx,
+        crate::material::overlay_popover(crate::ss!("control-agent-add-popover-{profile_id}"), cx)
+            .anchor(gpui::Anchor::TopRight)
+            .trigger(trigger)
+            .content(move |_, window, cx| {
+                let grant = held(
+                    &store.read(cx).settings_ref().control.agents,
+                    std::slice::from_ref(&choice),
                 )
-                .debug_selector(move || format!("control-agent-add-row-{index}"))
-                .flex_none()
-                .w_full()
-                .items_center()
-                .text_body(false, cx)
-                .cursor_pointer()
-                .when(accent, |row| row.text_color(cx.theme().primary))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .overflow_hidden()
-                                .child(crate::widgets::fade_text(label)),
-                        )
-                        .children(detail.map(|detail| {
-                            div()
-                                .overflow_hidden()
-                                .text_meta_mono(false, cx)
-                                .child(crate::widgets::fade_text(detail))
-                        })),
-                )
-                .when(!then_close, |row| {
-                    row.child(Icon::new(IconName::Plus).text_color(cx.theme().muted_foreground))
-                })
-                .on_click(move |_, window, cx| {
-                    set(&profile_id, Some(next.clone()), cx);
-                    popover.update(cx, |state, cx| {
-                        if then_close {
-                            state.dismiss(window, cx);
-                        } else {
-                            cx.notify();
-                        }
-                    });
-                })
-                .into_any_element()
-            };
-            let mut head = Vec::new();
-            if !choice.acp() {
-                head.push(row(
-                    0,
-                    crate::tr!("control.agents.use_every_model").into_owned(),
-                    Some(crate::tr!("control.agents.use_every_model_description").into_owned()),
-                    true,
-                    true,
-                    choice.whole(),
-                ));
-            }
-            if !left.is_empty() {
-                let all = added
+                .into_iter()
+                .find(|grant| grant.profile_id == choice.profile_id);
+                let added: Vec<String> = grant
+                    .as_ref()
+                    .map(|grant| choice.added(grant).to_vec())
+                    .unwrap_or_default();
+                let left: Vec<(String, String)> = choice
+                    .items()
                     .iter()
+                    .filter(|(id, _)| !added.contains(id))
                     .cloned()
-                    .chain(left.iter().map(|(id, _)| id.clone()))
                     .collect();
-                head.push(row(
-                    1,
-                    crate::tr!("control.agents.add_all", count = left.len().to_string())
-                        .into_owned(),
-                    None,
-                    false,
-                    false,
-                    choice.only(all),
-                ));
-            }
-            let matching: Vec<AnyElement> = left
-                .iter()
-                .filter(|(_, name)| query.is_empty() || name.to_lowercase().contains(&query))
-                .enumerate()
-                .map(|(index, (id, name))| {
-                    let mut ids = added.clone();
-                    ids.push(id.clone());
-                    row(
-                        index + 2,
-                        name.clone(),
-                        (!choice.acp()).then(|| id.clone()),
-                        false,
-                        false,
-                        choice.only(ids),
+                let query = search
+                    .as_ref()
+                    .map(|search| search.read(cx).value().to_lowercase())
+                    .unwrap_or_default();
+                let popover = cx.entity();
+                let row = |index: usize,
+                           label: String,
+                           detail: Option<String>,
+                           accent: bool,
+                           then_close: bool,
+                           next: AgentGrant| {
+                    let (set, popover, profile_id) =
+                        (set.clone(), popover.clone(), choice.profile_id.clone());
+                    crate::material::accessible_clickable(
+                        crate::material::menu_item_frame(
+                            false,
+                            crate::material::ItemFill::Hover,
+                            cx,
+                        ),
+                        ("control-agent-add-row", index),
+                        Role::MenuItem,
+                        label.clone(),
+                        cx,
                     )
-                })
-                .collect();
-            let none = matching.is_empty().then(|| {
-                crate::material::empty_row(
-                    if left.is_empty() {
-                        crate::tr!("control.agents.all_added")
-                    } else {
-                        crate::tr!("control.agents.no_match")
-                    },
-                    cx,
-                )
-            });
-            v_flex()
-                .w(crate::sizing::fit_viewport(
-                    280.,
-                    window.viewport_size().width,
-                ))
-                .children(search.as_ref().map(|search| {
-                    div()
-                        .px_3()
-                        .pt_2()
-                        .pb_1()
-                        .border_b_1()
-                        .border_color(cx.theme().border)
-                        .child(
-                            Input::new(search)
-                                .placeholder(crate::tr!("control.agents.search"))
-                                .appearance(false),
+                    .debug_selector(move || format!("control-agent-add-row-{index}"))
+                    .flex_none()
+                    .w_full()
+                    .items_center()
+                    .text_body(false, cx)
+                    .cursor_pointer()
+                    .when(accent, |row| row.text_color(cx.theme().primary))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .overflow_hidden()
+                                    .child(crate::widgets::fade_text(label)),
+                            )
+                            .children(detail.map(|detail| {
+                                div()
+                                    .overflow_hidden()
+                                    .text_meta_mono(false, cx)
+                                    .child(crate::widgets::fade_text(detail))
+                            })),
+                    )
+                    .when(!then_close, |row| {
+                        row.child(Icon::new(IconName::Plus).text_color(cx.theme().muted_foreground))
+                    })
+                    .on_click(move |_, window, cx| {
+                        set(&profile_id, Some(next.clone()), cx);
+                        popover.update(cx, |state, cx| {
+                            if then_close {
+                                state.dismiss(window, cx);
+                            } else {
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .into_any_element()
+                };
+                let mut head = Vec::new();
+                if !choice.acp() {
+                    head.push(row(
+                        0,
+                        crate::tr_s!("control.agents.use_every_model"),
+                        Some(crate::tr_s!("control.agents.use_every_model_description")),
+                        true,
+                        true,
+                        choice.whole(),
+                    ));
+                }
+                if !left.is_empty() {
+                    let all = added
+                        .iter()
+                        .cloned()
+                        .chain(left.iter().map(|(id, _)| id.clone()))
+                        .collect();
+                    head.push(row(
+                        1,
+                        crate::tr_s!("control.agents.add_all", count = left.len().to_string()),
+                        None,
+                        false,
+                        false,
+                        choice.only(all),
+                    ));
+                }
+                let matching: Vec<AnyElement> = left
+                    .iter()
+                    .filter(|(_, name)| query.is_empty() || name.to_lowercase().contains(&query))
+                    .enumerate()
+                    .map(|(index, (id, name))| {
+                        let mut ids = added.clone();
+                        ids.push(id.clone());
+                        row(
+                            index + 2,
+                            name.clone(),
+                            (!choice.acp()).then(|| id.clone()),
+                            false,
+                            false,
+                            choice.only(ids),
                         )
-                }))
-                .child(v_flex().p_1().gap_0p5().children(head))
-                .child(crate::material::faded_hairline(cx))
-                .child(
-                    v_flex()
-                        .id("control-agent-add-list")
-                        .max_h(crate::sizing::fit_viewport(
-                            260.,
-                            window.viewport_size().height,
-                        ))
-                        .overflow_y_scroll()
-                        .p_1()
-                        .gap_0p5()
-                        .children(matching)
-                        .children(none),
-                )
-                .into_any_element()
-        })
-        .into_any_element()
+                    })
+                    .collect();
+                let none = matching.is_empty().then(|| {
+                    crate::material::empty_row(
+                        if left.is_empty() {
+                            crate::tr!("control.agents.all_added")
+                        } else {
+                            crate::tr!("control.agents.no_match")
+                        },
+                        cx,
+                    )
+                });
+                v_flex()
+                    .w(crate::sizing::fit_viewport(
+                        280.,
+                        window.viewport_size().width,
+                    ))
+                    .children(search.as_ref().map(|search| {
+                        div()
+                            .px_3()
+                            .pt_2()
+                            .pb_1()
+                            .border_b_1()
+                            .border_color(cx.theme().border)
+                            .child(
+                                Input::new(search)
+                                    .placeholder(crate::tr!("control.agents.search"))
+                                    .appearance(false),
+                            )
+                    }))
+                    .child(v_flex().p_1().gap_0p5().children(head))
+                    .child(crate::material::faded_hairline(cx))
+                    .child(
+                        v_flex()
+                            .id("control-agent-add-list")
+                            .max_h(crate::sizing::fit_viewport(
+                                260.,
+                                window.viewport_size().height,
+                            ))
+                            .overflow_y_scroll()
+                            .p_1()
+                            .gap_0p5()
+                            .children(matching)
+                            .children(none),
+                    )
+                    .into_any_element()
+            })
+            .into_any_element()
     }
 
     fn subagent_group(&mut self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -886,7 +886,7 @@ impl SettingsPage {
         let filter = &self.control.activity_filter;
         let select = |key: &'static str, value, label: String, selected: bool| SelectRowOption {
             value,
-            id: SharedString::from(format!("control-activity-{key}-{label}")),
+            id: crate::ss!("control-activity-{key}-{label}"),
             label: label.into(),
             description: None,
             selected,
@@ -894,12 +894,12 @@ impl SettingsPage {
         let mut threads = vec![select(
             "thread",
             None,
-            crate::tr!("control.settings.activity_all_threads").into_owned(),
+            crate::tr_s!("control.settings.activity_all_threads"),
             filter.thread_id.is_none(),
         )];
         threads.extend(page.threads.iter().map(|thread| {
             let title = if thread.title.is_empty() {
-                crate::tr!("control.settings.deleted_thread").into_owned()
+                crate::tr_s!("control.settings.deleted_thread")
             } else {
                 thread.title.clone()
             };
@@ -909,7 +909,7 @@ impl SettingsPage {
         let mut kinds = vec![select(
             "kind",
             None,
-            crate::tr!("control.settings.activity_all_kinds").into_owned(),
+            crate::tr_s!("control.settings.activity_all_kinds"),
             filter.action.is_none(),
         )];
         kinds.extend(page.actions.iter().map(|action| {
@@ -935,9 +935,7 @@ impl SettingsPage {
             "control-activity-thread-popover",
             "control-activity-thread-menu",
             240.,
-            crate::tr!("control.settings.activity_thread")
-                .into_owned()
-                .into(),
+            crate::tr_s!("control.settings.activity_thread").into(),
             None,
             selected(&threads),
             threads,
@@ -958,9 +956,7 @@ impl SettingsPage {
             "control-activity-kind-popover",
             "control-activity-kind-menu",
             240.,
-            crate::tr!("control.settings.activity_kind")
-                .into_owned()
-                .into(),
+            crate::tr_s!("control.settings.activity_kind").into(),
             None,
             selected(&kinds),
             kinds,
@@ -1106,11 +1102,11 @@ impl SettingsPage {
                     );
                     let count = seen.entry(identity.clone()).or_default();
                     *count += 1;
-                    (SharedString::from(format!("{identity}-{count}")), entry)
+                    (crate::ss!("{identity}-{count}"), entry)
                 })
                 .collect();
             let list = crate::settings_rows::grouped_keyed(
-                SharedString::from(format!("control-activity-{day:?}")),
+                crate::ss!("control-activity-{day:?}"),
                 entries,
                 window,
                 cx,
@@ -1153,7 +1149,7 @@ fn activity_row(
     let action = crate::control::action_label(&entry.action.action);
     let own = entry.action.actor_thread_id == entry.target_thread_id;
     let target = if entry.target_title.is_empty() {
-        crate::tr!("control.settings.deleted_thread").into_owned()
+        crate::tr_s!("control.settings.deleted_thread")
     } else {
         entry.target_title.clone()
     };
@@ -1200,15 +1196,10 @@ fn activity_row(
         .min_w_0()
         .gap_2()
         .text_secondary(compact, cx)
-        .child(
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .child(crate::widgets::fade_text(match detail {
-                    Some(detail) => format!("{by} · {detail}"),
-                    None => by,
-                })),
-        );
+        .child(crate::widgets::fade_box(match detail {
+            Some(detail) => format!("{by} · {detail}"),
+            None => by,
+        }));
     let body = v_flex()
         .flex_1()
         .min_w_0()
@@ -1220,7 +1211,7 @@ fn activity_row(
         let thread_id = entry.target_thread_id.clone();
         crate::material::accessible_clickable(
             crate::material::group_row(cx),
-            SharedString::from(format!("control-activity-open-{key}")),
+            crate::ss!("control-activity-open-{key}"),
             Role::Button,
             SharedString::from(entry.target_title.clone()),
             cx,

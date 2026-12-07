@@ -53,9 +53,8 @@ impl Read<'_> {
             .output
             .filter(|_| call.status == agent::ItemStatus::Completed)?;
         let count = output.lines().count() as u64;
-        (count > 0).then(|| {
-            crate::tr!("tools.line_range", first = first, last = first + count - 1).into_owned()
-        })
+        (count > 0)
+            .then(|| crate::tr_s!("tools.line_range", first = first, last = first + count - 1))
     }
 }
 
@@ -204,10 +203,12 @@ fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_
         )
         .autoscroll_target();
     let beyond = beyond.map(|count| {
-        div()
-            .text_secondary(false, cx)
-            .child(crate::tr!("tools.lines_not_shown", count = count).into_owned())
-            .into_any_element()
+        crate::typography::secondary(
+            crate::tr!("tools.lines_not_shown", count = count),
+            false,
+            cx,
+        )
+        .into_any_element()
     });
     let note = read.note.map(|note| {
         div()
@@ -228,7 +229,7 @@ fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_
         h_flex()
             .child(div().debug_selector(move || selector.clone()).child(
                 super::super::components::changed_files::quiet_control(
-                    SharedString::from(format!("{key}-more")),
+                    crate::ss!("{key}-more"),
                     label.into(),
                     on_click,
                     ctx.app(),

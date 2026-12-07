@@ -94,16 +94,16 @@ impl SettingsPage {
                 gpui_base::h_flex()
                     .items_center()
                     .gap_2()
-                    .child(
-                        div()
-                            .text_secondary(self.window_state.read(cx).compact, cx)
-                            .child(crate::widgets::fade_text(crate::tr!(
-                                "settings.archived_range",
-                                from = start + 1,
-                                to = end,
-                                count = total
-                            ))),
-                    )
+                    .child(crate::typography::secondary(
+                        crate::widgets::fade_text(crate::tr!(
+                            "settings.archived_range",
+                            from = start + 1,
+                            to = end,
+                            count = total
+                        )),
+                        self.window_state.read(cx).compact,
+                        cx,
+                    ))
                     .child(div().flex_1())
                     .child(
                         Button::new("archived-prev")
@@ -165,7 +165,7 @@ impl SettingsPage {
                     .iter()
                     .map(|meta| (SharedString::from(meta.id.clone()), meta.clone()));
                 let rows = crate::motion::keyed(
-                    SharedString::from(format!("archived-rows-{project_id}")),
+                    crate::ss!("archived-rows-{project_id}"),
                     rows,
                     STEP,
                     window,
@@ -222,7 +222,7 @@ impl SettingsPage {
                 .gap_2()
                 .when(!self.store.read(cx).view_only(), |row| {
                     row.child(
-                        Button::new(SharedString::from(format!("unarchive-{}", meta.id)))
+                        Button::new(crate::ss!("unarchive-{}", meta.id))
                             .outline()
                             .small()
                             .label(crate::tr!("settings.unarchive"))
@@ -236,7 +236,7 @@ impl SettingsPage {
                 })
                 .when(full, |row| {
                     row.child(
-                        Button::new(SharedString::from(format!("delete-perm-{}", meta.id)))
+                        Button::new(crate::ss!("delete-perm-{}", meta.id))
                             .danger()
                             .small()
                             .label(crate::tr!("settings.delete_permanently"))

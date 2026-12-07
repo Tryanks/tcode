@@ -68,7 +68,7 @@ impl ProviderModelPicker {
                 })
                 .unwrap_or_default(),
             selected,
-            unchosen: crate::tr!("model_picker.automatic").into_owned().into(),
+            unchosen: crate::tr!("model_picker.automatic").into(),
             adding: None,
             taken: Vec::new(),
             startable: false,

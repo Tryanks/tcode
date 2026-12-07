@@ -58,7 +58,7 @@ pub(super) fn body(
     }
     let Shown { source, watched } = last.borrow().clone()?;
     let fork = source.map(|(title, thread_id)| {
-        let label = crate::tr!("fork.forked_from", title = title.as_str()).into_owned();
+        let label = crate::tr_s!("fork.forked_from", title = title.as_str());
         row(
             "rail-fork-origin".into(),
             IconName::GitBranch,
@@ -71,24 +71,22 @@ pub(super) fn body(
     });
     let session_id = rail.session_id.clone();
     let watches = watched.into_iter().map(|(watched_id, (title, thread_id))| {
-        let label = crate::tr!("chat.rail_watching", title = title.as_str()).into_owned();
-        let row_id = SharedString::from(format!("rail-watching-{watched_id}"));
+        let label = crate::tr_s!("chat.rail_watching", title = title.as_str());
+        let row_id = crate::ss!("rail-watching-{watched_id}");
         let stop = session_id.clone().map(|session_id| {
-            Button::new(SharedString::from(format!(
-                "rail-stop-watching-{watched_id}"
-            )))
-            .motion(&rail.motion)
-            .ghost()
-            .xsmall()
-            .icon(IconName::EyeOff)
-            .aria_label(crate::tr!("chat.rail_stop_watching"))
-            .tooltip(crate::tr!("chat.rail_stop_watching"))
-            .on_click(cx.listener(move |rail, _, _, cx| {
-                let (session_id, watched_id) = (session_id.clone(), watched_id.clone());
-                rail.workspace_store.update(cx, |store, _| {
-                    store.stop_watching_threads(session_id, vec![watched_id])
-                });
-            }))
+            Button::new(crate::ss!("rail-stop-watching-{watched_id}"))
+                .motion(&rail.motion)
+                .ghost()
+                .xsmall()
+                .icon(IconName::EyeOff)
+                .aria_label(crate::tr!("chat.rail_stop_watching"))
+                .tooltip(crate::tr!("chat.rail_stop_watching"))
+                .on_click(cx.listener(move |rail, _, _, cx| {
+                    let (session_id, watched_id) = (session_id.clone(), watched_id.clone());
+                    rail.workspace_store.update(cx, |store, _| {
+                        store.stop_watching_threads(session_id, vec![watched_id])
+                    });
+                }))
         });
         h_flex()
             .w_full()
@@ -144,13 +142,7 @@ fn row(
                 .text_color(cx.theme().muted_foreground)
                 .child(crate::icon::Icon::new(icon).xsmall()),
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .child(crate::widgets::fade_text(SharedString::from(label))),
-        )
+        .child(crate::widgets::fade_flex(SharedString::from(label)))
         .when_some(thread_id, |row, thread_id| {
             row.on_click(cx.listener(move |rail, _, _, cx| {
                 let thread_id = thread_id.clone();

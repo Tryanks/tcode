@@ -667,7 +667,7 @@ pub(super) fn title_draft(meta: &mut SessionMeta) {
     if let Some(text) = &meta.draft_text {
         meta.title = match text.lines().map(str::trim).find(|line| !line.is_empty()) {
             Some(line) => line.chars().take(SHOWN).collect(),
-            None => crate::tr!("chat.new_thread").into_owned(),
+            None => crate::tr_s!("chat.new_thread"),
         };
     }
 }
