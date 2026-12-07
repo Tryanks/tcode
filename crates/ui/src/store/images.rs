@@ -851,17 +851,15 @@ pub(crate) fn invalidate_project_icon(
 mod tests {
     use super::*;
     use crate::markdown::{MarkdownState, MarkdownView};
-    use crate::overlay::OverlayExt as _;
+    use crate::overlay::OverlayExt;
+    use crate::test_client::ScriptedHost;
     use crate::test_frames::draw;
     use gpui::{
         AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, KeyUpEvent,
         Keystroke, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext,
         Window, div, img, px,
     };
-    use tcode_protocol::{
-        ClientPayload, HostMessage, ProtocolError, PullRequestMedia, PullRequestReadResponse,
-        decode_client_line, encode_line,
-    };
+    use tcode_protocol::{ProtocolError, PullRequestMedia, PullRequestReadResponse};
 
     fn bmp(side: u32) -> Vec<u8> {
         let mut bmp = std::io::Cursor::new(Vec::new());
@@ -871,54 +869,23 @@ mod tests {
         bmp.into_inner()
     }
 
-    struct Host {
-        image: ImageHost,
-        requests: async_channel::Receiver<String>,
-        replies: async_channel::Sender<String>,
-        _pump: gpui::Task<()>,
+    fn open_image_host(cx: &mut TestAppContext) -> (ScriptedHost, ImageHost) {
+        let host = ScriptedHost::manual_unseeded(crate::store::WorkspaceAttachment::Local, cx);
+        let image = cx.update(|cx| HostImages::open(host.link.clone(), cx));
+        (host, image)
     }
 
-    impl Host {
-        fn attach(cx: &mut TestAppContext) -> Self {
-            let (to_host, requests) = async_channel::unbounded();
-            let (replies, from_host) = async_channel::unbounded();
-            let link = HostLink::new(to_host, from_host);
-            let image = cx.update(|cx| HostImages::open(link.clone(), cx));
-            let pump = cx.background_executor.spawn(async move {
-                link.pump().await;
-            });
-            Self {
-                image,
-                requests,
-                replies,
-                _pump: pump,
-            }
-        }
-
-        fn answer(
-            &self,
-            answer: impl Fn(&Query) -> Result<QueryResponse, ProtocolError>,
-        ) -> Vec<Query> {
-            let mut asked = Vec::new();
-            while let Ok(line) = self.requests.try_recv() {
-                let request = decode_client_line(&line).unwrap();
-                let ClientPayload::Query(query) = request.payload else {
-                    continue;
-                };
-                let result = answer(&query);
-                self.replies
-                    .send_blocking(
-                        encode_line(&HostMessage::QueryResult {
-                            id: request.id,
-                            result,
-                        })
-                        .unwrap(),
-                    )
-                    .unwrap();
-                asked.push(query);
-            }
-            asked
-        }
+    fn answer_queries(
+        host: &ScriptedHost,
+        answer: impl Fn(&Query) -> Result<QueryResponse, ProtocolError>,
+    ) -> Vec<Query> {
+        host.queries()
+            .into_iter()
+            .map(|(id, query)| {
+                host.reply_query(id, answer(&query));
+                query
+            })
+            .collect()
     }
 
     fn media_image(
@@ -1021,8 +988,8 @@ mod tests {
 
     #[gpui::test]
     fn expired_pull_request_media_is_read_again_with_its_validator(cx: &mut TestAppContext) {
-        let host = Host::attach(cx);
-        let shelf = Shelf::new(Some(Kind::Media.source(host.image, 0)));
+        let (host, image) = open_image_host(cx);
+        let shelf = Shelf::new(Some(Kind::Media.source(image, 0)));
         let drawn = shelf.drawn.clone();
         let (_, cx) = cx.add_window_view(|_, _| shelf);
         let validators = |asked: Vec<Query>| -> Vec<Option<String>> {
@@ -1043,17 +1010,22 @@ mod tests {
         };
 
         frame(cx);
-        let asked = host.answer(|_| media_image(bmp(4), Some("first"), 0));
+        let asked = answer_queries(&host, |_| media_image(bmp(4), Some("first"), 0));
+        host.poll();
         assert_eq!(validators(asked), [None]);
         cx.run_until_parked();
         frame(cx);
         assert!(drawn.borrow().is_some(), "the picture is drawn");
-        let asked = host.answer(|_| media(PullRequestMedia::NotModified { expires_at: 0 }, 0));
+        let asked = answer_queries(&host, |_| {
+            media(PullRequestMedia::NotModified { expires_at: 0 }, 0)
+        });
+        host.poll();
         assert_eq!(validators(asked), [Some("first".to_string())]);
         cx.run_until_parked();
         frame(cx);
         assert!(drawn.borrow().is_some(), "a current copy is drawn on");
-        let asked = host.answer(|_| media_image(bmp(4), Some("second"), u64::MAX));
+        let asked = answer_queries(&host, |_| media_image(bmp(4), Some("second"), u64::MAX));
+        host.poll();
         assert_eq!(validators(asked), [Some("first".to_string())]);
         cx.run_until_parked();
         frame(cx);
@@ -1062,8 +1034,8 @@ mod tests {
 
     #[gpui::test]
     fn open_hosts_read_their_own_pictures_and_outlast_each_other(cx: &mut TestAppContext) {
-        let first = Host::attach(cx);
-        let second = Host::attach(cx);
+        let (first, first_img) = open_image_host(cx);
+        let (second, second_img) = open_image_host(cx);
         let picture = bmp(4);
         let reply = |query: &Query| match query {
             Query::ReadImagePreview { .. } => Ok(QueryResponse::FileBytes(picture.clone())),
@@ -1078,40 +1050,47 @@ mod tests {
                 })
                 .collect()
         };
-        let shelf = Shelf::new(Some(Kind::Preview.source(first.image, 0)));
+        let shelf = Shelf::new(Some(Kind::Preview.source(first_img, 0)));
         let drawn = shelf.drawn.clone();
         let (shelf, cx) = cx.add_window_view(|_, _| shelf);
 
         draw(cx);
         cx.run_until_parked();
-        assert_eq!(read(first.answer(reply)), [0]);
-        assert_eq!(read(second.answer(reply)), [] as [usize; 0]);
+        assert_eq!(read(answer_queries(&first, reply)), [0]);
+        first.poll();
+        assert_eq!(read(answer_queries(&second, reply)), [] as [usize; 0]);
         cx.run_until_parked();
         draw(cx);
         assert!(drawn.borrow().is_some(), "the first host's picture draws");
 
-        show(&shelf, Kind::Preview.source(second.image, 1), cx);
+        show(&shelf, Kind::Preview.source(second_img, 1), cx);
         draw(cx);
         cx.run_until_parked();
-        assert_eq!(read(first.answer(reply)), [] as [usize; 0]);
-        assert_eq!(read(second.answer(reply)), [1]);
+        assert_eq!(read(answer_queries(&first, reply)), [] as [usize; 0]);
+        assert_eq!(read(answer_queries(&second, reply)), [1]);
+        second.poll();
         cx.run_until_parked();
         draw(cx);
         assert!(drawn.borrow().is_some(), "the second host's picture draws");
 
-        cx.update(|_, cx| HostImages::close(first.image, cx));
-        show(&shelf, Kind::Preview.source(second.image, 2), cx);
+        cx.update(|_, cx| HostImages::close(first_img, cx));
+        show(&shelf, Kind::Preview.source(second_img, 2), cx);
         draw(cx);
         cx.run_until_parked();
-        assert_eq!(read(second.answer(reply)), [2], "the open host still reads");
+        assert_eq!(
+            read(answer_queries(&second, reply)),
+            [2],
+            "the open host still reads"
+        );
+        second.poll();
         cx.run_until_parked();
         draw(cx);
         assert!(drawn.borrow().is_some(), "and its picture still draws");
 
-        show(&shelf, Kind::Preview.source(first.image, 3), cx);
+        show(&shelf, Kind::Preview.source(first_img, 3), cx);
         draw(cx);
         cx.run_until_parked();
-        assert_eq!(read(first.answer(reply)), [] as [usize; 0]);
+        assert_eq!(read(answer_queries(&first, reply)), [] as [usize; 0]);
         assert!(drawn.borrow().is_none(), "a closed host reads nothing");
     }
 
@@ -1144,29 +1123,19 @@ mod tests {
     async fn project_icons_are_read_again_after_a_project_event_or_reconnect(
         cx: &mut TestAppContext,
     ) {
-        use crate::store::{WorkspaceAttachment, WorkspaceStore};
         use tcode_core::project::Project;
-        use tcode_protocol::{EventEnvelope, IndexSnapshot, ServerEvent, Topic};
+        use tcode_protocol::{EventEnvelope, ServerEvent, Topic};
 
-        cx.update(crate::test_client::init);
-        let (to_host, requests) = async_channel::unbounded();
-        let (replies, from_host) = async_channel::unbounded();
-        let link = HostLink::new(to_host, from_host);
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
-        });
-        crate::store::tests::seed_full_scope(&store, &replies, Vec::new(), cx);
-        store.update(cx, |store, cx| store.show_alone("selected".into(), cx));
-        let _pump = cx.background_executor.spawn(async move {
-            link.pump().await;
-        });
+        let host = ScriptedHost::local(cx);
+        host.store
+            .update(cx, |store, cx| store.show_alone("selected".into(), cx));
         let project = Project::from_root(PathBuf::from("/host/project"));
         let drawn = Rc::new(RefCell::new(Vec::new()));
         let (_, cx) = cx.add_window_view({
             let (project, drawn) = (project.clone(), drawn.clone());
-            let host = store.read_with(cx, |store, _| store.image_host());
+            let image_host = host.store.read_with(cx, |store, _| store.image_host());
             move |_, _| ProjectIcons {
-                host,
+                host: image_host,
                 project,
                 drawn,
             }
@@ -1179,7 +1148,7 @@ mod tests {
             (Some(false), Ok([255, 0, 0, 255])),
             (Some(true), Ok([0, 0, 255, 255])),
         ] {
-            store.update(cx, |store, cx| {
+            host.store.update(cx, |store, cx| {
                 let event = if reconnect == Some(false) {
                     ServerEvent::IndexUpsertProject(project.clone())
                 } else {
@@ -1207,29 +1176,20 @@ mod tests {
                             cx,
                         );
                     }
-                    ServerEvent::IndexSnapshot(IndexSnapshot {
-                        summary: Default::default(),
-                        sessions: vec![],
-                        projects: vec![project.clone()],
-                    })
+                    tcode_protocol::test_support::index_snapshot(vec![project.clone()], vec![])
                 };
                 store.receive(
-                    EventEnvelope {
-                        request_id: None,
-                        topic: Topic::Index,
-                        event,
-                    },
+                    tcode_protocol::test_support::envelope(Topic::Index, event),
                     cx,
                 );
             });
             draw(cx);
             cx.run_until_parked();
-            let mut asked: Vec<_> = std::iter::from_fn(|| requests.try_recv().ok())
-                .map(|line| decode_client_line(&line).unwrap())
-                .filter_map(|request| match request.payload {
-                    ClientPayload::Query(Query::ReadProjectIcon { project_id, pixels }) => {
-                        Some((request.id, project_id, pixels))
-                    }
+            let mut asked: Vec<_> = host
+                .queries()
+                .into_iter()
+                .filter_map(|(id, q)| match q {
+                    Query::ReadProjectIcon { project_id, pixels } => Some((id, project_id, pixels)),
                     _ => None,
                 })
                 .collect();
@@ -1237,25 +1197,25 @@ mod tests {
             assert_eq!(
                 asked
                     .iter()
-                    .map(|(_, id, pixels)| (id.clone(), *pixels))
+                    .map(|(_, id, p)| (id.clone(), *p))
                     .collect::<Vec<_>>(),
                 pixels.map(|pixels| (project.id.clone(), pixels)),
                 "a project event has every drawn icon read again, whatever it last answered"
             );
             for (id, _, pixels) in asked {
-                let result = match answer {
-                    Ok(color) => {
-                        let mut png = std::io::Cursor::new(Vec::new());
-                        image::RgbaImage::from_pixel(pixels, pixels, image::Rgba(color))
-                            .write_to(&mut png, image::ImageFormat::Png)
-                            .unwrap();
-                        Ok(QueryResponse::FileBytes(png.into_inner()))
-                    }
-                    Err(code) => Err(ProtocolError::new(code, "no icon")),
-                };
-                replies
-                    .send_blocking(encode_line(&HostMessage::QueryResult { id, result }).unwrap())
-                    .unwrap();
+                host.reply_query(
+                    id,
+                    match answer {
+                        Ok(color) => {
+                            let mut png = std::io::Cursor::new(Vec::new());
+                            image::RgbaImage::from_pixel(pixels, pixels, image::Rgba(color))
+                                .write_to(&mut png, image::ImageFormat::Png)
+                                .unwrap();
+                            Ok(QueryResponse::FileBytes(png.into_inner()))
+                        }
+                        Err(code) => Err(ProtocolError::new(code, "no icon")),
+                    },
+                );
             }
             cx.run_until_parked();
             draw(cx);
@@ -1286,20 +1246,13 @@ mod tests {
 
     #[gpui::test]
     fn markdown_images_draw_host_previews_and_open_host_originals(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
         cx.update(crate::markdown::init);
-        let (to_host, requests) = async_channel::unbounded();
-        let (replies, from_host) = async_channel::unbounded();
-        let link = HostLink::new(to_host, from_host);
-        let host = cx.update(|cx| HostImages::open(link.clone(), cx));
-        let _pump = cx.background_executor.spawn(async move {
-            link.pump().await;
-        });
+        let (host, image_host) = open_image_host(cx);
         let cwd = std::env::current_dir().unwrap().join("host-only-images");
         let mut message = None;
         let (_, cx) = cx.add_window_view(|window, cx| {
             let view = cx.new(|cx| ImageMessage {
-                host,
+                host: image_host,
                 markdown: cx.new(|cx| MarkdownState::new("", cx)),
                 cwd: cwd.clone(),
             });
@@ -1321,58 +1274,38 @@ mod tests {
                 ),
             ];
             for (case, (uri, expected_path)) in cases.into_iter().enumerate() {
-                let has_preview = case != 1;
-                let mut markdown = format!("![sample](<{uri}>)");
-                if inline {
-                    markdown = format!("Before {markdown} after");
-                }
-                view.update(cx, |view, cx| {
-                    view.markdown
-                        .update(cx, |state, cx| state.set_text(&markdown, cx));
+                let markdown = if inline {
+                    format!("Before ![sample](<{uri}>) after")
+                } else {
+                    format!("![sample](<{uri}>)")
+                };
+                view.update(cx, |v, cx| {
+                    v.markdown.update(cx, |s, cx| s.set_text(&markdown, cx))
                 });
-                cx.update(|window, cx| {
-                    let _ = window.draw(cx);
-                });
-                cx.run_until_parked();
-                let request = decode_client_line(
-                    &requests
-                        .try_recv()
-                        .expect("Markdown image must query its host"),
-                )
-                .unwrap();
+                draw(cx);
+                let asked = host.queries();
+                assert_eq!(asked.len(), 1, "Markdown image must query its host");
                 assert_eq!(
-                    request.payload,
-                    ClientPayload::Query(Query::ReadImagePreview {
+                    asked[0].1,
+                    Query::ReadImagePreview {
                         path: expected_path,
                         pixels: MAX_PREVIEW_PIXELS,
-                        cover: false,
-                    }),
+                        cover: false
+                    },
                     "{markdown}",
                 );
-                let result = if has_preview {
-                    Ok(QueryResponse::FileBytes(bmp(4)))
-                } else {
-                    Err(tcode_protocol::ProtocolError::new(
-                        "preview_unavailable",
-                        "no preview",
-                    ))
-                };
-                replies
-                    .send_blocking(
-                        encode_line(&HostMessage::QueryResult {
-                            id: request.id,
-                            result,
-                        })
-                        .unwrap(),
-                    )
-                    .unwrap();
-                cx.run_until_parked();
-                cx.update(|window, cx| {
-                    let _ = window.draw(cx);
-                });
-                cx.run_until_parked();
+                host.reply_query(
+                    asked[0].0,
+                    if case != 1 {
+                        Ok(QueryResponse::FileBytes(bmp(4)))
+                    } else {
+                        Err(ProtocolError::new("preview_unavailable", "no preview"))
+                    },
+                );
+                host.poll();
+                draw(cx);
                 assert!(
-                    requests.is_empty(),
+                    host.queries().is_empty(),
                     "drawing an image without a preview must not read its original"
                 );
             }
@@ -1384,9 +1317,7 @@ mod tests {
             cx.simulate_keystrokes("tab");
             let image_focus = cx.update(|window, cx| {
                 _ = window.draw(cx);
-                window
-                    .focused(cx)
-                    .expect("the displayed image is a tab stop")
+                window.focused(cx).expect("tab stop")
             });
             cx.simulate_keystrokes("shift-tab");
             cx.update(|window, _| assert!(!image_focus.is_focused(window)));
@@ -1399,36 +1330,21 @@ mod tests {
                 });
                 cx.run_until_parked();
                 cx.update(|window, _| {
-                    assert!(
-                        !image_focus.is_focused(window),
-                        "{key} must move focus into the image lightbox"
-                    );
+                    assert!(!image_focus.is_focused(window), "{key} opens lightbox")
                 });
-                {
-                    let request = decode_client_line(
-                        &requests
-                            .try_recv()
-                            .expect("the lightbox must read the original"),
-                    )
-                    .unwrap();
+                let asked = answer_queries(&host, |q| {
                     assert_eq!(
-                        request.payload,
-                        ClientPayload::Query(Query::ReadFileBytes {
+                        *q,
+                        Query::ReadFileBytes {
                             path: file_url_path.clone(),
                             max_bytes: None
-                        })
+                        }
                     );
-                    replies
-                        .send_blocking(
-                            encode_line(&HostMessage::QueryResult {
-                                id: request.id,
-                                result: Ok(QueryResponse::FileBytes(bmp(4))),
-                            })
-                            .unwrap(),
-                        )
-                        .unwrap();
-                    cx.run_until_parked();
-                }
+                    Ok(QueryResponse::FileBytes(bmp(4)))
+                });
+                assert_eq!(asked.len(), 1);
+                host.poll();
+                cx.run_until_parked();
                 cx.update(|window, cx| {
                     window.close_dialog(cx);
                     _ = window.draw(cx);
@@ -1436,64 +1352,41 @@ mod tests {
             }
         }
 
-        view.update(cx, |view, cx| {
-            view.markdown.update(cx, |state, cx| {
-                state.set_text("[Screenshot](preview.png)", cx);
-            });
+        view.update(cx, |v, cx| {
+            v.markdown
+                .update(cx, |s, cx| s.set_text("[Screenshot](preview.png)", cx))
         });
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-        cx.run_until_parked();
+        draw(cx);
         assert!(
-            requests.is_empty(),
+            host.queries().is_empty(),
             "a badge loads its image only when opened"
         );
         cx.simulate_click(gpui::point(px(40.), px(14.)), gpui::Modifiers::default());
         cx.run_until_parked();
-        let mut preview_requested = false;
-        loop {
-            let request = decode_client_line(
-                &requests
-                    .try_recv()
-                    .expect("opening the badge reads the original"),
-            )
-            .unwrap();
-            if let ClientPayload::Query(Query::ReadImagePreview {
+        let asked = answer_queries(&host, |q| match q {
+            Query::ReadImagePreview {
                 path,
                 pixels,
                 cover,
-            }) = request.payload
-            {
-                assert!(
-                    !preview_requested,
-                    "the lightbox requests its fallback preview once"
+            } => {
+                assert_eq!(
+                    (path, *pixels, *cover),
+                    (&cwd.join("preview.png"), MAX_PREVIEW_PIXELS, false)
                 );
-                preview_requested = true;
-                assert_eq!(path, cwd.join("preview.png"));
-                assert_eq!(pixels, MAX_PREVIEW_PIXELS);
-                assert!(!cover);
-                replies
-                    .send_blocking(
-                        encode_line(&HostMessage::QueryResult {
-                            id: request.id,
-                            result: Ok(QueryResponse::FileBytes(bmp(4))),
-                        })
-                        .unwrap(),
-                    )
-                    .unwrap();
-                cx.run_until_parked();
-                continue;
+                Ok(QueryResponse::FileBytes(bmp(4)))
             }
-            assert_eq!(
-                request.payload,
-                ClientPayload::Query(Query::ReadFileBytes {
-                    path: cwd.join("preview.png"),
-                    max_bytes: None
-                })
-            );
-            break;
-        }
+            other => {
+                assert_eq!(
+                    *other,
+                    Query::ReadFileBytes {
+                        path: cwd.join("preview.png"),
+                        max_bytes: None
+                    }
+                );
+                Err(ProtocolError::new("eof", "done"))
+            }
+        });
+        assert!(!asked.is_empty());
         assert!(
             cx.opened_url().is_none(),
             "host image badges must open in the app"

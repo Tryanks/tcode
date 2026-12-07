@@ -1,10 +1,19 @@
 use crate::sidebar::row::{RowStatus, StatusKind};
+use crate::test_client::{LiveHost, LocalHostDriver, ScratchDir, ScriptedHost, session_activity};
+use crate::test_frames::{
+    click, click_draw, draw, draw_settled, long_press, resize, resize_phone, tap, touch,
+};
 
 use super::*;
 use agent::ProviderKind;
 use gpui::{TestAppContext, VisualTestContext, size};
 use std::path::PathBuf;
 use tcode_core::project::Project;
+use tcode_protocol::{
+    ClientPayload, CommandResponse, HostingAction, HostingState, IndexSnapshot, IndexSummary,
+    Query, QueryResponse, ServerEvent, SpaceAction, SpaceInfo, Topic, decode_client_line,
+    encode_line,
+};
 use tcode_runtime::pipe::{HostServices, spawn_host};
 use tcode_services::store::SessionStore;
 
@@ -24,13 +33,6 @@ impl SessionsSidebar {
     }
 }
 
-fn draw(cx: &mut VisualTestContext) {
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        _ = window.draw(cx);
-    });
-}
-
 fn session(id: &str, parent_id: Option<&str>) -> SessionMeta {
     let mut meta = SessionMeta::new(ProviderKind::Codex, PathBuf::from("/project"), None);
     meta.id = id.to_string();
@@ -39,54 +41,56 @@ fn session(id: &str, parent_id: Option<&str>) -> SessionMeta {
     meta
 }
 
-struct ScriptedHost {
-    store: Entity<WorkspaceStore>,
-    incoming: async_channel::Sender<String>,
-    _outgoing: async_channel::Receiver<String>,
-    _link: tcode_client::HostLink,
-    _pump: gpui::Task<()>,
+fn scripted_sidebar(
+    cx: &mut TestAppContext,
+    sessions: Vec<SessionMeta>,
+    projects: Vec<Project>,
+    summary: IndexSummary,
+) -> ScriptedHost {
+    let host = ScriptedHost::local(cx);
+    host.seed_settings(Default::default());
+    host.push(
+        Topic::Index,
+        ServerEvent::IndexSnapshot(IndexSnapshot {
+            sessions,
+            projects,
+            summary,
+        }),
+    );
+    host
 }
 
-impl ScriptedHost {
-    fn new(
-        cx: &mut TestAppContext,
-        sessions: Vec<SessionMeta>,
-        project: Project,
-        summary: tcode_protocol::IndexSummary,
-    ) -> Self {
-        use tcode_protocol::{IndexSnapshot, ServerEvent, Topic};
-        let (store, outgoing, incoming, link, pump) =
-            crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
-        crate::test_client::push_event(
-            &incoming,
-            Topic::Settings,
-            ServerEvent::SettingsSnapshot(Default::default()),
-        );
-        crate::test_client::push_event(
-            &incoming,
-            Topic::Index,
-            ServerEvent::IndexSnapshot(IndexSnapshot {
-                sessions,
-                projects: vec![project],
-                summary,
-            }),
-        );
-        Self {
-            store,
-            incoming,
-            _outgoing: outgoing,
-            _link: link,
-            _pump: pump,
+fn ack_commands(
+    host: &ScriptedHost,
+    keep: fn(&Command) -> bool,
+) -> std::sync::Arc<std::sync::Mutex<Vec<Command>>> {
+    let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let host_recorded = recorded.clone();
+    let outgoing = host.outgoing.clone();
+    let incoming = host.incoming.clone();
+    std::thread::spawn(move || {
+        while let Ok(line) = outgoing.recv_blocking() {
+            let message = decode_client_line(&line).unwrap();
+            let reply = match message.payload {
+                ClientPayload::Query(Query::Ping) => tcode_protocol::HostMessage::QueryResult {
+                    id: message.id,
+                    result: Ok(QueryResponse::Pong),
+                },
+                ClientPayload::Command(command) => {
+                    if keep(&command) {
+                        host_recorded.lock().unwrap().push(command);
+                    }
+                    tcode_protocol::HostMessage::Ack {
+                        id: message.id,
+                        result: Ok(CommandResponse::Unit),
+                    }
+                }
+                _ => continue,
+            };
+            let _ = incoming.send_blocking(encode_line(&reply).unwrap());
         }
-    }
-
-    fn send(&self, topic: tcode_protocol::Topic, event: tcode_protocol::ServerEvent) {
-        crate::test_client::push_event(&self.incoming, topic, event);
-    }
-}
-
-fn at_rest() -> tcode_protocol::SessionActivity {
-    crate::test_client::session_activity()
+    });
+    recorded
 }
 
 fn phone_row(sidebar: &SessionsSidebar, id: &str) -> Rc<CompactThreadRow> {
@@ -107,7 +111,6 @@ fn phone_row(sidebar: &SessionsSidebar, id: &str) -> Rc<CompactThreadRow> {
 fn a_phone_row_says_whether_its_thread_works_runs_background_work_or_waits(
     cx: &mut TestAppContext,
 ) {
-    use tcode_protocol::{IndexSummary, ServerEvent, Topic};
     #[derive(Clone, Copy, PartialEq)]
     enum Doing {
         Turn,
@@ -136,7 +139,7 @@ fn a_phone_row_says_whether_its_thread_works_runs_background_work_or_waits(
                     },
                     ..Default::default()
                 },
-                ..at_rest()
+                ..session_activity()
             },
         )]),
         ..Default::default()
@@ -144,25 +147,25 @@ fn a_phone_row_says_whether_its_thread_works_runs_background_work_or_waits(
     let project = Project::from_root(PathBuf::from("/project"));
     let mut meta = session("background", None);
     meta.project_id = Some(project.id.clone());
-    let host = ScriptedHost::new(cx, vec![meta], project, summary(Doing::Background));
+    let host = scripted_sidebar(cx, vec![meta], vec![project], summary(Doing::Background));
     let store = host.store.clone();
     store.update(cx, |store, cx| store.show_alone("background".into(), cx));
     let window_state = cx.new(|_| WindowState::default().with_compact(true));
     let (sidebar, cx) = cx.add_window_view(|_, cx| {
         SessionsSidebar::new(vec![store.clone()], window_state.clone(), cx)
     });
-    cx.simulate_resize(size(px(393.), px(852.)));
+    resize_phone(cx);
     for (doing, expected) in [
         (Doing::Background, StatusKind::Background),
         (Doing::Turn, StatusKind::Working),
         (Doing::Watch, StatusKind::Waiting),
     ] {
-        host.send(
+        host.push(
             Topic::Index,
             ServerEvent::IndexSummaryReplaced(summary(doing)),
         );
         cx.run_until_parked();
-        cx.run_until_parked();
+        draw(cx);
         draw(cx);
         assert!(cx.debug_bounds("compact-row-background").is_some());
         sidebar.read_with(cx, |sidebar, _| {
@@ -194,16 +197,16 @@ fn a_lead_row_names_its_waiting_agent_after_a_whole_verb(cx: &mut TestAppContext
     });
     let waiting = tcode_protocol::SessionActivity {
         waiting_for_input: true,
-        ..at_rest()
+        ..session_activity()
     };
-    let summary = tcode_protocol::IndexSummary {
+    let summary = IndexSummary {
         activity: HashMap::from([
             ("agent-short".into(), waiting.clone()),
             ("agent-long".into(), waiting),
         ]),
         ..Default::default()
     };
-    let host = ScriptedHost::new(cx, sessions.to_vec(), project, summary);
+    let host = scripted_sidebar(cx, sessions.to_vec(), vec![project], summary);
     let store = host.store.clone();
     let window_state = cx.new(|_| WindowState::default());
     let (sidebar, cx) = cx.add_window_view(|_, cx| {
@@ -212,7 +215,7 @@ fn a_lead_row_names_its_waiting_agent_after_a_whole_verb(cx: &mut TestAppContext
     for (compact, width, row) in [(false, 320., "sidebar-thread"), (true, 393., "compact-row")] {
         window_state.update(cx, |state, cx| state.set_compact(compact, cx));
         cx.simulate_resize(size(px(width), px(800.)));
-        crate::test_frames::draw_settled(cx);
+        draw_settled(cx);
         let bounds = |selector: String, cx: &mut VisualTestContext| {
             cx.debug_bounds(selector.clone().leak())
                 .unwrap_or_else(|| panic!("{selector} is drawn"))
@@ -265,9 +268,9 @@ fn a_lead_row_names_its_waiting_agent_after_a_whole_verb(cx: &mut TestAppContext
 
 struct TestHost {
     store: Entity<WorkspaceStore>,
-    driver: crate::store::tests::LocalHostDriver,
+    driver: LocalHostDriver,
     host: tcode_runtime::pipe::SpawnedHost,
-    root: PathBuf,
+    _root: ScratchDir,
 }
 
 impl TestHost {
@@ -278,29 +281,23 @@ impl TestHost {
         threads: &[(&str, u64)],
     ) -> Self {
         let (host, root) = Self::host(name, threads);
-        let driver = crate::store::tests::LocalHostDriver::new(&host);
+        let driver = LocalHostDriver::new(&host);
         Self::attach(cx, host, driver, attachment, root)
     }
 
-    fn host(name: &str, threads: &[(&str, u64)]) -> (tcode_runtime::pipe::SpawnedHost, PathBuf) {
-        let root = crate::store::tests::scratch_root(name);
-        let session_store = SessionStore::open_at(root.clone()).unwrap();
-        let project = Project::from_root(root.clone());
-        let sessions: Vec<SessionMeta> = threads
-            .iter()
-            .map(|(id, at)| {
-                let mut meta = SessionMeta::new(ProviderKind::Codex, root.clone(), None);
-                meta.project_id = Some(project.id.clone());
-                meta.id = (*id).into();
-                meta.title = (*id).into();
-                meta.created_at = *at;
-                meta.updated_at = *at;
-                meta
-            })
-            .collect();
+    fn host(name: &str, threads: &[(&str, u64)]) -> (tcode_runtime::pipe::SpawnedHost, ScratchDir) {
+        let root = ScratchDir::new(name);
+        let session_store = SessionStore::open_at(root.0.clone()).unwrap();
+        let project = Project::from_root(root.0.clone());
         session_store.upsert_project(&project).unwrap();
-        for meta in &sessions {
-            session_store.upsert_meta(meta).unwrap();
+        for (id, at) in threads {
+            let mut meta = SessionMeta::new(ProviderKind::Codex, root.0.clone(), None);
+            meta.project_id = Some(project.id.clone());
+            meta.id = (*id).into();
+            meta.title = (*id).into();
+            meta.created_at = *at;
+            meta.updated_at = *at;
+            session_store.upsert_meta(&meta).unwrap();
         }
         let host =
             spawn_host(session_store, HostServices::default()).expect("spawn sidebar test host");
@@ -310,9 +307,9 @@ impl TestHost {
     fn attach(
         cx: &mut TestAppContext,
         host: tcode_runtime::pipe::SpawnedHost,
-        mut driver: crate::store::tests::LocalHostDriver,
+        mut driver: LocalHostDriver,
         attachment: crate::store::WorkspaceAttachment,
-        root: PathBuf,
+        root: ScratchDir,
     ) -> Self {
         let store = cx.new(|cx| {
             WorkspaceStore::new_attached(driver.link.clone(), attachment, None, None, cx)
@@ -324,7 +321,7 @@ impl TestHost {
             store,
             driver,
             host,
-            root,
+            _root: root,
         }
     }
 
@@ -347,7 +344,7 @@ impl TestHost {
             },
             tcode_client::attachment::AttachmentPolicy::network(),
         );
-        let driver = crate::store::tests::LocalHostDriver::from_link(tcode_client::HostLink::new(
+        let driver = LocalHostDriver::from_link(tcode_client::HostLink::new(
             connection.to_host,
             connection.from_host,
         ));
@@ -373,7 +370,6 @@ impl TestHost {
             .link
             .set_connection_state(tcode_client::ConnectionState::Connected { path: None });
         self.driver.shutdown(cx, &self.host);
-        let _ = std::fs::remove_dir_all(self.root);
     }
 }
 
@@ -401,77 +397,41 @@ fn sidebar_over_two_hosts<'a>(
     let sidebar = cx.new(|cx| SessionsSidebar::new(stores, window_state.clone(), cx));
     let (_, cx) =
         cx.add_window_view(|window, cx| gpui_base::Root::new(sidebar.clone(), window, cx));
-    cx.simulate_resize(size(px(320.), px(height)));
-    crate::test_frames::draw_settled(cx);
+    resize(cx, 320., height);
+    draw_settled(cx);
     (sidebar, window_state, a, b, cx)
 }
 
 #[gpui::test]
 fn canceling_inline_rename_on_the_phone_discards_the_unsaved_title(cx: &mut TestAppContext) {
-    cx.update(crate::test_client::init);
     cx.update(crate::window_seam::force_mobile_layout);
-    let root = crate::store::tests::scratch_root("sidebar-rename-test");
-    let session_store = SessionStore::open_at(root.clone()).unwrap();
-    let project = Project::from_root(root.clone());
-    let mut meta = SessionMeta::new(ProviderKind::Codex, root.clone(), None);
-    meta.project_id = Some(project.id.clone());
-    meta.title = "Original title".into();
-    meta.id = "rename-thread".into();
-    session_store.upsert_project(&project).unwrap();
-    session_store.upsert_meta(&meta).unwrap();
-    let host = spawn_host(session_store, HostServices::default()).expect("spawn sidebar test host");
-    let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            driver.link.clone(),
-            crate::store::WorkspaceAttachment::Local,
-            None,
-            None,
-            cx,
-        )
+    let mut live = LiveHost::new(cx, "sidebar-rename-test", |session_store, root| {
+        let project = Project::from_root(root.to_path_buf());
+        let mut meta = SessionMeta::new(ProviderKind::Codex, root.to_path_buf(), None);
+        meta.project_id = Some(project.id.clone());
+        meta.title = "Original title".into();
+        meta.id = "rename-thread".into();
+        session_store.upsert_project(&project).unwrap();
+        session_store.upsert_meta(&meta).unwrap();
     });
-    driver.wait_until(cx, "sidebar baseline", |cx| {
-        store.read_with(cx, |store, _| store.baseline_ready())
-    });
-
+    let store = live.store.clone();
     let window_state = cx.new(|_| WindowState::default());
     let sidebar = cx.new(|cx| SessionsSidebar::new(vec![store.clone()], window_state.clone(), cx));
     let (_, cx) =
         cx.add_window_view(|window, cx| gpui_base::Root::new(sidebar.clone(), window, cx));
-    let cx: &mut VisualTestContext = cx;
-    cx.simulate_resize(size(px(360.), px(800.)));
     window_state.update(cx, |state, cx| {
         state.set_compact(true, cx);
         state.go(crate::window_state::Destination::Threads, cx);
     });
-    draw(cx);
-    let row = cx.debug_bounds("compact-row-rename-thread").unwrap();
-    let trigger = row.center();
-    let touch = |cx: &mut VisualTestContext, phase, position| {
-        cx.simulate_event(gpui::TouchEvent {
-            id: gpui::TouchId(1),
-            phase,
-            position,
-            predicted_position: None,
-            force: None,
-        });
-        draw(cx);
-    };
-    touch(cx, gpui::TouchPhase::Started, trigger);
-    cx.executor().advance_clock(
-        gpui::GestureTuning::default().long_press_duration + std::time::Duration::from_millis(1),
-    );
-    cx.run_until_parked();
-    draw(cx);
-    touch(cx, gpui::TouchPhase::Ended, trigger);
-    crate::test_frames::draw_settled(cx);
+    resize(cx, 360., 800.);
+    long_press(cx, "compact-row-rename-thread");
+    draw_settled(cx);
     let rename = cx
         .debug_bounds("menu-item-0")
         .expect("thread menu opens")
         .center();
-    touch(cx, gpui::TouchPhase::Started, rename);
-    touch(cx, gpui::TouchPhase::Ended, rename);
-    crate::test_frames::draw_settled(cx);
+    tap(cx, 1, rename);
+    draw_settled(cx);
     cx.simulate_input("Edited");
     assert_eq!(
         sidebar.read_with(cx, |sidebar, cx| sidebar
@@ -496,8 +456,7 @@ fn canceling_inline_rename_on_the_phone_discards_the_unsaved_title(cx: &mut Test
             .unwrap()
             .center()
     });
-    touch(cx, gpui::TouchPhase::Started, caret);
-    touch(cx, gpui::TouchPhase::Ended, caret);
+    tap(cx, 1, caret);
     assert_eq!(
         window_state.read_with(cx, |state, _| state.destination()),
         crate::window_state::Destination::Threads,
@@ -536,7 +495,7 @@ fn canceling_inline_rename_on_the_phone_discards_the_unsaved_title(cx: &mut Test
     cx.update(|_, cx| {
         assert!(sidebar.read(cx).renaming.is_none());
     });
-    driver.round_trip(cx);
+    live.round_trip(cx);
     assert_eq!(
         store.read_with(cx, |store, _| store
             .thread_meta("rename-thread")
@@ -545,77 +504,38 @@ fn canceling_inline_rename_on_the_phone_discards_the_unsaved_title(cx: &mut Test
         "the host keeps the title the rename never saved"
     );
 
-    driver.shutdown(cx, &host);
-    let _ = std::fs::remove_dir_all(root);
+    live.shutdown(cx);
 }
 
 #[gpui::test]
 fn dismissing_a_phone_rows_menu_keeps_the_selection_and_the_next_tap_opens(
     cx: &mut TestAppContext,
 ) {
-    use gpui::{PlatformInput, TouchEvent, TouchId, TouchPhase};
-    cx.update(crate::test_client::init);
-    let root = crate::store::tests::scratch_root("menu-selection");
-    let disk = SessionStore::open_at(root.clone()).unwrap();
-    let project = Project::from_root(root.clone());
-    let sessions: Vec<_> = (0..12)
-        .map(|index| {
+    let live = LiveHost::new(cx, "menu-selection", |disk, root| {
+        let project = Project::from_root(root.to_path_buf());
+        disk.upsert_project(&project).unwrap();
+        for index in 0..12 {
             let mut meta = session(&format!("menu-{index}"), None);
             meta.project_id = Some(project.id.clone());
             meta.updated_at = 1000 - index;
             meta.created_at = meta.updated_at;
-            meta
-        })
-        .collect();
-    disk.upsert_project(&project).unwrap();
-    for meta in &sessions {
-        disk.upsert_meta(meta).unwrap();
-    }
-    let host = spawn_host(disk, HostServices::default()).unwrap();
-    let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            driver.link.clone(),
-            crate::store::WorkspaceAttachment::Local,
-            None,
-            None,
-            cx,
-        )
+            disk.upsert_meta(&meta).unwrap();
+        }
     });
-    crate::store::tests::place_shown_threads(&store, cx);
-    driver.wait_until(cx, "sidebar baseline", |cx| {
-        store.read_with(cx, |store, _| store.baseline_ready())
-    });
+    let store = live.store.clone();
     let navigation = cx.new(|_| WindowState::default().with_compact(true));
     let (_, cx) = cx
         .add_window_view(|_, cx| SessionsSidebar::new(vec![store.clone()], navigation.clone(), cx));
-    cx.simulate_resize(size(px(393.), px(852.)));
-    draw(cx);
-    driver.shutdown(cx, &host);
+    resize_phone(cx);
+    live.shutdown(cx);
     draw(cx);
     let a = cx.debug_bounds("compact-row-menu-0").unwrap();
     let b = cx.debug_bounds("compact-row-menu-8").unwrap();
-    let send = |cx: &mut VisualTestContext, id, phase, position| {
-        cx.update(|window, cx| {
-            window.dispatch_event(
-                PlatformInput::Touch(TouchEvent {
-                    id: TouchId(id),
-                    phase,
-                    position,
-                    predicted_position: None,
-                    force: None,
-                }),
-                cx,
-            );
-        })
-    };
-    send(cx, 1, TouchPhase::Started, a.center());
-    cx.run_until_parked();
+    touch(cx, 1, gpui::TouchPhase::Started, a.center());
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(801));
     cx.run_until_parked();
-    send(cx, 1, TouchPhase::Ended, a.center());
-    draw(cx);
+    touch(cx, 1, gpui::TouchPhase::Ended, a.center());
     let menu = cx
         .debug_bounds("tcode-popup-menu")
         .expect("long press opens menu");
@@ -623,9 +543,8 @@ fn dismissing_a_phone_rows_menu_keeps_the_selection_and_the_next_tap_opens(
     assert!(!menu.contains(&outside));
     let selected = store.read_with(cx, |store, _| store.open_threads());
     let destination = navigation.read_with(cx, |state, _| state.destination());
-    send(cx, 2, TouchPhase::Started, outside);
-    send(cx, 2, TouchPhase::Ended, outside);
-    crate::test_frames::draw_settled(cx);
+    tap(cx, 2, outside);
+    draw_settled(cx);
     assert!(cx.debug_bounds("tcode-popup-menu").is_none());
     assert_eq!(
         store.read_with(cx, |store, _| store.open_threads()),
@@ -635,14 +554,12 @@ fn dismissing_a_phone_rows_menu_keeps_the_selection_and_the_next_tap_opens(
         navigation.read_with(cx, |state, _| state.destination()),
         destination
     );
-    send(cx, 3, TouchPhase::Started, b.center());
-    send(cx, 3, TouchPhase::Ended, b.center());
-    crate::test_frames::draw_settled(cx);
+    tap(cx, 3, b.center());
+    draw_settled(cx);
     assert_eq!(
         store.read_with(cx, |store, _| store.open_threads()),
         ["menu-8"]
     );
-    let _ = std::fs::remove_dir_all(root);
 }
 
 fn compact_list_has_project_headers(
@@ -652,7 +569,7 @@ fn compact_list_has_project_headers(
 ) -> bool {
     use tcode_client::host::ClientHost as _;
     cx.update(crate::test_client::init);
-    let root = crate::store::tests::scratch_root(&format!("sidebar-{projects}-project"));
+    let root = ScratchDir::new(&format!("sidebar-{projects}-project"));
     let device = || tcode_traverse::NativeClientHost::new(root.join("device"), "phone");
     let client: std::rc::Rc<dyn tcode_client::host::ClientHost> = std::rc::Rc::new(device());
     cx.update(|cx| DevicePreferences::install(client, cx));
@@ -670,7 +587,7 @@ fn compact_list_has_project_headers(
             })
         })
         .collect();
-    let disk = SessionStore::open_at(root.clone()).unwrap();
+    let disk = SessionStore::open_at(root.0.clone()).unwrap();
     for (index, project) in seeded.iter().enumerate() {
         let mut meta = session(&format!("thread-{index}"), None);
         meta.project_id = Some(project.id.clone());
@@ -688,28 +605,15 @@ fn compact_list_has_project_headers(
     )
     .expect("spawn sidebar test host");
 
-    let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            driver.link.clone(),
-            crate::store::WorkspaceAttachment::Local,
-            None,
-            None,
-            cx,
-        )
-    });
-    driver.wait_until(cx, "sidebar baseline", |cx| {
-        store.read_with(cx, |store, _| store.baseline_ready())
-    });
+    let mut driver = LocalHostDriver::new(&host);
+    let store = driver.workspace(cx);
     let window_state = cx.new(|_| WindowState::default().with_compact(true));
     let (sidebar, cx) =
         cx.add_window_view(|_, cx| SessionsSidebar::new(vec![store.clone()], window_state, cx));
-    let cx: &mut VisualTestContext = cx;
-    cx.simulate_resize(size(px(393.), px(852.)));
     sidebar.update(cx, |_, cx| {
         cx.notify();
     });
-    draw(cx);
+    resize_phone(cx);
     assert!(
         cx.debug_bounds("compact-thread-list").is_some(),
         "the seeded threads are listed"
@@ -741,15 +645,13 @@ fn compact_list_has_project_headers(
             "the later thread leads across projects"
         );
     }
-    let toggle = cx.debug_bounds("compact-layout-toggle").unwrap();
-    cx.simulate_click(toggle.center(), gpui::Modifiers::default());
-    draw(cx);
+    click_draw(cx, "compact-layout-toggle");
     assert_eq!(
         device().load_preferences().unwrap().sidebar_layout,
         Some(SidebarLayout::Grouped),
         "the actual header action persists this device's choice"
     );
-    crate::test_frames::draw_settled(cx);
+    draw_settled(cx);
     let headers = cx.debug_bounds("compact-group-header").is_some();
     if quick_chat {
         assert!(store.read_with(cx, |store, _| {
@@ -765,8 +667,7 @@ fn compact_list_has_project_headers(
     }
     if projects > 1 {
         for collapsed in [true, false] {
-            let header = cx.debug_bounds("compact-group-header").unwrap();
-            cx.simulate_click(header.center(), gpui::Modifiers::default());
+            click(cx, "compact-group-header");
             driver.wait_until(cx, "the project toggle to reach the replica", |cx| {
                 store.read_with(cx, |store, _| {
                     seeded
@@ -774,7 +675,7 @@ fn compact_list_has_project_headers(
                         .any(|project| store.is_project_collapsed(&project.id))
                 }) == collapsed
             });
-            crate::test_frames::draw_settled(cx);
+            draw_settled(cx);
             let visible = ["compact-row-thread-0", "compact-row-thread-1"]
                 .into_iter()
                 .filter(|selector| cx.debug_bounds(selector).is_some())
@@ -788,7 +689,6 @@ fn compact_list_has_project_headers(
     }
 
     driver.shutdown(cx, &host);
-    let _ = std::fs::remove_dir_all(root);
     headers
 }
 
@@ -810,41 +710,17 @@ fn compact_recent_orders_projects_and_switches_to_persisted_grouped_view(cx: &mu
 
 #[gpui::test]
 fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestAppContext) {
-    use tcode_protocol::{
-        ClientPayload, CommandResponse, EventEnvelope, HostMessage, HostingAction, HostingState,
-        IndexSnapshot, Query, QueryResponse, ServerEvent, SpaceAction, SpaceInfo, Topic,
-        decode_client_line, encode_line,
-    };
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    let (store, outgoing, incoming, _link, _pump) = crate::test_client::scripted_store(
-        crate::store::WorkspaceAttachment::Remote {
-            host_id: "studio".into(),
-            host_name: "Studio".into(),
-        },
-        cx,
-    );
+    let host = ScriptedHost::remote("studio", "Studio", cx);
+    let store = host.store.clone();
     cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
     let mut project = Project::from_root(PathBuf::from("/a"));
     project.id = "a".into();
     let mut thread = session("thread", None);
     thread.project_id = Some(project.id.clone());
-    for (topic, event) in [
-        (
-            Topic::Settings,
-            ServerEvent::SettingsSnapshot(Default::default()),
-        ),
-        (
-            Topic::Index,
-            ServerEvent::IndexSnapshot(IndexSnapshot {
-                summary: Default::default(),
-                sessions: vec![thread],
-                projects: vec![project],
-            }),
-        ),
-    ] {
-        crate::test_client::push_event(&incoming, topic, event);
-    }
+    host.seed_settings(Default::default());
+    host.seed_index(vec![project], vec![thread]);
     let window_state = cx.new(|_| WindowState::default());
     let (sidebar, cx) =
         cx.add_window_view(|_, cx| SessionsSidebar::new(vec![store.clone()], window_state, cx));
@@ -856,9 +732,7 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestApp
     let mut serve = |cx: &mut VisualTestContext| {
         for _ in 0..4 {
             cx.run_until_parked();
-            cx.run_until_parked();
-            while let Ok(line) = outgoing.try_recv() {
-                let message = decode_client_line(&line).unwrap();
+            for message in host.drain_outgoing() {
                 let state = |shared: &Vec<String>, hidden: bool| HostingState {
                     created_space_id: None,
                     spaces: vec![SpaceInfo {
@@ -882,15 +756,15 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestApp
                     traverse: vec![],
                     group: None,
                 };
-                let reply = match message.payload {
+                match message.payload {
                     ClientPayload::Subscribe(subscription)
                         if subscription.topic == Topic::Hosting =>
                     {
-                        HostMessage::Event(EventEnvelope {
-                            request_id: Some(message.id),
-                            topic: Topic::Hosting,
-                            event: ServerEvent::HostingReplaced(Box::new(state(&shared, hidden))),
-                        })
+                        host.push_req(
+                            message.id,
+                            Topic::Hosting,
+                            ServerEvent::HostingReplaced(Box::new(state(&shared, hidden))),
+                        );
                     }
                     ClientPayload::Query(Query::Hosting { action }) => {
                         match action {
@@ -906,18 +780,16 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestApp
                             }) => hidden = next,
                             _ => {}
                         }
-                        HostMessage::QueryResult {
-                            id: message.id,
-                            result: Ok(QueryResponse::Hosting(state(&shared, hidden))),
-                        }
+                        host.reply_query(
+                            message.id,
+                            Ok(QueryResponse::Hosting(state(&shared, hidden))),
+                        );
                     }
-                    ClientPayload::Subscribe(_) | ClientPayload::Command(_) => HostMessage::Ack {
-                        id: message.id,
-                        result: Ok(CommandResponse::Unit),
-                    },
-                    _ => continue,
-                };
-                incoming.try_send(encode_line(&reply).unwrap()).unwrap();
+                    ClientPayload::Subscribe(_) | ClientPayload::Command(_) => {
+                        host.ack(message.id, Ok(CommandResponse::Unit));
+                    }
+                    _ => {}
+                }
             }
         }
         draw(cx);
@@ -941,7 +813,7 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestApp
     assert!(cx.debug_bounds("sidebar-thread-thread").is_some());
     cx.update(|_, cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Flat, cx));
     serve(cx);
-    crate::test_frames::draw_settled(cx);
+    draw_settled(cx);
     assert!(
         cx.debug_bounds("sidebar-thread-thread").is_some(),
         "sharing alone keeps a project in the threads view"
@@ -960,7 +832,7 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestApp
         })
         .detach();
     serve(cx);
-    crate::test_frames::draw_settled(cx);
+    draw_settled(cx);
     assert!(
         cx.debug_bounds("sidebar-thread-thread").is_none(),
         "the threads view leaves a hiding space's projects out"
@@ -976,7 +848,7 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestApp
     );
     cx.update(|_, cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
     serve(cx);
-    crate::test_frames::draw_settled(cx);
+    draw_settled(cx);
     assert!(cx.debug_bounds("project-shared-a").is_none());
     drop(serve);
     assert_eq!(asked, [vec!["a".to_string()], vec![]]);
@@ -984,11 +856,6 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestApp
 
 #[gpui::test]
 fn the_grouped_list_keeps_the_readers_place_as_threads_change(cx: &mut TestAppContext) {
-    use tcode_protocol::{IndexSnapshot, ServerEvent, Topic};
-    let (store, _outgoing, incoming, _link, _pump) =
-        crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
-    cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
-    let send = |topic, event| crate::test_client::push_event(&incoming, topic, event);
     let mut project = Project::from_root(PathBuf::from("/project"));
     project.id = "project".into();
     let mut sessions = (0..60)
@@ -1006,32 +873,20 @@ fn the_grouped_list_keeps_the_readers_place_as_threads_change(cx: &mut TestAppCo
     other_thread.project_id = Some(other.id.clone());
     other_thread.updated_at = 1;
     sessions.push(other_thread.clone());
-    let snapshot = |sessions: &Vec<SessionMeta>| {
-        ServerEvent::IndexSnapshot(IndexSnapshot {
-            summary: Default::default(),
-            sessions: sessions.clone(),
-            projects: vec![project.clone(), other.clone()],
-        })
-    };
-    send(
-        Topic::Settings,
-        ServerEvent::SettingsSnapshot(Default::default()),
+    let host = scripted_sidebar(
+        cx,
+        sessions.clone(),
+        vec![project.clone(), other.clone()],
+        Default::default(),
     );
-    send(Topic::Index, snapshot(&sessions));
+    cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
+    let store = host.store.clone();
     store.update(cx, |store, cx| store.show_alone("virtual-0".into(), cx));
     let window_state = cx.new(|_| WindowState::default());
     let (sidebar, cx) =
         cx.add_window_view(|_, cx| SessionsSidebar::new(vec![store.clone()], window_state, cx));
-    cx.run_until_parked();
-    cx.run_until_parked();
-    cx.simulate_resize(size(px(300.), px(800.)));
-    sidebar.update(cx, |_, cx| {
-        cx.notify();
-    });
-    draw(cx);
-    let more = cx.debug_bounds("show-more-project").unwrap();
-    cx.simulate_click(more.center(), gpui::Modifiers::default());
-    crate::test_frames::draw_settled(cx);
+    resize(cx, 300., 800.);
+    click(cx, "show-more-project");
 
     let far_row = |sidebar: &SessionsSidebar| {
         sidebar
@@ -1056,8 +911,7 @@ fn the_grouped_list_keeps_the_readers_place_as_threads_change(cx: &mut TestAppCo
     newer.created_at = 2_000;
     sessions.insert(0, newer);
     let apply = |sessions: &Vec<SessionMeta>, cx: &mut VisualTestContext| {
-        send(Topic::Index, snapshot(sessions));
-        cx.run_until_parked();
+        host.seed_index(vec![project.clone(), other.clone()], sessions.clone());
         cx.run_until_parked();
         draw(cx);
     };
@@ -1112,12 +966,9 @@ fn the_grouped_list_keeps_the_readers_place_as_threads_change(cx: &mut TestAppCo
 }
 
 struct ShelfHost {
-    store: Entity<WorkspaceStore>,
-    incoming: async_channel::Sender<String>,
+    host: ScriptedHost,
     window_state: Entity<WindowState>,
     sidebar: Entity<SessionsSidebar>,
-    _link: tcode_client::HostLink,
-    _pump: gpui::Task<()>,
     _outside: gpui::Task<()>,
 }
 
@@ -1128,51 +979,34 @@ fn new_sidebar_shelf<'a>(
     selected: &str,
     before_seed: impl FnOnce(&Entity<WorkspaceStore>, &mut TestAppContext),
 ) -> (ShelfHost, &'a mut VisualTestContext) {
-    let (store, outgoing, incoming, _link, _pump) =
-        crate::test_client::unseeded_store(crate::store::WorkspaceAttachment::Local, cx);
+    let host = ScriptedHost::unseeded(crate::store::WorkspaceAttachment::Local, cx);
     let (index, outside) = crate::store::tests::host_index(sessions, projects, Default::default());
-    let _outside =
-        crate::store::tests::answer_outside_index(cx, outgoing, incoming.clone(), outside);
-    crate::shell::tests::shell_behind(&store, cx);
-    before_seed(&store, cx);
-    crate::store::tests::seed_full_scope(&store, &incoming, Vec::new(), cx);
-    for (topic, event) in [
-        (
-            tcode_protocol::Topic::Settings,
-            tcode_protocol::ServerEvent::SettingsSnapshot(Default::default()),
-        ),
-        (
-            tcode_protocol::Topic::Index,
-            tcode_protocol::ServerEvent::IndexSnapshot(index),
-        ),
-    ] {
-        crate::test_client::push_event(&incoming, topic, event);
-    }
-    store.update(cx, |store, cx| store.show_thread(selected.into(), cx));
+    let _outside = crate::store::tests::answer_outside_index(
+        cx,
+        host.outgoing.clone(),
+        host.incoming.clone(),
+        outside,
+    );
+    crate::shell::tests::shell_behind(&host.store, cx);
+    before_seed(&host.store, cx);
+    crate::store::tests::seed_full_scope(&host.store, &host.incoming, Vec::new(), cx);
+    host.seed_settings(Default::default());
+    host.push(Topic::Index, ServerEvent::IndexSnapshot(index));
+    host.store
+        .update(cx, |store, cx| store.show_thread(selected.into(), cx));
     let window_state = cx.new(|_| WindowState::default());
     let (sidebar, cx) = cx.add_window_view(|_, cx| {
-        SessionsSidebar::new(vec![store.clone()], window_state.clone(), cx)
+        SessionsSidebar::new(vec![host.store.clone()], window_state.clone(), cx)
     });
     (
         ShelfHost {
-            store,
-            incoming,
+            host,
             window_state,
             sidebar,
-            _link,
-            _pump,
             _outside,
         },
         cx,
     )
-}
-
-fn click_and_draw(cx: &mut VisualTestContext, selector: &'static str) {
-    let bounds = cx.debug_bounds(selector).unwrap();
-    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
-    draw(cx);
-    cx.run_until_parked();
-    draw(cx);
 }
 
 #[gpui::test]
@@ -1206,7 +1040,7 @@ fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_ro
         "settled-39",
         |_, _| {},
     );
-    let (store, window_state, sidebar) = (&shelf.store, &shelf.window_state, &shelf.sidebar);
+    let (store, window_state, sidebar) = (&shelf.host.store, &shelf.window_state, &shelf.sidebar);
     store.update(cx, |store, cx| store.open_thread("settled-39", cx));
     cx.simulate_resize(size(px(393.), px(6000.)));
     for compact in [false, true] {
@@ -1259,15 +1093,15 @@ fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_ro
         };
         verify(cx, 0);
         assert!(cx.debug_bounds(selector("settled-0")).is_none());
-        click_and_draw(cx, "settled-recent");
+        click_draw(cx, "settled-recent");
         verify(cx, 10);
         assert!(cx.debug_bounds(selector("settled-10")).is_none());
-        click_and_draw(cx, "settled-more-recent");
+        click_draw(cx, "settled-more-recent");
         verify(cx, 35);
         assert!(cx.debug_bounds(selector("settled-35")).is_none());
-        click_and_draw(cx, "settled-recent");
+        click_draw(cx, "settled-recent");
         verify(cx, 0);
-        click_and_draw(cx, "settled-recent");
+        click_draw(cx, "settled-recent");
         verify(cx, 10);
         if !compact {
             sidebar.update(cx, |sidebar, cx| {
@@ -1289,7 +1123,7 @@ fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_ro
             });
             draw(cx);
             verify(cx, 0);
-            click_and_draw(cx, "settled-recent");
+            click_draw(cx, "settled-recent");
         }
         verify(cx, 10);
     }
@@ -1319,7 +1153,7 @@ fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut Tes
     let (shelf, cx) = new_sidebar_shelf(cx, sessions, vec![project], "settled-20", |store, cx| {
         crate::store::tests::place_shown_threads(store, cx);
     });
-    let (store, incoming, sidebar) = (&shelf.store, &shelf.incoming, &shelf.sidebar);
+    let (store, incoming, sidebar) = (&shelf.host.store, &shelf.host.incoming, &shelf.sidebar);
     cx.run_until_parked();
     cx.run_until_parked();
     cx.simulate_resize(size(px(393.), px(852.)));
@@ -1408,7 +1242,6 @@ fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut Tes
 
 #[gpui::test]
 fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
-    use tcode_protocol::{ServerEvent, Topic};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     cx.update(|cx| cx.set_reduce_motion(true));
@@ -1451,16 +1284,9 @@ fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
     let (shelf, cx) = new_sidebar_shelf(cx, sessions, projects.to_vec(), "mixed-a", |_, cx| {
         cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx))
     });
-    let (store, incoming, window_state, sidebar) = (
-        &shelf.store,
-        &shelf.incoming,
-        &shelf.window_state,
-        &shelf.sidebar,
-    );
-    let send = |topic, event| crate::test_client::push_event(incoming, topic, event);
+    let (store, window_state, sidebar) = (&shelf.host.store, &shelf.window_state, &shelf.sidebar);
     cx.run_until_parked();
-    cx.run_until_parked();
-    cx.simulate_resize(size(px(393.), px(2000.)));
+    resize(cx, 393., 2000.);
     let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
     let lead = |open: bool| {
         let mut rows = ids(&["lead-pinned"]);
@@ -1485,13 +1311,6 @@ fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
             .chain(mixed.clone())
             .chain(many(shown, many_open))
             .collect::<Vec<_>>()
-    };
-    let click = |cx: &mut VisualTestContext, selector: &'static str| {
-        let bounds = cx.debug_bounds(selector).unwrap();
-        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
-        crate::test_frames::draw_settled(cx);
-        cx.run_until_parked();
-        crate::test_frames::draw_settled(cx);
     };
     for compact in [false, true] {
         store.update(cx, |store, cx| store.show_thread("mixed-a".into(), cx));
@@ -1562,13 +1381,13 @@ fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
             .is_some()
         );
         assert!(cx.debug_bounds("project-header-lead").is_none());
-        let shelf = cx.debug_bounds("settled-lead").unwrap().top();
+        let shelf_top = cx.debug_bounds("settled-lead").unwrap().top();
         let pinned = if compact {
             "compact-row-lead-pinned"
         } else {
             "sidebar-thread-lead-pinned"
         };
-        assert!(cx.debug_bounds(pinned).unwrap().top() < shelf);
+        assert!(cx.debug_bounds(pinned).unwrap().top() < shelf_top);
         assert!(cx.debug_bounds("settled-mixed").is_some());
         let shown = if compact {
             8
@@ -1613,16 +1432,12 @@ fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
         }
         verify(cx, expected(shown, false, true));
 
-        send(
-            Topic::Settings,
-            ServerEvent::SettingsSnapshot(tcode_core::settings::Settings {
-                collapsed_projects: vec!["mixed".into()],
-                ..Default::default()
-            }),
-        );
+        shelf.host.seed_settings(tcode_core::settings::Settings {
+            collapsed_projects: vec!["mixed".into()],
+            ..Default::default()
+        });
         cx.run_until_parked();
-        cx.run_until_parked();
-        crate::test_frames::draw_settled(cx);
+        draw_settled(cx);
         assert_eq!(
             sidebar.update(cx, |sidebar, cx| sidebar.navigation_ids(cx)),
             lead(false)
@@ -1631,26 +1446,17 @@ fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
                 .collect::<Vec<_>>(),
             "a collapsed project lists nothing; compact={compact}"
         );
-        send(
-            Topic::Settings,
-            ServerEvent::SettingsSnapshot(Default::default()),
-        );
-        cx.run_until_parked();
+        shelf.host.seed_settings(Default::default());
         cx.run_until_parked();
     }
 }
 
 #[gpui::test]
 fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppContext) {
-    use tcode_protocol::{
-        ClientPayload, CommandResponse, HostMessage, IndexSnapshot, ServerEvent, Topic,
-        decode_client_line, encode_line,
-    };
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     cx.update(|cx| cx.set_reduce_motion(true));
-    let (store, outgoing, incoming, link) =
-        crate::test_client::manual_store(crate::store::WorkspaceAttachment::Local, cx);
+    let host = ScriptedHost::manual(crate::store::WorkspaceAttachment::Local, cx);
     let projects = ["alpha", "beta"].map(|id| {
         let mut project = Project::from_root(PathBuf::from(format!("/{id}")));
         project.id = id.into();
@@ -1669,43 +1475,11 @@ fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppC
         meta.pinned_at = Some(1);
         meta.pin_order = Some(key.into());
     }
-    crate::test_client::push_event(
-        &incoming,
-        Topic::Settings,
-        ServerEvent::SettingsSnapshot(Default::default()),
-    );
-    crate::test_client::push_event(
-        &incoming,
-        Topic::Index,
-        ServerEvent::IndexSnapshot(IndexSnapshot {
-            sessions: sessions.clone(),
-            projects: projects.to_vec(),
-            summary: Default::default(),
-        }),
-    );
-    let mut driver = crate::store::tests::LocalHostDriver::from_link(link);
-    let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let host_recorded = recorded.clone();
-    let host_incoming = incoming.clone();
-    std::thread::spawn(move || {
-        while let Ok(line) = outgoing.recv_blocking() {
-            let message = decode_client_line(&line).unwrap();
-            if let ClientPayload::Command(command) = message.payload {
-                if let Command::PinSession {
-                    session_id,
-                    order_key,
-                } = command
-                {
-                    host_recorded.lock().unwrap().push((session_id, order_key));
-                }
-                let ack = HostMessage::Ack {
-                    id: message.id,
-                    result: Ok(CommandResponse::Unit),
-                };
-                let _ = host_incoming.send_blocking(encode_line(&ack).unwrap());
-            }
-        }
-    });
+    host.seed_settings(Default::default());
+    host.seed_index(projects.to_vec(), sessions.clone());
+    let store = host.store.clone();
+    let mut driver = LocalHostDriver::from_link(host.link.clone());
+    let recorded = ack_commands(&host, |cmd| matches!(cmd, Command::PinSession { .. }));
     driver.wait_until(cx, "the threads", |cx| {
         store.read_with(cx, |store, _| !store.flat_sessions().is_empty())
     });
@@ -1717,8 +1491,7 @@ fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppC
         gpui_base::Root::new(view, window, cx)
     });
     let sidebar = sidebar.unwrap();
-    cx.simulate_resize(size(px(393.), px(852.)));
-    draw(cx);
+    resize_phone(cx);
 
     for (compact, id) in [(false, "thread-30"), (true, "thread-40")] {
         window_state.update(cx, |state, cx| {
@@ -1768,7 +1541,13 @@ fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppC
         });
         let pins = std::mem::take(&mut *recorded.lock().unwrap());
         let first = store.read_with(cx, |store, _| store.flat_sessions()[0].pin_order.clone());
-        let [(pinned, Some(key))] = pins.as_slice() else {
+        let [
+            Command::PinSession {
+                session_id: pinned,
+                order_key: Some(key),
+            },
+        ] = pins.as_slice()
+        else {
             panic!("{pins:?}");
         };
         assert_eq!(pinned, id);
@@ -1776,15 +1555,7 @@ fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppC
         let meta = sessions.iter_mut().find(|meta| meta.id == id).unwrap();
         meta.pinned_at = Some(2);
         meta.pin_order = Some(key.clone());
-        crate::test_client::push_event(
-            &incoming,
-            Topic::Index,
-            ServerEvent::IndexSnapshot(IndexSnapshot {
-                sessions: sessions.clone(),
-                projects: projects.to_vec(),
-                summary: Default::default(),
-            }),
-        );
+        host.seed_index(projects.to_vec(), sessions.clone());
         driver.wait_until(cx, "the pin", |cx| {
             store.read_with(cx, |store, _| {
                 store
@@ -1824,15 +1595,7 @@ fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppC
     started.created_at = 2_000;
     started.updated_at = 2_000;
     sessions.push(started);
-    crate::test_client::push_event(
-        &incoming,
-        Topic::Index,
-        ServerEvent::IndexSnapshot(IndexSnapshot {
-            sessions: sessions.clone(),
-            projects: projects.to_vec(),
-            summary: Default::default(),
-        }),
-    );
+    host.seed_index(projects.to_vec(), sessions.clone());
     driver.wait_until(cx, "the new thread", |cx| {
         store.read_with(cx, |store, _| {
             store.thread_meta("started-elsewhere").is_some()
@@ -1847,15 +1610,10 @@ fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppC
 
 #[gpui::test]
 fn pinned_rows_lead_and_a_drag_or_undo_writes_their_keys(cx: &mut TestAppContext) {
-    use tcode_protocol::{
-        ClientPayload, CommandResponse, HostMessage, IndexSnapshot, ServerEvent, Topic,
-        decode_client_line, encode_line,
-    };
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     cx.update(|cx| cx.set_reduce_motion(true));
-    let (store, outgoing, incoming, link) =
-        crate::test_client::manual_store(crate::store::WorkspaceAttachment::Local, cx);
+    let host = ScriptedHost::manual(crate::store::WorkspaceAttachment::Local, cx);
     let mut project = Project::from_root(PathBuf::from("/sample"));
     project.id = "sample".into();
     let thread = |id: &str, created: u64| {
@@ -1889,58 +1647,20 @@ fn pinned_rows_lead_and_a_drag_or_undo_writes_their_keys(cx: &mut TestAppContext
         pinned("pin-b", 1, Some("t")),
         pinned("pin-a", 2, Some("f")),
     ];
-    for (topic, event) in [
-        (
-            Topic::Settings,
-            ServerEvent::SettingsSnapshot(Default::default()),
-        ),
-        (
-            Topic::Index,
-            ServerEvent::IndexSnapshot(IndexSnapshot {
-                sessions,
-                projects: vec![project],
-                summary: Default::default(),
-            }),
-        ),
-    ] {
-        crate::test_client::push_event(&incoming, topic, event);
-    }
+    host.seed_settings(Default::default());
+    host.seed_index(vec![project], sessions);
+    let store = host.store.clone();
     store.update(cx, |store, cx| store.show_alone("shown".into(), cx));
-    let mut driver = crate::store::tests::LocalHostDriver::from_link(link);
-    let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let host_recorded = recorded.clone();
-    let host_incoming = incoming.clone();
-    std::thread::spawn(move || {
-        while let Ok(line) = outgoing.recv_blocking() {
-            let message = decode_client_line(&line).unwrap();
-            if matches!(
-                message.payload,
-                ClientPayload::Query(tcode_protocol::Query::Ping)
-            ) {
-                let reply = HostMessage::QueryResult {
-                    id: message.id,
-                    result: Ok(tcode_protocol::QueryResponse::Pong),
-                };
-                let _ = host_incoming.send_blocking(encode_line(&reply).unwrap());
-            }
-            if let ClientPayload::Command(command) = message.payload {
-                if matches!(
-                    command,
-                    Command::PinSession { .. }
-                        | Command::UnpinSession { .. }
-                        | Command::ReorderPinned { .. }
-                        | Command::SettleSession { .. }
-                        | Command::UnsettleSession { .. }
-                ) {
-                    host_recorded.lock().unwrap().push(command);
-                }
-                let ack = HostMessage::Ack {
-                    id: message.id,
-                    result: Ok(CommandResponse::Unit),
-                };
-                let _ = host_incoming.send_blocking(encode_line(&ack).unwrap());
-            }
-        }
+    let mut driver = LocalHostDriver::from_link(host.link.clone());
+    let recorded = ack_commands(&host, |command| {
+        matches!(
+            command,
+            Command::PinSession { .. }
+                | Command::UnpinSession { .. }
+                | Command::ReorderPinned { .. }
+                | Command::SettleSession { .. }
+                | Command::UnsettleSession { .. }
+        )
     });
     driver.wait_until(cx, "the threads", |cx| {
         store.read_with(cx, |store, _| !store.flat_sessions().is_empty())
@@ -1953,25 +1673,12 @@ fn pinned_rows_lead_and_a_drag_or_undo_writes_their_keys(cx: &mut TestAppContext
         gpui_base::Root::new(view, window, cx)
     });
     let sidebar = sidebar.unwrap();
-    cx.simulate_resize(size(px(393.), px(2000.)));
-    let sent = |cx: &mut VisualTestContext,
-                driver: &mut crate::store::tests::LocalHostDriver,
-                expected: usize| {
+    resize(cx, 393., 2000.);
+    let sent = |cx: &mut VisualTestContext, driver: &mut LocalHostDriver, expected: usize| {
         driver.wait_until(cx, "lifecycle commands reach the host", |_| {
             recorded.lock().unwrap().len() >= expected
         });
-        let link = driver.link.clone();
-        let mut barrier = std::pin::pin!(link.query(tcode_protocol::Query::Ping));
-        driver.wait_until(cx, "lifecycle command barrier", |_| {
-            let mut task_cx = std::task::Context::from_waker(std::task::Waker::noop());
-            match std::future::Future::poll(barrier.as_mut(), &mut task_cx) {
-                std::task::Poll::Ready(result) => {
-                    result.expect("host barrier reply");
-                    true
-                }
-                std::task::Poll::Pending => false,
-            }
-        });
+        driver.round_trip(cx);
         std::mem::take(&mut *recorded.lock().unwrap())
     };
     sent(cx, &mut driver, 0);
@@ -2163,7 +1870,6 @@ fn a_machine_that_lets_this_device_only_view_it_starts_no_thread(cx: &mut TestAp
     b.shutdown(cx);
     a.driver.link.close();
     a.host.to_host.close();
-    let _ = std::fs::remove_dir_all(a.root);
 }
 
 #[gpui::test]

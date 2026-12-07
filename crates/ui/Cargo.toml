@@ -189,6 +189,9 @@ windows = { version = "0.62", optional = true, features = [
 ] }
 
 [dev-dependencies]
+agent = { path = "../agent", default-features = false, features = ["test-support"] }
+tcode-core = { path = "../core", default-features = false, features = ["test-support"] }
+tcode-protocol = { path = "../protocol", default-features = false, features = ["test-support"] }
 gpui = { package = "gpui-fast", version = "0.1.20", default-features = false, features = ["test-support"] }
 gpui_platform = { package = "gpui-fast-platform", version = "0.1.20", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
 smol = "2"

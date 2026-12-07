@@ -4,6 +4,7 @@ use std::net::IpAddr;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use agent::ProviderKind;
 use gpui::{App, AppContext as _, Entity, Render, Task, TestAppContext, VisualTestContext, Window};
 use tcode_client::{
     ConnectionState, HostLink,
@@ -12,6 +13,19 @@ use tcode_client::{
     pairing::{PairError, PairInvite, PairedHost},
     speech::SpeechRecognizer,
 };
+use tcode_core::{
+    project::{Project, SessionMeta},
+    session::StoredEvent,
+    settings::Settings,
+};
+use tcode_protocol::{
+    ClientMessage, ClientPayload, Command, CommandResponse, ProtocolError, Query, QueryResponse,
+    ServerEvent, SessionStatus, Topic, decode_client_line, encode_line,
+};
+use tcode_runtime::pipe::{HostServices, SpawnedHost, spawn_host};
+use tcode_services::store::SessionStore;
+
+use crate::store::{WorkspaceAttachment, WorkspaceStore};
 
 type PairFn = Box<dyn Fn(PairInvite, Option<IpAddr>) -> Result<PairedHost, PairError>>;
 
@@ -320,10 +334,10 @@ pub(crate) fn poll_link(link: &HostLink) {
 }
 
 pub(crate) fn manual_store(
-    attachment: crate::store::WorkspaceAttachment,
+    attachment: WorkspaceAttachment,
     cx: &mut TestAppContext,
 ) -> (
-    Entity<crate::store::WorkspaceStore>,
+    Entity<WorkspaceStore>,
     async_channel::Receiver<String>,
     async_channel::Sender<String>,
     HostLink,
@@ -332,18 +346,16 @@ pub(crate) fn manual_store(
     let (to_host, outgoing) = async_channel::unbounded();
     let (incoming, from_host) = async_channel::unbounded();
     let link = HostLink::new(to_host, from_host);
-    let store = cx.new(|cx| {
-        crate::store::WorkspaceStore::new_attached(link.clone(), attachment, None, None, cx)
-    });
-    crate::store::tests::seed_full_scope(&store, &incoming, Vec::new(), cx);
+    let store = cx.new(|cx| WorkspaceStore::new_attached(link.clone(), attachment, None, None, cx));
+    seed_full_scope(&store, &incoming, Vec::new(), cx);
     (store, outgoing, incoming, link)
 }
 
 pub(crate) fn unseeded_store(
-    attachment: crate::store::WorkspaceAttachment,
+    attachment: WorkspaceAttachment,
     cx: &mut TestAppContext,
 ) -> (
-    Entity<crate::store::WorkspaceStore>,
+    Entity<WorkspaceStore>,
     async_channel::Receiver<String>,
     async_channel::Sender<String>,
     HostLink,
@@ -357,25 +369,725 @@ pub(crate) fn unseeded_store(
     let pump = cx
         .background_executor
         .spawn(async move { pump_link.pump().await });
-    let store = cx.new(|cx| {
-        crate::store::WorkspaceStore::new_attached(link.clone(), attachment, None, None, cx)
-    });
+    let store = cx.new(|cx| WorkspaceStore::new_attached(link.clone(), attachment, None, None, cx));
     (store, outgoing, incoming, link, pump)
 }
 
 pub(crate) fn scripted_store(
-    attachment: crate::store::WorkspaceAttachment,
+    attachment: WorkspaceAttachment,
     cx: &mut TestAppContext,
 ) -> (
-    Entity<crate::store::WorkspaceStore>,
+    Entity<WorkspaceStore>,
     async_channel::Receiver<String>,
     async_channel::Sender<String>,
     HostLink,
     Task<()>,
 ) {
     let (store, outgoing, incoming, link, pump) = unseeded_store(attachment, cx);
-    crate::store::tests::seed_full_scope(&store, &incoming, Vec::new(), cx);
+    seed_full_scope(&store, &incoming, Vec::new(), cx);
     (store, outgoing, incoming, link, pump)
+}
+
+pub(crate) struct ScriptedHost {
+    pub store: Entity<WorkspaceStore>,
+    pub outgoing: async_channel::Receiver<String>,
+    pub incoming: async_channel::Sender<String>,
+    pub link: HostLink,
+    _pump: Option<Task<()>>,
+}
+
+impl ScriptedHost {
+    pub(crate) fn local(cx: &mut TestAppContext) -> Self {
+        let (store, outgoing, incoming, link, pump) =
+            scripted_store(WorkspaceAttachment::Local, cx);
+        Self {
+            store,
+            outgoing,
+            incoming,
+            link,
+            _pump: Some(pump),
+        }
+    }
+
+    pub(crate) fn remote(host_id: &str, name: &str, cx: &mut TestAppContext) -> Self {
+        let (store, outgoing, incoming, link, pump) = scripted_store(
+            WorkspaceAttachment::Remote {
+                host_id: host_id.into(),
+                host_name: name.into(),
+            },
+            cx,
+        );
+        Self {
+            store,
+            outgoing,
+            incoming,
+            link,
+            _pump: Some(pump),
+        }
+    }
+
+    pub(crate) fn unseeded(attachment: WorkspaceAttachment, cx: &mut TestAppContext) -> Self {
+        let (store, outgoing, incoming, link, pump) = unseeded_store(attachment, cx);
+        Self {
+            store,
+            outgoing,
+            incoming,
+            link,
+            _pump: Some(pump),
+        }
+    }
+
+    pub(crate) fn manual(attachment: WorkspaceAttachment, cx: &mut TestAppContext) -> Self {
+        let (store, outgoing, incoming, link) = manual_store(attachment, cx);
+        Self {
+            store,
+            outgoing,
+            incoming,
+            link,
+            _pump: None,
+        }
+    }
+
+    pub(crate) fn manual_unseeded(
+        attachment: WorkspaceAttachment,
+        cx: &mut TestAppContext,
+    ) -> Self {
+        cx.update(init);
+        let (to_host, outgoing) = async_channel::unbounded();
+        let (incoming, from_host) = async_channel::unbounded();
+        let link = HostLink::new(to_host, from_host);
+        let store =
+            cx.new(|cx| WorkspaceStore::new_attached(link.clone(), attachment, None, None, cx));
+        Self {
+            store,
+            outgoing,
+            incoming,
+            link,
+            _pump: None,
+        }
+    }
+
+    pub(crate) fn push(&self, topic: Topic, event: ServerEvent) {
+        push_event(&self.incoming, topic, event);
+    }
+
+    pub(crate) fn push_req(&self, req_id: u64, topic: Topic, event: ServerEvent) {
+        push_request_event(&self.incoming, Some(req_id), topic, event);
+    }
+
+    pub(crate) fn seed_settings(&self, settings: Settings) {
+        self.push(Topic::Settings, ServerEvent::SettingsSnapshot(settings));
+    }
+
+    pub(crate) fn seed_index(&self, projects: Vec<Project>, sessions: Vec<SessionMeta>) {
+        self.push(
+            Topic::Index,
+            tcode_protocol::test_support::index_snapshot(projects, sessions),
+        );
+    }
+
+    pub(crate) fn seed_status(&self, status: SessionStatus) {
+        self.push(
+            tcode_protocol::test_support::status_topic(&status.session_id),
+            ServerEvent::SessionStatusReplaced(Box::new(status)),
+        );
+    }
+
+    pub(crate) fn seed_timeline(
+        &self,
+        session_id: &str,
+        records: Vec<StoredEvent>,
+        total_turns: u64,
+    ) {
+        self.push(
+            tcode_protocol::test_support::session_topic(session_id),
+            tcode_protocol::test_support::session_snapshot(records, total_turns),
+        );
+    }
+
+    pub(crate) fn ack(&self, id: u64, result: Result<CommandResponse, ProtocolError>) {
+        push_ack(&self.incoming, id, result);
+    }
+
+    pub(crate) fn reply_query(&self, id: u64, result: Result<QueryResponse, ProtocolError>) {
+        push_query(&self.incoming, id, result);
+    }
+
+    pub(crate) fn poll(&self) {
+        poll_link(&self.link);
+    }
+
+    pub(crate) fn drain_outgoing(&self) -> Vec<ClientMessage> {
+        let mut messages = Vec::new();
+        while let Ok(line) = self.outgoing.try_recv() {
+            messages.push(decode_client_line(&line).unwrap());
+        }
+        messages
+    }
+
+    pub(crate) fn commands(&self) -> Vec<(u64, Command)> {
+        self.drain_outgoing()
+            .into_iter()
+            .filter_map(|msg| match msg.payload {
+                ClientPayload::Command(cmd) => Some((msg.id, cmd)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn queries(&self) -> Vec<(u64, Query)> {
+        self.drain_outgoing()
+            .into_iter()
+            .filter_map(|msg| match msg.payload {
+                ClientPayload::Query(query) => Some((msg.id, query)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn take_command(&self) -> ClientMessage {
+        while let Ok(line) = self.outgoing.try_recv() {
+            let msg = decode_client_line(&line).unwrap();
+            if matches!(msg.payload, ClientPayload::Command(_)) {
+                return msg;
+            }
+        }
+        panic!("expected queued host command");
+    }
+}
+
+pub(crate) fn host_index(
+    sessions: Vec<SessionMeta>,
+    projects: Vec<Project>,
+    mut summary: tcode_protocol::IndexSummary,
+) -> (tcode_protocol::IndexSnapshot, Vec<SessionMeta>) {
+    use tcode_core::thread_sort::{in_index, in_roster};
+    let by_id = |id: &str| sessions.iter().find(|meta| meta.id == id);
+    let (carried, outside): (Vec<&SessionMeta>, Vec<&SessionMeta>) =
+        sessions.iter().partition(|meta| in_index(meta, by_id));
+    let carried: Vec<SessionMeta> = carried.into_iter().cloned().collect();
+    let outside: Vec<SessionMeta> = outside.into_iter().cloned().collect();
+    for meta in &outside {
+        if in_roster(meta)
+            && meta.is_settled()
+            && let Some(project) = &meta.project_id
+        {
+            *summary.settled_counts.entry(project.clone()).or_default() += 1;
+        }
+        if let Some(project) = &meta.project_id {
+            let latest = summary
+                .outside_updated_at
+                .entry(project.clone())
+                .or_default();
+            *latest = (*latest).max(meta.updated_at);
+        }
+    }
+    (
+        tcode_protocol::IndexSnapshot {
+            summary,
+            sessions: carried,
+            projects,
+        },
+        outside,
+    )
+}
+
+pub(crate) fn answer_outside_index(
+    cx: &mut TestAppContext,
+    requests: async_channel::Receiver<String>,
+    replies: async_channel::Sender<String>,
+    outside: Vec<SessionMeta>,
+) -> Task<()> {
+    use tcode_core::thread_sort::{in_roster, lead, settled_rank};
+    use tcode_protocol::{HostMessage, SessionPage};
+    let page = |sessions: Vec<SessionMeta>| SessionPage {
+        sessions,
+        ..Default::default()
+    };
+    cx.background_executor.spawn(async move {
+        while let Ok(line) = requests.recv().await {
+            let message = decode_client_line(&line).unwrap();
+            let ClientPayload::Query(query) = message.payload else {
+                continue;
+            };
+            let mut settled: Vec<_> = outside
+                .iter()
+                .filter(|meta| in_roster(meta) && meta.is_settled())
+                .collect();
+            settled.sort_by_key(|meta| settled_rank(meta));
+            let result = match query {
+                Query::SettledSessions {
+                    scope,
+                    before,
+                    limit,
+                } => Ok(QueryResponse::SettledSessions(page(
+                    settled
+                        .into_iter()
+                        .filter(|meta| scope.holds(meta.project_id.as_deref()))
+                        .filter(|meta| {
+                            before.as_ref().is_none_or(|before| {
+                                settled_rank(meta) > (std::cmp::Reverse(before.at), &before.id)
+                            })
+                        })
+                        .take(limit as usize)
+                        .cloned()
+                        .collect(),
+                ))),
+                Query::FindSettledSessions { query, limit } => {
+                    Ok(QueryResponse::SettledSessions(page(
+                        settled
+                            .into_iter()
+                            .filter(|meta| {
+                                tcode_core::fuzzy::fuzzy_score(&query, &meta.title).is_some()
+                            })
+                            .take(limit as usize)
+                            .cloned()
+                            .collect(),
+                    )))
+                }
+                Query::ThreadFamily { session_id } => {
+                    let by_id = |id: &str| outside.iter().find(|meta| meta.id == id);
+                    match by_id(&session_id) {
+                        Some(meta) => {
+                            let family = lead(meta, by_id).id.clone();
+                            Ok(QueryResponse::ThreadFamily(page(
+                                outside
+                                    .iter()
+                                    .filter(|meta| lead(meta, by_id).id == family)
+                                    .cloned()
+                                    .collect(),
+                            )))
+                        }
+                        None => Err(ProtocolError::new(
+                            "thread_not_found",
+                            format!("no thread {session_id} to read"),
+                        )),
+                    }
+                }
+                _ => continue,
+            };
+            let _ = replies.try_send(
+                encode_line(&HostMessage::QueryResult {
+                    id: message.id,
+                    result,
+                })
+                .unwrap(),
+            );
+        }
+    })
+}
+
+pub(crate) fn seed_full_scope(
+    store: &Entity<WorkspaceStore>,
+    incoming: &async_channel::Sender<String>,
+    deferred: Vec<String>,
+    cx: &mut TestAppContext,
+) {
+    seed_full_scope_reply(store, incoming, 1, deferred, cx);
+}
+
+pub(crate) fn seed_full_scope_reply(
+    store: &Entity<WorkspaceStore>,
+    incoming: &async_channel::Sender<String>,
+    request_id: u64,
+    deferred: Vec<String>,
+    cx: &mut TestAppContext,
+) {
+    seed_scope_reply(store, incoming, request_id, deferred, false, cx);
+}
+
+pub(crate) fn seed_scope_reply(
+    store: &Entity<WorkspaceStore>,
+    incoming: &async_channel::Sender<String>,
+    request_id: u64,
+    deferred: Vec<String>,
+    view_only: bool,
+    cx: &mut TestAppContext,
+) {
+    push_request_event(
+        incoming,
+        Some(request_id),
+        Topic::Scope,
+        ServerEvent::ScopeSnapshot {
+            scope: tcode_protocol::Scope::Full,
+            host_unix_ms: 0,
+            view_only,
+        },
+    );
+    let link = store.read_with(cx, |store, _| store.host_link());
+    poll_link(&link);
+    cx.run_until_parked();
+    for line in deferred {
+        incoming.try_send(line).unwrap();
+    }
+}
+
+pub(crate) fn place_shown_threads(store: &Entity<WorkspaceStore>, cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.subscribe(store, |store, shown: &crate::store::ShowThread, cx| {
+            store.update(cx, |store, cx| {
+                store.show_alone(shown.session_id.clone(), cx)
+            });
+        })
+        .detach();
+    });
+}
+
+struct Unpark(std::thread::Thread);
+
+impl std::task::Wake for Unpark {
+    fn wake(self: std::sync::Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+pub(crate) struct LocalHostDriver {
+    pub(crate) link: HostLink,
+    pub(crate) pump: Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>>,
+    waker: std::task::Waker,
+}
+
+impl LocalHostDriver {
+    pub(crate) fn new(host: &SpawnedHost) -> Self {
+        Self::from_link(HostLink::new(host.to_host.clone(), host.from_host.clone()))
+    }
+
+    pub(crate) fn from_link(link: HostLink) -> Self {
+        let pump_link = link.clone();
+        Self {
+            link,
+            pump: Some(Box::pin(async move { pump_link.pump().await })),
+            waker: std::sync::Arc::new(Unpark(std::thread::current())).into(),
+        }
+    }
+
+    pub(crate) fn attach_local(&self, cx: &mut TestAppContext) -> Entity<WorkspaceStore> {
+        cx.new(|cx| {
+            WorkspaceStore::new_attached(
+                self.link.clone(),
+                WorkspaceAttachment::Local,
+                None,
+                None,
+                cx,
+            )
+        })
+    }
+
+    pub(crate) fn workspace(&mut self, cx: &mut TestAppContext) -> Entity<WorkspaceStore> {
+        let workspace = self.attach_local(cx);
+        place_shown_threads(&workspace, cx);
+        self.wait_until(cx, "workspace baseline", |cx| {
+            workspace.read_with(cx, |store, _| store.baseline_ready())
+        });
+        workspace
+    }
+
+    pub(crate) fn await_with_events<T>(
+        &mut self,
+        cx: &mut TestAppContext,
+        future: impl std::future::Future<Output = T>,
+    ) -> T {
+        let mut future = std::pin::pin!(future);
+        let waker = self.waker.clone();
+        let mut answer = None;
+        self.wait_until(cx, "host reply", |_| {
+            let mut task_cx = std::task::Context::from_waker(&waker);
+            if let std::task::Poll::Ready(value) =
+                std::future::Future::poll(future.as_mut(), &mut task_cx)
+            {
+                answer = Some(value);
+                true
+            } else {
+                false
+            }
+        });
+        answer.expect("reply observed")
+    }
+
+    pub(crate) fn recv<T>(
+        &mut self,
+        cx: &mut TestAppContext,
+        receiver: &async_channel::Receiver<T>,
+    ) -> T {
+        self.await_with_events(cx, receiver.recv())
+            .expect("the sender is open")
+    }
+
+    pub(crate) fn step(&mut self, cx: &mut TestAppContext) {
+        if let Some(pump) = &mut self.pump {
+            let mut task_cx = std::task::Context::from_waker(&self.waker);
+            if pump.as_mut().poll(&mut task_cx).is_ready() {
+                self.pump = None;
+            }
+        }
+        cx.run_until_parked();
+        cx.run_until_parked();
+    }
+
+    pub(crate) fn wait_for_host(&self, what: &str) {
+        assert!(
+            self.pump.is_some(),
+            "the host closed the link while the test waited for {what}"
+        );
+        std::thread::park();
+    }
+
+    pub(crate) fn wait_until(
+        &mut self,
+        cx: &mut TestAppContext,
+        what: &str,
+        mut ready: impl FnMut(&TestAppContext) -> bool,
+    ) {
+        loop {
+            self.step(cx);
+            if ready(cx) {
+                return;
+            }
+            self.wait_for_host(what);
+        }
+    }
+
+    pub(crate) fn settle_until(
+        &mut self,
+        cx: &mut VisualTestContext,
+        what: &str,
+        mut ready: impl FnMut(&mut VisualTestContext) -> bool,
+    ) {
+        loop {
+            self.step(cx);
+            crate::test_frames::draw_settled(cx);
+            if ready(cx) {
+                return;
+            }
+            self.wait_for_host(what);
+        }
+    }
+
+    pub(crate) fn command(&mut self, cx: &mut TestAppContext, command: Command) {
+        let link = self.link.clone();
+        self.await_with_events(cx, link.command(command))
+            .expect("typed host command");
+    }
+
+    pub(crate) fn round_trip(&mut self, cx: &mut TestAppContext) {
+        let link = self.link.clone();
+        self.await_with_events(cx, link.query(Query::Ping))
+            .expect("the host answers a ping");
+        self.step(cx);
+    }
+
+    pub(crate) fn shutdown(&mut self, cx: &mut TestAppContext, host: &SpawnedHost) {
+        let link = self.link.clone();
+        self.await_with_events(cx, link.shutdown())
+            .expect("stop host");
+        host.stopped.recv_blocking().expect("host stopped");
+    }
+}
+
+pub(crate) fn attach_mux(mux: &tcode_traverse::mux::HostMux) -> LocalHostDriver {
+    let connection = mux.attach(
+        tcode_protocol::Principal::Full,
+        tcode_client::attachment::AttachmentPolicy::LOCAL,
+    );
+    LocalHostDriver::from_link(HostLink::new(connection.to_host, connection.from_host))
+}
+
+pub(crate) fn shutdown_attached(
+    cx: &mut TestAppContext,
+    host: &SpawnedHost,
+    drivers: Vec<LocalHostDriver>,
+) {
+    let link = drivers[0].link.clone();
+    let mut drivers = drivers;
+    drivers[0]
+        .await_with_events(cx, link.command(Command::ShutdownAllAndFlush))
+        .expect("flush the host");
+    for driver in &drivers {
+        driver.link.close();
+    }
+    drop(drivers);
+    host.to_host.close();
+    host.from_host.close();
+    host.stopped.recv_blocking().expect("host stopped");
+}
+
+pub(crate) struct ScratchDir(pub(crate) std::path::PathBuf);
+
+impl ScratchDir {
+    pub(crate) fn new(label: &str) -> Self {
+        Self(scratch_root(label))
+    }
+}
+
+impl std::ops::Deref for ScratchDir {
+    type Target = std::path::PathBuf;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for ScratchDir {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+pub(crate) fn scratch_root(label: &str) -> std::path::PathBuf {
+    static NEXT_ROOT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    std::env::temp_dir().join(format!(
+        "tcode-{label}-{}-{}-{}",
+        std::process::id(),
+        tcode_services::store::now_millis(),
+        NEXT_ROOT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ))
+}
+
+pub(crate) fn project_at(id: &str, root: &std::path::Path) -> Project {
+    Project {
+        id: id.into(),
+        name: id.into(),
+        root: root.to_path_buf(),
+        quick_chat: false,
+        icon_path: None,
+        permission_defaults: Default::default(),
+        created_at: 0,
+    }
+}
+
+pub(crate) fn thread(
+    root: &std::path::Path,
+    id: &str,
+    project: &str,
+    parent: Option<&str>,
+) -> SessionMeta {
+    let mut meta = SessionMeta::new(ProviderKind::Codex, root.to_path_buf(), None);
+    meta.id = id.into();
+    meta.project_id = Some(project.into());
+    meta.parent_session_id = parent.map(str::to_string);
+    meta
+}
+
+pub(crate) fn archived(cx: &TestAppContext, workspace: &Entity<WorkspaceStore>, id: &str) -> bool {
+    workspace.read_with(cx, |store, _| store.is_archived_in_replica(id))
+}
+
+pub(crate) fn draft_status() -> SessionStatus {
+    let mut status =
+        tcode_protocol::test_support::session_status("draft-session", ProviderKind::Codex);
+    let caps = ProviderKind::Codex.caps();
+    status.title = String::new();
+    status.draft = true;
+    status.goal_control = caps.goals;
+    status.manual_compaction = caps.manual_compaction;
+    status.background_control = caps.background;
+    status.steering_supported = caps.supports_steering;
+    status.provider_option_descriptors = agent::permission_control(ProviderKind::Codex)
+        .into_iter()
+        .collect();
+    status.project_id = Some("draft".into());
+    status
+}
+
+pub(crate) struct LiveHost {
+    pub dir: ScratchDir,
+    pub host: SpawnedHost,
+    pub driver: LocalHostDriver,
+    pub store: Entity<WorkspaceStore>,
+    shutdown: bool,
+}
+
+impl LiveHost {
+    pub(crate) fn new(
+        cx: &mut TestAppContext,
+        tag: &str,
+        seed: impl FnOnce(&SessionStore, &std::path::Path),
+    ) -> Self {
+        Self::with_services(cx, tag, HostServices::default(), seed)
+    }
+
+    pub(crate) fn with_services(
+        cx: &mut TestAppContext,
+        tag: &str,
+        services: HostServices,
+        seed: impl FnOnce(&SessionStore, &std::path::Path),
+    ) -> Self {
+        if !cx.update(|cx| cx.has_global::<crate::attachment::ClientAttachment>()) {
+            cx.update(init);
+        }
+        let dir = ScratchDir::new(tag);
+        let disk = SessionStore::open_at(dir.0.clone()).unwrap();
+        seed(&disk, &dir.0);
+        let host = spawn_host(disk, services).expect("spawn test host");
+        let mut driver = LocalHostDriver::new(&host);
+        let store = driver.workspace(cx);
+        Self {
+            dir,
+            host,
+            driver,
+            store,
+            shutdown: false,
+        }
+    }
+
+    pub(crate) fn root(&self) -> &std::path::Path {
+        &self.dir.0
+    }
+
+    pub(crate) fn wait_until(
+        &mut self,
+        cx: &mut TestAppContext,
+        what: &str,
+        ready: impl FnMut(&TestAppContext) -> bool,
+    ) {
+        self.driver.wait_until(cx, what, ready);
+    }
+
+    pub(crate) fn settle_until(
+        &mut self,
+        cx: &mut VisualTestContext,
+        what: &str,
+        ready: impl FnMut(&mut VisualTestContext) -> bool,
+    ) {
+        self.driver.settle_until(cx, what, ready);
+    }
+
+    pub(crate) fn command(&mut self, cx: &mut TestAppContext, command: Command) {
+        self.driver.command(cx, command);
+    }
+
+    pub(crate) fn round_trip(&mut self, cx: &mut TestAppContext) {
+        self.driver.round_trip(cx);
+    }
+
+    pub(crate) fn await_with_events<T>(
+        &mut self,
+        cx: &mut TestAppContext,
+        future: impl std::future::Future<Output = T>,
+    ) -> T {
+        self.driver.await_with_events(cx, future)
+    }
+
+    pub(crate) fn shutdown(mut self, cx: &mut TestAppContext) {
+        self.shutdown = true;
+        self.driver.shutdown(cx, &self.host);
+    }
+}
+
+impl Drop for LiveHost {
+    fn drop(&mut self) {
+        if !self.shutdown {
+            self.driver.link.close();
+            self.host.to_host.close();
+            self.host.from_host.close();
+            let _ = self.host.stopped.recv_blocking();
+        }
+    }
 }
 
 pub(crate) fn add_root_view<V: Render + 'static>(
@@ -394,94 +1106,17 @@ pub(crate) fn add_root_view<V: Render + 'static>(
 }
 
 pub(crate) fn session_activity() -> tcode_protocol::SessionActivity {
-    tcode_protocol::SessionActivity {
-        working: false,
-        turn_running: false,
-        background: Default::default(),
-        unsettled: 0,
-        wakes: Default::default(),
-        waiting_for_approval: false,
-        waiting_for_input: false,
-        asking: Vec::new(),
-        settle_blocked: false,
-        failed: false,
-        unread: false,
-        last_activity_at: None,
-        fork: tcode_protocol::ForkAvailability::Available,
-        agent: None,
-        latest_activity: None,
-    }
+    tcode_protocol::test_support::session_activity()
 }
 
-pub(crate) fn session_status(
-    session: &str,
-    cwd: &std::path::Path,
-) -> tcode_protocol::SessionStatus {
-    tcode_protocol::SessionStatus {
-        session_id: session.into(),
+pub(crate) fn session_status(session: &str, cwd: &std::path::Path) -> SessionStatus {
+    SessionStatus {
         title: "Compact panel".into(),
         cwd: cwd.to_path_buf(),
         attachments_dir: cwd.to_path_buf(),
-        provider: agent::ProviderKind::ClaudeCode,
-        requested_model: None,
-        requested_profile_id: None,
-        collaboration_id: None,
-        acp_agent_id: None,
-        project_id: None,
-        queued_messages: Vec::new(),
-        background_tasks: Vec::new(),
-        native_subagents: Vec::new(),
-        review_comment_drafts: Vec::new(),
-        terminals: Vec::new(),
-        active_terminal_id: None,
-        terminal_splits: Vec::new(),
-        terminal_contexts: Vec::new(),
-        terminal_open: false,
-        terminal_height: 240.,
-        delivery_in_flight: None,
-        activity: session_activity(),
-        preparing_turn: false,
-        stopping: false,
-        stopping_since: None,
-        turn_retry: None,
-        goal: None,
-        goal_control: None,
-        manual_compaction: false,
-        background_control: None,
-        harness_option_labels: false,
-        rewind: None,
-        fork_at: None,
-        queue_held: false,
-        checkout_blocked: false,
-        conversation_read_only: false,
-        terminal_limit_reached: false,
-        terminal_split_available: false,
-        usage: None,
-        context_window: None,
-        running_turn: None,
-        pending_approvals: Vec::new(),
-        pending_user_input: None,
-        child_requests: Vec::new(),
-        steering_supported: false,
-        provider_option_descriptors: agent::permission_control(agent::ProviderKind::ClaudeCode)
+        provider_option_descriptors: agent::permission_control(ProviderKind::ClaudeCode)
             .into_iter()
             .collect(),
-        provider_option_selections: Vec::new(),
-        provider_option_unconfirmed: Vec::new(),
-        provider_option_requested_selections: Vec::new(),
-        running_model: None,
-        model_unconfirmed: false,
-        provider_commands: Vec::new(),
-        git_branch: None,
-        branches: Vec::new(),
-        draft: false,
-        draft_workspace: Default::default(),
-        worktree: None,
-        preparing_worktree: false,
-        relay_confirmation: None,
-        model_pending_restart: false,
-        options_pending_restart: false,
-        injected_tools: None,
-        control: None,
+        ..tcode_protocol::test_support::session_status(session, ProviderKind::ClaudeCode)
     }
 }
