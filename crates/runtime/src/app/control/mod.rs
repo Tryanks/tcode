@@ -541,6 +541,14 @@ impl AppState {
         }
     }
 
+    pub(in crate::app) fn child_session_ids(&self, parent_id: &str) -> Vec<String> {
+        self.sessions
+            .iter()
+            .filter(|child| child.parent_session_id.as_deref() == Some(parent_id))
+            .map(|child| child.id.clone())
+            .collect()
+    }
+
     pub(in crate::app) fn store_meta(&mut self, meta: SessionMeta, cx: &mut HostCx) {
         if let Some(live) = self.meta_mut(&meta.id) {
             *live = meta.clone();

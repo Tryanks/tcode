@@ -329,6 +329,38 @@ fn completed_turn(turn_id: &str) -> AgentEvent {
     }
 }
 
+fn played_thread(
+    cx: &mut TestAppContext,
+    name: &str,
+    id: &str,
+    provider: ProviderKind,
+) -> (TestStore, TestEntity, Providers, Played) {
+    let store = TestStore::new(name);
+    stored_thread(&store, id, provider, &store.root().join("thread"), |_| {});
+    let (state, providers) = played_host(cx, &store);
+    let played = first_turn(&state, cx, &providers, id, 0);
+    (store, state, providers, played)
+}
+
+fn set_option(
+    state: &TestEntity,
+    cx: &mut TestAppContext,
+    session_id: &str,
+    id: &str,
+    value: serde_json::Value,
+) {
+    state
+        .command(
+            cx,
+            Command::SetActiveOption {
+                session_id: session_id.into(),
+                id: id.into(),
+                value: Some(value),
+            },
+        )
+        .unwrap();
+}
+
 const HANDED: &str = "handed-over";
 
 fn native(session: &str) -> agent::ResumeCursor {
@@ -900,45 +932,46 @@ fn init_git_repo(root: &Path) {
     run_git(root, &["commit", "-m", "initial"]).unwrap();
 }
 
-fn persist_streamed_turns(store: &SessionStore, id: &str, turns: u64) -> Vec<StoredEvent> {
-    for turn in 0..turns {
-        let mut events = vec![
-            AgentEvent::ItemCompleted(ThreadItem {
-                id: format!("user-{turn}"),
-                parent_item_id: None,
-                content: ItemContent::UserMessage {
-                    text: format!("question {turn}"),
-                    attachments: Vec::new(),
+fn streamed_turn_events(turns: u64) -> Vec<(u64, AgentEvent)> {
+    (0..turns)
+        .flat_map(|turn| {
+            let mut events = vec![
+                AgentEvent::ItemCompleted(ThreadItem {
+                    id: format!("user-{turn}"),
+                    parent_item_id: None,
+                    content: ItemContent::UserMessage {
+                        text: format!("question {turn}"),
+                        attachments: Vec::new(),
+                    },
+                }),
+                AgentEvent::TurnStarted {
+                    turn_id: format!("turn-{turn}"),
                 },
-            }),
-            AgentEvent::TurnStarted {
+            ];
+            events.extend((0..300).map(|_| AgentEvent::Delta {
+                item_id: "pi-assistant-0:0".into(),
+                kind: agent::DeltaKind::AssistantText,
+                text: "word ".into(),
+            }));
+            events.push(AgentEvent::TurnCompleted {
                 turn_id: format!("turn-{turn}"),
-            },
-        ];
-        events.extend((0..300).map(|_| AgentEvent::Delta {
-            item_id: "pi-assistant-0:0".into(),
-            kind: agent::DeltaKind::AssistantText,
-            text: "word ".into(),
-        }));
-        events.push(AgentEvent::TurnCompleted {
-            turn_id: format!("turn-{turn}"),
-            status: TurnStatus::Completed,
-            usage: None,
-        });
-        let appends: Vec<_> = events
-            .iter()
-            .enumerate()
-            .map(|(offset, event)| {
-                tcode_services::store::Mutation::append_event(
-                    id,
-                    turn * 1000 + offset as u64,
-                    event,
-                )
-                .unwrap()
-            })
-            .collect();
-        store.apply(&appends).unwrap();
-    }
+                status: TurnStatus::Completed,
+                usage: None,
+            });
+            events
+                .into_iter()
+                .enumerate()
+                .map(move |(offset, event)| (turn * 1000 + offset as u64, event))
+        })
+        .collect()
+}
+
+fn persist_streamed_turns(store: &SessionStore, id: &str, turns: u64) -> Vec<StoredEvent> {
+    let appends: Vec<_> = streamed_turn_events(turns)
+        .into_iter()
+        .map(|(ts, event)| tcode_services::store::Mutation::append_event(id, ts, &event).unwrap())
+        .collect();
+    store.apply(&appends).unwrap();
     store.read_events(id).unwrap()
 }
 

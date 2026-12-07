@@ -3,16 +3,12 @@ use super::*;
 #[test]
 fn provider_config_options_remove_retired_wire_controls() {
     let cx = &mut TestAppContext::default();
-    let store = TestStore::new("tcode-provider-config-retirement");
-    stored_thread(
-        &store,
+    let (_store, state, _providers, provider) = played_thread(
+        cx,
+        "tcode-provider-config-retirement",
         "config-session",
         ProviderKind::Grok,
-        &store.root().join("thread"),
-        |_| {},
     );
-    let (state, providers) = played_host(cx, &store);
-    let provider = first_turn(&state, cx, &providers, "config-session", 0);
     provider.play([AgentEvent::ProviderOptions {
         descriptors: vec![OptionDescriptor::Boolean {
             id: "thinking".into(),
@@ -34,16 +30,13 @@ fn provider_config_options_remove_retired_wire_controls() {
             .iter()
             .any(|descriptor| matches!(descriptor, OptionDescriptor::Boolean { id, .. } if id == "thinking"))
     });
-    state
-        .command(
-            cx,
-            Command::SetActiveOption {
-                session_id: "config-session".into(),
-                id: "thinking".into(),
-                value: Some(serde_json::json!(false)),
-            },
-        )
-        .unwrap();
+    set_option(
+        &state,
+        cx,
+        "config-session",
+        "thinking",
+        serde_json::json!(false),
+    );
     let offered = cx.seen().status("config-session").clone();
     let thinking = |selections: &[OptionSelection]| {
         selections
@@ -202,16 +195,13 @@ fn queued_message_stamps_live_context_window_change() {
     );
     let (state, providers) = played_host(cx, &store);
     let provider = first_turn(&state, cx, &providers, "thread", 0);
-    state
-        .command(
-            cx,
-            Command::SetActiveOption {
-                session_id: "thread".into(),
-                id: agent::context_window::OPTION_ID.into(),
-                value: Some(serde_json::json!(500_000)),
-            },
-        )
-        .unwrap();
+    set_option(
+        &state,
+        cx,
+        "thread",
+        agent::context_window::OPTION_ID,
+        serde_json::json!(500_000),
+    );
     state.send(cx, "thread", "queued");
     provider.play([completed_turn("turn")]);
     assert!(matches!(
@@ -466,16 +456,12 @@ fn select_session_readopts_idle_resident_without_changing_recency_or_shutdown() 
 #[test]
 fn idle_grace_runs_from_the_last_turn_end_whether_viewed_or_parked() {
     let cx = &mut TestAppContext::default();
-    let test_store = TestStore::new("tcode-idle-grace-turn-end-test");
-    stored_thread(
-        &test_store,
+    let (_test_store, state, _providers, provider) = played_thread(
+        cx,
+        "tcode-idle-grace-turn-end-test",
         "idle-resident",
         ProviderKind::ClaudeCode,
-        &test_store.root().join("thread"),
-        |_| {},
     );
-    let (state, providers) = played_host(cx, &test_store);
-    let provider = first_turn(&state, cx, &providers, "idle-resident", 0);
     provider.play([completed_turn("turn")]);
     cx.run_until_seen(|view| view.status("idle-resident").running_turn.is_none());
     cx.clock.advance(Duration::from_secs(60));
@@ -491,16 +477,12 @@ fn idle_grace_runs_from_the_last_turn_end_whether_viewed_or_parked() {
 #[test]
 fn a_later_turn_end_starts_the_idle_grace_again() {
     let cx = &mut TestAppContext::default();
-    let test_store = TestStore::new("tcode-idle-grace-second-turn-test");
-    stored_thread(
-        &test_store,
+    let (_test_store, state, _providers, provider) = played_thread(
+        cx,
+        "tcode-idle-grace-second-turn-test",
         "idle-resident",
         ProviderKind::ClaudeCode,
-        &test_store.root().join("thread"),
-        |_| {},
     );
-    let (state, providers) = played_host(cx, &test_store);
-    let provider = first_turn(&state, cx, &providers, "idle-resident", 0);
     provider.play([completed_turn("turn")]);
     cx.run_until_seen(|view| view.status("idle-resident").running_turn.is_none());
     cx.clock.advance(Duration::from_secs(60));
@@ -511,7 +493,14 @@ fn a_later_turn_end_starts_the_idle_grace_again() {
         matches!(event, AgentEvent::TurnCompleted { turn_id, .. } if turn_id == "second")
     }));
     state.leave(cx, "idle-resident");
-    cx.clock.advance(RESIDENT_IDLE_GRACE);
+    cx.clock
+        .advance(RESIDENT_IDLE_GRACE - Duration::from_secs(60));
+    cx.run_until_parked();
+    assert!(
+        next_command(&provider.commands).is_err(),
+        "turn end must restart the idle grace from the second turn"
+    );
+    cx.clock.advance(Duration::from_secs(60));
     assert!(matches!(
         provider.next_command(cx),
         SessionCommand::Shutdown
@@ -640,22 +629,15 @@ fn a_running_harness_options_are_what_it_reported_or_what_was_sent() {
     let (state, providers) = played_host(cx, &store);
     let provider = first_turn(&state, cx, &providers, "confirmed", 0);
     {
-        let level = |value: &str| agent::SelectOption {
-            value: value.into(),
-            label: value.into(),
-            description: None,
-            unavailable: None,
-            speed: None,
-            summary: None,
-            approval: None,
-            apply: None,
-        };
         provider.play([AgentEvent::ProviderOptions {
             descriptors: vec![
                 OptionDescriptor::Select {
                     id: agent::EFFORT_OPTION_ID.into(),
                     label: "Effort".into(),
-                    options: vec![level("medium"), level("high")],
+                    options: vec![
+                        agent::SelectOption::new("medium", "medium"),
+                        agent::SelectOption::new("high", "high"),
+                    ],
                     default_value: Some("medium".into()),
                     role: agent::OptionRole::Effort,
                     apply: Default::default(),
@@ -737,16 +719,12 @@ fn skill_mentions_use_the_providers_native_invocation() {
 #[test]
 fn antigravity_full_access_restarts_while_wire_modes_switch_live() {
     let cx = &mut TestAppContext::default();
-    let store = TestStore::new("tcode-antigravity-full-access");
-    stored_thread(
-        &store,
+    let (_store, state, _providers, played) = played_thread(
+        cx,
+        "tcode-antigravity-full-access",
         "ag",
         ProviderKind::Antigravity,
-        &store.root().join("ag"),
-        |_| {},
     );
-    let (state, providers) = played_host(cx, &store);
-    let played = first_turn(&state, cx, &providers, "ag", 0);
     let confirmed = |value: serde_json::Value| AgentEvent::ProviderOptions {
         descriptors: vec![permission_control(ProviderKind::Antigravity).unwrap()],
         selections: vec![OptionSelection {
@@ -766,16 +744,7 @@ fn antigravity_full_access_restarts_while_wire_modes_switch_live() {
     while next_command(&played.commands).is_ok() {}
     assert!(!cx.seen().status("ag").options_pending_restart);
 
-    state
-        .command(
-            cx,
-            Command::SetActiveOption {
-                session_id: "ag".into(),
-                id: "mode".into(),
-                value: Some(serde_json::json!("auto")),
-            },
-        )
-        .unwrap();
+    set_option(&state, cx, "ag", "mode", serde_json::json!("auto"));
     assert!(matches!(
         played.next_command(cx),
         SessionCommand::SetOption { id, value } if id == "mode" && value == serde_json::json!("auto")
@@ -784,16 +753,7 @@ fn antigravity_full_access_restarts_while_wire_modes_switch_live() {
     played.fence(cx, "ag");
     assert!(!cx.seen().status("ag").options_pending_restart);
 
-    state
-        .command(
-            cx,
-            Command::SetActiveOption {
-                session_id: "ag".into(),
-                id: "mode".into(),
-                value: Some(serde_json::json!("full-access")),
-            },
-        )
-        .unwrap();
+    set_option(&state, cx, "ag", "mode", serde_json::json!("full-access"));
     assert!(next_command(&played.commands).is_err());
     played.play([confirmed(serde_json::json!("auto"))]);
     played.fence(cx, "ag");
@@ -812,16 +772,7 @@ fn antigravity_full_access_restarts_while_wire_modes_switch_live() {
     played.fence(cx, "ag");
     assert!(!cx.seen().status("ag").options_pending_restart);
 
-    state
-        .command(
-            cx,
-            Command::SetActiveOption {
-                session_id: "ag".into(),
-                id: "mode".into(),
-                value: Some(serde_json::json!("auto")),
-            },
-        )
-        .unwrap();
+    set_option(&state, cx, "ag", "mode", serde_json::json!("auto"));
     assert!(next_command(&played.commands).is_err());
     played.play([confirmed(serde_json::json!("full-access"))]);
     played.fence(cx, "ag");
@@ -857,16 +808,7 @@ fn antigravity_draft_shows_per_model_thought_level_and_passes_it_on_start() {
                         label: "Thinking Level".into(),
                         options: ["low", "high", "xhigh"]
                             .into_iter()
-                            .map(|value| agent::SelectOption {
-                                value: value.into(),
-                                label: value.into(),
-                                description: None,
-                                unavailable: None,
-                                speed: None,
-                                summary: None,
-                                approval: None,
-                                apply: None,
-                            })
+                            .map(|value| agent::SelectOption::new(value, value))
                             .collect(),
                         default_value: Some("high".into()),
                         role: agent::OptionRole::Effort,

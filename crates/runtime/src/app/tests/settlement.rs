@@ -392,42 +392,9 @@ fn first_index_snapshot_includes_persisted_child_runs_and_human_resume_status() 
 }
 
 #[test]
-fn a_thread_the_host_will_not_settle_says_so_in_its_activity() {
+fn archiving_in_flight_forking_unforkable_and_unwritable_relaunch_are_refused() {
     let cx = &mut TestAppContext::default();
-    let store = TestStore::new("settle-blocked");
-    stored_thread(
-        &store,
-        "background",
-        ProviderKind::Codex,
-        &store.root().join("thread"),
-        |_| {},
-    );
-    let (state, providers) = played_host(cx, &store);
-    state.subscribe(cx, Topic::Index);
-    let provider = first_turn(&state, cx, &providers, "background", 0);
-    provider.play([
-        AgentEvent::BackgroundTasksChanged { count: 1 },
-        completed_turn("turn"),
-    ]);
-    provider.fence(cx, "background");
-    let activity = cx.seen().activity("background").unwrap();
-    assert!(!activity.working);
-    assert!(activity.settle_blocked);
-    let refused = state
-        .command(
-            cx,
-            Command::SettleSession {
-                session_id: "background".into(),
-            },
-        )
-        .unwrap_err();
-    assert_eq!(refused.code, "thread_busy");
-}
-
-#[test]
-fn archiving_a_thread_with_a_turn_in_flight_is_refused() {
-    let cx = &mut TestAppContext::default();
-    let store = TestStore::new("archive-busy");
+    let store = TestStore::new("refused-operations");
     stored_thread(
         &store,
         "busy",
@@ -435,6 +402,8 @@ fn archiving_a_thread_with_a_turn_in_flight_is_refused() {
         &store.root().join("thread"),
         |_| {},
     );
+    stored_thread(&store, "empty", ProviderKind::Codex, store.root(), |_| {});
+    std::fs::create_dir_all(store.root().join("relaunch.json")).unwrap();
     let (state, providers) = played_host(cx, &store);
     state.subscribe(cx, Topic::Index);
     first_turn(&state, cx, &providers, "busy", 0);
@@ -448,52 +417,29 @@ fn archiving_a_thread_with_a_turn_in_flight_is_refused() {
         .unwrap_err();
     assert_eq!(refused.code, "thread_busy");
     assert_eq!(cx.seen().session("busy").unwrap().archived_at, None);
-}
 
-#[test]
-fn forking_a_thread_that_cannot_be_forked_is_refused_with_the_reason() {
-    let cx = &mut TestAppContext::default();
-    let store = TestStore::new("fork-refused");
-    let mut empty = SessionMeta::new(ProviderKind::Codex, store.root().clone(), None);
-    empty.id = "empty".into();
-    store.upsert_meta(&empty).unwrap();
-    let state = cx.new_entity(TestClientState::new((*store).clone()));
-
-    let answered = through_pipe(
-        &state,
-        cx,
-        1,
-        tcode_protocol::ClientPayload::Command(Command::ForkThread {
-            id: "empty".into(),
-            at: None,
-        }),
-    );
-    assert!(answered.iter().any(|message| matches!(
-        message,
-        HostMessage::Ack { id: 1, result: Err(error) }
-            if error.code == "fork_unavailable"
-    )));
-}
-
-#[test]
-fn a_relaunch_marker_the_host_cannot_write_is_refused_with_the_reason() {
-    let cx = &mut TestAppContext::default();
-    let store = TestStore::new("relaunch-unwritable");
-    let state = cx.new_entity(TestClientState::new((*store).clone()));
-    std::fs::create_dir_all(store.root().join("relaunch.json")).unwrap();
-    let answered = through_pipe(
-        &state,
-        cx,
-        1,
-        tcode_protocol::ClientPayload::Command(Command::WriteRelaunchMarker {
-            session_id: None,
-            reopen_settings: "computer_use".into(),
-        }),
-    );
-    assert!(answered.iter().any(|message| matches!(
-        message,
-        HostMessage::Ack { id: 1, result: Err(error) } if error.code == "relaunch_marker"
-    )));
+    for (cmd, expected_code) in [
+        (
+            Command::ForkThread {
+                id: "empty".into(),
+                at: None,
+            },
+            "fork_unavailable",
+        ),
+        (
+            Command::WriteRelaunchMarker {
+                session_id: None,
+                reopen_settings: "computer_use".into(),
+            },
+            "relaunch_marker",
+        ),
+    ] {
+        let answered = through_pipe(&state, cx, 1, tcode_protocol::ClientPayload::Command(cmd));
+        assert!(answered.iter().any(|message| matches!(
+            message,
+            HostMessage::Ack { id: 1, result: Err(error) } if error.code == expected_code
+        )));
+    }
 }
 
 #[test]
@@ -788,22 +734,20 @@ fn a_report_reopens_only_its_lead_and_never_reaches_an_archived_or_deleted_one()
 #[test]
 fn manual_settle_waits_for_the_harness_background_work() {
     let cx = &mut TestAppContext::default();
-    let store = TestStore::new("settle-background-work");
-    stored_thread(
-        &store,
+    let (_store, state, _providers, provider) = played_thread(
+        cx,
+        "settle-background-work",
         "shell",
         ProviderKind::ClaudeCode,
-        &store.root().join("shell"),
-        |_| {},
     );
-    let (state, providers) = played_host(cx, &store);
     state.subscribe(cx, Topic::Index);
-    let provider = first_turn(&state, cx, &providers, "shell", 0);
     provider.play([
         AgentEvent::BackgroundTasksChanged { count: 1 },
         completed_turn("turn"),
     ]);
     provider.fence(cx, "shell");
+    let activity = cx.seen().activity("shell").unwrap();
+    assert!(!activity.working && activity.settle_blocked);
     let settle = || Command::SettleSession {
         session_id: "shell".into(),
     };

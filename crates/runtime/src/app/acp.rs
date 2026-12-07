@@ -466,13 +466,7 @@ impl AppState {
         let mut option_selections = Vec::new();
         let mut abandoned = false;
         if !active.draft {
-            let source = active.pending_relay.clone().unwrap_or(PendingRelay {
-                from_provider: active.meta.provider,
-                from_model: active.meta.model.clone(),
-                from_profile: active.meta.profile_id.clone(),
-                from_acp_agent: active.meta.acp_agent_id.clone(),
-                from_options: active.meta.option_selections.clone(),
-            });
+            let source = active.pending_relay_source();
             if active.pending_relay.is_some()
                 && source.from_provider == ProviderKind::Acp
                 && source.from_acp_agent.as_deref() == Some(id)

@@ -123,12 +123,9 @@ impl AppState {
                 ))
             };
         }
-        let model = model.map(str::to_owned).or_else(|| {
-            self.models_for(provider)
-                .iter()
-                .find(|spec| spec.is_default)
-                .map(|spec| spec.id.clone())
-        });
+        let model = model
+            .map(str::to_owned)
+            .or_else(|| self.default_model_id(provider));
         if access.allows_model(model.as_deref()) {
             Ok(())
         } else {

@@ -218,6 +218,16 @@ impl ActiveSession {
         }
     }
 
+    pub(super) fn pending_relay_source(&self) -> PendingRelay {
+        self.pending_relay.clone().unwrap_or_else(|| PendingRelay {
+            from_provider: self.meta.provider,
+            from_model: self.meta.model.clone(),
+            from_profile: self.meta.profile_id.clone(),
+            from_acp_agent: self.meta.acp_agent_id.clone(),
+            from_options: self.meta.option_selections.clone(),
+        })
+    }
+
     pub(super) fn resume_cursor_for_fresh_provider(&mut self) {
         self.shutdown_to_idle();
         self.meta.resume_cursor = None;
@@ -426,17 +436,8 @@ impl ActiveSession {
 
     pub(super) fn shutdown_to_idle(&mut self) {
         self.stop_provider();
-        self.runtime = Runtime::Idle;
-        self.delivery_in_flight = None;
-        self.settings_apply_in_flight = None;
-        self.turn_in_flight = false;
-        self.interrupt_requested = false;
-        self.interrupt_requested_at = None;
-        self.requested_command = None;
-        self.background_task_count = 0;
-        self.background.clear();
+        self.mark_dead();
         self.idle_since = None;
-        self._pump = None;
     }
 
     pub(super) fn preparing_turn(&self) -> bool {
@@ -555,28 +556,12 @@ impl ActiveSession {
     }
 
     pub(super) fn push_queued(&mut self, text: String, attachments: Vec<Attachment>) -> u64 {
-        self.idle_since = None;
-        let id = self.next_queue_id;
-        self.next_queue_id += 1;
-        let options = self.turn_options();
-        self.queue.push(QueuedMessage {
-            delivery_key: None,
-            author: None,
-            space: None,
-            space_held: false,
-            origin: MessageOrigin::Human,
-            id,
+        self.push_queued_raw(
+            MessageOrigin::Human,
             text,
-            relay_transcript: None,
             attachments,
-            not_before: None,
-            options,
-            context_window_changed: None,
-            kept_settings: false,
-            reports: Vec::new(),
-            kind: QueuedMessageKind::User,
-        });
-        id
+            QueuedMessageKind::User,
+        )
     }
 
     pub(super) fn requeue_steer(&mut self, steer: PendingSteer) {
@@ -613,30 +598,25 @@ impl ActiveSession {
             pending.text.push_str(&text);
             return pending.id;
         }
-        let id = self.next_queue_id;
-        self.next_queue_id += 1;
-        let options = self.turn_options();
-        self.queue.push(QueuedMessage {
-            delivery_key: None,
-            author: None,
-            space: None,
-            space_held: false,
-            origin: MessageOrigin::Agent,
-            id,
+        self.push_queued_raw(
+            MessageOrigin::Agent,
             text,
-            relay_transcript: None,
-            attachments: Vec::new(),
-            not_before: None,
-            options,
-            context_window_changed: None,
-            kept_settings: false,
-            reports: Vec::new(),
-            kind: QueuedMessageKind::OrchestrateCallback,
-        });
-        id
+            Vec::new(),
+            QueuedMessageKind::OrchestrateCallback,
+        )
     }
 
     pub(super) fn push_server_message(&mut self, text: String, kind: QueuedMessageKind) -> u64 {
+        self.push_queued_raw(MessageOrigin::Server, text, Vec::new(), kind)
+    }
+
+    fn push_queued_raw(
+        &mut self,
+        origin: MessageOrigin,
+        text: String,
+        attachments: Vec<Attachment>,
+        kind: QueuedMessageKind,
+    ) -> u64 {
         self.idle_since = None;
         let id = self.next_queue_id;
         self.next_queue_id += 1;
@@ -646,11 +626,11 @@ impl ActiveSession {
             author: None,
             space: None,
             space_held: false,
-            origin: MessageOrigin::Server,
+            origin,
             id,
             text,
             relay_transcript: None,
-            attachments: Vec::new(),
+            attachments,
             not_before: None,
             options,
             context_window_changed: None,

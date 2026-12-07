@@ -946,12 +946,7 @@ impl AppState {
             control: self.control_status(&meta),
             lineage: Lineage {
                 parent_session_id: meta.parent_session_id.clone(),
-                children: self
-                    .sessions
-                    .iter()
-                    .filter(|child| child.parent_session_id.as_deref() == Some(meta.id.as_str()))
-                    .map(|child| child.id.clone())
-                    .collect(),
+                children: self.child_session_ids(&meta.id),
                 pending_fork: meta.pending_fork.is_some(),
                 forked_from: meta
                     .fork_origin

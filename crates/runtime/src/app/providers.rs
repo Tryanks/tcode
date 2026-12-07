@@ -770,29 +770,15 @@ impl AppState {
         HostCx::spawn_detached(cx, async move {
             let prepared = prepared.await;
             host_cx.enqueue(move |state, cx| {
-                let PreparedHome { id, home, seeded } = match prepared {
+                let prepared = match prepared {
                     Ok(prepared) => prepared,
                     Err(error) => {
                         return state.report_error(RuntimeError::ProfileConfig { error }, cx);
                     }
                 };
-                if state.settings.profiles.contains_key(&id) {
-                    return;
+                if let Some(id) = state.install_prepared_profile(provider, prepared, settings, cx) {
+                    state.set_profile_secret(&id, key_env, Some(&api_key), cx);
                 }
-                if let Err(error) = seeded {
-                    state.report_error(RuntimeError::ProfileConfig { error }, cx);
-                }
-                let profile = ProviderProfile {
-                    kind: provider,
-                    settings: ProviderSettings {
-                        home_path: Some(home),
-                        ..settings
-                    },
-                };
-                let mut settings = state.settings.clone();
-                settings.profiles.insert(id.clone(), profile);
-                state.update_settings(settings, cx);
-                state.set_profile_secret(&id, key_env, Some(&api_key), cx);
             });
         });
     }
@@ -820,30 +806,17 @@ impl AppState {
             let prepared = prepared.await;
             host_cx
                 .enqueue_and_wait(move |state, cx| {
-                    let PreparedHome { id, home, seeded } =
-                        prepared.map_err(|message| ProtocolError {
-                            code: "profile_config".into(),
-                            message,
-                        })?;
-                    if state.settings.profiles.contains_key(&id) {
+                    let prepared = prepared.map_err(|message| ProtocolError {
+                        code: "profile_config".into(),
+                        message,
+                    })?;
+                    let Some(id) = state.install_prepared_profile(provider, prepared, settings, cx)
+                    else {
                         return Err(ProtocolError::new(
                             "profile_exists",
                             "A profile with this name was just added.",
                         ));
-                    }
-                    if let Err(error) = seeded {
-                        state.report_error(RuntimeError::ProfileConfig { error }, cx);
-                    }
-                    let profile = ProviderProfile {
-                        kind: provider,
-                        settings: ProviderSettings {
-                            home_path: Some(home),
-                            ..settings
-                        },
                     };
-                    let mut settings = state.settings.clone();
-                    settings.profiles.insert(id.clone(), profile);
-                    state.update_settings(settings, cx);
                     state.start_provider_login(&id, cx);
                     Ok(id)
                 })
@@ -855,6 +828,33 @@ impl AppState {
                     )
                 })?
         })
+    }
+
+    fn install_prepared_profile(
+        &mut self,
+        provider: ProviderKind,
+        prepared: PreparedHome,
+        settings: ProviderSettings,
+        cx: &mut HostCx,
+    ) -> Option<String> {
+        let PreparedHome { id, home, seeded } = prepared;
+        if self.settings.profiles.contains_key(&id) {
+            return None;
+        }
+        if let Err(error) = seeded {
+            self.report_error(RuntimeError::ProfileConfig { error }, cx);
+        }
+        let profile = ProviderProfile {
+            kind: provider,
+            settings: ProviderSettings {
+                home_path: Some(home),
+                ..settings
+            },
+        };
+        let mut updated = self.settings.clone();
+        updated.profiles.insert(id.clone(), profile);
+        self.update_settings(updated, cx);
+        Some(id)
     }
 
     fn prepare_account_home(
@@ -978,15 +978,25 @@ impl AppState {
         }
     }
 
+    pub(super) fn default_model_id(&self, provider: ProviderKind) -> Option<String> {
+        self.models_for(provider)
+            .iter()
+            .find(|spec| spec.is_default)
+            .map(|spec| spec.id.clone())
+    }
+
+    fn profile_revision(&self, profile_id: &str) -> u64 {
+        self.providers
+            .profile_revisions
+            .get(profile_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
     fn refresh_profile_status(&mut self, profile: ResolvedProfile, cx: &mut HostCx) {
         let profile_id = profile.id.clone();
         let provider = profile.kind;
-        let revision = self
-            .providers
-            .profile_revisions
-            .get(&profile_id)
-            .copied()
-            .unwrap_or(0);
+        let revision = self.profile_revision(&profile_id);
         let snapshot = self
             .providers
             .provider_snapshots
@@ -1006,13 +1016,7 @@ impl AppState {
             };
             log::info!("probe {provider:?} profile {profile_id} -> {snapshot:?}");
             host_cx.enqueue(move |state, cx| {
-                if state
-                    .providers
-                    .profile_revisions
-                    .get(&profile_id)
-                    .copied()
-                    .unwrap_or(0)
-                    != revision
+                if state.profile_revision(&profile_id) != revision
                     || state.settings.resolved_profile(&profile_id).as_ref() != Some(&profile)
                 {
                     return;
@@ -1279,12 +1283,7 @@ impl AppState {
             return;
         }
         self.providers.usage_checking.insert(profile_id.clone());
-        let revision = self
-            .providers
-            .profile_revisions
-            .get(&profile_id)
-            .copied()
-            .unwrap_or(0);
+        let revision = self.profile_revision(&profile_id);
         let answer = live.and_then(|commands| {
             let (reply, answer) = smol::channel::bounded(1);
             commands

@@ -501,6 +501,15 @@ async fn watch_hosting(shared: std::sync::Weak<Shared>) {
     }
 }
 
+fn full_device_ids(identity: &HostIdentity) -> Vec<String> {
+    identity
+        .devices
+        .iter()
+        .filter(|device| device.access == DeviceGrant::Full)
+        .map(|device| device.id.clone())
+        .collect()
+}
+
 fn union_relays(manifests: &[Option<Arc<Manifest>>]) -> RelayMap {
     let union = RelayMap::empty();
     for map in manifests
@@ -686,15 +695,44 @@ impl Shared {
         }
     }
 
-    fn set_pairing_enabled(&self, enabled: bool) -> io::Result<()> {
-        let mut state = self.state.lock().unwrap();
+    fn mutate_identity<R>(
+        &self,
+        state: &mut State,
+        mutate: impl FnOnce(&mut HostIdentity) -> io::Result<R>,
+    ) -> io::Result<R> {
         let previous = state.identity.clone();
-        state.identity.pairing_enabled = enabled;
+        let out = mutate(&mut state.identity)?;
         self.revise(&mut state.identity);
         if let Err(error) = state.identity.save() {
             state.identity = previous;
             return Err(error);
         }
+        Ok(out)
+    }
+
+    fn clear_group_membership(
+        &self,
+        state: &mut State,
+        previous: HostIdentity,
+        gone: Option<Roster>,
+    ) -> io::Result<()> {
+        self.forget_group(&mut state.identity);
+        self.commit(state, previous)?;
+        self.write_local_hosts(gone.map(|mut roster| {
+            for machine in &mut roster.machines {
+                machine.member = false;
+            }
+            roster
+        }));
+        Ok(())
+    }
+
+    fn set_pairing_enabled(&self, enabled: bool) -> io::Result<()> {
+        let mut state = self.state.lock().unwrap();
+        self.mutate_identity(&mut state, |identity| {
+            identity.pairing_enabled = enabled;
+            Ok(())
+        })?;
         if !enabled && state.invitation.take().is_some() {
             self.notify(None);
         }
@@ -1007,16 +1045,12 @@ impl Shared {
                 log::error!("could not persist the revocation: {error}");
             });
         }
-        if !state.identity.remove(id) {
-            return Ok(());
+        let removed = self
+            .mutate_identity(&mut state, |identity| Ok(identity.remove(id)))
+            .inspect_err(|error| log::error!("could not persist the revocation: {error}"))?;
+        if removed {
+            close_device(&mut state, id, 3, b"revoked");
         }
-        self.revise(&mut state.identity);
-        if let Err(error) = state.identity.save() {
-            log::error!("could not persist the revocation: {error}");
-            state.identity = previous;
-            return Err(error);
-        }
-        close_device(&mut state, id, 3, b"revoked");
         Ok(())
     }
 
@@ -1242,14 +1276,7 @@ impl Shared {
             close_device(state, id, 3, b"revoked");
         }
         if member_machines(&state.identity) != machines_before {
-            let full: Vec<String> = state
-                .identity
-                .devices
-                .iter()
-                .filter(|device| device.access == DeviceGrant::Full)
-                .map(|device| device.id.clone())
-                .collect();
-            for id in full {
+            for id in full_device_ids(&state.identity) {
                 close_device(state, &id, 4, b"group changed");
             }
         }
@@ -1344,11 +1371,10 @@ impl Shared {
         if !changed {
             return;
         }
-        let previous = state.identity.clone();
-        state.identity.admit(&remote, name, platform);
-        self.revise(&mut state.identity);
-        if let Err(error) = state.identity.save() {
-            state.identity = previous;
+        if let Err(error) = self.mutate_identity(&mut state, |identity| {
+            identity.admit(&remote, name, platform);
+            Ok(())
+        }) {
             log::warn!("could not record the connecting device's details: {error}");
         }
     }
@@ -1638,14 +1664,7 @@ impl Shared {
         }
         self.commit(&mut state, previous)?;
         if access_changed {
-            let full: Vec<String> = state
-                .identity
-                .devices
-                .iter()
-                .filter(|device| device.access == DeviceGrant::Full)
-                .map(|device| device.id.clone())
-                .collect();
-            for id in full {
+            for id in full_device_ids(&state.identity) {
                 close_device(&mut state, &id, 5, b"access changed");
             }
         }
@@ -1660,13 +1679,7 @@ impl Shared {
     }
 
     fn bring_devices(&self, identity: &mut HostIdentity, local: Option<(EndpointId, DeviceClaim)>) {
-        let full: Vec<String> = identity
-            .devices
-            .iter()
-            .filter(|device| device.access == DeviceGrant::Full)
-            .map(|device| device.id.clone())
-            .collect();
-        for id in full {
+        for id in full_device_ids(identity) {
             self.introduce(identity, &id);
         }
         if let Some((id, claim)) = local
@@ -1819,16 +1832,8 @@ impl Shared {
         });
         let mut state = self.state.lock().unwrap();
         let previous = state.identity.clone();
-        self.forget_group(&mut state.identity);
         let gone = previous.group.as_ref().map(|group| group.state.roster());
-        self.commit(&mut state, previous)?;
-        self.write_local_hosts(gone.map(|mut roster| {
-            for machine in &mut roster.machines {
-                machine.member = false;
-            }
-            roster
-        }));
-        Ok(())
+        self.clear_group_membership(&mut state, previous, gone)
     }
 
     fn forget_group(&self, identity: &mut HostIdentity) {
@@ -1914,20 +1919,7 @@ impl Shared {
         let hinted = group.state.learn_hints(peer, hints.relay, hints.addrs);
         if !group.state.is_member_machine(&id) {
             let gone = group.state.roster();
-            self.forget_group(&mut state.identity);
-            self.commit(state, previous)?;
-            self.write_local_hosts(Some(Roster {
-                machines: gone
-                    .machines
-                    .into_iter()
-                    .map(|machine| crate::group::RosterMachine {
-                        member: false,
-                        ..machine
-                    })
-                    .collect(),
-                ..gone
-            }));
-            return Ok(());
+            return self.clear_group_membership(state, previous, Some(gone));
         }
         if changed {
             self.commit(state, previous)

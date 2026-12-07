@@ -602,10 +602,7 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
             ));
         }
         Command::RefreshPullRequest { session_id, key } => {
-            return CommandOutcome::Immediate(
-                app.refresh_pull_request(&session_id, key, cx)
-                    .map(|()| CommandResponse::Unit),
-            );
+            return immediate_unit(app.refresh_pull_request(&session_id, key, cx));
         }
         Command::SetPullRequestFilesViewed {
             session_id,
@@ -760,93 +757,91 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         Command::RefreshProviderPlugins { profile_id, cwd } => {
             app.refresh_provider_plugins(&profile_id, cwd, cx)
         }
-        Command::InstallProviderPlugin {
-            profile_id,
-            entry_id,
-            scope,
-            cwd,
-        } => app.start_plugin_operation(
-            &profile_id,
-            cwd,
-            agent::PluginOp::Install {
-                id: entry_id,
-                scope,
-                accept_command: None,
-            },
-            cx,
-        ),
-        Command::UninstallProviderPlugin {
-            profile_id,
-            entry_id,
-            scope,
-            cwd,
-        } => app.start_plugin_operation(
-            &profile_id,
-            cwd,
-            agent::PluginOp::Uninstall {
-                id: entry_id,
-                scope,
-            },
-            cx,
-        ),
-        Command::SetProviderPluginEnabled {
-            profile_id,
-            entry_id,
-            scope,
-            enabled,
-            cwd,
-        } => app.start_plugin_operation(
-            &profile_id,
-            cwd,
-            agent::PluginOp::SetEnabled {
-                id: entry_id,
-                scope,
-                enabled,
-            },
-            cx,
-        ),
-        Command::UpdateProviderPlugin {
-            profile_id,
-            entry_id,
-            scope,
-            cwd,
-        } => app.start_plugin_operation(
-            &profile_id,
-            cwd,
-            agent::PluginOp::Update {
-                id: entry_id,
-                scope,
-                accept_command: None,
-            },
-            cx,
-        ),
-        Command::AddProviderMarketplace {
-            profile_id,
-            source,
-            cwd,
-        } => app.start_plugin_operation(
-            &profile_id,
-            cwd,
-            agent::PluginOp::AddMarketplace {
-                source: source.trim().to_string(),
-            },
-            cx,
-        ),
-        Command::RemoveProviderMarketplace {
-            profile_id,
-            name,
-            cwd,
-        } => app.start_plugin_operation(
-            &profile_id,
-            cwd,
-            agent::PluginOp::RemoveMarketplace { name },
-            cx,
-        ),
+        cmd @ (Command::InstallProviderPlugin { .. }
+        | Command::UninstallProviderPlugin { .. }
+        | Command::SetProviderPluginEnabled { .. }
+        | Command::UpdateProviderPlugin { .. }
+        | Command::AddProviderMarketplace { .. }
+        | Command::RemoveProviderMarketplace { .. }) => {
+            let (profile_id, cwd, op) = match cmd {
+                Command::InstallProviderPlugin {
+                    profile_id,
+                    entry_id,
+                    scope,
+                    cwd,
+                } => (
+                    profile_id,
+                    cwd,
+                    agent::PluginOp::Install {
+                        id: entry_id,
+                        scope,
+                        accept_command: None,
+                    },
+                ),
+                Command::UninstallProviderPlugin {
+                    profile_id,
+                    entry_id,
+                    scope,
+                    cwd,
+                } => (
+                    profile_id,
+                    cwd,
+                    agent::PluginOp::Uninstall {
+                        id: entry_id,
+                        scope,
+                    },
+                ),
+                Command::SetProviderPluginEnabled {
+                    profile_id,
+                    entry_id,
+                    scope,
+                    enabled,
+                    cwd,
+                } => (
+                    profile_id,
+                    cwd,
+                    agent::PluginOp::SetEnabled {
+                        id: entry_id,
+                        scope,
+                        enabled,
+                    },
+                ),
+                Command::UpdateProviderPlugin {
+                    profile_id,
+                    entry_id,
+                    scope,
+                    cwd,
+                } => (
+                    profile_id,
+                    cwd,
+                    agent::PluginOp::Update {
+                        id: entry_id,
+                        scope,
+                        accept_command: None,
+                    },
+                ),
+                Command::AddProviderMarketplace {
+                    profile_id,
+                    source,
+                    cwd,
+                } => (
+                    profile_id,
+                    cwd,
+                    agent::PluginOp::AddMarketplace {
+                        source: source.trim().to_string(),
+                    },
+                ),
+                Command::RemoveProviderMarketplace {
+                    profile_id,
+                    name,
+                    cwd,
+                } => (profile_id, cwd, agent::PluginOp::RemoveMarketplace { name }),
+                _ => unreachable!(),
+            };
+            app.start_plugin_operation(&profile_id, cwd, op, cx);
+        }
         Command::ResolvePluginChallenge { op_id, accept } => {
-            return CommandOutcome::Immediate(
-                app.resolve_plugin_challenge(op_id, accept, cx)
-                    .map(|()| CommandResponse::Unit),
-            );
+            return immediate_unit(app.resolve_plugin_challenge(op_id, accept, cx));
         }
         Command::CancelPluginOperation { profile_id } => {
             app.cancel_plugin_operation(&profile_id, cx)
@@ -1109,10 +1104,7 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
             session_id,
             turn_id,
         } => {
-            return CommandOutcome::Immediate(
-                app.retry_turn(&session_id, turn_id, cx)
-                    .map(|()| CommandResponse::Unit),
-            );
+            return immediate_unit(app.retry_turn(&session_id, turn_id, cx));
         }
         Command::Interrupt { session_id } => {
             return CommandOutcome::Immediate(app.interrupt(&session_id, true, cx).map(|unsent| {
@@ -1124,74 +1116,54 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
             }));
         }
         Command::ForceTerminate { session_id } => {
-            return CommandOutcome::Immediate(
-                app.force_terminate(&session_id, cx)
-                    .map(|()| CommandResponse::Unit),
-            );
+            return immediate_unit(app.force_terminate(&session_id, cx));
         }
         Command::MoveToBackground {
             session_id,
             item_id,
         } => {
-            return CommandOutcome::Immediate(
-                app.move_to_background(&session_id, item_id)
-                    .map(|()| CommandResponse::Unit),
-            );
+            return immediate_unit(app.move_to_background(&session_id, item_id));
         }
         Command::StopBackgroundTask {
             session_id,
             task_id,
         } => {
-            return CommandOutcome::Immediate(
-                app.stop_background_task(&session_id, task_id, cx)
-                    .map(|()| CommandResponse::Unit),
-            );
+            return immediate_unit(app.stop_background_task(&session_id, task_id, cx));
         }
         Command::CompactContext { session_id } => {
-            return CommandOutcome::Immediate(
-                app.compact_context(&session_id, cx)
-                    .map(|()| CommandResponse::Unit),
-            );
+            return immediate_unit(app.compact_context(&session_id, cx));
         }
         Command::SetGoal {
             session_id,
             objective,
             status,
         } => {
-            return CommandOutcome::Immediate(
-                app.change_goal(
-                    &session_id,
-                    agent::SessionCommand::SetGoal { objective, status },
-                    cx,
-                )
-                .map(|()| CommandResponse::Unit),
-            );
+            return immediate_unit(app.change_goal(
+                &session_id,
+                agent::SessionCommand::SetGoal { objective, status },
+                cx,
+            ));
         }
         Command::ClearGoal { session_id } => {
-            return CommandOutcome::Immediate(
-                app.change_goal(&session_id, agent::SessionCommand::ClearGoal, cx)
-                    .map(|()| CommandResponse::Unit),
-            );
+            return immediate_unit(app.change_goal(
+                &session_id,
+                agent::SessionCommand::ClearGoal,
+                cx,
+            ));
         }
         Command::RespondApproval {
             session_id,
             request_id,
             decision,
         } => {
-            return CommandOutcome::Immediate(
-                app.respond_approval(&session_id, request_id, decision, cx)
-                    .map(|()| CommandResponse::Unit),
-            );
+            return immediate_unit(app.respond_approval(&session_id, request_id, decision, cx));
         }
         Command::RespondUserInput {
             session_id,
             request_id,
             answers,
         } => {
-            return CommandOutcome::Immediate(
-                app.respond_user_input(&session_id, request_id, answers, cx)
-                    .map(|()| CommandResponse::Unit),
-            );
+            return immediate_unit(app.respond_user_input(&session_id, request_id, answers, cx));
         }
         Command::SetActiveModel {
             session_id,
@@ -1206,7 +1178,13 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
                 app.release_policy_holds(&session_id, cx);
                 Ok(CommandResponse::Unit)
             };
-            return after_timeline_settles(app, &target, switch, cx);
+            return after_timeline_settles(
+                app,
+                &target,
+                "The host stopped before the model could change.",
+                switch,
+                cx,
+            );
         }
         Command::SetActiveCollaboration {
             session_id,
@@ -1218,7 +1196,13 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
                 app.release_policy_holds(&session_id, cx);
                 Ok(CommandResponse::Unit)
             };
-            return after_timeline_settles(app, &target, switch, cx);
+            return after_timeline_settles(
+                app,
+                &target,
+                "The host stopped before the model could change.",
+                switch,
+                cx,
+            );
         }
         Command::ResearchModel { model, lead } => {
             let opened = app.research_model(model, lead, cx);
@@ -1275,19 +1259,13 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
                         )
                     })
             };
-            let Some(settled) = app.timeline_settled(&target) else {
-                return CommandOutcome::Immediate(rewind(app, cx));
-            };
-            let host_cx = cx.clone();
-            return CommandOutcome::Pending(cx.spawn_background(async move {
-                let _ = settled.recv().await;
-                host_cx.enqueue_and_wait(rewind).await.map_err(|()| {
-                    ProtocolError::new(
-                        "host_stopped",
-                        "The host stopped before the rewind could start.",
-                    )
-                })?
-            }));
+            return after_timeline_settles(
+                app,
+                &target,
+                "The host stopped before the rewind could start.",
+                rewind,
+                cx,
+            );
         }
         Command::PreviewRewind {
             session_id,
@@ -1334,9 +1312,14 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
     CommandOutcome::Immediate(Ok(response))
 }
 
+fn immediate_unit(result: Result<(), ProtocolError>) -> CommandOutcome {
+    CommandOutcome::Immediate(result.map(|()| CommandResponse::Unit))
+}
+
 fn after_timeline_settles(
     app: &mut AppState,
     session_id: &str,
+    stopped_message: &'static str,
     switch: impl FnOnce(&mut AppState, &mut HostCx) -> Result<CommandResponse, ProtocolError>
     + Send
     + 'static,
@@ -1348,12 +1331,10 @@ fn after_timeline_settles(
     let host_cx = cx.clone();
     CommandOutcome::Pending(cx.spawn_background(async move {
         let _ = settled.recv().await;
-        host_cx.enqueue_and_wait(switch).await.map_err(|()| {
-            ProtocolError::new(
-                "host_stopped",
-                "The host stopped before the model could change.",
-            )
-        })?
+        host_cx
+            .enqueue_and_wait(switch)
+            .await
+            .map_err(|()| ProtocolError::new("host_stopped", stopped_message))?
     }))
 }
 

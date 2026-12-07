@@ -76,13 +76,7 @@ impl AppState {
             return;
         }
         if active.meta.provider != provider || active.meta.profile_id != profile_id {
-            let source = active.pending_relay.clone().unwrap_or(PendingRelay {
-                from_provider: active.meta.provider,
-                from_model: active.meta.model.clone(),
-                from_profile: active.meta.profile_id.clone(),
-                from_acp_agent: active.meta.acp_agent_id.clone(),
-                from_options: active.meta.option_selections.clone(),
-            });
+            let source = active.pending_relay_source();
             let session_home = (source.from_provider == provider
                 && active.meta.resume_cursor.is_some()
                 && active.meta.moved_from.is_none())

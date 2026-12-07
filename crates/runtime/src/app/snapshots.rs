@@ -63,18 +63,25 @@ impl DomainDiff {
             .is_some();
         let drafts_changed =
             residents_touched || self.summary_revisions[1..3] != summary_revisions[1..3];
-        let lists = |listed: &[SessionMeta], in_scope: &dyn Fn(&SessionMeta) -> bool| {
+        let lists = |listed: &[SessionMeta], visible: Option<&HashSet<&str>>| {
             let (threads, drafts) = (
                 listed.iter().filter(|meta| meta.draft_text.is_none()),
                 listed.iter().filter(|meta| meta.draft_text.is_some()),
             );
+            let in_scope = |meta: &&SessionMeta| {
+                visible.is_none_or(|ids| {
+                    meta.project_id
+                        .as_deref()
+                        .is_some_and(|id| ids.contains(id))
+                })
+            };
             (!sessions_changed
                 || threads.eq(state
                     .sessions
                     .iter()
-                    .filter(|meta| meta.archived_at.is_none() && in_scope(meta))))
-                && (!drafts_changed
-                    || drafts.eq(state.listed_drafts().filter(|meta| in_scope(meta))))
+                    .filter(|meta| meta.archived_at.is_none())
+                    .filter(in_scope)))
+                && (!drafts_changed || drafts.eq(state.listed_drafts().filter(in_scope)))
         };
         let emit_events = |topic: &Topic, events: Vec<ServerEvent>, cx: &mut HostCx| {
             for event in events {
@@ -84,9 +91,7 @@ impl DomainDiff {
         if state.subscriptions.contains(&Topic::Index) {
             if !self.subscriptions.contains(&Topic::Index) {
                 self.index = state.index_snapshot();
-            } else if self.index.projects != state.projects
-                || !lists(&self.index.sessions, &|_| true)
-            {
+            } else if self.index.projects != state.projects || !lists(&self.index.sessions, None) {
                 let index = state.index_snapshot();
                 emit_events(
                     &Topic::Index,
@@ -97,7 +102,7 @@ impl DomainDiff {
             } else if summary_changed
                 || (residents_touched && !self.update_touched_activity(state, cx))
             {
-                let summary = state.build_index_summary();
+                let summary = state.index_summary_for(None, &state.projects);
                 emit_events(
                     &Topic::Index,
                     index_summary_changes(&self.index.summary, &summary, |s| {
@@ -110,7 +115,7 @@ impl DomainDiff {
                 #[cfg(debug_assertions)]
                 assert_eq!(
                     self.index.summary,
-                    state.build_index_summary(),
+                    state.index_summary_for(None, &state.projects),
                     "index summary inputs changed without a revision"
                 );
             }
@@ -147,11 +152,7 @@ impl DomainDiff {
                     .projects
                     .iter()
                     .eq(state.projects.iter().filter(|p| projects.contains(&p.id)))
-                && lists(&old.sessions, &|meta| {
-                    meta.project_id
-                        .as_deref()
-                        .is_some_and(|id| visible_projects.contains(id))
-                })
+                && lists(&old.sessions, Some(&visible_projects))
             {
                 if summary_changed
                     || residents_touched
@@ -161,7 +162,7 @@ impl DomainDiff {
                             .get(id)
                             .map_or(0, |archive| archive.revision)
                 {
-                    let summary = state.space_index_summary(id, &old.projects);
+                    let summary = state.index_summary_for(Some(id), &old.projects);
                     emit_events(
                         &topic,
                         index_summary_changes(&old.summary, &summary, |s| {
@@ -174,13 +175,13 @@ impl DomainDiff {
                     #[cfg(debug_assertions)]
                     assert_eq!(
                         old.summary,
-                        state.space_index_summary(id, &old.projects),
+                        state.index_summary_for(Some(id), &old.projects),
                         "scoped index summary inputs changed without a revision"
                     );
                 }
                 continue;
             }
-            let index = state.space_index_snapshot(id, projects);
+            let index = state.index_snapshot_for(Some((id, projects)));
             if let Some(old) = self.space_indexes.get(id) {
                 emit_events(
                     &topic,
@@ -358,7 +359,7 @@ impl DomainDiff {
         #[cfg(debug_assertions)]
         assert_eq!(
             self.index.summary,
-            state.build_index_summary(),
+            state.index_summary_for(None, &state.projects),
             "a resident borrowed alone moved the index summary beyond its activity"
         );
         true
@@ -776,7 +777,7 @@ impl AppState {
     }
 
     pub fn index_snapshot(&self) -> IndexSnapshot {
-        self.index_snapshot_with_summary(self.build_index_summary())
+        self.index_snapshot_for(None)
     }
 
     fn in_index(&self, meta: &SessionMeta) -> bool {
@@ -920,131 +921,66 @@ impl AppState {
         page
     }
 
-    fn index_snapshot_with_summary(&self, summary: IndexSummary) -> IndexSnapshot {
-        IndexSnapshot {
-            summary,
-            sessions: self
-                .sessions
-                .iter()
-                .filter(|meta| meta.archived_at.is_none())
-                .chain(self.listed_drafts())
-                .cloned()
-                .collect(),
-            projects: self.projects.clone(),
-        }
-    }
-
-    fn build_index_summary(&self) -> IndexSummary {
-        let activity = ActivityProjection::new(self);
-        let mut summary = IndexSummary {
-            title_generating: self.title_generating.keys().cloned().collect(),
-            archived_revision: self.archived_revision,
-            ..IndexSummary::default()
+    fn index_snapshot_for(&self, space: Option<(&str, &BTreeSet<String>)>) -> IndexSnapshot {
+        let projects = match space {
+            Some((_, ids)) => self.space_projects(ids),
+            None => self.projects.clone(),
         };
-        let sharing = std::cell::OnceCell::new();
-        for meta in &self.sessions {
-            if meta.archived_at.is_none() {
-                self.note_outside_index(&mut summary, meta);
-                if meta.is_settled()
-                    && tcode_core::thread_sort::in_roster(meta)
-                    && let Some(project_id) = &meta.project_id
-                {
-                    *summary
-                        .settled_counts
-                        .entry(project_id.clone())
-                        .or_default() += 1;
-                }
-                let resident = self.resident(&meta.id);
-                summary.activity.insert(
-                    meta.id.clone(),
-                    activity
-                        .session_activity(resident.map_or(meta, |session| &session.meta), resident),
-                );
-                if meta.worktree.is_some()
-                    && sharing
-                        .get_or_init(|| self.worktree_sharing())
-                        .is_shared(meta)
-                {
-                    summary.worktree_shared.insert(meta.id.clone());
-                }
-                continue;
-            }
-            if let Some(project_id) = &meta.project_id {
-                *summary
-                    .archived_counts
-                    .entry(project_id.clone())
-                    .or_default() += 1;
-            }
-        }
-        for id in self.residents.ids() {
-            let Some(session) = self.resident(id) else {
-                continue;
-            };
-            if session.meta.archived_at.is_none() && !summary.activity.contains_key(id) {
-                summary.activity.insert(
-                    id.to_owned(),
-                    activity.session_activity(&session.meta, Some(session)),
-                );
-                if session.meta.worktree.is_some()
-                    && sharing
-                        .get_or_init(|| self.worktree_sharing())
-                        .is_shared(&session.meta)
-                {
-                    summary.worktree_shared.insert(id.to_owned());
-                }
-            }
-        }
-        summary
-    }
-
-    fn space_projects(&self, ids: &BTreeSet<String>) -> Vec<Project> {
-        self.projects
-            .iter()
-            .filter(|p| ids.contains(&p.id))
-            .cloned()
-            .collect()
-    }
-
-    fn space_index_snapshot(&self, space_id: &str, ids: &BTreeSet<String>) -> IndexSnapshot {
-        let projects = self.space_projects(ids);
-        let summary = self.space_index_summary(space_id, &projects);
-        let ids: HashSet<_> = projects.iter().map(|p| p.id.as_str()).collect();
+        let summary = self.index_summary_for(space.map(|(id, _)| id), &projects);
+        let ids: Option<HashSet<&str>> =
+            space.map(|_| projects.iter().map(|p| p.id.as_str()).collect());
         let sessions = self
             .sessions
             .iter()
             .filter(|meta| meta.archived_at.is_none())
             .chain(self.listed_drafts())
             .filter(|meta| {
-                meta.project_id
-                    .as_deref()
-                    .is_some_and(|id| ids.contains(id))
+                ids.as_ref().is_none_or(|ids| {
+                    meta.project_id
+                        .as_deref()
+                        .is_some_and(|id| ids.contains(id))
+                })
             })
             .cloned()
             .collect();
         IndexSnapshot {
-            projects,
-            sessions,
             summary,
+            sessions,
+            projects,
         }
     }
 
-    fn space_index_summary(&self, space_id: &str, projects: &[Project]) -> IndexSummary {
+    fn index_summary_for(&self, space_id: Option<&str>, projects: &[Project]) -> IndexSummary {
         let activity = ActivityProjection::new(self);
-        let ids: HashSet<_> = projects.iter().map(|p| p.id.as_str()).collect();
-        let in_scope = |meta: &&SessionMeta| {
-            meta.project_id
-                .as_deref()
-                .is_some_and(|id| ids.contains(id))
+        let ids: Option<HashSet<&str>> =
+            space_id.map(|_| projects.iter().map(|p| p.id.as_str()).collect());
+        let in_scope = |meta: &SessionMeta| {
+            ids.as_ref().is_none_or(|ids| {
+                meta.project_id
+                    .as_deref()
+                    .is_some_and(|id| ids.contains(id))
+            })
         };
-        let metas: Vec<_> = self.sessions.iter().filter(in_scope).collect();
+        let mut summary = IndexSummary {
+            title_generating: if space_id.is_none() {
+                self.title_generating.keys().cloned().collect()
+            } else {
+                Default::default()
+            },
+            archived_revision: space_id.map_or(self.archived_revision, |id| {
+                self.space_archives
+                    .get(id)
+                    .map_or(0, |archive| archive.revision)
+            }),
+            ..IndexSummary::default()
+        };
+        let metas: Vec<_> = self.sessions.iter().filter(|meta| in_scope(meta)).collect();
         let residents: Vec<_> = self
             .residents
             .ids()
             .filter_map(|id| self.resident(id))
-            .filter(|s| in_scope(&&s.meta))
+            .filter(|session| in_scope(&session.meta))
             .collect();
-        let sharing = std::cell::OnceCell::new();
-        let mut summary = IndexSummary::default();
         for meta in &metas {
             if meta.archived_at.is_none() {
                 self.note_outside_index(&mut summary, meta);
@@ -1056,16 +992,18 @@ impl AppState {
             } else {
                 continue;
             };
-            *counts
-                .entry(meta.project_id.clone().expect("scoped project"))
-                .or_default() += 1;
+            if let Some(project_id) = &meta.project_id {
+                *counts.entry(project_id.clone()).or_default() += 1;
+            }
         }
+        let sharing = std::cell::OnceCell::new();
+        let mut seen = HashSet::with_capacity(metas.len() + residents.len());
         for meta in metas
             .iter()
             .copied()
-            .chain(residents.iter().map(|s| &s.meta))
+            .chain(residents.iter().map(|session| &session.meta))
         {
-            if meta.archived_at.is_some() {
+            if meta.archived_at.is_some() || !seen.insert(meta.id.as_str()) {
                 continue;
             }
             let resident = self.resident(&meta.id);
@@ -1073,7 +1011,7 @@ impl AppState {
                 meta.id.clone(),
                 activity.session_activity(resident.map_or(meta, |s| &s.meta), resident),
             );
-            if self.title_generating.contains_key(&meta.id) {
+            if space_id.is_some() && self.title_generating.contains_key(&meta.id) {
                 summary.title_generating.insert(meta.id.clone());
             }
             if meta.worktree.is_some()
@@ -1091,11 +1029,15 @@ impl AppState {
                 summary.worktree_shared.insert(meta.id.clone());
             }
         }
-        summary.archived_revision = self
-            .space_archives
-            .get(space_id)
-            .map_or(0, |archive| archive.revision);
         summary
+    }
+
+    fn space_projects(&self, ids: &BTreeSet<String>) -> Vec<Project> {
+        self.projects
+            .iter()
+            .filter(|p| ids.contains(&p.id))
+            .cloned()
+            .collect()
     }
 
     pub(crate) fn refresh_space_archives(&mut self) {
@@ -1104,7 +1046,7 @@ impl AppState {
         }
         self.space_archives_revision = Some(self.archived_revision);
         for (id, projects) in &self.space_scopes {
-            let mut archive = self.space_archived_snapshot(projects);
+            let mut archive = self.archived_sessions_for(Some(projects));
             if let Some(old) = self.space_archives.get(id) {
                 archive.revision = old.revision
                     + u64::from(
@@ -1143,33 +1085,29 @@ impl AppState {
                 .get(space_id)
                 .cloned()
                 .unwrap_or_else(|| {
-                    self.space_archived_snapshot(&project_ids.iter().cloned().collect())
+                    self.archived_sessions_for(Some(&project_ids.iter().cloned().collect()))
                 }),
         }
     }
 
-    fn space_archived_snapshot(&self, project_ids: &BTreeSet<String>) -> ArchivedSessions {
-        let projects = self.space_projects(project_ids);
-        let ids: HashSet<_> = projects.iter().map(|p| p.id.as_str()).collect();
-        let metas: Vec<_> = self
-            .sessions
-            .iter()
-            .filter(|meta| {
+    fn archived_sessions_for(&self, project_ids: Option<&BTreeSet<String>>) -> ArchivedSessions {
+        let projects = project_ids.map(|ids| self.space_projects(ids));
+        let ids: Option<HashSet<&str>> = projects
+            .as_ref()
+            .map(|projects| projects.iter().map(|p| p.id.as_str()).collect());
+        let in_scope = |meta: &SessionMeta| {
+            ids.as_ref().is_none_or(|ids| {
                 meta.project_id
                     .as_deref()
                     .is_some_and(|id| ids.contains(id))
             })
-            .collect();
+        };
+        let metas: Vec<_> = self.sessions.iter().filter(|meta| in_scope(meta)).collect();
         let residents = self
             .residents
             .ids()
             .filter_map(|id| self.resident(id))
-            .filter(|s| {
-                s.meta
-                    .project_id
-                    .as_deref()
-                    .is_some_and(|id| ids.contains(id))
-            });
+            .filter(|s| in_scope(&s.meta));
         let sharing = WorktreeSharing::new(metas.iter().copied().chain(residents.map(|s| &s.meta)));
         let mut sessions: Vec<_> = metas
             .into_iter()
@@ -1189,7 +1127,11 @@ impl AppState {
         ArchivedSessions {
             sessions,
             worktree_shared,
-            revision: 0,
+            revision: if project_ids.is_some() {
+                0
+            } else {
+                self.archived_revision
+            },
         }
     }
 
@@ -1247,24 +1189,7 @@ impl AppState {
     }
 
     pub fn archived_sessions(&self) -> ArchivedSessions {
-        let sharing = self.worktree_sharing();
-        let mut sessions: Vec<_> = self
-            .sessions
-            .iter()
-            .filter(|meta| meta.archived_at.is_some())
-            .cloned()
-            .collect();
-        sessions.sort_by_key(|meta| std::cmp::Reverse(meta.archived_at));
-        let worktree_shared = sessions
-            .iter()
-            .filter(|meta| sharing.is_shared(meta))
-            .map(|meta| meta.id.clone())
-            .collect();
-        ArchivedSessions {
-            sessions,
-            worktree_shared,
-            revision: self.archived_revision,
-        }
+        self.archived_sessions_for(None)
     }
 
     pub(super) fn archived_sharing_affected(&self, other: &SessionMeta) -> bool {
@@ -1337,10 +1262,11 @@ impl AppState {
                 view_only: matches!(principal, tcode_protocol::Principal::Viewer { .. }),
             },
             Topic::SpaceIndex { space_id } => {
-                ServerEvent::IndexSnapshot(self.index_baseline(self.space_index_snapshot(
-                    space_id,
-                    self.space_scopes.get(space_id).unwrap_or(&BTreeSet::new()),
-                )))
+                let ids = self.space_scopes.get(space_id);
+                let empty = BTreeSet::new();
+                ServerEvent::IndexSnapshot(self.index_baseline(
+                    self.index_snapshot_for(Some((space_id, ids.unwrap_or(&empty)))),
+                ))
             }
             Topic::Index => ServerEvent::IndexSnapshot(self.index_baseline(self.index_snapshot())),
             Topic::Settings => ServerEvent::SettingsSnapshot(self.settings_snapshot()),

@@ -567,17 +567,7 @@ impl AppState {
                     && by.machine.as_ref() == machine
             })
         })?;
-        Some(StartThreadResponse {
-            thread_id: meta.id.clone(),
-            created: false,
-            title: meta.title.clone(),
-            cwd: meta.cwd.display().to_string(),
-            subagent: meta.has_lead(),
-            worktree_branch: meta
-                .worktree
-                .as_ref()
-                .map(|worktree| worktree.branch.clone()),
-        })
+        Some(start_thread_response(meta, false))
     }
 
     fn finish_start_thread(
@@ -600,17 +590,7 @@ impl AppState {
         {
             return Err("this thread was archived before its subagent could start".into());
         }
-        let response = StartThreadResponse {
-            thread_id: meta.id.clone(),
-            created: true,
-            title: meta.title.clone(),
-            cwd: meta.cwd.display().to_string(),
-            subagent: meta.has_lead(),
-            worktree_branch: meta
-                .worktree
-                .as_ref()
-                .map(|worktree| worktree.branch.clone()),
-        };
+        let response = start_thread_response(&meta, true);
         let id = if meta.has_lead() {
             self.install_subagent(meta, message, attachments, cx)
         } else {
@@ -1684,6 +1664,20 @@ impl AppState {
             cx,
         );
         Ok(serde_json::json!({ "stored": stored }))
+    }
+}
+
+fn start_thread_response(meta: &SessionMeta, created: bool) -> StartThreadResponse {
+    StartThreadResponse {
+        thread_id: meta.id.clone(),
+        created,
+        title: meta.title.clone(),
+        cwd: meta.cwd.display().to_string(),
+        subagent: meta.has_lead(),
+        worktree_branch: meta
+            .worktree
+            .as_ref()
+            .map(|worktree| worktree.branch.clone()),
     }
 }
 

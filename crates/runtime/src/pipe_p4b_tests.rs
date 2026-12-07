@@ -45,17 +45,19 @@ pub(super) fn fixture_on(
 fn fixture_in_project(
     clock: crate::clock::HostClock,
 ) -> (SpawnedHost, HostMux, HostLink, String, PathBuf) {
+    fixture_with_services(HostServices {
+        clock,
+        ..HostServices::default()
+    })
+}
+
+fn fixture_with_services(
+    services: HostServices,
+) -> (SpawnedHost, HostMux, HostLink, String, PathBuf) {
     let root = std::env::temp_dir().join(format!("tcode-p4b-{}", uuid::Uuid::new_v4()));
     let project = root.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let host = spawn_host(
-        SessionStore::open_at(root).unwrap(),
-        HostServices {
-            clock,
-            ..HostServices::default()
-        },
-    )
-    .unwrap();
+    let host = spawn_host(SessionStore::open_at(root).unwrap(), services).unwrap();
     let mux = HostMux::new(host.attachments.clone(), host.from_host.clone());
     let link = linked(&mux);
     let CommandResponse::ProjectId(Some(project_id)) = link
@@ -110,45 +112,15 @@ fn preview_fixture() -> (
     String,
     agent::McpRegistration,
 ) {
-    let root = std::env::temp_dir().join(format!("tcode-p4b-{}", uuid::Uuid::new_v4()));
-    let project = root.join("project");
-    std::fs::create_dir_all(&project).unwrap();
     let mut mcp = mcp_host::Host::bind().unwrap();
     let preview = preview_mcp::start(&mut mcp);
     mcp.start().unwrap();
     let provider = crate::app::scripted_provider(agent::ProviderKind::ClaudeCode);
-    let host = spawn_host(
-        SessionStore::open_at(root).unwrap(),
-        HostServices {
-            preview: Some(preview),
-            provider_launcher: provider.launcher.clone(),
-            ..HostServices::default()
-        },
-    )
-    .unwrap();
-    let mux = HostMux::new(host.attachments.clone(), host.from_host.clone());
-    let link = linked(&mux);
-    let CommandResponse::ProjectId(Some(project_id)) = link
-        .command_blocking(Command::CreateProject {
-            root: project.clone(),
-        })
-        .unwrap()
-    else {
-        panic!("no project");
-    };
-    let CommandResponse::SessionId(Some(session_id)) = link
-        .command_blocking(Command::StartDraft {
-            project_id,
-            cwd: project,
-        })
-        .unwrap()
-    else {
-        panic!("no session");
-    };
-    link.subscribe(Subscription::new(Topic::SessionStatus {
-        session_id: session_id.clone(),
-    }))
-    .unwrap();
+    let (host, mux, link, session_id, _) = fixture_with_services(HostServices {
+        preview: Some(preview),
+        provider_launcher: provider.launcher.clone(),
+        ..HostServices::default()
+    });
     link.command_blocking(Command::SendTurn {
         session_id: session_id.clone(),
         text: "check the page".into(),

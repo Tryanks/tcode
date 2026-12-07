@@ -278,16 +278,8 @@ fn usage_projection_survives_a_partial_history_window() {
 #[test]
 fn interrupt_reports_stopping_until_the_turn_completes() {
     let cx = &mut TestAppContext::default();
-    let store = TestStore::new("interrupt-stopping");
-    stored_thread(
-        &store,
-        "thread",
-        ProviderKind::ClaudeCode,
-        &store.root().join("thread"),
-        |_| {},
-    );
-    let (state, providers) = played_host(cx, &store);
-    let provider = first_turn(&state, cx, &providers, "thread", 0);
+    let (_store, state, _providers, provider) =
+        played_thread(cx, "interrupt-stopping", "thread", ProviderKind::ClaudeCode);
     assert!(!cx.seen().status("thread").stopping);
     state
         .command(
@@ -312,16 +304,12 @@ fn interrupt_reports_stopping_until_the_turn_completes() {
 #[test]
 fn status_carries_the_running_turn_while_in_flight_and_open_requests_while_live() {
     let cx = &mut TestAppContext::default();
-    let store = TestStore::new("status-running-turn");
-    stored_thread(
-        &store,
+    let (_store, state, _providers, provider) = played_thread(
+        cx,
+        "status-running-turn",
         "thread",
         ProviderKind::ClaudeCode,
-        &store.root().join("thread"),
-        |_| {},
     );
-    let (state, providers) = played_host(cx, &store);
-    let provider = first_turn(&state, cx, &providers, "thread", 0);
     provider.play([completed_turn("turn")]);
     state.send(cx, "thread", "again");
     provider.start_turn(cx, "turn-2");
@@ -543,53 +531,15 @@ fn history_snapshot_and_pages_start_at_turn_boundaries() {
     state.update(cx, |state, _| {
         let mut records = Vec::new();
         let mut turn_starts = Vec::new();
-        for turn in 0..5u64 {
-            turn_starts.push(records.len());
-            records.push(StoredEvent {
-                origin: None,
-                author: None,
-                ts: Some(turn * 1000),
-                event: AgentEvent::ItemCompleted(ThreadItem {
-                    id: format!("user-{turn}"),
-                    parent_item_id: None,
-                    content: ItemContent::UserMessage {
-                        text: format!("question {turn}"),
-                        attachments: Vec::new(),
-                    },
-                }),
-                elided: None,
-            });
-            records.push(StoredEvent {
-                origin: None,
-                author: None,
-                ts: Some(turn * 1000 + 1),
-                event: AgentEvent::TurnStarted {
-                    turn_id: format!("turn-{turn}"),
-                },
-                elided: None,
-            });
-            for delta in 0..300u64 {
-                records.push(StoredEvent {
-                    origin: None,
-                    author: None,
-                    ts: Some(turn * 1000 + 2 + delta),
-                    event: AgentEvent::Delta {
-                        item_id: "pi-assistant-0:0".into(),
-                        kind: agent::DeltaKind::AssistantText,
-                        text: "word ".into(),
-                    },
-                    elided: None,
-                });
+        for (ts, event) in streamed_turn_events(5) {
+            if matches!(event, AgentEvent::ItemCompleted(_)) {
+                turn_starts.push(records.len());
             }
             records.push(StoredEvent {
                 origin: None,
                 author: None,
-                ts: Some(turn * 1000 + 400),
-                event: AgentEvent::TurnCompleted {
-                    turn_id: format!("turn-{turn}"),
-                    status: TurnStatus::Completed,
-                    usage: None,
-                },
+                ts: Some(ts),
+                event,
                 elided: None,
             });
         }

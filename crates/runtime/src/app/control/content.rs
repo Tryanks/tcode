@@ -422,12 +422,7 @@ impl AppState {
         };
         let lineage = Lineage {
             parent: meta.parent_session_id.clone(),
-            children: self
-                .sessions
-                .iter()
-                .filter(|child| child.parent_session_id.as_deref() == Some(meta.id.as_str()))
-                .map(|child| child.id.clone())
-                .collect(),
+            children: self.child_session_ids(&meta.id),
             fork_pending_start: meta.pending_fork.is_some(),
             forked_from: meta
                 .fork_origin
