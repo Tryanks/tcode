@@ -1180,30 +1180,22 @@ fn render_add_footer(dialog: &Entity<AddProjectDialog>, cx: &App) -> AnyElement 
                 .overflow_hidden()
                 .child(crate::widgets::fade_text(summary)),
         )
-        .child(
-            DialogActions::new()
-                .child(
-                    Button::new("add-project-cancel")
-                        .label(crate::tr!("sidebar.cancel"))
-                        .on_click(move |_, window, cx| {
-                            window.close_dialog(cx);
-                        }),
-                )
-                .child(
-                    Button::new("add-project-go")
-                        .primary()
-                        .label(label)
-                        .disabled(!enabled)
-                        .on_click(move |_, window, cx| {
-                            go.update(cx, |dialog, cx| {
-                                let rows = dialog.rows(cx);
-                                let highlighted = dialog.highlighted(&rows);
-                                let primary = dialog.primary(&rows, highlighted, cx);
-                                dialog.run(primary, window, cx);
-                            });
-                        }),
-                ),
-        )
+        .child(DialogActions::cancel_primary(
+            "add-project-cancel",
+            crate::tr!("sidebar.cancel"),
+            Button::new("add-project-go")
+                .primary()
+                .label(label)
+                .disabled(!enabled)
+                .on_click(move |_, window, cx| {
+                    go.update(cx, |dialog, cx| {
+                        let rows = dialog.rows(cx);
+                        let highlighted = dialog.highlighted(&rows);
+                        let primary = dialog.primary(&rows, highlighted, cx);
+                        dialog.run(primary, window, cx);
+                    });
+                }),
+        ))
         .into_any_element()
 }
 

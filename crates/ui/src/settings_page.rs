@@ -13,8 +13,8 @@ use crate::motion::STEP;
 use std::rc::Rc;
 use tcode_protocol::SettingsPatch;
 
-use crate::overlay::{DialogButtons, OverlayExt as _};
-use crate::widgets::button::{Button, ButtonVariant, ButtonVariants as _};
+use crate::overlay::{ConfirmSpec, DialogActions, OverlayExt as _};
+use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::tabs::{TabBar, TabItem};
 use crate::{
@@ -1087,20 +1087,13 @@ impl SettingsPage {
     fn confirm_restore(&self, window: &mut Window, cx: &mut Context<Self>) {
         let store = self.store.clone();
         let page = cx.entity();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let store = store.clone();
-            let page = page.clone();
-            alert
-                .title(crate::tr!("settings.restore_title"))
-                .description(crate::tr!("settings.restore_description"))
-                .button_props(
-                    DialogButtons::default()
-                        .ok_variant(ButtonVariant::Danger)
-                        .ok_text(crate::tr!("settings.restore"))
-                        .cancel_text(crate::tr!("settings.cancel"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, window, cx| {
+        window.confirm_dialog(
+            cx,
+            ConfirmSpec::new(
+                crate::tr!("settings.restore_title"),
+                crate::tr!("settings.restore_description"),
+                crate::tr!("settings.restore"),
+                move |window, cx| {
                     store.update(cx, |store, _cx| store.reset_settings());
                     DevicePreferences::restore_defaults(window, cx);
                     page.update(cx, |page, cx| {
@@ -1122,8 +1115,10 @@ impl SettingsPage {
                         page.remote_attachment_limit_input.push(limit, window, cx);
                     });
                     true
-                })
-        });
+                },
+            )
+            .danger(),
+        );
     }
 
     fn render_content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

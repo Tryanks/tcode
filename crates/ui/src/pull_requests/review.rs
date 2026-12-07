@@ -877,23 +877,17 @@ impl PullRequestView {
             .to_string();
         let host_name = self.host_name(cx);
         let view = cx.entity();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let view = view.clone();
-            alert
-                .title(crate::tr!("pull_requests.review.discard_title"))
-                .description(crate::tr!(
+        window.confirm_dialog(
+            cx,
+            crate::overlay::ConfirmSpec::new(
+                crate::tr!("pull_requests.review.discard_title"),
+                crate::tr!(
                     "pull_requests.review.discard_desc",
-                    count = count.clone(),
-                    host_name = host_name.clone()
-                ))
-                .button_props(
-                    crate::overlay::DialogButtons::default()
-                        .ok_text(crate::tr!("pull_requests.review.discard_confirm"))
-                        .ok_variant(crate::widgets::button::ButtonVariant::Danger)
-                        .cancel_text(crate::tr!("pull_requests.compose.cancel"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, window, cx| {
+                    count = count,
+                    host_name = host_name
+                ),
+                crate::tr!("pull_requests.review.discard_confirm"),
+                move |window, cx| {
                     view.update(cx, |view, cx| {
                         if let Some(writes) = view.writes_mut() {
                             writes.sheet = None;
@@ -907,8 +901,11 @@ impl PullRequestView {
                         );
                     });
                     true
-                })
-        });
+                },
+            )
+            .danger()
+            .cancel_text(crate::tr!("pull_requests.compose.cancel")),
+        );
     }
 
     fn review_sheet(view: &Entity<Self>, cx: &mut App) -> AnyElement {

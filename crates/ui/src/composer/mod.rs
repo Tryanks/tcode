@@ -24,7 +24,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use crate::overlay::{DialogButtons, Notification, OverlayExt as _};
+use crate::overlay::{ConfirmSpec, DialogButtons, Notification, OverlayExt as _};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
@@ -995,25 +995,13 @@ impl Composer {
         if let Some((from, to)) = self.composer_state(cx).relay_confirmation.clone() {
             let composer = cx.entity();
             let input = input.clone();
-            window.open_alert_dialog(cx, move |alert, _, _| {
-                let composer = composer.clone();
-                let input = input.clone();
-                let sent_text = sent_text.clone();
-                let attachment_paths = attachment_paths.clone();
-                alert
-                    .title(crate::tr!("composer.relay_title"))
-                    .description(crate::tr!(
-                        "composer.relay_description",
-                        from = from,
-                        to = to
-                    ))
-                    .button_props(
-                        DialogButtons::default()
-                            .ok_text(crate::tr!("composer.relay_confirm"))
-                            .cancel_text(crate::tr!("composer.relay_cancel"))
-                            .show_cancel(true),
-                    )
-                    .on_ok(move |_, window, cx| {
+            window.confirm_dialog(
+                cx,
+                ConfirmSpec::new(
+                    crate::tr!("composer.relay_title"),
+                    crate::tr!("composer.relay_description", from = from, to = to),
+                    crate::tr!("composer.relay_confirm"),
+                    move |window, cx| {
                         composer.update(cx, |composer, cx| {
                             composer.finish_submit(
                                 &input,
@@ -1026,8 +1014,10 @@ impl Composer {
                             );
                         });
                         true
-                    })
-            });
+                    },
+                )
+                .cancel_text(crate::tr!("composer.relay_cancel")),
+            );
             return;
         }
         self.finish_submit(input, sent_text, attachment_paths, steer, false, window, cx);

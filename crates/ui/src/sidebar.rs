@@ -9,11 +9,11 @@ use crate::device::DevicePreferences;
 use crate::material::{Bar, COMPACT_PAGE_INSET, bar, bar_height, empty_row, selectable_row};
 use crate::motion::drag_ghost;
 use crate::motion::list_rows::Glide;
-use crate::overlay::{DialogButtons, Notification, OverlayExt as _};
+use crate::overlay::{ConfirmSpec, Notification, OverlayExt as _};
 use crate::remote::spaces::{self, ShareTarget, SpacesObserver};
 use crate::theme::ActiveTheme as _;
 use crate::widgets::TooltipTrigger as _;
-use crate::widgets::button::{Button, ButtonVariant, ButtonVariants as _};
+use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::menu::{ContextMenuExt as _, DropdownMenu as _};
 use crate::widgets::scrollbar::Scrollbar;
@@ -644,32 +644,24 @@ pub(super) fn confirm_remove_project(
     let Some((project_name, count)) = store.read(cx).project_summary(&project_id) else {
         return;
     };
-    window.open_alert_dialog(cx, move |alert, _, _| {
-        let store = store.clone();
-        let project_id = project_id.clone();
-        alert
-            .title(crate::tr!(
+    window.confirm_dialog(
+        cx,
+        ConfirmSpec::new(
+            crate::tr!(
                 "sidebar.remove_project_title",
                 project = project_name.clone()
-            ))
-            .description(crate::tr!(
-                "sidebar.remove_project_description",
-                count = count
-            ))
-            .button_props(
-                DialogButtons::default()
-                    .ok_variant(ButtonVariant::Danger)
-                    .ok_text(crate::tr!("sidebar.remove_project_action"))
-                    .cancel_text(crate::tr!("settings.cancel"))
-                    .show_cancel(true),
-            )
-            .on_ok(move |_, _, cx| {
+            ),
+            crate::tr!("sidebar.remove_project_description", count = count),
+            crate::tr!("sidebar.remove_project_action"),
+            move |_, cx| {
                 store.update(cx, |store, _cx| {
                     store.delete_project(project_id.clone());
                 });
                 true
-            })
-    });
+            },
+        )
+        .danger(),
+    );
 }
 
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
@@ -1291,33 +1283,28 @@ fn open_delete_confirmation(
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
-    window.open_alert_dialog(cx, move |alert, _, _| {
-        let store = store.clone();
-        let session_id = session_id.clone();
-        let description = if count > 1 {
-            crate::tr!("sidebar.delete_tree_description", count = count)
-        } else {
-            crate::tr!("sidebar.delete_description")
-        };
-        alert
-            .title(crate::tr!("sidebar.delete_title", title = title.clone()))
-            .description(description)
-            .button_props(
-                DialogButtons::default()
-                    .ok_variant(ButtonVariant::Danger)
-                    .ok_text(ok_text.clone())
-                    .cancel_text(crate::tr!("settings.cancel"))
-                    .show_cancel(true),
-            )
-            .on_ok(move |_, window, cx| {
+    let description = if count > 1 {
+        crate::tr!("sidebar.delete_tree_description", count = count)
+    } else {
+        crate::tr!("sidebar.delete_description")
+    };
+    window.confirm_dialog(
+        cx,
+        ConfirmSpec::new(
+            crate::tr!("sidebar.delete_title", title = title),
+            description,
+            ok_text,
+            move |window, cx| {
                 let store = store.clone();
                 let session_id = session_id.clone();
                 window.defer(cx, move |window, cx| {
                     proceed_delete(store, session_id, window, cx);
                 });
                 true
-            })
-    });
+            },
+        )
+        .danger(),
+    );
 }
 
 pub(crate) fn proceed_delete(
@@ -1334,38 +1321,28 @@ pub(crate) fn proceed_delete(
         return;
     };
     let path = worktree.root_project_path.display().to_string();
-    window.open_alert_dialog(cx, move |alert, _, _| {
-        let store = store.clone();
-        let session_id = session_id.clone();
-        let remove = session_id.clone();
-        let keep = session_id.clone();
-        let store_remove = store.clone();
-        alert
-            .title(crate::tr!("sidebar.worktree_cleanup_title"))
-            .description(crate::tr!(
-                "sidebar.worktree_cleanup_description",
-                path = path.clone()
-            ))
-            .button_props(
-                DialogButtons::default()
-                    .ok_variant(ButtonVariant::Danger)
-                    .ok_text(crate::tr!("sidebar.worktree_cleanup_remove"))
-                    .cancel_text(crate::tr!("sidebar.worktree_cleanup_keep"))
-                    .show_cancel(true),
-            )
-            .on_ok(move |_, _, cx| {
-                store_remove.update(cx, |store, _cx| {
-                    store.delete_session(remove.clone(), true);
+    let keep = session_id.clone();
+    let store_keep = store.clone();
+    window.confirm_dialog(
+        cx,
+        ConfirmSpec::new(
+            crate::tr!("sidebar.worktree_cleanup_title"),
+            crate::tr!("sidebar.worktree_cleanup_description", path = path),
+            crate::tr!("sidebar.worktree_cleanup_remove"),
+            move |_, cx| {
+                store.update(cx, |store, _| {
+                    store.delete_session(session_id.clone(), true)
                 });
                 true
-            })
-            .on_cancel(move |_, _, cx| {
-                store.update(cx, |store, _cx| {
-                    store.delete_session(keep.clone(), false);
-                });
-                true
-            })
-    });
+            },
+        )
+        .danger()
+        .cancel_text(crate::tr!("sidebar.worktree_cleanup_keep"))
+        .on_cancel(move |_, cx| {
+            store_keep.update(cx, |store, _| store.delete_session(keep.clone(), false));
+            true
+        }),
+    );
 }
 
 const COMPACT_THREAD_ROW_HEIGHT: f32 = row::PHONE_ROW_HEIGHT + 1.;

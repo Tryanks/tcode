@@ -3,10 +3,11 @@ use std::rc::Rc;
 
 use gpui::{
     AbsoluteLength, AlignContent, AlignItems, AlignSelf, Background, BorderStyle, BoxShadow,
-    DefiniteLength, Display, Fill, FlexDirection, FlexWrap, FontStyle, FontWeight, GridLocation,
-    GridPlacement, GridTemplate, GridTemplateMinSize, Hsla, JustifyContent, Length, Overflow,
-    Pixels, Position, SharedString, StrikethroughStyle, StyleRefinement, TextAlign, UnderlineStyle,
-    Visibility, WhiteSpace, linear_color_stop, linear_gradient, point, px, relative, rems,
+    CornersRefinement, DefiniteLength, Display, EdgesRefinement, Fill, FlexDirection, FlexWrap,
+    FontStyle, FontWeight, GridLocation, GridPlacement, GridTemplate, GridTemplateMinSize, Hsla,
+    JustifyContent, Length, Overflow, Pixels, Position, SharedString, StrikethroughStyle,
+    StyleRefinement, TextAlign, UnderlineStyle, Visibility, WhiteSpace, linear_color_stop,
+    linear_gradient, point, px, relative, rems,
 };
 
 use super::color::{hsla_to_css, parse_color_for_mode, split_top_level_commas};
@@ -120,6 +121,11 @@ pub(crate) struct BorderPlan {
     pub(crate) strips: Vec<(usize, f32, Hsla)>,
 }
 
+const TOP: usize = 0;
+const RIGHT: usize = 1;
+const BOTTOM: usize = 2;
+const LEFT: usize = 3;
+
 #[derive(Clone, Debug)]
 pub(crate) struct ComputedStyle {
     pub(crate) color: Hsla,
@@ -140,10 +146,7 @@ pub(crate) struct ComputedStyle {
     pub(crate) visibility: Visibility,
     pub(crate) opacity: Option<f32>,
     pub(crate) position: Position,
-    pub(crate) top: Option<Length>,
-    pub(crate) right: Option<Length>,
-    pub(crate) bottom: Option<Length>,
-    pub(crate) left: Option<Length>,
+    pub(crate) inset: [Option<Length>; 4],
     pub(crate) width: Option<Length>,
     pub(crate) height: Option<Length>,
     pub(crate) min_width: Option<Length>,
@@ -151,30 +154,15 @@ pub(crate) struct ComputedStyle {
     pub(crate) max_width: Option<Length>,
     pub(crate) max_height: Option<Length>,
     pub(crate) aspect_ratio: Option<f32>,
-    pub(crate) margin_top: Option<Length>,
-    pub(crate) margin_right: Option<Length>,
-    pub(crate) margin_bottom: Option<Length>,
-    pub(crate) margin_left: Option<Length>,
+    pub(crate) margin: [Option<Length>; 4],
     pub(crate) margin_auto_x: bool,
-    pub(crate) padding_top: Option<DefiniteLength>,
-    pub(crate) padding_right: Option<DefiniteLength>,
-    pub(crate) padding_bottom: Option<DefiniteLength>,
-    pub(crate) padding_left: Option<DefiniteLength>,
-    pub(crate) border_top_w: Option<AbsoluteLength>,
-    pub(crate) border_right_w: Option<AbsoluteLength>,
-    pub(crate) border_bottom_w: Option<AbsoluteLength>,
-    pub(crate) border_left_w: Option<AbsoluteLength>,
+    pub(crate) padding: [Option<DefiniteLength>; 4],
+    pub(crate) border_w: [Option<AbsoluteLength>; 4],
     pub(crate) border_color: Option<Hsla>,
-    pub(crate) border_top_color: Option<Hsla>,
-    pub(crate) border_right_color: Option<Hsla>,
-    pub(crate) border_bottom_color: Option<Hsla>,
-    pub(crate) border_left_color: Option<Hsla>,
+    pub(crate) border_side_color: [Option<Hsla>; 4],
     pub(crate) border_style: BorderStyle,
     pub(crate) border_collapse: bool,
-    pub(crate) radius_tl: Option<AbsoluteLength>,
-    pub(crate) radius_tr: Option<AbsoluteLength>,
-    pub(crate) radius_br: Option<AbsoluteLength>,
-    pub(crate) radius_bl: Option<AbsoluteLength>,
+    pub(crate) radius: [Option<AbsoluteLength>; 4],
     pub(crate) flex_direction: Option<FlexDirection>,
     pub(crate) flex_wrap: Option<FlexWrap>,
     pub(crate) flex_grow: Option<f32>,
@@ -206,13 +194,13 @@ pub(crate) struct ComputedStyle {
 }
 
 impl ComputedStyle {
-    fn root(theme: &Palette, vars: Rc<Vars>) -> Self {
+    fn defaults(color: Hsla, font_family: SharedString, vars: Rc<Vars>) -> Self {
         Self {
-            color: theme.foreground,
+            color,
             font_size: BASE_FONT_PX,
             font_weight: FontWeight::NORMAL,
             font_style: FontStyle::Normal,
-            font_family: theme.font_sans.clone(),
+            font_family,
             line_height: Some(DefiniteLength::Fraction(1.5)),
             text_align: None,
             text_transform: TextTransform::None,
@@ -226,10 +214,7 @@ impl ComputedStyle {
             visibility: Visibility::Visible,
             opacity: None,
             position: Position::Relative,
-            top: None,
-            right: None,
-            bottom: None,
-            left: None,
+            inset: [None; 4],
             width: None,
             height: None,
             min_width: None,
@@ -237,30 +222,15 @@ impl ComputedStyle {
             max_width: None,
             max_height: None,
             aspect_ratio: None,
-            margin_top: None,
-            margin_right: None,
-            margin_bottom: None,
-            margin_left: None,
+            margin: [None; 4],
             margin_auto_x: false,
-            padding_top: None,
-            padding_right: None,
-            padding_bottom: None,
-            padding_left: None,
-            border_top_w: None,
-            border_right_w: None,
-            border_bottom_w: None,
-            border_left_w: None,
+            padding: [None; 4],
+            border_w: [None; 4],
             border_color: None,
-            border_top_color: None,
-            border_right_color: None,
-            border_bottom_color: None,
-            border_left_color: None,
+            border_side_color: [None; 4],
             border_style: BorderStyle::Solid,
             border_collapse: false,
-            radius_tl: None,
-            radius_tr: None,
-            radius_br: None,
-            radius_bl: None,
+            radius: [None; 4],
             flex_direction: None,
             flex_wrap: None,
             flex_grow: None,
@@ -292,89 +262,29 @@ impl ComputedStyle {
         }
     }
 
+    fn root(theme: &Palette, vars: Rc<Vars>) -> Self {
+        Self::defaults(theme.foreground, theme.font_sans.clone(), vars)
+    }
+
     fn inherit_from(parent: &Self) -> Self {
         Self {
-            color: parent.color,
             font_size: parent.font_size,
             font_weight: parent.font_weight,
             font_style: parent.font_style,
-            font_family: parent.font_family.clone(),
             line_height: parent.line_height,
             text_align: parent.text_align,
             text_transform: parent.text_transform,
             white_space: parent.white_space,
             list_style: parent.list_style,
-            vars: parent.vars.clone(),
             underline: parent.underline,
             line_through: parent.line_through,
-            text_ellipsis: false,
-            display: DisplayKind::Block,
             visibility: parent.visibility,
-            opacity: None,
-            position: Position::Relative,
-            top: None,
-            right: None,
-            bottom: None,
-            left: None,
-            width: None,
-            height: None,
-            min_width: None,
-            min_height: None,
-            max_width: None,
-            max_height: None,
-            aspect_ratio: None,
-            margin_top: None,
-            margin_right: None,
-            margin_bottom: None,
-            margin_left: None,
-            margin_auto_x: false,
-            padding_top: None,
-            padding_right: None,
-            padding_bottom: None,
-            padding_left: None,
-            border_top_w: None,
-            border_right_w: None,
-            border_bottom_w: None,
-            border_left_w: None,
-            border_color: None,
-            border_top_color: None,
-            border_right_color: None,
-            border_bottom_color: None,
-            border_left_color: None,
-            border_style: BorderStyle::Solid,
             border_collapse: parent.border_collapse,
-            radius_tl: None,
-            radius_tr: None,
-            radius_br: None,
-            radius_bl: None,
-            flex_direction: None,
-            flex_wrap: None,
-            flex_grow: None,
-            flex_shrink: None,
-            flex_basis: None,
-            justify_content: None,
-            align_items: None,
-            align_self: None,
-            align_content: None,
-            row_gap: None,
-            col_gap: None,
-            grid_columns: None,
-            grid_rows: None,
-            grid_location: None,
-            background: None,
-            background_hsla: None,
-            box_shadows: Vec::new(),
-            overflow_x: None,
-            overflow_y: None,
-            content: None,
-            border_box: false,
-            justify_items: None,
-            line_clamp: None,
-            translate: (0.0, 0.0),
-            vertical_align: VerticalAlign::Baseline,
-            gradient: None,
-            svg_paint: None,
-            table_fixed: false,
+            ..Self::defaults(
+                parent.color,
+                parent.font_family.clone(),
+                parent.vars.clone(),
+            )
         }
     }
 
@@ -385,17 +295,14 @@ impl ComputedStyle {
         let drawn = |border: Option<AbsoluteLength>| {
             border.is_some_and(|border| border != AbsoluteLength::from(px(0.0)))
         };
-        wide(self.padding_right)
-            || wide(self.padding_left)
-            || drawn(self.border_top_w)
-            || drawn(self.border_right_w)
-            || drawn(self.border_bottom_w)
-            || drawn(self.border_left_w)
+        wide(self.padding[RIGHT])
+            || wide(self.padding[LEFT])
+            || self.border_w.into_iter().any(drawn)
             || self.width.is_some()
             || self.height.is_some()
             || !self.box_shadows.is_empty()
-            || self.margin_left.is_some()
-            || self.margin_right.is_some()
+            || self.margin[LEFT].is_some()
+            || self.margin[RIGHT].is_some()
             || (self.background.is_some() && self.background_hsla.is_none())
     }
 
@@ -408,11 +315,11 @@ impl ComputedStyle {
     }
 
     pub(crate) fn chrome_below(&self) -> f32 {
-        let padding = match self.padding_bottom {
+        let padding = match self.padding[BOTTOM] {
             Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(pixels))) => f32::from(pixels),
             _ => 0.0,
         };
-        let border = match self.border_bottom_w {
+        let border = match self.border_w[BOTTOM] {
             Some(AbsoluteLength::Pixels(pixels)) => f32::from(pixels),
             _ => 0.0,
         };
@@ -505,6 +412,24 @@ impl ComputedStyle {
         }
     }
 
+    pub(crate) fn apply_radii(
+        &self,
+        corners: &mut CornersRefinement<AbsoluteLength>,
+        fallback: Option<AbsoluteLength>,
+    ) {
+        let slots = [
+            &mut corners.top_left,
+            &mut corners.top_right,
+            &mut corners.bottom_right,
+            &mut corners.bottom_left,
+        ];
+        for (slot, radius) in slots.into_iter().zip(self.radius) {
+            if let Some(radius) = radius.or(fallback) {
+                *slot = Some(radius);
+            }
+        }
+    }
+
     fn apply_box_to(&self, style: &mut StyleRefinement) {
         if self.visibility == Visibility::Hidden {
             style.visibility = Some(Visibility::Hidden);
@@ -516,18 +441,7 @@ impl ComputedStyle {
         if self.position == Position::Absolute {
             style.position = Some(Position::Absolute);
         }
-        if self.top.is_some() {
-            style.inset.top = self.top;
-        }
-        if self.right.is_some() {
-            style.inset.right = self.right;
-        }
-        if self.bottom.is_some() {
-            style.inset.bottom = self.bottom;
-        }
-        if self.left.is_some() {
-            style.inset.left = self.left;
-        }
+        apply_edges(&mut style.inset, self.inset);
 
         let (chrome_x, chrome_y) = if self.border_box {
             (0.0, 0.0)
@@ -559,10 +473,10 @@ impl ComputedStyle {
             style.max_size.height = sized(self.max_height, chrome_y);
         }
         if self.translate != (0.0, 0.0) && self.position != Position::Absolute {
-            if self.left.is_none() && self.right.is_none() {
+            if self.inset[LEFT].is_none() && self.inset[RIGHT].is_none() {
                 style.inset.left = Some(px(self.translate.0).into());
             }
-            if self.top.is_none() && self.bottom.is_none() {
+            if self.inset[TOP].is_none() && self.inset[BOTTOM].is_none() {
                 style.inset.top = Some(px(self.translate.1).into());
             }
         }
@@ -570,60 +484,23 @@ impl ComputedStyle {
             style.aspect_ratio = self.aspect_ratio;
         }
 
-        if self.margin_top.is_some() {
-            style.margin.top = self.margin_top;
-        }
-        if self.margin_right.is_some() {
-            style.margin.right = self.margin_right;
-        }
-        if self.margin_bottom.is_some() {
-            style.margin.bottom = self.margin_bottom;
-        }
-        if self.margin_left.is_some() {
-            style.margin.left = self.margin_left;
-        }
+        apply_edges(&mut style.margin, self.margin);
         if self.margin_auto_x {
             style.margin.left = Some(Length::Auto);
             style.margin.right = Some(Length::Auto);
         }
-
-        if self.padding_top.is_some() {
-            style.padding.top = self.padding_top;
-        }
-        if self.padding_right.is_some() {
-            style.padding.right = self.padding_right;
-        }
-        if self.padding_bottom.is_some() {
-            style.padding.bottom = self.padding_bottom;
-        }
-        if self.padding_left.is_some() {
-            style.padding.left = self.padding_left;
-        }
+        apply_edges(&mut style.padding, self.padding);
 
         let plan = self.border_plan();
         let widths = [
-            (
-                self.border_top_w,
-                &mut style.border_widths.top,
-                &mut style.padding.top,
-            ),
-            (
-                self.border_right_w,
-                &mut style.border_widths.right,
-                &mut style.padding.right,
-            ),
-            (
-                self.border_bottom_w,
-                &mut style.border_widths.bottom,
-                &mut style.padding.bottom,
-            ),
-            (
-                self.border_left_w,
-                &mut style.border_widths.left,
-                &mut style.padding.left,
-            ),
+            (&mut style.border_widths.top, &mut style.padding.top),
+            (&mut style.border_widths.right, &mut style.padding.right),
+            (&mut style.border_widths.bottom, &mut style.padding.bottom),
+            (&mut style.border_widths.left, &mut style.padding.left),
         ];
-        for ((width, border, padding), padded) in widths.into_iter().zip(plan.padded) {
+        for (((border, padding), width), padded) in
+            widths.into_iter().zip(self.border_w).zip(plan.padded)
+        {
             if padded > 0.0 {
                 *border = Some(px(0.0).into());
                 let inner = match *padding {
@@ -643,19 +520,7 @@ impl ComputedStyle {
         if self.border_style != BorderStyle::Solid {
             style.border_style = Some(self.border_style);
         }
-
-        if self.radius_tl.is_some() {
-            style.corner_radii.top_left = self.radius_tl;
-        }
-        if self.radius_tr.is_some() {
-            style.corner_radii.top_right = self.radius_tr;
-        }
-        if self.radius_br.is_some() {
-            style.corner_radii.bottom_right = self.radius_br;
-        }
-        if self.radius_bl.is_some() {
-            style.corner_radii.bottom_left = self.radius_bl;
-        }
+        self.apply_radii(&mut style.corner_radii, None);
 
         if let Some(grow) = self.flex_grow {
             style.flex_grow = Some(grow);
@@ -745,14 +610,14 @@ impl ComputedStyle {
             _ => 0.0,
         };
         (
-            padding(self.padding_left)
-                + padding(self.padding_right)
-                + border(self.border_left_w)
-                + border(self.border_right_w),
-            padding(self.padding_top)
-                + padding(self.padding_bottom)
-                + border(self.border_top_w)
-                + border(self.border_bottom_w),
+            padding(self.padding[LEFT])
+                + padding(self.padding[RIGHT])
+                + border(self.border_w[LEFT])
+                + border(self.border_w[RIGHT]),
+            padding(self.padding[TOP])
+                + padding(self.padding[BOTTOM])
+                + border(self.border_w[TOP])
+                + border(self.border_w[BOTTOM]),
         )
     }
 
@@ -762,13 +627,14 @@ impl ComputedStyle {
             Some(AbsoluteLength::Rems(rems)) => rems.0 * BASE_FONT_PX,
             None => 0.0,
         };
-        let sides = [
-            (width(self.border_top_w), self.border_top_color),
-            (width(self.border_right_w), self.border_right_color),
-            (width(self.border_bottom_w), self.border_bottom_color),
-            (width(self.border_left_w), self.border_left_color),
-        ]
-        .map(|(width, color)| (width, color.or(self.border_color).unwrap_or(self.color)));
+        let sides = [0, 1, 2, 3].map(|side| {
+            (
+                width(self.border_w[side]),
+                self.border_side_color[side]
+                    .or(self.border_color)
+                    .unwrap_or(self.color),
+            )
+        });
         let drawn = |(width, color): &(f32, Hsla)| *width > 0.0 && color.a > 0.0;
         let mut plan = BorderPlan::default();
         if !sides.iter().any(|(width, _)| *width > 0.0) {
@@ -795,7 +661,7 @@ impl ComputedStyle {
             plan.color = Some(Hsla::transparent_black());
             return plan;
         };
-        let square = self.radius_tl.is_none();
+        let square = self.radius[0].is_none();
         for (index, (width, color)) in sides.into_iter().enumerate() {
             if width <= 0.0 || color == main {
                 continue;
@@ -1010,10 +876,9 @@ fn apply_ua_defaults(style: &mut ComputedStyle, el: &ElementData, theme: &Palett
         }
         "td" | "th" => {
             style.display = DisplayKind::TableCell;
-            style.padding_top = Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(6.0))));
-            style.padding_bottom = Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(6.0))));
-            style.padding_left = Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(10.0))));
-            style.padding_right = Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(10.0))));
+            let v: DefiniteLength = px(6.0).into();
+            let h: DefiniteLength = px(10.0).into();
+            style.padding = [Some(v), Some(h), Some(v), Some(h)];
             if el.tag == "th" {
                 style.font_weight = FontWeight::SEMIBOLD;
                 style.text_align = Some(TextAlign::Left);
@@ -1031,35 +896,35 @@ fn apply_ua_defaults(style: &mut ComputedStyle, el: &ElementData, theme: &Palett
         "h1" => {
             style.font_size = BASE_FONT_PX * 1.5;
             style.font_weight = FontWeight::BOLD;
-            style.margin_top = Some(px(4.0).into());
-            style.margin_bottom = Some(px(8.0).into());
+            style.margin[TOP] = Some(px(4.0).into());
+            style.margin[BOTTOM] = Some(px(8.0).into());
             style.line_height = Some(DefiniteLength::Fraction(1.25));
         }
         "h2" => {
             style.font_size = BASE_FONT_PX * 1.25;
             style.font_weight = FontWeight::SEMIBOLD;
-            style.margin_top = Some(px(6.0).into());
-            style.margin_bottom = Some(px(6.0).into());
+            style.margin[TOP] = Some(px(6.0).into());
+            style.margin[BOTTOM] = Some(px(6.0).into());
             style.line_height = Some(DefiniteLength::Fraction(1.3));
         }
         "h3" => {
             style.font_size = BASE_FONT_PX * 1.1;
             style.font_weight = FontWeight::SEMIBOLD;
-            style.margin_top = Some(px(4.0).into());
-            style.margin_bottom = Some(px(4.0).into());
+            style.margin[TOP] = Some(px(4.0).into());
+            style.margin[BOTTOM] = Some(px(4.0).into());
         }
         "h4" | "h5" | "h6" => {
             style.font_size = BASE_FONT_PX;
             style.font_weight = FontWeight::SEMIBOLD;
-            style.margin_bottom = Some(px(4.0).into());
+            style.margin[BOTTOM] = Some(px(4.0).into());
         }
         "p" => {
-            style.margin_bottom = Some(px(8.0).into());
+            style.margin[BOTTOM] = Some(px(8.0).into());
         }
         "ul" | "ol" => {
-            style.padding_left = Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(18.0))));
-            style.margin_bottom = Some(px(8.0).into());
-            style.row_gap = Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(3.0))));
+            style.padding[LEFT] = Some(px(18.0).into());
+            style.margin[BOTTOM] = Some(px(8.0).into());
+            style.row_gap = Some(px(3.0).into());
         }
         "strong" | "b" => {
             style.font_weight = FontWeight::SEMIBOLD;
@@ -1088,19 +953,15 @@ fn apply_ua_defaults(style: &mut ComputedStyle, el: &ElementData, theme: &Palett
             style.font_family = theme.font_mono.clone();
             style.font_size = (BASE_FONT_PX * 0.9).max(11.5);
             style.white_space = WhiteSpaceMode::Pre;
-            style.padding_top = Some(px(10.0).into());
-            style.padding_bottom = Some(px(10.0).into());
-            style.padding_left = Some(px(12.0).into());
-            style.padding_right = Some(px(12.0).into());
-            style.radius_tl = Some(px(6.0).into());
-            style.radius_tr = Some(px(6.0).into());
-            style.radius_br = Some(px(6.0).into());
-            style.radius_bl = Some(px(6.0).into());
+            let v: DefiniteLength = px(10.0).into();
+            let h: DefiniteLength = px(12.0).into();
+            style.padding = [Some(v), Some(h), Some(v), Some(h)];
+            style.radius = [Some(px(6.0).into()); 4];
             let bg = theme.muted;
             style.background_hsla = Some(bg);
             style.background = Some(Fill::Color(bg.into()));
             style.overflow_x = Some(Overflow::Scroll);
-            style.margin_bottom = Some(px(8.0).into());
+            style.margin[BOTTOM] = Some(px(8.0).into());
         }
         "mark" => {
             let bg = theme.warning.opacity(0.25);
@@ -1108,27 +969,27 @@ fn apply_ua_defaults(style: &mut ComputedStyle, el: &ElementData, theme: &Palett
             style.background = Some(Fill::Color(bg.into()));
         }
         "blockquote" => {
-            style.border_left_w = Some(px(3.0).into());
+            style.border_w[LEFT] = Some(px(3.0).into());
             style.border_color = Some(theme.border);
-            style.padding_left = Some(px(12.0).into());
-            style.margin_bottom = Some(px(8.0).into());
+            style.padding[LEFT] = Some(px(12.0).into());
+            style.margin[BOTTOM] = Some(px(8.0).into());
             style.color = theme.muted_foreground;
         }
         "hr" => {
             style.height = Some(px(1.0).into());
             style.width = Some(relative(1.0).into());
-            style.margin_top = Some(px(10.0).into());
-            style.margin_bottom = Some(px(10.0).into());
+            style.margin[TOP] = Some(px(10.0).into());
+            style.margin[BOTTOM] = Some(px(10.0).into());
             style.background_hsla = Some(theme.border);
             style.background = Some(Fill::Color(theme.border.into()));
         }
         "dt" => {
             style.font_weight = FontWeight::SEMIBOLD;
-            style.margin_top = Some(px(6.0).into());
+            style.margin[TOP] = Some(px(6.0).into());
         }
         "dd" => {
-            style.padding_left = Some(px(14.0).into());
-            style.margin_bottom = Some(px(4.0).into());
+            style.padding[LEFT] = Some(px(14.0).into());
+            style.margin[BOTTOM] = Some(px(4.0).into());
             style.color = theme.muted_foreground;
         }
         _ => {}
@@ -1226,17 +1087,12 @@ fn apply_declaration(
             "relative" | "static" | "sticky" => style.position = Position::Relative,
             _ => {}
         },
-        "top" => style.top = parse_length(val, em),
-        "right" => style.right = parse_length(val, em),
-        "bottom" => style.bottom = parse_length(val, em),
-        "left" => style.left = parse_length(val, em),
+        "top" | "right" | "bottom" | "left" => {
+            style.inset[side_index(decl.name.as_str())] = parse_length(val, em);
+        }
         "inset" => {
-            let parts = parse_four_lengths(val, em);
-            if let Some([t, r, b, l]) = parts {
-                style.top = Some(t);
-                style.right = Some(r);
-                style.bottom = Some(b);
-                style.left = Some(l);
+            if let Some(parts) = parse_four(val, em, parse_length) {
+                style.inset = parts.map(Some);
             }
         }
         "width" => style.width = unsigned(parse_length(val, em)),
@@ -1244,18 +1100,18 @@ fn apply_declaration(
         "min-width" => style.min_width = unsigned(parse_length(val, em)),
         "min-height" => style.min_height = unsigned(parse_length(val, em)),
         "max-width" => {
-            if val.eq_ignore_ascii_case("none") {
-                style.max_width = None;
+            style.max_width = if val.eq_ignore_ascii_case("none") {
+                None
             } else {
-                style.max_width = unsigned(parse_length(val, em));
-            }
+                unsigned(parse_length(val, em))
+            };
         }
         "max-height" => {
-            if val.eq_ignore_ascii_case("none") {
-                style.max_height = None;
+            style.max_height = if val.eq_ignore_ascii_case("none") {
+                None
             } else {
-                style.max_height = unsigned(parse_length(val, em));
-            }
+                unsigned(parse_length(val, em))
+            };
         }
         "aspect-ratio" => {
             style.aspect_ratio = parse_aspect_ratio(val);
@@ -1264,133 +1120,106 @@ fn apply_declaration(
             let tokens: Vec<&str> = val.split_whitespace().collect();
             if tokens.len() == 2 && tokens[1].eq_ignore_ascii_case("auto") {
                 if let Some(v) = parse_length(tokens[0], em) {
-                    style.margin_top = Some(v);
-                    style.margin_bottom = Some(v);
+                    style.margin[TOP] = Some(v);
+                    style.margin[BOTTOM] = Some(v);
                 }
                 style.margin_auto_x = true;
             } else if tokens.len() == 1 && tokens[0].eq_ignore_ascii_case("auto") {
                 style.margin_auto_x = true;
-            } else if let Some([t, r, b, l]) = parse_four_lengths(val, em) {
-                style.margin_top = Some(t);
-                style.margin_right = Some(r);
-                style.margin_bottom = Some(b);
-                style.margin_left = Some(l);
-                style.margin_auto_x = r == Length::Auto && l == Length::Auto;
+            } else if let Some(parts) = parse_four(val, em, parse_length) {
+                style.margin = parts.map(Some);
+                style.margin_auto_x = parts[RIGHT] == Length::Auto && parts[LEFT] == Length::Auto;
             }
         }
-        "margin-top" => style.margin_top = parse_length(val, em),
-        "margin-right" => style.margin_right = parse_length(val, em),
-        "margin-bottom" => style.margin_bottom = parse_length(val, em),
-        "margin-left" => style.margin_left = parse_length(val, em),
+        "margin-top" | "margin-right" | "margin-bottom" | "margin-left" => {
+            style.margin[side_index(decl.name.strip_prefix("margin-").unwrap())] =
+                parse_length(val, em);
+        }
         "margin-inline" => {
-            if let Some([l, r]) = parse_two_lengths(val, em) {
-                style.margin_left = Some(l);
-                style.margin_right = Some(r);
+            if let Some([l, r]) = parse_two(val, em, parse_length) {
+                style.margin[LEFT] = Some(l);
+                style.margin[RIGHT] = Some(r);
                 style.margin_auto_x = l == Length::Auto && r == Length::Auto;
             }
         }
         "margin-block" => {
-            if let Some([t, b]) = parse_two_lengths(val, em) {
-                style.margin_top = Some(t);
-                style.margin_bottom = Some(b);
+            if let Some([t, b]) = parse_two(val, em, parse_length) {
+                style.margin[TOP] = Some(t);
+                style.margin[BOTTOM] = Some(b);
             }
         }
         "padding" => {
-            if let Some([t, r, b, l]) = all_unsigned(parse_four_definite(val, em)) {
-                style.padding_top = Some(t);
-                style.padding_right = Some(r);
-                style.padding_bottom = Some(b);
-                style.padding_left = Some(l);
+            if let Some(parts) = all_unsigned(parse_four(val, em, parse_definite)) {
+                style.padding = parts.map(Some);
             }
         }
-        "padding-top" => style.padding_top = unsigned(parse_definite(val, em)),
-        "padding-right" => style.padding_right = unsigned(parse_definite(val, em)),
-        "padding-bottom" => style.padding_bottom = unsigned(parse_definite(val, em)),
-        "padding-left" => style.padding_left = unsigned(parse_definite(val, em)),
+        "padding-top" | "padding-right" | "padding-bottom" | "padding-left" => {
+            style.padding[side_index(decl.name.strip_prefix("padding-").unwrap())] =
+                unsigned(parse_definite(val, em));
+        }
         "padding-inline" => {
-            if let Some([l, r]) = all_unsigned(parse_two_definite(val, em)) {
-                style.padding_left = Some(l);
-                style.padding_right = Some(r);
+            if let Some([l, r]) = all_unsigned(parse_two(val, em, parse_definite)) {
+                style.padding[LEFT] = Some(l);
+                style.padding[RIGHT] = Some(r);
             }
         }
         "padding-block" => {
-            if let Some([t, b]) = all_unsigned(parse_two_definite(val, em)) {
-                style.padding_top = Some(t);
-                style.padding_bottom = Some(b);
+            if let Some([t, b]) = all_unsigned(parse_two(val, em, parse_definite)) {
+                style.padding[TOP] = Some(t);
+                style.padding[BOTTOM] = Some(b);
             }
         }
         "border" => {
             let (w, bs, color) = parse_border_shorthand(val, em, style.color, dark);
             if let Some(w) = w {
-                style.border_top_w = Some(w);
-                style.border_right_w = Some(w);
-                style.border_bottom_w = Some(w);
-                style.border_left_w = Some(w);
+                style.border_w = [Some(w); 4];
             }
             if let Some(bs) = bs {
                 style.border_style = bs;
             }
             if let Some(c) = color {
                 style.border_color = Some(c);
-                style.border_top_color = None;
-                style.border_right_color = None;
-                style.border_bottom_color = None;
-                style.border_left_color = None;
+                style.border_side_color = [None; 4];
             }
         }
-        "border-top" => apply_side_border(val, em, style, Side::Top, dark),
-        "border-right" => apply_side_border(val, em, style, Side::Right, dark),
-        "border-bottom" => apply_side_border(val, em, style, Side::Bottom, dark),
-        "border-left" => apply_side_border(val, em, style, Side::Left, dark),
+        "border-top" => apply_side_border(val, em, style, TOP, dark),
+        "border-right" => apply_side_border(val, em, style, RIGHT, dark),
+        "border-bottom" => apply_side_border(val, em, style, BOTTOM, dark),
+        "border-left" => apply_side_border(val, em, style, LEFT, dark),
         "border-width" => {
-            if let Some([t, r, b, l]) = all_unsigned(parse_four_absolute(val, em)) {
-                style.border_top_w = Some(t);
-                style.border_right_w = Some(r);
-                style.border_bottom_w = Some(b);
-                style.border_left_w = Some(l);
+            if let Some(parts) = all_unsigned(parse_four(val, em, parse_border_width)) {
+                style.border_w = parts.map(Some);
             }
         }
-        "border-top-width" => style.border_top_w = parse_border_width(val, em),
-        "border-right-width" => style.border_right_w = parse_border_width(val, em),
-        "border-bottom-width" => style.border_bottom_w = parse_border_width(val, em),
-        "border-left-width" => style.border_left_w = parse_border_width(val, em),
+        "border-top-width" | "border-right-width" | "border-bottom-width" | "border-left-width" => {
+            let side = decl
+                .name
+                .strip_prefix("border-")
+                .and_then(|s| s.strip_suffix("-width"))
+                .unwrap();
+            style.border_w[side_index(side)] = parse_border_width(val, em);
+        }
         "border-color" => {
             if let Some(c) = parse_color_for_mode(val, dark) {
                 style.border_color = Some(c.resolve(style.color));
-                style.border_top_color = None;
-                style.border_right_color = None;
-                style.border_bottom_color = None;
-                style.border_left_color = None;
+                style.border_side_color = [None; 4];
             }
         }
-        "border-top-color" => {
+        "border-top-color" | "border-right-color" | "border-bottom-color" | "border-left-color" => {
             if let Some(c) = parse_color_for_mode(val, dark) {
-                style.border_top_color = Some(c.resolve(style.color));
-            }
-        }
-        "border-right-color" => {
-            if let Some(c) = parse_color_for_mode(val, dark) {
-                style.border_right_color = Some(c.resolve(style.color));
-            }
-        }
-        "border-bottom-color" => {
-            if let Some(c) = parse_color_for_mode(val, dark) {
-                style.border_bottom_color = Some(c.resolve(style.color));
-            }
-        }
-        "border-left-color" => {
-            if let Some(c) = parse_color_for_mode(val, dark) {
-                style.border_left_color = Some(c.resolve(style.color));
+                let side = decl
+                    .name
+                    .strip_prefix("border-")
+                    .and_then(|s| s.strip_suffix("-color"))
+                    .unwrap();
+                style.border_side_color[side_index(side)] = Some(c.resolve(style.color));
             }
         }
         "border-style" => {
             if let Some(bs) = parse_border_style(val) {
                 style.border_style = bs;
             } else if val.eq_ignore_ascii_case("none") {
-                style.border_top_w = Some(px(0.0).into());
-                style.border_right_w = Some(px(0.0).into());
-                style.border_bottom_w = Some(px(0.0).into());
-                style.border_left_w = Some(px(0.0).into());
+                style.border_w = [Some(px(0.0).into()); 4];
             }
         }
         "border-collapse" => {
@@ -1398,46 +1227,31 @@ fn apply_declaration(
         }
         "border-radius" => {
             let main = val.split('/').next().unwrap_or(val).trim();
-            if let Some([tl, tr, br, bl]) = all_unsigned(parse_four_radius(main, em)) {
-                style.radius_tl = Some(tl);
-                style.radius_tr = Some(tr);
-                style.radius_br = Some(br);
-                style.radius_bl = Some(bl);
+            if let Some(parts) = all_unsigned(parse_four(main, em, parse_radius_value)) {
+                style.radius = parts.map(Some);
             }
         }
-        "border-top-left-radius" => style.radius_tl = parse_radius_value(val, em),
-        "border-top-right-radius" => style.radius_tr = parse_radius_value(val, em),
-        "border-bottom-right-radius" => style.radius_br = parse_radius_value(val, em),
-        "border-bottom-left-radius" => style.radius_bl = parse_radius_value(val, em),
+        "border-top-left-radius" => style.radius[0] = parse_radius_value(val, em),
+        "border-top-right-radius" => style.radius[1] = parse_radius_value(val, em),
+        "border-bottom-right-radius" => style.radius[2] = parse_radius_value(val, em),
+        "border-bottom-left-radius" => style.radius[3] = parse_radius_value(val, em),
 
         "flex-direction" => {
-            style.flex_direction = match val.to_ascii_lowercase().as_str() {
-                "row" => Some(FlexDirection::Row),
-                "row-reverse" => Some(FlexDirection::RowReverse),
-                "column" => Some(FlexDirection::Column),
-                "column-reverse" => Some(FlexDirection::ColumnReverse),
-                _ => style.flex_direction,
-            };
+            if let Some(dir) = parse_flex_direction(val) {
+                style.flex_direction = Some(dir);
+            }
         }
         "flex-wrap" => {
-            style.flex_wrap = match val.to_ascii_lowercase().as_str() {
-                "wrap" => Some(FlexWrap::Wrap),
-                "wrap-reverse" => Some(FlexWrap::WrapReverse),
-                "nowrap" => Some(FlexWrap::NoWrap),
-                _ => style.flex_wrap,
-            };
+            if let Some(wrap) = parse_flex_wrap(val) {
+                style.flex_wrap = Some(wrap);
+            }
         }
         "flex-flow" => {
             for tok in val.split_whitespace() {
-                match tok.to_ascii_lowercase().as_str() {
-                    "row" => style.flex_direction = Some(FlexDirection::Row),
-                    "row-reverse" => style.flex_direction = Some(FlexDirection::RowReverse),
-                    "column" => style.flex_direction = Some(FlexDirection::Column),
-                    "column-reverse" => style.flex_direction = Some(FlexDirection::ColumnReverse),
-                    "wrap" => style.flex_wrap = Some(FlexWrap::Wrap),
-                    "wrap-reverse" => style.flex_wrap = Some(FlexWrap::WrapReverse),
-                    "nowrap" => style.flex_wrap = Some(FlexWrap::NoWrap),
-                    _ => {}
+                if let Some(dir) = parse_flex_direction(tok) {
+                    style.flex_direction = Some(dir);
+                } else if let Some(wrap) = parse_flex_wrap(tok) {
+                    style.flex_wrap = Some(wrap);
                 }
             }
         }
@@ -1508,7 +1322,7 @@ fn apply_declaration(
             }
         }
         "gap" => {
-            if let Some([r, c]) = all_unsigned(parse_two_definite(val, em)) {
+            if let Some([r, c]) = all_unsigned(parse_two(val, em, parse_definite)) {
                 style.row_gap = Some(r);
                 style.col_gap = Some(c);
             }
@@ -1706,34 +1520,58 @@ fn apply_declaration(
     }
 }
 
-#[derive(Clone, Copy)]
-enum Side {
-    Top,
-    Right,
-    Bottom,
-    Left,
+fn side_index(side: &str) -> usize {
+    match side {
+        "top" => TOP,
+        "right" => RIGHT,
+        "bottom" => BOTTOM,
+        _ => LEFT,
+    }
 }
 
-fn apply_side_border(val: &str, em: f32, style: &mut ComputedStyle, side: Side, dark: bool) {
+fn apply_edges<T: Clone + Default + std::fmt::Debug + PartialEq>(
+    dst: &mut EdgesRefinement<T>,
+    src: [Option<T>; 4],
+) {
+    for (slot, val) in [&mut dst.top, &mut dst.right, &mut dst.bottom, &mut dst.left]
+        .into_iter()
+        .zip(src)
+    {
+        if val.is_some() {
+            *slot = val;
+        }
+    }
+}
+
+fn parse_flex_direction(val: &str) -> Option<FlexDirection> {
+    Some(match val.to_ascii_lowercase().as_str() {
+        "row" => FlexDirection::Row,
+        "row-reverse" => FlexDirection::RowReverse,
+        "column" => FlexDirection::Column,
+        "column-reverse" => FlexDirection::ColumnReverse,
+        _ => return None,
+    })
+}
+
+fn parse_flex_wrap(val: &str) -> Option<FlexWrap> {
+    Some(match val.to_ascii_lowercase().as_str() {
+        "wrap" => FlexWrap::Wrap,
+        "wrap-reverse" => FlexWrap::WrapReverse,
+        "nowrap" => FlexWrap::NoWrap,
+        _ => return None,
+    })
+}
+
+fn apply_side_border(val: &str, em: f32, style: &mut ComputedStyle, side: usize, dark: bool) {
     let (w, bs, color) = parse_border_shorthand(val, em, style.color, dark);
     if let Some(w) = w {
-        match side {
-            Side::Top => style.border_top_w = Some(w),
-            Side::Right => style.border_right_w = Some(w),
-            Side::Bottom => style.border_bottom_w = Some(w),
-            Side::Left => style.border_left_w = Some(w),
-        }
+        style.border_w[side] = Some(w);
     }
     if let Some(bs) = bs {
         style.border_style = bs;
     }
     if let Some(c) = color {
-        match side {
-            Side::Top => style.border_top_color = Some(c),
-            Side::Right => style.border_right_color = Some(c),
-            Side::Bottom => style.border_bottom_color = Some(c),
-            Side::Left => style.border_left_color = Some(c),
-        }
+        style.border_side_color[side] = Some(c);
     }
 }
 
@@ -2159,60 +1997,23 @@ fn expand_four<T: Copy>(vals: &[T]) -> Option<[T; 4]> {
     }
 }
 
-fn parse_four_lengths(val: &str, em: f32) -> Option<[Length; 4]> {
-    let parsed: Vec<Length> = split_whitespace_preserving_parens(val)
+fn parse_tokens<T: Copy>(val: &str, em: f32, parse: fn(&str, f32) -> Option<T>) -> Vec<T> {
+    split_whitespace_preserving_parens(val)
         .into_iter()
-        .filter_map(|t| parse_length(t, em))
-        .collect();
-    expand_four(&parsed)
+        .filter_map(|t| parse(t, em))
+        .collect()
 }
 
-fn parse_two_lengths(val: &str, em: f32) -> Option<[Length; 2]> {
-    let parsed: Vec<Length> = split_whitespace_preserving_parens(val)
-        .into_iter()
-        .filter_map(|t| parse_length(t, em))
-        .collect();
-    match parsed.as_slice() {
+fn parse_four<T: Copy>(val: &str, em: f32, parse: fn(&str, f32) -> Option<T>) -> Option<[T; 4]> {
+    expand_four(&parse_tokens(val, em, parse))
+}
+
+fn parse_two<T: Copy>(val: &str, em: f32, parse: fn(&str, f32) -> Option<T>) -> Option<[T; 2]> {
+    match parse_tokens(val, em, parse).as_slice() {
         [a] => Some([*a, *a]),
         [a, b, ..] => Some([*a, *b]),
         [] => None,
     }
-}
-
-fn parse_four_definite(val: &str, em: f32) -> Option<[DefiniteLength; 4]> {
-    let parsed: Vec<DefiniteLength> = split_whitespace_preserving_parens(val)
-        .into_iter()
-        .filter_map(|t| parse_definite(t, em))
-        .collect();
-    expand_four(&parsed)
-}
-
-fn parse_two_definite(val: &str, em: f32) -> Option<[DefiniteLength; 2]> {
-    let parsed: Vec<DefiniteLength> = split_whitespace_preserving_parens(val)
-        .into_iter()
-        .filter_map(|t| parse_definite(t, em))
-        .collect();
-    match parsed.as_slice() {
-        [a] => Some([*a, *a]),
-        [a, b, ..] => Some([*a, *b]),
-        [] => None,
-    }
-}
-
-fn parse_four_absolute(val: &str, em: f32) -> Option<[AbsoluteLength; 4]> {
-    let parsed: Vec<AbsoluteLength> = split_whitespace_preserving_parens(val)
-        .into_iter()
-        .filter_map(|t| parse_border_width(t, em))
-        .collect();
-    expand_four(&parsed)
-}
-
-fn parse_four_radius(val: &str, em: f32) -> Option<[AbsoluteLength; 4]> {
-    let parsed: Vec<AbsoluteLength> = split_whitespace_preserving_parens(val)
-        .into_iter()
-        .filter_map(|t| parse_radius_value(t, em))
-        .collect();
-    expand_four(&parsed)
 }
 
 fn track_count(raw: &str, clamped: &mut bool) -> Option<u16> {

@@ -464,21 +464,13 @@ impl WorkspaceStore {
         included: Option<Vec<String>>,
         cx: &mut App,
     ) -> Task<Result<String, String>> {
-        let session_id = session_id.unwrap_or_default().to_owned();
-        let host = self.host.clone();
-        cx.spawn(async move |_| {
-            match host
-                .query(Query::GenerateCommitMessage {
-                    session_id,
-                    included,
-                })
-                .await
-            {
-                Ok(QueryResponse::CommitMessage(message)) => Ok(message),
-                Ok(other) => Err(format!("unexpected commit-message response: {other:?}")),
-                Err(error) => Err(error.message),
-            }
-        })
+        extract_query!(
+            self,
+            Query::GenerateCommitMessage { session_id: session_id.unwrap_or_default().to_owned(), included },
+            QueryResponse::CommitMessage(message) => message,
+            "commit-message",
+            cx
+        )
     }
 
     pub(crate) fn thread_turn_marks(
@@ -486,14 +478,12 @@ impl WorkspaceStore {
         session_id: &str,
         cx: &mut App,
     ) -> Task<Result<Vec<tcode_core::turn_marks::TurnMark>, String>> {
-        let session_id = session_id.to_owned();
-        let host = self.host.clone();
-        cx.spawn(
-            async move |_| match host.query(Query::ThreadTurnMarks { session_id }).await {
-                Ok(QueryResponse::ThreadTurnMarks(marks)) => Ok(marks),
-                Ok(other) => Err(format!("unexpected turn-marks response: {other:?}")),
-                Err(error) => Err(error.message),
-            },
+        extract_query!(
+            self,
+            Query::ThreadTurnMarks { session_id: session_id.to_owned() },
+            QueryResponse::ThreadTurnMarks(marks) => marks,
+            "turn-marks",
+            cx
         )
     }
 

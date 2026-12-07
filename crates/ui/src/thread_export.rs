@@ -77,11 +77,7 @@ fn open_delivery_dialog(
             })
             .footer(
                 DialogActions::new()
-                    .child(
-                        Button::new("export-cancel")
-                            .label(crate::tr!("export.cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
+                    .cancel("export-cancel", crate::tr!("export.cancel"))
                     .child(
                         Button::new("export-copy")
                             .label(crate::tr!("export.copy"))

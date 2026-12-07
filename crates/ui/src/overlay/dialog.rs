@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, FocusHandle, InteractiveElement as _, IntoElement, ParentElement,
-    Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
-    WeakFocusHandle, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement, Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _,
+    StyleRefinement, Styled, WeakFocusHandle, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_base::motion::PresenceSample;
 
@@ -150,6 +150,22 @@ impl DialogActions {
         self.leading
             .extend(children.into_iter().map(IntoElement::into_any_element));
         self
+    }
+
+    pub fn cancel(self, id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        self.child(
+            Button::new(id)
+                .label(label)
+                .on_click(|_, window, cx| window.close_dialog(cx)),
+        )
+    }
+
+    pub fn cancel_primary(
+        cancel_id: impl Into<ElementId>,
+        cancel_label: impl Into<SharedString>,
+        primary: impl IntoElement,
+    ) -> Self {
+        Self::new().cancel(cancel_id, cancel_label).child(primary)
     }
 }
 
@@ -773,5 +789,52 @@ impl Styled for AlertDialog {
 impl RenderOnce for AlertDialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         self.build_surface(window, cx)
+    }
+}
+
+type ConfirmDecision = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
+
+#[derive(Clone)]
+pub struct ConfirmSpec {
+    pub(crate) title: SharedString,
+    pub(crate) description: Option<SharedString>,
+    pub(crate) ok_text: SharedString,
+    pub(crate) cancel_text: Option<SharedString>,
+    pub(crate) ok_variant: ButtonVariant,
+    pub(crate) on_ok: ConfirmDecision,
+    pub(crate) on_cancel: Option<ConfirmDecision>,
+}
+
+impl ConfirmSpec {
+    pub fn new(
+        title: impl Into<SharedString>,
+        description: impl Into<SharedString>,
+        ok_text: impl Into<SharedString>,
+        on_ok: impl Fn(&mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            description: Some(description.into()),
+            ok_text: ok_text.into(),
+            cancel_text: None,
+            ok_variant: ButtonVariant::Primary,
+            on_ok: Rc::new(on_ok),
+            on_cancel: None,
+        }
+    }
+
+    pub fn danger(mut self) -> Self {
+        self.ok_variant = ButtonVariant::Danger;
+        self
+    }
+
+    pub fn cancel_text(mut self, text: impl Into<SharedString>) -> Self {
+        self.cancel_text = Some(text.into());
+        self
+    }
+
+    pub fn on_cancel(mut self, handler: impl Fn(&mut Window, &mut App) -> bool + 'static) -> Self {
+        self.on_cancel = Some(Rc::new(handler));
+        self
     }
 }

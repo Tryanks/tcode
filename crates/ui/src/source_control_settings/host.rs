@@ -8,7 +8,7 @@ use crate::{
     typography::TextRole as _,
     widgets::{
         Tooltip, TooltipTrigger as _,
-        button::{Button, ButtonVariant, ButtonVariants as _},
+        button::{Button, ButtonVariants as _},
         choice::{Choice, ChoiceGroup},
         input::{Input, InputEvent, InputState},
     },
@@ -253,26 +253,21 @@ fn confirm_disconnect(
             )
             .into_owned()
         };
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let store = store.clone();
-            let host = host.clone();
-            alert
-                .title(crate::tr!("source_control.disconnect_title", host = &host).into_owned())
-                .description(description.clone())
-                .button_props(
-                    crate::overlay::DialogButtons::default()
-                        .ok_variant(ButtonVariant::Danger)
-                        .ok_text(crate::tr!("source_control.disconnect_confirm"))
-                        .cancel_text(crate::tr!("settings.cancel"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, _, cx| {
+        window.confirm_dialog(
+            cx,
+            crate::overlay::ConfirmSpec::new(
+                crate::tr!("source_control.disconnect_title", host = &host),
+                description,
+                crate::tr!("source_control.disconnect_confirm"),
+                move |_, cx| {
                     store.update(cx, |store, _| {
                         store.set_host_token(host.clone(), None, None)
                     });
                     true
-                })
-        });
+                },
+            )
+            .danger(),
+        );
     }
 }
 

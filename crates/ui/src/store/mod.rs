@@ -32,6 +32,27 @@ use terminal::TerminalWorkspace;
 
 use crate::conversation_ui::{ConversationUiState, DiffFocus};
 
+macro_rules! extract_query {
+    (io: $self:expr, $query:expr, $pat:pat => $out:expr, $kind:literal, $cx:expr) => {{
+        let host = $self.host.clone();
+        let query = $query;
+        $cx.spawn(async move |_| match host.query(query).await {
+            Ok($pat) => Ok($out),
+            Ok(_) => Err(protocol_io_error(format!("unexpected {} response", $kind))),
+            Err(error) => Err(protocol_io_error(error.message)),
+        })
+    }};
+    ($self:expr, $query:expr, $pat:pat => $out:expr, $kind:literal, $cx:expr) => {{
+        let host = $self.host.clone();
+        let query = $query;
+        $cx.spawn(async move |_| match host.query(query).await {
+            Ok($pat) => Ok($out),
+            Ok(_) => Err(format!("unexpected {} response", $kind)),
+            Err(error) => Err(error.message),
+        })
+    }};
+}
+
 mod apply;
 mod chat_queries;
 mod command_output;
@@ -1843,31 +1864,19 @@ impl WorkspaceStore {
     }
 
     pub fn turn_running_for(&self, session_id: &str) -> bool {
-        self.index_summary
-            .activity
-            .get(session_id)
-            .is_some_and(|activity| activity.working)
+        self.activity(session_id).is_some_and(|a| a.working)
     }
 
     pub fn settle_blocked_for(&self, session_id: &str) -> bool {
-        self.index_summary
-            .activity
-            .get(session_id)
-            .is_some_and(|activity| activity.settle_blocked)
+        self.activity(session_id).is_some_and(|a| a.settle_blocked)
     }
 
     pub fn failed_for(&self, session_id: &str) -> bool {
-        self.index_summary
-            .activity
-            .get(session_id)
-            .is_some_and(|activity| activity.failed)
+        self.activity(session_id).is_some_and(|a| a.failed)
     }
 
     pub fn agent_status(&self, session_id: &str) -> Option<tcode_protocol::AgentStatus> {
-        self.index_summary
-            .activity
-            .get(session_id)
-            .and_then(|activity| activity.agent)
+        self.activity(session_id).and_then(|a| a.agent)
     }
 
     pub fn activity(&self, session_id: &str) -> Option<&tcode_protocol::SessionActivity> {
@@ -1875,10 +1884,8 @@ impl WorkspaceStore {
     }
 
     pub fn latest_activity(&self, session_id: &str) -> Option<tcode_core::session::LatestActivity> {
-        self.index_summary
-            .activity
-            .get(session_id)
-            .and_then(|activity| activity.latest_activity.clone())
+        self.activity(session_id)
+            .and_then(|a| a.latest_activity.clone())
     }
 
     pub fn session_unread(&self, session_id: &str) -> bool {
@@ -1895,32 +1902,23 @@ impl WorkspaceStore {
                         < meta.updated_at
             });
         }
-        self.index_summary
-            .activity
-            .get(session_id)
-            .is_some_and(|activity| activity.unread)
+        self.activity(session_id).is_some_and(|a| a.unread)
     }
 
     pub fn asking(&self, session_id: &str) -> &[tcode_protocol::SubagentAsking] {
-        self.index_summary
-            .activity
-            .get(session_id)
-            .map(|activity| activity.asking.as_slice())
+        self.activity(session_id)
+            .map(|a| a.asking.as_slice())
             .unwrap_or_default()
     }
 
     pub fn pending_approval_for(&self, session_id: &str) -> bool {
-        self.index_summary
-            .activity
-            .get(session_id)
-            .is_some_and(|activity| activity.waiting_for_approval)
+        self.activity(session_id)
+            .is_some_and(|a| a.waiting_for_approval)
     }
 
     pub fn pending_user_input_for(&self, session_id: &str) -> bool {
-        self.index_summary
-            .activity
-            .get(session_id)
-            .is_some_and(|activity| activity.waiting_for_input)
+        self.activity(session_id)
+            .is_some_and(|a| a.waiting_for_input)
     }
 
     pub fn sidebar_sessions(&self) -> &[SessionMeta] {
@@ -1995,20 +1993,23 @@ impl WorkspaceStore {
             .map(|project| project.root.clone())
     }
 
+    pub(super) fn unavailable<T: 'static>(&self, cx: &mut App) -> Task<Result<T, String>> {
+        cx.spawn(async |_| Err(crate::tr!("member.unavailable").into_owned()))
+    }
+
     pub fn scan_external_history(
         &self,
         cx: &mut App,
     ) -> Task<Result<tcode_protocol::ExternalHistory, String>> {
         if !self.can_manage_host() {
-            return cx.spawn(async |_| Err(crate::tr!("member.unavailable").into_owned()));
+            return self.unavailable(cx);
         }
-        let host = self.host.clone();
-        cx.spawn(
-            async move |_| match host.query(Query::ScanExternalHistory).await {
-                Ok(QueryResponse::ExternalHistory(recent)) => Ok(recent),
-                Ok(other) => Err(format!("unexpected external-history response: {other:?}")),
-                Err(error) => Err(error.message),
-            },
+        extract_query!(
+            self,
+            Query::ScanExternalHistory,
+            QueryResponse::ExternalHistory(recent) => recent,
+            "external-history",
+            cx
         )
     }
 
@@ -2018,15 +2019,14 @@ impl WorkspaceStore {
         cx: &mut App,
     ) -> Task<Result<tcode_protocol::DirectoryListing, String>> {
         if !self.can_manage_host() {
-            return cx.spawn(async |_| Err(crate::tr!("member.unavailable").into_owned()));
+            return self.unavailable(cx);
         }
-        let host = self.host.clone();
-        cx.spawn(
-            async move |_| match host.query(Query::BrowseDirectories { path }).await {
-                Ok(QueryResponse::Directories(listing)) => Ok(listing),
-                Ok(other) => Err(format!("unexpected directory response: {other:?}")),
-                Err(error) => Err(error.message),
-            },
+        extract_query!(
+            self,
+            Query::BrowseDirectories { path },
+            QueryResponse::Directories(listing) => listing,
+            "directory",
+            cx
         )
     }
 
@@ -2102,25 +2102,13 @@ impl WorkspaceStore {
         format: tcode_protocol::ThreadExportFormat,
         cx: &mut App,
     ) -> Task<Result<ThreadExportArtifact, String>> {
-        let host = self.host.clone();
-        cx.spawn(async move |_| {
-            match host
-                .query(Query::RenderThreadExport { session_id, format })
-                .await
-            {
-                Ok(QueryResponse::ThreadExport {
-                    bytes,
-                    suggested_name,
-                    mime,
-                }) => Ok(ThreadExportArtifact {
-                    bytes,
-                    suggested_name,
-                    mime,
-                }),
-                Ok(other) => Err(format!("unexpected thread-export response: {other:?}")),
-                Err(error) => Err(error.message),
-            }
-        })
+        extract_query!(
+            self,
+            Query::RenderThreadExport { session_id, format },
+            QueryResponse::ThreadExport { bytes, suggested_name, mime } => ThreadExportArtifact { bytes, suggested_name, mime },
+            "thread-export",
+            cx
+        )
     }
 
     pub fn read_item_output(
@@ -2129,20 +2117,13 @@ impl WorkspaceStore {
         item_id: String,
         cx: &mut App,
     ) -> Task<Result<String, String>> {
-        let host = self.host.clone();
-        cx.spawn(async move |_| {
-            match host
-                .query(Query::ReadItemOutput {
-                    session_id,
-                    item_id,
-                })
-                .await
-            {
-                Ok(QueryResponse::ItemOutput(output)) => Ok(output),
-                Ok(other) => Err(format!("unexpected item-output response: {other:?}")),
-                Err(error) => Err(error.message),
-            }
-        })
+        extract_query!(
+            self,
+            Query::ReadItemOutput { session_id, item_id },
+            QueryResponse::ItemOutput(output) => output,
+            "item-output",
+            cx
+        )
     }
 
     pub fn computer_use_permissions(
@@ -2150,15 +2131,14 @@ impl WorkspaceStore {
         cx: &mut App,
     ) -> Task<Result<tcode_core::permissions::ComputerUsePermissions, String>> {
         if !self.scope.is_full() || !self.baseline_topics.contains(&Topic::Scope) {
-            return cx.spawn(async |_| Err(crate::tr!("member.unavailable").into_owned()));
+            return self.unavailable(cx);
         }
-        let host = self.host.clone();
-        cx.spawn(
-            async move |_| match host.query(Query::ComputerUsePermissions).await {
-                Ok(QueryResponse::ComputerUsePermissions(status)) => Ok(status),
-                Ok(_) => Err("unexpected computer-use permissions response".into()),
-                Err(error) => Err(error.message),
-            },
+        extract_query!(
+            self,
+            Query::ComputerUsePermissions,
+            QueryResponse::ComputerUsePermissions(status) => status,
+            "computer-use permissions",
+            cx
         )
     }
 
@@ -2167,16 +2147,15 @@ impl WorkspaceStore {
         action: tcode_protocol::HostingAction,
         cx: &mut App,
     ) -> Task<Result<tcode_protocol::HostingState, String>> {
-        if !self.may_operate() || !self.baseline_topics.contains(&Topic::Scope) {
-            return cx.spawn(async |_| Err(crate::tr!("member.unavailable").into_owned()));
+        if !self.can_manage_host() {
+            return self.unavailable(cx);
         }
-        let host = self.host.clone();
-        cx.spawn(
-            async move |_| match host.query(Query::Hosting { action }).await {
-                Ok(QueryResponse::Hosting(state)) => Ok(state),
-                Ok(_) => Err("unexpected hosting response".into()),
-                Err(error) => Err(error.message),
-            },
+        extract_query!(
+            self,
+            Query::Hosting { action },
+            QueryResponse::Hosting(state) => state,
+            "hosting",
+            cx
         )
     }
 
@@ -2240,13 +2219,12 @@ impl WorkspaceStore {
         profile_id: String,
         cx: &mut App,
     ) -> Task<Result<Vec<agent::NativeMcpServer>, String>> {
-        let host = self.host.clone();
-        cx.spawn(
-            async move |_| match host.query(Query::NativeMcpServers { profile_id }).await {
-                Ok(QueryResponse::NativeMcpServers(servers)) => Ok(servers),
-                Ok(_) => Err("unexpected MCP server response".into()),
-                Err(error) => Err(error.message),
-            },
+        extract_query!(
+            self,
+            Query::NativeMcpServers { profile_id },
+            QueryResponse::NativeMcpServers(servers) => servers,
+            "MCP server",
+            cx
         )
     }
 
@@ -2257,28 +2235,24 @@ impl WorkspaceStore {
         cx: &mut App,
     ) -> Task<Result<tcode_protocol::ControlActivityPage, String>> {
         if !self.scope.is_full() || !self.baseline_topics.contains(&Topic::Scope) {
-            return cx.spawn(async |_| Err(crate::tr!("member.unavailable").into_owned()));
+            return self.unavailable(cx);
         }
-        let host = self.host.clone();
-        cx.spawn(
-            async move |_| match host.query(Query::ControlActivity { limit, filter }).await {
-                Ok(QueryResponse::ControlActivity(page)) => Ok(page),
-                Ok(_) => Err("unexpected control activity response".into()),
-                Err(error) => Err(error.message),
-            },
+        extract_query!(
+            self,
+            Query::ControlActivity { limit, filter },
+            QueryResponse::ControlActivity(page) => page,
+            "control activity",
+            cx
         )
     }
 
     pub fn read_file_preview(&self, path: PathBuf, cx: &mut App) -> Task<std::io::Result<Vec<u8>>> {
-        let host = self.host.clone();
-        cx.spawn(
-            async move |_| match host.query(Query::ReadFilePreview { path }).await {
-                Ok(QueryResponse::FileBytes(bytes)) => Ok(bytes),
-                Ok(other) => Err(protocol_io_error(format!(
-                    "unexpected file-bytes response: {other:?}"
-                ))),
-                Err(error) => Err(protocol_io_error(error.message)),
-            },
+        extract_query!(
+            io: self,
+            Query::ReadFilePreview { path },
+            QueryResponse::FileBytes(bytes) => bytes,
+            "file-bytes",
+            cx
         )
     }
 
@@ -2358,14 +2332,12 @@ impl WorkspaceStore {
         session_id: &str,
         cx: &mut App,
     ) -> Task<Result<tcode_protocol::WorkspaceListing, String>> {
-        let session_id = session_id.to_owned();
-        let host = self.host.clone();
-        cx.spawn(
-            async move |_| match host.query(Query::ListActiveWorkspace { session_id }).await {
-                Ok(QueryResponse::ActiveWorkspace(listing)) => Ok(listing),
-                Ok(other) => Err(format!("unexpected active-workspace response: {other:?}")),
-                Err(error) => Err(error.message),
-            },
+        extract_query!(
+            self,
+            Query::ListActiveWorkspace { session_id: session_id.to_owned() },
+            QueryResponse::ActiveWorkspace(listing) => listing,
+            "active-workspace",
+            cx
         )
     }
 
@@ -2376,15 +2348,12 @@ impl WorkspaceStore {
         ext: String,
         cx: &mut App,
     ) -> Task<std::io::Result<PathBuf>> {
-        let host = self.host.clone();
-        cx.spawn(
-            async move |_| match host.query(Query::SaveAttachment { dir, bytes, ext }).await {
-                Ok(QueryResponse::SavedAttachment(path)) => Ok(path),
-                Ok(other) => Err(protocol_io_error(format!(
-                    "unexpected save-attachment response: {other:?}"
-                ))),
-                Err(error) => Err(protocol_io_error(error.message)),
-            },
+        extract_query!(
+            io: self,
+            Query::SaveAttachment { dir, bytes, ext },
+            QueryResponse::SavedAttachment(path) => path,
+            "save-attachment",
+            cx
         )
     }
 
@@ -2395,23 +2364,13 @@ impl WorkspaceStore {
         size: u64,
         cx: &mut App,
     ) -> Task<std::io::Result<PathBuf>> {
-        let host = self.host.clone();
-        cx.spawn(async move |_| {
-            match host
-                .query(Query::BeginUpload {
-                    session_id,
-                    name,
-                    size,
-                })
-                .await
-            {
-                Ok(QueryResponse::UploadBegun(path)) => Ok(path),
-                Ok(other) => Err(protocol_io_error(format!(
-                    "unexpected begin-upload response: {other:?}"
-                ))),
-                Err(error) => Err(protocol_io_error(error.message)),
-            }
-        })
+        extract_query!(
+            io: self,
+            Query::BeginUpload { session_id, name, size },
+            QueryResponse::UploadBegun(path) => path,
+            "begin-upload",
+            cx
+        )
     }
 
     pub fn write_upload(
@@ -2422,24 +2381,13 @@ impl WorkspaceStore {
         bytes: Vec<u8>,
         cx: &mut App,
     ) -> Task<std::io::Result<()>> {
-        let host = self.host.clone();
-        cx.spawn(async move |_| {
-            match host
-                .query(Query::WriteUpload {
-                    session_id,
-                    path,
-                    offset,
-                    bytes,
-                })
-                .await
-            {
-                Ok(QueryResponse::UploadWritten) => Ok(()),
-                Ok(other) => Err(protocol_io_error(format!(
-                    "unexpected write-upload response: {other:?}"
-                ))),
-                Err(error) => Err(protocol_io_error(error.message)),
-            }
-        })
+        extract_query!(
+            io: self,
+            Query::WriteUpload { session_id, path, offset, bytes },
+            QueryResponse::UploadWritten => (),
+            "write-upload",
+            cx
+        )
     }
 
     pub fn discard_upload(
@@ -2448,28 +2396,22 @@ impl WorkspaceStore {
         path: PathBuf,
         cx: &mut App,
     ) -> Task<std::io::Result<()>> {
-        let host = self.host.clone();
-        cx.spawn(
-            async move |_| match host.query(Query::DiscardUpload { session_id, path }).await {
-                Ok(QueryResponse::UploadDiscarded) => Ok(()),
-                Ok(other) => Err(protocol_io_error(format!(
-                    "unexpected discard-upload response: {other:?}"
-                ))),
-                Err(error) => Err(protocol_io_error(error.message)),
-            },
+        extract_query!(
+            io: self,
+            Query::DiscardUpload { session_id, path },
+            QueryResponse::UploadDiscarded => (),
+            "discard-upload",
+            cx
         )
     }
 
     pub fn remove_user_file(&self, path: PathBuf, cx: &mut App) -> Task<std::io::Result<()>> {
-        let host = self.host.clone();
-        cx.spawn(
-            async move |_| match host.query(Query::RemoveUserFile { path }).await {
-                Ok(QueryResponse::UserFileRemoved) => Ok(()),
-                Ok(other) => Err(protocol_io_error(format!(
-                    "unexpected remove-file response: {other:?}"
-                ))),
-                Err(error) => Err(protocol_io_error(error.message)),
-            },
+        extract_query!(
+            io: self,
+            Query::RemoveUserFile { path },
+            QueryResponse::UserFileRemoved => (),
+            "remove-file",
+            cx
         )
     }
 }

@@ -14,12 +14,12 @@ use tcode_protocol::BackgroundTaskStatus;
 
 use super::ChatView;
 use crate::icon::{Icon, IconName};
-use crate::overlay::{DialogButtons, OverlayExt as _};
+use crate::overlay::{ConfirmSpec, OverlayExt as _};
 use crate::sizing::Sizable as _;
 use crate::store::WorkspaceStore;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariant, ButtonVariants as _};
+use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::spinner::Spinner;
 use crate::widgets::tooltip::{Tooltip, TooltipTrigger as _};
 
@@ -165,31 +165,27 @@ pub(in crate::chat) fn stop_all(
             return;
         };
         let (store, names) = (store.clone(), names.clone());
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let (store, session_id) = (store.clone(), session_id.clone());
-            alert
-                .title(match names.len() {
+        window.confirm_dialog(
+            cx,
+            ConfirmSpec::new(
+                match names.len() {
                     1 => crate::tr!("background.stop_confirm_title_one"),
                     count => crate::tr!("background.stop_confirm_title", count = count),
-                })
-                .description(crate::tr!(
+                },
+                crate::tr!(
                     "background.stop_confirm_description",
                     names = names.join("\n")
-                ))
-                .button_props(
-                    DialogButtons::default()
-                        .ok_variant(ButtonVariant::Danger)
-                        .ok_text(crate::tr!("background.stop_confirm"))
-                        .cancel_text(crate::tr!("settings.cancel"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, _, cx| {
+                ),
+                crate::tr!("background.stop_confirm"),
+                move |_, cx| {
                     store.update(cx, |store, _| {
                         store.stop_background_task(session_id.clone(), None)
                     });
                     true
-                })
-        });
+                },
+            )
+            .danger(),
+        );
     });
     let stop = Button::new("background-stop-all")
         .debug_selector(|| "background-stop-all".into())

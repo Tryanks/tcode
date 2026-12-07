@@ -3,7 +3,7 @@ mod notification;
 mod tooltip;
 
 pub(crate) use dialog::DIALOG_LIST_HEIGHT;
-pub use dialog::{AlertDialog, Dialog, DialogActions, DialogButtons, DialogContent};
+pub use dialog::{AlertDialog, ConfirmSpec, Dialog, DialogActions, DialogButtons, DialogContent};
 pub use notification::{Notification, NotificationType};
 pub(crate) use tooltip::{TooltipBuilder, TooltipHost, TooltipOwner};
 
@@ -268,6 +268,7 @@ pub trait OverlayExt {
     fn open_alert_dialog<F>(&mut self, cx: &mut App, build: F)
     where
         F: Fn(AlertDialog, &mut Window, &mut App) -> AlertDialog + 'static;
+    fn confirm_dialog(&mut self, cx: &mut App, spec: ConfirmSpec);
     fn close_dialog(&mut self, cx: &mut App);
     fn close_all_dialogs(&mut self, cx: &mut App);
     fn push_notification(&mut self, note: impl Into<Notification>, cx: &mut App);
@@ -306,6 +307,31 @@ impl OverlayExt for Window {
     {
         self.open_dialog(cx, move |_, window, cx| {
             build(AlertDialog::new(cx), window, cx).build_surface(window, cx)
+        });
+    }
+
+    fn confirm_dialog(&mut self, cx: &mut App, spec: ConfirmSpec) {
+        self.open_alert_dialog(cx, move |mut alert, _, _| {
+            let on_ok = spec.on_ok.clone();
+            let mut props = DialogButtons::default()
+                .ok_variant(spec.ok_variant)
+                .ok_text(spec.ok_text.clone())
+                .show_cancel(true);
+            if let Some(cancel) = &spec.cancel_text {
+                props = props.cancel_text(cancel.clone());
+            }
+            if let Some(desc) = &spec.description {
+                alert = alert.description(desc.clone());
+            }
+            alert = alert
+                .title(spec.title.clone())
+                .button_props(props)
+                .on_ok(move |_, window, cx| on_ok(window, cx));
+            if let Some(on_cancel) = &spec.on_cancel {
+                let on_cancel = on_cancel.clone();
+                alert = alert.on_cancel(move |_, window, cx| on_cancel(window, cx));
+            }
+            alert
         });
     }
 

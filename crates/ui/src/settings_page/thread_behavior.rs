@@ -26,24 +26,18 @@ pub(crate) fn open_project_rules(
             .title(title.clone())
             .content(move |body, _, _| body.child(content.clone()))
             .on_ok(move |_, window, cx| save.update(cx, |editor, cx| editor.save(window, cx)))
-            .footer(
-                crate::overlay::DialogActions::new()
-                    .child(
-                        Button::new("project-rules-cancel")
-                            .label(crate::tr!("settings.cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new("project-rules-save")
-                            .primary()
-                            .label(crate::tr!("settings.auto_settle.save"))
-                            .on_click(move |_, window, cx| {
-                                if button_save.update(cx, |editor, cx| editor.save(window, cx)) {
-                                    window.close_dialog(cx);
-                                }
-                            }),
-                    ),
-            )
+            .footer(DialogActions::cancel_primary(
+                "project-rules-cancel",
+                crate::tr!("settings.cancel"),
+                Button::new("project-rules-save")
+                    .primary()
+                    .label(crate::tr!("settings.auto_settle.save"))
+                    .on_click(move |_, window, cx| {
+                        if button_save.update(cx, |editor, cx| editor.save(window, cx)) {
+                            window.close_dialog(cx);
+                        }
+                    }),
+            ))
     });
 }
 

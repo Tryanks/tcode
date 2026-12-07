@@ -550,29 +550,22 @@ pub(crate) fn confirm_remove(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let then = std::rc::Rc::new(then);
-    window.open_alert_dialog(cx, move |alert, _, _| {
-        let store = store.clone();
-        let host = host.clone();
-        let then = then.clone();
-        alert
-            .title(crate::tr!("source_control.remove_title", host = &host).into_owned())
-            .description(crate::tr!("source_control.remove_desc", pr = noun(kind)).into_owned())
-            .button_props(
-                crate::overlay::DialogButtons::default()
-                    .ok_variant(crate::widgets::button::ButtonVariant::Danger)
-                    .ok_text(crate::tr!("source_control.remove"))
-                    .cancel_text(crate::tr!("settings.cancel"))
-                    .show_cancel(true),
-            )
-            .on_ok(move |_, window, cx| {
+    window.confirm_dialog(
+        cx,
+        crate::overlay::ConfirmSpec::new(
+            crate::tr!("source_control.remove_title", host = &host),
+            crate::tr!("source_control.remove_desc", pr = noun(kind)),
+            crate::tr!("source_control.remove"),
+            move |window, cx| {
                 store.update(cx, |store, _| {
                     store.remove_source_control_host(host.clone())
                 });
                 then(window, cx);
                 true
-            })
-    });
+            },
+        )
+        .danger(),
+    );
 }
 
 #[cfg(test)]

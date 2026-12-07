@@ -225,20 +225,16 @@ fn render_footer(dialog: &Entity<MoveThreadDialog>, cx: &App) -> AnyElement {
         dialog.selected.is_some() && !dialog.busy
     };
     let submit = dialog.clone();
-    DialogActions::new()
-        .child(
-            Button::new("move-thread-cancel")
-                .label(crate::tr!("sidebar.cancel"))
-                .on_click(|_, window, cx| window.close_dialog(cx)),
-        )
-        .child(
-            Button::new("move-thread-apply")
-                .primary()
-                .disabled(!ready)
-                .label(crate::tr!("sidebar.move_thread_action"))
-                .on_click(move |_, window, cx| {
-                    submit.update(cx, |dialog, cx| dialog.submit(window, cx));
-                }),
-        )
-        .into_any_element()
+    DialogActions::cancel_primary(
+        "move-thread-cancel",
+        crate::tr!("sidebar.cancel"),
+        Button::new("move-thread-apply")
+            .primary()
+            .disabled(!ready)
+            .label(crate::tr!("sidebar.move_thread_action"))
+            .on_click(move |_, window, cx| {
+                submit.update(cx, |dialog, cx| dialog.submit(window, cx));
+            }),
+    )
+    .into_any_element()
 }

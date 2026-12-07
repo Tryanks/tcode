@@ -2261,27 +2261,21 @@ mod section {
                             ),
                     )
                 })
-                .footer(
-                    DialogActions::new()
-                        .child(
-                            Button::new("spaces-remove-cancel")
-                                .label(crate::tr!("spaces.cancel"))
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        )
-                        .child(
-                            Button::new("spaces-remove-ok")
-                                .debug_selector(|| "spaces-remove-ok".into())
-                                .danger()
-                                .label(crate::tr!("spaces.members.remove"))
-                                .on_click(move |_, window, cx| {
-                                    let task = spaces.update(cx, |spaces, cx| {
-                                        spaces.remove_member(device_id.clone(), confirm.get(), cx)
-                                    });
-                                    report("spaces.failed", task, window, cx);
-                                    window.close_dialog(cx);
-                                }),
-                        ),
-                )
+                .footer(DialogActions::cancel_primary(
+                    "spaces-remove-cancel",
+                    crate::tr!("spaces.cancel"),
+                    Button::new("spaces-remove-ok")
+                        .debug_selector(|| "spaces-remove-ok".into())
+                        .danger()
+                        .label(crate::tr!("spaces.members.remove"))
+                        .on_click(move |_, window, cx| {
+                            let task = spaces.update(cx, |spaces, cx| {
+                                spaces.remove_member(device_id.clone(), confirm.get(), cx)
+                            });
+                            report("spaces.failed", task, window, cx);
+                            window.close_dialog(cx);
+                        }),
+                ))
         });
     }
 

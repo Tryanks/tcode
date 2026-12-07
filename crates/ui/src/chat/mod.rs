@@ -100,31 +100,26 @@ pub(crate) fn confirm_fork(
     cx: &mut App,
     fork: impl Fn(&mut App) + 'static,
 ) {
-    use crate::overlay::{DialogButtons, OverlayExt as _};
-    let fork = Rc::new(fork);
-    window.open_alert_dialog(cx, move |alert, _, _| {
-        let fork = fork.clone();
-        alert
-            .title(crate::tr!(match of {
+    use crate::overlay::ConfirmSpec;
+    window.confirm_dialog(
+        cx,
+        ConfirmSpec::new(
+            crate::tr!(match of {
                 ForkOf::Thread => "fork.confirm_title_thread",
                 ForkOf::Turn | ForkOf::TurnWithQuote => "fork.confirm_title",
-            }))
-            .description(crate::tr!(match of {
+            }),
+            crate::tr!(match of {
                 ForkOf::Thread => "fork.confirm_thread",
                 ForkOf::Turn => "fork.confirm_turn",
                 ForkOf::TurnWithQuote => "fork.confirm_quote",
-            }))
-            .button_props(
-                DialogButtons::default()
-                    .ok_text(crate::tr!("fork.confirm"))
-                    .cancel_text(crate::tr!("settings.cancel"))
-                    .show_cancel(true),
-            )
-            .on_ok(move |_, _, cx| {
+            }),
+            crate::tr!("fork.confirm"),
+            move |_, cx| {
                 fork(cx);
                 true
-            })
-    });
+            },
+        ),
+    );
 }
 
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]

@@ -303,10 +303,7 @@ fn decorations(style: &ComputedStyle) -> Vec<AnyElement> {
         if !gradient.horizontal {
             under = under.flex_col();
         }
-        under.style().corner_radii.top_left = style.radius_tl;
-        under.style().corner_radii.top_right = style.radius_tr;
-        under.style().corner_radii.bottom_right = style.radius_br;
-        under.style().corner_radii.bottom_left = style.radius_bl;
+        style.apply_radii(&mut under.style().corner_radii, None);
         let angle = if gradient.horizontal { 90.0 } else { 180.0 };
         let along = |share: f32| {
             let part = div().flex_none();
@@ -1151,7 +1148,7 @@ fn render_table(
         row_div.style().display = Some(gpui::Display::Flex);
         row_div.style().flex_direction = Some(gpui::FlexDirection::Row);
 
-        if row.style.border_bottom_w.is_none() && (row.head || row_idx + 1 < row_count) {
+        if row.style.border_w[2].is_none() && (row.head || row_idx + 1 < row_count) {
             row_div = row_div
                 .border_b_1()
                 .border_color(ctx.theme.border.opacity(if row.head { 0.9 } else { 0.5 }));
@@ -1708,7 +1705,7 @@ fn can_flatten_inline(nodes: &[NodeId], parent_style: &ComputedStyle, ctx: &Rend
                 if !style.display.is_pure_inline() || style.has_inline_box() {
                     return false;
                 }
-                if style.background.is_some() && style.radius_tl.is_some() {
+                if style.background.is_some() && style.radius[0].is_some() {
                     return false;
                 }
                 if (style.font_size - parent_style.font_size).abs() > 0.5
@@ -1921,11 +1918,8 @@ fn render_raster_box(
     let clickable = w >= 64.0 || h >= 64.0;
 
     let mut image = img(source).size_full().object_fit(ObjectFit::Contain);
-    if let Some(radius) = style.radius_tl {
-        image.style().corner_radii.top_left = Some(radius);
-        image.style().corner_radii.top_right = style.radius_tr.or(Some(radius));
-        image.style().corner_radii.bottom_right = style.radius_br.or(Some(radius));
-        image.style().corner_radii.bottom_left = style.radius_bl.or(Some(radius));
+    if let Some(radius) = style.radius[0] {
+        style.apply_radii(&mut image.style().corner_radii, Some(radius));
     }
 
     let mut wrapper = div();
@@ -1962,10 +1956,10 @@ fn horizontal_chrome(style: &ComputedStyle, width: f32) -> f32 {
         Some(gpui::AbsoluteLength::Rems(rems)) => rems.0 * super::style::BASE_FONT_PX,
         None => 0.0,
     };
-    (padding(style.padding_left)
-        + padding(style.padding_right)
-        + border(style.border_left_w)
-        + border(style.border_right_w))
+    (padding(style.padding[3])
+        + padding(style.padding[1])
+        + border(style.border_w[3])
+        + border(style.border_w[1]))
     .max(0.0)
 }
 
@@ -2058,44 +2052,27 @@ fn can_wrap(text: &str) -> bool {
 }
 
 fn normalize_text(text: &str, mode: WhiteSpaceMode) -> String {
-    match mode {
-        WhiteSpaceMode::Pre | WhiteSpaceMode::PreWrap => text.to_string(),
-        WhiteSpaceMode::PreLine => {
-            let mut out = String::with_capacity(text.len());
-            let mut prev_space = false;
-            for ch in text.chars() {
-                if ch == '\n' {
-                    out.push('\n');
-                    prev_space = false;
-                } else if ch.is_whitespace() && ch != '\u{00a0}' {
-                    if !prev_space {
-                        out.push(' ');
-                        prev_space = true;
-                    }
-                } else {
-                    out.push(ch);
-                    prev_space = false;
-                }
+    if matches!(mode, WhiteSpaceMode::Pre | WhiteSpaceMode::PreWrap) {
+        return text.to_string();
+    }
+    let preserve_newlines = matches!(mode, WhiteSpaceMode::PreLine);
+    let mut out = String::with_capacity(text.len());
+    let mut prev_space = false;
+    for ch in text.chars() {
+        if preserve_newlines && ch == '\n' {
+            out.push('\n');
+            prev_space = false;
+        } else if ch.is_whitespace() && ch != '\u{00a0}' {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
             }
-            out
-        }
-        WhiteSpaceMode::Normal | WhiteSpaceMode::NoWrap => {
-            let mut out = String::with_capacity(text.len());
-            let mut prev_space = false;
-            for ch in text.chars() {
-                if ch.is_whitespace() && ch != '\u{00a0}' {
-                    if !prev_space {
-                        out.push(' ');
-                        prev_space = true;
-                    }
-                } else {
-                    out.push(ch);
-                    prev_space = false;
-                }
-            }
-            out
+        } else {
+            out.push(ch);
+            prev_space = false;
         }
     }
+    out
 }
 
 fn apply_text_transform(text: &str, transform: TextTransform) -> String {

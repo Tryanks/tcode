@@ -277,21 +277,7 @@ impl AppShell {
             .settings_link(cx)
             .expect("a workspace route has a column");
         SettingsPage::fade_rail(&link.settings_page, rail, cx);
-        div()
-            .id("app-shell")
-            .size_full()
-            .when(fullscreen, |this| {
-                this.bg(crate::material::opaque_canvas(cx))
-            })
-            .text_color(cx.theme().foreground)
-            .on_action(cx.listener(Self::on_toggle_palette))
-            .on_action(cx.listener(Self::on_open_source_control))
-            .key_context("TcodeShell")
-            .on_action(cx.listener(Self::on_thread_undo))
-            .on_action(cx.listener(Self::on_open_thread_anchor))
-            .on_action(cx.listener(Self::on_open_machine_thread_anchor))
-            .on_action(cx.listener(Self::on_start_draft_for_project))
-            .on_action(cx.listener(Self::on_quick_chat))
+        self.shell_root(fullscreen, cx)
             .child(
                 div()
                     .id("workspace")
@@ -353,21 +339,7 @@ impl AppShell {
         )
         .child(header)
         .child(body);
-        div()
-            .id("app-shell")
-            .size_full()
-            .when(fullscreen, |this| {
-                this.bg(crate::material::opaque_canvas(cx))
-            })
-            .text_color(cx.theme().foreground)
-            .on_action(cx.listener(Self::on_toggle_palette))
-            .on_action(cx.listener(Self::on_open_source_control))
-            .key_context("TcodeShell")
-            .on_action(cx.listener(Self::on_thread_undo))
-            .on_action(cx.listener(Self::on_open_thread_anchor))
-            .on_action(cx.listener(Self::on_open_machine_thread_anchor))
-            .on_action(cx.listener(Self::on_start_draft_for_project))
-            .on_action(cx.listener(Self::on_quick_chat))
+        self.shell_root(fullscreen, cx)
             .child(
                 h_flex()
                     .id("workspace")
@@ -510,6 +482,22 @@ impl AppShell {
             )
             .into_any_element();
 
+        self.shell_root(fullscreen, cx)
+            .child(
+                div()
+                    .id("workspace")
+                    .flex_1()
+                    .size_full()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .debug_selector(|| "chat-route".into())
+                    .child(workspace),
+            )
+            .when(palette_open, |this| this.child(palette))
+            .into_any_element()
+    }
+
+    fn shell_root(&self, fullscreen: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         div()
             .id("app-shell")
             .size_full()
@@ -525,18 +513,6 @@ impl AppShell {
             .on_action(cx.listener(Self::on_open_machine_thread_anchor))
             .on_action(cx.listener(Self::on_start_draft_for_project))
             .on_action(cx.listener(Self::on_quick_chat))
-            .child(
-                div()
-                    .id("workspace")
-                    .flex_1()
-                    .size_full()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .debug_selector(|| "chat-route".into())
-                    .child(workspace),
-            )
-            .when(palette_open, |this| this.child(palette))
-            .into_any_element()
     }
 
     pub(super) fn sidebar_overlay_presence(

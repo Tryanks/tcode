@@ -19,12 +19,12 @@ use tcode_core::settlement::{AgentDelivery, AgentExecution, AgentReport};
 use crate::chat::ChatView;
 use crate::icon::{Icon, IconName};
 use crate::material;
-use crate::overlay::{DialogButtons, OverlayExt as _};
+use crate::overlay::{ConfirmSpec, OverlayExt as _};
 use crate::sizing::Sizable as _;
 use crate::store::WorkspaceStore;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariant, ButtonVariants as _};
+use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::menu::DropdownMenu as _;
 use crate::widgets::spinner::Spinner;
 use crate::widgets::tooltip::Tooltip;
@@ -839,24 +839,20 @@ pub(crate) fn back_to_lead(
 }
 
 fn confirm_cancel(window: &mut Window, cx: &mut App, cancel: impl Fn(&mut App) + 'static) {
-    let cancel = std::rc::Rc::new(cancel);
-    window.open_alert_dialog(cx, move |alert, _, _| {
-        let cancel = cancel.clone();
-        alert
-            .title(crate::tr!("agents.cancel_title"))
-            .description(crate::tr!("agents.cancel_description"))
-            .button_props(
-                DialogButtons::default()
-                    .ok_text(crate::tr!("agents.cancel"))
-                    .ok_variant(ButtonVariant::Danger)
-                    .cancel_text(crate::tr!("agents.cancel_keep"))
-                    .show_cancel(true),
-            )
-            .on_ok(move |_, _, cx| {
+    window.confirm_dialog(
+        cx,
+        ConfirmSpec::new(
+            crate::tr!("agents.cancel_title"),
+            crate::tr!("agents.cancel_description"),
+            crate::tr!("agents.cancel"),
+            move |_, cx| {
                 cancel(cx);
                 true
-            })
-    });
+            },
+        )
+        .danger()
+        .cancel_text(crate::tr!("agents.cancel_keep")),
+    );
 }
 
 #[derive(Clone, Copy)]

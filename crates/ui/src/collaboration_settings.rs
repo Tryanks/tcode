@@ -808,11 +808,7 @@ impl PlanDialog {
                         window.close_dialog(cx);
                     })
             }))
-            .child(
-                Button::new("collaboration-cancel")
-                    .label(crate::tr!("sidebar.cancel"))
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
-            )
+            .cancel("collaboration-cancel", crate::tr!("sidebar.cancel"))
             .child(
                 Button::new("collaboration-save")
                     .debug_selector(|| "collaboration-save".into())

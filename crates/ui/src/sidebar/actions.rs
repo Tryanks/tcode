@@ -738,19 +738,13 @@ impl SessionsSidebar {
             return;
         }
         let count = session_ids.len();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let store = store.clone();
-            let session_ids = session_ids.clone();
-            alert
-                .title(crate::tr!("sidebar.archive_all_title"))
-                .description(crate::tr!("sidebar.archive_all_description", count = count))
-                .button_props(
-                    DialogButtons::default()
-                        .ok_text(crate::tr!("sidebar.archive_all_action"))
-                        .cancel_text(crate::tr!("settings.cancel"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, window, cx| {
+        window.confirm_dialog(
+            cx,
+            crate::overlay::ConfirmSpec::new(
+                crate::tr!("sidebar.archive_all_title"),
+                crate::tr!("sidebar.archive_all_description", count = count),
+                crate::tr!("sidebar.archive_all_action"),
+                move |window, cx| {
                     let requests: Vec<_> = session_ids
                         .iter()
                         .map(|session_id| {
@@ -793,8 +787,9 @@ impl SessionsSidebar {
                         })
                         .detach();
                     true
-                })
-        });
+                },
+            ),
+        );
     }
 
     pub(super) fn on_change_project_icon(
@@ -967,26 +962,21 @@ impl SessionsSidebar {
         }
         let title = title.to_string();
         let thread = thread.clone();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let sidebar = sidebar.clone();
-            let thread = thread.clone();
-            alert
-                .title(crate::tr!("sidebar.archive_title"))
-                .description(crate::tr!("sidebar.archive_description", title = title))
-                .button_props(
-                    DialogButtons::default()
-                        .ok_text(crate::tr!("sidebar.archive_action"))
-                        .cancel_text(crate::tr!("settings.cancel"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, window, cx| {
+        window.confirm_dialog(
+            cx,
+            crate::overlay::ConfirmSpec::new(
+                crate::tr!("sidebar.archive_title"),
+                crate::tr!("sidebar.archive_description", title = title),
+                crate::tr!("sidebar.archive_action"),
+                move |window, cx| {
                     let _ = sidebar.update(cx, |this, cx| {
                         let (archive, undo) = commands(&thread.session_id);
                         this.perform_lifecycle(&thread.host, archive, undo, window, cx)
                     });
                     true
-                })
-        });
+                },
+            ),
+        );
     }
 
     pub(super) fn delete_thread(

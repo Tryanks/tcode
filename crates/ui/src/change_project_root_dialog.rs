@@ -100,38 +100,32 @@ pub(super) fn open_missing_directory(
                 }
             })
             .footer(
-                DialogActions::new()
-                    .child(
-                        Button::new("missing-directory-cancel")
-                            .label(crate::tr!("sidebar.cancel"))
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                            }),
-                    )
-                    .child(
-                        Button::new("missing-directory-remove")
-                            .danger()
-                            .label(crate::tr!("sidebar.remove_project"))
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                crate::sidebar::confirm_remove_project(
-                                    remove_store.clone(),
-                                    remove_id.clone(),
-                                    window,
-                                    cx,
-                                );
-                            }),
-                    )
-                    .child(
-                        Button::new("missing-directory-change")
-                            .primary()
-                            .label(crate::tr!("sidebar.change_project_root"))
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                open(change_store.clone(), change_id.clone(), window, cx);
-                            }),
-                    )
-                    .into_any_element(),
+                DialogActions::cancel_primary(
+                    "missing-directory-cancel",
+                    crate::tr!("sidebar.cancel"),
+                    Button::new("missing-directory-remove")
+                        .danger()
+                        .label(crate::tr!("sidebar.remove_project"))
+                        .on_click(move |_, window, cx| {
+                            window.close_dialog(cx);
+                            crate::sidebar::confirm_remove_project(
+                                remove_store.clone(),
+                                remove_id.clone(),
+                                window,
+                                cx,
+                            );
+                        }),
+                )
+                .child(
+                    Button::new("missing-directory-change")
+                        .primary()
+                        .label(crate::tr!("sidebar.change_project_root"))
+                        .on_click(move |_, window, cx| {
+                            window.close_dialog(cx);
+                            open(change_store.clone(), change_id.clone(), window, cx);
+                        }),
+                )
+                .into_any_element(),
             )
     });
 }
@@ -335,21 +329,15 @@ impl Render for ChangeProjectRootDialog {
 
 fn render_footer(dialog: &Entity<ChangeProjectRootDialog>) -> AnyElement {
     let submit = dialog.clone();
-    DialogActions::new()
-        .child(
-            Button::new("change-project-root-cancel")
-                .label(crate::tr!("sidebar.cancel"))
-                .on_click(move |_, window, cx| {
-                    window.close_dialog(cx);
-                }),
-        )
-        .child(
-            Button::new("change-project-root-apply")
-                .primary()
-                .label(crate::tr!("sidebar.change_project_root_action"))
-                .on_click(move |_, window, cx| {
-                    submit.update(cx, |dialog, cx| dialog.submit(window, cx));
-                }),
-        )
-        .into_any_element()
+    DialogActions::cancel_primary(
+        "change-project-root-cancel",
+        crate::tr!("sidebar.cancel"),
+        Button::new("change-project-root-apply")
+            .primary()
+            .label(crate::tr!("sidebar.change_project_root_action"))
+            .on_click(move |_, window, cx| {
+                submit.update(cx, |dialog, cx| dialog.submit(window, cx));
+            }),
+    )
+    .into_any_element()
 }

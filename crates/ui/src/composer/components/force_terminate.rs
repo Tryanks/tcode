@@ -1,6 +1,5 @@
 use super::super::*;
 use crate::motion::STEP;
-use crate::widgets::button::ButtonVariant;
 
 pub(crate) const UNANSWERED: std::time::Duration = std::time::Duration::from_secs(15);
 
@@ -92,28 +91,21 @@ pub(crate) fn confirm_force_terminate(
     cx: &mut App,
 ) {
     let store = store.clone();
-    window.open_alert_dialog(cx, move |alert, _, _| {
-        let store = store.clone();
-        let session_id = session_id.clone();
-        alert
-            .title(crate::tr!(
-                "composer.force_terminate_title",
-                harness = harness.as_str()
-            ))
-            .description(crate::tr!(
+    window.confirm_dialog(
+        cx,
+        ConfirmSpec::new(
+            crate::tr!("composer.force_terminate_title", harness = harness.as_str()),
+            crate::tr!(
                 "composer.force_terminate_description",
                 harness = harness.as_str()
-            ))
-            .button_props(
-                DialogButtons::default()
-                    .ok_variant(ButtonVariant::Danger)
-                    .ok_text(crate::tr!("composer.force_terminate"))
-                    .cancel_text(crate::tr!("composer.force_terminate_cancel"))
-                    .show_cancel(true),
-            )
-            .on_ok(move |_, _, cx| {
+            ),
+            crate::tr!("composer.force_terminate"),
+            move |_, cx| {
                 store.update(cx, |store, _cx| store.force_terminate(session_id.clone()));
                 true
-            })
-    });
+            },
+        )
+        .danger()
+        .cancel_text(crate::tr!("composer.force_terminate_cancel")),
+    );
 }

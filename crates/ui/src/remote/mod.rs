@@ -15,7 +15,7 @@ use crate::icon::{Icon, IconName};
 use crate::material::{
     CARD_INSET, COMPACT_PAGE_INSET, group_row, group_row_stacked, panel_row, section_gap,
 };
-use crate::overlay::{Notification, OverlayExt as _};
+use crate::overlay::{ConfirmSpec, DialogActions, Notification, OverlayExt as _};
 use crate::pairing::PairForm;
 use crate::settings_rows::{CONTENT_MAX_WIDTH, settings_group};
 use crate::store::{HostKey, WorkspaceStore};
@@ -319,27 +319,21 @@ fn confirm_and_open(
                         ),
                 )
             })
-            .footer(
-                crate::overlay::DialogActions::new()
-                    .child(
-                        Button::new("remote-zed-note-cancel")
-                            .label(crate::tr!("settings.cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new("remote-zed-note-open")
-                            .debug_selector(|| "remote-zed-note-open".into())
-                            .primary()
-                            .label(crate::tr!("editor.zed.remote_open"))
-                            .on_click(move |_, window, cx| {
-                                if confirm.get() {
-                                    crate::device::DevicePreferences::dismiss_remote_zed_note(cx);
-                                }
-                                window.close_dialog(cx);
-                                open_on_machine(editor.as_ref(), target.clone(), window, cx);
-                            }),
-                    ),
-            )
+            .footer(DialogActions::cancel_primary(
+                "remote-zed-note-cancel",
+                crate::tr!("settings.cancel"),
+                Button::new("remote-zed-note-open")
+                    .debug_selector(|| "remote-zed-note-open".into())
+                    .primary()
+                    .label(crate::tr!("editor.zed.remote_open"))
+                    .on_click(move |_, window, cx| {
+                        if confirm.get() {
+                            crate::device::DevicePreferences::dismiss_remote_zed_note(cx);
+                        }
+                        window.close_dialog(cx);
+                        open_on_machine(editor.as_ref(), target.clone(), window, cx);
+                    }),
+            ))
     });
 }
 
@@ -424,24 +418,15 @@ fn confirm_destructive(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let on_ok = Rc::new(on_ok);
-    window.open_alert_dialog(cx, move |alert, _, _| {
-        let on_ok = on_ok.clone();
-        alert
-            .title(title.clone())
-            .description(description.clone())
-            .button_props(
-                crate::overlay::DialogButtons::default()
-                    .ok_variant(crate::widgets::ButtonVariant::Danger)
-                    .ok_text(action.clone())
-                    .cancel_text(crate::tr!("spaces.cancel"))
-                    .show_cancel(true),
-            )
-            .on_ok(move |_, window, cx| {
-                on_ok(window, cx);
-                true
-            })
-    });
+    window.confirm_dialog(
+        cx,
+        ConfirmSpec::new(title, description, action, move |window, cx| {
+            on_ok(window, cx);
+            true
+        })
+        .danger()
+        .cancel_text(crate::tr!("spaces.cancel")),
+    );
 }
 
 type Submit = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
@@ -453,25 +438,21 @@ fn submit_actions(
     submit: Submit,
 ) -> crate::overlay::Dialog {
     let ok = submit.clone();
-    dialog.on_ok(move |_, window, cx| ok(window, cx)).footer(
-        crate::overlay::DialogActions::new()
-            .child(
-                Button::new(SharedString::from(format!("{id}-cancel")))
-                    .label(crate::tr!("spaces.cancel"))
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
-            )
-            .child(
-                Button::new(SharedString::from(format!("{id}-ok")))
-                    .debug_selector(move || format!("{id}-ok"))
-                    .primary()
-                    .label(confirm)
-                    .on_click(move |_, window, cx| {
-                        if submit(window, cx) {
-                            window.close_dialog(cx);
-                        }
-                    }),
-            ),
-    )
+    dialog
+        .on_ok(move |_, window, cx| ok(window, cx))
+        .footer(DialogActions::cancel_primary(
+            SharedString::from(format!("{id}-cancel")),
+            crate::tr!("spaces.cancel"),
+            Button::new(SharedString::from(format!("{id}-ok")))
+                .debug_selector(move || format!("{id}-ok"))
+                .primary()
+                .label(confirm)
+                .on_click(move |_, window, cx| {
+                    if submit(window, cx) {
+                        window.close_dialog(cx);
+                    }
+                }),
+        ))
 }
 
 struct GroupHeader<'a> {

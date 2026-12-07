@@ -16,7 +16,7 @@ use tcode_protocol::HarnessDescription;
 
 use crate::env_editor::{CommitEnv, EnvEditor};
 use crate::icon::{Icon, IconName};
-use crate::overlay::{DialogButtons, OverlayExt as _};
+use crate::overlay::OverlayExt as _;
 use crate::provider_models::{
     ResolvedModel, model_capability_label, slug_error_message, validate_slug,
 };
@@ -29,7 +29,7 @@ use crate::store::{StoreChange, TopicKind, WorkspaceStore};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::TooltipTrigger as _;
-use crate::widgets::button::{Button, ButtonVariant, ButtonVariants as _};
+use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::switch::Switch;
 use crate::widgets::tabs::{TabBar, TabItem};

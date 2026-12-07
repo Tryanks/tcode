@@ -293,24 +293,18 @@ impl SettingsPage {
             )
         };
         let store = self.store.clone();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let store = store.clone();
-            let deletion = deletion.clone();
-            alert
-                .title(title.clone())
-                .description(description.clone())
-                .button_props(
-                    DialogButtons::default()
-                        .ok_variant(ButtonVariant::Danger)
-                        .ok_text(crate::tr!("settings.delete_permanently"))
-                        .cancel_text(crate::tr!("settings.cancel"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, _, cx| {
-                    let deletion = deletion.clone();
-                    store.update(cx, |store, _cx| store.delete_archived(deletion));
+        window.confirm_dialog(
+            cx,
+            ConfirmSpec::new(
+                title,
+                description,
+                crate::tr!("settings.delete_permanently"),
+                move |_, cx| {
+                    store.update(cx, |store, _| store.delete_archived(deletion.clone()));
                     true
-                })
-        });
+                },
+            )
+            .danger(),
+        );
     }
 }

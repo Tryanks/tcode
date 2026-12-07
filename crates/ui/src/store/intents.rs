@@ -21,6 +21,26 @@ use super::{
     thread::ThreadReplica,
 };
 
+macro_rules! dispatch_intents {
+    ($( $vis:vis fn $name:ident ($($arg:ident : $ty:ty),* $(,)?) => $variant:ident $( { $($field:ident $(: $val:expr)?),* $(,)? } )? ; )*) => {
+        $(
+            $vis fn $name(&mut self $(, $arg: $ty)*) {
+                self.dispatch(Command::$variant $( { $($field $(: $val)?),* } )?);
+            }
+        )*
+    };
+}
+
+macro_rules! command_intents {
+    ($( $vis:vis fn $name:ident ($($arg:ident : $ty:ty),* $(,)?) => $variant:ident $( { $($field:ident),* $(,)? } )? ; )*) => {
+        $(
+            $vis fn $name(&self $(, $arg: $ty)*, cx: &mut App) -> Task<Result<CommandResponse, ProtocolError>> {
+                self.command(Command::$variant $( { $($field),* } )?, cx)
+            }
+        )*
+    };
+}
+
 impl WorkspaceStore {
     pub(crate) fn local_settings_changed(&self, cx: &mut Context<Self>) {
         if !self.scope.is_full() {
@@ -180,72 +200,38 @@ impl WorkspaceStore {
         self.remember_project(project_id);
     }
 
-    pub fn reset_settings(&mut self) {
-        self.dispatch(Command::ResetSettings);
-    }
-    pub fn write_relaunch_marker_for(
-        &mut self,
-        session_id: Option<String>,
-        reopen_settings: String,
-    ) {
-        self.dispatch(Command::WriteRelaunchMarker {
-            session_id,
-            reopen_settings,
-        });
-    }
-    pub fn clear_relaunch_marker(&mut self) {
-        self.dispatch(Command::ClearRelaunchMarker);
+    dispatch_intents! {
+        pub fn reset_settings() => ResetSettings;
+        pub fn write_relaunch_marker_for(session_id: Option<String>, reopen_settings: String) => WriteRelaunchMarker { session_id, reopen_settings };
+        pub fn clear_relaunch_marker() => ClearRelaunchMarker;
     }
 }
 
 impl WorkspaceStore {
-    pub fn settle_children(&mut self, session_id: String) {
-        self.dispatch(Command::SettleChildren { session_id });
+    dispatch_intents! {
+        pub fn settle_children(session_id: String) => SettleChildren { session_id };
+        pub fn settle_session(session_id: String) => SettleSession { session_id };
+        pub fn cancel_agent(session_id: String) => CancelAgent { session_id };
+        pub(crate) fn control_remote_child(lead: String, machine: String, thread_id: String, op: tcode_core::control::RemoteChildOp) => ControlRemoteChild { session_id: lead, machine, thread_id, op };
+        pub fn interrupt_session(session_id: String) => Interrupt { session_id };
+        pub fn force_terminate(session_id: String) => ForceTerminate { session_id };
+        pub fn move_to_background(session_id: String, item_id: String) => MoveToBackground { session_id, item_id };
+        pub fn stop_background_task(session_id: String, task_id: Option<String>) => StopBackgroundTask { session_id, task_id };
+        pub fn set_auto_settle(session_id: String, enabled: bool) => SetAutoSettle { session_id, enabled };
+        pub fn set_follow_up(session_id: String, on: bool) => SetFollowUp { session_id, on, note: None };
+        pub fn set_parked(session_id: String, parked: bool) => SetParked { session_id, parked };
+        pub fn revoke_self_settle(session_id: String) => RevokeSelfSettle { session_id };
+        pub fn stop_watching_threads(session_id: String, thread_ids: Vec<String>) => StopWatchingThreads { session_id, thread_ids };
+        pub fn make_session_active(session_id: String) => UnsettleSession { session_id };
+        pub fn archive_session(session_id: String) => ArchiveSession { session_id };
+        pub fn unarchive_session(session_id: String) => UnarchiveSession { session_id };
+        pub fn rename_session(session_id: String, title: String) => RenameSession { session_id, title };
+        pub fn regenerate_session_title(session_id: String) => RegenerateSessionTitle { session_id };
+        pub fn cancel_title_generation(session_id: String) => CancelTitleGeneration { session_id };
     }
-
-    pub fn settle_session(&mut self, session_id: String) {
-        self.dispatch(Command::SettleSession { session_id });
-    }
-    pub fn cancel_agent(&mut self, session_id: String) {
-        self.dispatch(Command::CancelAgent { session_id });
-    }
-    pub(crate) fn control_remote_child(
-        &mut self,
-        lead: String,
-        machine: String,
-        thread_id: String,
-        op: tcode_core::control::RemoteChildOp,
-    ) {
-        self.dispatch(Command::ControlRemoteChild {
-            session_id: lead,
-            machine,
-            thread_id,
-            op,
-        });
-    }
-    pub fn interrupt_session(&mut self, session_id: String) {
-        self.dispatch(Command::Interrupt { session_id });
-    }
-    pub fn force_terminate(&mut self, session_id: String) {
-        self.dispatch(Command::ForceTerminate { session_id });
-    }
-    pub fn move_to_background(&mut self, session_id: String, item_id: String) {
-        self.dispatch(Command::MoveToBackground {
-            session_id,
-            item_id,
-        });
-    }
-    pub fn stop_background_task(&mut self, session_id: String, task_id: Option<String>) {
-        self.dispatch(Command::StopBackgroundTask {
-            session_id,
-            task_id,
-        });
-    }
-    pub fn set_auto_settle(&mut self, session_id: String, enabled: bool) {
-        self.dispatch(Command::SetAutoSettle {
-            session_id,
-            enabled,
-        });
+    command_intents! {
+        pub fn research_model(model: tcode_core::collaboration::ModelRef, lead: tcode_core::collaboration::ModelRef) => ResearchModel { model, lead };
+        pub fn refresh_collaboration_templates() => RefreshCollaborationTemplates;
     }
     pub fn toggle_favorite_collaboration(&mut self, id: &str) {
         if let Some(mut collaboration) = self.settings_ref().collaboration(id).cloned() {
@@ -253,69 +239,14 @@ impl WorkspaceStore {
             self.patch_settings(SettingsPatch::SaveCollaboration(collaboration));
         }
     }
-    pub fn research_model(
-        &self,
-        model: tcode_core::collaboration::ModelRef,
-        lead: tcode_core::collaboration::ModelRef,
-        cx: &mut App,
-    ) -> Task<Result<CommandResponse, ProtocolError>> {
-        self.command(Command::ResearchModel { model, lead }, cx)
-    }
-    pub fn refresh_collaboration_templates(
-        &self,
-        cx: &mut App,
-    ) -> Task<Result<CommandResponse, ProtocolError>> {
-        self.command(Command::RefreshCollaborationTemplates, cx)
-    }
     pub fn collaboration_templates(&self, cx: &mut App) -> Task<Result<Templates, String>> {
-        let host = self.host.clone();
-        cx.spawn(
-            async move |_| match host.query(Query::CollaborationTemplates).await {
-                Ok(QueryResponse::CollaborationTemplates(templates)) => Ok(templates),
-                Ok(_) => Err("unexpected collaboration templates response".into()),
-                Err(error) => Err(error.message),
-            },
+        extract_query!(
+            self,
+            Query::CollaborationTemplates,
+            QueryResponse::CollaborationTemplates(templates) => templates,
+            "collaboration templates",
+            cx
         )
-    }
-    pub fn set_follow_up(&mut self, session_id: String, on: bool) {
-        self.dispatch(Command::SetFollowUp {
-            session_id,
-            on,
-            note: None,
-        });
-    }
-    pub fn set_parked(&mut self, session_id: String, parked: bool) {
-        self.dispatch(Command::SetParked { session_id, parked });
-    }
-    pub fn revoke_self_settle(&mut self, session_id: String) {
-        self.dispatch(Command::RevokeSelfSettle { session_id });
-    }
-    pub fn stop_watching_threads(&mut self, session_id: String, thread_ids: Vec<String>) {
-        self.dispatch(Command::StopWatchingThreads {
-            session_id,
-            thread_ids,
-        });
-    }
-    pub fn make_session_active(&mut self, session_id: String) {
-        self.dispatch(Command::UnsettleSession { session_id });
-    }
-    pub fn archive_session(&mut self, session_id: String) {
-        self.dispatch(Command::ArchiveSession { session_id });
-    }
-    pub fn unarchive_session(&mut self, session_id: String) {
-        self.dispatch(Command::UnarchiveSession { session_id });
-    }
-
-    pub fn rename_session(&mut self, session_id: String, title: String) {
-        self.dispatch(Command::RenameSession { session_id, title });
-    }
-
-    pub fn regenerate_session_title(&mut self, session_id: String) {
-        self.dispatch(Command::RegenerateSessionTitle { session_id });
-    }
-
-    pub fn cancel_title_generation(&mut self, session_id: String) {
-        self.dispatch(Command::CancelTitleGeneration { session_id });
     }
     pub fn fork_thread(&mut self, id: String, cx: &mut Context<Self>) {
         self.create_and_show(Command::ForkThread { id, at: None }, true, None, cx);
@@ -355,14 +286,9 @@ impl WorkspaceStore {
             cx,
         );
     }
-    pub fn merge_worktree(&mut self, session_id: String) {
-        self.dispatch(Command::MergeWorktree { session_id });
-    }
-    pub fn delete_session(&mut self, session_id: String, remove_worktree: bool) {
-        self.dispatch(Command::DeleteSession {
-            session_id,
-            remove_worktree,
-        });
+    dispatch_intents! {
+        pub fn merge_worktree(session_id: String) => MergeWorktree { session_id };
+        pub fn delete_session(session_id: String, remove_worktree: bool) => DeleteSession { session_id, remove_worktree };
     }
     pub fn delete_archived(&mut self, deletion: ArchivedDeletion) {
         for session_id in deletion.roots {
@@ -669,90 +595,23 @@ impl WorkspaceStore {
             });
         }));
     }
-    pub fn send_turn_for(
-        &mut self,
-        session_id: String,
-        text: String,
-        attachment_paths: Vec<PathBuf>,
-    ) {
-        self.dispatch(Command::SendTurn {
-            session_id,
-            text,
-            attachment_paths,
-        });
-    }
-    pub fn schedule_turn_for(
-        &mut self,
-        session_id: String,
-        text: String,
-        attachment_paths: Vec<PathBuf>,
-        due: tcode_protocol::TurnDue,
-    ) {
-        self.dispatch(Command::ScheduleTurn {
-            session_id,
-            text,
-            attachment_paths,
-            due,
-        });
-    }
-    pub fn confirm_relay_and_send_for(
-        &mut self,
-        session_id: String,
-        text: String,
-        attachment_paths: Vec<PathBuf>,
-    ) {
-        self.dispatch(Command::ConfirmRelayAndSend {
-            session_id,
-            text,
-            attachment_paths,
-        });
-    }
-    pub fn steer_for(&mut self, session_id: String, text: String, attachment_paths: Vec<PathBuf>) {
-        self.dispatch(Command::Steer {
-            session_id,
-            text,
-            attachment_paths,
-        });
-    }
-    pub fn steer_queued_for(&mut self, session_id: String, id: u64) {
-        self.dispatch(Command::SteerQueued { session_id, id });
-    }
-    pub fn drop_queued_for(&mut self, session_id: String, id: u64) {
-        self.dispatch(Command::DropQueued { session_id, id });
-    }
-    pub fn move_queued_for(&mut self, session_id: String, id: u64, before: Option<u64>) {
-        self.dispatch(Command::MoveQueued {
-            session_id,
-            id,
-            before,
-        });
-    }
-    pub fn retry_turn_for(&mut self, session_id: String, turn_id: String) {
-        self.dispatch(Command::RetryTurn {
-            session_id,
-            turn_id,
-        });
-    }
-    pub fn interrupt_for(&mut self, session_id: String) {
-        self.dispatch(Command::Interrupt { session_id });
-    }
-    pub fn compact_context_for(&mut self, session_id: String) {
-        self.dispatch(Command::CompactContext { session_id });
-    }
-    pub fn set_goal_for(
-        &mut self,
-        session_id: String,
-        objective: Option<String>,
-        status: Option<agent::GoalStatus>,
-    ) {
-        self.dispatch(Command::SetGoal {
-            session_id,
-            objective,
-            status,
-        });
-    }
-    pub fn clear_goal_for(&mut self, session_id: String) {
-        self.dispatch(Command::ClearGoal { session_id });
+    dispatch_intents! {
+        pub fn send_turn_for(session_id: String, text: String, attachment_paths: Vec<PathBuf>) => SendTurn { session_id, text, attachment_paths };
+        pub fn schedule_turn_for(session_id: String, text: String, attachment_paths: Vec<PathBuf>, due: tcode_protocol::TurnDue) => ScheduleTurn { session_id, text, attachment_paths, due };
+        pub fn confirm_relay_and_send_for(session_id: String, text: String, attachment_paths: Vec<PathBuf>) => ConfirmRelayAndSend { session_id, text, attachment_paths };
+        pub fn steer_for(session_id: String, text: String, attachment_paths: Vec<PathBuf>) => Steer { session_id, text, attachment_paths };
+        pub fn steer_queued_for(session_id: String, id: u64) => SteerQueued { session_id, id };
+        pub fn drop_queued_for(session_id: String, id: u64) => DropQueued { session_id, id };
+        pub fn move_queued_for(session_id: String, id: u64, before: Option<u64>) => MoveQueued { session_id, id, before };
+        pub fn retry_turn_for(session_id: String, turn_id: String) => RetryTurn { session_id, turn_id };
+        pub fn interrupt_for(session_id: String) => Interrupt { session_id };
+        pub fn compact_context_for(session_id: String) => CompactContext { session_id };
+        pub fn set_goal_for(session_id: String, objective: Option<String>, status: Option<agent::GoalStatus>) => SetGoal { session_id, objective, status };
+        pub fn clear_goal_for(session_id: String) => ClearGoal { session_id };
+        pub fn respond_user_input_for(session_id: String, request_id: String, answers: serde_json::Map<String, serde_json::Value>) => RespondUserInput { session_id, request_id, answers };
+        pub fn undo_rewind_for(session_id: String, checkpoint_id: String) => UndoRewind { session_id, checkpoint_id };
+        pub fn add_review_comment_for(session_id: String, comment: ReviewComment) => AddReviewComment { session_id, comment };
+        pub fn remove_review_comment_for(session_id: String, index: usize) => RemoveReviewComment { session_id, index };
     }
     pub fn respond_approval_for(
         &mut self,
@@ -767,18 +626,6 @@ impl WorkspaceStore {
             session_id,
             request_id,
             decision,
-        });
-    }
-    pub fn respond_user_input_for(
-        &mut self,
-        session_id: String,
-        request_id: String,
-        answers: serde_json::Map<String, serde_json::Value>,
-    ) {
-        self.dispatch(Command::RespondUserInput {
-            session_id,
-            request_id,
-            answers,
         });
     }
     pub fn rewind_turn_for(
@@ -799,61 +646,20 @@ impl WorkspaceStore {
             mode,
         });
     }
-    pub fn undo_rewind_for(&mut self, session_id: String, checkpoint_id: String) {
-        self.dispatch(Command::UndoRewind {
-            session_id,
-            checkpoint_id,
-        });
-    }
-    pub fn add_review_comment_for(&mut self, session_id: String, comment: ReviewComment) {
-        self.dispatch(Command::AddReviewComment {
-            session_id,
-            comment,
-        });
-    }
-    pub fn remove_review_comment_for(&mut self, session_id: String, index: usize) {
-        self.dispatch(Command::RemoveReviewComment { session_id, index });
-    }
 }
 
 impl WorkspaceStore {
-    pub fn create_project(
-        &self,
-        root: PathBuf,
-        cx: &mut App,
-    ) -> Task<Result<CommandResponse, ProtocolError>> {
-        self.command(Command::CreateProject { root }, cx)
+    command_intents! {
+        pub fn create_project(root: PathBuf) => CreateProject { root };
+        pub fn create_new_project(name: String, parent: Option<String>) => CreateNewProject { name, parent };
+        pub fn set_project_root(project_id: String, root: PathBuf, move_files: bool) => SetProjectRoot { project_id, root, move_files };
     }
-    pub fn create_new_project(
-        &self,
-        name: String,
-        parent: Option<String>,
-        cx: &mut App,
-    ) -> Task<Result<CommandResponse, ProtocolError>> {
-        self.command(Command::CreateNewProject { name, parent }, cx)
-    }
-    pub fn set_project_root(
-        &self,
-        project_id: String,
-        root: PathBuf,
-        move_files: bool,
-        cx: &mut App,
-    ) -> Task<Result<CommandResponse, ProtocolError>> {
-        self.command(
-            Command::SetProjectRoot {
-                project_id,
-                root,
-                move_files,
-            },
-            cx,
-        )
+    dispatch_intents! {
+        pub fn delete_project(project_id: String) => DeleteProject { project_id };
     }
     pub fn toggle_project_collapsed(&mut self, project_id: String, cx: &mut Context<Self>) {
         self.dispatch(Command::ToggleProjectCollapsed { project_id });
         self.local_settings_changed(cx);
-    }
-    pub fn delete_project(&mut self, project_id: String) {
-        self.dispatch(Command::DeleteProject { project_id });
     }
     pub fn start_draft(&mut self, project_id: String, cwd: PathBuf, cx: &mut Context<Self>) {
         self.remember_project(Some(project_id.clone()));
@@ -964,39 +770,18 @@ impl WorkspaceStore {
             }
         })
     }
-    pub fn set_draft_workspace_for(&mut self, session_id: String, mode: WorkspaceMode) {
-        self.dispatch(Command::SetDraftWorkspace { session_id, mode });
-    }
-    pub fn run_git_action_for(
-        &mut self,
-        session_id: String,
-        action: GitAction,
-        message: Option<String>,
-        included: Option<Vec<String>>,
-        feature_branch: Option<String>,
-    ) {
-        self.dispatch(Command::RunGitAction {
-            session_id,
-            action,
-            message,
-            included,
-            feature_branch,
-        });
-    }
-    pub fn retry_git_action(&mut self, request: tcode_protocol::GitActionRequest) {
-        self.dispatch(Command::RunGitAction {
+    dispatch_intents! {
+        pub fn set_draft_workspace_for(session_id: String, mode: WorkspaceMode) => SetDraftWorkspace { session_id, mode };
+        pub fn run_git_action_for(session_id: String, action: GitAction, message: Option<String>, included: Option<Vec<String>>, feature_branch: Option<String>) => RunGitAction { session_id, action, message, included, feature_branch };
+        pub fn retry_git_action(request: tcode_protocol::GitActionRequest) => RunGitAction {
             session_id: request.session_id,
             action: request.action,
             message: request.message,
             included: request.included,
             feature_branch: request.feature_branch,
-        });
-    }
-    pub fn load_branches_for(&mut self, session_id: String) {
-        self.dispatch(Command::LoadBranches { session_id });
-    }
-    pub fn checkout_branch_for(&mut self, session_id: String, branch: String) {
-        self.dispatch(Command::CheckoutBranch { session_id, branch });
+        };
+        pub fn load_branches_for(session_id: String) => LoadBranches { session_id };
+        pub fn checkout_branch_for(session_id: String, branch: String) => CheckoutBranch { session_id, branch };
     }
     pub fn cycle_project_sort(&mut self, cx: &mut Context<Self>) {
         self.dispatch(Command::CycleProjectSort);
@@ -1005,6 +790,13 @@ impl WorkspaceStore {
 }
 
 impl WorkspaceStore {
+    fn dispatch_terminal(&mut self, command: Command, cx: &mut Context<Self>) {
+        self.dispatch(command);
+        cx.emit(StoreChange {
+            topic: TopicKind::Terminal,
+        });
+        cx.notify();
+    }
     pub fn toggle_terminal_panel_for(&mut self, session_id: String, cx: &mut Context<Self>) {
         if !self.space_allows(|policy| policy.terminals) {
             return;
@@ -1015,25 +807,20 @@ impl WorkspaceStore {
         if let Some(ui) = self.thread_conversation_ui_mut(Some(&session_id)) {
             ui.terminal_open = opening;
         }
-        if opening {
-            self.dispatch(Command::ToggleTerminalPanel { session_id });
-        } else {
-            self.dispatch(Command::CloseTerminalPanel { session_id });
-        }
-        cx.emit(StoreChange {
-            topic: TopicKind::Terminal,
-        });
-        cx.notify();
+        self.dispatch_terminal(
+            if opening {
+                Command::ToggleTerminalPanel { session_id }
+            } else {
+                Command::CloseTerminalPanel { session_id }
+            },
+            cx,
+        );
     }
     pub fn close_terminal_panel_for(&mut self, session_id: String, cx: &mut Context<Self>) {
         if let Some(ui) = self.thread_conversation_ui_mut(Some(&session_id)) {
             ui.terminal_open = false;
         }
-        self.dispatch(Command::CloseTerminalPanel { session_id });
-        cx.emit(StoreChange {
-            topic: TopicKind::Terminal,
-        });
-        cx.notify();
+        self.dispatch_terminal(Command::CloseTerminalPanel { session_id }, cx);
     }
     pub fn set_terminal_height_for(
         &mut self,
@@ -1044,11 +831,7 @@ impl WorkspaceStore {
         if let Some(ui) = self.thread_conversation_ui_mut(Some(&session_id)) {
             ui.terminal_height = height;
         }
-        self.dispatch(Command::SetTerminalHeight { session_id, height });
-        cx.emit(StoreChange {
-            topic: TopicKind::Terminal,
-        });
-        cx.notify();
+        self.dispatch_terminal(Command::SetTerminalHeight { session_id, height }, cx);
     }
     pub fn close_terminal_for(
         &mut self,
@@ -1062,32 +845,20 @@ impl WorkspaceStore {
         if closes_drawer && let Some(ui) = self.thread_conversation_ui_mut(Some(&session_id)) {
             ui.terminal_open = false;
         }
-        self.dispatch(Command::CloseTerminal {
-            session_id,
-            terminal_id,
-        });
-        cx.emit(StoreChange {
-            topic: TopicKind::Terminal,
-        });
-        cx.notify();
+        self.dispatch_terminal(
+            Command::CloseTerminal {
+                session_id,
+                terminal_id,
+            },
+            cx,
+        );
     }
-    pub fn restart_terminal_for(&mut self, session_id: String) {
-        self.dispatch(Command::RestartTerminal { session_id });
-    }
-    pub fn new_terminal_for(&mut self, session_id: String) {
-        self.dispatch(Command::NewTerminal { session_id });
-    }
-    pub fn split_terminal_for(&mut self, session_id: String, direction: TerminalSplitDirection) {
-        self.dispatch(Command::SplitTerminal {
-            session_id,
-            direction,
-        });
-    }
-    pub fn activate_terminal_for(&mut self, session_id: String, terminal_id: u64) {
-        self.dispatch(Command::ActivateTerminal {
-            session_id,
-            terminal_id,
-        });
+    dispatch_intents! {
+        pub fn restart_terminal_for(session_id: String) => RestartTerminal { session_id };
+        pub fn new_terminal_for(session_id: String) => NewTerminal { session_id };
+        pub fn split_terminal_for(session_id: String, direction: TerminalSplitDirection) => SplitTerminal { session_id, direction };
+        pub fn activate_terminal_for(session_id: String, terminal_id: u64) => ActivateTerminal { session_id, terminal_id };
+        pub fn remove_terminal_context_for(session_id: String, context_id: u64) => RemoveTerminalContext { session_id, context_id };
     }
     pub fn capture_terminal_selection_for(&mut self, session_id: String, terminal_id: u64) {
         let selection = self
@@ -1104,41 +875,33 @@ impl WorkspaceStore {
             selection,
         });
     }
-    pub fn remove_terminal_context_for(&mut self, session_id: String, context_id: u64) {
-        self.dispatch(Command::RemoveTerminalContext {
-            session_id,
-            context_id,
-        });
-    }
 }
 
 impl WorkspaceStore {
-    pub fn refresh_provider_status(&mut self) {
-        self.dispatch(Command::RefreshProviderStatus);
+    dispatch_intents! {
+        pub fn refresh_provider_status() => RefreshProviderStatus;
+        pub fn refresh_provider_usage() => RefreshProviderUsage;
+        pub fn check_provider_versions() => CheckProviderVersions;
+        pub fn reload_provider() => ReloadProvider;
+        pub fn refresh_host_credentials() => RefreshHostCredentials;
+        pub fn set_host_token(host: String, token: Option<String>, email: Option<String>) => SetHostToken { host, token, email };
+        pub fn set_profile_secret(profile_id: String, name: String, value: Option<String>) => SetProfileSecret { profile_id, name, value };
+        pub fn update_profile_settings(profile_id: String, patch: ProfileSettingsPatch) => UpdateProfileSettings { profile_id, patch };
+        pub fn create_third_party_profile(provider: ProviderKind, name: String, base_url: String, model: Option<String>, api_key: String, inherit_config: bool) => CreateThirdPartyProfile { provider, name, base_url, model, api_key, inherit_config };
+        pub fn delete_profile(profile_id: String) => DeleteProfile { profile_id };
+        pub fn start_provider_login(profile_id: String) => StartProviderLogin { profile_id };
+        pub fn submit_provider_login_code(profile_id: String, code: String) => SubmitProviderLoginCode { profile_id, code };
+        pub fn cancel_provider_login(profile_id: String) => CancelProviderLogin { profile_id };
+        pub fn logout_provider(profile_id: String) => LogoutProvider { profile_id };
+        pub fn update_providers(providers: Vec<ProviderKind>) => UpdateProviders { providers };
+        pub fn cancel_provider_update() => CancelProviderUpdate;
+        pub fn set_active_model_for(session_id: String, provider: ProviderKind, model: Option<String>, profile_id: Option<String>) => SetActiveModel { session_id, provider, model, profile_id };
+        pub fn set_active_collaboration_for(session_id: String, collaboration_id: String) => SetActiveCollaboration { session_id, collaboration_id };
+        pub fn set_active_option_for(session_id: String, id: String, value: Option<serde_json::Value>) => SetActiveOption { session_id, id, value };
     }
-    pub fn refresh_provider_usage(&mut self) {
-        self.dispatch(Command::RefreshProviderUsage);
-    }
-    pub fn check_provider_versions(&mut self) {
-        self.dispatch(Command::CheckProviderVersions);
-    }
-    pub fn reload_provider(&mut self) {
-        self.dispatch(Command::ReloadProvider);
-    }
-    pub fn refresh_host_credentials(&mut self) {
-        self.dispatch(Command::RefreshHostCredentials);
-    }
-    pub fn set_host_token(&mut self, host: String, token: Option<String>, email: Option<String>) {
-        self.dispatch(Command::SetHostToken { host, token, email });
-    }
-    pub fn verify_host_token(
-        &self,
-        host: String,
-        token: String,
-        email: Option<String>,
-        cx: &mut App,
-    ) -> Task<Result<CommandResponse, ProtocolError>> {
-        self.command(Command::VerifyHostToken { host, token, email }, cx)
+    command_intents! {
+        pub fn verify_host_token(host: String, token: String, email: Option<String>) => VerifyHostToken { host, token, email };
+        pub fn create_account_profile(provider: ProviderKind, name: String, inherit_config: bool) => CreateAccountProfile { provider, name, inherit_config };
     }
     pub fn patch_source_control_host(
         &mut self,
@@ -1162,92 +925,6 @@ impl WorkspaceStore {
         });
         self.patch_settings(SettingsPatch::RemoveSourceControlHost { host });
     }
-
-    pub fn set_profile_secret(&mut self, profile_id: String, name: String, value: Option<String>) {
-        self.dispatch(Command::SetProfileSecret {
-            profile_id,
-            name,
-            value,
-        });
-    }
-    pub fn update_profile_settings(&mut self, profile_id: String, patch: ProfileSettingsPatch) {
-        self.dispatch(Command::UpdateProfileSettings { profile_id, patch });
-    }
-    pub fn create_third_party_profile(
-        &mut self,
-        provider: ProviderKind,
-        name: String,
-        base_url: String,
-        model: Option<String>,
-        api_key: String,
-        inherit_config: bool,
-    ) {
-        self.dispatch(Command::CreateThirdPartyProfile {
-            provider,
-            name,
-            base_url,
-            model,
-            api_key,
-            inherit_config,
-        });
-    }
-    pub fn create_account_profile(
-        &self,
-        provider: ProviderKind,
-        name: String,
-        inherit_config: bool,
-        cx: &mut App,
-    ) -> Task<Result<CommandResponse, ProtocolError>> {
-        self.command(
-            Command::CreateAccountProfile {
-                provider,
-                name,
-                inherit_config,
-            },
-            cx,
-        )
-    }
-    pub fn delete_profile(&mut self, profile_id: String) {
-        self.dispatch(Command::DeleteProfile { profile_id });
-    }
-    pub fn start_provider_login(&mut self, profile_id: String) {
-        self.dispatch(Command::StartProviderLogin { profile_id });
-    }
-    pub fn submit_provider_login_code(&mut self, profile_id: String, code: String) {
-        self.dispatch(Command::SubmitProviderLoginCode { profile_id, code });
-    }
-    pub fn cancel_provider_login(&mut self, profile_id: String) {
-        self.dispatch(Command::CancelProviderLogin { profile_id });
-    }
-    pub fn logout_provider(&mut self, profile_id: String) {
-        self.dispatch(Command::LogoutProvider { profile_id });
-    }
-    pub fn update_providers(&mut self, providers: Vec<ProviderKind>) {
-        self.dispatch(Command::UpdateProviders { providers });
-    }
-    pub fn cancel_provider_update(&mut self) {
-        self.dispatch(Command::CancelProviderUpdate);
-    }
-    pub fn set_active_model_for(
-        &mut self,
-        session_id: String,
-        provider: ProviderKind,
-        model: Option<String>,
-        profile_id: Option<String>,
-    ) {
-        self.dispatch(Command::SetActiveModel {
-            session_id,
-            provider,
-            model,
-            profile_id,
-        });
-    }
-    pub fn set_active_collaboration_for(&mut self, session_id: String, collaboration_id: String) {
-        self.dispatch(Command::SetActiveCollaboration {
-            session_id,
-            collaboration_id,
-        });
-    }
     pub fn toggle_favorite_model(
         &mut self,
         provider: agent::ProviderKind,
@@ -1264,66 +941,30 @@ impl WorkspaceStore {
         });
         self.local_settings_changed(cx);
     }
-    pub fn set_active_option_for(
-        &mut self,
-        session_id: String,
-        id: String,
-        value: Option<serde_json::Value>,
-    ) {
-        self.dispatch(Command::SetActiveOption {
-            session_id,
-            id,
-            value,
-        });
+}
+
+impl WorkspaceStore {
+    dispatch_intents! {
+        pub fn refresh_acp_registry() => RefreshAcpRegistry;
+        pub fn install_acp_agent(id: String) => InstallAcpAgent { id };
+        pub fn cancel_acp_install(id: String) => CancelAcpInstall { id };
+        pub fn remove_acp_agent(id: String) => RemoveAcpAgent { id };
+        pub fn add_custom_acp_agent(name: String, command: String, args: Vec<String>) => AddCustomAcpAgent { name, command, args };
+        pub fn update_acp_agent(id: String, patch: AcpAgentPatch) => UpdateAcpAgent { id, patch };
+        pub fn set_active_acp_agent_for(session_id: String, id: String, model: Option<String>) => SetActiveAcpAgent { session_id, id, model };
+        pub fn refresh_models(provider: agent::ProviderKind) => RefreshModels { provider };
+        pub fn refresh_acp_catalog(id: String) => RefreshAcpCatalog { id };
     }
 }
 
 impl WorkspaceStore {
-    pub fn refresh_acp_registry(&mut self) {
-        self.dispatch(Command::RefreshAcpRegistry);
-    }
-    pub fn install_acp_agent(&mut self, id: String) {
-        self.dispatch(Command::InstallAcpAgent { id });
-    }
-    pub fn cancel_acp_install(&mut self, id: String) {
-        self.dispatch(Command::CancelAcpInstall { id });
-    }
-    pub fn remove_acp_agent(&mut self, id: String) {
-        self.dispatch(Command::RemoveAcpAgent { id });
-    }
-    pub fn add_custom_acp_agent(&mut self, name: String, command: String, args: Vec<String>) {
-        self.dispatch(Command::AddCustomAcpAgent {
-            name,
-            command,
-            args,
-        });
-    }
-    pub fn update_acp_agent(&mut self, id: String, patch: AcpAgentPatch) {
-        self.dispatch(Command::UpdateAcpAgent { id, patch });
-    }
-    pub fn set_active_acp_agent_for(
-        &mut self,
-        session_id: String,
-        id: String,
-        model: Option<String>,
-    ) {
-        self.dispatch(Command::SetActiveAcpAgent {
-            session_id,
-            id,
-            model,
-        });
-    }
-    pub fn refresh_models(&mut self, provider: agent::ProviderKind) {
-        self.dispatch(Command::RefreshModels { provider });
-    }
-    pub fn refresh_acp_catalog(&mut self, id: String) {
-        self.dispatch(Command::RefreshAcpCatalog { id });
-    }
-}
-
-impl WorkspaceStore {
-    pub fn refresh_provider_plugins(&mut self, profile_id: String, cwd: Option<PathBuf>) {
-        self.dispatch(Command::RefreshProviderPlugins { profile_id, cwd });
+    dispatch_intents! {
+        pub fn refresh_provider_plugins(profile_id: String, cwd: Option<PathBuf>) => RefreshProviderPlugins { profile_id, cwd };
+        pub fn add_provider_marketplace(profile_id: String, source: String, cwd: Option<PathBuf>) => AddProviderMarketplace { profile_id, source, cwd };
+        pub fn remove_provider_marketplace(profile_id: String, name: String, cwd: Option<PathBuf>) => RemoveProviderMarketplace { profile_id, name, cwd };
+        pub fn resolve_plugin_challenge(op_id: RuntimeOperationId, accept: bool) => ResolvePluginChallenge { op_id, accept };
+        pub fn stop_plugin_listing(profile_id: String) => StopPluginListing { profile_id };
+        pub fn cancel_plugin_operation(profile_id: String) => CancelPluginOperation { profile_id };
     }
     pub fn run_provider_plugin_action(
         &mut self,
@@ -1362,38 +1003,5 @@ impl WorkspaceStore {
                 cwd,
             },
         });
-    }
-    pub fn add_provider_marketplace(
-        &mut self,
-        profile_id: String,
-        source: String,
-        cwd: Option<PathBuf>,
-    ) {
-        self.dispatch(Command::AddProviderMarketplace {
-            profile_id,
-            source,
-            cwd,
-        });
-    }
-    pub fn remove_provider_marketplace(
-        &mut self,
-        profile_id: String,
-        name: String,
-        cwd: Option<PathBuf>,
-    ) {
-        self.dispatch(Command::RemoveProviderMarketplace {
-            profile_id,
-            name,
-            cwd,
-        });
-    }
-    pub fn resolve_plugin_challenge(&mut self, op_id: RuntimeOperationId, accept: bool) {
-        self.dispatch(Command::ResolvePluginChallenge { op_id, accept });
-    }
-    pub fn stop_plugin_listing(&mut self, profile_id: String) {
-        self.dispatch(Command::StopPluginListing { profile_id });
-    }
-    pub fn cancel_plugin_operation(&mut self, profile_id: String) {
-        self.dispatch(Command::CancelPluginOperation { profile_id });
     }
 }

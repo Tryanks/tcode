@@ -21,7 +21,7 @@ use super::compose::{answer_of, rejection_reason};
 use crate::{
     icon::{Icon, IconName},
     material,
-    overlay::{DialogButtons, Notification, OverlayExt as _},
+    overlay::{ConfirmSpec, Notification, OverlayExt as _},
     sizing::Sizable as _,
     store::WorkspaceStore,
     theme::ActiveTheme as _,
@@ -776,29 +776,21 @@ impl Target {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (title, description, confirm) = (
+        let target = self.clone();
+        let mut spec = ConfirmSpec::new(
             title.into_owned(),
             description.into_owned(),
             confirm.into_owned(),
-        );
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let target = self.clone();
-            let action = action.clone();
-            alert
-                .title(title.clone())
-                .description(description.clone())
-                .button_props(
-                    DialogButtons::default()
-                        .ok_variant(variant)
-                        .ok_text(confirm.clone())
-                        .cancel_text(crate::tr!("pull_requests.actions.cancel"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, window, cx| {
-                    target.clone().send(action.clone(), kind, window, cx);
-                    true
-                })
-        });
+            move |window, cx| {
+                target.clone().send(action.clone(), kind, window, cx);
+                true
+            },
+        )
+        .cancel_text(crate::tr!("pull_requests.actions.cancel"));
+        if variant == ButtonVariant::Danger {
+            spec = spec.danger();
+        }
+        window.confirm_dialog(cx, spec);
     }
 
     fn send(self, action: PullRequestAction, kind: Lifecycle, window: &mut Window, cx: &mut App) {

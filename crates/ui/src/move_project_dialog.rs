@@ -1,5 +1,5 @@
 use crate::motion::STEP;
-use crate::overlay::{DialogActions, DialogButtons, OverlayExt as _};
+use crate::overlay::{ConfirmSpec, DialogActions, OverlayExt as _};
 use crate::scroll::AutoscrollTarget as _;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
@@ -234,28 +234,22 @@ impl MoveProjectDialog {
         }
         let size = format_size(preview.bytes);
         let dialog = cx.entity();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let dialog = dialog.clone();
-            alert
-                .title(crate::tr!("machines.move.relay_title"))
-                .description(crate::tr!(
-                    "machines.move.relay_description",
-                    size = size.clone()
-                ))
-                .button_props(
-                    DialogButtons::default()
-                        .ok_text(crate::tr!("machines.move.action"))
-                        .cancel_text(crate::tr!("sidebar.cancel"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, window, cx| {
+        window.confirm_dialog(
+            cx,
+            ConfirmSpec::new(
+                crate::tr!("machines.move.relay_title"),
+                crate::tr!("machines.move.relay_description", size = size),
+                crate::tr!("machines.move.action"),
+                move |window, cx| {
                     let dialog = dialog.clone();
                     window.defer(cx, move |window, cx| {
                         dialog.update(cx, |dialog, cx| dialog.submit(window, cx));
                     });
                     true
-                })
-        });
+                },
+            )
+            .cancel_text(crate::tr!("sidebar.cancel")),
+        );
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
