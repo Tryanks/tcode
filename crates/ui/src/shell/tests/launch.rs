@@ -693,7 +693,7 @@ fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens(
 ) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     cx.update(crate::window_seam::force_mobile_layout);
-    let (shell, _host, client, cx) = mount_restored_at_width(cx, &["hosts"], false, 1024., "plan");
+    let (shell, _host, _client, cx) = mount_restored_at_width(cx, &["hosts"], false, 1024., "plan");
     let assert_on_empty_root = |cx: &mut VisualTestContext| {
         crate::test_frames::draw_settled(cx);
         assert!(
@@ -745,7 +745,9 @@ fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens(
     cx.simulate_click(back.center(), gpui::Modifiers::default());
     assert_on_empty_root(cx);
 
-    let saved = client.hosts.borrow()[0].clone();
+    let mut saved = paired_host("last-host", "Last machine");
+    saved.addrs = vec!["127.0.0.1:47503".into()];
+    saved.last_connected_unix = Some(1);
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             shell.open_host(AttachmentTarget::Remote(Box::new(saved)), window, cx)

@@ -814,7 +814,6 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestApp
     };
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
     let (store, outgoing, incoming, _link, _pump) = crate::test_client::scripted_store(
         crate::store::WorkspaceAttachment::Remote {
             host_id: "studio".into(),
@@ -822,6 +821,7 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestApp
         },
         cx,
     );
+    cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
     let mut project = Project::from_root(PathBuf::from("/a"));
     project.id = "a".into();
     let mut thread = session("thread", None);
@@ -982,9 +982,9 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestApp
 #[gpui::test]
 fn the_grouped_list_keeps_the_readers_place_as_threads_change(cx: &mut TestAppContext) {
     use tcode_protocol::{IndexSnapshot, ServerEvent, Topic};
-    cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
     let (store, _outgoing, incoming, _link, _pump) =
         crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
+    cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
     let send = |topic, event| crate::test_client::push_event(&incoming, topic, event);
     let mut project = Project::from_root(PathBuf::from("/project"));
     project.id = "project".into();
@@ -1432,7 +1432,6 @@ fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     cx.update(|cx| cx.set_reduce_motion(true));
-    cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
     let (store, outgoing, incoming, _link, _pump) =
         crate::test_client::unseeded_store(crate::store::WorkspaceAttachment::Local, cx);
     let send = |topic, event| crate::test_client::push_event(&incoming, topic, event);
@@ -1477,6 +1476,7 @@ fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
     let _outside =
         crate::store::tests::answer_outside_index(cx, outgoing, incoming.clone(), outside.clone());
     crate::shell::tests::shell_behind(&store, cx);
+    cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
     crate::store::tests::seed_full_scope(&store, &incoming, Vec::new(), cx);
     send(
         Topic::Settings,
