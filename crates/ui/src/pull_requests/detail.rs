@@ -81,6 +81,39 @@ impl<T> Read<T> {
     pub(super) fn due(&self, now: u64) -> bool {
         !self.loading && self.error.is_none() && (self.data.is_none() || now >= self.expires_at)
     }
+
+    pub(super) fn finish<U>(
+        &mut self,
+        result: Result<(U, u64), ProtocolError>,
+        at: u64,
+    ) -> Option<U> {
+        self.loading = false;
+        match result {
+            Ok((value, expires_at)) => {
+                self.expires_at = expires_at;
+                self.error = None;
+                self.loaded_at = at;
+                Some(value)
+            }
+            Err(error) => {
+                self.error = Some(error);
+                None
+            }
+        }
+    }
+}
+
+pub(super) fn icon_action(
+    id: impl Into<gpui::ElementId>,
+    icon: IconName,
+    tooltip: impl Into<SharedString>,
+) -> Button {
+    Button::new(id)
+        .ghost()
+        .xsmall()
+        .compact()
+        .icon(icon)
+        .tooltip(tooltip)
 }
 
 pub(super) enum TextState {
@@ -386,37 +419,31 @@ impl PullRequestView {
             PullRequestReadResponse::files,
             cx,
             |page, result, at| {
-                page.files.loading = false;
                 page.refreshing = false;
-                match result {
-                    Ok((files, expires_at)) => {
-                        page.files.expires_at = expires_at;
-                        page.files.error = None;
-                        page.files.loaded_at = at;
-                        let restart = std::mem::take(&mut page.restart_files);
-                        let continued = page.files.data.as_ref().is_some_and(|held| {
-                            !restart
-                                && held.files.len() > files.files.len()
-                                && (&held.head, &held.base) == (&files.head, &files.base)
-                                && held.files[..files.files.len()] == files.files[..]
-                        });
-                        if !continued && page.files.data.as_ref() != Some(&files) {
-                            let head_moved = page
-                                .files
-                                .data
-                                .as_ref()
-                                .is_some_and(|held| held.head != files.head);
-                            if head_moved {
-                                page.files_view = FilesView::default();
-                            } else {
-                                page.files_view.list = None;
-                                page.files_view.rendered = None;
-                                page.files_view.page_error = None;
-                            }
-                            page.files.data = Some(files);
-                        }
+                let Some(files) = page.files.finish(result, at) else {
+                    return;
+                };
+                let restart = std::mem::take(&mut page.restart_files);
+                let continued = page.files.data.as_ref().is_some_and(|held| {
+                    !restart
+                        && held.files.len() > files.files.len()
+                        && (&held.head, &held.base) == (&files.head, &files.base)
+                        && held.files[..files.files.len()] == files.files[..]
+                });
+                if !continued && page.files.data.as_ref() != Some(&files) {
+                    let head_moved = page
+                        .files
+                        .data
+                        .as_ref()
+                        .is_some_and(|held| held.head != files.head);
+                    if head_moved {
+                        page.files_view = FilesView::default();
+                    } else {
+                        page.files_view.list = None;
+                        page.files_view.rendered = None;
+                        page.files_view.page_error = None;
                     }
-                    Err(error) => page.files.error = Some(error),
+                    page.files.data = Some(files);
                 }
             },
         );
@@ -459,33 +486,27 @@ impl PullRequestView {
             PullRequestReadResponse::conversation,
             cx,
             |page, result, at| {
-                page.conversation.loading = false;
                 page.refreshing = false;
-                match result {
-                    Ok((conversation, expires_at)) => {
-                        page.conversation.expires_at = expires_at;
-                        page.conversation.error = None;
-                        page.conversation.loaded_at = at;
-                        let account_changed = page
-                            .conversation
-                            .data
-                            .as_ref()
-                            .is_some_and(|held| held.account != conversation.account);
-                        if account_changed {
-                            page.files = Read::default();
-                            page.files_view = FilesView::default();
-                            page.viewed = Read::default();
-                            page.viewed_marks.clear();
-                            page.viewed_batch.clear();
-                            page.viewed_flush = None;
-                            page.conversation_view.replies.clear();
-                        }
-                        page.conversation.data = Some(*conversation);
-                        page.writes.waiting = false;
-                        page.writes.reactions.clear();
-                    }
-                    Err(error) => page.conversation.error = Some(error),
+                let Some(conversation) = page.conversation.finish(result, at) else {
+                    return;
+                };
+                let account_changed = page
+                    .conversation
+                    .data
+                    .as_ref()
+                    .is_some_and(|held| held.account != conversation.account);
+                if account_changed {
+                    page.files = Read::default();
+                    page.files_view = FilesView::default();
+                    page.viewed = Read::default();
+                    page.viewed_marks.clear();
+                    page.viewed_batch.clear();
+                    page.viewed_flush = None;
+                    page.conversation_view.replies.clear();
                 }
+                page.conversation.data = Some(*conversation);
+                page.writes.waiting = false;
+                page.writes.reactions.clear();
             },
         );
     }
@@ -498,18 +519,12 @@ impl PullRequestView {
             PullRequestReadResponse::viewed_files,
             cx,
             |page, result, at| {
-                page.viewed.loading = false;
-                match result {
-                    Ok((viewed, expires_at)) => {
-                        page.viewed.expires_at = expires_at;
-                        page.viewed.error = None;
-                        page.viewed.loaded_at = at;
-                        page.viewed.data = Some(viewed);
-                        page.viewed_marks
-                            .retain(|path, _| page.viewed_batch.contains_key(path));
-                    }
-                    Err(error) => page.viewed.error = Some(error),
-                }
+                let Some(viewed) = page.viewed.finish(result, at) else {
+                    return;
+                };
+                page.viewed.data = Some(viewed);
+                page.viewed_marks
+                    .retain(|path, _| page.viewed_batch.contains_key(path));
             },
         );
     }
@@ -532,16 +547,9 @@ impl PullRequestView {
             PullRequestReadResponse::action_state,
             cx,
             |page, result, at| {
-                page.action_state.loading = false;
-                match result {
-                    Ok((state, expires_at)) => {
-                        page.action_state.expires_at = expires_at;
-                        page.action_state.error = None;
-                        page.action_state.loaded_at = at;
-                        page.action_state.data = Some(state);
-                        page.writes.waiting = false;
-                    }
-                    Err(error) => page.action_state.error = Some(error),
+                if let Some(state) = page.action_state.finish(result, at) {
+                    page.action_state.data = Some(state);
+                    page.writes.waiting = false;
                 }
             },
         );
@@ -1393,15 +1401,12 @@ impl PullRequestView {
                 .opacity(shown)
                 .when(shown == 0., |affordance| affordance.invisible())
                 .child(
-                    Button::new("pr-title-edit")
-                        .ghost()
-                        .xsmall()
-                        .compact()
-                        .icon(IconName::Pencil)
-                        .tooltip(crate::tr!("pull_requests.compose.edit_title"))
-                        .on_click(
-                            cx.listener(move |this, _, window, cx| this.start_title(window, cx)),
-                        ),
+                    icon_action(
+                        "pr-title-edit",
+                        IconName::Pencil,
+                        crate::tr!("pull_requests.compose.edit_title"),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| this.start_title(window, cx))),
                 )
                 .into_any_element()
         };

@@ -4,43 +4,25 @@ use tcode_protocol::SettingsPatch;
 impl SettingsPage {
     pub(super) fn render_browser(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         let settings = self.store.read(cx).settings();
-        let enabled_reset = crate::settings_rows::reset_action(
-            "reset-browser-enabled",
-            !settings.browser.enabled,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| store.patch_settings(SettingsPatch::BrowserEnabled(true)),
-                    cx,
-                )
-            }),
-        );
-        let allow_eval_reset = crate::settings_rows::reset_action(
-            "reset-browser-allow-eval",
-            !settings.browser.allow_evaluate,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| store.patch_settings(SettingsPatch::BrowserAllowEvaluate(true)),
-                    cx,
-                )
-            }),
-        );
         let rows = vec![
-            self.toggle_row(
-                "browser-enabled",
-                crate::tr!("browser.enable.title"),
-                crate::tr!("browser.enable.description"),
-                settings.browser.enabled,
-                enabled_reset,
+            self.bool_setting(
+                ("browser-enabled", "reset-browser-enabled"),
+                (
+                    crate::tr!("browser.enable.title"),
+                    crate::tr!("browser.enable.description"),
+                ),
+                (settings.browser.enabled, true),
                 cx,
                 SettingsPatch::BrowserEnabled,
             ),
             self.home_url_row(cx),
-            self.toggle_row(
-                "browser-allow-eval",
-                crate::tr!("browser.allow_evaluate.title"),
-                crate::tr!("browser.allow_evaluate.description"),
-                settings.browser.allow_evaluate,
-                allow_eval_reset,
+            self.bool_setting(
+                ("browser-allow-eval", "reset-browser-allow-eval"),
+                (
+                    crate::tr!("browser.allow_evaluate.title"),
+                    crate::tr!("browser.allow_evaluate.description"),
+                ),
+                (settings.browser.allow_evaluate, true),
                 cx,
                 SettingsPatch::BrowserAllowEvaluate,
             ),
@@ -56,50 +38,41 @@ impl SettingsPage {
     }
 
     pub(super) fn home_url_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let compact = self.window_state.read(cx).compact;
         let overridden = self.store.read(cx).settings().browser.home_url.is_some();
         let reset = crate::settings_rows::reset_action(
             "reset-browser-home-url",
             overridden,
             cx.listener(|this, _, window, cx| {
-                this.dispatch_settings(
-                    |store| store.patch_settings(SettingsPatch::BrowserHomeUrl(None)),
-                    cx,
-                );
+                this.patch(SettingsPatch::BrowserHomeUrl(None), cx);
                 this.home_url_input.push(String::new(), window, cx);
             }),
         );
-        let row = self.flip_row("browser-home-url", cx);
-        let layout = row.row(
-            crate::settings_rows::row_labels(
+        self.labeled_row(
+            "browser-home-url",
+            (
                 crate::tr!("browser.home_url.title"),
-                Some(crate::tr!("browser.home_url.description").into()),
-                reset,
-                compact,
-                cx,
+                crate::tr!("browser.home_url.description"),
             ),
-            row.field(
-                Input::new(&self.home_url_input.state)
-                    .placeholder(crate::tr!("browser.home_url.placeholder")),
-                cx,
-            ),
+            reset,
+            None,
+            |row, cx| {
+                row.field(
+                    Input::new(&self.home_url_input.state)
+                        .placeholder(crate::tr!("browser.home_url.placeholder")),
+                    cx,
+                )
+                .into_any_element()
+            },
             cx,
-        );
-        row.render(layout)
+        )
     }
 
     pub(super) fn image_mode_row(&self, mode: ImageMode, cx: &mut Context<Self>) -> AnyElement {
-        let reset = crate::settings_rows::reset_action(
+        let reset = self.reset_patch(
             "reset-cu-image-mode",
             mode != ImageMode::Auto,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| {
-                        store.patch_settings(SettingsPatch::ComputerUseImageMode(ImageMode::Auto))
-                    },
-                    cx,
-                );
-            }),
+            SettingsPatch::ComputerUseImageMode(ImageMode::Auto),
+            cx,
         );
         let label = match mode {
             ImageMode::Auto => crate::tr!("computer_use.image_mode.auto"),

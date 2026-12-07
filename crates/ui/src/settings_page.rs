@@ -1010,6 +1010,67 @@ impl SettingsPage {
         });
     }
 
+    fn reset_patch(
+        &self,
+        id: &'static str,
+        overridden: bool,
+        patch: SettingsPatch,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        crate::settings_rows::reset_action(
+            id,
+            overridden,
+            cx.listener(move |this, _, _, cx| this.patch(patch.clone(), cx)),
+        )
+    }
+
+    fn bool_setting<T: Into<SharedString>, D: Into<SharedString>>(
+        &self,
+        ids: (&'static str, &'static str),
+        labels: (T, D),
+        state: (bool, bool),
+        cx: &mut Context<Self>,
+        patch: fn(bool) -> SettingsPatch,
+    ) -> AnyElement {
+        let (checked, default_checked) = state;
+        let reset = self.reset_patch(
+            ids.1,
+            checked != default_checked,
+            patch(default_checked),
+            cx,
+        );
+        self.toggle_row(ids.0, labels.0, labels.1, checked, reset, cx, patch)
+    }
+
+    fn labeled_row<T: Into<SharedString>, D: Into<SharedString>>(
+        &self,
+        id: &'static str,
+        labels: (T, D),
+        reset: impl Into<Option<AnyElement>>,
+        selector: Option<&'static str>,
+        control: impl FnOnce(&crate::settings_rows::FlipRow, &App) -> AnyElement,
+        cx: &App,
+    ) -> AnyElement {
+        let row = self.flip_row(id, cx);
+        let body = control(&row, cx);
+        let layout = row
+            .row(
+                crate::settings_rows::row_labels(
+                    labels.0,
+                    Some(labels.1.into()),
+                    reset,
+                    row.compact(),
+                    cx,
+                ),
+                body,
+                cx,
+            )
+            .when_some(selector, |layout, s| {
+                layout.debug_selector(move || s.to_string())
+            });
+        row.render(layout)
+    }
+
     fn sync_holds(&mut self, cx: &mut Context<Self>) {
         let archived = self.section == Section::Archived;
         if archived != self.archived_held {
@@ -1286,22 +1347,13 @@ impl SettingsPage {
 
     fn render_source_control(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         let remove_credits = self.store.read(cx).settings().remove_agent_credits_on_merge;
-        let reset = crate::settings_rows::reset_action(
-            "reset-remove-agent-credits",
-            remove_credits,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| store.patch_settings(SettingsPatch::RemoveAgentCreditsOnMerge(false)),
-                    cx,
-                )
-            }),
-        );
-        let row = self.toggle_row(
-            "remove-agent-credits",
-            crate::tr!("source_control.remove_agent_credits"),
-            crate::tr!("source_control.remove_agent_credits_description"),
-            remove_credits,
-            reset,
+        let row = self.bool_setting(
+            ("remove-agent-credits", "reset-remove-agent-credits"),
+            (
+                crate::tr!("source_control.remove_agent_credits"),
+                crate::tr!("source_control.remove_agent_credits_description"),
+            ),
+            (remove_credits, false),
             cx,
             SettingsPatch::RemoveAgentCreditsOnMerge,
         );

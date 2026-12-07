@@ -24,7 +24,7 @@ use tcode_protocol::{
 use super::{
     appearance,
     compose::{answer_of, rejection_reason},
-    lifecycle::{Lifecycle, Target, method_label},
+    lifecycle::{Lifecycle, Target},
     row_state,
 };
 use crate::{
@@ -39,7 +39,6 @@ use crate::{
     widgets::{
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
-        choice::{Choice, ChoiceGroup},
         spinner::Spinner,
         tooltip::Tooltip,
     },
@@ -1118,20 +1117,9 @@ pub(super) fn answer_toast(
     let count = answer.layers.len().max(1);
     let host_name = answer.host_name.as_str();
     let open = |note: Notification| match answer.url.clone() {
-        Some(url) => note.action({
-            let host_name = host_name.to_owned();
-            move |_, _, _| {
-                let url = url.clone();
-                Button::new("pr-stack-result-open")
-                    .ghost()
-                    .xsmall()
-                    .label(crate::tr!(
-                        "pull_requests.open_on_host",
-                        host_name = &host_name
-                    ))
-                    .on_click(move |_, _, cx| cx.open_url(&url))
-            }
-        }),
+        Some(url) => {
+            super::lifecycle::open_on_host_note(note, "pr-stack-result-open", host_name, url)
+        }
         None => note,
     };
     let not = |title: String, body: String| Notification::error(body).title(title);
@@ -1517,18 +1505,69 @@ fn machine_label(store: &WorkspaceStore) -> String {
 }
 
 fn fact(label: String, value: impl IntoElement, cx: &App) -> AnyElement {
-    h_flex()
-        .gap_2()
-        .items_start()
-        .child(
-            div()
-                .w(px(104.))
-                .flex_none()
-                .text_caption(cx)
-                .child(crate::widgets::fade_text(label)),
-        )
-        .child(div().flex_1().min_w_0().text_body(false, cx).child(value))
-        .into_any_element()
+    super::lifecycle::fact_row(label, value, None, cx)
+}
+
+fn finish_stack_answer(
+    target: &Target,
+    stack_meta: (u64, &[u64], &str, bool),
+    result: &PullRequestActionResult,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<String> {
+    let (stack, layers, base, rebase) = stack_meta;
+    let answer = Answer {
+        stack: (
+            target.offer.key.host.clone(),
+            target.offer.key.repository.clone(),
+            stack,
+        ),
+        target: target.offer.key.number,
+        layers,
+        base,
+        branches: branches(
+            target.store.read(cx).pull_requests(&target.session),
+            &target.offer.key,
+        ),
+        host_name: super::host_name(target.store.read(cx), &target.offer.key.host),
+        url: Some(target.offer.url.clone()).filter(|url| !url.is_empty()),
+        rebase,
+        late: false,
+    };
+    if let Some(note) = answer_toast(&answer, result) {
+        window.push_notification(note, cx);
+    }
+    if stays(result) {
+        notice_text(result, &machine_label(target.store.read(cx)))
+    } else {
+        window.close_dialog(cx);
+        None
+    }
+}
+
+fn changed_warning_banner(
+    ids: (&'static str, &'static str),
+    changed: Option<String>,
+    on_again: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let shown = crate::motion::shown(ids.0, changed, STEP, window, cx)?;
+    let theme = cx.theme();
+    Some(
+        shown.fold(
+            warning_wash(cx)
+                .child(line(IconName::TriangleAlert, theme.warning, tr("changed")))
+                .child(div().child(shown.value.clone()))
+                .child(
+                    Button::new(ids.1)
+                        .outline()
+                        .xsmall()
+                        .label(tr("review_again"))
+                        .on_click(on_again),
+                ),
+        ),
+    )
 }
 
 fn line(icon: IconName, color: Hsla, text: String) -> AnyElement {
@@ -1777,31 +1816,14 @@ impl MergeStackDialog {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.sending = false;
-                let answer = Answer {
-                    stack: (
-                        target.offer.key.host.clone(),
-                        target.offer.key.repository.clone(),
-                        stack,
-                    ),
-                    target: target.offer.key.number,
-                    layers: &layers,
-                    base: &base,
-                    branches: branches(
-                        target.store.read(cx).pull_requests(&target.session),
-                        &target.offer.key,
-                    ),
-                    host_name: super::host_name(target.store.read(cx), &target.offer.key.host),
-                    url: Some(target.offer.url.clone()).filter(|url| !url.is_empty()),
-                    rebase: false,
-                    late: false,
-                };
-                if let Some(note) = answer_toast(&answer, &result) {
-                    window.push_notification(note, cx);
-                }
-                if stays(&result) {
-                    this.notice = notice_text(&result, &machine_label(target.store.read(cx)));
-                } else {
-                    window.close_dialog(cx);
+                if let Some(notice) = finish_stack_answer(
+                    &target,
+                    (stack, &layers, &base, false),
+                    &result,
+                    window,
+                    cx,
+                ) {
+                    this.notice = Some(notice);
                 }
                 (target.done)(&result, window, cx);
                 cx.notify();
@@ -1860,34 +1882,21 @@ impl Render for MergeStackDialog {
             ),
             cx,
         ));
-        let method = match (state, self.method) {
-            (Some(state), Some(chosen)) if state.merge_methods.len() >= 2 => {
-                let segments = state.merge_methods.iter().map(|method| {
-                    let method = *method;
-                    let view = view.clone();
-                    Choice::new(
-                        SharedString::from(format!("pr-merge-method-{method:?}")),
-                        super::lifecycle::segment_label(method),
-                    )
-                    .selected(chosen == method)
-                    .on_select(move |_, cx| {
-                        view.update(cx, |dialog, cx| {
-                            dialog.method = Some(method);
-                            cx.notify();
-                        })
+        let method = super::lifecycle::merge_method_control(
+            state.map(|state| state.merge_methods.as_slice()),
+            self.method,
+            None,
+            {
+                let view = view.clone();
+                move |method, cx| {
+                    view.update(cx, |dialog, cx| {
+                        dialog.method = Some(method);
+                        cx.notify();
                     })
-                });
-                ChoiceGroup::new("pr-merge-method")
-                    .compact(target.window_state.read(cx).compact)
-                    .aria_label(crate::tr!("pull_requests.merge.method"))
-                    .w_full()
-                    .choices(segments)
-                    .into_any_element()
-            }
-            (Some(_), Some(chosen)) => div().child(method_label(chosen)).into_any_element(),
-            (Some(_), None) => div().into_any_element(),
-            (None, _) => Spinner::new().into_any_element(),
-        };
+                }
+            },
+            cx,
+        );
         let default_box = self
             .method
             .filter(|method| state.is_some() && Some(*method) != self.project_default)
@@ -1967,27 +1976,14 @@ impl Render for MergeStackDialog {
                 }
             }
             Some(Err(reason)) => {
-                body = body.child(
-                    v_flex()
-                        .gap_1()
-                        .text_secondary(false, cx)
-                        .text_color(theme.danger)
-                        .child(
-                            crate::tr!(
-                                "pull_requests.merge.load_failed",
-                                number = key.number.to_string()
-                            )
-                            .into_owned(),
-                        )
-                        .when(!reason.is_empty(), |failure| failure.child(reason.clone()))
-                        .child(
-                            Button::new("pr-stack-merge-retry")
-                                .outline()
-                                .xsmall()
-                                .label(crate::tr!("pull_requests.detail.retry"))
-                                .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
-                        ),
-                );
+                body = body.child(super::lifecycle::load_failed_block(
+                    "pr-stack-merge-retry",
+                    key.number,
+                    reason,
+                    false,
+                    cx.listener(|this, _, _, cx| this.load(cx)),
+                    cx,
+                ));
             }
             Some(Ok(state)) => {
                 let scope = Self::scope(state, key.number);
@@ -2188,28 +2184,14 @@ impl Render for MergeStackDialog {
                 );
                 body = body.child(notes.render(self::notes(cx).gap_0().mt(gpui::rems(-0.25))));
                 let changed = self.notice.clone();
-                let again = cx.listener(|this, _, _, cx| this.load(cx));
-                if let Some(shown) = crate::motion::shown(
-                    "pr-stack-merge-changed",
+                if let Some(banner) = changed_warning_banner(
+                    ("pr-stack-merge-changed", "pr-stack-review-again"),
                     changed.clone(),
-                    STEP,
+                    cx.listener(|this, _, _, cx| this.load(cx)),
                     window,
                     cx,
                 ) {
-                    body = body.child(
-                        shown.fold(
-                            warning_wash(cx)
-                                .child(line(IconName::TriangleAlert, theme.warning, tr("changed")))
-                                .child(div().child(shown.value.clone()))
-                                .child(
-                                    Button::new("pr-stack-review-again")
-                                        .outline()
-                                        .xsmall()
-                                        .label(tr("review_again"))
-                                        .on_click(again),
-                                ),
-                        ),
-                    );
+                    body = body.child(banner);
                 }
                 ready = blockers.is_empty() && changed.is_none() && self.method.is_some();
             }
@@ -2225,28 +2207,14 @@ impl Render for MergeStackDialog {
             tr_with("merge_confirm", &[("count", count.to_string())])
         };
         let glide = crate::motion::GlideState::keyed("pr-stack-merge-height", window, cx);
-        let content = outer.child(body).child(
-            h_flex()
-                .gap_2()
-                .justify_end()
-                .child(
-                    Button::new("pr-stack-merge-cancel")
-                        .outline()
-                        .small()
-                        .disabled(self.sending)
-                        .label(crate::tr!("pull_requests.actions.cancel"))
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
-                )
-                .child(
-                    Button::new("pr-stack-merge-confirm")
-                        .primary()
-                        .small()
-                        .loading(self.sending)
-                        .disabled(!ready || self.sending)
-                        .label(confirm_label)
-                        .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
-                ),
-        );
+        let content = outer.child(body).child(super::lifecycle::dialog_footer(
+            "pr-stack-merge-cancel",
+            self.sending,
+            Button::new("pr-stack-merge-confirm")
+                .disabled(!ready || self.sending)
+                .label(confirm_label)
+                .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
+        ));
         crate::motion::SizeGlide::new(&glide, content).on_change(phase)
     }
 }
@@ -2294,18 +2262,13 @@ pub(super) fn open_merge_dialog(target: Target, window: &mut Window, cx: &mut Ap
         dialog.load(cx);
         dialog
     });
-    window.open_dialog(cx, move |base, _, cx| {
-        let sending = dialog.read(cx).sending;
-        base.title(title.clone())
-            .keyboard(!sending)
-            .close_button(!sending)
-            .overlay_closable(!sending)
-            .footer(crate::overlay::DialogActions::new())
-            .content({
-                let dialog = dialog.clone();
-                move |content, _, _| content.child(dialog.clone())
-            })
-    });
+    super::lifecycle::open_locked_dialog(
+        dialog,
+        |dialog| dialog.sending,
+        move |_| title.clone(),
+        window,
+        cx,
+    );
 }
 
 struct RebaseStackDialog {
@@ -2422,33 +2385,10 @@ impl RebaseStackDialog {
                 this.sending = false;
                 if result == PullRequestActionResult::RebaseStarted {
                     this.started = true;
-                } else {
-                    let answer = Answer {
-                        stack: (
-                            target.offer.key.host.clone(),
-                            target.offer.key.repository.clone(),
-                            stack,
-                        ),
-                        target: target.offer.key.number,
-                        layers: &layers,
-                        base: &base,
-                        branches: branches(
-                            target.store.read(cx).pull_requests(&target.session),
-                            &target.offer.key,
-                        ),
-                        host_name: super::host_name(target.store.read(cx), &target.offer.key.host),
-                        url: Some(target.offer.url.clone()).filter(|url| !url.is_empty()),
-                        rebase: true,
-                        late: false,
-                    };
-                    if let Some(note) = answer_toast(&answer, &result) {
-                        window.push_notification(note, cx);
-                    }
-                    if stays(&result) {
-                        this.notice = notice_text(&result, &machine_label(target.store.read(cx)));
-                    } else {
-                        window.close_dialog(cx);
-                    }
+                } else if let Some(notice) =
+                    finish_stack_answer(&target, (stack, &layers, &base, true), &result, window, cx)
+                {
+                    this.notice = Some(notice);
                 }
                 (target.done)(&result, window, cx);
                 cx.notify();
@@ -2515,27 +2455,14 @@ impl RebaseStackDialog {
         match &self.state {
             None => body = body.child(h_flex().justify_center().child(Spinner::new())),
             Some(Err(reason)) => {
-                body = body.child(
-                    v_flex()
-                        .gap_1()
-                        .text_secondary(false, cx)
-                        .text_color(theme.danger)
-                        .child(
-                            crate::tr!(
-                                "pull_requests.merge.load_failed",
-                                number = target.offer.key.number.to_string()
-                            )
-                            .into_owned(),
-                        )
-                        .when(!reason.is_empty(), |failure| failure.child(reason.clone()))
-                        .child(
-                            Button::new("pr-stack-rebase-retry")
-                                .outline()
-                                .xsmall()
-                                .label(crate::tr!("pull_requests.detail.retry"))
-                                .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
-                        ),
-                )
+                body = body.child(super::lifecycle::load_failed_block(
+                    "pr-stack-rebase-retry",
+                    target.offer.key.number,
+                    reason,
+                    false,
+                    cx.listener(|this, _, _, cx| this.load(cx)),
+                    cx,
+                ));
             }
             Some(Ok(state)) => {
                 let layers = Self::unmerged(state);
@@ -2611,28 +2538,14 @@ impl RebaseStackDialog {
                         );
                 }
                 let changed = self.notice.clone();
-                let again = cx.listener(|this, _, _, cx| this.load(cx));
-                if let Some(shown) = crate::motion::shown(
-                    "pr-stack-rebase-changed",
+                if let Some(banner) = changed_warning_banner(
+                    ("pr-stack-rebase-changed", "pr-stack-rebase-review-again"),
                     changed.clone(),
-                    STEP,
+                    cx.listener(|this, _, _, cx| this.load(cx)),
                     window,
                     cx,
                 ) {
-                    body = body.child(
-                        shown.fold(
-                            warning_wash(cx)
-                                .child(line(IconName::TriangleAlert, theme.warning, tr("changed")))
-                                .child(div().child(shown.value.clone()))
-                                .child(
-                                    Button::new("pr-stack-rebase-review-again")
-                                        .outline()
-                                        .xsmall()
-                                        .label(tr("review_again"))
-                                        .on_click(again),
-                                ),
-                        ),
-                    );
+                    body = body.child(banner);
                 }
                 ready = blockers.is_empty() && changed.is_none();
             }
@@ -2653,29 +2566,15 @@ impl RebaseStackDialog {
         };
         outer
             .child(body)
-            .child(
-                h_flex()
-                    .gap_2()
-                    .justify_end()
-                    .child(
-                        Button::new("pr-stack-rebase-cancel")
-                            .outline()
-                            .small()
-                            .disabled(self.sending)
-                            .label(crate::tr!("pull_requests.actions.cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new("pr-stack-rebase-confirm")
-                            .primary()
-                            .small()
-                            .icon(IconName::RefreshCw)
-                            .loading(self.sending)
-                            .disabled(!ready || self.sending)
-                            .label(label)
-                            .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
-                    ),
-            )
+            .child(super::lifecycle::dialog_footer(
+                "pr-stack-rebase-cancel",
+                self.sending,
+                Button::new("pr-stack-rebase-confirm")
+                    .icon(IconName::RefreshCw)
+                    .disabled(!ready || self.sending)
+                    .label(label)
+                    .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
+            ))
             .into_any_element()
     }
 }
@@ -3046,24 +2945,22 @@ pub(super) fn open_rebase_dialog(target: Target, window: &mut Window, cx: &mut A
         dialog.load(cx);
         dialog
     });
-    window.open_dialog(cx, move |base, _, cx| {
-        let dialog_state = dialog.read(cx);
-        let sending = dialog_state.sending;
-        let title = if dialog_state.started {
-            tr_with("progress_title", &[("stack", stack.to_string())])
-        } else {
-            tr_with("rebase_title", &[("stack", stack.to_string())])
-        };
-        base.title(title)
-            .keyboard(!sending)
-            .close_button(!sending)
-            .overlay_closable(!sending)
-            .footer(crate::overlay::DialogActions::new())
-            .content({
-                let dialog = dialog.clone();
-                move |content, _, _| content.child(dialog.clone())
-            })
-    });
+    super::lifecycle::open_locked_dialog(
+        dialog,
+        |dialog| dialog.sending,
+        move |dialog| {
+            tr_with(
+                if dialog.started {
+                    "progress_title"
+                } else {
+                    "rebase_title"
+                },
+                &[("stack", stack.to_string())],
+            )
+        },
+        window,
+        cx,
+    );
 }
 
 fn open_progress(target: Target, window: &mut Window, cx: &mut App) {
@@ -3083,12 +2980,11 @@ fn open_progress(target: Target, window: &mut Window, cx: &mut App) {
         last: None,
         _observe: cx.observe(&store, |_, _, cx| cx.notify()),
     });
-    window.open_dialog(cx, move |base, _, _| {
-        base.title(tr_with("progress_title", &[("stack", stack.to_string())]))
-            .footer(crate::overlay::DialogActions::new())
-            .content({
-                let dialog = dialog.clone();
-                move |content, _, _| content.child(dialog.clone())
-            })
-    });
+    super::lifecycle::open_locked_dialog(
+        dialog,
+        |_| false,
+        move |_| tr_with("progress_title", &[("stack", stack.to_string())]),
+        window,
+        cx,
+    );
 }

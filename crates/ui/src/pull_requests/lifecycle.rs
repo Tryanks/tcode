@@ -852,21 +852,10 @@ impl Target {
         let (head, base) = (self.head_branch.clone(), self.base_branch.clone());
         let merging = matches!(kind, Lifecycle::Merge | Lifecycle::EnableAutoMerge);
         let updating = matches!(kind, Lifecycle::UpdateBranch | Lifecycle::UpdateRebase);
-        let open_on_host = |note: Notification| {
-            let url = self.offer.url.clone();
-            let host_name = self.host_name.clone();
-            note.action(move |_, _, _| {
-                let url = url.clone();
-                Button::new("pr-result-open")
-                    .ghost()
-                    .xsmall()
-                    .label(crate::tr!(
-                        "pull_requests.open_on_host",
-                        host_name = &host_name
-                    ))
-                    .on_click(move |_, _, cx| cx.open_url(&url))
-            })
-        };
+        let url = self.offer.url.clone();
+        let host_name = self.host_name.clone();
+        let open_on_host =
+            |note: Notification| open_on_host_note(note, "pr-result-open", &host_name, url.clone());
         let note = match result {
             PullRequestActionResult::Applied => match kind {
                 Lifecycle::Ready => Notification::success(
@@ -916,9 +905,7 @@ impl Target {
                 "pull_requests.result.auto_merge_on",
                 number = number
             )),
-            PullRequestActionResult::Opened { number: new, url } => {
-                let url = url.clone();
-                let host_name = self.host_name.clone();
+            PullRequestActionResult::Opened { number: new, url } => open_on_host_note(
                 Notification::success(
                     crate::tr!(
                         "pull_requests.result.reverted",
@@ -926,19 +913,11 @@ impl Target {
                         number = number
                     )
                     .into_owned(),
-                )
-                .action(move |_, _, _| {
-                    let url = url.clone();
-                    Button::new("pr-result-open")
-                        .ghost()
-                        .xsmall()
-                        .label(crate::tr!(
-                            "pull_requests.open_on_host",
-                            host_name = &host_name
-                        ))
-                        .on_click(move |_, _, cx| cx.open_url(&url))
-                })
-            }
+                ),
+                "pr-result-open",
+                &host_name,
+                url.clone(),
+            ),
             PullRequestActionResult::Rejected(PullRequestRejection::StaleHead { head: actual })
                 if merging =>
             {
@@ -1166,20 +1145,166 @@ impl MergeDialog {
     }
 
     fn fact(&self, label: &str, value: impl IntoElement, cx: &App) -> AnyElement {
-        let compact = self.target.window_state.read(cx).compact;
-        h_flex()
-            .gap_2()
-            .items_start()
-            .child(
-                div()
-                    .w(px(104.))
-                    .flex_none()
-                    .text_secondary(compact, cx)
-                    .child(crate::widgets::fade_text(crate::tr!(label).into_owned())),
-            )
-            .child(div().flex_1().min_w_0().text_body(compact, cx).child(value))
-            .into_any_element()
+        fact_row(
+            crate::tr!(label).into_owned(),
+            value,
+            Some(self.target.window_state.read(cx).compact),
+            cx,
+        )
     }
+}
+
+pub(super) fn open_on_host_button(id: &'static str, host_name: &str, url: String) -> Button {
+    Button::new(id)
+        .ghost()
+        .xsmall()
+        .label(crate::tr!(
+            "pull_requests.open_on_host",
+            host_name = host_name
+        ))
+        .on_click(move |_, _, cx| cx.open_url(&url))
+}
+
+pub(super) fn open_on_host_note(
+    note: Notification,
+    id: &'static str,
+    host_name: &str,
+    url: String,
+) -> Notification {
+    let host_name = host_name.to_owned();
+    note.action(move |_, _, _| open_on_host_button(id, &host_name, url.clone()))
+}
+
+pub(super) fn fact_row(
+    label: String,
+    value: impl IntoElement,
+    compact: Option<bool>,
+    cx: &App,
+) -> AnyElement {
+    let heading = div().w(px(104.)).flex_none();
+    let heading = match compact {
+        Some(compact) => heading.text_secondary(compact, cx),
+        None => heading.text_caption(cx),
+    };
+    h_flex()
+        .gap_2()
+        .items_start()
+        .child(heading.child(crate::widgets::fade_text(label)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_body(compact.unwrap_or(false), cx)
+                .child(value),
+        )
+        .into_any_element()
+}
+
+pub(super) fn merge_method_control(
+    methods: Option<&[PullRequestMergeMethod]>,
+    chosen: Option<PullRequestMergeMethod>,
+    compact: Option<bool>,
+    on_select: impl Fn(PullRequestMergeMethod, &mut App) + Clone + 'static,
+    cx: &App,
+) -> AnyElement {
+    match (methods, chosen) {
+        (Some(methods), Some(chosen)) if methods.len() >= 2 => {
+            let segments = methods.iter().map(|method| {
+                let method = *method;
+                let on_select = on_select.clone();
+                Choice::new(
+                    SharedString::from(format!("pr-merge-method-{method:?}")),
+                    segment_label(method),
+                )
+                .selected(chosen == method)
+                .on_select(move |_, cx| on_select(method, cx))
+            });
+            ChoiceGroup::new("pr-merge-method")
+                .compact(compact.unwrap_or(false))
+                .aria_label(crate::tr!("pull_requests.merge.method"))
+                .w_full()
+                .choices(segments)
+                .into_any_element()
+        }
+        (Some(_), Some(chosen)) => match compact {
+            Some(compact) => div()
+                .text_body(compact, cx)
+                .child(method_label(chosen))
+                .into_any_element(),
+            None => div().child(method_label(chosen)).into_any_element(),
+        },
+        (Some(_), None) => div().into_any_element(),
+        (None, _) => Spinner::new().into_any_element(),
+    }
+}
+
+pub(super) fn load_failed_block(
+    retry_id: &'static str,
+    number: u64,
+    reason: &str,
+    compact: bool,
+    on_retry: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> gpui::Div {
+    v_flex()
+        .gap_1()
+        .text_secondary(compact, cx)
+        .text_color(cx.theme().danger)
+        .child(
+            crate::tr!(
+                "pull_requests.merge.load_failed",
+                number = number.to_string()
+            )
+            .into_owned(),
+        )
+        .when(!reason.is_empty(), |failure| {
+            failure.child(reason.to_owned())
+        })
+        .child(
+            Button::new(retry_id)
+                .outline()
+                .xsmall()
+                .label(crate::tr!("pull_requests.detail.retry"))
+                .on_click(on_retry),
+        )
+}
+
+pub(super) fn dialog_footer(cancel_id: &'static str, sending: bool, confirm: Button) -> AnyElement {
+    h_flex()
+        .gap_2()
+        .justify_end()
+        .child(
+            Button::new(cancel_id)
+                .outline()
+                .small()
+                .disabled(sending)
+                .label(crate::tr!("pull_requests.actions.cancel"))
+                .on_click(|_, window, cx| window.close_dialog(cx)),
+        )
+        .child(confirm.primary().small().loading(sending))
+        .into_any_element()
+}
+
+pub(super) fn open_locked_dialog<V: Render>(
+    dialog: Entity<V>,
+    is_sending: impl Fn(&V) -> bool + 'static,
+    title_fn: impl Fn(&V) -> String + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.open_dialog(cx, move |base, _, cx| {
+        let state = dialog.read(cx);
+        let sending = is_sending(state);
+        base.title(title_fn(state))
+            .keyboard(!sending)
+            .close_button(!sending)
+            .overlay_closable(!sending)
+            .footer(crate::overlay::DialogActions::new())
+            .content({
+                let dialog = dialog.clone();
+                move |content, _, _| content.child(dialog.clone())
+            })
+    });
 }
 
 impl Render for MergeDialog {
@@ -1248,37 +1373,21 @@ impl Render for MergeDialog {
                 ));
         let view = cx.entity();
         let compact = target.window_state.read(cx).compact;
-        let method = match (state, self.method) {
-            (Some(state), Some(chosen)) if state.merge_methods.len() >= 2 => {
-                let segments = state.merge_methods.iter().map(|method| {
-                    let method = *method;
-                    let view = view.clone();
-                    Choice::new(
-                        SharedString::from(format!("pr-merge-method-{method:?}")),
-                        segment_label(method),
-                    )
-                    .selected(chosen == method)
-                    .on_select(move |_, cx| {
-                        view.update(cx, |dialog, cx| {
-                            dialog.method = Some(method);
-                            cx.notify();
-                        })
+        let method = merge_method_control(
+            state.map(|state| state.merge_methods.as_slice()),
+            self.method,
+            Some(compact),
+            {
+                let view = view.clone();
+                move |method, cx| {
+                    view.update(cx, |dialog, cx| {
+                        dialog.method = Some(method);
+                        cx.notify();
                     })
-                });
-                ChoiceGroup::new("pr-merge-method")
-                    .compact(compact)
-                    .aria_label(crate::tr!("pull_requests.merge.method"))
-                    .w_full()
-                    .choices(segments)
-                    .into_any_element()
-            }
-            (Some(_), Some(chosen)) => div()
-                .text_body(compact, cx)
-                .child(method_label(chosen))
-                .into_any_element(),
-            (Some(_), None) => div().into_any_element(),
-            (None, _) => Spinner::new().into_any_element(),
-        };
+                }
+            },
+            cx,
+        );
         let reading = gpui_base::motion::transition(
             "pr-merge-reading",
             if state.is_none() { 1. } else { 0. },
@@ -1492,23 +1601,14 @@ impl Render for MergeDialog {
         )
         .map(|shown| {
             let reason = shown.value.clone();
-            shown.fold(
-                v_flex()
-                    .gap_1()
-                    .text_secondary(compact, cx)
-                    .text_color(cx.theme().danger)
-                    .child(
-                        crate::tr!("pull_requests.merge.load_failed", number = number).into_owned(),
-                    )
-                    .when(!reason.is_empty(), |failure| failure.child(reason.clone()))
-                    .child(
-                        Button::new("pr-merge-retry")
-                            .outline()
-                            .xsmall()
-                            .label(crate::tr!("pull_requests.detail.retry"))
-                            .on_click(retry),
-                    ),
-            )
+            shown.fold(load_failed_block(
+                "pr-merge-retry",
+                key.number,
+                &reason,
+                compact,
+                retry,
+                cx,
+            ))
         });
         let ready = state.is_some() && self.method.is_some();
         let read = match &self.state {
@@ -1534,28 +1634,14 @@ impl Render for MergeDialog {
                 content.child(v_flex().gap_1().children(notes))
             })
             .children(failure)
-            .child(
-                h_flex()
-                    .gap_2()
-                    .justify_end()
-                    .child(
-                        Button::new("pr-merge-cancel")
-                            .outline()
-                            .small()
-                            .disabled(self.sending)
-                            .label(crate::tr!("pull_requests.actions.cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new("pr-merge-confirm")
-                            .primary()
-                            .small()
-                            .loading(self.sending)
-                            .disabled(!ready || self.sending)
-                            .label(self.confirm_label())
-                            .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
-                    ),
-            );
+            .child(dialog_footer(
+                "pr-merge-cancel",
+                self.sending,
+                Button::new("pr-merge-confirm")
+                    .disabled(!ready || self.sending)
+                    .label(self.confirm_label())
+                    .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
+            ));
         crate::motion::SizeGlide::new(&glide, content).on_change(read)
     }
 }
@@ -1589,18 +1675,13 @@ fn open_merge_dialog(target: Target, auto: bool, window: &mut Window, cx: &mut A
         number = number
     )
     .into_owned();
-    window.open_dialog(cx, move |base, _, cx| {
-        let sending = dialog.read(cx).sending;
-        base.title(title.clone())
-            .keyboard(!sending)
-            .close_button(!sending)
-            .overlay_closable(!sending)
-            .footer(crate::overlay::DialogActions::new())
-            .content({
-                let dialog = dialog.clone();
-                move |content, _, _| content.child(dialog.clone())
-            })
-    });
+    open_locked_dialog(
+        dialog,
+        |dialog| dialog.sending,
+        move |_| title.clone(),
+        window,
+        cx,
+    );
 }
 
 pub(super) fn primary_element(

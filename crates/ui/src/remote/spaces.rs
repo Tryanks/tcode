@@ -18,14 +18,14 @@ use tcode_core::project::Project;
 use tcode_protocol::{GroupAction, HostedDevice};
 use tcode_protocol::{GroupInfo, HostingAction, HostingState, SpaceAction, SpaceInfo};
 
-use super::{Submit, report, submit_actions};
+use super::{open_input_dialog, report};
 use crate::icon::Icon;
 use crate::overlay::{DialogActions, Notification, OverlayExt as _};
 use crate::store::{HostKey, WorkspaceStore};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
-use crate::widgets::input::{Input, InputState};
+use crate::widgets::input::InputState;
 use crate::widgets::menu::PopupMenu;
 
 #[cfg(feature = "remote-hosting")]
@@ -718,10 +718,23 @@ pub(crate) fn open_create(
         crate::tr!("spaces.create.title")
     }
     .into_owned();
-    let submit: Submit = Rc::new({
-        let name = name.clone();
-        move |window, cx| {
-            let typed = name.read(cx).value().trim().to_owned();
+    open_input_dialog(
+        (
+            "spaces-create",
+            title,
+            crate::tr!("spaces.create.action").into_owned().into(),
+        ),
+        name,
+        Some((
+            Some("spaces-create"),
+            Rc::new(move |compact, cx| {
+                div()
+                    .text_secondary(compact, cx)
+                    .child(disclosure.clone())
+                    .into_any_element()
+            }),
+        )),
+        move |typed, window, cx| {
             if typed.is_empty() {
                 return false;
             }
@@ -742,31 +755,10 @@ pub(crate) fn open_create(
                 })
                 .detach();
             true
-        }
-    });
-    let field = name.clone();
-    window.open_dialog(cx, move |dialog, _, _| {
-        let field = field.clone();
-        submit_actions(
-            dialog.title(title.clone()).content({
-                let disclosure = disclosure.clone();
-                move |content, window, cx| {
-                    let compact = crate::window_seam::window_is_compact(window, cx);
-                    content.child(
-                        v_flex()
-                            .gap_3()
-                            .debug_selector(|| "spaces-create".into())
-                            .child(Input::new(&field))
-                            .child(div().text_secondary(compact, cx).child(disclosure.clone())),
-                    )
-                }
-            }),
-            "spaces-create",
-            crate::tr!("spaces.create.action").into_owned().into(),
-            submit.clone(),
-        )
-    });
-    name.update(cx, |name, cx| name.focus(window, cx));
+        },
+        window,
+        cx,
+    );
 }
 
 pub(crate) fn new_space_and_share(
@@ -2142,10 +2134,15 @@ mod section {
                 .default_value(space.name.clone())
         });
         let id = space.id.clone();
-        let submit: Submit = Rc::new({
-            let name = name.clone();
-            move |window, cx| {
-                let typed = name.read(cx).value().trim().to_owned();
+        open_input_dialog(
+            (
+                "spaces-rename",
+                crate::tr!("spaces.rename_title").into_owned(),
+                crate::tr!("spaces.rename_action").into_owned().into(),
+            ),
+            name,
+            None,
+            move |typed, window, cx| {
                 if typed.is_empty() {
                     return false;
                 }
@@ -2160,21 +2157,10 @@ mod section {
                 });
                 report("spaces.failed", task, window, cx);
                 true
-            }
-        });
-        let field = name.clone();
-        window.open_dialog(cx, move |dialog, _, _| {
-            let field = field.clone();
-            submit_actions(
-                dialog
-                    .title(crate::tr!("spaces.rename_title").into_owned())
-                    .content(move |content, _, _| content.child(Input::new(&field))),
-                "spaces-rename",
-                crate::tr!("spaces.rename_action").into_owned().into(),
-                submit.clone(),
-            )
-        });
-        name.update(cx, |name, cx| name.focus(window, cx));
+            },
+            window,
+            cx,
+        );
     }
 
     fn confirm_delete(

@@ -75,100 +75,58 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let settings = self.store.read(cx).settings();
-        let delete_confirm_reset = crate::settings_rows::reset_action(
-            "reset-delete-confirm",
-            settings.skip_delete_confirmation,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| store.patch_settings(SettingsPatch::SkipDeleteConfirmation(false)),
-                    cx,
-                )
-            }),
-        );
-        let scroll_on_send_reset = crate::settings_rows::reset_action(
-            "reset-scroll-to-latest-on-send",
-            !settings.scroll_to_latest_on_send,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| store.patch_settings(SettingsPatch::ScrollToLatestOnSend(true)),
-                    cx,
-                )
-            }),
-        );
-        let shorten_commands_reset = crate::settings_rows::reset_action(
-            "reset-shorten-long-commands",
-            !settings.shorten_long_commands,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| store.patch_settings(SettingsPatch::ShortenLongCommands(true)),
-                    cx,
-                )
-            }),
-        );
-        let background_on_steer_reset = crate::settings_rows::reset_action(
-            "reset-background-commands-on-steer",
-            settings.background_commands_on_steer,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| store.patch_settings(SettingsPatch::BackgroundCommandsOnSteer(false)),
-                    cx,
-                )
-            }),
-        );
-        let resume_on_limit_reset_reset = crate::settings_rows::reset_action(
-            "reset-resume-on-limit-reset",
-            !settings.resume_on_limit_reset,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| store.patch_settings(SettingsPatch::ResumeOnLimitReset(true)),
-                    cx,
-                )
-            }),
-        );
         let threads = vec![
             self.title_generation_row(cx),
-            self.toggle_row(
-                "delete-confirm",
-                crate::tr!("settings.delete_confirmation.title"),
-                crate::tr!("settings.delete_confirmation.description"),
-                !settings.skip_delete_confirmation,
-                delete_confirm_reset,
+            self.bool_setting(
+                ("delete-confirm", "reset-delete-confirm"),
+                (
+                    crate::tr!("settings.delete_confirmation.title"),
+                    crate::tr!("settings.delete_confirmation.description"),
+                ),
+                (!settings.skip_delete_confirmation, true),
                 cx,
                 |checked| SettingsPatch::SkipDeleteConfirmation(!checked),
             ),
-            self.toggle_row(
-                "scroll-to-latest-on-send",
-                crate::tr!("settings.scroll_to_latest_on_send.title"),
-                crate::tr!("settings.scroll_to_latest_on_send.description"),
-                settings.scroll_to_latest_on_send,
-                scroll_on_send_reset,
+            self.bool_setting(
+                ("scroll-to-latest-on-send", "reset-scroll-to-latest-on-send"),
+                (
+                    crate::tr!("settings.scroll_to_latest_on_send.title"),
+                    crate::tr!("settings.scroll_to_latest_on_send.description"),
+                ),
+                (settings.scroll_to_latest_on_send, true),
                 cx,
                 SettingsPatch::ScrollToLatestOnSend,
             ),
-            self.toggle_row(
-                "shorten-long-commands",
-                crate::tr!("settings.shorten_long_commands.title"),
-                crate::tr!("settings.shorten_long_commands.description"),
-                settings.shorten_long_commands,
-                shorten_commands_reset,
+            self.bool_setting(
+                ("shorten-long-commands", "reset-shorten-long-commands"),
+                (
+                    crate::tr!("settings.shorten_long_commands.title"),
+                    crate::tr!("settings.shorten_long_commands.description"),
+                ),
+                (settings.shorten_long_commands, true),
                 cx,
                 SettingsPatch::ShortenLongCommands,
             ),
-            self.toggle_row(
-                "background-commands-on-steer",
-                crate::tr!("settings.background_commands_on_steer.title"),
-                crate::tr!("settings.background_commands_on_steer.description"),
-                settings.background_commands_on_steer,
-                background_on_steer_reset,
+            self.bool_setting(
+                (
+                    "background-commands-on-steer",
+                    "reset-background-commands-on-steer",
+                ),
+                (
+                    crate::tr!("settings.background_commands_on_steer.title"),
+                    crate::tr!("settings.background_commands_on_steer.description"),
+                ),
+                (settings.background_commands_on_steer, false),
                 cx,
                 SettingsPatch::BackgroundCommandsOnSteer,
             ),
-            self.toggle_row(
-                "resume-on-limit-reset",
-                crate::tr!("settings.resume_on_limit_reset.title"),
-                crate::tr!("settings.resume_on_limit_reset.description"),
-                settings.resume_on_limit_reset,
-                resume_on_limit_reset_reset,
+            self.bool_setting(
+                ("resume-on-limit-reset", "reset-resume-on-limit-reset"),
+                (
+                    crate::tr!("settings.resume_on_limit_reset.title"),
+                    crate::tr!("settings.resume_on_limit_reset.description"),
+                ),
+                (settings.resume_on_limit_reset, true),
                 cx,
                 SettingsPatch::ResumeOnLimitReset,
             ),
@@ -219,36 +177,33 @@ impl SettingsPage {
         let on_host = move |path: &str| -> SharedString {
             crate::add_project_dialog::under_host_home(path, home.as_deref()).into()
         };
-        let compact = self.window_state.read(cx).compact;
-
+        let on_host_for_new = on_host.clone();
         let new_dir_reset = crate::settings_rows::reset_action(
             "reset-new-project-dir",
             settings.new_project_dir.is_some(),
             cx.listener(|this, _, window, cx| {
-                this.dispatch_settings(
-                    |store| store.patch_settings(SettingsPatch::NewProjectDir(None)),
-                    cx,
-                );
+                this.patch(SettingsPatch::NewProjectDir(None), cx);
                 this.new_project_dir_input.push(String::new(), window, cx);
             }),
         );
-        let row = self.flip_row("new-project-dir", cx);
-        let layout = row.row(
-            crate::settings_rows::row_labels(
+        let new_dir_row = self.labeled_row(
+            "new-project-dir",
+            (
                 crate::tr!("settings.new_project_dir.title"),
-                Some(crate::tr!("settings.new_project_dir.description").into()),
-                new_dir_reset,
-                compact,
-                cx,
+                crate::tr!("settings.new_project_dir.description"),
             ),
-            row.field(
-                Input::new(&self.new_project_dir_input.state)
-                    .placeholder(on_host(DEFAULT_NEW_PROJECT_DIR)),
-                cx,
-            ),
+            new_dir_reset,
+            None,
+            |row, cx| {
+                row.field(
+                    Input::new(&self.new_project_dir_input.state)
+                        .placeholder(on_host_for_new(DEFAULT_NEW_PROJECT_DIR)),
+                    cx,
+                )
+                .into_any_element()
+            },
             cx,
         );
-        let new_dir_row = row.render(layout);
 
         let start = settings.project_start;
         let label = |value: ProjectStart| -> SharedString {
@@ -286,15 +241,11 @@ impl SettingsPage {
             selected: value == start,
         })
         .collect();
-        let start_reset = crate::settings_rows::reset_action(
+        let start_reset = self.reset_patch(
             "reset-project-start",
             !start.is_default(),
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| store.patch_settings(SettingsPatch::ProjectStart(ProjectStart::Home)),
-                    cx,
-                )
-            }),
+            SettingsPatch::ProjectStart(ProjectStart::Home),
+            cx,
         );
         let start_row = crate::settings_rows::select_row(
             "project-start-dropdown",
@@ -333,66 +284,47 @@ impl SettingsPage {
         )
         .motion(&self.motion)
         .w_full()
-        .content({
-            let row = self.flip_row("project-start-custom", cx);
-            let layout = row.row(
-                crate::settings_rows::row_labels(
-                    crate::tr!("settings.project_start_dir.custom_title"),
-                    Some(crate::tr!("settings.project_start_dir.custom_field_description").into()),
-                    None,
-                    row.compact(),
-                    cx,
-                ),
+        .content(self.labeled_row(
+            "project-start-custom",
+            (
+                crate::tr!("settings.project_start_dir.custom_title"),
+                crate::tr!("settings.project_start_dir.custom_field_description"),
+            ),
+            None,
+            None,
+            |row, cx| {
                 row.field(
                     Input::new(&self.project_start_custom_input.state).placeholder(on_host("~")),
                     cx,
-                ),
-                cx,
-            );
-            row.render(layout)
-        })
+                )
+                .into_any_element()
+            },
+            cx,
+        ))
         .into_any_element();
 
         vec![new_dir_row, start_row, custom_row]
     }
 
     fn panel_rows(&mut self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let live_command_panel_reset = crate::settings_rows::reset_action(
-            "reset-live-command-panel",
-            settings.live_command_panel_disabled,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| store.patch_settings(SettingsPatch::LiveCommandPanelDisabled(false)),
-                    cx,
-                )
-            }),
-        );
-        let word_wrap_reset = crate::settings_rows::reset_action(
-            "reset-word-wrap",
-            settings.word_wrap_diffs,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| store.patch_settings(SettingsPatch::WordWrapDiffs(false)),
-                    cx,
-                )
-            }),
-        );
         vec![
-            self.toggle_row(
-                "live-command-panel",
-                crate::tr!("settings.live_command_panel.title"),
-                crate::tr!("settings.live_command_panel.description"),
-                !settings.live_command_panel_disabled,
-                live_command_panel_reset,
+            self.bool_setting(
+                ("live-command-panel", "reset-live-command-panel"),
+                (
+                    crate::tr!("settings.live_command_panel.title"),
+                    crate::tr!("settings.live_command_panel.description"),
+                ),
+                (!settings.live_command_panel_disabled, true),
                 cx,
                 |checked| SettingsPatch::LiveCommandPanelDisabled(!checked),
             ),
-            self.toggle_row(
-                "word-wrap",
-                crate::tr!("settings.word_wrap.title"),
-                crate::tr!("settings.word_wrap.description"),
-                settings.word_wrap_diffs,
-                word_wrap_reset,
+            self.bool_setting(
+                ("word-wrap", "reset-word-wrap"),
+                (
+                    crate::tr!("settings.word_wrap.title"),
+                    crate::tr!("settings.word_wrap.description"),
+                ),
+                (settings.word_wrap_diffs, false),
                 cx,
                 SettingsPatch::WordWrapDiffs,
             ),
@@ -405,19 +337,11 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let automation = settings.settlement_automation;
-        let reset = crate::settings_rows::reset_action(
+        let reset = self.reset_patch(
             "reset-settlement-automation",
             !automation.is_default(),
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| {
-                        store.patch_settings(SettingsPatch::SettlementAutomation(
-                            SettlementAutomation::default(),
-                        ))
-                    },
-                    cx,
-                )
-            }),
+            SettingsPatch::SettlementAutomation(SettlementAutomation::default()),
+            cx,
         );
         let label = |value: SettlementAutomation| -> SharedString {
             match value {
@@ -496,19 +420,11 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let reset = crate::settings_rows::reset_action(
+        let reset = self.reset_patch(
             "reset-auto-settle",
             settings.auto_settle_after_days != Some(AUTO_SETTLE_DEFAULT_DAYS),
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| {
-                        store.patch_settings(SettingsPatch::AutoSettleAfterDays(Some(
-                            AUTO_SETTLE_DEFAULT_DAYS,
-                        )))
-                    },
-                    cx,
-                )
-            }),
+            SettingsPatch::AutoSettleAfterDays(Some(AUTO_SETTLE_DEFAULT_DAYS)),
+            cx,
         );
         let mut rows = vec![self.settlement_automation_row(settings, cx)];
         rows.push(self.toggle_row(
@@ -529,40 +445,30 @@ impl SettingsPage {
             )
             .motion(&self.motion)
             .w_full()
-            .content({
-                let row = self.flip_row("auto-settle-days", cx);
-                let layout = row.row(
-                    crate::settings_rows::row_labels(
-                        crate::tr!("settings.auto_settle.days"),
-                        Some(crate::tr!("settings.auto_settle.days_description").into()),
-                        None,
-                        row.compact(),
-                        cx,
-                    ),
+            .content(self.labeled_row(
+                "auto-settle-days",
+                (
+                    crate::tr!("settings.auto_settle.days"),
+                    crate::tr!("settings.auto_settle.days_description"),
+                ),
+                None,
+                None,
+                |_, _| {
                     crate::widgets::input::NumberInput::new(&self.auto_settle_input.state)
-                        .accessibility_label(crate::tr!("settings.auto_settle.days")),
-                    cx,
-                );
-                row.render(layout)
-            })
+                        .accessibility_label(crate::tr!("settings.auto_settle.days"))
+                        .into_any_element()
+                },
+                cx,
+            ))
             .into_any_element(),
         );
-        let merge_reset = crate::settings_rows::reset_action(
-            "reset-auto-settle-on-merge",
-            settings.auto_settle_on_merge,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| store.patch_settings(SettingsPatch::AutoSettleOnMerge(false)),
-                    cx,
-                )
-            }),
-        );
-        rows.push(self.toggle_row(
-            "auto-settle-on-merge",
-            crate::tr!("settings.auto_settle.on_merge"),
-            crate::tr!("settings.auto_settle.on_merge_description"),
-            settings.auto_settle_on_merge,
-            merge_reset,
+        rows.push(self.bool_setting(
+            ("auto-settle-on-merge", "reset-auto-settle-on-merge"),
+            (
+                crate::tr!("settings.auto_settle.on_merge"),
+                crate::tr!("settings.auto_settle.on_merge_description"),
+            ),
+            (settings.auto_settle_on_merge, false),
             cx,
             SettingsPatch::AutoSettleOnMerge,
         ));

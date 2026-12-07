@@ -345,13 +345,13 @@ impl PullRequestView {
                     .child(div().flex_1())
                     .when(!editing, |head| {
                         head.child(
-                            Button::new(SharedString::from(format!("pr-pending-edit-{id}")))
-                                .ghost()
-                                .xsmall()
-                                .compact()
-                                .icon(IconName::Pencil)
-                                .tooltip(crate::tr!("pull_requests.review.edit_pending"))
-                                .on_click(cx.listener(move |this, _, window, cx| {
+                            super::detail::icon_action(
+                                SharedString::from(format!("pr-pending-edit-{id}")),
+                                IconName::Pencil,
+                                crate::tr!("pull_requests.review.edit_pending"),
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
                                     this.open_editor(
                                         Slot::Pending(id),
                                         crate::tr!("pull_requests.review.line_placeholder").into(),
@@ -360,19 +360,19 @@ impl PullRequestView {
                                         window,
                                         cx,
                                     )
-                                })),
+                                },
+                            )),
                         )
                     })
                     .child(
-                        Button::new(SharedString::from(format!("pr-pending-remove-{id}")))
-                            .ghost()
-                            .xsmall()
-                            .compact()
-                            .icon(IconName::Trash)
-                            .tooltip(crate::tr!("pull_requests.review.remove_pending"))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.remove_pending(&removed, window, cx)
-                            })),
+                        super::detail::icon_action(
+                            SharedString::from(format!("pr-pending-remove-{id}")),
+                            IconName::Trash,
+                            crate::tr!("pull_requests.review.remove_pending"),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| this.remove_pending(&removed, window, cx),
+                        )),
                     ),
             )
             .children(body)
@@ -453,10 +453,9 @@ impl PullRequestView {
         comment: &PullRequestReviewDraftComment,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let muted = cx.theme().muted_foreground;
         let id = comment.id;
         let removed = comment.clone();
-        material::card_header_row(cx)
+        let row = material::card_header_row(cx)
             .id(SharedString::from(format!("pr-off-diff-pending-{id}")))
             .text_secondary(false, cx)
             .text_color(cx.theme().foreground)
@@ -465,59 +464,42 @@ impl PullRequestView {
                 cx.theme().info.opacity(0.1),
                 cx.theme().info,
                 cx,
+            ));
+        off_diff_row_fields(
+            row,
+            format!("{}:{}", comment.path, comment.end_line),
+            comment.body.lines().next().unwrap_or_default().to_owned(),
+            cx,
+        )
+        .when(!comment.placed, |row| {
+            row.child(div().flex_none().text_color(cx.theme().warning).child(
+                crate::widgets::fade_text(crate::tr!("pull_requests.review.line_changed")),
             ))
             .child(
-                div()
-                    .flex_none()
-                    .max_w(px(220.))
-                    .overflow_hidden()
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .child(crate::widgets::fade_text(format!(
-                        "{}:{}",
-                        comment.path, comment.end_line
-                    ))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_color(muted)
-                    .child(crate::widgets::fade_text(
-                        comment.body.lines().next().unwrap_or_default().to_owned(),
-                    )),
-            )
-            .when(!comment.placed, |row| {
-                row.child(div().flex_none().text_color(cx.theme().warning).child(
-                    crate::widgets::fade_text(crate::tr!("pull_requests.review.line_changed")),
-                ))
-                .child(
-                    Button::new(SharedString::from(format!("pr-pending-copy-{id}")))
-                        .ghost()
-                        .xsmall()
-                        .compact()
-                        .icon(IconName::Copy)
-                        .tooltip(crate::tr!("pull_requests.conversation.copy_text"))
-                        .on_click({
-                            let text = comment.body.clone();
-                            move |_, _, cx| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))
-                            }
-                        }),
+                super::detail::icon_action(
+                    SharedString::from(format!("pr-pending-copy-{id}")),
+                    IconName::Copy,
+                    crate::tr!("pull_requests.conversation.copy_text"),
                 )
-            })
-            .child(
-                Button::new(SharedString::from(format!("pr-pending-off-remove-{id}")))
-                    .ghost()
-                    .xsmall()
-                    .compact()
-                    .icon(IconName::Trash)
-                    .tooltip(crate::tr!("pull_requests.review.remove_pending"))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.remove_pending(&removed, window, cx)
-                    })),
+                .on_click({
+                    let text = comment.body.clone();
+                    move |_, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))
+                    }
+                }),
             )
-            .into_any_element()
+        })
+        .child(
+            super::detail::icon_action(
+                SharedString::from(format!("pr-pending-off-remove-{id}")),
+                IconName::Trash,
+                crate::tr!("pull_requests.review.remove_pending"),
+            )
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.remove_pending(&removed, window, cx)),
+            ),
+        )
+        .into_any_element()
     }
 
     fn pending_drawn(&self, comment: &PullRequestReviewDraftComment) -> bool {
@@ -1014,14 +996,7 @@ impl PullRequestView {
             ];
             if let Some(url) = url.clone() {
                 actions.push(
-                    Button::new("pr-review-open")
-                        .ghost()
-                        .xsmall()
-                        .label(crate::tr!(
-                            "pull_requests.open_on_host",
-                            host_name = &host_name
-                        ))
-                        .on_click(move |_, _, cx| cx.open_url(&url))
+                    super::lifecycle::open_on_host_button("pr-review-open", &host_name, url)
                         .into_any_element(),
                 );
             }
@@ -1206,6 +1181,30 @@ impl PullRequestView {
                 .into_any_element()
         }
     }
+}
+
+pub(super) fn off_diff_row_fields<E: gpui::ParentElement>(
+    row: E,
+    path_line: String,
+    excerpt: String,
+    cx: &App,
+) -> E {
+    row.child(
+        div()
+            .flex_none()
+            .max_w(px(220.))
+            .overflow_hidden()
+            .font_family(cx.theme().mono_font_family.clone())
+            .child(crate::widgets::fade_text(path_line)),
+    )
+    .child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .text_color(cx.theme().muted_foreground)
+            .child(crate::widgets::fade_text(excerpt)),
+    )
 }
 
 fn offered_verdicts(request_changes: bool) -> impl Iterator<Item = PullRequestReviewVerdict> {

@@ -48,24 +48,13 @@ impl SettingsPage {
             .read(cx)
             .settings()
             .inactive_frame_throttle_disabled;
-        let frame_throttle_reset = crate::settings_rows::reset_action(
-            "reset-inactive-frame-throttle",
-            throttle_disabled,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| {
-                        store.patch_settings(SettingsPatch::InactiveFrameThrottleDisabled(false))
-                    },
-                    cx,
-                )
-            }),
-        );
-        let performance = vec![self.toggle_row(
-            "inactive-frame-throttle",
-            crate::tr!("settings.inactive_frame_throttle.title"),
-            crate::tr!("settings.inactive_frame_throttle.description"),
-            !throttle_disabled,
-            frame_throttle_reset,
+        let performance = vec![self.bool_setting(
+            ("inactive-frame-throttle", "reset-inactive-frame-throttle"),
+            (
+                crate::tr!("settings.inactive_frame_throttle.title"),
+                crate::tr!("settings.inactive_frame_throttle.description"),
+            ),
+            (!throttle_disabled, true),
             cx,
             |checked| SettingsPatch::InactiveFrameThrottleDisabled(!checked),
         )];
@@ -161,33 +150,26 @@ impl SettingsPage {
 
     pub(super) fn title_generation_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let chosen = self.store.read(cx).settings().title_generation.is_some();
-        let reset = crate::settings_rows::reset_action(
+        let reset = self.reset_patch(
             "reset-title-generation",
             chosen,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| store.patch_settings(SettingsPatch::TitleGeneration(None)),
-                    cx,
-                );
-            }),
-        );
-        let row = self.flip_row("title-generation", cx);
-        let layout = row.row(
-            crate::settings_rows::row_labels(
-                crate::tr!("settings.title_generation.title"),
-                Some(crate::tr!("settings.title_generation.description").into()),
-                reset,
-                row.compact(),
-                cx,
-            ),
-            self.title_model_picker.clone(),
+            SettingsPatch::TitleGeneration(None),
             cx,
         );
-        row.render(layout)
+        self.labeled_row(
+            "title-generation",
+            (
+                crate::tr!("settings.title_generation.title"),
+                crate::tr!("settings.title_generation.description"),
+            ),
+            reset,
+            None,
+            |_, _| self.title_model_picker.clone().into_any_element(),
+            cx,
+        )
     }
 
     pub(super) fn device_name_row(&self, overridden: bool, cx: &mut Context<Self>) -> AnyElement {
-        let compact = self.window_state.read(cx).compact;
         let reset = crate::settings_rows::reset_action(
             "reset-device-name",
             overridden,
@@ -197,25 +179,24 @@ impl SettingsPage {
                 this.device_name_input.push(name, window, cx);
             }),
         );
-        let row = self.flip_row("device-name", cx);
-        let layout = row
-            .row(
-                crate::settings_rows::row_labels(
-                    crate::tr!("settings.device_name.title"),
-                    Some(crate::tr!("settings.device_name.description").into()),
-                    reset,
-                    compact,
-                    cx,
-                ),
+        self.labeled_row(
+            "device-name",
+            (
+                crate::tr!("settings.device_name.title"),
+                crate::tr!("settings.device_name.description"),
+            ),
+            reset,
+            Some("settings-device-name-row"),
+            |row, cx| {
                 row.field(
                     Input::new(&self.device_name_input.state)
                         .placeholder(crate::tr!("settings.device_name.placeholder")),
                     cx,
-                ),
-                cx,
-            )
-            .debug_selector(|| "settings-device-name-row".into());
-        row.render(layout)
+                )
+                .into_any_element()
+            },
+            cx,
+        )
     }
 
     pub(super) fn system_notifications_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -251,22 +232,21 @@ impl SettingsPage {
                 this.remote_attachment_limit_input.push(limit, window, cx);
             }),
         );
-        let row = self.flip_row("remote-attachment-limit", cx);
-        let layout = row
-            .row(
-                crate::settings_rows::row_labels(
-                    crate::tr!("settings.remote_attachment_limit.title"),
-                    Some(crate::tr!("settings.remote_attachment_limit.description").into()),
-                    reset,
-                    row.compact(),
-                    cx,
-                ),
+        self.labeled_row(
+            "remote-attachment-limit",
+            (
+                crate::tr!("settings.remote_attachment_limit.title"),
+                crate::tr!("settings.remote_attachment_limit.description"),
+            ),
+            reset,
+            Some("settings-remote-attachment-limit-row"),
+            |_, _| {
                 crate::widgets::input::NumberInput::new(&self.remote_attachment_limit_input.state)
-                    .accessibility_label(crate::tr!("settings.remote_attachment_limit.title")),
-                cx,
-            )
-            .debug_selector(|| "settings-remote-attachment-limit-row".into());
-        row.render(layout)
+                    .accessibility_label(crate::tr!("settings.remote_attachment_limit.title"))
+                    .into_any_element()
+            },
+            cx,
+        )
     }
 
     pub(super) fn render_tcode_update_popover(&self, cx: &mut Context<Self>) -> AnyElement {

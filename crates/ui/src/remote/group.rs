@@ -12,7 +12,7 @@ use tcode_protocol::{
 };
 
 use super::spaces::{Resolve, Spaces, SpacesObserver};
-use super::{Submit, report, submit_actions};
+use super::{Submit, open_input_dialog, report, submit_actions};
 use crate::icon::{Icon, IconName};
 use crate::material::{empty_row, group_row, notice, section_gap};
 use crate::overlay::{Notification, OverlayExt as _};
@@ -683,10 +683,18 @@ fn open_create(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
     let name = cx
         .new(|cx| InputState::new(window, cx).placeholder(crate::tr!("group.create.placeholder")));
     let brought = brought(&spaces, cx);
-    let submit: Submit = Rc::new({
-        let name = name.clone();
-        move |window, cx| {
-            let typed = name.read(cx).value().trim().to_owned();
+    open_input_dialog(
+        (
+            "group-create",
+            crate::tr!("group.create.title").into_owned(),
+            crate::tr!("group.create.confirm").into_owned().into(),
+        ),
+        name,
+        Some((
+            Some("group-create-dialog"),
+            Rc::new(move |compact, cx| brought_warning(&brought, compact, cx).into_any_element()),
+        )),
+        move |typed, window, cx| {
             if typed.is_empty() {
                 return false;
             }
@@ -695,31 +703,10 @@ fn open_create(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
             });
             report("group.failed", task, window, cx);
             true
-        }
-    });
-    let field = name.clone();
-    window.open_dialog(cx, move |dialog, _, _| {
-        let field = field.clone();
-        let brought = brought.clone();
-        submit_actions(
-            dialog
-                .title(crate::tr!("group.create.title").into_owned())
-                .content(move |content, window, cx| {
-                    let compact = crate::window_seam::window_is_compact(window, cx);
-                    content.child(
-                        v_flex()
-                            .gap_3()
-                            .debug_selector(|| "group-create-dialog".into())
-                            .child(Input::new(&field))
-                            .child(brought_warning(&brought, compact, cx)),
-                    )
-                }),
-            "group-create",
-            crate::tr!("group.create.confirm").into_owned().into(),
-            submit.clone(),
-        )
-    });
-    name.update(cx, |name, cx| name.focus(window, cx));
+        },
+        window,
+        cx,
+    );
 }
 
 fn open_join(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
@@ -826,10 +813,24 @@ pub(crate) fn open_label(
             .default_value(label.unwrap_or_default().to_owned())
     });
     let id = id.to_owned();
-    let submit: Submit = Rc::new({
-        let field = field.clone();
-        move |window, cx| {
-            let typed = field.read(cx).value().trim().to_owned();
+    let title = crate::tr!("machines.label.title", name = label.unwrap_or(name)).into_owned();
+    open_input_dialog(
+        (
+            "group-label",
+            title,
+            crate::tr!("machines.label.save").into_owned().into(),
+        ),
+        field,
+        Some((
+            Some("group-label-dialog"),
+            Rc::new(|compact, cx| {
+                div()
+                    .text_secondary(compact, cx)
+                    .child(crate::tr!("machines.label.note"))
+                    .into_any_element()
+            }),
+        )),
+        move |typed, window, cx| {
             let action = GroupAction::SetLabel {
                 machine: id.clone(),
                 label: (!typed.is_empty()).then_some(typed),
@@ -837,35 +838,10 @@ pub(crate) fn open_label(
             let task = spaces.update(cx, |spaces, cx| spaces.act_group(action, cx));
             report("group.failed", task, window, cx);
             true
-        }
-    });
-    let title = crate::tr!("machines.label.title", name = label.unwrap_or(name)).into_owned();
-    let input = field.clone();
-    window.open_dialog(cx, move |dialog, _, _| {
-        let input = input.clone();
-        submit_actions(
-            dialog
-                .title(title.clone())
-                .content(move |content, window, cx| {
-                    let compact = crate::window_seam::window_is_compact(window, cx);
-                    content.child(
-                        v_flex()
-                            .gap_3()
-                            .debug_selector(|| "group-label-dialog".into())
-                            .child(Input::new(&input))
-                            .child(
-                                div()
-                                    .text_secondary(compact, cx)
-                                    .child(crate::tr!("machines.label.note")),
-                            ),
-                    )
-                }),
-            "group-label",
-            crate::tr!("machines.label.save").into_owned().into(),
-            submit.clone(),
-        )
-    });
-    field.update(cx, |field, cx| field.focus(window, cx));
+        },
+        window,
+        cx,
+    );
 }
 
 pub(crate) fn confirm_group_removal(

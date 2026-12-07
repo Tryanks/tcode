@@ -22,7 +22,7 @@ use crate::store::{HostKey, WorkspaceStore};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
-use crate::widgets::input::{Input, InputEvent};
+use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::menu::DropdownMenu as _;
 use crate::window_state::{Destination, WindowState};
 
@@ -431,6 +431,69 @@ fn confirm_destructive(
 
 type Submit = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
+#[allow(clippy::type_complexity)]
+fn open_input_dialog(
+    info: (&'static str, String, SharedString),
+    field: Entity<InputState>,
+    body: Option<(Option<&'static str>, Rc<dyn Fn(bool, &App) -> AnyElement>)>,
+    submit: impl Fn(String, &mut Window, &mut App) -> bool + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (id, title, confirm) = info;
+    let action: Submit = Rc::new({
+        let field = field.clone();
+        move |window, cx| submit(field.read(cx).value().trim().to_owned(), window, cx)
+    });
+    let input = field.clone();
+    window.open_dialog(cx, move |dialog, _, _| {
+        let input = input.clone();
+        let body = body.clone();
+        submit_actions(
+            dialog
+                .title(title.clone())
+                .content(move |content, window, cx| {
+                    let compact = crate::window_seam::window_is_compact(window, cx);
+                    content.child(match &body {
+                        Some((selector, extra)) => v_flex()
+                            .gap_3()
+                            .when_some(*selector, |col, s| col.debug_selector(move || s.into()))
+                            .child(Input::new(&input))
+                            .child(extra(compact, cx))
+                            .into_any_element(),
+                        None => Input::new(&input).into_any_element(),
+                    })
+                }),
+            id,
+            confirm.clone(),
+            action.clone(),
+        )
+    });
+    field.update(cx, |field, cx| field.focus(window, cx));
+}
+
+fn secondary_line(text: impl Into<SharedString>, compact: bool, cx: &App) -> AnyElement {
+    div()
+        .text_secondary(compact, cx)
+        .overflow_hidden()
+        .child(crate::widgets::fade_text(text.into()))
+        .into_any_element()
+}
+
+fn entry_body(title: SharedString, lines: Vec<AnyElement>, cx: &App) -> gpui::Div {
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(cx.theme().tokens.spacing.xxs)
+        .child(
+            div()
+                .text_title(cx)
+                .overflow_hidden()
+                .child(crate::widgets::fade_text(title)),
+        )
+        .children(lines)
+}
+
 fn submit_actions(
     dialog: crate::overlay::Dialog,
     id: &'static str,
@@ -762,19 +825,11 @@ impl RemotePanel {
                 compact,
                 cx,
             )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(cx.theme().tokens.spacing.xxs)
-                    .child(
-                        div()
-                            .text_title(cx)
-                            .overflow_hidden()
-                            .child(crate::widgets::fade_text(crate::tr!("hosts.this_computer"))),
-                    )
-                    .children(failure),
-            )
+            .child(entry_body(
+                crate::tr!("hosts.this_computer").into_owned().into(),
+                failure.into_iter().collect(),
+                cx,
+            ))
             .children(current)
             .children(actions)
             .when(!failed, |row| {
@@ -821,24 +876,11 @@ impl RemotePanel {
             cx,
         )
         .debug_selector(move || selector.clone())
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(cx.theme().tokens.spacing.xxs)
-                .child(
-                    div()
-                        .text_title(cx)
-                        .overflow_hidden()
-                        .child(crate::widgets::fade_text(group.name)),
-                )
-                .child(
-                    div()
-                        .text_secondary(compact, cx)
-                        .overflow_hidden()
-                        .child(crate::widgets::fade_text(subtitle)),
-                ),
-        )
+        .child(entry_body(
+            group.name,
+            vec![secondary_line(subtitle, compact, cx)],
+            cx,
+        ))
         .children(current)
         .on_click(move |_, window, cx| {
             let request = cx.global::<ClientAttachment>().requester();
@@ -908,6 +950,29 @@ impl RemotePanel {
                     })),
             )
         });
+        let mut lines = Vec::new();
+        if host.label.is_some() {
+            lines.push(secondary_line(
+                crate::tr!("machines.label.machine_name", name = host.name.as_str()).into_owned(),
+                compact,
+                cx,
+            ));
+        }
+        if let Some(space) = host.space_name.as_deref() {
+            lines.push(secondary_line(
+                crate::tr!("member.space", space = space).into_owned(),
+                compact,
+                cx,
+            ));
+        }
+        if hidden_in_group {
+            lines.push(secondary_line(
+                crate::tr!("hosts.hidden_in_group"),
+                compact,
+                cx,
+            ));
+        }
+        lines.extend(reason);
         let row = group_entry(
             SharedString::from(format!("host-{}", host.host_id)),
             name.clone(),
@@ -915,44 +980,7 @@ impl RemotePanel {
             cx,
         )
         .debug_selector(|| format!("host-{}", host.host_id))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(cx.theme().tokens.spacing.xxs)
-                .child(
-                    div()
-                        .text_title(cx)
-                        .overflow_hidden()
-                        .child(crate::widgets::fade_text(name.clone())),
-                )
-                .when(host.label.is_some(), |column| {
-                    column.child(
-                        div().text_secondary(compact, cx).overflow_hidden().child(
-                            crate::widgets::fade_text(
-                                crate::tr!(
-                                    "machines.label.machine_name",
-                                    name = host.name.as_str()
-                                )
-                                .into_owned(),
-                            ),
-                        ),
-                    )
-                })
-                .when_some(host.space_name.as_deref(), |column, space| {
-                    column.child(div().text_secondary(compact, cx).overflow_hidden().child(
-                        crate::widgets::fade_text(
-                            crate::tr!("member.space", space = space).into_owned(),
-                        ),
-                    ))
-                })
-                .when(hidden_in_group, |column| {
-                    column.child(div().text_secondary(compact, cx).overflow_hidden().child(
-                        crate::widgets::fade_text(crate::tr!("hosts.hidden_in_group")),
-                    ))
-                })
-                .children(reason),
-        )
+        .child(entry_body(name.clone(), lines, cx))
         .children(status)
         .children(repair)
         .when(!needs_pairing, |row| {

@@ -281,70 +281,41 @@ impl SettingsPage {
         let control = settings.control.clone();
         let compact = self.window_state.read(cx).compact;
 
-        let enabled_reset = crate::settings_rows::reset_action(
-            "reset-control-enabled",
-            !control.enabled,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| store.patch_settings(SettingsPatch::ControlEnabled(true)),
-                    cx,
-                )
-            }),
-        );
-        let enabled = self.toggle_row(
-            "control-enabled",
-            crate::tr!("control.settings.enabled"),
-            if control.enabled {
-                crate::tr!("control.settings.enabled_description")
-            } else {
-                crate::tr!("control.settings.enabled_off_description")
-            },
-            control.enabled,
-            enabled_reset,
+        let enabled = self.bool_setting(
+            ("control-enabled", "reset-control-enabled"),
+            (
+                crate::tr!("control.settings.enabled"),
+                if control.enabled {
+                    crate::tr!("control.settings.enabled_description")
+                } else {
+                    crate::tr!("control.settings.enabled_off_description")
+                },
+            ),
+            (control.enabled, true),
             cx,
             SettingsPatch::ControlEnabled,
         );
-
-        let machines_reset = crate::settings_rows::reset_action(
-            "reset-control-machines",
-            !control.machines,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| store.patch_settings(SettingsPatch::ControlMachines(true)),
-                    cx,
-                )
-            }),
-        );
-        let machines = self.toggle_row(
-            "control-machines",
-            crate::tr!("control.settings.machines"),
-            crate::tr!("control.settings.machines_description"),
-            control.machines,
-            machines_reset,
+        let machines = self.bool_setting(
+            ("control-machines", "reset-control-machines"),
+            (
+                crate::tr!("control.settings.machines"),
+                crate::tr!("control.settings.machines_description"),
+            ),
+            (control.machines, true),
             cx,
             SettingsPatch::ControlMachines,
         );
-
-        let visualize_reset = crate::settings_rows::reset_action(
-            "reset-visualize-enabled",
-            !settings.visualize.enabled,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| store.patch_settings(SettingsPatch::VisualizeEnabled(true)),
-                    cx,
-                )
-            }),
-        );
-        let visualize = self.toggle_row(
-            "visualize-enabled",
-            crate::tr!("control.settings.visualize_enabled"),
-            if settings.visualize.enabled {
-                crate::tr!("control.settings.visualize_enabled_description")
-            } else {
-                crate::tr!("control.settings.visualize_enabled_off_description")
-            },
-            settings.visualize.enabled,
-            visualize_reset,
+        let visualize = self.bool_setting(
+            ("visualize-enabled", "reset-visualize-enabled"),
+            (
+                crate::tr!("control.settings.visualize_enabled"),
+                if settings.visualize.enabled {
+                    crate::tr!("control.settings.visualize_enabled_description")
+                } else {
+                    crate::tr!("control.settings.visualize_enabled_off_description")
+                },
+            ),
+            (settings.visualize.enabled, true),
             cx,
             SettingsPatch::VisualizeEnabled,
         );
@@ -410,21 +381,12 @@ impl SettingsPage {
                 })
             }
         };
-        let reset =
-            crate::settings_rows::reset_action("reset-control-agents", !scope.is_every(), {
-                let page = page.clone();
-                move |_, _, cx| {
-                    page.update(cx, |page, cx| {
-                        page.dispatch_settings(
-                            |store| {
-                                store
-                                    .patch_settings(SettingsPatch::ControlAgents(AgentScope::Every))
-                            },
-                            cx,
-                        )
-                    })
-                }
-            });
+        let reset = self.reset_patch(
+            "reset-control-agents",
+            !scope.is_every(),
+            SettingsPatch::ControlAgents(AgentScope::Every),
+            cx,
+        );
         for choice in choices.iter() {
             if choice.items().len() >= SEARCHED_FROM
                 && !self.control.agent_search.contains_key(&choice.profile_id)
@@ -809,22 +771,13 @@ impl SettingsPage {
                 })
         })
         .collect::<Vec<_>>();
-        let worktrees_reset = crate::settings_rows::reset_action(
-            "reset-child-worktrees",
-            subagents.child_worktrees,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| store.patch_settings(SettingsPatch::OrchestrateChildWorktrees(false)),
-                    cx,
-                )
-            }),
-        );
-        let worktrees = self.toggle_row(
-            "child-worktrees",
-            crate::tr!("control.subagents.child_worktrees.title"),
-            crate::tr!("control.subagents.child_worktrees.description"),
-            subagents.child_worktrees,
-            worktrees_reset,
+        let worktrees = self.bool_setting(
+            ("child-worktrees", "reset-child-worktrees"),
+            (
+                crate::tr!("control.subagents.child_worktrees.title"),
+                crate::tr!("control.subagents.child_worktrees.description"),
+            ),
+            (subagents.child_worktrees, false),
             cx,
             SettingsPatch::OrchestrateChildWorktrees,
         );

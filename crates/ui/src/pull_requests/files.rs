@@ -609,32 +609,21 @@ impl PullRequestView {
             window,
             cx,
         );
-        material::accessible_clickable(
-            material::card_header_row(cx),
-            row_id,
-            gpui::Role::Button,
-            format!("{line} {excerpt}"),
+        super::review::off_diff_row_fields(
+            material::accessible_clickable(
+                material::card_header_row(cx),
+                row_id,
+                gpui::Role::Button,
+                format!("{line} {excerpt}"),
+                cx,
+            )
+            .text_token(&xs)
+            .cursor_pointer()
+            .bg(fill)
+            .on_hover(on_hover),
+            line,
+            excerpt,
             cx,
-        )
-        .text_token(&xs)
-        .cursor_pointer()
-        .bg(fill)
-        .on_hover(on_hover)
-        .child(
-            div()
-                .flex_none()
-                .max_w(px(220.))
-                .overflow_hidden()
-                .font_family(cx.theme().mono_font_family.clone())
-                .child(crate::widgets::fade_text(line)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .text_color(muted)
-                .child(crate::widgets::fade_text(excerpt)),
         )
         .when(thread.outdated, |row| {
             row.child(material::semantic_chip(

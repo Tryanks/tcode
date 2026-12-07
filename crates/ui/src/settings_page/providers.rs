@@ -109,24 +109,13 @@ impl SettingsPage {
             .read(cx)
             .settings()
             .provider_update_checks_disabled;
-        let provider_updates_reset = crate::settings_rows::reset_action(
-            "reset-provider-update-checks",
-            update_checks_disabled,
-            cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(
-                    |store| {
-                        store.patch_settings(SettingsPatch::ProviderUpdateChecksDisabled(false))
-                    },
-                    cx,
-                )
-            }),
-        );
-        let updates = vec![self.toggle_row(
-            "provider-update-checks",
-            crate::tr!("settings.provider_updates.title"),
-            crate::tr!("settings.provider_updates.description"),
-            !update_checks_disabled,
-            provider_updates_reset,
+        let updates = vec![self.bool_setting(
+            ("provider-update-checks", "reset-provider-update-checks"),
+            (
+                crate::tr!("settings.provider_updates.title"),
+                crate::tr!("settings.provider_updates.description"),
+            ),
+            (!update_checks_disabled, true),
             cx,
             |checked| SettingsPatch::ProviderUpdateChecksDisabled(!checked),
         )];
