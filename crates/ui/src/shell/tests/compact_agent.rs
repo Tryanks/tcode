@@ -8,23 +8,14 @@ use super::{
 const WIDTH: f32 = 393.;
 
 fn turn(index: usize) -> [agent::AgentEvent; 3] {
+    let tid = format!("turn-{index}");
     [
-        agent::AgentEvent::TurnStarted {
-            turn_id: format!("turn-{index}"),
-        },
-        agent::AgentEvent::ItemCompleted(agent::ThreadItem {
-            id: format!("message-{index}"),
-            parent_item_id: None,
-            content: agent::ItemContent::UserMessage {
-                text: format!("Keep reading position {index}\n").repeat(4),
-                attachments: Vec::new(),
-            },
-        }),
-        agent::AgentEvent::TurnCompleted {
-            turn_id: format!("turn-{index}"),
-            status: agent::TurnStatus::Completed,
-            usage: None,
-        },
+        turn_start(&tid),
+        user_done(
+            &format!("message-{index}"),
+            &format!("Keep reading position {index}\n").repeat(4),
+        ),
+        turn_done(&tid),
     ]
 }
 
@@ -34,39 +25,41 @@ fn serve_long_lead(host: &MountedShell, id: &str) {
     send_events(
         host,
         vec![
-            (
-                Topic::SessionStatus {
-                    session_id: id.into(),
-                },
-                ServerEvent::SessionStatusReplaced(Box::new(session_status(
-                    id,
-                    std::path::Path::new(PANES_CWD),
-                ))),
-            ),
+            ev_status(session_status(id, std::path::Path::new(PANES_CWD))),
             (
                 Topic::SessionEvents {
                     session_id: id.into(),
                 },
-                ServerEvent::SessionSnapshot {
-                    total: records.len() as u64,
-                    total_turns: 24,
-                    truncated: false,
-                    from: 0,
-                    end: records.len() as u64,
-                    records,
-                },
+                snapshot(24, records),
             ),
         ],
     );
 }
 
 fn serve_agent(host: &MountedShell, id: &str) {
-    let status = session_status(id, std::path::Path::new(PANES_CWD));
-    serve_log(host, status, vec![started(), asked(id), completed()]);
+    serve_log(
+        host,
+        session_status(id, std::path::Path::new(PANES_CWD)),
+        vec![started(), asked(id), completed()],
+    );
 }
 
 fn agent_bubble(id: &str) -> &'static str {
     format!("user-bubble-{id}-ask").leak()
+}
+
+fn swipe_edge(cx: &mut VisualTestContext) {
+    touch_drag(
+        cx,
+        1,
+        &[
+            (Started, 10., 300., 0),
+            (Moved, 100., 300., 200),
+            (Moved, 200., 300., 200),
+            (Ended, 200., 300., 10),
+        ],
+    );
+    settle(cx);
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -96,20 +89,20 @@ fn mount_lead_scrolled(
     as_mobile(cx);
     serve_long_lead(&host, "thread-1");
     await_restore_update(&shell, cx, |store, cx| {
-        store.with_timeline_for(Some("thread-1"), |timeline| timeline.turns.len(), cx) == Some(24)
+        store.with_timeline_for(Some("thread-1"), |t| t.turns.len(), cx) == Some(24)
     });
     cx.simulate_resize(size(px(WIDTH), px(852.)));
-    crate::test_frames::draw_settled(cx);
-    let chat = shell.read_with(cx, |shell, cx| shell.column.as_ref().unwrap().chat(cx));
+    settle(cx);
+    let chat = shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().chat(cx));
     let viewport = chat
-        .read_with(cx, |chat, _| chat.timeline())
-        .read_with(cx, |chat, _| chat.capture_viewport().unwrap());
+        .read_with(cx, |c, _| c.timeline())
+        .read_with(cx, |c, _| c.capture_viewport().unwrap());
     cx.simulate_event(gpui::ScrollEvent {
         position: viewport.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(1000.))),
         ..Default::default()
     });
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     let (question, top) = (0..24)
         .find_map(|index| {
             let selector: &'static str = format!("user-bubble-message-{index}").leak();
@@ -127,16 +120,8 @@ fn mount_lead_on_phone(
     let (shell, host, cx) = mount_lead_with_agent(cx);
     as_mobile(cx);
     cx.simulate_resize(size(px(WIDTH), px(852.)));
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     (shell, host, cx)
-}
-
-fn open_agent(shell: &Entity<AppShell>, id: &str, cx: &mut VisualTestContext) {
-    let store = store_of(shell, cx);
-    cx.update(|window, cx| {
-        crate::agents_panel::open_agent(&store, id.into(), None, None, window, cx)
-    });
-    draw(cx);
 }
 
 fn open_agent_served(
@@ -145,132 +130,99 @@ fn open_agent_served(
     id: &str,
     cx: &mut VisualTestContext,
 ) {
-    open_agent(shell, id, cx);
+    open_agent_in(&store_of(shell, cx), id, None, cx);
     serve_agent(host, id);
-    let id = id.to_owned();
-    await_restore_update(shell, cx, move |store, _| store.timeline_settled_for(&id));
-    crate::test_frames::draw_settled(cx);
+    let owned = id.to_owned();
+    await_restore_update(shell, cx, move |store, _| {
+        store.timeline_settled_for(&owned)
+    });
+    settle(cx);
 }
 
 fn focused(shell: &Entity<AppShell>, cx: &mut VisualTestContext) -> Option<String> {
-    shell.read_with(cx, |shell, cx| {
-        shell.page_thread(cx).map(|thread| thread.session_id)
-    })
+    shell.read_with(cx, |s, cx| s.page_thread(cx).map(|t| t.session_id))
 }
 
 #[gpui::test]
 fn an_edge_swipe_from_an_agent_lands_on_its_lead_where_it_was_left(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx, reading) = mount_lead_scrolled(cx);
     open_agent_served(&shell, &host, "agent-1", cx);
     assert!(cx.debug_bounds(agent_bubble("agent-1")).is_some());
-
-    touch_drag(
-        cx,
-        1,
-        &[
-            (Started, 10., 300., 0),
-            (Moved, 100., 300., 200),
-            (Moved, 200., 300., 200),
-            (Ended, 200., 300., 10),
-        ],
-    );
-    crate::test_frames::draw_settled(cx);
+    swipe_edge(cx);
     assert_eq!(focused(&shell, cx).as_deref(), Some("thread-1"));
     assert!(cx.debug_bounds(agent_bubble("agent-1")).is_none());
     reading.assert_kept(cx);
-    store_of(&shell, cx).read_with(cx, |store, _| {
-        assert!(!store.is_thread_open("agent-1"));
-        assert!(store.timeline_settled_for("thread-1"));
+    store_of(&shell, cx).read_with(cx, |s, _| {
+        assert!(!s.is_thread_open("agent-1"));
+        assert!(s.timeline_settled_for("thread-1"));
     });
 }
 
 #[gpui::test]
 fn a_lead_is_held_under_its_agent_until_the_reader_goes_elsewhere(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_lead_on_phone(cx);
     open_agent_served(&shell, &host, "agent-1", cx);
     let store = store_of(&shell, cx);
-    store.read_with(cx, |store, _| {
-        assert!(store.is_thread_open("thread-1"));
-        assert!(store.timeline_settled_for("thread-1"));
+    store.read_with(cx, |s, _| {
+        assert!(s.is_thread_open("thread-1"));
+        assert!(s.timeline_settled_for("thread-1"));
     });
-
     serve_thread(&host, "thread-2");
-    store.update(cx, |store, cx| store.show_thread("thread-2".into(), cx));
-    await_restore_update(&shell, cx, |store, _| {
-        store.timeline_settled_for("thread-2")
+    store.update(cx, |s, cx| s.show_thread("thread-2".into(), cx));
+    await_restore_update(&shell, cx, |s, _| s.timeline_settled_for("thread-2"));
+    settle(cx);
+    store.read_with(cx, |s, _| {
+        assert!(!s.is_thread_open("thread-1"));
+        assert!(!s.is_thread_open("agent-1"));
     });
-    crate::test_frames::draw_settled(cx);
-    store.read_with(cx, |store, _| {
-        assert!(!store.is_thread_open("thread-1"));
-        assert!(!store.is_thread_open("agent-1"));
-    });
-    let back = cx.debug_bounds("compact-back").expect("the compact Back");
-    cx.simulate_click(back.center(), gpui::Modifiers::default());
-    crate::test_frames::draw_settled(cx);
-    let state = shell.read_with(cx, |shell, _| shell.window_state());
+    tap_settle(
+        cx.debug_bounds("compact-back")
+            .expect("the compact Back")
+            .center(),
+        cx,
+    );
+    let state = shell.read_with(cx, |s, _| s.window_state());
     assert_eq!(
-        state.read_with(cx, |state, _| state.destination()),
+        state.read_with(cx, |s, _| s.destination()),
         Destination::Threads
     );
 }
 
 #[gpui::test]
 fn an_agent_opened_from_the_panels_stands_on_its_lead(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx, reading) = mount_lead_scrolled(cx);
-    shell.update(cx, |shell, cx| shell.go(Destination::Panel, cx));
-    crate::test_frames::draw_settled(cx);
+    shell.update(cx, |s, cx| s.go(Destination::Panel, cx));
+    settle(cx);
     open_agent_served(&shell, &host, "agent-1", cx);
     assert!(cx.debug_bounds(agent_bubble("agent-1")).is_some());
-
-    touch_drag(
-        cx,
-        1,
-        &[
-            (Started, 10., 300., 0),
-            (Moved, 100., 300., 200),
-            (Moved, 200., 300., 200),
-            (Ended, 200., 300., 10),
-        ],
-    );
-    crate::test_frames::draw_settled(cx);
+    swipe_edge(cx);
     assert_eq!(focused(&shell, cx).as_deref(), Some("thread-1"));
     reading.assert_kept(cx);
 }
 
 #[gpui::test]
 fn an_agent_not_opened_from_its_lead_swipes_back_to_it(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_lead_on_phone(cx);
-    let back = cx.debug_bounds("compact-back").expect("the compact Back");
-    cx.simulate_click(back.center(), gpui::Modifiers::default());
-    crate::test_frames::draw_settled(cx);
-
+    tap_settle(
+        cx.debug_bounds("compact-back")
+            .expect("the compact Back")
+            .center(),
+        cx,
+    );
     let store = store_of(&shell, cx);
     serve_agent(&host, "agent-1");
-    store.update(cx, |store, cx| store.show_thread("agent-1".into(), cx));
+    store.update(cx, |s, cx| s.show_thread("agent-1".into(), cx));
     draw(cx);
-    await_restore_update(&shell, cx, |store, _| store.timeline_settled_for("agent-1"));
-    crate::test_frames::draw_settled(cx);
+    await_restore_update(&shell, cx, |s, _| s.timeline_settled_for("agent-1"));
+    settle(cx);
     serve_thread(&host, "thread-1");
-    await_restore_update(&shell, cx, |store, _| {
-        store.timeline_settled_for("thread-1")
-    });
-    crate::test_frames::draw_settled(cx);
-
-    touch_drag(
-        cx,
-        1,
-        &[
-            (Started, 10., 300., 0),
-            (Moved, 100., 300., 200),
-            (Moved, 200., 300., 200),
-            (Ended, 200., 300., 10),
-        ],
-    );
-    crate::test_frames::draw_settled(cx);
+    await_restore_update(&shell, cx, |s, _| s.timeline_settled_for("thread-1"));
+    settle(cx);
+    swipe_edge(cx);
     assert_eq!(focused(&shell, cx).as_deref(), Some("thread-1"));
-    store.read_with(cx, |store, _| assert!(!store.is_thread_open("agent-1")));
+    store.read_with(cx, |s, _| assert!(!s.is_thread_open("agent-1")));
 }

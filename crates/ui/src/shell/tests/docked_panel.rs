@@ -18,62 +18,55 @@ const NOWHERE: Vec<String> = Vec::new();
 
 fn open(store: &Entity<WorkspaceStore>, thread: &str, tab: RightTab, cx: &mut VisualTestContext) {
     store.update(cx, |store, cx| store.toggle_tab_panel_for(thread, tab, cx));
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
 }
 
 fn one_pane(width: f32, cx: &mut VisualTestContext) {
     resize(cx, SIDEBAR_WIDTH + width);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
 }
 
 #[gpui::test]
 fn a_panel_docks_beside_the_conversation_and_leaves_the_keyboard(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     cx.update(|cx| cx.set_reduce_motion(true));
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
     one_pane(ROOMY, cx);
     typing(&shell, cx);
-
     open(&store, "thread-1", RightTab::Plan, cx);
-
     let panel_at = panel(cx);
     assert_eq!(
         typed_reaches(&host, cx),
         ["thread-1"],
         "the composer keeps it"
     );
-
-    cx.simulate_click(panel_at.center(), gpui::Modifiers::default());
-    draw(cx);
+    tap(panel_at.center(), cx);
     assert_eq!(typed_reaches(&host, cx), NOWHERE, "the press takes it");
-    cx.simulate_keystrokes("escape");
-    crate::test_frames::draw_settled(cx);
+    keys("escape", cx);
+    settle(cx);
     assert_eq!(panel_of(&store, "thread-1", cx), Some(RightTab::Plan));
 }
 
 #[gpui::test]
 fn a_narrow_pane_is_covered_and_its_panel_takes_the_keyboard(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let store = store_of(&shell, cx);
     side_by_side(&shell, || serve_thread(&host, "thread-2"), cx);
     cx.update(|_, cx| crate::device::DevicePreferences::set_right_panel_width(Some(320), cx));
     resize(cx, 1440.);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     typing(&shell, cx);
-
     open(&store, "thread-1", RightTab::Plan, cx);
-
     assert_eq!(
         typed_reaches(&host, cx),
         NOWHERE,
         "the panel has the keyboard"
     );
-
-    cx.simulate_keystrokes("escape");
-    crate::test_frames::draw_settled(cx);
+    keys("escape", cx);
+    settle(cx);
     assert_eq!(panel_of(&store, "thread-1", cx), None);
     assert_eq!(cx.debug_bounds("right-panel"), None);
     assert_eq!(typed_reaches(&host, cx), ["thread-1"], "it goes back");
@@ -81,53 +74,48 @@ fn a_narrow_pane_is_covered_and_its_panel_takes_the_keyboard(cx: &mut TestAppCon
 
 #[gpui::test]
 fn an_agent_opened_from_a_covering_panel_closes_it(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_lead_with_agent(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let store = store_of(&shell, cx);
     for (width, expanded) in [(800., false), (2000., true)] {
         resize(cx, width);
-        crate::test_frames::draw_settled(cx);
+        settle(cx);
         open(&store, "thread-1", RightTab::Agents, cx);
         if expanded {
-            store.update(cx, |store, cx| {
-                store.toggle_diff_expanded_for(Some("thread-1"), cx)
-            });
-            crate::test_frames::draw_settled(cx);
+            store.update(cx, |s, cx| s.toggle_diff_expanded_for(Some("thread-1"), cx));
+            settle(cx);
         }
         open_agent_from_panel(&shell, &host, cx);
-        crate::test_frames::draw_settled(cx);
+        settle(cx);
         assert_eq!(panel_of(&store, "thread-1", cx), None, "{width}");
         assert_eq!(cx.debug_bounds("right-panel"), None, "{width}");
         assert!(cx.debug_bounds("chat-side-header").is_some(), "{width}");
-        store.update(cx, |store, cx| store.set_side_thread("thread-1", None, cx));
-        crate::test_frames::draw_settled(cx);
+        store.update(cx, |s, cx| s.set_side_thread("thread-1", None, cx));
+        settle(cx);
         if expanded {
-            store.update(cx, |store, cx| {
-                store.toggle_diff_expanded_for(Some("thread-1"), cx)
-            });
+            store.update(cx, |s, cx| s.toggle_diff_expanded_for(Some("thread-1"), cx));
         }
     }
 }
 
 #[gpui::test]
 fn escape_closes_an_expanded_panel(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, _host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
     one_pane(ROOMY, cx);
     open(&store, "thread-1", RightTab::Plan, cx);
     press_control("diff-expand", cx);
-    crate::test_frames::draw_settled(cx);
-
-    cx.simulate_keystrokes("escape");
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
+    keys("escape", cx);
+    settle(cx);
     assert_eq!(panel_of(&store, "thread-1", cx), None);
 }
 
 #[gpui::test]
 fn a_pane_narrowing_into_cover_hands_the_panel_the_keyboard(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let store = store_of(&shell, cx);
@@ -139,25 +127,20 @@ fn a_pane_narrowing_into_cover_hands_the_panel_the_keyboard(cx: &mut TestAppCont
         ["thread-1"],
         "docked, the composer keeps it"
     );
-
     one_pane(CRAMPED, cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(0), "the panel has it");
     assert_eq!(typed_reaches(&host, cx), NOWHERE, "the composer is covered");
-
     one_pane(ROOMY, cx);
     assert_eq!(typed_reaches(&host, cx), ["thread-1"], "it goes back");
-
-    store.update(cx, |store, cx| {
-        store.close_right_panel_for(Some("thread-1"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
+    store.update(cx, |s, cx| s.close_right_panel_for(Some("thread-1"), cx));
+    settle(cx);
     resize(cx, 2000.);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     side_by_side(&shell, || serve_thread(&host, "thread-2"), cx);
     typing(&shell, cx);
     open(&store, "thread-2", RightTab::Plan, cx);
     resize(cx, 1440.);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     assert_eq!(
         typed_reaches(&host, cx),
         ["thread-1"],

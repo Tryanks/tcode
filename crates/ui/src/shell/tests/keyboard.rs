@@ -4,25 +4,19 @@ use super::*;
 fn navigation_dismisses_mobile_keyboards_but_preserves_explicit_editing_focus(
     cx: &mut TestAppContext,
 ) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     as_mobile(cx);
     resize(cx, 393.);
     let store = store_of(&shell, cx);
     let tap_composer = |cx: &mut VisualTestContext| {
-        crate::test_frames::draw_settled(cx);
-        let card = cx
-            .debug_bounds("composer-card")
-            .expect("the thread's composer");
-        cx.simulate_click(card.center(), gpui::Modifiers::default());
-        draw(cx);
+        settle(cx);
+        click("composer-card", cx);
     };
     let show = |id: &str, cx: &mut VisualTestContext| {
-        store.update(cx, |store, cx| store.show_thread(id.into(), cx));
+        store.update(cx, |s, cx| s.show_thread(id.into(), cx));
         serve_thread(&host, id);
-        await_restore_update(&shell, cx, |store, cx| {
-            !store.chat_loading_for(Some(id), cx)
-        });
+        await_loaded(&shell, id, cx);
         draw(cx);
     };
     let unraised = Vec::<String>::new();
@@ -35,11 +29,9 @@ fn navigation_dismisses_mobile_keyboards_but_preserves_explicit_editing_focus(
             show(id, cx);
             assert_eq!(typed_reaches(&host, cx), unraised, "showing {id}");
         }
-        if shell.read_with(cx, |shell, cx| shell.compact(cx)) {
+        if shell.read_with(cx, |s, cx| s.compact(cx)) {
             tap_composer(cx);
-            cx.update(|window, cx| {
-                shell.update(cx, |shell, cx| assert!(shell.back(window, cx)));
-            });
+            cx.update(|w, cx| shell.update(cx, |s, cx| assert!(s.back(w, cx))));
         }
         draw(cx);
         show("thread-2", cx);
@@ -50,7 +42,7 @@ fn navigation_dismisses_mobile_keyboards_but_preserves_explicit_editing_focus(
             Destination::Settings,
         ] {
             tap_composer(cx);
-            shell.update(cx, |shell, cx| shell.go(destination, cx));
+            shell.update(cx, |s, cx| s.go(destination, cx));
             draw(cx);
             show("thread-2", cx);
             assert_eq!(
@@ -70,52 +62,23 @@ fn navigation_dismisses_mobile_keyboards_but_preserves_explicit_editing_focus(
 
 #[gpui::test]
 fn keyboard_cover_changes_keep_editor_focus_until_explicit_dismissal(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     cx.update(crate::test_client::init);
-    cx.update(crate::window_seam::force_mobile_layout);
+    as_mobile(cx);
     let (shell, host, _, cx) =
         mount_restored_at_width(cx, &["hosts", "threads", "thread"], true, 393., "plan");
     restore_index(&shell, &host, true, cx);
     restore_status(&shell, &host, cx);
-    for (topic, event) in [
-        (
-            Topic::Settings,
-            ServerEvent::SettingsSnapshot(Default::default()),
-        ),
-        (
-            Topic::SessionEvents {
-                session_id: "thread-a".into(),
-            },
-            ServerEvent::SessionSnapshot {
-                total: 0,
-                total_turns: 0,
-                truncated: false,
-                from: 0,
-                end: 0,
-                records: vec![],
-            },
-        ),
-    ] {
-        host.incoming
-            .try_send(
-                encode_line(&HostMessage::Event(EventEnvelope {
-                    request_id: None,
-                    topic,
-                    event,
-                }))
-                .unwrap(),
-            )
-            .unwrap();
-    }
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-a"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
-    let card = cx
-        .debug_bounds("composer-card")
-        .expect("composer on the thread page");
-    cx.simulate_click(card.center(), gpui::Modifiers::default());
-    draw(cx);
+    send_events(
+        &host,
+        vec![
+            ev_settings(Default::default()),
+            ev_snap("thread-a", 0, Vec::new()),
+        ],
+    );
+    await_loaded(&shell, "thread-a", cx);
+    settle(cx);
+    click("composer-card", cx);
     crate::test_frames::occlude(
         cx,
         gpui::Edges {
@@ -130,16 +93,11 @@ fn keyboard_cover_changes_keep_editor_focus_until_explicit_dismissal(cx: &mut Te
     let card = cx
         .debug_bounds("composer-card")
         .expect("composer on the thread page");
-    cx.simulate_click(
-        gpui::point(card.center().x, card.top() - px(40.)),
-        gpui::Modifiers::default(),
-    );
-    draw(cx);
+    tap(gpui::point(card.center().x, card.top() - px(40.)), cx);
     cx.simulate_input(" and more");
     let _ = sent(&host);
-    cx.simulate_click(card.center(), gpui::Modifiers::default());
-    draw(cx);
-    cx.simulate_keystrokes("enter");
+    tap(card.center(), cx);
+    keys("enter", cx);
     draw(cx);
     assert_eq!(
         turns_sent(&host),
@@ -150,27 +108,23 @@ fn keyboard_cover_changes_keep_editor_focus_until_explicit_dismissal(cx: &mut Te
 
 #[gpui::test]
 fn a_subagent_thread_composer_is_its_settings_read_only(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     cx.update(crate::test_client::init);
-    cx.update(crate::window_seam::force_mobile_layout);
+    as_mobile(cx);
     let (shell, host, _, cx) =
         mount_restored_at_width(cx, &["hosts", "threads", "thread"], true, 1200., "plan");
     restore_index(&shell, &host, true, cx);
     restore_status(&shell, &host, cx);
     let show = |cx: &mut VisualTestContext| {
-        shell.update(cx, |shell, cx| shell.go(Destination::Thread, cx));
-        crate::test_frames::draw_settled(cx);
+        shell.update(cx, |s, cx| s.go(Destination::Thread, cx));
+        settle(cx);
     };
     let tap_field = |cx: &mut VisualTestContext| {
         let card = cx.debug_bounds("composer-card").expect("parent composer");
-        cx.simulate_click(
-            gpui::point(card.center().x, card.top() + px(24.)),
-            gpui::Modifiers::default(),
-        );
-        draw(cx);
+        tap(gpui::point(card.center().x, card.top() + px(24.)), cx);
     };
     deliver_thread(&shell, &host, "thread-a", false, cx);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     tap_field(cx);
     cx.simulate_input("parent draft");
     draw(cx);
@@ -206,9 +160,7 @@ fn a_subagent_thread_composer_is_its_settings_read_only(cx: &mut TestAppContext)
             "context-meter",
             "permission-chip",
         ] {
-            let bounds = cx.debug_bounds(selector).expect(selector);
-            cx.simulate_click(bounds.center(), gpui::Modifiers::default());
-            draw(cx);
+            click(selector, cx);
             for pane in ["permission-pane", "context-pane"] {
                 assert!(
                     cx.debug_bounds(pane).is_none(),
@@ -216,20 +168,20 @@ fn a_subagent_thread_composer_is_its_settings_read_only(cx: &mut TestAppContext)
                 );
             }
         }
-        cx.simulate_click(row.center(), gpui::Modifiers::default());
-        cx.simulate_keystrokes("x shift-tab enter");
+        cx.simulate_click(row.center(), Default::default());
+        keys("x shift-tab enter", cx);
         draw(cx);
         assert!(
             sent(&host)
                 .iter()
-                .all(|payload| !matches!(payload, ClientPayload::Command(_))),
+                .all(|p| !matches!(p, ClientPayload::Command(_))),
             "a subagent's composer must not send commands"
         );
     }
     deliver_thread(&shell, &host, "thread-a", false, cx);
     resize(cx, 1200.);
     tap_field(cx);
-    cx.simulate_keystrokes("end x enter");
+    keys("end x enter", cx);
     draw(cx);
     assert_eq!(
         turns_sent(&host),
@@ -240,20 +192,16 @@ fn a_subagent_thread_composer_is_its_settings_read_only(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn a_subagent_thread_keeps_the_keyboard_in_its_pane(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     cx.update(crate::test_client::init);
     let (shell, host, _, cx) =
         mount_restored_at_width(cx, &["hosts", "threads", "thread"], true, 1200., "plan");
     restore_index(&shell, &host, true, cx);
     restore_status(&shell, &host, cx);
     deliver_thread(&shell, &host, "thread-a", false, cx);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     let card = cx.debug_bounds("composer-card").expect("the lead's card");
-    cx.simulate_click(
-        gpui::point(card.center().x, card.top() + px(16.)),
-        gpui::Modifiers::default(),
-    );
-    draw(cx);
+    tap(gpui::point(card.center().x, card.top() + px(16.)), cx);
     assert_eq!(
         typed_reaches(&host, cx),
         ["thread-a"],
@@ -261,24 +209,24 @@ fn a_subagent_thread_keeps_the_keyboard_in_its_pane(cx: &mut TestAppContext) {
     );
 
     deliver_thread(&shell, &host, "child", true, cx);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     sent(&host);
     assert_eq!(
         keyboard_pane(&shell, cx),
         Some(0),
         "the keyboard left the pane"
     );
-    cx.simulate_keystrokes("x y enter");
+    keys("x y enter", cx);
     draw(cx);
     assert!(
         sent(&host)
             .iter()
-            .all(|payload| !matches!(payload, ClientPayload::Command(_))),
+            .all(|p| !matches!(p, ClientPayload::Command(_))),
         "a key on a subagent's thread sent a command"
     );
 
     deliver_thread(&shell, &host, "thread-a", false, cx);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     assert_eq!(
         typed_reaches(&host, cx),
         ["thread-a"],
@@ -288,8 +236,8 @@ fn a_subagent_thread_keeps_the_keyboard_in_its_pane(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn software_keyboard_restored_terminal_does_not_raise_keyboard(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    cx.update(crate::window_seam::force_mobile_layout);
+    let _g = locale();
+    as_mobile(cx);
     let (shell, host, _, cx) = mount_restored_at_width(
         cx,
         &["hosts", "threads", "thread", "panel"],
@@ -300,62 +248,26 @@ fn software_keyboard_restored_terminal_does_not_raise_keyboard(cx: &mut TestAppC
     restore_index(&shell, &host, true, cx);
     let mut status = session_status("thread-a", std::path::Path::new("/project"));
     status.terminal_open = true;
-    host.incoming
-        .try_send(
-            encode_line(&HostMessage::Event(EventEnvelope {
-                request_id: None,
-                topic: Topic::SessionStatus {
-                    session_id: "thread-a".into(),
-                },
-                event: ServerEvent::SessionStatusReplaced(Box::new(status)),
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-    await_restore_update(&shell, cx, |store, cx| {
-        store
-            .chat_active_session_for(Some("thread-a"), cx)
-            .is_some()
+    send_events(&host, vec![ev_status(status)]);
+    await_restore_update(&shell, cx, |s, cx| {
+        s.chat_active_session_for(Some("thread-a"), cx).is_some()
     });
-    host.incoming
-        .try_send(
-            encode_line(&HostMessage::Event(EventEnvelope {
-                request_id: None,
-                topic: Topic::Settings,
-                event: ServerEvent::SettingsSnapshot(Default::default()),
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-    host.incoming
-        .try_send(
-            encode_line(&HostMessage::Event(EventEnvelope {
-                request_id: None,
-                topic: Topic::SessionEvents {
-                    session_id: "thread-a".into(),
-                },
-                event: ServerEvent::SessionSnapshot {
-                    total: 0,
-                    total_turns: 0,
-                    truncated: false,
-                    from: 0,
-                    end: 0,
-                    records: vec![],
-                },
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-a"), cx)
-    });
-    assert!(store_of(&shell, cx).read_with(cx, |store, _| {
-        store.panel_state_for(Some("thread-a")).terminal_open
-    }));
-    crate::test_frames::draw_settled(cx);
-    cx.update(|window, cx| {
+    send_events(
+        &host,
+        vec![
+            ev_settings(Default::default()),
+            ev_snap("thread-a", 0, Vec::new()),
+        ],
+    );
+    await_loaded(&shell, "thread-a", cx);
+    assert!(
+        store_of(&shell, cx)
+            .read_with(cx, |s, _| s.panel_state_for(Some("thread-a")).terminal_open)
+    );
+    settle(cx);
+    cx.update(|w, cx| {
         assert!(
-            window.focused(cx).is_none(),
+            w.focused(cx).is_none(),
             "a restored terminal must not steal focus after navigation has blurred"
         )
     });
@@ -363,81 +275,34 @@ fn software_keyboard_restored_terminal_does_not_raise_keyboard(cx: &mut TestAppC
 
 #[gpui::test]
 fn timeline_selection_copies_without_focusing_the_composer(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount(cx);
-    cx.update(|window, _| window.activate_window());
+    cx.update(|w, _| w.activate_window());
     let session = "thread-1";
     let cwd = std::path::Path::new("/tmp/tcode-selection");
-    let records: Vec<agent::AgentEvent> = vec![
-        agent::AgentEvent::TurnStarted {
-            turn_id: "turn-1".into(),
-        },
-        agent::AgentEvent::ItemCompleted(agent::ThreadItem {
-            id: "answer".into(),
-            parent_item_id: None,
-            content: agent::ItemContent::AssistantMessage {
-                text: "Selectable answer alpha beta gamma".into(),
-                summarized: false,
-            },
-        }),
-        agent::AgentEvent::TurnCompleted {
-            turn_id: "turn-1".into(),
-            status: agent::TurnStatus::Completed,
-            usage: None,
-        },
+    let records = vec![
+        turn_start("turn-1"),
+        msg_done("answer", "Selectable answer alpha beta gamma"),
+        turn_done("turn-1"),
     ];
-    let mut meta =
-        tcode_core::project::SessionMeta::new(agent::ProviderKind::ClaudeCode, cwd.into(), None);
-    meta.id = session.into();
-    for (topic, event) in [
-        (
-            Topic::Settings,
-            ServerEvent::SettingsSnapshot(Default::default()),
-        ),
-        (
-            Topic::Index,
-            ServerEvent::IndexSnapshot(IndexSnapshot {
-                summary: Default::default(),
-                sessions: vec![meta],
-                projects: Vec::new(),
-            }),
-        ),
-        (
-            Topic::SessionStatus {
-                session_id: session.into(),
-            },
-            ServerEvent::SessionStatusReplaced(Box::new(session_status(session, cwd))),
-        ),
-        (
-            Topic::SessionEvents {
-                session_id: session.into(),
-            },
-            ServerEvent::SessionSnapshot {
-                total: 0,
-                total_turns: 0,
-                truncated: false,
-                from: 0,
-                end: records.len() as u64,
-                records: records.into_iter().map(Into::into).collect(),
-            },
-        ),
-    ] {
-        host.incoming
-            .try_send(
-                encode_line(&HostMessage::Event(EventEnvelope {
-                    request_id: None,
-                    topic,
-                    event,
-                }))
-                .unwrap(),
-            )
-            .unwrap();
-    }
-    let store = store_of(&shell, cx);
-    store.update(cx, |store, cx| store.show_thread(session.into(), cx));
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some(session), cx)
-    });
+    let meta = meta_for(
+        agent::ProviderKind::ClaudeCode,
+        &cwd.to_string_lossy(),
+        None,
+        session,
+        0,
+    );
+    send_events(
+        &host,
+        vec![
+            ev_settings(Default::default()),
+            ev_index(vec![meta], Vec::new()),
+            ev_status(session_status(session, cwd)),
+            ev_snap(session, 0, records),
+        ],
+    );
+    store_of(&shell, cx).update(cx, |s, cx| s.show_thread(session.into(), cx));
+    await_loaded(&shell, session, cx);
     resize(cx, 1200.);
     let text = cx
         .debug_bounds("markdown-block-0")
@@ -454,9 +319,9 @@ fn timeline_selection_copies_without_focusing_the_composer(cx: &mut TestAppConte
             }
             cx.simulate_mouse_up(to, MouseButton::Left, none);
             draw(cx);
-            cx.simulate_keystrokes("secondary-c");
+            keys("secondary-c", cx);
             draw(cx);
-            cx.read_from_clipboard().and_then(|item| item.text())
+            cx.read_from_clipboard().and_then(|i| i.text())
         };
 
     assert_eq!(
@@ -469,8 +334,7 @@ fn timeline_selection_copies_without_focusing_the_composer(cx: &mut TestAppConte
     cx.simulate_mouse_up(at(30.), MouseButton::Left, none);
     draw(cx);
     assert_eq!(typed_reaches(&host, cx), Vec::<String>::new(), "a press");
-    let card = cx.debug_bounds("composer-card").expect("the composer");
-    cx.simulate_click(card.center(), none);
+    click("composer-card", cx);
     assert_eq!(
         typed_reaches(&host, cx),
         [session],
@@ -482,53 +346,39 @@ fn timeline_selection_copies_without_focusing_the_composer(cx: &mut TestAppConte
 fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams(
     cx: &mut TestAppContext,
 ) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount(cx);
-    cx.update(|window, cx| {
-        window.activate_window();
+    cx.update(|w, cx| {
+        w.activate_window();
         cx.set_reduce_motion(true);
     });
     let session = "thread-1";
     let cwd = std::path::Path::new("/tmp/tcode-selection");
-    let answer = |id: &str, text: String| {
-        agent::AgentEvent::ItemCompleted(agent::ThreadItem {
-            id: id.into(),
-            parent_item_id: None,
-            content: agent::ItemContent::AssistantMessage {
-                text,
-                summarized: false,
-            },
-        })
-    };
     let streamed = |id: &str, text: String| agent::AgentEvent::Delta {
         item_id: id.into(),
         kind: agent::DeltaKind::AssistantText,
         text,
     };
-    let records: Vec<agent::AgentEvent> = vec![
-        agent::AgentEvent::TurnStarted {
-            turn_id: "turn-1".into(),
-        },
-        answer(
+    let records = vec![
+        turn_start("turn-1"),
+        msg_done(
             "finished",
-            format!(
+            &format!(
                 "Done.\n\nselectable {}",
                 "words of the finished answer ".repeat(12)
             ),
         ),
-        agent::AgentEvent::TurnCompleted {
-            turn_id: "turn-1".into(),
-            status: agent::TurnStatus::Completed,
-            usage: None,
-        },
-        agent::AgentEvent::TurnStarted {
-            turn_id: "turn-2".into(),
-        },
+        turn_done("turn-1"),
+        turn_start("turn-2"),
         streamed("streaming", "The next answer arrives. ".repeat(20)),
     ];
-    let mut meta =
-        tcode_core::project::SessionMeta::new(agent::ProviderKind::ClaudeCode, cwd.into(), None);
-    meta.id = session.into();
+    let meta = meta_for(
+        agent::ProviderKind::ClaudeCode,
+        &cwd.to_string_lossy(),
+        None,
+        session,
+        0,
+    );
     let mut status = session_status(session, cwd);
     status.activity.working = true;
     status.activity.turn_running = true;
@@ -539,44 +389,14 @@ fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams(
     send_events(
         &host,
         vec![
-            (
-                Topic::Settings,
-                ServerEvent::SettingsSnapshot(Default::default()),
-            ),
-            (
-                Topic::Index,
-                ServerEvent::IndexSnapshot(IndexSnapshot {
-                    summary: Default::default(),
-                    sessions: vec![meta],
-                    projects: Vec::new(),
-                }),
-            ),
-            (
-                Topic::SessionStatus {
-                    session_id: session.into(),
-                },
-                ServerEvent::SessionStatusReplaced(Box::new(status)),
-            ),
-            (
-                Topic::SessionEvents {
-                    session_id: session.into(),
-                },
-                ServerEvent::SessionSnapshot {
-                    total: records.len() as u64,
-                    total_turns: 2,
-                    truncated: false,
-                    from: 0,
-                    end: records.len() as u64,
-                    records: records.into_iter().map(Into::into).collect(),
-                },
-            ),
+            ev_settings(Default::default()),
+            ev_index(vec![meta], Vec::new()),
+            ev_status(status),
+            ev_snap(session, 2, records),
         ],
     );
-    let store = store_of(&shell, cx);
-    store.update(cx, |store, cx| store.show_thread(session.into(), cx));
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some(session), cx)
-    });
+    store_of(&shell, cx).update(cx, |s, cx| s.show_thread(session.into(), cx));
+    await_loaded(&shell, session, cx);
     cx.simulate_resize(size(px(1200.), px(680.)));
     draw(cx);
     let text = cx
@@ -590,15 +410,18 @@ fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams(
     );
     let copy = |cx: &mut VisualTestContext| {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
-        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-            "cmd-c"
-        } else {
-            "ctrl-c"
-        });
+        keys(
+            if cfg!(target_os = "macos") {
+                "cmd-c"
+            } else {
+                "ctrl-c"
+            },
+            cx,
+        );
         draw(cx);
         cx.read_from_clipboard()
-            .and_then(|item| item.text())
-            .filter(|text| !text.is_empty())
+            .and_then(|i| i.text())
+            .filter(|t| !t.is_empty())
     };
     cx.simulate_mouse_down(from, MouseButton::Left, none);
     draw(cx);
@@ -607,30 +430,28 @@ fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams(
     cx.simulate_mouse_up(to, MouseButton::Left, none);
     draw(cx);
     let still = copy(cx);
-    assert!(still.as_deref().is_some_and(|text| text.starts_with("sel")));
+    assert!(still.as_deref().is_some_and(|t| t.starts_with("sel")));
 
     cx.simulate_mouse_down(from, MouseButton::Left, none);
     draw(cx);
     for step in 1..=8 {
         send_events(
             &host,
-            vec![(
-                Topic::SessionEvents {
-                    session_id: session.into(),
-                },
-                ServerEvent::SessionEvent(
-                    streamed(
-                        "streaming",
-                        format!("arrived {step} {}", "and more ".repeat(12)),
-                    )
-                    .into(),
+            vec![ev_agent(
+                session,
+                streamed(
+                    "streaming",
+                    format!("arrived {step} {}", "and more ".repeat(12)),
                 ),
             )],
         );
         cx.run_until_parked();
         cx.run_until_parked();
-        let at = from + (to - from) * (step as f32 / 8.);
-        cx.simulate_mouse_move(at, Some(MouseButton::Left), none);
+        cx.simulate_mouse_move(
+            from + (to - from) * (step as f32 / 8.),
+            Some(MouseButton::Left),
+            none,
+        );
         draw(cx);
     }
     cx.simulate_mouse_up(to, MouseButton::Left, none);
@@ -640,20 +461,20 @@ fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams(
 
 #[gpui::test]
 fn a_click_in_the_thread_pane_focuses_the_composer_only_on_desktop(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (_shell, host, cx) = mount_panes(cx);
     resize(cx, 1200.);
     let timeline = gpui::point(px(700.), px(300.));
     for mobile in [false, true] {
-        cx.update(|window, cx| {
+        cx.update(|w, cx| {
             if mobile {
                 crate::window_seam::force_mobile_layout(cx);
             }
-            window.blur(cx);
+            w.blur(cx);
         });
         draw(cx);
-        cx.simulate_mouse_down(timeline, MouseButton::Left, gpui::Modifiers::default());
-        cx.simulate_mouse_up(timeline, MouseButton::Left, gpui::Modifiers::default());
+        cx.simulate_mouse_down(timeline, MouseButton::Left, Default::default());
+        cx.simulate_mouse_up(timeline, MouseButton::Left, Default::default());
         draw(cx);
         let reached: &[&str] = if mobile { &[] } else { &["thread-1"] };
         assert_eq!(typed_reaches(&host, cx), reached, "mobile: {mobile}");
@@ -662,51 +483,51 @@ fn a_click_in_the_thread_pane_focuses_the_composer_only_on_desktop(cx: &mut Test
 
 #[gpui::test]
 fn a_focused_control_keeps_the_keyboard_through_a_zoom_and_a_compact_flip(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     serve_running_command(&host);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     click_command(cx);
-    cx.simulate_keystrokes("secondary-d");
-    crate::test_frames::draw_settled(cx);
-    cx.simulate_keystrokes("secondary-alt-left");
-    crate::test_frames::draw_settled(cx);
+    keys("secondary-d", cx);
+    settle(cx);
+    keys("secondary-alt-left", cx);
+    settle(cx);
     let _ = sent(&host);
-    cx.update(|window, cx| window.focus_prev(cx));
-    cx.simulate_keystrokes("shift");
-    crate::test_frames::draw_settled(cx);
+    cx.update(|w, cx| w.focus_prev(cx));
+    keys("shift", cx);
+    settle(cx);
     let focused = cx
-        .update(|window, cx| window.focused(cx))
+        .update(|w, cx| w.focused(cx))
         .expect("the header holds the keyboard");
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
     let still = |what: &str, cx: &mut VisualTestContext| {
         assert_eq!(
-            cx.update(|window, cx| window.focused(cx)).as_ref(),
+            cx.update(|w, cx| w.focused(cx)).as_ref(),
             Some(&focused),
             "{what}: the header lost the keyboard"
         );
     };
 
-    cx.simulate_keystrokes("secondary-shift-enter");
-    crate::test_frames::draw_settled(cx);
+    keys("secondary-shift-enter", cx);
+    settle(cx);
     assert!(cx.debug_bounds("zoomed-pane").is_some());
     still("zoomed", cx);
-    cx.simulate_keystrokes("secondary-shift-enter");
-    crate::test_frames::draw_settled(cx);
+    keys("secondary-shift-enter", cx);
+    settle(cx);
     assert!(cx.debug_bounds("zoomed-pane").is_none());
     still("back in its slot", cx);
 
     as_mobile(cx);
     cx.simulate_resize(size(px(899.), px(800.)));
-    crate::test_frames::draw_settled(cx);
-    shell.read_with(cx, |shell, cx| assert!(shell.compact(cx)));
+    settle(cx);
+    shell.read_with(cx, |s, cx| assert!(s.compact(cx)));
     still("compact", cx);
 }
 
 #[gpui::test]
 fn a_question_answer_field_stays_above_the_keyboard(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (_shell, host, cx) = mount_panes(cx);
     as_mobile(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
@@ -738,13 +559,10 @@ fn a_question_answer_field_stays_above_the_keyboard(cx: &mut TestAppContext) {
         delivery: agent::UserInputDelivery::Blocking,
     });
     scenes::serve_log(&host, status, vec![scenes::started()]);
-    crate::test_frames::draw_settled(cx);
-    let bounds = |selector: &'static str, cx: &mut VisualTestContext| {
-        cx.debug_bounds(selector).expect(selector)
-    };
+    settle(cx);
+    let bounds = |sel: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(sel).expect(sel);
     let field = bounds("ui-custom-answer", cx);
-    cx.simulate_click(field.center(), gpui::Modifiers::default());
-    draw(cx);
+    tap(field.center(), cx);
     crate::test_frames::occlude(
         cx,
         gpui::Edges {
@@ -753,11 +571,13 @@ fn a_question_answer_field_stays_above_the_keyboard(cx: &mut TestAppContext) {
             ..Default::default()
         },
     );
-    crate::test_frames::draw_settled(cx);
-    let shown = cx.update(|window, _| window.fully_visible_bounds());
-    let panels = bounds("composer-panels", cx);
-    let field = bounds("ui-custom-answer", cx);
-    let card = bounds("composer-card", cx);
+    settle(cx);
+    let shown = cx.update(|w, _| w.fully_visible_bounds());
+    let (panels, field, card) = (
+        bounds("composer-panels", cx),
+        bounds("ui-custom-answer", cx),
+        bounds("composer-card", cx),
+    );
     assert!(
         panels.top() >= shown.top() && card.bottom() <= shown.bottom(),
         "the composer is drawn in what the keyboard leaves: {panels:?} and {card:?} in {shown:?}"
@@ -767,9 +587,11 @@ fn a_question_answer_field_stays_above_the_keyboard(cx: &mut TestAppContext) {
         "the answer field is in view in its panels: {field:?} in {panels:?}"
     );
     cx.simulate_input("one\ntwo\nthree");
-    crate::test_frames::draw_settled(cx);
-    let grown = bounds("ui-custom-answer", cx);
-    let panels = bounds("composer-panels", cx);
+    settle(cx);
+    let (grown, panels) = (
+        bounds("ui-custom-answer", cx),
+        bounds("composer-panels", cx),
+    );
     assert!(
         grown.size.height > field.size.height,
         "the field shows every line of the answer: {grown:?} after {field:?}"

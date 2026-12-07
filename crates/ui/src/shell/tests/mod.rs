@@ -4,8 +4,7 @@ use gpui::{TestAppContext, VisualTestContext, size};
 use tcode_client::host::Transport;
 
 use tcode_protocol::{
-    ClientPayload, Command, EventEnvelope, HostMessage, IndexSnapshot, ServerEvent, Topic,
-    decode_client_line, encode_line,
+    ClientPayload, Command, IndexSnapshot, ServerEvent, Topic, decode_client_line,
 };
 
 use super::*;
@@ -83,6 +82,40 @@ fn mount_restored_at_width<'a>(
     mount_restored_with_outbox(cx, history, machine_exists, width, panel, None)
 }
 
+fn open_shell_window(
+    width: Option<f32>,
+    cx: &mut TestAppContext,
+    setup: impl FnOnce(&mut Window, &mut Context<AppShell>) -> AppShell + 'static,
+) -> (Entity<AppShell>, &mut VisualTestContext) {
+    let mounted = Rc::new(RefCell::new(None));
+    let capture = mounted.clone();
+    let build = move |window: &mut Window, cx: &mut Context<gpui_base::Root>| {
+        let shell = cx.new(|cx| setup(window, cx));
+        *capture.borrow_mut() = Some(shell.clone());
+        gpui_base::Root::new(shell, window, cx)
+    };
+    let cx = match width {
+        Some(w) => {
+            let window = cx.open_window(size(px(w), px(852.)), build);
+            VisualTestContext::from_window(window.into(), cx).into_mut()
+        }
+        None => cx.add_window_view(build).1,
+    };
+    let shell = mounted.borrow_mut().take().unwrap();
+    (shell, cx)
+}
+
+fn attach_remote_client(client: Rc<TestHost>, cx: &mut TestAppContext) {
+    let client: Rc<dyn ClientHost> = client;
+    cx.update(|cx| {
+        cx.set_global(crate::remote::ClientAttachment::new(
+            client,
+            false,
+            request_host,
+        ))
+    });
+}
+
 fn mount_restored_with_outbox<'a>(
     cx: &'a mut TestAppContext,
     history: &[&str],
@@ -103,10 +136,7 @@ fn mount_restored_with_outbox<'a>(
     let (transport, outgoing, incoming, states) = transport_pair();
     let prefs = tcode_client::host::ClientPreferences {
         navigation: Some(serde_json::json!({
-            "history": history,
-            "host_id": "last-host",
-            "session_id": "thread-a",
-            "panel": panel
+            "history": history, "host_id": "last-host", "session_id": "thread-a", "panel": panel
         })),
         workspace: Some(tcode_client::host::WorkspacePreference {
             scope: Some(tcode_client::host::WorkspaceScope::Host {
@@ -121,15 +151,9 @@ fn mount_restored_with_outbox<'a>(
         ..Default::default()
     };
     let client = returning_client(saved, transport, prefs, machine_exists, outbox);
+    attach_remote_client(client.clone(), cx);
     let setup_client = client.clone();
-    cx.update(|cx| {
-        cx.set_global(crate::remote::ClientAttachment::new(
-            setup_client.clone(),
-            false,
-            request_host,
-        ))
-    });
-    let window = cx.open_window(size(px(width), px(852.)), move |window, cx| {
+    let (shell, cx) = open_shell_window(Some(width), cx, move |window, cx| {
         let state = cx.new(|_| WindowState::default());
         AppShell::new(
             state,
@@ -142,8 +166,6 @@ fn mount_restored_with_outbox<'a>(
             cx,
         )
     });
-    let shell = window.root(cx).unwrap();
-    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
     if let Some(store) = shell.read_with(cx, |shell, cx| shell.store(cx)) {
         crate::store::tests::seed_full_scope(&store, &incoming, Vec::new(), cx);
     }
@@ -292,38 +314,24 @@ fn mount_workspace(
         .iter()
         .map(|host| {
             (
-                HostKey::Remote(host.host_id.clone()),
+                remote(&host.host_id),
                 WorkspaceHost::offer(&client, &host.host_id, cx),
             )
         })
         .collect();
-    let setup_client: Rc<dyn ClientHost> = client.clone();
-    cx.update(|cx| {
-        cx.set_global(crate::remote::ClientAttachment::new(
-            setup_client.clone(),
-            false,
-            request_host,
-        ))
-    });
-    let mounted = Rc::new(RefCell::new(None));
-    let capture = mounted.clone();
-    let (_, cx) = cx.add_window_view(move |window, cx| {
+    attach_remote_client(client.clone(), cx);
+    let (shell, cx) = open_shell_window(None, cx, |window, cx| {
         let window_state = cx.new(|_| WindowState::default());
-        let shell = cx.new(|cx| {
-            AppShell::new(
-                window_state,
-                ShellSetup {
-                    restore_navigation: true,
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
-        *capture.borrow_mut() = Some(shell.clone());
-        gpui_base::Root::new(shell, window, cx)
+        AppShell::new(
+            window_state,
+            ShellSetup {
+                restore_navigation: true,
+                ..Default::default()
+            },
+            window,
+            cx,
+        )
     });
-    let shell: Entity<AppShell> = mounted.borrow_mut().take().unwrap();
     cx.update(|window, cx| {
         window.activate_window();
         set_back_target(window.window_handle(), &shell, cx);
@@ -379,26 +387,15 @@ fn a_thread_of_a_beside_b(
 ) {
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), width);
     cx.update(|_, cx| crate::shortcut::init(cx));
-    let (a, b) = (
-        store_on(&shell, "host-a", cx),
-        store_on(&shell, "host-b", cx),
-    );
-    for (host, store) in [("host-a", &a), ("host-b", &b)] {
-        hosts[&HostKey::Remote(host.into())].come_up(store, Vec::new(), None, cx);
-    }
     for host in ["host-a", "host-b"] {
-        send_events(
-            &hosts[&HostKey::Remote(host.into())].host,
-            vec![panes_index(&[])],
-        );
+        hosts[&remote(host)].come_up(&store_on(&shell, host, cx), Vec::new(), None, cx);
+        send_events(&hosts[&remote(host)].host, vec![panes_index(&[])]);
     }
-    serve_thread(&hosts[&HostKey::Remote("host-a".into())].host, "thread-1");
-    a.update(cx, |store, cx| store.show_thread("thread-1".into(), cx));
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-1"), cx)
-    });
+    serve_thread(&hosts[&remote("host-a")].host, "thread-1");
+    store_on(&shell, "host-a", cx).update(cx, |s, cx| s.show_thread("thread-1".into(), cx));
+    await_loaded(&shell, "thread-1", cx);
     cx.run_until_parked();
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     (shell, hosts, cx)
 }
 
@@ -486,18 +483,14 @@ fn threads_in_a_project(hosts: &HashMap<HostKey, WorkspaceHost>, cx: &mut Visual
 }
 
 fn search_palette(shell: &Entity<AppShell>, query: &str, cx: &mut VisualTestContext) {
-    shell
-        .read_with(cx, |shell, _| shell.window_state())
-        .update(cx, |state, cx| state.open_palette(cx));
-    crate::test_frames::draw_settled(cx);
+    open_command_palette(shell, cx);
+    settle(cx);
     cx.simulate_input(query);
     draw(cx);
 }
 
 fn click(selector: &'static str, cx: &mut VisualTestContext) {
-    let at = cx.debug_bounds(selector).expect(selector).center();
-    cx.simulate_click(at, gpui::Modifiers::default());
-    draw(cx);
+    tap(cx.debug_bounds(selector).expect(selector).center(), cx);
 }
 
 fn heard(host: &WorkspaceHost, cx: &mut VisualTestContext) {
@@ -589,31 +582,25 @@ fn restore_index(
         Vec::new(),
         cx,
     );
-    let mut meta =
-        tcode_core::project::SessionMeta::new(agent::ProviderKind::Codex, "/project".into(), None);
-    meta.id = "thread-a".into();
+    let sessions = present
+        .then(|| codex_meta("/project", "thread-a", 0))
+        .into_iter()
+        .collect();
     push_event(
         &host.incoming,
         Topic::Index,
-        ServerEvent::IndexSnapshot(IndexSnapshot {
-            summary: Default::default(),
-            sessions: if present { vec![meta] } else { Vec::new() },
-            projects: Vec::new(),
-        }),
+        ev_index(sessions, Vec::new()).1,
     );
     await_restore_update(shell, cx, |store, _| store.index_hydrated());
 }
 
 fn restore_status(shell: &Entity<AppShell>, host: &MountedShell, cx: &mut VisualTestContext) {
-    push_event(
-        &host.incoming,
-        Topic::SessionStatus {
-            session_id: "thread-a".into(),
-        },
-        ServerEvent::SessionStatusReplaced(Box::new(session_status(
+    send_events(
+        host,
+        vec![ev_status(session_status(
             "thread-a",
             std::path::Path::new("/project"),
-        ))),
+        ))],
     );
     await_restore_update(shell, cx, |store, cx| {
         store
@@ -627,30 +614,15 @@ fn restore_settings_and_events(
     host: &MountedShell,
     cx: &mut VisualTestContext,
 ) {
-    let settings = tcode_core::settings::Settings {
-        language: Some(crate::LANGUAGE_ENGLISH.into()),
-        ..Default::default()
-    };
     send_events(
         host,
         vec![
-            (Topic::Settings, ServerEvent::SettingsSnapshot(settings)),
-            (
-                Topic::SessionPlan {
-                    session_id: "thread-a".into(),
-                },
-                ServerEvent::SessionPlanReplaced(tcode_protocol::SessionPlan {
-                    session_id: "thread-a".into(),
-                    steps: Vec::new(),
-                    explanation: None,
-                }),
-            ),
-            (
-                Topic::SessionEvents {
-                    session_id: "thread-a".into(),
-                },
-                empty_snapshot(),
-            ),
+            ev_settings(tcode_core::settings::Settings {
+                language: Some(crate::LANGUAGE_ENGLISH.into()),
+                ..Default::default()
+            }),
+            ev_plan("thread-a"),
+            ev_snap("thread-a", 0, Vec::new()),
         ],
     );
     await_restore_update(shell, cx, |store, _| store.baseline_ready());
@@ -663,12 +635,13 @@ fn deliver_thread(
     subagent: bool,
     cx: &mut VisualTestContext,
 ) {
-    let mut meta = tcode_core::project::SessionMeta::new(
+    let mut meta = meta_for(
         agent::ProviderKind::Codex,
-        "/project".into(),
-        Some("child-model".into()),
+        "/project",
+        Some("child-model"),
+        session,
+        0,
     );
-    meta.id = session.into();
     meta.native_subagent = subagent.then(|| "spawn-1".into());
     let mut status = session_status(session, std::path::Path::new("/project"));
     status.requested_model = meta.model.clone();
@@ -704,45 +677,19 @@ fn deliver_thread(
     send_events(
         host,
         vec![
-            (
-                Topic::Settings,
-                ServerEvent::SettingsSnapshot(Default::default()),
-            ),
+            ev_settings(Default::default()),
             (
                 Topic::Index,
                 ServerEvent::IndexUpsertSession(Box::new(meta)),
             ),
-            (
-                Topic::SessionStatus {
-                    session_id: session.into(),
-                },
-                ServerEvent::SessionStatusReplaced(Box::new(status)),
-            ),
-            (
-                Topic::SessionPlan {
-                    session_id: session.into(),
-                },
-                ServerEvent::SessionPlanReplaced(tcode_protocol::SessionPlan {
-                    session_id: session.into(),
-                    steps: Vec::new(),
-                    explanation: None,
-                }),
-            ),
-            (
-                Topic::SessionEvents {
-                    session_id: session.into(),
-                },
-                empty_snapshot(),
-            ),
+            ev_status(status),
+            ev_plan(session),
+            ev_snap(session, 0, Vec::new()),
         ],
     );
     await_restore_update(shell, cx, |store, cx| {
         !store.chat_loading_for(Some(session), cx) && store.timeline_settled_for(session)
     });
-}
-
-fn empty_snapshot() -> ServerEvent {
-    snapshot(0, Vec::new())
 }
 
 fn snapshot(turns: u64, records: Vec<tcode_core::session::StoredEvent>) -> ServerEvent {
@@ -777,21 +724,12 @@ fn mount_panes_with(
     resize(cx, 2000.);
     send_events(
         &host,
-        vec![
-            (
-                Topic::Settings,
-                ServerEvent::SettingsSnapshot(Default::default()),
-            ),
-            panes_index(&[]),
-        ],
+        vec![ev_settings(Default::default()), panes_index(&[])],
     );
     serve_thread(&host, "thread-1");
-    let store = store_of(&shell, cx);
-    store.update(cx, |store, cx| store.show_thread("thread-1".into(), cx));
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-1"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
+    store_of(&shell, cx).update(cx, |store, cx| store.show_thread("thread-1".into(), cx));
+    await_loaded(&shell, "thread-1", cx);
+    settle(cx);
     (shell, host, cx)
 }
 
@@ -810,8 +748,8 @@ fn serve_and_load(
     cx: &mut VisualTestContext,
 ) {
     serve_thread(host, id);
-    await_restore_update(shell, cx, |store, cx| !store.chat_loading_for(Some(id), cx));
-    crate::test_frames::draw_settled(cx);
+    await_loaded(shell, id, cx);
+    settle(cx);
 }
 
 fn open_agent_in(
@@ -851,39 +789,17 @@ fn add_threads(
 
 fn panes_index(archived: &[&str]) -> (Topic, ServerEvent) {
     let sessions = [("thread-1", 2), ("thread-2", 1)].map(|(id, updated_at)| {
-        let mut meta = tcode_core::project::SessionMeta::new(
-            agent::ProviderKind::Codex,
-            PANES_CWD.into(),
-            None,
-        );
-        meta.id = id.into();
-        meta.title = id.into();
-        meta.updated_at = updated_at;
+        let mut meta = codex_meta(PANES_CWD, id, updated_at);
         meta.archived_at = archived.contains(&id).then_some(3);
         meta
     });
-    (
-        Topic::Index,
-        ServerEvent::IndexSnapshot(IndexSnapshot {
-            summary: Default::default(),
-            sessions: sessions.to_vec(),
-            projects: Vec::new(),
-        }),
-    )
+    ev_index(sessions.to_vec(), Vec::new())
 }
 
 fn serve_status(host: &MountedShell, id: &str, draft: bool) {
     let mut status = session_status(id, std::path::Path::new(PANES_CWD));
     status.draft = draft;
-    send_events(
-        host,
-        vec![(
-            Topic::SessionStatus {
-                session_id: id.into(),
-            },
-            ServerEvent::SessionStatusReplaced(Box::new(status)),
-        )],
-    );
+    send_events(host, vec![ev_status(status)]);
 }
 
 #[cfg(preview_backend)]
@@ -928,15 +844,7 @@ fn render_preview_here(host: &MountedShell, id: &str, cx: &mut VisualTestContext
 
 fn serve_thread(host: &MountedShell, id: &str) {
     serve_status(host, id, false);
-    send_events(
-        host,
-        vec![(
-            Topic::SessionEvents {
-                session_id: id.into(),
-            },
-            empty_snapshot(),
-        )],
-    );
+    send_events(host, vec![ev_snap(id, 0, Vec::new())]);
 }
 
 fn pane_threads(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<Option<String>> {
@@ -984,11 +892,7 @@ fn answer_draft(
 ) {
     ack_draft(host, draft);
     await_restore_update(shell, cx, |store, _| store.is_thread_open(draft));
-    serve_thread(host, draft);
-    await_restore_update(shell, cx, |store, cx| {
-        !store.chat_loading_for(Some(draft), cx)
-    });
-    draw(cx);
+    serve_and_load(shell, host, draft, cx);
 }
 
 fn ack_draft(host: &MountedShell, draft: &str) {
@@ -1042,46 +946,17 @@ fn only_pane(shell: &Entity<AppShell>, cx: &VisualTestContext) -> gpui::Bounds<P
 
 #[cfg(not(target_os = "windows"))]
 fn serve_spawning(host: &MountedShell, id: &str, spawns: &[&str]) {
-    let records: Vec<tcode_core::session::StoredEvent> = [
-        agent::AgentEvent::TurnStarted {
-            turn_id: format!("{id}-turn"),
-        },
-        agent::AgentEvent::ItemCompleted(agent::ThreadItem {
-            id: format!("{id}-ask"),
-            parent_item_id: None,
-            content: agent::ItemContent::UserMessage {
-                text: "Look around".into(),
-                attachments: vec![],
-            },
-        }),
-    ]
-    .into_iter()
-    .chain(spawns.iter().map(|spawn| {
-        agent::AgentEvent::ItemStarted(agent::ThreadItem {
-            id: (*spawn).into(),
-            parent_item_id: None,
-            content: agent::ItemContent::Subagent {
-                agent_type: "explore".into(),
-                description: format!("Survey for {spawn}"),
-                status: agent::ItemStatus::InProgress,
-                summary: None,
-                model: None,
-                effort: None,
-            },
-        })
-    }))
-    .map(Into::into)
-    .collect();
-    serve_status(host, id, false);
-    send_events(
-        host,
-        vec![(
-            Topic::SessionEvents {
-                session_id: id.into(),
-            },
-            snapshot(1, records),
-        )],
+    let mut events = vec![
+        turn_start(&format!("{id}-turn")),
+        user_done(&format!("{id}-ask"), "Look around"),
+    ];
+    events.extend(
+        spawns
+            .iter()
+            .map(|s| subagent_started(s, &format!("Survey for {s}"))),
     );
+    serve_status(host, id, false);
+    send_events(host, vec![ev_snap(id, 1, events)]);
 }
 
 fn mount_lead_with_agent(
@@ -1112,39 +987,19 @@ fn lead_with_agent_index(lead_title: &str) -> (Topic, ServerEvent) {
 
 fn serve_changed_turn(host: &MountedShell, id: &str, file: &str) {
     let turn_id = format!("turn-{file}");
+    let diff = format!(
+        "diff --git a/{file} b/{file}\n--- a/{file}\n+++ b/{file}\n@@ -1 +1 @@\n-fn old() {{}}\n+fn new() {{}}\n"
+    );
     let events = [
-        agent::AgentEvent::TurnStarted {
-            turn_id: turn_id.clone(),
-        },
+        turn_start(&turn_id),
         agent::AgentEvent::TurnChangesUpdated {
             turn_id: turn_id.clone(),
-            changes: agent::file_changes_from_unified_diff(&format!(
-                "diff --git a/{file} b/{file}\n--- a/{file}\n+++ b/{file}\n\
-                     @@ -1 +1 @@\n-fn old() {{}}\n+fn new() {{}}\n",
-            ))
-            .changes,
+            changes: agent::file_changes_from_unified_diff(&diff).changes,
             completeness: agent::ChangeCompleteness::Exact,
         },
-        agent::AgentEvent::TurnCompleted {
-            turn_id,
-            status: agent::TurnStatus::Completed,
-            usage: None,
-        },
+        turn_done(&turn_id),
     ];
-    send_events(
-        host,
-        events
-            .into_iter()
-            .map(|event| {
-                (
-                    Topic::SessionEvents {
-                        session_id: id.into(),
-                    },
-                    ServerEvent::SessionEvent(event.into()),
-                )
-            })
-            .collect(),
-    );
+    send_events(host, events.into_iter().map(|e| ev_agent(id, e)).collect());
 }
 
 fn open_agent_from_panel(
@@ -1177,13 +1032,11 @@ fn press_control(selector: &'static str, cx: &mut VisualTestContext) {
 }
 
 fn choose_from_palette(shell: &Entity<AppShell>, label: &str, cx: &mut VisualTestContext) {
-    shell
-        .read_with(cx, |shell, _| shell.window_state())
-        .update(cx, |state, cx| state.open_palette(cx));
+    open_command_palette(shell, cx);
     draw(cx);
     cx.simulate_input(&format!(">{label}"));
     draw(cx);
-    cx.simulate_keystrokes("enter");
+    keys("enter", cx);
     draw(cx);
 }
 
@@ -1198,14 +1051,12 @@ fn side_by_side(shell: &Entity<AppShell>, serve: impl FnOnce(), cx: &mut VisualT
     cx.simulate_mouse_move(row.center(), None, alt);
     draw(cx);
     cx.simulate_click(row.center(), alt);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     serve();
-    await_restore_update(shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-2"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
-    cx.simulate_keystrokes("secondary-alt-left");
-    crate::test_frames::draw_settled(cx);
+    await_loaded(shell, "thread-2", cx);
+    settle(cx);
+    keys("secondary-alt-left", cx);
+    settle(cx);
     assert_eq!(
         pane_threads(shell, cx),
         [Some("thread-1".into()), Some("thread-2".into())]
@@ -1258,38 +1109,16 @@ fn row_fill(row: &'static str, cx: &mut VisualTestContext) -> f32 {
 }
 
 fn serve_answer(host: &MountedShell, id: &str) {
-    let records: Vec<agent::AgentEvent> = vec![
-        agent::AgentEvent::TurnStarted {
-            turn_id: "turn-1".into(),
-        },
-        agent::AgentEvent::ItemCompleted(agent::ThreadItem {
-            id: "answer".into(),
-            parent_item_id: None,
-            content: agent::ItemContent::AssistantMessage {
-                text: "Selectable answer alpha beta gamma".into(),
-                summarized: false,
-            },
-        }),
-        agent::AgentEvent::TurnCompleted {
-            turn_id: "turn-1".into(),
-            status: agent::TurnStatus::Completed,
-            usage: None,
-        },
-    ];
     send_events(
         host,
-        vec![(
-            Topic::SessionEvents {
-                session_id: id.into(),
-            },
-            ServerEvent::SessionSnapshot {
-                total: 0,
-                total_turns: 0,
-                truncated: false,
-                from: 0,
-                end: records.len() as u64,
-                records: records.into_iter().map(Into::into).collect(),
-            },
+        vec![ev_snap(
+            id,
+            0,
+            vec![
+                turn_start("turn-1"),
+                msg_done("answer", "Selectable answer alpha beta gamma"),
+                turn_done("turn-1"),
+            ],
         )],
     );
 }
@@ -1308,34 +1137,23 @@ fn new_thread_from_projects(
         cx.set_reduce_motion(true);
     });
     cx.simulate_resize(size(px(if compact { 393. } else { 1024. }), px(852.)));
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     let projects: Vec<_> = (0..project_count)
-        .map(|index| tcode_core::project::Project {
-            id: format!("project-{index}"),
-            name: format!("Project {index}"),
-            root: PANES_CWD.into(),
-            quick_chat: false,
-            icon_path: None,
-            permission_defaults: Default::default(),
-            created_at: index as u64,
+        .map(|i| {
+            project(
+                &format!("project-{i}"),
+                &format!("Project {i}"),
+                PANES_CWD,
+                i as u64,
+            )
         })
         .collect();
     let chosen = projects.last().unwrap().id.clone();
     send_events(
         &host,
         vec![
-            (
-                Topic::Settings,
-                ServerEvent::SettingsSnapshot(Default::default()),
-            ),
-            (
-                Topic::Index,
-                ServerEvent::IndexSnapshot(IndexSnapshot {
-                    summary: Default::default(),
-                    sessions: Vec::new(),
-                    projects,
-                }),
-            ),
+            ev_settings(Default::default()),
+            ev_index(Vec::new(), projects),
         ],
     );
     await_restore_update(&shell, cx, |store, _| store.index_hydrated());
@@ -1353,26 +1171,24 @@ fn new_thread_from_projects(
     };
     ack_start_draft(None, "fallback");
     await_restore_update(&shell, cx, |store, _| store.is_thread_open("fallback"));
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
 
     for reopen in [false, true] {
         if reopen && compact {
-            cx.update(|window, cx| {
-                shell.update(cx, |shell, cx| assert!(shell.back(window, cx)));
-            });
-            crate::test_frames::draw_settled(cx);
+            cx.update(|window, cx| shell.update(cx, |shell, cx| assert!(shell.back(window, cx))));
+            settle(cx);
         }
         if compact {
-            let plus = cx
-                .debug_bounds("compact-new-thread")
-                .expect("Threads new-thread button");
-            cx.simulate_click(plus.center(), gpui::Modifiers::default());
+            tap(
+                cx.debug_bounds("compact-new-thread")
+                    .expect("Threads new-thread button")
+                    .center(),
+                cx,
+            );
         } else {
-            shell
-                .read_with(cx, |shell, _| shell.window_state())
-                .update(cx, |state, cx| state.open_palette(cx));
+            open_command_palette(&shell, cx);
         }
-        crate::test_frames::draw_settled(cx);
+        settle(cx);
         if project_count > 1 {
             cx.update(|window, cx| {
                 let palette = &shell.read(cx).palette;
@@ -1389,12 +1205,15 @@ fn new_thread_from_projects(
                     "the palette owns focus so Escape closes it"
                 );
             });
-            let row = cx
-                .debug_bounds("palette-new-thread-project-1")
-                .expect("project choice");
-            cx.simulate_click(row.center(), gpui::Modifiers::default());
+            tap(
+                cx.debug_bounds("palette-new-thread-project-1")
+                    .expect("project choice")
+                    .center(),
+                cx,
+            );
+        } else {
+            draw(cx);
         }
-        draw(cx);
         shell.read_with(cx, |shell, cx| {
             assert!(
                 !shell.window_state.read(cx).palette_open,
@@ -1406,16 +1225,11 @@ fn new_thread_from_projects(
         await_restore_update(&shell, cx, |store, _| store.is_thread_open("draft"));
         serve_thread(&host, "draft");
         serve_status(&host, "draft", true);
-        await_restore_update(&shell, cx, |store, cx| {
-            !store.chat_loading_for(Some("draft"), cx)
-        });
-        crate::test_frames::draw_settled(cx);
+        await_loaded(&shell, "draft", cx);
+        settle(cx);
         shell.read_with(cx, |shell, cx| {
             assert_eq!(
-                shell
-                    .page_thread(cx)
-                    .map(|thread| thread.session_id)
-                    .as_deref(),
+                shell.page_thread(cx).map(|t| t.session_id).as_deref(),
                 Some("draft")
             );
             let state = shell.window_state.read(cx);
@@ -1438,11 +1252,7 @@ fn new_thread_from_projects(
         );
         if mobile {
             let card = cx.debug_bounds("composer-card").expect("draft composer");
-            cx.simulate_click(
-                gpui::point(card.center().x, card.top() + px(24.)),
-                gpui::Modifiers::default(),
-            );
-            draw(cx);
+            tap(gpui::point(card.center().x, card.top() + px(24.)), cx);
             assert_eq!(
                 typed_reaches(&host, cx),
                 ["draft"],
@@ -1455,7 +1265,7 @@ fn new_thread_from_projects(
             };
             for width in rotation {
                 cx.simulate_resize(size(px(width), px(852.)));
-                crate::test_frames::draw_settled(cx);
+                settle(cx);
                 assert_eq!(
                     typed_reaches(&host, cx),
                     ["draft"],
@@ -1529,27 +1339,20 @@ fn mount_with(
         state,
         current_host: None,
     }));
-    let mounted = Rc::new(RefCell::new(None));
-    let capture = mounted.clone();
-    let (_, cx) = cx.add_window_view(move |window, cx| {
+    let (shell, cx) = open_shell_window(None, cx, |window, cx| {
         let window_state = cx.new(|_| WindowState::default());
-        let shell = cx.new(|cx| {
-            AppShell::new(
-                window_state,
-                ShellSetup {
-                    local: Some(Rc::new(move |_| {
-                        Ok(transport.borrow_mut().take().expect("one attachment"))
-                    })),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
-        *capture.borrow_mut() = Some(shell.clone());
-        gpui_base::Root::new(shell, window, cx)
+        AppShell::new(
+            window_state,
+            ShellSetup {
+                local: Some(Rc::new(move |_| {
+                    Ok(transport.borrow_mut().take().expect("one attachment"))
+                })),
+                ..Default::default()
+            },
+            window,
+            cx,
+        )
     });
-    let shell = mounted.borrow_mut().take().unwrap();
     if let Some(store) = shell.read_with(cx, |shell, cx| shell.store(cx)) {
         crate::store::tests::seed_full_scope(&store, &incoming, Vec::new(), cx);
     }
@@ -1563,6 +1366,200 @@ fn mount_with(
         },
         cx,
     )
+}
+
+use crate::test_frames::draw_settled as settle;
+
+fn locale() -> crate::settings::TestLocaleGuard {
+    crate::settings::TestLocaleGuard::acquire()
+}
+
+fn remote(id: &str) -> HostKey {
+    HostKey::Remote(id.into())
+}
+
+fn tap(at: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_click(at, gpui::Modifiers::default());
+    draw(cx);
+}
+
+fn tap_settle(at: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_click(at, gpui::Modifiers::default());
+    settle(cx);
+}
+
+fn keys(seq: &str, cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes(seq);
+}
+
+fn await_loaded(shell: &Entity<AppShell>, id: &str, cx: &mut VisualTestContext) {
+    await_restore_update(shell, cx, |store, cx| !store.chat_loading_for(Some(id), cx));
+}
+
+fn open_command_palette(shell: &Entity<AppShell>, cx: &mut VisualTestContext) {
+    shell
+        .read_with(cx, |shell, _| shell.window_state())
+        .update(cx, |state, cx| state.open_palette(cx));
+}
+
+fn meta_for(
+    provider: agent::ProviderKind,
+    cwd: &str,
+    model: Option<&str>,
+    id: &str,
+    updated_at: u64,
+) -> tcode_core::project::SessionMeta {
+    let mut meta =
+        tcode_core::project::SessionMeta::new(provider, cwd.into(), model.map(Into::into));
+    meta.id = id.into();
+    meta.title = id.into();
+    meta.updated_at = updated_at;
+    meta
+}
+
+fn codex_meta(cwd: &str, id: &str, updated_at: u64) -> tcode_core::project::SessionMeta {
+    meta_for(agent::ProviderKind::Codex, cwd, None, id, updated_at)
+}
+
+fn project(id: &str, name: &str, root: &str, created_at: u64) -> tcode_core::project::Project {
+    tcode_core::project::Project {
+        id: id.into(),
+        name: name.into(),
+        root: root.into(),
+        quick_chat: false,
+        icon_path: None,
+        permission_defaults: Default::default(),
+        created_at,
+    }
+}
+
+fn ev_settings(s: tcode_core::settings::Settings) -> (Topic, ServerEvent) {
+    (Topic::Settings, ServerEvent::SettingsSnapshot(s))
+}
+
+fn ev_index(
+    sessions: Vec<tcode_core::project::SessionMeta>,
+    projects: Vec<tcode_core::project::Project>,
+) -> (Topic, ServerEvent) {
+    (
+        Topic::Index,
+        ServerEvent::IndexSnapshot(IndexSnapshot {
+            summary: Default::default(),
+            sessions,
+            projects,
+        }),
+    )
+}
+
+fn ev_status(status: tcode_protocol::SessionStatus) -> (Topic, ServerEvent) {
+    (
+        Topic::SessionStatus {
+            session_id: status.session_id.clone(),
+        },
+        ServerEvent::SessionStatusReplaced(Box::new(status)),
+    )
+}
+
+fn ev_plan(id: &str) -> (Topic, ServerEvent) {
+    (
+        Topic::SessionPlan {
+            session_id: id.into(),
+        },
+        ServerEvent::SessionPlanReplaced(tcode_protocol::SessionPlan {
+            session_id: id.into(),
+            steps: Vec::new(),
+            explanation: None,
+        }),
+    )
+}
+
+fn ev_snap(id: &str, turns: u64, events: Vec<agent::AgentEvent>) -> (Topic, ServerEvent) {
+    (
+        Topic::SessionEvents {
+            session_id: id.into(),
+        },
+        snapshot(turns, events.into_iter().map(Into::into).collect()),
+    )
+}
+
+fn ev_agent(id: &str, event: agent::AgentEvent) -> (Topic, ServerEvent) {
+    (
+        Topic::SessionEvents {
+            session_id: id.into(),
+        },
+        ServerEvent::SessionEvent(event.into()),
+    )
+}
+
+fn item(id: &str, content: agent::ItemContent) -> agent::ThreadItem {
+    agent::ThreadItem {
+        id: id.into(),
+        parent_item_id: None,
+        content,
+    }
+}
+
+fn turn_start(id: &str) -> agent::AgentEvent {
+    agent::AgentEvent::TurnStarted { turn_id: id.into() }
+}
+
+fn turn_done(id: &str) -> agent::AgentEvent {
+    agent::AgentEvent::TurnCompleted {
+        turn_id: id.into(),
+        status: agent::TurnStatus::Completed,
+        usage: None,
+    }
+}
+
+fn msg_done(id: &str, text: &str) -> agent::AgentEvent {
+    agent::AgentEvent::ItemCompleted(item(
+        id,
+        agent::ItemContent::AssistantMessage {
+            text: text.into(),
+            summarized: false,
+        },
+    ))
+}
+
+fn user_done(id: &str, text: &str) -> agent::AgentEvent {
+    agent::AgentEvent::ItemCompleted(item(
+        id,
+        agent::ItemContent::UserMessage {
+            text: text.into(),
+            attachments: Vec::new(),
+        },
+    ))
+}
+
+fn subagent_started(id: &str, description: &str) -> agent::AgentEvent {
+    agent::AgentEvent::ItemStarted(item(
+        id,
+        agent::ItemContent::Subagent {
+            agent_type: "explore".into(),
+            description: description.into(),
+            status: agent::ItemStatus::InProgress,
+            summary: None,
+            model: None,
+            effort: None,
+        },
+    ))
+}
+
+fn pr_link(number: u64) -> tcode_core::pull_request::ThreadPullRequestLink {
+    tcode_core::pull_request::ThreadPullRequestLink {
+        key: tcode_core::pull_request::PullRequestKey {
+            host: "github.com".into(),
+            repository: "acme/api".into(),
+            number,
+        },
+        source: tcode_core::pull_request::PullRequestSource::Manual,
+        url: String::new(),
+        linked_at: None,
+        snapshot: None,
+        stack: Default::default(),
+        sync_error: None,
+        watch: None,
+    }
 }
 
 fn draw(cx: &mut VisualTestContext) {
@@ -1583,8 +1580,8 @@ fn resize(cx: &mut VisualTestContext, width: f32) {
     draw(cx);
 }
 
-fn as_mobile(cx: &mut VisualTestContext) {
-    cx.update(|_, cx| crate::window_seam::force_mobile_layout(cx));
+fn as_mobile(cx: &mut TestAppContext) {
+    cx.update(crate::window_seam::force_mobile_layout);
 }
 
 fn touch_drag(cx: &mut VisualTestContext, id: u64, steps: &[(gpui::TouchPhase, f32, f32, u64)]) {
@@ -1741,19 +1738,14 @@ fn mount_crowded_thread(
 
 fn ten_agents(status: agent::ItemStatus) -> Vec<agent::AgentEvent> {
     (0..10)
-        .map(|index| {
-            agent::AgentEvent::ItemStarted(agent::ThreadItem {
-                id: format!("agent-{index}"),
-                parent_item_id: None,
-                content: agent::ItemContent::Subagent {
-                    agent_type: "explore".into(),
-                    description: format!("Survey module {index}"),
-                    status,
-                    summary: None,
-                    model: None,
-                    effort: None,
-                },
-            })
+        .map(|i| {
+            let mut ev = subagent_started(&format!("agent-{i}"), &format!("Survey module {i}"));
+            if let agent::AgentEvent::ItemStarted(ref mut item) = ev
+                && let agent::ItemContent::Subagent { status: s, .. } = &mut item.content
+            {
+                *s = status;
+            }
+            ev
         })
         .collect()
 }
@@ -1763,36 +1755,23 @@ fn mount_thread_with(
     events: Vec<agent::AgentEvent>,
 ) -> (Entity<AppShell>, MountedShell, &mut VisualTestContext) {
     let (shell, host, cx) = mount(cx);
-    let mut meta = tcode_core::project::SessionMeta::new(
+    let mut parent = meta_for(
         agent::ProviderKind::ClaudeCode,
-        "/tmp/tcode-compact-panel".into(),
+        "/tmp/tcode-compact-panel",
         None,
+        "thread-0",
+        0,
     );
-    let mut parent = tcode_core::project::SessionMeta::new(
-        agent::ProviderKind::ClaudeCode,
-        "/tmp/tcode-compact-panel".into(),
-        None,
-    );
-    parent.id = "thread-0".into();
     parent.title = "Plan the checkout service retry and timeout policy".into();
-    meta.id = "thread-1".into();
+    let mut meta = meta_for(
+        agent::ProviderKind::ClaudeCode,
+        "/tmp/tcode-compact-panel",
+        None,
+        "thread-1",
+        0,
+    );
     meta.parent_session_id = Some(parent.id.clone());
-    meta.pull_requests = (1..=10)
-        .map(|number| tcode_core::pull_request::ThreadPullRequestLink {
-            key: tcode_core::pull_request::PullRequestKey {
-                host: "github.com".into(),
-                repository: "acme/api".into(),
-                number,
-            },
-            source: tcode_core::pull_request::PullRequestSource::Manual,
-            url: String::new(),
-            linked_at: None,
-            snapshot: None,
-            stack: Default::default(),
-            sync_error: None,
-            watch: None,
-        })
-        .collect();
+    meta.pull_requests = (1..=10).map(pr_link).collect();
     let git = tcode_core::git::GitStatus {
         is_repo: true,
         has_commits: true,
@@ -1803,18 +1782,8 @@ fn mount_thread_with(
     send_events(
         &host,
         vec![
-            (
-                Topic::Settings,
-                ServerEvent::SettingsSnapshot(Default::default()),
-            ),
-            (
-                Topic::Index,
-                ServerEvent::IndexSnapshot(IndexSnapshot {
-                    summary: Default::default(),
-                    sessions: vec![parent, meta],
-                    projects: Vec::new(),
-                }),
-            ),
+            ev_settings(Default::default()),
+            ev_index(vec![parent, meta], Vec::new()),
             (
                 Topic::GitStatus {
                     session_id: "thread-1".into(),
@@ -1941,28 +1910,10 @@ fn created_files(files: &[(&str, u32)]) -> tcode_protocol::GitDiffResult {
 }
 
 fn complete_turn(host: &MountedShell) {
-    push_event(
-        &host.incoming,
-        Topic::SessionEvents {
-            session_id: "thread-1".into(),
-        },
-        ServerEvent::SessionEvent(
-            agent::AgentEvent::TurnCompleted {
-                turn_id: "turn-1".into(),
-                status: agent::TurnStatus::Completed,
-                usage: None,
-            }
-            .into(),
-        ),
-    );
+    send_events(host, vec![ev_agent("thread-1", turn_done("turn-1"))]);
 }
 
 fn serve_running_command(host: &MountedShell) {
-    let item = |id: &str, content| agent::ThreadItem {
-        id: id.into(),
-        parent_item_id: None,
-        content,
-    };
     let mut status = session_status("thread-1", std::path::Path::new(PANES_CWD));
     status.activity.working = true;
     status.activity.turn_running = true;
@@ -1975,20 +1926,8 @@ fn serve_running_command(host: &MountedShell) {
         status,
         vec![
             scenes::started(),
-            agent::AgentEvent::ItemCompleted(item(
-                "user",
-                agent::ItemContent::UserMessage {
-                    text: "Look at the build.".into(),
-                    attachments: Vec::new(),
-                },
-            )),
-            agent::AgentEvent::ItemCompleted(item(
-                "reply",
-                agent::ItemContent::AssistantMessage {
-                    text: "I will build it first.".into(),
-                    summarized: false,
-                },
-            )),
+            user_done("user", "Look at the build."),
+            msg_done("reply", "I will build it first."),
             agent::AgentEvent::ItemStarted(item(
                 "cmd",
                 agent::ItemContent::CommandExecution {
@@ -2004,10 +1943,7 @@ fn serve_running_command(host: &MountedShell) {
 }
 
 fn click_command(cx: &mut VisualTestContext) {
-    let header = cx
-        .debug_bounds("activity-row-cmd")
-        .expect("the command's header");
-    cx.simulate_click(header.center(), gpui::Modifiers::default());
+    click("activity-row-cmd", cx);
 }
 
 mod drafts;

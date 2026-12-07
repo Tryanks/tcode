@@ -7,45 +7,17 @@ fn started_on_b() -> Vec<tcode_core::session::StoredEvent> {
         image_reads: Vec::new(),
         name: "mcp__tcode_control__start_thread_on_machine".into(),
         input: serde_json::json!({
-            "machine": "host-b",
-            "project_id": "project-b",
-            "provider": "codex",
-            "title": "agent",
-            "message": "Survey the parser.",
-            "subagent": true,
-            "request_id": "start-1",
+            "machine": "host-b", "project_id": "project-b", "provider": "codex",
+            "title": "agent", "message": "Survey the parser.", "subagent": true, "request_id": "start-1"
         }),
-        output: Some(
-            serde_json::json!({
-                "thread_id": "agent",
-                "link": "tcode-thread://agent@host-b",
-                "created": true,
-                "title": "agent",
-                "subagent": true,
-                "machine": { "id": "host-b", "name": "host-b" },
-            })
-            .to_string(),
-        ),
+        output: Some(r#"{"thread_id":"agent","link":"tcode-thread://agent@host-b","created":true,"title":"agent","subagent":true,"machine":{"id":"host-b","name":"host-b"}}"#.into()),
         status: agent::ItemStatus::Completed,
         family: None,
     };
     vec![
-        agent::AgentEvent::TurnStarted {
-            turn_id: "turn-1".into(),
-        }
-        .into(),
-        agent::AgentEvent::ItemCompleted(agent::ThreadItem {
-            id: START.into(),
-            parent_item_id: None,
-            content: call,
-        })
-        .into(),
-        agent::AgentEvent::TurnCompleted {
-            turn_id: "turn-1".into(),
-            status: agent::TurnStatus::Completed,
-            usage: None,
-        }
-        .into(),
+        turn_start("turn-1").into(),
+        agent::AgentEvent::ItemCompleted(item(START, call)).into(),
+        turn_done("turn-1").into(),
     ]
 }
 
@@ -58,27 +30,14 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
     use tcode_core::settlement::AgentExecution;
     cx.update(|cx| cx.set_reduce_motion(true));
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
-    let (key_a, key_b) = (
-        HostKey::Remote("host-a".into()),
-        HostKey::Remote("host-b".into()),
-    );
+    let (key_a, key_b) = (remote("host-a"), remote("host-b"));
     let (a, b) = (
         store_on(&shell, "host-a", cx),
         store_on(&shell, "host-b", cx),
     );
     hosts[&key_a].come_up(&a, Vec::new(), None, cx);
     hosts[&key_b].come_up(&b, Vec::new(), None, cx);
-    let thread = |id: &str| {
-        let mut meta = tcode_core::project::SessionMeta::new(
-            agent::ProviderKind::Codex,
-            PANES_CWD.into(),
-            None,
-        );
-        meta.id = id.into();
-        meta.title = id.into();
-        meta
-    };
-    let mut lead = thread("lead");
+    let mut lead = codex_meta(PANES_CWD, "lead", 0);
     lead.remote_children = vec![RemoteChild {
         machine: "host-b".into(),
         thread_id: "agent".into(),
@@ -91,17 +50,7 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
         report_taken: None,
         report_taken_unsent: false,
     }];
-    let index = |sessions| {
-        (
-            Topic::Index,
-            ServerEvent::IndexSnapshot(IndexSnapshot {
-                summary: Default::default(),
-                sessions,
-                projects: Vec::new(),
-            }),
-        )
-    };
-    send_events(&hosts[&key_a].host, vec![index(vec![lead])]);
+    send_events(&hosts[&key_a].host, vec![ev_index(vec![lead], Vec::new())]);
     let at_rest = |execution| {
         let mut summary = tcode_protocol::IndexSummary::default();
         summary.activity.insert(
@@ -121,7 +70,7 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
             Topic::Index,
             ServerEvent::IndexSnapshot(IndexSnapshot {
                 summary,
-                sessions: vec![thread("agent")],
+                sessions: vec![codex_meta(PANES_CWD, "agent", 0)],
                 projects: Vec::new(),
             }),
         )
@@ -134,27 +83,18 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
             Topic::SessionEvents {
                 session_id: "lead".into(),
             },
-            ServerEvent::SessionSnapshot {
-                total: 3,
-                total_turns: 1,
-                truncated: false,
-                from: 0,
-                end: 3,
-                records: started_on_b(),
-            },
+            snapshot(1, started_on_b()),
         )],
     );
-    a.update(cx, |store, cx| store.show_thread("lead".into(), cx));
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("lead"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
+    a.update(cx, |s, cx| s.show_thread("lead".into(), cx));
+    await_loaded(&shell, "lead", cx);
+    settle(cx);
     let standing = |cx: &mut VisualTestContext| {
-        a.read_with(cx, |store, cx| {
-            Agents::of(store, "lead", cx)
+        a.read_with(cx, |s, cx| {
+            Agents::of(s, "lead", cx)
                 .lines()
                 .into_iter()
-                .map(|line| (line.key, line.state))
+                .map(|l| (l.key, l.state))
                 .collect::<Vec<_>>()
         })
     };
@@ -179,7 +119,7 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
         vec![at_rest(AgentExecution::Interrupted)],
     );
     cx.run_until_parked();
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     assert_eq!(
         standing(cx),
         [(
@@ -197,7 +137,7 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
         })
         .unwrap();
     cx.run_until_parked();
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     assert_eq!(
         standing(cx),
         [("agent@host-b".to_owned(), Some(AgentState::Unreachable))]

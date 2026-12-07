@@ -2,22 +2,21 @@ use super::*;
 
 #[gpui::test]
 fn the_compact_panel_page_leaves_out_the_right_panels_tabs_and_close(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount(cx);
     seed_wide_diff(&shell, &host, cx);
     resize(cx, 1024.);
-    store_of(&shell, cx).update(cx, |store, cx| {
-        store.toggle_tab_panel_for("thread-1", tcode_core::ui::RightTab::Diff, cx)
+    store_of(&shell, cx).update(cx, |s, cx| {
+        s.toggle_tab_panel_for("thread-1", RightTab::Diff, cx)
     });
     draw_until(cx, &host, "diff-body", None);
     assert!(cx.debug_bounds("right-panel-tabs").is_some());
     assert!(cx.debug_bounds("diff-close").is_some());
     as_mobile(cx);
     resize(cx, 393.);
-    shell.update(cx, |shell, cx| shell.open_panels(cx));
+    shell.update(cx, |s, cx| s.open_panels(cx));
     draw_until(cx, &host, "diff-body", None);
-    crate::test_frames::draw_settled(cx);
-
+    settle(cx);
     assert!(
         cx.debug_bounds("right-panel-tabs").is_none(),
         "the Diff | Tasks tab row is the wide layout's selector"
@@ -30,7 +29,7 @@ fn the_compact_panel_page_leaves_out_the_right_panels_tabs_and_close(cx: &mut Te
 
 #[gpui::test]
 fn opening_the_right_panel_keeps_the_reader_at_the_message_they_were_at(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     cx.update(crate::markdown::init);
     cx.update(|cx| cx.set_reduce_motion(true));
     let root = crate::store::tests::scratch_root("panel-reader");
@@ -41,37 +40,13 @@ fn opening_the_right_panel_keeps_the_reader_at_the_message_they_were_at(cx: &mut
     disk.upsert_meta(&meta).unwrap();
     let answer =
         "Each step of the migration checks what the one before it left behind. ".repeat(12);
-    let message = |id: String, content: agent::ItemContent| {
-        agent::AgentEvent::ItemCompleted(agent::ThreadItem {
-            id,
-            parent_item_id: None,
-            content,
-        })
-    };
-    let log = (0..40).flat_map(|turn| {
+    let log = (0..40).flat_map(|t| {
+        let tid = t.to_string();
         [
-            agent::AgentEvent::TurnStarted {
-                turn_id: turn.to_string(),
-            },
-            message(
-                format!("user-{turn}"),
-                agent::ItemContent::UserMessage {
-                    text: format!("Question {turn}"),
-                    attachments: Vec::new(),
-                },
-            ),
-            message(
-                format!("answer-{turn}"),
-                agent::ItemContent::AssistantMessage {
-                    text: answer.clone(),
-                    summarized: false,
-                },
-            ),
-            agent::AgentEvent::TurnCompleted {
-                turn_id: turn.to_string(),
-                status: agent::TurnStatus::Completed,
-                usage: None,
-            },
+            turn_start(&tid),
+            user_done(&format!("user-{t}"), &format!("Question {t}")),
+            msg_done(&format!("answer-{t}"), &answer),
+            turn_done(&tid),
         ]
     });
     for (ts, event) in log.enumerate() {
@@ -79,15 +54,13 @@ fn opening_the_right_panel_keeps_the_reader_at_the_message_they_were_at(cx: &mut
     }
     let (_shell, store, host, mut driver, cx) = mount_on_host(cx, disk, None);
     resize(cx, 1100.);
-    store.update(cx, |store, cx| {
-        store.show_thread_at_turn("thread-1".into(), 20, cx)
-    });
+    store.update(cx, |s, cx| s.show_thread_at_turn("thread-1".into(), 20, cx));
     driver.settle_until(cx, "the turn the reader went to", |cx| {
         cx.update(|_, cx| store.read(cx).pending_chat_turn("thread-1").is_none())
-            && top_row(cx).is_some_and(|row| row > 0)
+            && top_row(cx).is_some_and(|r| r > 0)
     });
     let timeline = cx.debug_bounds("chat-timeline").unwrap();
-    for (delta, phase) in [
+    for (delta, touch_phase) in [
         (0., gpui::TouchPhase::Started),
         (90., gpui::TouchPhase::Moved),
         (0., gpui::TouchPhase::Ended),
@@ -95,62 +68,58 @@ fn opening_the_right_panel_keeps_the_reader_at_the_message_they_were_at(cx: &mut
         cx.simulate_event(gpui::ScrollEvent {
             position: timeline.center(),
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(delta))),
-            touch_phase: phase,
+            touch_phase,
             ..Default::default()
         });
-        crate::test_frames::draw_settled(cx);
+        settle(cx);
     }
     let reading = top_row(cx).expect("the timeline shows the thread");
-
-    store.update(cx, |store, cx| {
-        store.toggle_tab_panel_for("thread-1", tcode_core::ui::RightTab::Plan, cx)
+    store.update(cx, |s, cx| {
+        s.toggle_tab_panel_for("thread-1", RightTab::Plan, cx)
     });
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     assert!(
         cx.debug_bounds("right-panel").is_some(),
         "the panel is open"
     );
     assert_eq!(top_row(cx), Some(reading), "the reader is where they were");
-
     driver.shutdown(cx, &host);
     let _ = std::fs::remove_dir_all(root);
 }
 
 #[gpui::test]
 fn the_right_panel_keeps_the_width_the_user_dragged_it_to(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_thread_with(cx, Vec::new());
     cx.update(|_, cx| cx.set_reduce_motion(true));
-    let store = store_of(&shell, cx);
-    resize(cx, 1600.);
-    store.update(cx, |store, cx| {
-        store.toggle_tab_panel_for("thread-1", tcode_core::ui::RightTab::Diff, cx)
+    store_of(&shell, cx).update(cx, |s, cx| {
+        s.toggle_tab_panel_for("thread-1", RightTab::Diff, cx)
     });
+    resize(cx, 1600.);
     draw_until(cx, &host, "diff-body", None);
 
     let width_at = |cx: &mut VisualTestContext, width: f32| {
         resize(cx, width);
         draw_until(cx, &host, "diff-body", None);
-        crate::test_frames::draw_settled(cx);
+        settle(cx);
         cx.debug_bounds("right-panel")
             .expect("the right panel")
             .size
             .width
     };
-    let drag = |cx: &mut VisualTestContext, from: gpui::Point<Pixels>, by: Pixels| {
-        let to = from + gpui::point(by, px(0.));
-        cx.simulate_mouse_down(from, MouseButton::Left, gpui::Modifiers::default());
-        for step in [from + gpui::point(px(5.), px(0.)), to] {
-            cx.simulate_mouse_move(step, Some(MouseButton::Left), gpui::Modifiers::default());
-            draw(cx);
-        }
-        cx.simulate_mouse_up(to, MouseButton::Left, gpui::Modifiers::default());
-        draw(cx);
-    };
-
     width_at(cx, 1600.);
     let panel = cx.debug_bounds("right-panel").unwrap();
-    drag(cx, gpui::point(panel.left(), px(400.)), px(60.));
+    let from = gpui::point(panel.left(), px(400.));
+    let to = from + gpui::point(px(60.), px(0.));
+    let none = gpui::Modifiers::default();
+    cx.simulate_mouse_down(from, MouseButton::Left, none);
+    for step in [from + gpui::point(px(5.), px(0.)), to] {
+        cx.simulate_mouse_move(step, Some(MouseButton::Left), none);
+        draw(cx);
+    }
+    cx.simulate_mouse_up(to, MouseButton::Left, none);
+    draw(cx);
+
     let chosen = cx.debug_bounds("right-panel").unwrap().size.width;
     assert!(chosen < panel.size.width, "the edge shrinks the panel");
     width_at(cx, 900.);
@@ -181,31 +150,25 @@ fn the_right_panel_keeps_the_width_the_user_dragged_it_to(cx: &mut TestAppContex
 
 #[gpui::test]
 fn the_right_panel_gives_the_keyboard_back(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let store = store_of(&shell, cx);
     resize(cx, 1600.);
     let press_composer = |cx: &mut VisualTestContext| {
-        let composer = cx.debug_bounds("chat-composer").unwrap();
-        cx.simulate_click(
-            gpui::point(composer.left() + px(40.), composer.top() + px(24.)),
-            gpui::Modifiers::default(),
-        );
-        draw(cx);
+        let c = cx.debug_bounds("chat-composer").unwrap();
+        tap(gpui::point(c.left() + px(40.), c.top() + px(24.)), cx);
     };
     let open = |cx: &mut VisualTestContext| {
         press_composer(cx);
-        store.update(cx, |store, cx| {
-            store.toggle_tab_panel_for("thread-1", tcode_core::ui::RightTab::Diff, cx)
+        store.update(cx, |s, cx| {
+            s.toggle_tab_panel_for("thread-1", RightTab::Diff, cx)
         });
-        crate::test_frames::draw_settled(cx);
+        settle(cx);
         assert_eq!(typed_reaches(&host, cx), ["thread-1"], "the keyboard stays");
     };
     let press_panel = |cx: &mut VisualTestContext| {
-        let panel = cx.debug_bounds("right-panel").unwrap();
-        cx.simulate_click(panel.center(), gpui::Modifiers::default());
-        draw(cx);
+        tap(cx.debug_bounds("right-panel").unwrap().center(), cx);
         assert_eq!(
             typed_reaches(&host, cx),
             Vec::<String>::new(),
@@ -221,19 +184,17 @@ fn the_right_panel_gives_the_keyboard_back(cx: &mut TestAppContext) {
         ["thread-1"],
         "the press reaches the chat"
     );
-    assert!(store.read_with(cx, |store, _| {
-        store.panel_state_for(Some("thread-1")).right_panel_open
+    assert!(store.read_with(cx, |s, _| {
+        s.panel_state_for(Some("thread-1")).right_panel_open
     }));
-    store.update(cx, |store, cx| {
-        store.toggle_tab_panel_for("thread-1", tcode_core::ui::RightTab::Diff, cx)
+    store.update(cx, |s, cx| {
+        s.toggle_tab_panel_for("thread-1", RightTab::Diff, cx)
     });
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
 
     open(cx);
     press_panel(cx);
-    let close = cx.debug_bounds("diff-close").unwrap();
-    cx.simulate_click(close.center(), gpui::Modifiers::default());
-    draw(cx);
+    click("diff-close", cx);
     assert_eq!(
         typed_reaches(&host, cx),
         ["thread-1"],
@@ -243,96 +204,82 @@ fn the_right_panel_gives_the_keyboard_back(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_narrow_chat_headers_overflow_menu_opens_the_diff(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_crowded_thread(cx);
     let store = store_of(&shell, cx);
     resize(cx, SIDEBAR_WIDTH + crate::chat::HEADER_OVERFLOW_MIN_WIDTH);
-    crate::test_frames::draw_settled(cx);
-    let header = cx.debug_bounds("chat-header-scroll").unwrap();
+    settle(cx);
+    let pos = cx.debug_bounds("chat-header-scroll").unwrap().center();
     cx.simulate_event(gpui::ScrollEvent {
-        position: header.center(),
+        position: pos,
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(-1000.), px(0.))),
         ..Default::default()
     });
     draw(cx);
-    let toggle = cx.debug_bounds("header-overflow").unwrap();
-    cx.simulate_click(toggle.center(), gpui::Modifiers::default());
+    click("header-overflow", cx);
     draw(cx);
-    draw(cx);
-    let diff = cx.debug_bounds("menu-item-2").expect("the diff's row");
-    cx.simulate_click(diff.center(), gpui::Modifiers::default());
+    click("menu-item-2", cx);
     draw_until(cx, &host, "diff-body", None);
-    assert!(store.read_with(cx, |store, _| {
-        store.panel_state_for(Some("thread-1")).right_panel_open
+    assert!(store.read_with(cx, |s, _| {
+        s.panel_state_for(Some("thread-1")).right_panel_open
     }));
 }
 
 #[gpui::test]
 fn a_wider_window_sends_the_host_no_terminal_height(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_thread_with(cx, Vec::new());
-    let store = store_of(&shell, cx);
     resize(cx, 1600.);
-    store.update(cx, |store, cx| {
-        store.toggle_terminal_panel_for("thread-1".to_owned(), cx)
+    store_of(&shell, cx).update(cx, |s, cx| {
+        s.toggle_terminal_panel_for("thread-1".into(), cx)
     });
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     let _ = sent(&host);
-
     resize(cx, 1800.);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     let heights: Vec<_> = sent(&host)
         .into_iter()
-        .filter(|payload| {
-            matches!(
-                payload,
-                ClientPayload::Command(Command::SetTerminalHeight { .. })
-            )
-        })
+        .filter(|p| matches!(p, ClientPayload::Command(Command::SetTerminalHeight { .. })))
         .collect();
     assert!(heights.is_empty(), "{heights:?}");
 }
 
 #[gpui::test]
 fn the_compact_terminal_page_sends_the_host_no_terminal_height(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_thread_with(cx, Vec::new());
     as_mobile(cx);
     resize(cx, 393.);
     let _ = sent(&host);
-
-    shell.update(cx, |shell, cx| {
-        shell.show_panel("terminal", cx);
-        shell.go(Destination::Panel, cx);
+    shell.update(cx, |s, cx| {
+        s.show_panel("terminal", cx);
+        s.go(Destination::Panel, cx);
     });
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     let heights: Vec<_> = sent(&host)
         .into_iter()
-        .filter(|payload| {
-            matches!(
-                payload,
-                ClientPayload::Command(Command::SetTerminalHeight { .. })
-            )
-        })
+        .filter(|p| matches!(p, ClientPayload::Command(Command::SetTerminalHeight { .. })))
         .collect();
     assert!(heights.is_empty(), "{heights:?}");
 }
 
 #[gpui::test]
 fn diff_tab_reads_the_working_tree_again_when_chosen(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount(cx);
     open_working_tree_panel(&shell, &host, cx);
     let store = store_of(&shell, cx);
-    let clean = tcode_protocol::GitDiffResult::default();
-    assert_eq!(draw_until(cx, &host, "diff-empty", Some(&clean)), 1);
+    assert_eq!(
+        draw_until(cx, &host, "diff-empty", Some(&Default::default())),
+        1
+    );
     assert!(
         cx.debug_bounds("diff-body").is_none(),
         "a clean tree draws the empty state, not an empty list"
     );
 
-    store.update(cx, |store, cx| {
-        store.set_right_tab_for(Some("thread-1"), RightTab::PullRequests, cx)
+    store.update(cx, |s, cx| {
+        s.set_right_tab_for(Some("thread-1"), RightTab::PullRequests, cx)
     });
     draw(cx);
     let changed = tcode_protocol::GitDiffResult {
@@ -347,8 +294,8 @@ fn diff_tab_reads_the_working_tree_again_when_chosen(cx: &mut TestAppContext) {
         }],
         ..Default::default()
     };
-    store.update(cx, |store, cx| {
-        store.set_right_tab_for(Some("thread-1"), RightTab::Diff, cx)
+    store.update(cx, |s, cx| {
+        s.set_right_tab_for(Some("thread-1"), RightTab::Diff, cx)
     });
     assert_eq!(
         draw_until(cx, &host, "diff-body", Some(&changed)),
@@ -359,7 +306,7 @@ fn diff_tab_reads_the_working_tree_again_when_chosen(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn working_tree_refresh_keeps_the_previous_diff_until_the_new_one_lands(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount(cx);
     open_working_tree_panel(&shell, &host, cx);
     let reads = held_git_diff_reads(&host, cx);
@@ -390,7 +337,7 @@ fn working_tree_refresh_keeps_the_previous_diff_until_the_new_one_lands(cx: &mut
 
 #[gpui::test]
 fn working_tree_refresh_keeps_the_reading_position(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount(cx);
     open_working_tree_panel(&shell, &host, cx);
     let reads = held_git_diff_reads(&host, cx);
@@ -408,16 +355,15 @@ fn working_tree_refresh_keeps_the_reading_position(cx: &mut TestAppContext) {
         });
         draw(cx);
     }
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     let selector = |line: u32| -> &'static str { format!("diff-line-new-long.rs-{line}").leak() };
-    let top_line = |cx: &mut VisualTestContext| {
-        (1..=100).find_map(|line| {
+    let (line, top) = (1..=100)
+        .find_map(|line| {
             cx.debug_bounds(selector(line))
-                .filter(|bounds| bounds.top() >= body.top())
-                .map(|bounds| (line, bounds.top()))
+                .filter(|b| b.top() >= body.top())
+                .map(|b| (line, b.top()))
         })
-    };
-    let (line, top) = top_line(cx).expect("a line of long.rs is on screen");
+        .expect("a line of long.rs is on screen");
     assert!(line > 20, "the reader scrolled into the file: {line}");
 
     complete_turn(&host);
@@ -444,7 +390,7 @@ fn working_tree_refresh_keeps_the_reading_position(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn working_tree_refresh_ignores_a_superseded_read(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount(cx);
     open_working_tree_panel(&shell, &host, cx);
     let reads = held_git_diff_reads(&host, cx);
@@ -473,12 +419,11 @@ fn working_tree_refresh_ignores_a_superseded_read(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_pull_request_record_opens_its_pull_request_in_the_panel(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let call = |status| {
-        agent::ThreadItem {
-            id: "link".into(),
-            parent_item_id: None,
-            content: agent::ItemContent::ToolCall {
+        item(
+            "link",
+            agent::ItemContent::ToolCall {
                 name: "mcp__tcode_pull_requests__link_pull_request".into(),
                 input: serde_json::json!({"url": "https://github.com/acme/api/pull/3"}),
                 output: (status == agent::ItemStatus::Completed).then(|| {
@@ -488,7 +433,7 @@ fn a_pull_request_record_opens_its_pull_request_in_the_panel(cx: &mut TestAppCon
                 image_reads: Vec::new(),
                 family: None,
             },
-        }
+        )
     };
     let (shell, host, cx) = mount_thread_with(
         cx,
@@ -501,18 +446,11 @@ fn a_pull_request_record_opens_its_pull_request_in_the_panel(cx: &mut TestAppCon
     resize(cx, 1200.);
     draw_until(cx, &host, "pull-request-record-link", None);
 
-    let open = cx
-        .debug_bounds("pull-request-record-open-link")
-        .expect("the record links to the panel");
-    cx.simulate_click(open.center(), gpui::Modifiers::default());
-    crate::test_frames::draw_settled(cx);
-    let store = store_of(&shell, cx);
-    store.read_with(cx, |store, _| {
-        assert_eq!(
-            store.open_pull_request("thread-1").map(|key| key.number),
-            Some(3)
-        );
-        let panel = store.panel_state_for(Some("thread-1"));
+    click("pull-request-record-open-link", cx);
+    settle(cx);
+    store_of(&shell, cx).read_with(cx, |s, _| {
+        assert_eq!(s.open_pull_request("thread-1").map(|k| k.number), Some(3));
+        let panel = s.panel_state_for(Some("thread-1"));
         assert!(panel.right_panel_open);
         assert_eq!(panel.right_tab, RightTab::PullRequests);
     });

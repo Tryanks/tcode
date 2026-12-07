@@ -2,7 +2,7 @@ use super::*;
 
 #[gpui::test]
 fn project_choice_reuses_drafts_and_focuses_only_on_desktop(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     for (mobile, compact, projects) in [
         (false, false, 2),
         (true, false, 2),
@@ -15,73 +15,38 @@ fn project_choice_reuses_drafts_and_focuses_only_on_desktop(cx: &mut TestAppCont
 
 #[gpui::test]
 fn a_fallback_draft_leaves_a_phone_on_its_threads(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount(cx);
     as_mobile(cx);
     resize(cx, 393.);
-    let project = tcode_core::project::Project {
-        id: "project".into(),
-        name: "Project".into(),
-        root: PANES_CWD.into(),
-        quick_chat: false,
-        icon_path: None,
-        permission_defaults: Default::default(),
-        created_at: 0,
-    };
+    let p = project("project", "Project", PANES_CWD, 0);
     send_events(
         &host,
         vec![
-            (
-                Topic::Settings,
-                ServerEvent::SettingsSnapshot(Default::default()),
-            ),
-            (
-                Topic::Index,
-                ServerEvent::IndexSnapshot(IndexSnapshot {
-                    summary: Default::default(),
-                    sessions: Vec::new(),
-                    projects: vec![project],
-                }),
-            ),
+            ev_settings(Default::default()),
+            ev_index(Vec::new(), vec![p]),
         ],
     );
     await_restore_update(&shell, cx, |store, _| store.index_hydrated());
     draw(cx);
-    let request = std::iter::from_fn(|| host.outgoing.try_recv().ok())
-        .map(|line| decode_client_line(&line).expect("client line"))
-        .find(|message| {
-            matches!(
-                message.payload,
-                ClientPayload::Command(Command::StartDraft { .. })
-            )
-        })
-        .expect("the workspace asks for a draft");
-    host.incoming
-        .try_send(
-            encode_line(&HostMessage::Ack {
-                id: request.id,
-                result: Ok(tcode_protocol::CommandResponse::SessionId(Some(
-                    "draft-1".into(),
-                ))),
-            })
-            .unwrap(),
-        )
-        .unwrap();
+    ack_draft_matching(&host, "draft-1", |p| {
+        matches!(p, ClientPayload::Command(Command::StartDraft { .. }))
+    });
     await_restore_update(&shell, cx, |store, _| store.is_thread_open("draft-1"));
     draw(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("draft-1".into())]);
     shell.read_with(cx, |shell, cx| {
-        assert_eq!(shell.destination(cx), Destination::Threads);
+        assert_eq!(shell.destination(cx), Destination::Threads)
     });
 }
 
 #[gpui::test]
 fn an_empty_column_opens_the_remembered_projects_draft(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let project = |id: &str| crate::store::tests::project_at(id, std::path::Path::new(PANES_CWD));
+    let _g = locale();
+    let p = |id: &str| crate::store::tests::project_at(id, std::path::Path::new(PANES_CWD));
     for (projects, asked) in [
         (
-            vec![project("first"), project("remembered")],
+            vec![p("first"), p("remembered")],
             vec![Some("remembered".to_owned())],
         ),
         (Vec::new(), vec![None]),
@@ -90,35 +55,24 @@ fn an_empty_column_opens_the_remembered_projects_draft(cx: &mut TestAppContext) 
         send_events(
             &host,
             vec![
-                (
-                    Topic::Settings,
-                    ServerEvent::SettingsSnapshot(tcode_core::settings::Settings {
-                        last_project_id: Some("remembered".into()),
-                        ..Default::default()
-                    }),
-                ),
-                (
-                    Topic::Index,
-                    ServerEvent::IndexSnapshot(IndexSnapshot {
-                        summary: Default::default(),
-                        sessions: Vec::new(),
-                        projects,
-                    }),
-                ),
+                ev_settings(tcode_core::settings::Settings {
+                    last_project_id: Some("remembered".into()),
+                    ..Default::default()
+                }),
+                ev_index(Vec::new(), projects),
             ],
         );
         await_restore_update(&shell, cx, |store, _| store.index_hydrated());
         draw(cx);
-        let drafted: Vec<Option<String>> = std::iter::from_fn(|| host.outgoing.try_recv().ok())
-            .filter_map(
-                |line| match decode_client_line(&line).expect("client line").payload {
-                    ClientPayload::Command(Command::StartDraft { project_id, .. }) => {
-                        Some(Some(project_id))
-                    }
-                    ClientPayload::Command(Command::StartScratchDraft) => Some(None),
-                    _ => None,
-                },
-            )
+        let drafted: Vec<Option<String>> = sent(&host)
+            .into_iter()
+            .filter_map(|p| match p {
+                ClientPayload::Command(Command::StartDraft { project_id, .. }) => {
+                    Some(Some(project_id))
+                }
+                ClientPayload::Command(Command::StartScratchDraft) => Some(None),
+                _ => None,
+            })
             .collect();
         assert_eq!(drafted, asked);
         assert_eq!(pane_threads(&shell, cx), [None]);
@@ -128,36 +82,31 @@ fn an_empty_column_opens_the_remembered_projects_draft(cx: &mut TestAppContext) 
 #[gpui::test]
 fn deleting_the_shown_drafts_project_opens_another_projects_draft(cx: &mut TestAppContext) {
     use crate::store::tests::{project_at, scratch_root, thread};
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let root = scratch_root("remove-shown-draft-project");
     let disk = tcode_services::store::SessionStore::open_at(root.clone()).expect("open test store");
-    for project in ["doomed", "kept"] {
-        disk.upsert_project(&project_at(project, &root))
+    for p in ["doomed", "kept"] {
+        disk.upsert_project(&project_at(p, &root))
             .expect("persist project");
     }
     disk.upsert_meta(&thread(&root, "kept-thread", "kept", None))
         .expect("persist session");
     let (shell, store, host, mut driver, cx) = mount_on_host(cx, disk, None);
-    let shows_draft_of = |project: &'static str| {
+    let shows_draft_of = |p: &'static str| {
         let store = store.clone();
         move |cx: &TestAppContext| {
-            store.read_with(cx, |store, cx| {
-                store.sole_status(cx).is_some_and(|status| {
-                    status.draft && status.project_id.as_deref() == Some(project)
-                })
+            store.read_with(cx, |s, cx| {
+                s.sole_status(cx)
+                    .is_some_and(|st| st.draft && st.project_id.as_deref() == Some(p))
             })
         }
     };
-
-    store.update(cx, |store, cx| {
-        store.start_draft("doomed".into(), root.clone(), cx)
-    });
+    store.update(cx, |s, cx| s.start_draft("doomed".into(), root.clone(), cx));
     driver.wait_until(cx, "draft for the doomed project", shows_draft_of("doomed"));
-    store.update(cx, |store, _| store.delete_project("doomed".into()));
+    store.update(cx, |s, _| s.delete_project("doomed".into()));
     driver.wait_until(cx, "kept project's draft", shows_draft_of("kept"));
-    let draft = store.read_with(cx, |store, _| store.sole_thread());
+    let draft = store.read_with(cx, |s, _| s.sole_thread());
     assert_eq!(pane_threads(&shell, cx), [draft]);
-
     driver.shutdown(cx, &host);
     let _ = std::fs::remove_dir_all(&root);
 }

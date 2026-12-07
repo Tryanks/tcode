@@ -102,22 +102,23 @@ fn a_subagent_card_opens_its_thread_beside_its_lead(cx: &mut TestAppContext) {
             .all(|payload| !matches!(payload, ClientPayload::Command(_)))
     );
 
-    cx.simulate_keystrokes("escape");
-    crate::test_frames::draw_settled(cx);
+    keys("escape", cx);
+    settle(cx);
     assert!(cx.debug_bounds("chat-side-header").is_none());
     assert_eq!(
         typed_reaches(&host, cx),
         ["thread-1"],
         "the keyboard is back in the lead's composer"
     );
-    store.read_with(cx, |store, _| assert!(!store.is_thread_open("mirror")));
+    store.read_with(cx, |s, _| assert!(!s.is_thread_open("mirror")));
 
     for press in 0..2 {
-        let card = cx
-            .debug_bounds("thread-card-spawn-1")
-            .expect("the subagent's card");
-        cx.simulate_click(card.center(), gpui::Modifiers::default());
-        crate::test_frames::draw_settled(cx);
+        tap_settle(
+            cx.debug_bounds("thread-card-spawn-1")
+                .expect("the subagent's card")
+                .center(),
+            cx,
+        );
         assert_eq!(
             pane_threads(&shell, cx),
             [Some("thread-1".into())],
@@ -132,15 +133,15 @@ fn a_subagent_card_opens_its_thread_beside_its_lead(cx: &mut TestAppContext) {
             Vec::<String>::new(),
             "press {press}"
         );
-        store.read_with(cx, |store, _| assert!(store.is_thread_open("mirror")));
+        store.read_with(cx, |s, _| assert!(s.is_thread_open("mirror")));
     }
 }
 
 #[gpui::test]
 fn an_agent_of_an_agent_goes_back_to_it_beside_the_lead(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
-    let (topic, ServerEvent::IndexSnapshot(mut index)) = lead_with_agent_index("thread-1") else {
+    let (_, ServerEvent::IndexSnapshot(mut index)) = lead_with_agent_index("thread-1") else {
         unreachable!("lead_with_agent_index sends a snapshot");
     };
     let mut nested = index.sessions[2].clone();
@@ -149,15 +150,16 @@ fn an_agent_of_an_agent_goes_back_to_it_beside_the_lead(cx: &mut TestAppContext)
     nested.parent_session_id = Some("agent-1".into());
     nested.created_at = 4;
     index.sessions.push(nested);
-    send_events(&host, vec![(topic, ServerEvent::IndexSnapshot(index))]);
-    await_restore_update(&shell, cx, |store, _| {
-        store.thread_meta("agent-2").is_some()
-    });
+    send_events(
+        &host,
+        vec![(Topic::Index, ServerEvent::IndexSnapshot(index))],
+    );
+    await_restore_update(&shell, cx, |s, _| s.thread_meta("agent-2").is_some());
     let store = store_of(&shell, cx);
-    store.update(cx, |store, cx| {
-        store.toggle_tab_panel_for("thread-1", tcode_core::ui::RightTab::Agents, cx)
+    store.update(cx, |s, cx| {
+        s.toggle_tab_panel_for("thread-1", RightTab::Agents, cx)
     });
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     open_agent_from_panel(&shell, &host, cx);
     assert!(
         cx.debug_bounds("right-panel").is_some(),
@@ -169,41 +171,31 @@ fn an_agent_of_an_agent_goes_back_to_it_beside_the_lead(cx: &mut TestAppContext)
         "the agent beside its lead"
     );
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
-    store.read_with(cx, |store, _| {
-        assert!(store.is_thread_open("thread-1"));
-        assert!(store.is_thread_open("agent-1"));
+    store.read_with(cx, |s, _| {
+        assert!(s.is_thread_open("thread-1"));
+        assert!(s.is_thread_open("agent-1"));
     });
     assert!(cx.debug_bounds("side-back").is_none());
 
-    let lead_chat = store.read_with(cx, |store, cx| {
-        crate::shell::side_host_for(&store.thread_key("thread-1"), cx)
+    let lead_chat = store.read_with(cx, |s, cx| {
+        crate::shell::side_host_for(&s.thread_key("thread-1"), cx)
     });
     open_agent_in(&store, "agent-2", lead_chat, cx);
     serve_thread(&host, "agent-2");
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("agent-2"), cx) && store.timeline_settled_for("agent-2")
+    await_restore_update(&shell, cx, |s, cx| {
+        !s.chat_loading_for(Some("agent-2"), cx) && s.timeline_settled_for("agent-2")
     });
-    crate::test_frames::draw_settled(cx);
-    store.read_with(cx, |store, _| {
-        assert_eq!(
-            store.side_thread_for("thread-1").as_deref(),
-            Some("agent-2")
-        );
+    settle(cx);
+    store.read_with(cx, |s, _| {
+        assert_eq!(s.side_thread_for("thread-1").as_deref(), Some("agent-2"))
     });
     assert!(cx.debug_bounds("side-close").is_some());
 
     press_control("side-back", cx);
-    serve_thread(&host, "agent-1");
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("agent-1"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
-    store.read_with(cx, |store, _| {
-        assert_eq!(
-            store.side_thread_for("thread-1").as_deref(),
-            Some("agent-1")
-        );
-        assert!(!store.is_thread_open("agent-2"));
+    serve_and_load(&shell, &host, "agent-1", cx);
+    store.read_with(cx, |s, _| {
+        assert_eq!(s.side_thread_for("thread-1").as_deref(), Some("agent-1"));
+        assert!(!s.is_thread_open("agent-2"));
     });
     assert!(cx.debug_bounds("side-back").is_none());
 
@@ -212,71 +204,75 @@ fn an_agent_of_an_agent_goes_back_to_it_beside_the_lead(cx: &mut TestAppContext)
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
     assert!(cx.debug_bounds("right-panel").is_some(), "the panel stays");
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
-    store.read_with(cx, |store, _| {
-        assert!(store.is_thread_open("thread-1"));
-        assert!(!store.is_thread_open("agent-1"));
-        assert_eq!(store.side_thread_for("thread-1"), None);
+    store.read_with(cx, |s, _| {
+        assert!(s.is_thread_open("thread-1"));
+        assert!(!s.is_thread_open("agent-1"));
+        assert_eq!(s.side_thread_for("thread-1"), None);
     });
 }
 
 #[gpui::test]
 fn an_agent_in_a_compact_window_takes_its_leads_place(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_lead_with_agent(cx);
     as_mobile(cx);
     let store = store_of(&shell, cx);
-    store.update(cx, |store, cx| {
-        store.toggle_tab_panel_for("thread-1", tcode_core::ui::RightTab::Agents, cx)
+    store.update(cx, |s, cx| {
+        s.toggle_tab_panel_for("thread-1", RightTab::Agents, cx)
     });
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     open_agent_from_panel(&shell, &host, cx);
     assert!(cx.debug_bounds("chat-side-header").is_some());
 
     resize(cx, 600.);
-    crate::test_frames::draw_settled(cx);
-    assert!(shell.read_with(cx, |shell, cx| shell.compact(cx)));
+    settle(cx);
+    assert!(shell.read_with(cx, |s, cx| s.compact(cx)));
     assert!(cx.debug_bounds("chat-side-header").is_none());
-    store.read_with(cx, |store, _| {
-        assert!(store.is_thread_open("thread-1"));
-        assert!(!store.is_thread_open("agent-1"));
+    store.read_with(cx, |s, _| {
+        assert!(s.is_thread_open("thread-1"));
+        assert!(!s.is_thread_open("agent-1"));
     });
     resize(cx, 2000.);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
     assert!(cx.debug_bounds("chat-side-header").is_some());
-    store.read_with(cx, |store, _| assert!(store.is_thread_open("agent-1")));
+    store.read_with(cx, |s, _| assert!(s.is_thread_open("agent-1")));
     press_control("side-close", cx);
 
     resize(cx, 600.);
-    crate::test_frames::draw_settled(cx);
-    let lead_chat = store.read_with(cx, |store, cx| {
-        crate::shell::side_host_for(&store.thread_key("thread-1"), cx)
+    settle(cx);
+    let lead_chat = store.read_with(cx, |s, cx| {
+        crate::shell::side_host_for(&s.thread_key("thread-1"), cx)
     });
     open_agent_in(&store, "agent-1", lead_chat, cx);
     serve_thread(&host, "agent-1");
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("agent-1"), cx) && store.timeline_settled_for("agent-1")
+    await_restore_update(&shell, cx, |s, cx| {
+        !s.chat_loading_for(Some("agent-1"), cx) && s.timeline_settled_for("agent-1")
     });
-    crate::test_frames::draw_settled(cx);
-    store.read_with(cx, |store, _| {
-        assert!(store.is_thread_open("agent-1"));
-    });
+    settle(cx);
+    store.read_with(cx, |s, _| assert!(s.is_thread_open("agent-1")));
     assert!(cx.debug_bounds("chat-side-header").is_none());
 
-    let back = cx.debug_bounds("compact-back").expect("the compact Back");
-    cx.simulate_click(back.center(), gpui::Modifiers::default());
-    crate::test_frames::draw_settled(cx);
-    store.read_with(cx, |store, _| {
-        assert!(store.is_thread_open("thread-1"));
-        assert!(!store.is_thread_open("agent-1"));
+    tap_settle(
+        cx.debug_bounds("compact-back")
+            .expect("the compact Back")
+            .center(),
+        cx,
+    );
+    store.read_with(cx, |s, _| {
+        assert!(s.is_thread_open("thread-1"));
+        assert!(!s.is_thread_open("agent-1"));
     });
     assert!(cx.debug_bounds("compact-thread-page").is_some());
 
     resize(cx, 393.);
-    crate::test_frames::draw_settled(cx);
-    let pill = cx.debug_bounds("agents-pill").expect("the Agents pill");
-    cx.simulate_click(pill.center(), gpui::Modifiers::default());
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
+    tap_settle(
+        cx.debug_bounds("agents-pill")
+            .expect("the Agents pill")
+            .center(),
+        cx,
+    );
     assert!(
         cx.debug_bounds("touch-picker-content").is_some(),
         "the Agents sheet"
@@ -289,19 +285,17 @@ fn an_agent_in_a_compact_window_takes_its_leads_place(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_layout_fills_its_panes_from_the_focused_one(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     choose_from_palette(&shell, &PaneLayout::Columns.label(), cx);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into()), None]);
     assert!(cx.debug_bounds("waiting-pane").is_some());
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
 
-    cx.simulate_keystrokes("secondary-alt-right secondary-2");
+    keys("secondary-alt-right secondary-2", cx);
     serve_thread(&host, "thread-2");
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-2"), cx)
-    });
+    await_loaded(&shell, "thread-2", cx);
     draw(cx);
     assert_eq!(
         pane_threads(&shell, cx),
@@ -309,41 +303,42 @@ fn a_layout_fills_its_panes_from_the_focused_one(cx: &mut TestAppContext) {
     );
     for command in [crate::tr!("panes.zoom"), crate::tr!("panes.unzoom")] {
         choose_from_palette(&shell, &command, cx);
-        crate::test_frames::draw_settled(cx);
+        settle(cx);
         assert_eq!(keyboard_pane(&shell, cx), Some(1), "{command}");
     }
     assert_eq!(typed_reaches(&host, cx), ["thread-2"], "the caret is back");
 
     choose_from_palette(&shell, &PaneLayout::Single.label(), cx);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-2".into())]);
-    store_of(&shell, cx).read_with(cx, |store, _| {
-        assert!(store.is_thread_open("thread-2"));
-        assert!(!store.is_thread_open("thread-1"));
+    store_of(&shell, cx).read_with(cx, |s, _| {
+        assert!(s.is_thread_open("thread-2"));
+        assert!(!s.is_thread_open("thread-1"));
     });
 
-    cx.simulate_keystrokes("secondary-alt-2");
+    keys("secondary-alt-2", cx);
     draw(cx);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-2".into()), None]);
 }
 
 #[gpui::test]
 fn a_pane_menu_row_hands_the_keyboard_to_the_composer(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     open_beside_from_list(&shell, &host, "sidebar-thread-thread-2", "thread-2", cx);
-    let button = cx.debug_bounds("pane-menu").expect("the pane menu");
-    cx.simulate_click(button.center(), gpui::Modifiers::default());
-    draw(cx);
+    click("pane-menu", cx);
     let pane = keyboard_pane(&shell, cx).expect("the menu's pane has the keyboard");
-    let zoom = cx.debug_bounds("menu-item-3").expect("the zoom row");
-    cx.simulate_click(zoom.center(), gpui::Modifiers::default());
-    draw(cx);
-    let zoomed = shell.read_with(cx, |shell, _| {
-        shell.column.as_ref().expect("attached").zoom.is_zoomed()
-    });
-    assert!(zoomed, "the row ran");
+    click("menu-item-3", cx);
+    assert!(
+        shell.read_with(cx, |s, _| s
+            .column
+            .as_ref()
+            .expect("attached")
+            .zoom
+            .is_zoomed()),
+        "the row ran"
+    );
     assert_eq!(keyboard_pane(&shell, cx), Some(pane));
     let thread = pane_threads(&shell, cx)[pane].clone().expect("a thread");
     assert_eq!(typed_reaches(&host, cx), [thread], "the caret is back");
@@ -351,9 +346,9 @@ fn a_pane_menu_row_hands_the_keyboard_to_the_composer(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn spreading_agents_leaves_settled_ones_out(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
-    let (topic, ServerEvent::IndexSnapshot(mut index)) = panes_index(&[]) else {
+    let (_, ServerEvent::IndexSnapshot(mut index)) = panes_index(&[]) else {
         unreachable!("panes_index sends a snapshot");
     };
     for (id, created_at, settled_at) in [
@@ -369,14 +364,15 @@ fn spreading_agents_leaves_settled_ones_out(cx: &mut TestAppContext) {
         agent.settled_at = settled_at;
         index.sessions.push(agent);
     }
-    send_events(&host, vec![(topic, ServerEvent::IndexSnapshot(index))]);
-    await_restore_update(&shell, cx, |store, _| {
-        store.thread_meta("agent-settled").is_some()
-    });
+    send_events(
+        &host,
+        vec![(Topic::Index, ServerEvent::IndexSnapshot(index))],
+    );
+    await_restore_update(&shell, cx, |s, _| s.thread_meta("agent-settled").is_some());
     draw(cx);
 
     choose_from_palette(&shell, &PaneLayout::SpreadAgents.label(), cx);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     assert_eq!(
         pane_threads(&shell, cx),
         [
@@ -389,23 +385,23 @@ fn spreading_agents_leaves_settled_ones_out(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn tabbing_in_a_zoomed_pane_never_reaches_the_panes_it_covers(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, _host, cx) = mount_panes(cx);
-    cx.simulate_keystrokes("secondary-d");
-    crate::test_frames::draw_settled(cx);
+    keys("secondary-d", cx);
+    settle(cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(1));
-    cx.simulate_keystrokes("secondary-shift-enter");
-    crate::test_frames::draw_settled(cx);
+    keys("secondary-shift-enter", cx);
+    settle(cx);
     for key in ["tab", "shift-tab"] {
         for press in 0..30 {
-            cx.simulate_keystrokes(key);
+            keys(key, cx);
             draw(cx);
             assert_eq!(keyboard_pane(&shell, cx), Some(1), "{key} #{press}");
         }
     }
 
-    cx.simulate_keystrokes("secondary-shift-enter");
-    crate::test_frames::draw_settled(cx);
+    keys("secondary-shift-enter", cx);
+    settle(cx);
     assert!(cx.debug_bounds("zoomed-pane").is_none());
     assert_eq!(
         keyboard_pane(&shell, cx),
@@ -413,7 +409,7 @@ fn tabbing_in_a_zoomed_pane_never_reaches_the_panes_it_covers(cx: &mut TestAppCo
         "still in the pane, now in its slot"
     );
     let reached = (0..60).any(|_| {
-        cx.simulate_keystrokes("tab");
+        keys("tab", cx);
         draw(cx);
         keyboard_pane(&shell, cx) == Some(0)
     });
@@ -425,15 +421,15 @@ fn tabbing_in_a_zoomed_pane_never_reaches_the_panes_it_covers(cx: &mut TestAppCo
 
 #[gpui::test]
 fn splitting_a_thread_shows_and_drops_its_draft(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
     draw(cx);
     let _ = sent(&host);
 
-    cx.simulate_keystrokes("secondary-d");
+    keys("secondary-d", cx);
     draw(cx);
-    cx.simulate_keystrokes("secondary-alt-left");
+    keys("secondary-alt-left", cx);
     draw(cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
     ack_draft(&host, "draft-dropped");
@@ -441,113 +437,109 @@ fn splitting_a_thread_shows_and_drops_its_draft(cx: &mut TestAppContext) {
     draw(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into()), None]);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
-    let close = cx
-        .debug_bounds("waiting-pane-close")
-        .expect("waiting pane close button");
-    cx.simulate_click(close.center(), gpui::Modifiers::default());
-    crate::test_frames::draw_settled(cx);
+    tap_settle(
+        cx.debug_bounds("waiting-pane-close")
+            .expect("waiting pane close button")
+            .center(),
+        cx,
+    );
 
     let _ = sent(&host);
-    cx.simulate_keystrokes("secondary-d");
+    keys("secondary-d", cx);
     draw(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into()), None]);
     assert!(cx.debug_bounds("waiting-pane").is_some());
     answer_draft(&shell, &host, "draft-1", cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(1));
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     assert!(cx.debug_bounds("waiting-pane").is_none());
     assert_eq!(
         pane_threads(&shell, cx),
         [Some("thread-1".into()), Some("draft-1".into())]
     );
     assert_eq!(keyboard_pane(&shell, cx), Some(1));
-    store.read_with(cx, |store, _| {
-        assert!(store.is_thread_open("draft-1"));
-        assert!(store.is_thread_open("thread-1"));
+    store.read_with(cx, |s, _| {
+        assert!(s.is_thread_open("draft-1"));
+        assert!(s.is_thread_open("thread-1"));
     });
 
-    cx.simulate_keystrokes("secondary-alt-left");
+    keys("secondary-alt-left", cx);
     draw(cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
     assert_eq!(
-        shell.read_with(cx, |shell, cx| shell
-            .page_thread(cx)
-            .map(|thread| thread.session_id)),
+        shell.read_with(cx, |s, cx| s.page_thread(cx).map(|t| t.session_id)),
         Some("thread-1".into())
     );
 }
 
 #[gpui::test]
 fn splitting_a_draft_leaves_the_new_pane_waiting_and_closes(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     serve_status(&host, "thread-1", true);
-    await_restore_update(&shell, cx, |store, cx| {
-        store
-            .session_status_for(Some("thread-1"), cx)
-            .is_some_and(|status| status.draft)
+    await_restore_update(&shell, cx, |s, cx| {
+        s.session_status_for(Some("thread-1"), cx)
+            .is_some_and(|st| st.draft)
     });
     draw(cx);
     let _ = sent(&host);
 
     let split = |cx: &mut VisualTestContext| {
-        cx.simulate_keystrokes("secondary-d");
-        crate::test_frames::draw_settled(cx);
+        keys("secondary-d", cx);
+        settle(cx);
         assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into()), None]);
         assert_eq!(keyboard_pane(&shell, cx), Some(1));
         assert!(cx.debug_bounds("waiting-pane").is_some());
     };
     let closed = |cx: &mut VisualTestContext, how: &str| {
-        crate::test_frames::draw_settled(cx);
+        settle(cx);
         assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())], "{how}");
     };
 
     split(cx);
-    assert!(!sent(&host).iter().any(|payload| matches!(
-        payload,
+    assert!(!sent(&host).iter().any(|p| matches!(
+        p,
         ClientPayload::Command(Command::StartDraft { .. } | Command::StartScratchDraft)
     )));
-    let close = cx
-        .debug_bounds("waiting-pane-close")
-        .expect("the waiting pane's close button");
-    cx.simulate_click(close.center(), gpui::Modifiers::default());
-    draw(cx);
+    tap(
+        cx.debug_bounds("waiting-pane-close")
+            .expect("the waiting pane's close button")
+            .center(),
+        cx,
+    );
     closed(cx, "corner button");
     assert!(cx.debug_bounds("waiting-pane-close").is_none());
 
-    split(cx);
-    cx.simulate_keystrokes("secondary-shift-w");
-    draw(cx);
-    closed(cx, "secondary-shift-w");
+    for close_key in ["secondary-shift-w", "escape"] {
+        split(cx);
+        keys(close_key, cx);
+        draw(cx);
+        closed(cx, close_key);
+    }
 
     split(cx);
-    cx.simulate_keystrokes("escape");
-    draw(cx);
-    closed(cx, "escape");
-
-    split(cx);
-    cx.simulate_keystrokes("secondary-2");
+    keys("secondary-2", cx);
     draw(cx);
     assert_eq!(
         pane_threads(&shell, cx),
         [Some("thread-1".into()), Some("thread-2".into())]
     );
-    store_of(&shell, cx).read_with(cx, |store, _| {
-        assert!(store.is_thread_open("thread-2"));
-        assert!(store.is_thread_open("thread-1"));
+    store_of(&shell, cx).read_with(cx, |s, _| {
+        assert!(s.is_thread_open("thread-2"));
+        assert!(s.is_thread_open("thread-1"));
     });
 }
 
 #[gpui::test]
 fn closing_other_panes_leaves_the_focused_one(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     open_beside_from_list(&shell, &host, "sidebar-thread-thread-2", "thread-2", cx);
-    cx.simulate_keystrokes("secondary-shift-d");
+    keys("secondary-shift-d", cx);
     draw(cx);
     answer_draft(&shell, &host, "draft-1", cx);
-    crate::test_frames::draw_settled(cx);
-    cx.simulate_keystrokes("secondary-alt-up");
+    settle(cx);
+    keys("secondary-alt-up", cx);
     draw(cx);
     assert_eq!(
         pane_threads(&shell, cx),
@@ -559,29 +551,29 @@ fn closing_other_panes_leaves_the_focused_one(cx: &mut TestAppContext) {
     );
     assert_eq!(keyboard_pane(&shell, cx), Some(1));
 
-    cx.simulate_keystrokes("secondary-alt-w");
-    crate::test_frames::draw_settled(cx);
+    keys("secondary-alt-w", cx);
+    settle(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-2".into())]);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
-    store_of(&shell, cx).read_with(cx, |store, _| {
-        assert!(store.is_thread_open("thread-2"));
-        assert!(!store.is_thread_open("thread-1"));
-        assert!(!store.is_thread_open("draft-1"));
+    store_of(&shell, cx).read_with(cx, |s, _| {
+        assert!(s.is_thread_open("thread-2"));
+        assert!(!s.is_thread_open("thread-1"));
+        assert!(!s.is_thread_open("draft-1"));
     });
     assert!(cx.debug_bounds("sidebar-thread-thread-1").is_some());
 }
 
 #[gpui::test]
 fn a_click_on_a_loading_or_catching_up_pane_gives_it_the_keyboard(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     for catching_up in [true, false] {
         let (shell, host, cx) = mount_panes(cx);
         let store = store_of(&shell, cx);
-        let click = |at: gpui::Point<Pixels>, modifiers, cx: &mut VisualTestContext| {
+        let click_at = |at: gpui::Point<Pixels>, modifiers, cx: &mut VisualTestContext| {
             cx.simulate_mouse_move(at, None, modifiers);
             draw(cx);
             cx.simulate_click(at, modifiers);
-            crate::test_frames::draw_settled(cx);
+            settle(cx);
         };
         let row = |id: &'static str, cx: &mut VisualTestContext| {
             cx.debug_bounds(id).expect("the thread's row").center()
@@ -591,44 +583,37 @@ fn a_click_on_a_loading_or_catching_up_pane_gives_it_the_keyboard(cx: &mut TestA
             ..Default::default()
         };
         let right_thread = if catching_up {
-            click(row("sidebar-thread-thread-2", cx), Default::default(), cx);
-            serve_thread(&host, "thread-2");
-            await_restore_update(&shell, cx, |store, cx| {
-                !store.chat_loading_for(Some("thread-2"), cx)
-            });
-            crate::test_frames::draw_settled(cx);
-            click(row("sidebar-thread-thread-1", cx), alt, cx);
+            click_at(row("sidebar-thread-thread-2", cx), Default::default(), cx);
+            serve_and_load(&shell, &host, "thread-2", cx);
+            click_at(row("sidebar-thread-thread-1", cx), alt, cx);
             "thread-1"
         } else {
-            click(row("sidebar-thread-thread-2", cx), alt, cx);
+            click_at(row("sidebar-thread-thread-2", cx), alt, cx);
             "thread-2"
         };
-        cx.simulate_keystrokes("secondary-alt-left");
-        crate::test_frames::draw_settled(cx);
+        keys("secondary-alt-left", cx);
+        settle(cx);
         assert_eq!(keyboard_pane(&shell, cx), Some(0));
-        store.read_with(cx, |store, cx| {
-            assert_eq!(store.chat_loading_for(Some(right_thread), cx), !catching_up);
+        store.read_with(cx, |s, cx| {
+            assert_eq!(s.chat_loading_for(Some(right_thread), cx), !catching_up);
             if catching_up {
-                assert!(!store.timeline_settled_for(right_thread));
+                assert!(!s.timeline_settled_for(right_thread));
             }
         });
 
         let right = pane_bounds(&shell, cx)[1];
-        click(right.center(), Default::default(), cx);
+        click_at(right.center(), Default::default(), cx);
         assert_eq!(keyboard_pane(&shell, cx), Some(1));
         assert_eq!(
-            shell.read_with(cx, |shell, cx| shell
-                .page_thread(cx)
-                .map(|thread| thread.session_id)),
+            shell.read_with(cx, |s, cx| s.page_thread(cx).map(|t| t.session_id)),
             Some(right_thread.into())
         );
 
         serve_thread(&host, right_thread);
-        await_restore_update(&shell, cx, |store, cx| {
-            !store.chat_loading_for(Some(right_thread), cx)
-                && store.timeline_settled_for(right_thread)
+        await_restore_update(&shell, cx, |s, cx| {
+            !s.chat_loading_for(Some(right_thread), cx) && s.timeline_settled_for(right_thread)
         });
-        crate::test_frames::draw_settled(cx);
+        settle(cx);
         assert_eq!(typed_reaches(&host, cx), [right_thread]);
     }
 }
@@ -636,7 +621,7 @@ fn a_click_on_a_loading_or_catching_up_pane_gives_it_the_keyboard(cx: &mut TestA
 #[cfg(not(target_os = "windows"))]
 #[gpui::test]
 fn a_header_toggle_acts_on_the_thread_of_its_own_pane(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
     side_by_side(
@@ -644,15 +629,13 @@ fn a_header_toggle_acts_on_the_thread_of_its_own_pane(cx: &mut TestAppContext) {
         || serve_spawning(&host, "thread-2", &["spawn-1"]),
         cx,
     );
-    let bounds = |selector: &'static str, cx: &mut VisualTestContext| {
-        cx.debug_bounds(selector)
-            .unwrap_or_else(|| panic!("no {selector}"))
+    let bounds = |sel: &'static str, cx: &mut VisualTestContext| {
+        cx.debug_bounds(sel).unwrap_or_else(|| panic!("no {sel}"))
     };
 
     let agents = bounds("agents-panel", cx);
     assert!(pane_bounds(&shell, cx)[1].contains(&agents.center()));
-    cx.simulate_click(agents.center(), gpui::Modifiers::default());
-    crate::test_frames::draw_settled(cx);
+    tap_settle(agents.center(), cx);
     assert_eq!(panel_of(&store, "thread-2", cx), Some(RightTab::Agents));
     assert_eq!(panel_of(&store, "thread-1", cx), None);
     assert_eq!(keyboard_pane(&shell, cx), Some(0), "the panel leaves it");
@@ -661,10 +644,8 @@ fn a_header_toggle_acts_on_the_thread_of_its_own_pane(cx: &mut TestAppContext) {
         "the panel lists the agents of the thread whose toggle was pressed"
     );
 
-    let close = bounds("diff-close", cx);
-    cx.simulate_click(close.center(), gpui::Modifiers::default());
-    crate::test_frames::draw_settled(cx);
-    crate::test_frames::draw_settled(cx);
+    tap_settle(bounds("diff-close", cx).center(), cx);
+    settle(cx);
     assert_eq!(panel_of(&store, "thread-2", cx), None);
     assert_eq!(keyboard_pane(&shell, cx), Some(0), "still where it was");
 
@@ -685,7 +666,7 @@ fn a_header_toggle_acts_on_the_thread_of_its_own_pane(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_changed_file_in_an_agents_card_opens_the_agents_diff(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     for compact in [false, true] {
         let (shell, host, cx) = mount_lead_with_agent(cx);
         if compact {
@@ -693,27 +674,26 @@ fn a_changed_file_in_an_agents_card_opens_the_agents_diff(cx: &mut TestAppContex
         }
         let store = store_of(&shell, cx);
         serve_changed_turn(&host, "thread-1", "lead.rs");
-        await_restore_update(&shell, cx, |store, cx| {
-            store.with_timeline_for(Some("thread-1"), |timeline| timeline.turns.len(), cx)
-                == Some(1)
+        await_restore_update(&shell, cx, |s, cx| {
+            s.with_timeline_for(Some("thread-1"), |t| t.turns.len(), cx) == Some(1)
         });
         if compact {
             resize(cx, 600.);
-            crate::test_frames::draw_settled(cx);
+            settle(cx);
             open_agent_in(&store, "agent-1", None, cx);
             serve_thread(&host, "agent-1");
         } else {
-            store.update(cx, |store, cx| {
-                store.toggle_tab_panel_for("thread-1", RightTab::Agents, cx)
+            store.update(cx, |s, cx| {
+                s.toggle_tab_panel_for("thread-1", RightTab::Agents, cx)
             });
-            crate::test_frames::draw_settled(cx);
+            settle(cx);
             open_agent_from_panel(&shell, &host, cx);
         }
         serve_changed_turn(&host, "agent-1", "agent.rs");
-        await_restore_update(&shell, cx, |store, cx| {
-            store.with_timeline_for(Some("agent-1"), |timeline| timeline.turns.len(), cx) == Some(1)
+        await_restore_update(&shell, cx, |s, cx| {
+            s.with_timeline_for(Some("agent-1"), |t| t.turns.len(), cx) == Some(1)
         });
-        crate::test_frames::draw_settled(cx);
+        settle(cx);
 
         let shows_agents_file = |cx: &mut VisualTestContext| {
             press_control("changed-file-chip-file-agent.rs", cx);
@@ -750,7 +730,7 @@ fn a_changed_file_in_an_agents_card_opens_the_agents_diff(cx: &mut TestAppContex
 #[cfg(not(target_os = "windows"))]
 #[gpui::test]
 fn each_pane_has_a_drawer_of_its_own(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
     serve_changed_turn(&host, "thread-1", "left.rs");
@@ -777,13 +757,13 @@ fn each_pane_has_a_drawer_of_its_own(cx: &mut TestAppContext) {
         },
         cx,
     );
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     let panes = pane_bounds(&shell, cx);
-    let inside = |pane: gpui::Bounds<Pixels>, bounds: gpui::Bounds<Pixels>| {
-        pane.left() <= bounds.left()
-            && bounds.right() <= pane.right()
-            && pane.top() <= bounds.top()
-            && bounds.bottom() <= pane.bottom()
+    let inside = |pane: gpui::Bounds<Pixels>, b: gpui::Bounds<Pixels>| {
+        pane.left() <= b.left()
+            && b.right() <= pane.right()
+            && pane.top() <= b.top()
+            && b.bottom() <= pane.bottom()
     };
 
     let right_diff = cx.debug_bounds("diff-panel").expect("the Diff toggle");
@@ -792,10 +772,9 @@ fn each_pane_has_a_drawer_of_its_own(cx: &mut TestAppContext) {
         panes[0].right() - (panes[1].right() - right_diff.center().x),
         right_diff.center().y,
     );
-    cx.simulate_mouse_move(left_diff, None, gpui::Modifiers::default());
+    cx.simulate_mouse_move(left_diff, None, Default::default());
     draw(cx);
-    cx.simulate_click(left_diff, gpui::Modifiers::default());
-    crate::test_frames::draw_settled(cx);
+    tap_settle(left_diff, cx);
     draw_until(cx, &host, "diff-line-new-left.rs-1", None);
     let drawer = cx.debug_bounds("right-panel").expect("the left drawer");
     assert!(inside(panes[0], drawer), "{drawer:?} in {panes:?}");
@@ -803,10 +782,9 @@ fn each_pane_has_a_drawer_of_its_own(cx: &mut TestAppContext) {
 
     let plan = cx.debug_bounds("plan-panel").expect("the Plan toggle");
     assert!(panes[1].contains(&plan.center()));
-    cx.simulate_mouse_move(plan.center(), None, gpui::Modifiers::default());
+    cx.simulate_mouse_move(plan.center(), None, Default::default());
     draw(cx);
-    cx.simulate_click(plan.center(), gpui::Modifiers::default());
-    crate::test_frames::draw_settled(cx);
+    tap_settle(plan.center(), cx);
     assert_eq!(panel_of(&store, "thread-1", cx), Some(RightTab::Diff));
     assert_eq!(panel_of(&store, "thread-2", cx), Some(RightTab::Plan));
     let diff = cx
@@ -818,8 +796,8 @@ fn each_pane_has_a_drawer_of_its_own(cx: &mut TestAppContext) {
     assert!(inside(panes[0], diff), "{diff:?} in {panes:?}");
     assert!(inside(panes[1], step), "{step:?} in {panes:?}");
 
-    cx.simulate_keystrokes("secondary-alt-shift-right");
-    crate::test_frames::draw_settled(cx);
+    keys("secondary-alt-shift-right", cx);
+    settle(cx);
     assert_eq!(
         pane_threads(&shell, cx),
         [Some("thread-2".into()), Some("thread-1".into())]
@@ -837,32 +815,32 @@ fn each_pane_has_a_drawer_of_its_own(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_width_dragged_in_one_drawer_is_every_drawers(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
     side_by_side(&shell, || serve_thread(&host, "thread-2"), cx);
     resize(cx, 2600.);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     let open = |thread: &str, cx: &mut VisualTestContext| {
-        store.update(cx, |store, cx| {
-            store.toggle_tab_panel_for(thread, RightTab::Plan, cx)
+        store.update(cx, |s, cx| {
+            s.toggle_tab_panel_for(thread, RightTab::Plan, cx)
         });
-        crate::test_frames::draw_settled(cx);
+        settle(cx);
         cx.debug_bounds("right-panel").expect("the drawer")
     };
     let first = open("thread-1", cx);
-
     let from = gpui::point(first.left(), px(400.));
-    cx.simulate_mouse_move(from, None, gpui::Modifiers::default());
+    let none = gpui::Modifiers::default();
+    cx.simulate_mouse_move(from, None, none);
     draw(cx);
-    cx.simulate_mouse_down(from, MouseButton::Left, gpui::Modifiers::default());
+    cx.simulate_mouse_down(from, MouseButton::Left, none);
     let to = from + gpui::point(px(60.), px(0.));
     for step in [from + gpui::point(px(5.), px(0.)), to] {
-        cx.simulate_mouse_move(step, Some(MouseButton::Left), gpui::Modifiers::default());
+        cx.simulate_mouse_move(step, Some(MouseButton::Left), none);
         draw(cx);
     }
-    cx.simulate_mouse_up(to, MouseButton::Left, gpui::Modifiers::default());
-    crate::test_frames::draw_settled(cx);
+    cx.simulate_mouse_up(to, MouseButton::Left, none);
+    settle(cx);
     let chosen = cx
         .debug_bounds("right-panel")
         .expect("the drawer")
@@ -870,17 +848,18 @@ fn a_width_dragged_in_one_drawer_is_every_drawers(cx: &mut TestAppContext) {
         .width;
     assert!(chosen < first.size.width, "the edge shrinks the panel");
 
-    store.update(cx, |store, cx| {
-        store.close_right_panel_for(Some("thread-1"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
-    let other = open("thread-2", cx);
-    assert_eq!(other.size.width, chosen, "the other pane's drawer");
+    store.update(cx, |s, cx| s.close_right_panel_for(Some("thread-1"), cx));
+    settle(cx);
+    assert_eq!(
+        open("thread-2", cx).size.width,
+        chosen,
+        "the other pane's drawer"
+    );
 }
 
 #[gpui::test]
 fn a_changed_file_opens_the_diff_of_the_thread_of_its_own_pane(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
     resize(cx, 3200.);
@@ -892,38 +871,38 @@ fn a_changed_file_opens_the_diff_of_the_thread_of_its_own_pane(cx: &mut TestAppC
         },
         cx,
     );
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     let row = cx
         .debug_bounds("changed-file-row-file-src/lib.rs")
         .expect("the file's row in the rail");
     assert!(pane_bounds(&shell, cx)[1].contains(&row.center()));
 
-    cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::default());
+    cx.simulate_mouse_move(row.center(), None, Default::default());
     draw(cx);
     let press = gpui::MouseDownEvent {
         button: MouseButton::Left,
         position: row.center(),
-        modifiers: gpui::Modifiers::default(),
+        modifiers: Default::default(),
         click_count: 1,
         first_mouse: false,
     };
     let release = gpui::MouseUpEvent {
         button: MouseButton::Left,
         position: row.center(),
-        modifiers: gpui::Modifiers::default(),
+        modifiers: Default::default(),
         click_count: 1,
     };
-    cx.update(|window, cx| {
-        window.dispatch_event(gpui::PlatformInput::MouseDown(press), cx);
-        window.dispatch_event(gpui::PlatformInput::MouseUp(release), cx);
+    cx.update(|w, cx| {
+        w.dispatch_event(gpui::PlatformInput::MouseDown(press), cx);
+        w.dispatch_event(gpui::PlatformInput::MouseUp(release), cx);
     });
-    store.read_with(cx, |store, cx| {
-        assert!(store.is_thread_open("thread-2"));
-        assert_eq!(store.diff_selected_turn_for(Some("thread-2"), cx), Some(0));
+    store.read_with(cx, |s, cx| {
+        assert!(s.is_thread_open("thread-2"));
+        assert_eq!(s.diff_selected_turn_for(Some("thread-2"), cx), Some(0));
     });
     assert_eq!(panel_of(&store, "thread-2", cx), Some(RightTab::Diff));
     assert_eq!(panel_of(&store, "thread-1", cx), None);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     assert_eq!(
         keyboard_pane(&shell, cx),
         Some(0),
@@ -933,10 +912,10 @@ fn a_changed_file_opens_the_diff_of_the_thread_of_its_own_pane(cx: &mut TestAppC
 
 #[gpui::test]
 fn the_way_back_to_a_lead_stays_in_its_own_pane(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
-    let (topic, ServerEvent::IndexSnapshot(mut index)) = panes_index(&[]) else {
+    let (_, ServerEvent::IndexSnapshot(mut index)) = panes_index(&[]) else {
         unreachable!("panes_index sends a snapshot");
     };
     let mut agent = index.sessions[1].clone();
@@ -944,23 +923,20 @@ fn the_way_back_to_a_lead_stays_in_its_own_pane(cx: &mut TestAppContext) {
     agent.title = "agent-1".into();
     agent.parent_session_id = Some("thread-2".into());
     index.sessions.push(agent);
-    send_events(&host, vec![(topic, ServerEvent::IndexSnapshot(index))]);
-    await_restore_update(&shell, cx, |store, _| {
-        store.thread_meta("agent-1").is_some()
-    });
+    send_events(
+        &host,
+        vec![(Topic::Index, ServerEvent::IndexSnapshot(index))],
+    );
+    await_restore_update(&shell, cx, |s, _| s.thread_meta("agent-1").is_some());
     side_by_side(&shell, || serve_thread(&host, "thread-2"), cx);
 
-    cx.simulate_keystrokes("secondary-alt-right");
-    crate::test_frames::draw_settled(cx);
-    store.update(cx, |store, cx| store.show_thread("agent-1".into(), cx));
-    crate::test_frames::draw_settled(cx);
-    serve_thread(&host, "agent-1");
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("agent-1"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
-    cx.simulate_keystrokes("secondary-alt-left");
-    crate::test_frames::draw_settled(cx);
+    keys("secondary-alt-right", cx);
+    settle(cx);
+    store.update(cx, |s, cx| s.show_thread("agent-1".into(), cx));
+    settle(cx);
+    serve_and_load(&shell, &host, "agent-1", cx);
+    keys("secondary-alt-left", cx);
+    settle(cx);
     assert_eq!(
         pane_threads(&shell, cx),
         [Some("thread-1".into()), Some("agent-1".into())]
@@ -980,14 +956,14 @@ fn the_way_back_to_a_lead_stays_in_its_own_pane(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn swapping_and_moving_panes_updates_order_and_focus(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     open_beside_from_list(&shell, &host, "sidebar-thread-thread-2", "thread-2", cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(1));
     cx.simulate_input("half a thought");
     draw(cx);
 
-    cx.simulate_keystrokes("secondary-alt-shift-left");
+    keys("secondary-alt-shift-left", cx);
     draw(cx);
     assert_eq!(
         pane_threads(&shell, cx),
@@ -995,45 +971,44 @@ fn swapping_and_moving_panes_updates_order_and_focus(cx: &mut TestAppContext) {
     );
     assert_eq!(keyboard_pane(&shell, cx), Some(1), "the keyboard stays");
     assert_eq!(typed_reaches(&host, cx), ["thread-1"], "on thread-1");
-    let left = shell.read_with(cx, |shell, cx| {
-        shell.column.as_ref().expect("attached").all_panes(cx)[0].clone()
+    let left = shell.read_with(cx, |s, cx| {
+        s.column.as_ref().expect("attached").all_panes(cx)[0].clone()
     });
     type_into(&left, cx);
-    cx.simulate_keystrokes("enter");
+    keys("enter", cx);
     draw(cx);
     assert_eq!(
         turns_sent(&host),
         [("thread-2".to_owned(), "half a thought".to_owned())]
     );
 
-    cx.simulate_keystrokes("secondary-alt-right");
+    keys("secondary-alt-right", cx);
     draw(cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(1));
     let mac = cx.update(|_, cx| cx.platform_info().is_mac());
-    cx.simulate_keystrokes(if mac { "cmd-ctrl-left" } else { "alt-left" });
-    crate::test_frames::draw_settled(cx);
+    keys(if mac { "cmd-ctrl-left" } else { "alt-left" }, cx);
+    settle(cx);
     assert_eq!(
         pane_threads(&shell, cx),
         [Some("thread-1".into()), Some("thread-2".into())]
     );
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
-    store_of(&shell, cx).read_with(cx, |store, _| {
-        assert!(store.is_thread_open("thread-1"));
-        assert!(store.is_thread_open("thread-2"));
+    store_of(&shell, cx).read_with(cx, |s, _| {
+        assert!(s.is_thread_open("thread-1"));
+        assert!(s.is_thread_open("thread-2"));
     });
 }
 
 #[gpui::test]
 fn pane_keys_in_a_terminal_leave_the_panes_alone(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, _host, cx) = mount_panes(cx);
-    store_of(&shell, cx).update(cx, |store, cx| {
-        store.toggle_terminal_panel_for("thread-1".to_owned(), cx)
+    store_of(&shell, cx).update(cx, |s, cx| {
+        s.toggle_terminal_panel_for("thread-1".into(), cx)
     });
     draw(cx);
-    let terminal = shell.read_with(cx, |shell, cx| {
-        shell
-            .column
+    let terminal = shell.read_with(cx, |s, cx| {
+        s.column
             .as_ref()
             .expect("attached")
             .chat(cx)
@@ -1041,41 +1016,40 @@ fn pane_keys_in_a_terminal_leave_the_panes_alone(cx: &mut TestAppContext) {
             .terminal_drawer()
             .focus_handle(cx)
     });
-    cx.update(|window, cx| window.focus(&terminal, cx));
+    cx.update(|w, cx| w.focus(&terminal, cx));
     draw(cx);
-    cx.update(|window, _| {
+    cx.update(|w, _| {
         assert!(
-            window
-                .context_stack()
+            w.context_stack()
                 .iter()
-                .any(|context| context.contains(crate::terminal_drawer::CONTEXT)),
+                .any(|c| c.contains(crate::terminal_drawer::CONTEXT)),
             "the terminal has the keyboard"
         )
     });
 
-    cx.simulate_keystrokes("secondary-alt-2 secondary-d");
-    crate::test_frames::draw_settled(cx);
+    keys("secondary-alt-2 secondary-d", cx);
+    settle(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
-    cx.update(|window, _| assert!(terminal.is_focused(window)));
+    cx.update(|w, _| assert!(terminal.is_focused(w)));
 }
 
 #[gpui::test]
 fn a_split_without_room_is_refused(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     resize(cx, 1200.);
     draw(cx);
     let _ = sent(&host);
-    cx.simulate_keystrokes("secondary-d");
+    keys("secondary-d", cx);
     draw(cx);
     answer_draft(&shell, &host, "draft-1", cx);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     assert_eq!(
         pane_threads(&shell, cx),
         [Some("thread-1".into()), Some("draft-1".into())]
     );
-    cx.simulate_keystrokes("secondary-shift-w");
-    crate::test_frames::draw_settled(cx);
+    keys("secondary-shift-w", cx);
+    settle(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
 
     resize(cx, SIDEBAR_WIDTH + 2. * PANE_MIN_WIDTH - 10.);
@@ -1084,74 +1058,69 @@ fn a_split_without_room_is_refused(cx: &mut TestAppContext) {
     drag_row("sidebar-thread-thread-2", pane.center(), cx);
     assert!(cx.debug_bounds("pane-drop-indicator").is_some());
     let edge = gpui::point(pane.right() - px(20.), pane.center().y);
-    cx.simulate_mouse_move(edge, Some(MouseButton::Left), gpui::Modifiers::default());
-    crate::test_frames::draw_settled(cx);
+    cx.simulate_mouse_move(edge, Some(MouseButton::Left), Default::default());
+    settle(cx);
     assert!(cx.debug_bounds("pane-drop-indicator").is_none());
-    cx.simulate_mouse_up(edge, MouseButton::Left, gpui::Modifiers::default());
+    cx.simulate_mouse_up(edge, MouseButton::Left, Default::default());
     draw(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
     let _ = sent(&host);
 
-    cx.simulate_keystrokes("secondary-d");
+    keys("secondary-d", cx);
     draw(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
     assert!(
         !sent(&host)
             .iter()
-            .any(|payload| matches!(payload, ClientPayload::Command(Command::StartScratchDraft)))
+            .any(|p| matches!(p, ClientPayload::Command(Command::StartScratchDraft)))
     );
 
-    cx.simulate_keystrokes("secondary-shift-d");
+    keys("secondary-shift-d", cx);
     draw(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into()), None]);
 }
 
 #[gpui::test]
 fn archiving_a_background_panes_thread_closes_the_pane(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     open_beside_from_list(&shell, &host, "sidebar-thread-thread-2", "thread-2", cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(1));
 
     send_events(&host, vec![panes_index(&["thread-1"])]);
-    await_restore_update(&shell, cx, |store, _| !store.is_thread_open("thread-1"));
+    await_restore_update(&shell, cx, |s, _| !s.is_thread_open("thread-1"));
     draw(cx);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-2".into())]);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
-    store_of(&shell, cx).read_with(cx, |store, _| {
-        assert!(store.is_thread_open("thread-2"));
-    });
+    store_of(&shell, cx).read_with(cx, |s, _| assert!(s.is_thread_open("thread-2")));
 }
 
 #[gpui::test]
 fn an_archived_agent_gives_way_to_its_lead(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_lead_with_agent(cx);
     let store = store_of(&shell, cx);
     let archive_agent = |archived: bool| {
-        let (topic, ServerEvent::IndexSnapshot(mut index)) = lead_with_agent_index("thread-1")
-        else {
+        let (_, ServerEvent::IndexSnapshot(mut index)) = lead_with_agent_index("thread-1") else {
             unreachable!("the index is a snapshot");
         };
         index
             .sessions
             .iter_mut()
-            .find(|meta| meta.id == "agent-1")
+            .find(|m| m.id == "agent-1")
             .expect("the agent")
             .archived_at = archived.then_some(3);
-        (topic, ServerEvent::IndexSnapshot(index))
+        (Topic::Index, ServerEvent::IndexSnapshot(index))
     };
-    cx.update(|window, cx| {
-        let agent = store.read(cx).thread_key("agent-1");
-        window.dispatch_action(Box::new(OpenInNewPane(agent)), cx)
+    cx.update(|w, cx| {
+        w.dispatch_action(
+            Box::new(OpenInNewPane(store.read(cx).thread_key("agent-1"))),
+            cx,
+        )
     });
     draw(cx);
-    serve_thread(&host, "agent-1");
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("agent-1"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
+    serve_and_load(&shell, &host, "agent-1", cx);
     assert_eq!(
         pane_threads(&shell, cx),
         [Some("thread-1".into()), Some("agent-1".into())]
@@ -1159,44 +1128,37 @@ fn an_archived_agent_gives_way_to_its_lead(cx: &mut TestAppContext) {
     assert_eq!(keyboard_pane(&shell, cx), Some(1));
 
     send_events(&host, vec![archive_agent(true)]);
-    await_restore_update(&shell, cx, |store, _| !store.is_thread_open("agent-1"));
-    crate::test_frames::draw_settled(cx);
+    await_restore_update(&shell, cx, |s, _| !s.is_thread_open("agent-1"));
+    settle(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
 
     send_events(&host, vec![archive_agent(false)]);
-    await_restore_update(&shell, cx, |store, _| {
-        store
-            .sidebar_sessions()
-            .iter()
-            .any(|meta| meta.id == "agent-1")
+    await_restore_update(&shell, cx, |s, _| {
+        s.sidebar_sessions().iter().any(|m| m.id == "agent-1")
     });
-    store.update(cx, |store, cx| store.show_thread("agent-1".into(), cx));
-    serve_thread(&host, "agent-1");
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("agent-1"), cx)
-    });
-    draw(cx);
+    store.update(cx, |s, cx| s.show_thread("agent-1".into(), cx));
+    serve_and_load(&shell, &host, "agent-1", cx);
     assert_eq!(pane_threads(&shell, cx), [Some("agent-1".into())]);
 
     send_events(&host, vec![archive_agent(true)]);
-    await_restore_update(&shell, cx, |store, _| !store.is_thread_open("agent-1"));
+    await_restore_update(&shell, cx, |s, _| !s.is_thread_open("agent-1"));
     draw(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
 }
 
 #[gpui::test]
 fn closing_a_pane_focuses_its_neighbours_thread(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     assert!(cx.debug_bounds("pane-close").is_none(), "a lone pane");
-    cx.simulate_keystrokes("secondary-shift-d");
-    crate::test_frames::draw_settled(cx);
+    keys("secondary-shift-d", cx);
+    settle(cx);
     assert!(
         cx.debug_bounds("pane-close").is_some(),
         "the pane's close button"
     );
-    cx.simulate_keystrokes("secondary-shift-w");
-    crate::test_frames::draw_settled(cx);
+    keys("secondary-shift-w", cx);
+    settle(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
     assert!(
         cx.debug_bounds("pane-close").is_none(),
@@ -1204,45 +1166,48 @@ fn closing_a_pane_focuses_its_neighbours_thread(cx: &mut TestAppContext) {
     );
 
     let _ = sent(&host);
-    cx.simulate_keystrokes("secondary-shift-d");
+    keys("secondary-shift-d", cx);
     draw(cx);
     answer_draft(&shell, &host, "draft-1", cx);
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     assert_eq!(
         pane_threads(&shell, cx),
         [Some("thread-1".into()), Some("draft-1".into())]
     );
-    cx.simulate_keystrokes("secondary-alt-up");
+    keys("secondary-alt-up", cx);
     draw(cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
-    let close = cx.debug_bounds("pane-close").expect("a close button");
-    cx.simulate_click(close.center(), gpui::Modifiers::default());
-    crate::test_frames::draw_settled(cx);
+    tap_settle(
+        cx.debug_bounds("pane-close")
+            .expect("a close button")
+            .center(),
+        cx,
+    );
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
-    store_of(&shell, cx).read_with(cx, |store, _| {
-        assert!(store.is_thread_open("thread-1"));
-        assert!(!store.is_thread_open("draft-1"));
+    store_of(&shell, cx).read_with(cx, |s, _| {
+        assert!(s.is_thread_open("thread-1"));
+        assert!(!s.is_thread_open("draft-1"));
     });
 
-    cx.simulate_keystrokes("secondary-d");
+    keys("secondary-d", cx);
     draw(cx);
     answer_draft(&shell, &host, "draft-2", cx);
-    cx.simulate_keystrokes("secondary-alt-left");
+    keys("secondary-alt-left", cx);
     draw(cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
 
-    cx.simulate_keystrokes("secondary-shift-w");
-    crate::test_frames::draw_settled(cx);
+    keys("secondary-shift-w", cx);
+    settle(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("draft-2".into())]);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
-    store_of(&shell, cx).read_with(cx, |store, _| {
-        assert!(store.is_thread_open("draft-2"));
-        assert!(!store.is_thread_open("thread-1"));
+    store_of(&shell, cx).read_with(cx, |s, _| {
+        assert!(s.is_thread_open("draft-2"));
+        assert!(!s.is_thread_open("thread-1"));
     });
     assert!(cx.debug_bounds("sidebar-thread-thread-1").is_some());
 
-    cx.simulate_keystrokes("secondary-shift-w");
+    keys("secondary-shift-w", cx);
     draw(cx);
     assert_eq!(
         pane_threads(&shell, cx),
@@ -1253,9 +1218,9 @@ fn closing_a_pane_focuses_its_neighbours_thread(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_press_anywhere_in_a_pane_makes_it_current(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_lead_with_agent(cx);
-    let (topic, ServerEvent::IndexSnapshot(mut index)) = lead_with_agent_index("thread-1") else {
+    let (_, ServerEvent::IndexSnapshot(mut index)) = lead_with_agent_index("thread-1") else {
         unreachable!("an index")
     };
     let mut third = index.sessions[1].clone();
@@ -1263,24 +1228,28 @@ fn a_press_anywhere_in_a_pane_makes_it_current(cx: &mut TestAppContext) {
     third.title = "thread-3".into();
     third.updated_at = 0;
     index.sessions.push(third);
-    send_events(&host, vec![(topic, ServerEvent::IndexSnapshot(index))]);
-    await_restore_update(&shell, cx, |store, _| {
-        store.thread_meta("thread-3").is_some()
-    });
+    send_events(
+        &host,
+        vec![(Topic::Index, ServerEvent::IndexSnapshot(index))],
+    );
+    await_restore_update(&shell, cx, |s, _| s.thread_meta("thread-3").is_some());
     open_beside_from_list(&shell, &host, "sidebar-thread-thread-2", "thread-2", cx);
     let store = store_of(&shell, cx);
     let panes = pane_bounds(&shell, cx);
     let current = |left: bool, what: &str, cx: &mut VisualTestContext| {
         draw(cx);
         let thread = if left { "thread-1" } else { "thread-2" };
-        let shown = shell.read_with(cx, |shell, cx| {
-            shell.page_thread(cx).map(|thread| thread.session_id)
-        });
-        assert_eq!(shown.as_deref(), Some(thread), "{what}");
+        assert_eq!(
+            shell
+                .read_with(cx, |s, cx| s.page_thread(cx).map(|t| t.session_id))
+                .as_deref(),
+            Some(thread),
+            "{what}"
+        );
     };
     current(false, "the pane it opened in", cx);
 
-    cx.simulate_click(panes[0].center(), gpui::Modifiers::default());
+    cx.simulate_click(panes[0].center(), Default::default());
     current(true, "the left timeline", cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
 
@@ -1294,127 +1263,129 @@ fn a_press_anywhere_in_a_pane_makes_it_current(cx: &mut TestAppContext) {
     press_only(toggle.center(), cx);
     current(false, "a control in the right header", cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(0), "the keyboard stays");
-    cx.update(|window, cx| window.blur(cx));
+    cx.update(|w, cx| w.blur(cx));
     current(false, "the keyboard leaving", cx);
 
-    store.update(cx, |store, cx| {
-        store.toggle_tab_panel_for("thread-1", RightTab::Diff, cx)
+    store.update(cx, |s, cx| {
+        s.toggle_tab_panel_for("thread-1", RightTab::Diff, cx)
     });
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     current(false, "a drawer opening elsewhere", cx);
-    let drawer = cx.debug_bounds("right-panel").expect("the drawer");
-    press_only(drawer.center(), cx);
+    press_only(
+        cx.debug_bounds("right-panel").expect("the drawer").center(),
+        cx,
+    );
     current(true, "its drawer", cx);
-    store.update(cx, |store, cx| {
-        store.toggle_tab_panel_for("thread-1", RightTab::Diff, cx)
+    store.update(cx, |s, cx| {
+        s.toggle_tab_panel_for("thread-1", RightTab::Diff, cx)
     });
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
 
-    let chat = shell.read_with(cx, |shell, cx| {
-        shell.column.as_ref().unwrap().panes(cx)[0].read(cx).chat()
+    let chat = shell.read_with(cx, |s, cx| {
+        s.column.as_ref().unwrap().panes(cx)[0].read(cx).chat()
     });
     open_agent_in(&store, "agent-1", Some(chat.clone()), cx);
     serve_thread(&host, "agent-1");
-    await_restore_update(&shell, cx, |store, _| store.timeline_settled_for("agent-1"));
-    crate::test_frames::draw_settled(cx);
+    await_restore_update(&shell, cx, |s, _| s.timeline_settled_for("agent-1"));
+    settle(cx);
     press_only(panes[1].center(), cx);
     current(false, "the right timeline", cx);
-    let card = cx
-        .debug_bounds("chat-side-title")
-        .expect("the agent's card");
-    press_only(card.center(), cx);
+    press_only(
+        cx.debug_bounds("chat-side-title")
+            .expect("the agent's card")
+            .center(),
+        cx,
+    );
     current(true, "the agent's card", cx);
 
     press_only(panes[1].center(), cx);
-    store.update(cx, |store, cx| store.show_thread("thread-3".into(), cx));
-    crate::test_frames::draw_settled(cx);
+    store.update(cx, |s, cx| s.show_thread("thread-3".into(), cx));
+    settle(cx);
     assert_eq!(
         pane_threads(&shell, cx)[1],
         Some("thread-3".into()),
         "the next thread lands in the current pane"
     );
-    serve_thread(&host, "thread-3");
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-3"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
+    serve_and_load(&shell, &host, "thread-3", cx);
 
-    cx.simulate_click(panes[0].center(), gpui::Modifiers::default());
-    crate::test_frames::draw_settled(cx);
+    tap_settle(panes[0].center(), cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
-    let toggle = cx
-        .debug_bounds("toggle-sidebar")
-        .expect("the right header's");
-    press_only(toggle.center(), cx);
-    let shown = shell.read_with(cx, |shell, cx| {
-        shell.page_thread(cx).map(|thread| thread.session_id)
-    });
-    assert_eq!(shown.as_deref(), Some("thread-3"));
-    cx.simulate_keystrokes("secondary-shift-enter");
-    crate::test_frames::draw_settled(cx);
+    press_only(
+        cx.debug_bounds("toggle-sidebar")
+            .expect("the right header's")
+            .center(),
+        cx,
+    );
+    assert_eq!(
+        shell
+            .read_with(cx, |s, cx| s.page_thread(cx).map(|t| t.session_id))
+            .as_deref(),
+        Some("thread-3")
+    );
+    keys("secondary-shift-enter", cx);
+    settle(cx);
     current(true, "the pane zoomed", cx);
 }
 
 #[gpui::test]
 fn a_lone_panes_row_stays_lit_wherever_the_keyboard_goes(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_lead_with_agent(cx);
     let store = store_of(&shell, cx);
     let row = "sidebar-thread-thread-1";
     let lit = cx.update(|_, cx| cx.theme().list_active.a);
     let settled = |cx: &mut VisualTestContext| {
-        crate::test_frames::draw_settled(cx);
+        settle(cx);
         row_fill(row, cx)
     };
     assert_eq!(settled(cx), lit, "the composer");
-
-    cx.update(|window, cx| window.blur(cx));
+    cx.update(|w, cx| w.blur(cx));
     assert_eq!(settled(cx), lit, "nothing holds the keyboard");
 
-    store.update(cx, |store, cx| {
-        store.toggle_tab_panel_for("thread-1", RightTab::Diff, cx)
+    store.update(cx, |s, cx| {
+        s.toggle_tab_panel_for("thread-1", RightTab::Diff, cx)
     });
     draw(cx);
     assert_eq!(settled(cx), lit, "a docked panel leaves the keyboard alone");
     let panel = cx.debug_bounds("right-panel").expect("the drawer");
-    cx.simulate_click(panel.center(), gpui::Modifiers::default());
+    cx.simulate_click(panel.center(), Default::default());
     assert_eq!(settled(cx), lit, "its drawer");
-    store.update(cx, |store, cx| {
-        store.toggle_tab_panel_for("thread-1", RightTab::Diff, cx)
+    store.update(cx, |s, cx| {
+        s.toggle_tab_panel_for("thread-1", RightTab::Diff, cx)
     });
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
 
-    store.update(cx, |store, cx| {
-        store.toggle_terminal_panel_for("thread-1".to_owned(), cx)
+    store.update(cx, |s, cx| {
+        s.toggle_terminal_panel_for("thread-1".into(), cx)
     });
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
     assert_eq!(settled(cx), lit, "its terminal");
-    store.update(cx, |store, cx| {
-        store.toggle_terminal_panel_for("thread-1".to_owned(), cx)
+    store.update(cx, |s, cx| {
+        s.toggle_terminal_panel_for("thread-1".into(), cx)
     });
-    crate::test_frames::draw_settled(cx);
+    settle(cx);
 
-    let chat = shell.read_with(cx, |shell, cx| shell.column.as_ref().unwrap().chat(cx));
+    let chat = shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().chat(cx));
     open_agent_in(&store, "agent-1", Some(chat.clone()), cx);
     serve_thread(&host, "agent-1");
-    await_restore_update(&shell, cx, |store, _| store.timeline_settled_for("agent-1"));
+    await_restore_update(&shell, cx, |s, _| s.timeline_settled_for("agent-1"));
     assert_eq!(settled(cx), lit, "the agent beside it lights its lead");
 
-    let state = shell.read_with(cx, |shell, _| shell.window_state());
-    state.update(cx, |state, cx| state.open_palette(cx));
+    let state = shell.read_with(cx, |s, _| s.window_state());
+    state.update(cx, |s, cx| s.open_palette(cx));
     draw(cx);
     assert_eq!(settled(cx), lit, "under the palette");
-    state.update(cx, |state, cx| state.close_palette(cx));
-    crate::test_frames::draw_settled(cx);
+    state.update(cx, |s, cx| s.close_palette(cx));
+    settle(cx);
 
-    state.update(cx, |state, cx| state.go(Destination::Hosts, cx));
+    state.update(cx, |s, cx| s.go(Destination::Hosts, cx));
     draw(cx);
     assert_eq!(settled(cx), 0., "no conversation is on screen");
 }
 
 #[gpui::test]
 fn a_press_in_a_pane_makes_its_row_current(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let row = cx
         .debug_bounds("sidebar-thread-thread-2")
@@ -1429,13 +1400,11 @@ fn a_press_in_a_pane_makes_its_row_current(cx: &mut TestAppContext) {
     draw(cx);
     serve_status(&host, "thread-2", false);
     serve_answer(&host, "thread-2");
-    await_restore_update(&shell, cx, |store, _| {
-        store.timeline_settled_for("thread-2")
-    });
-    crate::test_frames::draw_settled(cx);
+    await_restore_update(&shell, cx, |s, _| s.timeline_settled_for("thread-2"));
+    settle(cx);
     let full = cx.update(|_, cx| cx.theme().list_active.a);
     let selected = |cx: &mut VisualTestContext| {
-        crate::test_frames::draw_settled(cx);
+        settle(cx);
         [
             row_fill("sidebar-thread-thread-1", cx) == full,
             row_fill("sidebar-thread-thread-2", cx) == full,
@@ -1443,68 +1412,65 @@ fn a_press_in_a_pane_makes_its_row_current(cx: &mut TestAppContext) {
     };
     let panes = pane_bounds(&shell, cx);
     assert_eq!(selected(cx), [false, true]);
-    cx.simulate_click(panes[0].center(), gpui::Modifiers::default());
+    cx.simulate_click(panes[0].center(), Default::default());
     assert_eq!(selected(cx), [true, false]);
     assert_eq!(typed_reaches(&host, cx), ["thread-1"]);
 
     let text = cx.debug_bounds("markdown-block-0").expect("the answer");
     let answer = gpui::point(text.left() + px(30.), text.center().y);
-    cx.simulate_mouse_down(answer, MouseButton::Left, gpui::Modifiers::default());
-    cx.simulate_mouse_up(answer, MouseButton::Left, gpui::Modifiers::default());
+    cx.simulate_mouse_down(answer, MouseButton::Left, Default::default());
+    cx.simulate_mouse_up(answer, MouseButton::Left, Default::default());
     assert_eq!(selected(cx), [false, true]);
     assert_eq!(typed_reaches(&host, cx), Vec::<String>::new());
-    cx.update(|window, cx| window.blur(cx));
+    cx.update(|w, cx| w.blur(cx));
     assert_eq!(selected(cx), [false, true]);
 
-    let state = shell.read_with(cx, |shell, _| shell.window_state());
-    state.update(cx, |state, cx| state.open_palette(cx));
+    let state = shell.read_with(cx, |s, _| s.window_state());
+    state.update(cx, |s, cx| s.open_palette(cx));
     assert_eq!(selected(cx), [false, true], "under the palette");
-    state.update(cx, |state, cx| state.close_palette(cx));
+    state.update(cx, |s, cx| s.close_palette(cx));
 
-    cx.update(|window, cx| window.dispatch_action(Box::new(crate::panes::ZoomPane), cx));
+    cx.update(|w, cx| w.dispatch_action(Box::new(crate::panes::ZoomPane), cx));
     assert_eq!(selected(cx), [false, true], "zoomed");
-    cx.update(|window, cx| window.dispatch_action(Box::new(crate::panes::ZoomPane), cx));
+    cx.update(|w, cx| w.dispatch_action(Box::new(crate::panes::ZoomPane), cx));
 
-    state.update(cx, |state, cx| state.go(Destination::Hosts, cx));
+    state.update(cx, |s, cx| s.go(Destination::Hosts, cx));
     assert_eq!(selected(cx), [false, false], "no conversation is on screen");
 }
 
 #[gpui::test]
 fn a_rows_click_goes_to_its_shown_thread_or_replaces_the_current_pane(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
-    let (_topic, ServerEvent::IndexSnapshot(index)) = panes_index(&[]) else {
+    let (_, ServerEvent::IndexSnapshot(index)) = panes_index(&[]) else {
         unreachable!("an index")
     };
     add_threads(&shell, &host, index, &["thread-3"], cx);
     open_beside_from_list(&shell, &host, "sidebar-thread-thread-2", "thread-2", cx);
-    let click = |selector: &'static str, cx: &mut VisualTestContext| {
-        let row = cx.debug_bounds(selector).expect("the thread's row");
-        cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::default());
+    let click_row = |sel: &'static str, cx: &mut VisualTestContext| {
+        let row = cx.debug_bounds(sel).expect("the thread's row");
+        cx.simulate_mouse_move(row.center(), None, Default::default());
         draw(cx);
-        cx.simulate_click(row.center(), gpui::Modifiers::default());
-        draw(cx);
+        tap(row.center(), cx);
     };
-    click("sidebar-thread-thread-1", cx);
-    crate::test_frames::draw_settled(cx);
+    click_row("sidebar-thread-thread-1", cx);
+    settle(cx);
     assert_eq!(
         pane_threads(&shell, cx),
         [Some("thread-1".into()), Some("thread-2".into())]
     );
     assert_eq!(typed_reaches(&host, cx), ["thread-1"]);
 
-    let toggle = cx
-        .debug_bounds("toggle-sidebar")
-        .expect("the right header's");
-    press_only(toggle.center(), cx);
+    press_only(
+        cx.debug_bounds("toggle-sidebar")
+            .expect("the right header's")
+            .center(),
+        cx,
+    );
     assert_eq!(typed_reaches(&host, cx), ["thread-1"]);
 
-    click("sidebar-thread-thread-3", cx);
-    serve_thread(&host, "thread-3");
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-3"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
+    click_row("sidebar-thread-thread-3", cx);
+    serve_and_load(&shell, &host, "thread-3", cx);
     assert_eq!(
         pane_threads(&shell, cx),
         [Some("thread-1".into()), Some("thread-3".into())]
@@ -1513,111 +1479,99 @@ fn a_rows_click_goes_to_its_shown_thread_or_replaces_the_current_pane(cx: &mut T
 
 #[gpui::test]
 fn a_restored_thread_takes_the_keyboard_once_loaded(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, _, cx) =
         mount_restored_at_width(cx, &["hosts", "threads", "thread"], true, 1024., "plan");
-    assert!(!cx.update(|window, _| window.is_window_active()));
+    assert!(!cx.update(|w, _| w.is_window_active()));
     assert!(cx.debug_bounds("baseline-loading").is_some());
-
     restore_index(&shell, &host, true, cx);
     restore_status(&shell, &host, cx);
     restore_settings_and_events(&shell, &host, cx);
     draw(cx);
-    assert!(!cx.update(|window, _| window.is_window_active()));
+    assert!(!cx.update(|w, _| w.is_window_active()));
     assert_eq!(typed_reaches(&host, cx), ["thread-a"]);
 }
 
 #[gpui::test]
 fn a_chosen_threads_composer_takes_the_keyboard_as_it_is_drawn(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
-    cx.update(|window, cx| window.blur(cx));
+    cx.update(|w, cx| w.blur(cx));
     draw(cx);
-    let row = cx
-        .debug_bounds("sidebar-thread-thread-2")
-        .expect("the thread's row");
-    cx.simulate_click(row.center(), gpui::Modifiers::default());
-    draw(cx);
+    click("sidebar-thread-thread-2", cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-2".into())]);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
-
     serve_thread(&host, "thread-2");
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-2"), cx)
-    });
+    await_loaded(&shell, "thread-2", cx);
     draw(cx);
     assert_eq!(typed_reaches(&host, cx), ["thread-2"]);
 }
 
 #[gpui::test]
 fn an_unasked_thread_takes_only_a_keyboard_nothing_holds(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
     serve_thread(&host, "thread-2");
-    cx.update(|window, cx| window.blur(cx));
-    store.update(cx, |store, cx| store.put_back_thread("thread-2".into(), cx));
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-2"), cx)
-    });
+    cx.update(|w, cx| w.blur(cx));
+    store.update(cx, |s, cx| s.put_back_thread("thread-2".into(), cx));
+    await_loaded(&shell, "thread-2", cx);
     draw(cx);
     assert_eq!(typed_reaches(&host, cx), ["thread-2"], "nothing held it");
 
-    let state = shell.read_with(cx, |shell, _| shell.window_state());
-    state.update(cx, |state, cx| state.open_palette(cx));
-    crate::test_frames::draw_settled(cx);
-    let palette = shell.read_with(cx, |shell, cx| shell.palette.focus_handle(cx));
+    let state = shell.read_with(cx, |s, _| s.window_state());
+    state.update(cx, |s, cx| s.open_palette(cx));
+    settle(cx);
+    let palette = shell.read_with(cx, |s, cx| s.palette.focus_handle(cx));
     let query_held = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| palette.contains_focused(window, cx) && !palette.is_focused(window))
+        cx.update(|w, cx| palette.contains_focused(w, cx) && !palette.is_focused(w))
     };
     assert!(query_held(cx));
     serve_thread(&host, "thread-1");
-    store.update(cx, |store, cx| store.put_back_thread("thread-1".into(), cx));
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-1"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
+    store.update(cx, |s, cx| s.put_back_thread("thread-1".into(), cx));
+    await_loaded(&shell, "thread-1", cx);
+    settle(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
     assert!(query_held(cx), "it keeps the keyboard");
-    state.update(cx, |state, cx| state.close_palette(cx));
-    crate::test_frames::draw_settled(cx);
+    state.update(cx, |s, cx| s.close_palette(cx));
+    settle(cx);
 
     open_beside_from_list(&shell, &host, "sidebar-thread-thread-2", "thread-2", cx);
-    cx.update(|window, cx| window.blur(cx));
-    store.update(cx, |store, cx| store.put_back_thread("thread-2".into(), cx));
-    crate::test_frames::draw_settled(cx);
+    cx.update(|w, cx| w.blur(cx));
+    store.update(cx, |s, cx| s.put_back_thread("thread-2".into(), cx));
+    settle(cx);
     assert_eq!(keyboard_pane(&shell, cx), None);
 }
 
 #[gpui::test]
 fn closing_the_palette_or_a_dialog_returns_the_keyboard(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
-    let state = shell.read_with(cx, |shell, _| shell.window_state());
-    state.update(cx, |state, cx| state.open_palette(cx));
-    crate::test_frames::draw_settled(cx);
-    state.update(cx, |state, cx| state.close_palette(cx));
+    let state = shell.read_with(cx, |s, _| s.window_state());
+    state.update(cx, |s, cx| s.open_palette(cx));
+    settle(cx);
+    state.update(cx, |s, cx| s.close_palette(cx));
     draw(cx);
     assert_eq!(typed_reaches(&host, cx), ["thread-1"], "the palette left");
 
-    cx.update(|window, cx| {
-        window.blur(cx);
-        window.open_dialog(cx, |dialog, _, _| dialog);
+    cx.update(|w, cx| {
+        w.blur(cx);
+        w.open_dialog(cx, |dialog, _, _| dialog);
     });
     draw(cx);
-    cx.update(|window, cx| window.close_dialog(cx));
+    cx.update(|w, cx| w.close_dialog(cx));
     draw(cx);
     assert_eq!(typed_reaches(&host, cx), ["thread-1"], "the dialog closed");
 }
 
 #[gpui::test]
 fn a_shown_thread_lands_by_the_placement_order(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
     open_beside_from_list(&shell, &host, "sidebar-thread-thread-2", "thread-2", cx);
 
-    store.update(cx, |store, cx| store.show_thread("thread-1".into(), cx));
+    store.update(cx, |s, cx| s.show_thread("thread-1".into(), cx));
     draw(cx);
     assert_eq!(
         pane_threads(&shell, cx),
@@ -1626,13 +1580,11 @@ fn a_shown_thread_lands_by_the_placement_order(cx: &mut TestAppContext) {
     );
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
 
-    store.update(cx, |store, cx| {
-        store.show_thread_replacing("thread-3".into(), Some("thread-2".into()), cx)
+    store.update(cx, |s, cx| {
+        s.show_thread_replacing("thread-3".into(), Some("thread-2".into()), cx)
     });
     serve_thread(&host, "thread-3");
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-3"), cx)
-    });
+    await_loaded(&shell, "thread-3", cx);
     draw(cx);
     assert_eq!(
         pane_threads(&shell, cx),
@@ -1640,18 +1592,16 @@ fn a_shown_thread_lands_by_the_placement_order(cx: &mut TestAppContext) {
         "the asking control's pane, with the keyboard in the other"
     );
     assert_eq!(keyboard_pane(&shell, cx), Some(1));
-    store.read_with(cx, |store, _| {
-        assert!(!store.is_thread_open("thread-2"), "the thread it replaced");
+    store.read_with(cx, |s, _| {
+        assert!(!s.is_thread_open("thread-2"), "the thread it replaced")
     });
 
-    store.update(cx, |store, cx| store.show_thread("thread-1".into(), cx));
+    store.update(cx, |s, cx| s.show_thread("thread-1".into(), cx));
     draw(cx);
-    cx.update(|window, cx| window.blur(cx));
-    store.update(cx, |store, cx| store.show_thread("thread-2".into(), cx));
+    cx.update(|w, cx| w.blur(cx));
+    store.update(cx, |s, cx| s.show_thread("thread-2".into(), cx));
     serve_thread(&host, "thread-2");
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-2"), cx)
-    });
+    await_loaded(&shell, "thread-2", cx);
     draw(cx);
     assert_eq!(
         pane_threads(&shell, cx),
@@ -1663,16 +1613,16 @@ fn a_shown_thread_lands_by_the_placement_order(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn choosing_an_agent_shown_beside_its_lead_selects_its_card(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (shell, host, cx) = mount_lead_with_agent(cx);
     let store = store_of(&shell, cx);
-    let chat = shell.read_with(cx, |shell, cx| shell.column.as_ref().unwrap().chat(cx));
+    let chat = shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().chat(cx));
     open_agent_in(&store, "agent-1", Some(chat.clone()), cx);
-    crate::test_frames::draw_settled(cx);
-    cx.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
+    settle(cx);
+    cx.update(|w, cx| chat.update(cx, |chat, cx| chat.focus_composer(w, cx)));
     draw(cx);
 
-    store.update(cx, |store, cx| store.show_thread("agent-1".into(), cx));
+    store.update(cx, |s, cx| s.show_thread("agent-1".into(), cx));
     draw(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
@@ -1688,19 +1638,18 @@ fn dropped_files_from_client_host_route_to_the_pane_under_the_pointer(cx: &mut T
     use tcode_client::host::{DroppedEntry, DroppedFiles, PickedFile};
     use tcode_protocol::Query;
 
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let _g = locale();
     let (drop_tx, drop_rx) = async_channel::unbounded();
-    let mut host = crate::test_client::TestHost::named("Chrome", "browser");
-    host.platform = Some("Linux".into());
-    host.drops = Some(drop_rx);
-    let client: Rc<dyn ClientHost> = Rc::new(host);
+    let mut client_host = crate::test_client::TestHost::named("Chrome", "browser");
+    client_host.platform = Some("Linux".into());
+    client_host.drops = Some(drop_rx);
+    let client: Rc<dyn ClientHost> = Rc::new(client_host);
     let (shell, host, cx) = mount_panes_with(cx, Some(client));
 
     open_beside_from_list(&shell, &host, "sidebar-thread-thread-2", "thread-2", cx);
     let panes = pane_bounds(&shell, cx);
     assert_eq!(panes.len(), 2);
-    cx.simulate_click(panes[0].center(), gpui::Modifiers::default());
-    draw(cx);
+    tap(panes[0].center(), cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
 
     let drain_uploads = |host: &MountedShell| -> Vec<(String, String, u64)> {
