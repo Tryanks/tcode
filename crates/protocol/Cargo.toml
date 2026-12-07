@@ -8,6 +8,7 @@ name = "tcode_protocol"
 
 [features]
 default = ["process"]
+test-support = []
 process = ["agent/process", "tcode-core/process"]
 
 [dependencies]

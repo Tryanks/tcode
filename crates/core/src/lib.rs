@@ -20,3 +20,6 @@ pub mod thread_sort;
 pub mod turn_marks;
 pub mod ui;
 pub mod usage;
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;

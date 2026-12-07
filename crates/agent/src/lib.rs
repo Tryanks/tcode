@@ -59,6 +59,8 @@ pub mod write_journal;
 pub use tool_name::ToolName;
 mod tool_output;
 pub use tool_output::ToolOutput;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
 use std::path::{Path, PathBuf};
 

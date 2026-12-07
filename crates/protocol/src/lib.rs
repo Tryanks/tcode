@@ -74,5 +74,7 @@ pub use wire::{
 
 pub const PROTOCOL_VERSION: u32 = 37;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 #[cfg(test)]
 mod tests;

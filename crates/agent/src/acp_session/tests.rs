@@ -1205,3 +1205,418 @@ fn antigravity_mode_appends_full_access_and_honors_launch_override() {
     launched.select("mode", json!("auto"));
     assert_eq!(launched.value("mode"), Some(&json!("full-access")));
 }
+
+struct WireDialect(&'static str);
+
+impl Dialect for WireDialect {
+    fn name(&self) -> &str {
+        self.0
+    }
+
+    fn launch(&self, _: &SessionOptions) -> Result<Launch, AgentError> {
+        unreachable!()
+    }
+
+    async fn establish(&self, setup: &Setup<'_>) -> Result<Established, AgentError> {
+        let mcp_servers = setup.mcp_servers().await;
+        let new = setup
+            .connection
+            .send_request(
+                acp::NewSessionRequest::new(setup.opts.cwd.clone()).mcp_servers(mcp_servers),
+            )
+            .block_task()
+            .await
+            .map_err(|e| AgentError::Protocol(describe(&e)))?;
+        setup
+            .finalize_options(
+                &new.session_id,
+                setup.opts.model.as_deref(),
+                new.modes.as_ref(),
+                new.config_options,
+            )
+            .await;
+        Ok(Established {
+            resume: ResumeCursor(json!({ "acp_session_id": new.session_id.0 })),
+            session_id: new.session_id,
+            anew: false,
+        })
+    }
+
+    fn session_update(&self, state: &mut State, n: acp::SessionNotification) -> Vec<AgentEvent> {
+        state.apply_update(n.update)
+    }
+
+    fn turn_end(&self, state: &mut State, res: Result<acp::PromptResponse, sdk::Error>) -> TurnEnd {
+        let (status, message) = prompt_status(&res);
+        TurnEnd {
+            status,
+            message,
+            usage: merge_prompt_usage(state, res.as_ref().ok(), true),
+        }
+    }
+
+    fn owned_config_options(&self) -> &'static [&'static str] {
+        &[MODEL_OPTION_ID]
+    }
+}
+
+fn wire_config(model: &str, effort: &str, web_search: bool) -> Value {
+    json!([
+        {"id": "selected_model", "name": "Model", "category": "model", "type": "select", "currentValue": model,
+         "options": [{"value": "model-a", "name": "Model A"}, {"value": "model-b", "name": "Model B"}]},
+        {"id": "thought_level", "name": "Thinking Level", "category": "thought_level", "type": "select",
+         "currentValue": effort, "options": [{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]},
+        {"id": "web_search", "name": "Web search", "type": "boolean", "currentValue": web_search}
+    ])
+}
+
+async fn run_wire_agent(mode: &'static str, mut io: smol::net::TcpStream, reqs: Sender<Value>) {
+    use smol::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+    let (mut reader, mut line) = (BufReader::new(io.clone()), String::new());
+    let (mut model, mut effort, mut web_search) = ("model-a".to_string(), "low".to_string(), false);
+    while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+        let msg: Value = serde_json::from_str(&line).unwrap();
+        line.clear();
+        let method = msg["method"].as_str().unwrap_or_default();
+        let _ = reqs
+            .send(json!({"method": method, "params": msg["params"]}))
+            .await;
+        let id = msg["id"].clone();
+        let reply = match method {
+            "initialize" => {
+                let (caps, info) = match mode {
+                    "agy" => (
+                        json!({}),
+                        json!({"name": "Antigravity ACP Server", "version": "1.5.13"}),
+                    ),
+                    "http" => (
+                        json!({"mcpCapabilities": {"http": true}}),
+                        json!({"name": "Other", "version": "1.0"}),
+                    ),
+                    _ => (json!({}), json!({"name": "Other", "version": "1.0"})),
+                };
+                json!({"jsonrpc": "2.0", "id": id, "result": {"protocolVersion": 1, "agentCapabilities": caps, "agentInfo": info}})
+            }
+            "session/new" if mode == "settings" => json!({"jsonrpc": "2.0", "id": id, "result": {
+                "sessionId": "s1",
+                "modes": {"currentModeId": "default", "availableModes": [{"id": "default", "name": "Default"}, {"id": "auto", "name": "Auto"}]},
+                "configOptions": wire_config(&model, &effort, web_search),
+            }}),
+            "session/new" => json!({"jsonrpc": "2.0", "id": id, "result": {"sessionId": "s1"}}),
+            "session/set_config_option" => {
+                let err = match (msg["params"]["configId"].as_str(), &msg["params"]["value"]) {
+                    (Some("selected_model"), Value::String(v))
+                        if v == "model-a" || v == "model-b" =>
+                    {
+                        model = v.clone();
+                        None
+                    }
+                    (Some("thought_level"), Value::String(v)) if v == "low" || v == "high" => {
+                        effort = v.clone();
+                        None
+                    }
+                    (Some("web_search"), Value::Bool(v)) => {
+                        web_search = *v;
+                        None
+                    }
+                    _ => Some("invalid"),
+                };
+                match err {
+                    Some(m) => {
+                        json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": m}})
+                    }
+                    None => {
+                        json!({"jsonrpc": "2.0", "id": id, "result": {"configOptions": wire_config(&model, &effort, web_search)}})
+                    }
+                }
+            }
+            _ => json!({"jsonrpc": "2.0", "id": id, "result": {}}),
+        };
+        io.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+        io.flush().await.unwrap();
+    }
+}
+
+fn with_wire_actor(
+    mode: &'static str,
+    model: Option<&str>,
+    option_selections: Vec<OptionSelection>,
+    mcp_servers: Vec<McpRegistration>,
+    f: impl AsyncFnOnce(Sender<SessionCommand>, Receiver<AgentEvent>, Receiver<Value>),
+) {
+    let exec = Rc::new(smol::LocalExecutor::new());
+    smol::block_on(exec.run(async {
+        let listener = smol::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let client_io = smol::net::TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (agent_io, _) = listener.accept().await.unwrap();
+        let (reqs_tx, reqs_rx) = smol::channel::unbounded();
+        let _srv = exec.spawn(run_wire_agent(mode, agent_io, reqs_tx));
+
+        let (cmd_tx, cmd_rx) = smol::channel::unbounded();
+        let (ev_tx, ev_rx) = smol::channel::unbounded();
+        let (ready_tx, ready_rx) = smol::channel::bounded(1);
+        let dialect = Arc::new(WireDialect(mode));
+        let mut opts = SessionOptions::for_query(
+            std::env::temp_dir(),
+            None,
+            Default::default(),
+            Default::default(),
+        );
+        opts.model = model.map(str::to_owned);
+        opts.option_selections = option_selections;
+        opts.mcp_servers = mcp_servers;
+
+        let mut init_state = State::new(ProviderKind::Acp, opts.cwd.clone());
+        init_state.owned_options = dialect.owned_config_options();
+        let client = Client {
+            events: ev_tx.clone(),
+            state: Arc::new(Mutex::new(init_state)),
+            turn_tx: smol::channel::unbounded().0,
+        };
+        let (io_tx, io_rx) = smol::channel::bounded(1);
+        let pending = Arc::new(Mutex::new(VecDeque::new()));
+        let transport = sdk::ByteStreams::new(
+            ObservedWriter::new(client_io.clone(), pending.clone(), ev_tx.clone()),
+            client_io,
+        );
+        let actor_exec = exec.clone();
+        let actor = exec.spawn(async move {
+            let launch = Launch {
+                program: PathBuf::new(),
+                args: vec![],
+                env: vec![],
+                client_meta: None,
+            };
+            let tail = Default::default();
+            let started = AtomicBool::new(false);
+            let (_ttx, tdone) = smol::channel::unbounded();
+            let _ = sdk::Client
+                .v1()
+                .name("wire-test")
+                .connect_with(transport, async move |conn| {
+                    let res = connected_actor(
+                        &actor_exec,
+                        ProviderKind::Acp,
+                        conn,
+                        &dialect,
+                        &launch,
+                        &opts,
+                        &cmd_rx,
+                        &ev_tx,
+                        &ready_tx,
+                        &client,
+                        &tail,
+                        &io_rx,
+                        &_ttx,
+                        &tdone,
+                        &started,
+                        &pending,
+                    )
+                    .await;
+                    drop(io_tx);
+                    res
+                })
+                .await;
+        });
+        ready_rx.recv().await.unwrap().unwrap();
+        f(cmd_tx.clone(), ev_rx, reqs_rx).await;
+        let _ = cmd_tx.send(SessionCommand::Shutdown).await;
+        actor.await;
+    }));
+}
+
+#[test]
+fn session_new_sends_http_mcp_servers_by_capability_or_agent_info() {
+    let regs = vec![
+        McpRegistration {
+            name: McpRegistration::SERVER_NAME_PREVIEW.into(),
+            url: "http://127.0.0.1:5321/mcp".into(),
+            bearer_token: "tok".into(),
+        },
+        McpRegistration {
+            name: McpRegistration::SERVER_NAME_CONTROL.into(),
+            url: "http://127.0.0.1:5322/mcp".into(),
+            bearer_token: "other".into(),
+        },
+    ];
+    let offered = json!([
+        {"type": "http", "name": "tcode_preview", "url": "http://127.0.0.1:5321/mcp", "headers": [{"name": "Authorization", "value": "Bearer tok"}]},
+        {"type": "http", "name": "tcode_control", "url": "http://127.0.0.1:5322/mcp", "headers": [{"name": "Authorization", "value": "Bearer other"}]}
+    ]);
+    for (mode, expected) in [
+        ("plain", json!([])),
+        ("agy", offered.clone()),
+        ("http", offered),
+    ] {
+        with_wire_actor(
+            mode,
+            None,
+            vec![],
+            regs.clone(),
+            async move |_, evs, reqs| {
+                let _init = reqs.recv().await.unwrap();
+                let new_req = reqs.recv().await.unwrap();
+                assert_eq!(new_req["params"]["mcpServers"], expected, "mode {mode}");
+                if mode == "plain" {
+                    let collected: Vec<_> = std::iter::from_fn(|| evs.try_recv().ok()).collect();
+                    crate::assert_any_ev!(collected, AgentEvent::McpServersNotAttached);
+                }
+            },
+        );
+    }
+}
+
+#[test]
+fn establish_and_live_settings_wire_protocol() {
+    use crate::test_support::ev::select;
+    let opts = vec![
+        select(crate::EFFORT_OPTION_ID, "high"),
+        select("acp:cfg:web_search", true),
+        select(crate::ACP_MODE_OPTION_ID, "auto"),
+    ];
+    with_wire_actor(
+        "settings",
+        Some("model-b"),
+        opts,
+        vec![],
+        async |_, evs, reqs| {
+            let reqs: Vec<_> = std::iter::from_fn(|| reqs.try_recv().ok()).collect();
+            assert_eq!(
+                reqs.iter()
+                    .map(|r| (
+                        r["method"].as_str().unwrap(),
+                        r["params"]["configId"]
+                            .as_str()
+                            .or(r["params"]["modeId"].as_str())
+                            .unwrap_or("")
+                    ))
+                    .collect::<Vec<_>>(),
+                [
+                    ("initialize", ""),
+                    ("session/new", ""),
+                    ("session/set_config_option", "selected_model"),
+                    ("session/set_config_option", "thought_level"),
+                    ("session/set_config_option", "web_search"),
+                    ("session/set_mode", "auto"),
+                ]
+            );
+            assert_eq!(
+                (
+                    &reqs[2]["params"]["value"],
+                    &reqs[3]["params"]["value"],
+                    &reqs[4]["params"]["value"]
+                ),
+                (&json!("model-b"), &json!("high"), &json!(true))
+            );
+            let events: Vec<_> = std::iter::from_fn(|| evs.try_recv().ok()).collect();
+            crate::assert_any_ev!(events, AgentEvent::SessionStarted { model: Some(m), .. } if m == "model-b");
+            let (descs, sels) = events
+                .into_iter()
+                .find_map(|e| match e {
+                    AgentEvent::ProviderOptions {
+                        descriptors,
+                        selections,
+                    } => Some((descriptors, selections)),
+                    _ => None,
+                })
+                .unwrap();
+            let roles: Vec<_> = descs
+                .iter()
+                .map(|d| match d {
+                    OptionDescriptor::Select { id, role, .. }
+                    | OptionDescriptor::Boolean { id, role, .. } => (id.as_str(), *role),
+                })
+                .collect();
+            assert_eq!(
+                roles,
+                [
+                    (crate::ACP_MODE_OPTION_ID, crate::OptionRole::Permission),
+                    (crate::EFFORT_OPTION_ID, crate::OptionRole::Effort),
+                    ("acp:cfg:web_search", crate::OptionRole::Model),
+                ]
+            );
+            assert!(!sels.iter().any(|s| s.id == "acp:model"));
+            assert_eq!(
+                sels.iter()
+                    .find(|s| s.id == crate::EFFORT_OPTION_ID)
+                    .map(|s| &s.value),
+                Some(&json!("high"))
+            );
+        },
+    );
+
+    with_wire_actor(
+        "settings",
+        Some("stale-model"),
+        vec![select(crate::EFFORT_OPTION_ID, "high")],
+        vec![],
+        async |_, evs, _| {
+            let events: Vec<_> = std::iter::from_fn(|| evs.try_recv().ok()).collect();
+            crate::assert_any_ev!(events, AgentEvent::Warning { message } if message.contains("stale-model"));
+            crate::assert_any_ev!(events, AgentEvent::SessionStarted { model: Some(m), .. } if m == "model-a");
+        },
+    );
+
+    with_wire_actor("settings", None, vec![], vec![], async |cmds, evs, reqs| {
+        while reqs.try_recv().is_ok() {}
+        while evs.try_recv().is_ok() {}
+        cmds.send(SessionCommand::ApplySettings {
+            model: Some("model-b".into()),
+            option_selections: vec![
+                select(crate::EFFORT_OPTION_ID, "high"),
+                select(crate::ACP_MODE_OPTION_ID, "auto"),
+            ],
+        })
+        .await
+        .unwrap();
+        let (mut saw_model, mut applied) = (None, None);
+        while applied.is_none() {
+            match evs.recv().await.unwrap() {
+                AgentEvent::SessionModel { model } => saw_model = Some(model),
+                AgentEvent::SettingsApplied { applied: a } => applied = Some(a),
+                _ => {}
+            }
+        }
+        assert_eq!(
+            (saw_model.as_deref(), applied),
+            (Some("model-b"), Some(true))
+        );
+        let live: Vec<_> = (0..3).map(|_| reqs.try_recv().unwrap()).collect();
+        assert_eq!(live[0]["params"]["value"], "model-b");
+        assert_eq!(live[1]["params"]["value"], "high");
+        assert_eq!(live[2]["method"], "session/set_mode");
+
+        cmds.send(SessionCommand::ApplySettings {
+            model: Some("stale-model".into()),
+            option_selections: vec![],
+        })
+        .await
+        .unwrap();
+        let (mut warned, mut rejected) = (false, None);
+        while rejected.is_none() {
+            match evs.recv().await.unwrap() {
+                AgentEvent::Warning { message } if message.contains("stale-model") => warned = true,
+                AgentEvent::SettingsApplied { applied } => rejected = Some(applied),
+                _ => {}
+            }
+        }
+        assert!(warned && rejected == Some(false));
+    });
+
+    assert_eq!(
+        prompt_status(&Ok(acp::PromptResponse::new(acp::StopReason::EndTurn))),
+        (TurnStatus::Completed, None)
+    );
+    assert_eq!(
+        prompt_status(&Err(sdk::Error::request_cancelled())),
+        (TurnStatus::Interrupted, None)
+    );
+    assert_eq!(
+        prompt_status(&Err(sdk::Error::invalid_params())),
+        (TurnStatus::Failed, Some("Invalid params".into()))
+    );
+}
