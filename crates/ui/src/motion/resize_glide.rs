@@ -2,8 +2,8 @@ use crate::motion::STEP;
 use std::{cell::Cell, ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Axis, ElementId, Entity, IntoElement, ParentElement as _, Pixels, Size,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    App, Axis, ElementId, Entity, IntoElement, ParentElement as _, Pixels, Size, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_base::{
     ElementExt as _, ResizableState,
@@ -336,7 +336,7 @@ impl ResizeFrame {
         }
     }
 
-    pub(crate) fn hold(&self, ix: usize, content: impl IntoElement) -> AnyElement {
+    pub(crate) fn hold(&self, ix: usize, content: impl IntoElement) -> impl IntoElement {
         let (hold, end) = match self.pins.get(ix) {
             Some(Pin::Sized { hold, end, .. }) => (Some(*hold), *end),
             Some(Pin::Flex { hold }) => (*hold, false),
@@ -364,7 +364,6 @@ impl ResizeFrame {
                     drawn.set(Some(bounds.size));
                 }
             })
-            .into_any_element()
     }
 }
 

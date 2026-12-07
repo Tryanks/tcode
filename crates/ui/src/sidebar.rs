@@ -29,7 +29,6 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, list,
     prelude::FluentBuilder as _, px,
 };
-use gpui_base::motion::transition;
 use gpui_base::{StyledExt as _, h_flex, v_flex};
 use serde::Deserialize;
 use tcode_core::thread_sort::{
@@ -155,13 +154,13 @@ const GLYPH_WIDTH: f32 = 14.;
 const GLYPH_HEIGHT: f32 = 12.;
 const FLAT_ROW_HEIGHT: f32 = row::DESKTOP_ROW_HEIGHT + row::DESKTOP_ROW_GAP;
 
-fn faded_status<T: Clone + PartialEq + 'static>(
+fn status_swap<T: Clone + PartialEq + 'static, E: IntoElement>(
     id: impl Into<SharedString>,
     value: Option<T>,
     window: &mut Window,
     cx: &mut App,
-    build: impl Fn(&T, &mut Window, &mut App) -> gpui::AnyElement,
-) -> Option<gpui::AnyElement> {
+    build: impl Fn(&T, &mut Window, &mut App) -> E,
+) -> Option<(crate::motion::Shown<T>, gpui::AnyElement)> {
     let id: SharedString = id.into();
     let shown = crate::motion::shown(id.clone(), value, STEP, window, cx)?;
     let content = crate::motion::cross_fade(
@@ -172,28 +171,29 @@ fn faded_status<T: Clone + PartialEq + 'static>(
         cx,
         build,
     );
-    Some(shown.fade(content))
+    Some((shown, content))
 }
 
-fn folded_status<T: Clone + PartialEq + 'static>(
+fn faded_status<T: Clone + PartialEq + 'static, E: IntoElement>(
+    id: impl Into<SharedString>,
+    value: Option<T>,
+    window: &mut Window,
+    cx: &mut App,
+    build: impl Fn(&T, &mut Window, &mut App) -> E,
+) -> Option<gpui::AnyElement> {
+    status_swap(id, value, window, cx, build).map(|(shown, content)| shown.fade(content))
+}
+
+fn folded_status<T: Clone + PartialEq + 'static, E: IntoElement>(
     id: impl Into<SharedString>,
     value: Option<T>,
     item: gpui::Div,
     window: &mut Window,
     cx: &mut App,
-    build: impl Fn(&T, &mut Window, &mut App) -> gpui::AnyElement,
+    build: impl Fn(&T, &mut Window, &mut App) -> E,
 ) -> Option<gpui::AnyElement> {
-    let id: SharedString = id.into();
-    let shown = crate::motion::shown(id.clone(), value, STEP, window, cx)?;
-    let content = crate::motion::cross_fade(
-        (gpui::ElementId::from(id), "swap"),
-        shown.value.clone(),
-        STEP,
-        window,
-        cx,
-        build,
-    );
-    Some(item.child(shown.fold_across(content)).into_any_element())
+    status_swap(id, value, window, cx, build)
+        .map(|(shown, content)| item.child(shown.fold_across(content)).into_any_element())
 }
 
 #[derive(Clone, Copy)]

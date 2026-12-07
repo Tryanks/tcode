@@ -945,7 +945,7 @@ impl TerminalDrawer {
         state: &TerminalModel,
         register_input: bool,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> impl IntoElement {
         let palette = TerminalPalette {
             foreground: cx.theme().foreground,
             background: cx.theme().background,
@@ -1092,7 +1092,6 @@ impl TerminalDrawer {
         )
         .w(px(cols as f32 * cell_width))
         .h(px(rows as f32 * cell_height))
-        .into_any_element()
     }
 
     fn render_terminal(
@@ -1227,10 +1226,9 @@ impl TerminalDrawer {
                         });
                     }));
                 crate::motion::Sampled::new(move |window, cx| {
-                    match crate::motion::shown(
+                    match crate::motion::shown_if(
                         ("terminal-add-context-shown", terminal_id),
-                        has_selection.then_some(()),
-                        STEP,
+                        has_selection,
                         window,
                         cx,
                     ) {
@@ -1397,10 +1395,9 @@ impl Render for TerminalDrawer {
                 .child(body),
             )
             .children(
-                crate::motion::shown(
+                crate::motion::shown_if(
                     "terminal-key-bar-shown",
-                    should_show_terminal_key_bar(self.terminal_focused, cx).then_some(()),
-                    STEP,
+                    should_show_terminal_key_bar(self.terminal_focused, cx),
                     window,
                     cx,
                 )

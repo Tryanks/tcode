@@ -1,4 +1,3 @@
-use crate::motion::STEP;
 use std::path::PathBuf;
 
 use crate::overlay::{DialogActions, OverlayExt as _};
@@ -6,8 +5,8 @@ use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::checkbox::Checkbox;
 use crate::widgets::input::{Input, InputState};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-    Styled as _, Window, prelude::FluentBuilder as _,
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+    Window, prelude::FluentBuilder as _,
 };
 use gpui_base::{h_flex, v_flex};
 
@@ -285,20 +284,15 @@ impl Render for ChangeProjectRootDialog {
                     )),
             )
             .children(
-                crate::motion::shown(
-                    "change-project-root-working",
-                    self.busy.then_some(()),
-                    STEP,
-                    window,
-                    cx,
-                )
-                .map(|working| {
-                    working.fold(crate::typography::secondary(
-                        crate::tr!("sidebar.change_project_root_working"),
-                        false,
-                        cx,
-                    ))
-                }),
+                crate::motion::shown_if("change-project-root-working", self.busy, window, cx).map(
+                    |working| {
+                        working.fold(crate::typography::secondary(
+                            crate::tr!("sidebar.change_project_root_working"),
+                            false,
+                            cx,
+                        ))
+                    },
+                ),
             )
             .children(crate::material::shown_error(
                 "change-project-root-error",
@@ -309,7 +303,7 @@ impl Render for ChangeProjectRootDialog {
     }
 }
 
-fn render_footer(dialog: &Entity<ChangeProjectRootDialog>) -> AnyElement {
+fn render_footer(dialog: &Entity<ChangeProjectRootDialog>) -> impl IntoElement {
     let submit = dialog.clone();
     DialogActions::cancel_primary(
         "change-project-root-cancel",
@@ -321,5 +315,4 @@ fn render_footer(dialog: &Entity<ChangeProjectRootDialog>) -> AnyElement {
                 submit.update(cx, |dialog, cx| dialog.submit(window, cx));
             }),
     )
-    .into_any_element()
 }

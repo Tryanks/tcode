@@ -43,7 +43,7 @@ pub(crate) fn work_log(
     data: WorkLogData,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
-) -> AnyElement {
+) -> impl gpui::IntoElement {
     let WorkLogData {
         index,
         compact,
@@ -108,7 +108,6 @@ pub(crate) fn work_log(
         .when(expanded && !rows.is_empty(), |flow| {
             flow.child(work_log_body(rows))
         })
-        .into_any_element()
 }
 
 pub(crate) fn work_log_body(rows: Vec<AnyElement>) -> Div {

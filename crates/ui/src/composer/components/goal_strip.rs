@@ -56,7 +56,7 @@ impl Composer {
         goal: &Goal,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> impl gpui::IntoElement {
         let state = self.composer_state(cx);
         let goal = goal.clone();
         let control = state.goal_control;
@@ -208,7 +208,6 @@ impl Composer {
                     Box::new(CopyText(objective.clone())),
                 )
             })
-            .into_any_element()
     }
 
     pub(in super::super) fn edit_goal(

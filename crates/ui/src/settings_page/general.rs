@@ -246,7 +246,10 @@ impl SettingsPage {
         )
     }
 
-    pub(super) fn render_tcode_update_popover(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_tcode_update_popover(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> impl gpui::IntoElement {
         let status = self.store.read(cx).tcode_update_status();
         let version = status.latest.unwrap_or_default();
         let release_url = status.release_url.unwrap_or_default();
@@ -286,6 +289,5 @@ impl SettingsPage {
                             .on_click(move |_, _, cx| cx.open_url(&release_url)),
                     )
             })
-            .into_any_element()
     }
 }

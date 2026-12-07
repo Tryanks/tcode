@@ -61,14 +61,13 @@ impl SessionsSidebar {
             .w(px(GLYPH_WIDTH))
             .h(px(GLYPH_HEIGHT));
         for cell in shown.value.iter() {
-            let fill = transition(
+            let fill = crate::motion::step(
                 (id.clone(), format!("cell-{}", cell.pane.as_u64())),
                 if cell.row.as_ref() == Some(row) {
                     filled
                 } else {
                     other
                 },
-                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             );
@@ -116,10 +115,9 @@ impl SessionsSidebar {
     ) -> crate::material::Clickable<gpui::Div> {
         let thread = state.thread.clone();
         let row_id = crate::ss!("{}-row", state.row_key);
-        let fill = transition(
+        let fill = crate::motion::step(
             (row_id.clone(), "selected-fill"),
             row::row_fill(light, pinned, cx),
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -244,7 +242,7 @@ impl SessionsSidebar {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<gpui::AnyElement> {
-        let shown = crate::motion::shown(id, spinning.then_some(()), STEP, window, cx)?;
+        let shown = crate::motion::shown_if(id, spinning, window, cx)?;
         Some(shown.fade(Spinner::new().color(cx.theme().muted_foreground)))
     }
 
@@ -254,10 +252,9 @@ impl SessionsSidebar {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<gpui::AnyElement> {
-        let shown = crate::motion::shown(
+        let shown = crate::motion::shown_if(
             crate::ss!("follow-up-shown-{name}"),
-            meta.follow_up.is_some().then_some(()),
-            STEP,
+            meta.follow_up.is_some(),
             window,
             cx,
         )?;
@@ -722,13 +719,7 @@ impl SessionsSidebar {
             ))
             .children(self.pane_glyph(&state, window, cx))
             .when_some(
-                crate::motion::shown(
-                    crate::ss!("thread-time-{name}"),
-                    (!working).then_some(()),
-                    STEP,
-                    window,
-                    cx,
-                ),
+                crate::motion::shown_if(crate::ss!("thread-time-{name}"), !working, window, cx),
                 |row, shown| {
                     let slot = self.render_flat_thread_right_slot(
                         meta,

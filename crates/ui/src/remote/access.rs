@@ -39,7 +39,7 @@ pub(super) fn invitation_card(
     on_new: NewInvitation,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> impl IntoElement {
     let copied = link.to_owned();
     let text = v_flex()
         .flex_1()
@@ -90,7 +90,6 @@ pub(super) fn invitation_card(
     )
     .p(px(crate::material::CARD_INSET))
     .debug_selector(|| "remote-invitation".into())
-    .into_any_element()
 }
 
 pub(super) fn expired_invitation_row(compact: bool, on_new: NewInvitation, cx: &App) -> AnyElement {
@@ -138,7 +137,7 @@ impl AccessSection {
         compact: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> impl IntoElement {
         let model = spaces.read(cx);
         let invitation = model.invitation(cx);
         let group = model.group().map(|group| group.name.clone());
@@ -181,7 +180,6 @@ impl AccessSection {
             live.into_iter().chain(expired).collect(),
             cx,
         )
-        .into_any_element()
     }
 
     fn devices(
@@ -229,13 +227,12 @@ impl AccessSection {
                     device.access == DeviceAccess::Full
                         && tcode_client::pairing::valid_host_id(&device.id)
                 });
-                let status_color = gpui_base::motion::transition(
+                let status_color = crate::motion::step(
                     (crate::ss!("device-status-{}", device.id), "color"),
                     match &device.path {
                         Some(_) => cx.theme().success,
                         None => cx.theme().muted_foreground,
                     },
-                    gpui_base::motion::Transition::new(STEP),
                     window,
                     cx,
                 );
@@ -365,20 +362,14 @@ impl gpui::Render for AccessSection {
         if !accepting {
             super::sync_countdown(&mut self.ticker, false, cx);
         }
-        let invitation = crate::motion::shown(
-            "remote-invitation-group",
-            accepting.then_some(()),
-            STEP,
-            window,
-            cx,
-        )
-        .map(|fold| {
-            fold.fold(
-                div()
-                    .pb(gap)
-                    .child(self.invitation(&spaces, compact, window, cx)),
-            )
-        });
+        let invitation = crate::motion::shown_if("remote-invitation-group", accepting, window, cx)
+            .map(|fold| {
+                fold.fold(
+                    div()
+                        .pb(gap)
+                        .child(self.invitation(&spaces, compact, window, cx)),
+                )
+            });
         column = column
             .children(invitation)
             .child(self.devices(&spaces, compact, window, cx));

@@ -722,7 +722,7 @@ impl RemotePanel {
             .find(|store| store.read(cx).host_key() == *host)
     }
 
-    fn status_glyph(&self, host_id: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+    fn status_glyph(&self, host_id: &str, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let color = self
             .store_of(&HostKey::Remote(host_id.to_owned()), cx)
             .map(|store| {
@@ -730,21 +730,19 @@ impl RemotePanel {
                     .connection_color(&store.read(cx).connection_state())
             })
             .unwrap_or(cx.theme().success);
-        let color = gpui_base::motion::transition(
+        let color = crate::motion::step(
             (crate::ss!("host-status-{host_id}"), "color"),
             color,
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
-        crate::material::status_dot(color).into_any_element()
+        crate::material::status_dot(color)
     }
 
-    fn current_glyph(cx: &App) -> AnyElement {
+    fn current_glyph(cx: &App) -> impl IntoElement {
         Icon::new(IconName::Check)
             .flex_none()
             .text_color(cx.theme().muted_foreground)
-            .into_any_element()
     }
 
     fn local_row(
@@ -771,46 +769,38 @@ impl RemotePanel {
                             )),
                     )
                 });
-            let current = crate::motion::shown(
-                "hosts-local-current",
-                current.then_some(()),
-                STEP,
-                window,
-                cx,
-            )
-            .map(|shown| shown.fade(Self::current_glyph(cx)));
-            let actions = crate::motion::shown(
-                "hosts-local-actions",
-                failed.then_some(()),
-                STEP,
-                window,
-                cx,
-            )
-            .map(|shown| {
-                shown.fade(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            Button::new("hosts-local-retry")
-                                .debug_selector(|| "hosts-local-retry".into())
-                                .primary()
-                                .compact()
-                                .label(crate::tr!("hosts.local.retry"))
-                                .on_click(|_, window, cx| {
-                                    let request = cx.global::<ClientAttachment>().requester();
-                                    request(HostRequest::Open(AttachmentTarget::Local), window, cx);
-                                }),
-                        )
-                        .child(
-                            Button::new("hosts-local-quit")
-                                .compact()
-                                .label(crate::tr!("quit.confirm"))
-                                .on_click(|_, window, cx| {
-                                    window.dispatch_action(Box::new(crate::shell::Quit), cx);
-                                }),
-                        ),
-                )
-            });
+            let current = crate::motion::shown_if("hosts-local-current", current, window, cx)
+                .map(|shown| shown.fade(Self::current_glyph(cx)));
+            let actions =
+                crate::motion::shown_if("hosts-local-actions", failed, window, cx).map(|shown| {
+                    shown.fade(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("hosts-local-retry")
+                                    .debug_selector(|| "hosts-local-retry".into())
+                                    .primary()
+                                    .compact()
+                                    .label(crate::tr!("hosts.local.retry"))
+                                    .on_click(|_, window, cx| {
+                                        let request = cx.global::<ClientAttachment>().requester();
+                                        request(
+                                            HostRequest::Open(AttachmentTarget::Local),
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                            )
+                            .child(
+                                Button::new("hosts-local-quit")
+                                    .compact()
+                                    .label(crate::tr!("quit.confirm"))
+                                    .on_click(|_, window, cx| {
+                                        window.dispatch_action(Box::new(crate::shell::Quit), cx);
+                                    }),
+                            ),
+                    )
+                });
             group_entry(
                 "hosts-local",
                 crate::tr!("hosts.this_computer").into(),
@@ -847,10 +837,9 @@ impl RemotePanel {
         } else {
             crate::tr_s!("hosts.group_machines", count = group.total).into()
         };
-        let current = crate::motion::shown(
+        let current = crate::motion::shown_if(
             crate::ss!("host-group-current-{}", group.id),
-            group.active.then_some(()),
-            STEP,
+            group.active,
             window,
             cx,
         )
@@ -916,28 +905,22 @@ impl RemotePanel {
                     .child(shown.value.clone()),
             )
         });
-        let status = crate::motion::shown(part("current"), current.then_some(()), STEP, window, cx)
+        let status = crate::motion::shown_if(part("current"), current, window, cx)
             .map(|shown| shown.fade(self.status_glyph(&host.host_id, window, cx)));
-        let repair = crate::motion::shown(
-            part("repair"),
-            needs_pairing.then_some(()),
-            STEP,
-            window,
-            cx,
-        )
-        .map(|shown| {
-            shown.fade(
-                Button::new(crate::ss!("repair-{}", host.host_id))
-                    .primary()
-                    .compact()
-                    .label(crate::tr!("hosts.pair_again"))
-                    .on_click(cx.listener(move |panel, _, _, cx| {
-                        panel
-                            .window_state
-                            .update(cx, |state, cx| state.go(Destination::Pair, cx));
-                    })),
-            )
-        });
+        let repair =
+            crate::motion::shown_if(part("repair"), needs_pairing, window, cx).map(|shown| {
+                shown.fade(
+                    Button::new(crate::ss!("repair-{}", host.host_id))
+                        .primary()
+                        .compact()
+                        .label(crate::tr!("hosts.pair_again"))
+                        .on_click(cx.listener(move |panel, _, _, cx| {
+                            panel
+                                .window_state
+                                .update(cx, |state, cx| state.go(Destination::Pair, cx));
+                        })),
+                )
+            });
         let mut lines = Vec::new();
         if host.label.is_some() {
             lines.push(secondary_line(
@@ -998,7 +981,7 @@ impl RemotePanel {
         hidden_in_group: bool,
         labels: bool,
         cx: &App,
-    ) -> AnyElement {
+    ) -> impl IntoElement {
         let host_id = host.host_id.clone();
         let include_group = hidden_in_group.then(|| host.group_id.clone()).flatten();
         let key = HostKey::Remote(host.host_id.clone());
@@ -1068,7 +1051,6 @@ impl RemotePanel {
                         )
                     }),
             )
-            .into_any_element()
     }
 
     pub(crate) fn render_hosts(
@@ -1306,20 +1288,13 @@ impl RemotePanel {
                 cx,
             ))
         });
-        let expired = crate::motion::shown(
+        let expired = crate::motion::fold_if(
             "hosts-invite-expired",
-            (offer == InvitationOffer::Expired).then_some(()),
-            STEP,
+            offer == InvitationOffer::Expired,
             window,
             cx,
-        )
-        .map(|shown| {
-            shown.fold(access::expired_invitation_row(
-                compact,
-                hosting::new_invitation(),
-                cx,
-            ))
-        });
+            |_, cx| access::expired_invitation_row(compact, hosting::new_invitation(), cx),
+        );
         let note = matches!(
             offer,
             InvitationOffer::NotHosting | InvitationOffer::PairingOff
@@ -1441,29 +1416,23 @@ impl RemotePanel {
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<AnyElement> {
-        let busy = crate::motion::shown(
-            "hosts-pairing",
-            self.form.busy.then_some(()),
-            STEP,
-            window,
-            cx,
-        )
-        .map(|shown| {
-            shown.fold(frame(
-                h_flex()
-                    .w_full()
-                    .gap_2()
-                    .items_center()
-                    .text_secondary(compact, cx)
-                    .debug_selector(|| "hosts-pairing".into())
-                    .child(crate::widgets::spinner::Spinner::new())
-                    .child(div().min_w_0().child(crate::widgets::fade_text(crate::tr!(
-                        "hosts.pair.connecting"
-                    ))))
-                    .into_any_element(),
-                cx,
-            ))
-        });
+        let busy =
+            crate::motion::shown_if("hosts-pairing", self.form.busy, window, cx).map(|shown| {
+                shown.fold(frame(
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .items_center()
+                        .text_secondary(compact, cx)
+                        .debug_selector(|| "hosts-pairing".into())
+                        .child(crate::widgets::spinner::Spinner::new())
+                        .child(div().min_w_0().child(crate::widgets::fade_text(crate::tr!(
+                            "hosts.pair.connecting"
+                        ))))
+                        .into_any_element(),
+                    cx,
+                ))
+            });
         let error = (!self.form.busy)
             .then(|| {
                 self.form.error.clone().or_else(|| {
@@ -1498,10 +1467,9 @@ impl RemotePanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let shown = crate::motion::shown(
+        let shown = crate::motion::shown_if(
             "hosts-pair-address",
-            self.form.needs_address(cx).then_some(()),
-            STEP,
+            self.form.needs_address(cx),
             window,
             cx,
         )?;
@@ -1696,7 +1664,7 @@ impl RemotePanel {
         action: AnyElement,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> impl IntoElement {
         v_flex()
             .size_full()
             .child(self.page(body, &self.pair_scroll, window, cx))
@@ -1711,7 +1679,6 @@ impl RemotePanel {
                         .child(action),
                 ),
             )
-            .into_any_element()
     }
 
     fn on_disconnect(

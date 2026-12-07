@@ -1,4 +1,3 @@
-use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use crate::{
     icon::{Icon, IconName},
@@ -140,10 +139,9 @@ fn render_choice(
         cx.theme().muted_foreground
     };
     let fg = label_color(&id, "fg", target, window, cx);
-    let opacity = gpui_base::motion::transition(
+    let opacity = crate::motion::step(
         (id.clone(), "dim"),
         if disabled { 0.5 } else { 1. },
-        gpui_base::motion::Transition::new(STEP),
         window,
         cx,
     );

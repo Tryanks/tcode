@@ -1045,7 +1045,7 @@ impl PullRequestView {
         filter: &str,
         in_popover: bool,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> impl IntoElement {
         let indexes = self.filtered(filter);
         let view = cx.entity();
         crate::scroll::VirtualList::uniform(id, indexes.len(), move |range, _, cx| {
@@ -1058,7 +1058,6 @@ impl PullRequestView {
         .w_full()
         .flex_1()
         .min_h_0()
-        .into_any_element()
     }
 
     fn file_row(&self, index: usize, in_popover: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -1175,7 +1174,7 @@ impl PullRequestView {
         input
     }
 
-    fn file_jump(&self, label: String, cx: &mut Context<Self>) -> AnyElement {
+    fn file_jump(&self, label: String, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = self.compact(cx);
         let muted = cx.theme().muted_foreground;
         let view = cx.entity();
@@ -1198,26 +1197,21 @@ impl PullRequestView {
         } else {
             popover
         };
-        popover
-            .content(move |_, window, cx| {
-                view.update(cx, |view, cx| {
-                    let input = view.filter_input(window, cx);
-                    let filter = input.read(cx).value().to_string();
-                    v_flex()
-                        .w(px(360.))
-                        .max_h(px(420.))
-                        .gap_1()
-                        .child(
-                            Input::new(&input)
-                                .placeholder(crate::tr!("pull_requests.files.filter")),
-                        )
-                        .child(view.file_list("pr-file-jump-rows", &filter, true, cx))
-                })
+        popover.content(move |_, window, cx| {
+            view.update(cx, |view, cx| {
+                let input = view.filter_input(window, cx);
+                let filter = input.read(cx).value().to_string();
+                v_flex()
+                    .w(px(360.))
+                    .max_h(px(420.))
+                    .gap_1()
+                    .child(Input::new(&input).placeholder(crate::tr!("pull_requests.files.filter")))
+                    .child(view.file_list("pr-file-jump-rows", &filter, true, cx))
             })
-            .into_any_element()
+        })
     }
 
-    fn file_column(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn file_column(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let input = self.filter_input(window, cx);
         let filter = input.read(cx).value().to_string();
         let count = self.count_label();
@@ -1237,7 +1231,6 @@ impl PullRequestView {
             )
             .child(Input::new(&input).placeholder(crate::tr!("pull_requests.files.filter")))
             .child(self.file_list("pr-file-column-rows", &filter, false, cx))
-            .into_any_element()
     }
 
     pub(super) fn render_files(
@@ -1343,10 +1336,9 @@ impl PullRequestView {
         let footer =
             crate::motion::shown("pr-files-footer", footer, STEP, window, cx).map(|kept| {
                 let failed = kept.value;
-                let failing = gpui_base::motion::transition(
+                let failing = crate::motion::step(
                     "pr-files-footer-failed",
                     if failed { 1. } else { 0. },
-                    gpui_base::motion::Transition::new(STEP),
                     window,
                     cx,
                 );
@@ -1633,10 +1625,9 @@ impl DiffListHost for PullRequestView {
             .text_color(cx.theme().warning);
         Some(
             crate::motion::Sampled::new(move |window, cx| {
-                crate::motion::shown(
+                crate::motion::shown_if(
                     gpui::ElementId::from((gpui::ElementId::from(file), "pr-changed-since-viewed")),
-                    changed.then_some(()),
-                    STEP,
+                    changed,
                     window,
                     cx,
                 )
@@ -1794,10 +1785,9 @@ fn render(
 fn settle_viewed(file: usize, known: bool, cell: AnyElement, cx: &App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     crate::motion::Sampled::new(move |window, cx| {
-        let unknown = gpui_base::motion::transition(
+        let unknown = crate::motion::step(
             gpui::ElementId::from((gpui::ElementId::from(file), "pr-viewed-known")),
             if known { 0. } else { 1. },
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );

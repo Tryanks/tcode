@@ -1333,19 +1333,12 @@ impl DiffPanel {
                 })
                 .into_any_element()
         };
-        let base_selector =
-            crate::motion::Sampled::new(move |window, cx| {
-                match crate::motion::shown(
-                    "diff-base-selector",
-                    branch_scope.then_some(()),
-                    STEP,
-                    window,
-                    cx,
-                ) {
-                    Some(shown) => shown.fade(base_selector),
-                    None => div().absolute().into_any_element(),
-                }
-            });
+        let base_selector = crate::motion::Sampled::new(move |window, cx| {
+            match crate::motion::shown_if("diff-base-selector", branch_scope, window, cx) {
+                Some(shown) => shown.fade(base_selector),
+                None => div().absolute().into_any_element(),
+            }
+        });
 
         let store = self.workspace_store.read(cx);
         let wrap_on = store.diff_word_wrap_for(self.session_id.as_deref());
@@ -1766,7 +1759,7 @@ fn turn_row(
     session: &str,
     popover: &Entity<PopoverState>,
     cx: &App,
-) -> AnyElement {
+) -> impl IntoElement {
     let panel = panel.clone();
     let session = session.to_string();
     let popover = popover.clone();
@@ -1792,7 +1785,6 @@ fn turn_row(
         });
         popover.update(cx, |st, cx| st.dismiss(window, cx));
     })
-    .into_any_element()
 }
 
 fn base_row(
@@ -1802,7 +1794,7 @@ fn base_row(
     compact: bool,
     on_pick: impl Fn(String, &mut Window, &mut App) + 'static,
     cx: &App,
-) -> AnyElement {
+) -> impl IntoElement {
     let chosen = branch.to_string();
     menu_row(
         ("diff-base-item", index).into(),
@@ -1814,7 +1806,6 @@ fn base_row(
     .child(crate::widgets::fade_flex(branch.to_string()))
     .when(selected, |row| row.child(Icon::new(IconName::Check)))
     .on_click(move |_, window, cx| on_pick(chosen.clone(), window, cx))
-    .into_any_element()
 }
 
 impl DiffListHost for DiffPanel {

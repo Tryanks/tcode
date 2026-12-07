@@ -351,7 +351,7 @@ fn branch_row(
     compact: bool,
     on_pick: impl Fn(String, &mut Window, &mut App) + 'static,
     cx: &App,
-) -> AnyElement {
+) -> gpui::AnyElement {
     let branch_name = name.to_string();
     div()
         .pb_0p5()

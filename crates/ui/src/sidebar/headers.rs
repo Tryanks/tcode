@@ -107,10 +107,9 @@ impl SessionsSidebar {
             ),
         };
         let dot = (!self.sectioned()).then(|| {
-            transition(
+            crate::motion::step(
                 ("sidebar-hosts", "connection"),
                 cx.theme().connection_color(&connection_state),
-                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             )
@@ -326,14 +325,13 @@ impl SessionsSidebar {
         let sectioned = self.sectioned();
         let hosts = self.host_projects(cx);
         let active_filter = self.project_filter.clone();
-        let filter_icon_color = gpui_base::motion::transition(
+        let filter_icon_color = crate::motion::step(
             "sidebar-filter-icon",
             if active_filter.is_some() {
                 cx.theme().primary
             } else {
                 cx.theme().muted_foreground
             },
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -506,10 +504,9 @@ impl SessionsSidebar {
         let hover = self
             .hover_progress(&group_key, window, cx)
             .max(plus_focused);
-        let unread_dot = crate::motion::shown(
+        let unread_dot = crate::motion::shown_if(
             crate::ss!("project-unread-{name_id}"),
-            has_unread.then_some(()),
-            STEP,
+            has_unread,
             window,
             cx,
         )
@@ -763,10 +760,9 @@ impl SessionsSidebar {
         let view_only = up && store.view_only();
         let id = host.name();
         let part = |part: &str| crate::ss!("host-{part}-{id}");
-        let dot = transition(
+        let dot = crate::motion::step(
             (part("dot"), "connection"),
             cx.theme().connection_color(&state),
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -781,24 +777,22 @@ impl SessionsSidebar {
                         .child(crate::widgets::fade_text(shown.value.clone())),
                 )
             });
-        let pair = crate::motion::shown(part("pair"), refused.then_some(()), STEP, window, cx).map(
-            |shown| {
-                let pair_id = part("pair-again");
-                shown.fade(
-                    Button::new(pair_id.clone())
-                        .debug_selector(move || pair_id.to_string())
-                        .primary()
-                        .xsmall()
-                        .compact()
-                        .label(crate::tr!("hosts.pair_again"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.window_state
-                                .update(cx, |state, cx| state.go(Destination::Pair, cx));
-                        })),
-                )
-            },
-        );
+        let pair = crate::motion::shown_if(part("pair"), refused, window, cx).map(|shown| {
+            let pair_id = part("pair-again");
+            shown.fade(
+                Button::new(pair_id.clone())
+                    .debug_selector(move || pair_id.to_string())
+                    .primary()
+                    .xsmall()
+                    .compact()
+                    .label(crate::tr!("hosts.pair_again"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.window_state
+                            .update(cx, |state, cx| state.go(Destination::Pair, cx));
+                    })),
+            )
+        });
         let menu_id = gpui::ElementId::from(part("menu"));
         let (menu_focus, menu_focused) =
             crate::motion::focus_ring::focus_reveal(&menu_id, true, window, cx);
@@ -818,7 +812,7 @@ impl SessionsSidebar {
             .dropdown_menu(move |popup, _, _| menu.build(popup))
             .touch(compact);
         let mark_id = part("view-only");
-        let mark = crate::motion::shown(mark_id.clone(), view_only.then_some(()), STEP, window, cx)
+        let mark = crate::motion::shown_if(mark_id.clone(), view_only, window, cx)
             .map(|shown| shown.fade(view_only_mark(mark_id, compact, cx)));
         Some(HostHeadingParts {
             title,
@@ -1037,11 +1031,10 @@ impl SessionsSidebar {
     }
 }
 
-pub(super) fn view_only_mark(id: SharedString, compact: bool, cx: &App) -> gpui::AnyElement {
+pub(super) fn view_only_mark(id: SharedString, compact: bool, cx: &App) -> impl IntoElement {
     div()
         .flex_none()
         .debug_selector(move || id.to_string())
         .text_secondary(compact, cx)
         .child(crate::tr!("machines.access.mark"))
-        .into_any_element()
 }

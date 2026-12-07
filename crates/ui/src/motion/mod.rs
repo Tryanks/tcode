@@ -5,7 +5,7 @@ use gpui::{
     ParentElement as _, Pixels, Size, Stateful, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_base::motion::{PresenceSample, Transition, TransitionId, transition};
+use gpui_base::motion::{Interpolate, PresenceSample, Transition, TransitionId, transition};
 
 pub(crate) use gpui_base::motion::PresencePhase;
 pub(crate) use scene::{Epoch, InScene, Scene};
@@ -136,6 +136,15 @@ pub(crate) struct Shown<T> {
 
 pub(crate) type Measure = std::rc::Rc<std::cell::Cell<Option<Size<Pixels>>>>;
 
+pub(crate) fn step<T: Interpolate + PartialEq + 'static>(
+    id: impl Into<TransitionId>,
+    target: T,
+    window: &mut Window,
+    cx: &mut App,
+) -> T {
+    transition(id, target, Transition::new(STEP), window, cx)
+}
+
 pub(crate) fn shown<T: Clone + PartialEq + 'static>(
     id: impl Into<ElementId>,
     value: Option<T>,
@@ -144,6 +153,25 @@ pub(crate) fn shown<T: Clone + PartialEq + 'static>(
     cx: &mut App,
 ) -> Option<Shown<T>> {
     Clock::Element.shown(id, value, &curve.into(), window, cx)
+}
+
+pub(crate) fn shown_if(
+    id: impl Into<ElementId>,
+    present: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Shown<()>> {
+    shown(id, present.then_some(()), STEP, window, cx)
+}
+
+pub(crate) fn fold_if<E: IntoElement>(
+    id: impl Into<ElementId>,
+    present: bool,
+    window: &mut Window,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> E,
+) -> Option<AnyElement> {
+    shown_if(id, present, window, cx).map(|s| s.fold(build(window, cx)))
 }
 
 impl<T> Shown<T> {
@@ -388,24 +416,24 @@ impl gpui::Element for Reveal {
     }
 }
 
-pub(crate) fn cross_fade<T: Clone + PartialEq + 'static, C: BorrowMut<App>>(
+pub(crate) fn cross_fade<T: Clone + PartialEq + 'static, C: BorrowMut<App>, E: IntoElement>(
     id: impl Into<ElementId>,
     value: T,
     curve: impl Into<Curve>,
     window: &mut Window,
     cx: &mut C,
-    build: impl FnMut(&T, &mut Window, &mut C) -> AnyElement,
+    build: impl FnMut(&T, &mut Window, &mut C) -> E,
 ) -> AnyElement {
     Clock::Element.cross_fade(id, value, &curve.into(), window, cx, build)
 }
 
-pub(crate) fn cross_fade_part<T: Clone + PartialEq + 'static, C: BorrowMut<App>>(
+pub(crate) fn cross_fade_part<T: Clone + PartialEq + 'static, C: BorrowMut<App>, E: IntoElement>(
     id: impl Into<ElementId>,
     value: T,
     curve: impl Into<Curve>,
     window: &mut Window,
     cx: &mut C,
-    build: impl FnMut(&T, &mut Window, &mut C) -> AnyElement,
+    build: impl FnMut(&T, &mut Window, &mut C) -> E,
 ) -> AnyElement {
     Clock::Element.cross_fade_part(id, value, &curve.into(), window, cx, build)
 }
@@ -673,8 +701,12 @@ pub(crate) struct Sampled(Build);
 type Build = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
 impl Sampled {
-    pub(crate) fn new(build: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static) -> Self {
-        Self(Box::new(build))
+    pub(crate) fn new<E: IntoElement + 'static>(
+        build: impl FnOnce(&mut Window, &mut App) -> E + 'static,
+    ) -> Self {
+        Self(Box::new(move |window, cx| {
+            build(window, cx).into_any_element()
+        }))
     }
 }
 

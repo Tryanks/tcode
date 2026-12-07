@@ -445,13 +445,7 @@ pub(crate) fn label_color(
     window: &mut Window,
     cx: &mut App,
 ) -> Hsla {
-    transition(
-        (id.clone(), channel),
-        target,
-        Transition::new(STEP),
-        window,
-        cx,
-    )
+    crate::motion::step((id.clone(), channel), target, window, cx)
 }
 
 pub(crate) fn item_key(id: &ElementId) -> SharedString {

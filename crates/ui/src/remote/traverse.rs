@@ -264,10 +264,9 @@ impl TraversePanel {
                 let status = status_key.filter(|_| hosting).and_then(|status_key| {
                     statuses.iter().find(|status| status.source == status_key)
                 });
-                let chip = crate::motion::shown(
+                let chip = crate::motion::shown_if(
                     crate::ss!("remote-traverse-chip-{key}"),
-                    enabled.then_some(()),
-                    STEP,
+                    enabled,
                     window,
                     cx,
                 )
@@ -530,17 +529,15 @@ fn status_chip(
         },
     );
     let disclosure = status.is_some();
-    let turned = gpui_base::motion::transition(
+    let turned = crate::motion::step(
         crate::ss!("remote-traverse-chevron-{key}"),
         if expanded { 1. } else { 0. },
-        gpui_base::motion::Transition::new(STEP),
         window,
         cx,
     );
-    let chevron = crate::motion::shown(
+    let chevron = crate::motion::shown_if(
         crate::ss!("remote-traverse-chevron-shown-{key}"),
-        disclosure.then_some(()),
-        STEP,
+        disclosure,
         window,
         cx,
     )
@@ -682,21 +679,16 @@ fn status_detail(
                 Some(ms) => crate::tr!("remote.traverse.status.latency", ms = ms),
                 None => crate::tr!("remote.traverse.status.unmeasured"),
             };
-            let home = crate::motion::shown(
-                id("home", &relay.url),
-                relay.home.then_some(()),
-                STEP,
-                window,
-                cx,
-            )
-            .map(|shown| {
-                shown.fade(crate::material::semantic_chip(
-                    crate::tr!("remote.traverse.status.home"),
-                    cx.theme().success.opacity(0.15),
-                    cx.theme().success,
-                    cx,
-                ))
-            });
+            let home = crate::motion::shown_if(id("home", &relay.url), relay.home, window, cx).map(
+                |shown| {
+                    shown.fade(crate::material::semantic_chip(
+                        crate::tr!("remote.traverse.status.home"),
+                        cx.theme().success.opacity(0.15),
+                        cx.theme().success,
+                        cx,
+                    ))
+                },
+            );
             let relay_error = error(id("relay", &relay.url), relay.error.as_deref(), window, cx);
             div()
                 .w_full()

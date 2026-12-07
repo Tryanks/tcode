@@ -10,7 +10,7 @@ use gpui::{
     IntoElement, ParentElement as _, Pixels, Point, Render, SharedString, Styled, Subscription,
     WeakEntity, Window, WindowId, deferred, div, prelude::FluentBuilder as _,
 };
-use gpui_base::motion::{MotionStatus, Transition, transition, transition_with_status};
+use gpui_base::motion::{MotionStatus, Transition, transition_with_status};
 
 use super::{
     LIFT, child_id,
@@ -249,7 +249,7 @@ impl Layer {
             let id = ElementId::from(("drag-ghost", ghost.id as usize));
             let lift_id = child_id(&id, "lift");
             if std::mem::take(&mut ghost.fresh) {
-                transition(lift_id.clone(), 0f32, Transition::new(STEP), window, cx);
+                crate::motion::step(lift_id.clone(), 0f32, window, cx);
             }
             let carried = matches!(ghost.flight, Flight::Carried);
             let lift = transition_with_status(

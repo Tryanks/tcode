@@ -104,13 +104,13 @@ impl<T> Default for Kept<T> {
     }
 }
 
-pub(crate) fn keyed<T: Clone + 'static, C: BorrowMut<App>>(
+pub(crate) fn keyed<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
     id: impl Into<ElementId>,
     items: impl IntoIterator<Item = (SharedString, T)>,
     curve: impl Into<Curve>,
     window: &mut Window,
     cx: &mut C,
-    build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> AnyElement,
+    build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> E,
 ) -> Keyed {
     keyed_along(
         id.into(),
@@ -124,13 +124,13 @@ pub(crate) fn keyed<T: Clone + 'static, C: BorrowMut<App>>(
     )
 }
 
-pub(crate) fn keyed_across<T: Clone + 'static, C: BorrowMut<App>>(
+pub(crate) fn keyed_across<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
     id: impl Into<ElementId>,
     items: impl IntoIterator<Item = (SharedString, T)>,
     curve: impl Into<Curve>,
     window: &mut Window,
     cx: &mut C,
-    build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> AnyElement,
+    build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> E,
 ) -> Keyed {
     keyed_along(
         id.into(),
@@ -151,14 +151,14 @@ pub(crate) enum Fold {
     Share(Pixels),
 }
 
-pub(crate) fn keyed_in<T: Clone + 'static, C: BorrowMut<App>>(
+pub(crate) fn keyed_in<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
     id: impl Into<ElementId>,
     fold: Fold,
     items: impl IntoIterator<Item = (SharedString, T)>,
     curve: impl Into<Curve>,
     window: &mut Window,
     cx: &mut C,
-    build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> AnyElement,
+    build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> E,
 ) -> Keyed {
     keyed_along(
         id.into(),
@@ -173,7 +173,7 @@ pub(crate) fn keyed_in<T: Clone + 'static, C: BorrowMut<App>>(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn keyed_owned<T: Clone + 'static, C: BorrowMut<App>>(
+pub(crate) fn keyed_owned<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
     motion: &super::owned::Owned,
     key: impl Into<SharedString>,
     fold: Fold,
@@ -181,7 +181,7 @@ pub(crate) fn keyed_owned<T: Clone + 'static, C: BorrowMut<App>>(
     curve: impl Into<Curve>,
     window: &mut Window,
     cx: &mut C,
-    build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> AnyElement,
+    build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> E,
 ) -> Keyed {
     let key: SharedString = key.into();
     let id = ElementId::from(key.clone());
@@ -198,7 +198,7 @@ pub(crate) fn keyed_owned<T: Clone + 'static, C: BorrowMut<App>>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn keyed_along<T: Clone + 'static, C: BorrowMut<App>>(
+fn keyed_along<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
     id: ElementId,
     clock: Clock<'_>,
     fold: Fold,
@@ -206,7 +206,7 @@ fn keyed_along<T: Clone + 'static, C: BorrowMut<App>>(
     curve: Curve,
     window: &mut Window,
     cx: &mut C,
-    mut build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> AnyElement,
+    mut build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> E,
 ) -> Keyed {
     let items: Vec<(SharedString, T)> = items.into_iter().collect();
     let app: &mut App = cx.borrow_mut();
@@ -273,7 +273,7 @@ fn keyed_along<T: Clone + 'static, C: BorrowMut<App>>(
         .filter_map(|(key, here, progress)| {
             let value = values.remove(&key)?;
             let id = row_id(&key);
-            let content = build(&key, &value, window, cx);
+            let content = build(&key, &value, window, cx).into_any_element();
             let measure = match clock {
                 Clock::Element => None,
                 Clock::Owned(_) => {

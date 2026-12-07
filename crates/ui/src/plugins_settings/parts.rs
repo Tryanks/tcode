@@ -275,14 +275,13 @@ pub(super) fn note_card(text: String, cx: &App) -> AnyElement {
     material::grouped(vec![note_row(text, cx)], cx).into_any_element()
 }
 
-pub(super) fn source_chip(entry: &ProviderPluginEntry, cx: &App) -> AnyElement {
+pub(super) fn source_chip(entry: &ProviderPluginEntry, cx: &App) -> impl gpui::IntoElement {
     let label = match (&entry.source.marketplace, entry.source.kind) {
         (Some(marketplace), PluginSourceKind::Unknown) => marketplace.clone(),
         (Some(marketplace), kind) => format!("{marketplace} · {}", source_kind_label(kind)),
         (None, kind) => source_kind_label(kind),
     };
     material::semantic_chip(label, cx.theme().muted, cx.theme().muted_foreground, cx)
-        .into_any_element()
 }
 
 pub(super) fn components_line(
@@ -338,7 +337,7 @@ pub(super) fn details(
     project: bool,
     scope: PluginScope,
     cx: &App,
-) -> AnyElement {
+) -> impl gpui::IntoElement {
     let entry = &row.entry;
     let muted = cx.theme().muted_foreground;
     let mut col = v_flex().w_full().pt_2().gap_2();
@@ -434,10 +433,10 @@ pub(super) fn details(
             );
         }
     }
-    col.into_any_element()
+    col
 }
 
-pub(super) fn challenge_body(challenge: &PluginChallenge, cx: &App) -> AnyElement {
+pub(super) fn challenge_body(challenge: &PluginChallenge, cx: &App) -> impl gpui::IntoElement {
     let muted = cx.theme().muted_foreground;
     let field = |label: SharedString, value: String| {
         v_flex()
@@ -502,15 +501,13 @@ pub(super) fn challenge_body(challenge: &PluginChallenge, cx: &App) -> AnyElemen
         .max_h(px(360.))
         .overflow_y_scroll_area()
         .child(body)
-        .into_any_element()
 }
 
-pub(super) fn verbatim(text: String, cx: &App) -> AnyElement {
+pub(super) fn verbatim(text: String, cx: &App) -> impl gpui::IntoElement {
     div()
         .w_full()
         .font_family(cx.theme().mono_font_family.clone())
         .child(text)
-        .into_any_element()
 }
 
 pub(super) fn scope_key(scope: PluginScope) -> &'static str {

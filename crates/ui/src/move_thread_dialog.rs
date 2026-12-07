@@ -5,7 +5,7 @@ use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     div,
 };
@@ -122,14 +122,13 @@ impl Render for MoveThreadDialog {
                 let selected = self.selected.as_deref() == Some(project.id.as_str());
                 let id = project.id.clone();
                 let root = project.root.to_string_lossy().into_owned();
-                let fill = gpui_base::motion::transition(
+                let fill = crate::motion::step(
                     gpui::ElementId::from(crate::ss!("move-thread-project-fill-{}", project.id)),
                     if selected {
                         cx.theme().list_active
                     } else {
                         cx.theme().list_active.opacity(0.)
                     },
-                    gpui_base::motion::Transition::new(STEP),
                     window,
                     cx,
                 );
@@ -211,7 +210,7 @@ impl Render for MoveThreadDialog {
     }
 }
 
-fn render_footer(dialog: &Entity<MoveThreadDialog>, cx: &App) -> AnyElement {
+fn render_footer(dialog: &Entity<MoveThreadDialog>, cx: &App) -> impl IntoElement {
     let ready = {
         let dialog = dialog.read(cx);
         dialog.selected.is_some() && !dialog.busy
@@ -228,5 +227,4 @@ fn render_footer(dialog: &Entity<MoveThreadDialog>, cx: &App) -> AnyElement {
                 submit.update(cx, |dialog, cx| dialog.submit(window, cx));
             }),
     )
-    .into_any_element()
 }

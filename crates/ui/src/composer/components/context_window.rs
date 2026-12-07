@@ -1,5 +1,4 @@
 use super::super::*;
-use crate::motion::STEP;
 use crate::overlay::DialogActions;
 use crate::store::ComposerState;
 
@@ -102,13 +101,7 @@ impl Render for ContextWindowDialog {
         let custom_selected = is_custom(selected);
         let pending_suffix = format!(" · {}", crate::tr!("permission.pending"));
         let compact = crate::window_seam::window_is_compact(window, cx);
-        let invalid = crate::motion::shown(
-            "context-window-invalid",
-            self.invalid.then_some(()),
-            STEP,
-            window,
-            cx,
-        );
+        let invalid = crate::motion::shown_if("context-window-invalid", self.invalid, window, cx);
         let primary = cx.theme().primary;
         let default_suffix = crate::tr_s!("composer.option_default");
 

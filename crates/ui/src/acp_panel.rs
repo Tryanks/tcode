@@ -379,7 +379,7 @@ impl AcpPanel {
             .into_any_element()
     }
 
-    fn render_custom(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_custom(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (name, command, args) = (
             self.custom_name.clone(),
             self.custom_command.clone(),
@@ -457,7 +457,6 @@ impl AcpPanel {
                             })),
                     ),
             )
-            .into_any_element()
     }
 }
 
@@ -487,7 +486,7 @@ impl Render for AcpPanel {
                         .min_h_0()
                         .child(self.render_marketplace(window, cx))
                         .into_any_element(),
-                    PanelView::CustomAcp => self.render_custom(cx),
+                    PanelView::CustomAcp => self.render_custom(cx).into_any_element(),
                 },
             ));
         }

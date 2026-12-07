@@ -181,4 +181,11 @@ macro_rules! ss {
 }
 pub(crate) use ss;
 
+macro_rules! any_vec {
+    ($($el:expr),* $(,)?) => {
+        vec![$(gpui::IntoElement::into_any_element($el)),*]
+    };
+}
+pub(crate) use any_vec;
+
 mod pull_requests;

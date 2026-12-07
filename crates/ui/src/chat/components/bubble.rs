@@ -89,7 +89,7 @@ pub(crate) fn is_image_path(path: &str) -> bool {
     ))
 }
 
-fn file_chip(entry_id: &str, index: usize, path: &str, cx: &App) -> AnyElement {
+fn file_chip(entry_id: &str, index: usize, path: &str, cx: &App) -> impl gpui::IntoElement {
     use crate::sizing::Sizable as _;
     use crate::widgets::button::ButtonVariants as _;
     use crate::widgets::menu::ContextMenuExt as _;
@@ -132,7 +132,6 @@ fn file_chip(entry_id: &str, index: usize, path: &str, cx: &App) -> AnyElement {
         );
     }
     chip.context_menu(move |menu, _, _| menu.path_items(&menu_path, None))
-        .into_any_element()
 }
 
 pub(crate) struct BubbleHandlers {

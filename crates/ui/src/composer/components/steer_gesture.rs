@@ -190,13 +190,7 @@ fn render_steer_choices(
                 (false, false) => "mobile.queue",
             });
             let glide = |part: &'static str, color: Hsla, window: &mut Window, cx: &mut App| {
-                gpui_base::motion::transition(
-                    (id, part),
-                    color,
-                    gpui_base::motion::Transition::new(STEP),
-                    window,
-                    cx,
-                )
+                crate::motion::step((id, part), color, window, cx)
             };
             let theme = cx.theme().clone();
             let pick = |on: Hsla, off: Hsla| if selected { on } else { off };

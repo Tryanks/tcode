@@ -979,10 +979,9 @@ fn rule_list<T: Clone + 'static>(
             .map(|(index, (value, label))| {
                 let checked = index == selected;
                 let editor = editor.clone();
-                let mark = gpui_base::motion::transition(
+                let mark = crate::motion::step(
                     crate::ss!("{id}-check-{index}"),
                     if checked { 1. } else { 0. },
-                    gpui_base::motion::Transition::new(STEP),
                     window,
                     cx,
                 );

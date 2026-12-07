@@ -890,14 +890,13 @@ pub(crate) fn status_mark(
         execution,
         Some(AgentExecution::Working | AgentExecution::Background)
     );
-    let color = gpui_base::motion::transition(
+    let color = crate::motion::step(
         crate::ss!("agent-status-color-{key}"),
         execution
             .filter(|_| !working)
             .map_or(cx.theme().muted_foreground, |execution| {
                 execution_color(execution, cx)
             }),
-        gpui_base::motion::Transition::new(STEP),
         window,
         cx,
     );
@@ -1378,10 +1377,9 @@ impl Entries {
         let focus = self.focus.borrow_mut().handles(&row.key, actions.len(), cx);
         let keyboard = self.focus.borrow().holds_keyboard(&row.key, window);
         let reveal = if inline_actions && !coarse {
-            let focused = gpui_base::motion::transition(
+            let focused = crate::motion::step(
                 (group.clone(), "action-focus-reveal"),
                 if keyboard { 1f32 } else { 0. },
-                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             );

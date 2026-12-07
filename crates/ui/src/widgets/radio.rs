@@ -94,7 +94,7 @@ fn option_row(
     disabled: bool,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> impl IntoElement {
     let settle = || Transition::new(STEP);
     let id = option.id.clone();
     let primary = cx.theme().primary;
@@ -185,5 +185,4 @@ fn option_row(
                         .map(|text| crate::typography::secondary(text, compact, cx)),
                 ),
         )
-        .into_any_element()
 }

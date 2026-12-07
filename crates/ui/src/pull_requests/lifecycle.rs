@@ -1246,7 +1246,11 @@ pub(super) fn load_failed_block(
         )
 }
 
-pub(super) fn dialog_footer(cancel_id: &'static str, sending: bool, confirm: Button) -> AnyElement {
+pub(super) fn dialog_footer(
+    cancel_id: &'static str,
+    sending: bool,
+    confirm: Button,
+) -> impl IntoElement {
     h_flex()
         .gap_2()
         .justify_end()
@@ -1259,7 +1263,6 @@ pub(super) fn dialog_footer(cancel_id: &'static str, sending: bool, confirm: But
                 .on_click(|_, window, cx| window.close_dialog(cx)),
         )
         .child(confirm.primary().small().loading(sending))
-        .into_any_element()
 }
 
 pub(super) fn open_locked_dialog<V: Render>(
@@ -1365,10 +1368,9 @@ impl Render for MergeDialog {
             },
             cx,
         );
-        let reading = gpui_base::motion::transition(
+        let reading = crate::motion::step(
             "pr-merge-reading",
             if state.is_none() { 1. } else { 0. },
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -1417,38 +1419,32 @@ impl Render for MergeDialog {
                         }),
                 )
             });
-        let credits = crate::motion::shown(
-            "pr-merge-credits",
-            self.credits_shown().then_some(()),
-            STEP,
-            window,
-            cx,
-        )
-        .map(|shown| {
-            let view = view.clone();
-            shown.fold(
-                v_flex()
-                    .gap_0p5()
-                    .child(
-                        Checkbox::new("pr-merge-credits")
-                            .label(crate::tr!("pull_requests.merge.remove_credits"))
-                            .checked(self.remove_credits)
-                            .disabled(self.sending)
-                            .on_click(move |checked, _, cx| {
-                                let checked = *checked;
-                                view.update(cx, |dialog, cx| {
-                                    dialog.remove_credits = checked;
-                                    cx.notify();
-                                })
-                            }),
-                    )
-                    .child(crate::typography::secondary(
-                        crate::tr!("pull_requests.merge.remove_credits_caption"),
-                        compact,
-                        cx,
-                    )),
-            )
-        });
+        let credits = crate::motion::shown_if("pr-merge-credits", self.credits_shown(), window, cx)
+            .map(|shown| {
+                let view = view.clone();
+                shown.fold(
+                    v_flex()
+                        .gap_0p5()
+                        .child(
+                            Checkbox::new("pr-merge-credits")
+                                .label(crate::tr!("pull_requests.merge.remove_credits"))
+                                .checked(self.remove_credits)
+                                .disabled(self.sending)
+                                .on_click(move |checked, _, cx| {
+                                    let checked = *checked;
+                                    view.update(cx, |dialog, cx| {
+                                        dialog.remove_credits = checked;
+                                        cx.notify();
+                                    })
+                                }),
+                        )
+                        .child(crate::typography::secondary(
+                            crate::tr!("pull_requests.merge.remove_credits_caption"),
+                            compact,
+                            cx,
+                        )),
+                )
+            });
         let note = |icon: SharedString, color, text: String, cx: &App| {
             h_flex()
                 .gap_1p5()

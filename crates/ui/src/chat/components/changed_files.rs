@@ -260,7 +260,13 @@ struct RailRow {
     open: std::rc::Rc<ClickHandler>,
 }
 
-fn rail_row(index: usize, cwd: &Path, key: &SharedString, row: &RailRow, cx: &App) -> AnyElement {
+fn rail_row(
+    index: usize,
+    cwd: &Path,
+    key: &SharedString,
+    row: &RailRow,
+    cx: &App,
+) -> impl gpui::IntoElement + use<> {
     let theme = cx.theme();
     let radius = crate::material::radius_card(cx);
     let open = row.open.clone();
@@ -324,7 +330,6 @@ fn rail_row(index: usize, cwd: &Path, key: &SharedString, row: &RailRow, cx: &Ap
             .path_items(&path, Some(&cwd))
         }
     })
-    .into_any_element()
 }
 
 #[derive(Clone)]

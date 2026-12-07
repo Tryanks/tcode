@@ -69,13 +69,9 @@ impl SettingsPage {
         );
 
         let mut section = v_flex().w_full().child(header);
-        if let Some(none) = crate::motion::shown(
-            "usage-no-profiles",
-            rows.is_empty().then_some(()),
-            STEP,
-            window,
-            cx,
-        ) {
+        if let Some(none) =
+            crate::motion::shown_if("usage-no-profiles", rows.is_empty(), window, cx)
+        {
             section = section.child(div().w_full().pt_3().child(none.fade(
                 crate::material::grouped(
                     vec![self.usage_note_row(crate::tr_s!("usage.no_profiles"), None, cx)],

@@ -275,7 +275,7 @@ impl HarnessDialog {
         id: &'static str,
         command: String,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> impl gpui::IntoElement {
         let copied = self.copied.is(id);
         let copy = command.clone();
         h_flex()
@@ -306,7 +306,6 @@ impl HarnessDialog {
                 }),
                 cx,
             ))
-            .into_any_element()
     }
 
     pub(super) fn render_install(

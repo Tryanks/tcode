@@ -226,10 +226,9 @@ fn render_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> 
     let completed = status == PlanStepStatus::Completed;
     let label = step.step.clone();
     let text = crate::motion::Sampled::new(move |window, cx| {
-        let color = gpui_base::motion::transition(
+        let color = crate::motion::step(
             text_id,
             if completed { muted } else { foreground },
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -273,14 +272,13 @@ fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &Ap
     let text_id = crate::ss!("plan-step-text-{key}");
     let label = step.step.clone();
     let text = crate::motion::Sampled::new(move |window, cx| {
-        let color = gpui_base::motion::transition(
+        let color = crate::motion::step(
             text_id,
             match status {
                 PlanStepStatus::Completed => muted,
                 PlanStepStatus::InProgress => primary,
                 PlanStepStatus::Pending => foreground,
             },
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );

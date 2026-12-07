@@ -1,5 +1,4 @@
 use super::*;
-use crate::motion::STEP;
 
 impl SessionsSidebar {
     pub(super) fn want_settled(&mut self, cx: &mut Context<Self>) {
@@ -469,13 +468,8 @@ impl SessionsSidebar {
         let mut moving = false;
         for (key, open) in targets {
             let target = if open { 1. } else { 0. };
-            let progress = transition(
-                crate::ss!("fold-{scope}-{key}"),
-                target,
-                gpui_base::motion::Transition::new(STEP),
-                window,
-                cx,
-            );
+            let progress =
+                crate::motion::step(crate::ss!("fold-{scope}-{key}"), target, window, cx);
             moving |= progress != target || self.folds.get(&key) != Some(&progress);
             folds.insert(key, progress);
         }
@@ -528,17 +522,10 @@ impl SessionsSidebar {
                 .hosts
                 .iter()
                 .all(|host| host.store.read(cx).pending_sessions().is_empty());
-        let leaving = crate::motion::shown(
-            "sidebar-loading-skeleton",
-            skeleton.then_some(()),
-            STEP,
-            window,
-            cx,
-        );
-        let arriving = transition(
+        let leaving = crate::motion::shown_if("sidebar-loading-skeleton", skeleton, window, cx);
+        let arriving = crate::motion::step(
             ("sidebar-loaded", "opacity"),
             if loading { 0. } else { 1. },
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );

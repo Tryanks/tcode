@@ -347,14 +347,13 @@ fn conflict_label(kind: RewindConflictKind) -> String {
     .into_owned()
 }
 
-fn path_list(rows: Vec<AnyElement>, id: &'static str) -> AnyElement {
+fn path_list(rows: Vec<AnyElement>, id: &'static str) -> impl gpui::IntoElement {
     div()
         .id(id)
         .w_full()
         .max_h(px(LIST_MAX_HEIGHT))
         .overflow_y_scroll_area()
         .child(v_flex().w_full().gap_0p5().children(rows))
-        .into_any_element()
 }
 
 fn preview_block(

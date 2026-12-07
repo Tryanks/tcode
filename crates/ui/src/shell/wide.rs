@@ -66,20 +66,17 @@ impl AppShell {
             crate::tr!("hosts.title").into()
         };
         let gap = cx.theme().tokens.spacing.xs;
-        let back =
-            crate::motion::shown("hosts-back-shown", pairing.then_some(()), STEP, window, cx).map(
-                |shown| {
-                    shown.fold_across_gap(
-                        gap,
-                        back_button("hosts-back", Destination::Hosts.back_label())
-                            .debug_selector(|| "hosts-back".into())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.window_state
-                                    .update(cx, |state, cx| state.close_pair(cx));
-                            })),
-                    )
-                },
-            );
+        let back = crate::motion::shown_if("hosts-back-shown", pairing, window, cx).map(|shown| {
+            shown.fold_across_gap(
+                gap,
+                back_button("hosts-back", Destination::Hosts.back_label())
+                    .debug_selector(|| "hosts-back".into())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.window_state
+                            .update(cx, |state, cx| state.close_pair(cx));
+                    })),
+            )
+        });
         let title = div().flex_1().min_w_0().child(crate::motion::cross_fade(
             "hosts-title",
             title,
@@ -312,10 +309,9 @@ impl AppShell {
                 .into_any_element(),
             None => div().into_any_element(),
         };
-        let shown_width = gpui_base::motion::transition(
+        let shown_width = crate::motion::step(
             "hosts-route-sidebar",
             if collapsed { px(0.) } else { sidebar_width },
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -432,10 +428,9 @@ impl AppShell {
             true => (Some(sidebar), None),
             false => (None, Some(sidebar)),
         };
-        let overlay_in = gpui_base::motion::transition(
+        let overlay_in = crate::motion::step(
             "sidebar-hover-overlay-in",
             if overlay_visible { 1. } else { 0. },
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -520,7 +515,7 @@ impl AppShell {
         width: Pixels,
         collapsed: bool,
         cx: &Context<Self>,
-    ) -> AnyElement {
+    ) -> impl gpui::IntoElement {
         let shell = cx.entity().downgrade();
         canvas(
             move |bounds, window, _| {
@@ -580,7 +575,6 @@ impl AppShell {
         )
         .absolute()
         .inset_0()
-        .into_any_element()
     }
 
     pub(super) fn update_sidebar_overlay(

@@ -107,14 +107,13 @@ impl Composer {
         let level = state.level();
         let mark = crate::motion::Sampled::new(move |window, cx| {
             let theme = cx.theme().clone();
-            let color = gpui_base::motion::transition(
+            let color = crate::motion::step(
                 "voice-mic-color",
                 if recording {
                     theme.danger
                 } else {
                     theme.muted_foreground
                 },
-                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             );

@@ -1235,7 +1235,7 @@ impl PullRequestView {
             let chip = material::semantic_chip(crate::tr!(label), cx.theme().secondary, muted, cx);
             let id = crate::ss!("pr-thread-{}-{inline}-{label}", thread.id);
             crate::motion::Sampled::new(move |window, cx| {
-                match crate::motion::shown(id, shown.then_some(()), STEP, window, cx) {
+                match crate::motion::shown_if(id, shown, window, cx) {
                     Some(kept) => kept.fade(chip),
                     None => div().absolute().into_any_element(),
                 }
@@ -1331,13 +1331,7 @@ impl PullRequestView {
             .child({
                 let rail_id = crate::ss!("pr-thread-rail-{}-{inline}", thread.id);
                 crate::motion::Sampled::new(move |window, cx| {
-                    let rail = gpui_base::motion::transition(
-                        rail_id,
-                        rail,
-                        gpui_base::motion::Transition::new(STEP),
-                        window,
-                        cx,
-                    );
+                    let rail = crate::motion::step(rail_id, rail, window, cx);
                     div()
                         .absolute()
                         .left(px(0.))
@@ -1611,7 +1605,7 @@ impl PullRequestView {
         thread: &PullRequestReviewThread,
         place: &str,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> impl IntoElement {
         let resolved = thread.resolved;
         let id = thread.id.clone();
         let busy = self.busy(&format!("resolve {id}"));
@@ -1637,7 +1631,6 @@ impl PullRequestView {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.resolve(id.clone(), !resolved, window, cx)
             }))
-            .into_any_element()
     }
 
     fn editing_body(&self, slot: &Slot, cx: &mut Context<Self>) -> Option<AnyElement> {

@@ -227,11 +227,9 @@ fn glide_body(
     key: &str,
     shows: u64,
     body: AnyElement,
-) -> AnyElement {
+) -> impl IntoElement {
     let glide = motion.glide_state(format!("tool-body-glide-{key}"));
-    crate::motion::SizeGlide::new(&glide, body)
-        .on_change(shows)
-        .into_any_element()
+    crate::motion::SizeGlide::new(&glide, body).on_change(shows)
 }
 
 pub(in crate::chat) struct WindowSpec {
@@ -367,7 +365,7 @@ pub(in crate::chat) fn tool_window(
         .into_any_element()
 }
 
-fn error_line(key: &str, error: String, cx: &App) -> AnyElement {
+fn error_line(key: &str, error: String, cx: &App) -> impl IntoElement {
     let key = key.to_owned();
     div()
         .w_full()
@@ -379,7 +377,6 @@ fn error_line(key: &str, error: String, cx: &App) -> AnyElement {
         .font_family(cx.theme().mono_font_family.clone())
         .debug_selector(move || format!("tool-error-{key}"))
         .child(crate::widgets::fade_text(error))
-        .into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]

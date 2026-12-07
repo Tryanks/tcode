@@ -544,26 +544,28 @@ impl VirtualList {
         }
     }
 
-    pub(crate) fn keyed(
+    pub(crate) fn keyed<E: IntoElement + 'static>(
         mut self,
         keys: impl Into<Rc<[u64]>>,
         duration: std::time::Duration,
-        leaving: impl FnMut(u64, &mut Window, &mut App) -> Option<AnyElement> + 'static,
+        mut leaving: impl FnMut(u64, &mut Window, &mut App) -> Option<E> + 'static,
     ) -> Self {
         self.keyed = Some(Keyed {
             keys: keys.into(),
             duration,
-            leaving: Box::new(leaving),
+            leaving: Box::new(move |key, window, cx| {
+                leaving(key, window, cx).map(IntoElement::into_any_element)
+            }),
             live: false,
         });
         self
     }
 
-    pub(crate) fn keyed_live(
+    pub(crate) fn keyed_live<E: IntoElement + 'static>(
         mut self,
         keys: impl Into<Rc<[u64]>>,
         duration: std::time::Duration,
-        leaving: impl FnMut(u64, &mut Window, &mut App) -> Option<AnyElement> + 'static,
+        leaving: impl FnMut(u64, &mut Window, &mut App) -> Option<E> + 'static,
     ) -> Self {
         self = self.keyed(keys, duration, leaving);
         if let Some(keyed) = &mut self.keyed {
@@ -1260,7 +1262,9 @@ mod tests {
                     VirtualList::measured("live-list", keys.len(), move |index, _, _| {
                         row(keys[index])
                     })
-                    .keyed_live(self.0.clone(), crate::motion::KEYSTROKE, |_, _, _| None)
+                    .keyed_live(self.0.clone(), crate::motion::KEYSTROKE, |_, _, _| {
+                        None::<AnyElement>
+                    })
                     .measure_all()
                     .w_full()
                     .max_h(px(100.)),

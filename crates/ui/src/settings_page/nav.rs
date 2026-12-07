@@ -158,7 +158,7 @@ impl SettingsPage {
             .unwrap_or(!self.capabilities.folds_advanced())
     }
 
-    pub(super) fn advanced_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn advanced_toggle(&self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let spacing = &cx.theme().tokens.spacing;
         gpui_base::h_flex()
             .pl(px(crate::material::CARD_INSET))
@@ -171,10 +171,9 @@ impl SettingsPage {
                     cx.notify();
                 })),
             })
-            .into_any_element()
     }
 
-    pub(super) fn back_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn back_row(&self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         crate::material::bar(
             "settings-back-bar",
             crate::material::Bar::Toolbar,
@@ -205,10 +204,13 @@ impl SettingsPage {
             .child(Icon::new(IconName::ArrowLeft).text_color(cx.theme().muted_foreground))
             .child(crate::widgets::fade_text(crate::tr!("settings.back"))),
         )
-        .into_any_element()
     }
 
-    pub(super) fn render_nav(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_nav(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl gpui::IntoElement {
         let spacing = cx.theme().tokens.spacing;
         let mark = Rc::new(crate::widgets::tabs::Glide::new(
             &"settings-rail".into(),
@@ -315,7 +317,6 @@ impl SettingsPage {
             )
             .child(tabs)
             .child(div().flex_none().child(self.back_row(cx)))
-            .into_any_element()
     }
 
     pub(crate) fn render_compact_list(&self, cx: &mut Context<Self>) -> AnyElement {

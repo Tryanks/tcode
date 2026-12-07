@@ -46,13 +46,8 @@ impl SettingsPage {
             )));
         }
         let update_available = self.store.read(cx).tcode_update_status().update_available;
-        if let Some(update) = crate::motion::shown(
-            "tcode-update",
-            update_available.then_some(()),
-            STEP,
-            window,
-            cx,
-        ) {
+        if let Some(update) = crate::motion::shown_if("tcode-update", update_available, window, cx)
+        {
             header = header.child(update.fade(self.render_tcode_update_popover(cx)));
         }
         header = header.child(

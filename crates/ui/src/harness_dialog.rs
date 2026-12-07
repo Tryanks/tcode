@@ -8,7 +8,6 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px, rgb,
 };
-use gpui_base::motion::transition;
 use gpui_base::{h_flex, v_flex};
 use tcode_core::provider_status::{AuthStatus, ProviderProbeDiagnostic, ProviderStatusKind};
 use tcode_core::settings::{ProfileSettingsPatch, ResolvedProfile, Settings};
@@ -1149,14 +1148,13 @@ pub(crate) fn set_harness_enabled(
     });
 }
 
-fn endpoint_chip(cx: &App) -> AnyElement {
+fn endpoint_chip(cx: &App) -> impl IntoElement {
     crate::material::semantic_chip(
         crate::tr!("providers.harness.endpoint_profile"),
         cx.theme().info.opacity(0.12),
         cx.theme().info_foreground,
         cx,
     )
-    .into_any_element()
 }
 
 fn endpoint_summary(description: &HarnessDescription, env: &[EnvVar]) -> String {

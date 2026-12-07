@@ -1,5 +1,5 @@
 use crate::motion::Instant;
-use gpui::{AnyElement, App, ElementId, SharedString, Window};
+use gpui::{AnyElement, App, ElementId, IntoElement, SharedString, Window};
 use gpui_base::motion::{Interpolate, MotionStatus, Presence, PresencePhase, PresenceSample};
 use std::any::Any;
 use std::cell::RefCell;
@@ -241,21 +241,10 @@ impl Clock<'_> {
         CrossFade::sampled(id, current, opacity).at_rest(at_rest)
     }
 
-    pub(crate) fn cross_fade<T: Clone + PartialEq + 'static, C: std::borrow::BorrowMut<App>>(
-        self,
-        id: impl Into<ElementId>,
-        value: T,
-        curve: &Curve,
-        window: &mut Window,
-        cx: &mut C,
-        build: impl FnMut(&T, &mut Window, &mut C) -> AnyElement,
-    ) -> AnyElement {
-        self.swap(id.into(), value, true, curve, window, cx, build)
-    }
-
-    pub(crate) fn cross_fade_part<
+    pub(crate) fn cross_fade<
         T: Clone + PartialEq + 'static,
         C: std::borrow::BorrowMut<App>,
+        E: IntoElement,
     >(
         self,
         id: impl Into<ElementId>,
@@ -263,13 +252,29 @@ impl Clock<'_> {
         curve: &Curve,
         window: &mut Window,
         cx: &mut C,
-        build: impl FnMut(&T, &mut Window, &mut C) -> AnyElement,
+        build: impl FnMut(&T, &mut Window, &mut C) -> E,
+    ) -> AnyElement {
+        self.swap(id.into(), value, true, curve, window, cx, build)
+    }
+
+    pub(crate) fn cross_fade_part<
+        T: Clone + PartialEq + 'static,
+        C: std::borrow::BorrowMut<App>,
+        E: IntoElement,
+    >(
+        self,
+        id: impl Into<ElementId>,
+        value: T,
+        curve: &Curve,
+        window: &mut Window,
+        cx: &mut C,
+        build: impl FnMut(&T, &mut Window, &mut C) -> E,
     ) -> AnyElement {
         self.swap(id.into(), value, false, curve, window, cx, build)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn swap<T: Clone + PartialEq + 'static, C: std::borrow::BorrowMut<App>>(
+    fn swap<T: Clone + PartialEq + 'static, C: std::borrow::BorrowMut<App>, E: IntoElement>(
         self,
         id: ElementId,
         value: T,
@@ -277,7 +282,7 @@ impl Clock<'_> {
         curve: &Curve,
         window: &mut Window,
         cx: &mut C,
-        mut build: impl FnMut(&T, &mut Window, &mut C) -> AnyElement,
+        mut build: impl FnMut(&T, &mut Window, &mut C) -> E,
     ) -> AnyElement {
         let app: &mut App = std::borrow::BorrowMut::borrow_mut(cx);
         let state: Rc<RefCell<Option<Change<T>>>> =
@@ -312,8 +317,9 @@ impl Clock<'_> {
             }
             (change.current.clone(), change.previous.clone())
         };
-        let current = build(&current, window, cx);
-        let previous = previous.map(|(value, generation)| (build(&value, window, cx), generation));
+        let current = build(&current, window, cx).into_any_element();
+        let previous = previous
+            .map(|(value, generation)| (build(&value, window, cx).into_any_element(), generation));
         super::draw_change(
             id,
             (current, generation),
@@ -443,35 +449,37 @@ impl Owned {
             .layers(key.into(), current, count, &curve.into(), window, cx)
     }
 
-    pub(crate) fn cross_fade<T, C>(
+    pub(crate) fn cross_fade<T, C, E>(
         &self,
         key: impl Into<SharedString>,
         value: T,
         curve: impl Into<Curve>,
         window: &mut Window,
         cx: &mut C,
-        build: impl FnMut(&T, &mut Window, &mut C) -> AnyElement,
+        build: impl FnMut(&T, &mut Window, &mut C) -> E,
     ) -> AnyElement
     where
         T: Clone + PartialEq + 'static,
         C: std::borrow::BorrowMut<App>,
+        E: IntoElement,
     {
         self.clock()
             .cross_fade(key.into(), value, &curve.into(), window, cx, build)
     }
 
-    pub(crate) fn cross_fade_part<T, C>(
+    pub(crate) fn cross_fade_part<T, C, E>(
         &self,
         key: impl Into<SharedString>,
         value: T,
         curve: impl Into<Curve>,
         window: &mut Window,
         cx: &mut C,
-        build: impl FnMut(&T, &mut Window, &mut C) -> AnyElement,
+        build: impl FnMut(&T, &mut Window, &mut C) -> E,
     ) -> AnyElement
     where
         T: Clone + PartialEq + 'static,
         C: std::borrow::BorrowMut<App>,
+        E: IntoElement,
     {
         self.clock()
             .cross_fade_part(key.into(), value, &curve.into(), window, cx, build)

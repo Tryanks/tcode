@@ -206,13 +206,7 @@ pub fn badge(links: &[ThreadPullRequestLink], quiet: bool, cx: &App) -> Option<A
     }
     Some(
         crate::motion::Sampled::new(move |window, cx| {
-            let color = gpui_base::motion::transition(
-                "pull-request-badge-color",
-                color,
-                gpui_base::motion::Transition::new(STEP),
-                window,
-                cx,
-            );
+            let color = crate::motion::step("pull-request-badge-color", color, window, cx);
             h_flex()
                 .id("pull-request-badge")
                 .aria_label(label)
@@ -279,10 +273,9 @@ pub fn numbers(links: &[ThreadPullRequestLink], cx: &App) -> Option<AnyElement> 
                 cx,
                 |_, (number, glyph, color), window, cx| {
                     let number = *number;
-                    let color = gpui_base::motion::transition(
+                    let color = crate::motion::step(
                         crate::ss!("pull-request-number-{number}"),
                         *color,
-                        gpui_base::motion::Transition::new(STEP),
                         window,
                         cx,
                     );
@@ -1124,14 +1117,13 @@ impl PullRequestsPanel {
                     .into_any_element()
             },
         );
-        let title_color = gpui_base::motion::transition(
+        let title_color = crate::motion::step(
             (row_key.clone(), "title-color"),
             if visible {
                 cx.theme().foreground
             } else {
                 cx.theme().muted_foreground
             },
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -1144,10 +1136,9 @@ impl PullRequestsPanel {
             self.offer(&key),
         );
         let mut signals = h_flex().flex_none().ml(gpui::rems(-0.25)).items_center();
-        let eye = crate::motion::shown(
+        let eye = crate::motion::shown_if(
             (row_key.clone(), "eye"),
-            (watched && snapshot.is_none_or(|s| s.state == PullRequestState::Open)).then_some(()),
-            STEP,
+            watched && snapshot.is_none_or(|s| s.state == PullRequestState::Open),
             window,
             cx,
         );
@@ -1188,14 +1179,11 @@ impl PullRequestsPanel {
         }
         let glyph =
             crate::motion::status_icon((row_key.clone(), "state"), glyph, color, STEP, window, cx);
-        let draft = crate::motion::shown(
+        let draft = crate::motion::shown_if(
             (row_key.clone(), "draft"),
-            snapshot
-                .is_some_and(|snapshot| {
-                    snapshot.is_draft && snapshot.state == PullRequestState::Open
-                })
-                .then_some(()),
-            STEP,
+            snapshot.is_some_and(|snapshot| {
+                snapshot.is_draft && snapshot.state == PullRequestState::Open
+            }),
             window,
             cx,
         );
@@ -1400,14 +1388,13 @@ impl PullRequestsPanel {
         } else {
             "pull_requests.watching_tooltip"
         });
-        let eye_color = gpui_base::motion::transition(
+        let eye_color = crate::motion::step(
             (row_key.clone(), "eye-color"),
             if self.eye_hovered.as_ref() == Some(key) {
                 cx.theme().foreground
             } else {
                 cx.theme().muted_foreground
             },
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -1683,32 +1670,22 @@ pub(crate) fn agent_sees_body(
         let caption = |text: String, cx: &App| {
             crate::typography::caption(crate::widgets::fade_text(text), cx)
         };
-        let not_attached = crate::motion::shown(
-            crate::ss!("{id}-not-attached"),
-            (!attached).then_some(()),
-            STEP,
-            window,
-            cx,
-        )
-        .map(|shown| {
-            shown.fold(caption(
-                crate::tr_s!("pull_requests.agent_not_attached"),
-                cx,
-            ))
-        });
-        let heading = crate::motion::shown(
+        let not_attached =
+            crate::motion::shown_if(crate::ss!("{id}-not-attached"), !attached, window, cx).map(
+                |shown| {
+                    shown.fold(caption(
+                        crate::tr_s!("pull_requests.agent_not_attached"),
+                        cx,
+                    ))
+                },
+            );
+        let heading = crate::motion::fold_if(
             crate::ss!("{id}-instructions-caption"),
-            (!instructions.is_empty()).then_some(()),
-            STEP,
+            !instructions.is_empty(),
             window,
             cx,
-        )
-        .map(|shown| {
-            shown.fold(caption(
-                crate::tr_s!("pull_requests.agent_instructions"),
-                cx,
-            ))
-        });
+            |_, cx| caption(crate::tr_s!("pull_requests.agent_instructions"), cx),
+        );
         let mut seen = std::collections::HashMap::<String, usize>::new();
         let items: Vec<(SharedString, (usize, tcode_protocol::InjectedInstructions))> =
             instructions
@@ -1920,7 +1897,7 @@ impl Render for PullRequestsPanel {
             self.detail
                 .update(cx, |detail, cx| detail.show(session, key, cx));
         }
-        let page = crate::motion::shown("pr-detail-page", opened.then_some(()), STEP, window, cx);
+        let page = crate::motion::shown_if("pr-detail-page", opened, window, cx);
         let Some(page) = page else {
             return self.list(window, cx);
         };
@@ -2118,13 +2095,7 @@ impl PullRequestsPanel {
                     }
                 })
         };
-        let emptied = gpui_base::motion::transition(
-            "pr-empty",
-            if count == 0 { 1. } else { 0. },
-            gpui_base::motion::Transition::new(STEP),
-            window,
-            cx,
-        );
+        let emptied = crate::motion::step("pr-empty", if count == 0 { 1. } else { 0. }, window, cx);
         let empty_state = |cx: &App| {
             crate::material::empty_state(
                 Icon::new(IconName::GitPullRequest),

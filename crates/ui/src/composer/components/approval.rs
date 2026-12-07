@@ -344,7 +344,7 @@ impl Composer {
         &self,
         asker: &tcode_protocol::SubagentAsking,
         cx: &App,
-    ) -> AnyElement {
+    ) -> impl gpui::IntoElement {
         let description = asker
             .description
             .split_whitespace()
@@ -381,7 +381,6 @@ impl Composer {
             .when(!description.is_empty(), |line| {
                 line.child(crate::widgets::fade_flex(format!("· {description}")))
             })
-            .into_any_element()
     }
 
     pub(in super::super) fn respond(

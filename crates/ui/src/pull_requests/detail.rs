@@ -825,13 +825,7 @@ impl PullRequestView {
             ))
         };
         let glyph = crate::motion::status_icon(id("state"), glyph, color, STEP, window, cx);
-        let color = gpui_base::motion::transition(
-            id("state-chip"),
-            color,
-            gpui_base::motion::Transition::new(STEP),
-            window,
-            cx,
-        );
+        let color = crate::motion::step(id("state-chip"), color, window, cx);
         let synced = crate::motion::shown(id("synced"), snapshot.clone(), STEP, window, cx);
         let title = snapshot
             .as_ref()
@@ -1021,13 +1015,9 @@ impl PullRequestView {
             let action = self.page().and_then(|page| page.action_state.data.clone());
             (offer, target, action)
         });
-        if let Some(shown) = crate::motion::shown(
-            id("stack-map"),
-            selector.is_some().then_some(()),
-            STEP,
-            window,
-            cx,
-        ) {
+        if let Some(shown) =
+            crate::motion::shown_if(id("stack-map"), selector.is_some(), window, cx)
+        {
             has_chip |= !shown.leaving();
             drawn = true;
             chips = chips.child(shown.fade(div().children(selector.map(
@@ -1066,7 +1056,7 @@ impl PullRequestView {
                 ),
             );
         }
-        let chip_row = crate::motion::shown(id("chips"), has_chip.then_some(()), STEP, window, cx);
+        let chip_row = crate::motion::shown_if(id("chips"), has_chip, window, cx);
         let condition = match link.as_ref().map(|link| link.source) {
             Some(PullRequestSource::Dismissed) => Some("pull_requests.source_dismissed"),
             None => Some("pull_requests.source_not_linked"),
@@ -1334,10 +1324,9 @@ impl PullRequestView {
         let affordance = if compact {
             self.title_sheet(cx)
         } else {
-            let shown = gpui_base::motion::transition(
+            let shown = crate::motion::step(
                 id("title-edit-shown"),
                 if *hovered.read(cx) { 1. } else { 0. },
-                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             );
@@ -1518,7 +1507,7 @@ impl PullRequestView {
         ))
     }
 
-    fn sub_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn sub_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let key = self.current.as_ref().map(|(_, key)| key.clone());
         let refreshing = self.page().is_some_and(|page| page.refreshing);
         let url = self.url(cx);
@@ -1579,7 +1568,6 @@ impl PullRequestView {
                     .dropdown_menu(move |menu_state, window, cx| (menu)(menu_state, window, cx)),
             )
         })
-        .into_any_element()
     }
 
     fn primary(
@@ -1669,10 +1657,9 @@ impl PullRequestView {
         )
         .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx)));
         crate::motion::Sampled::new(move |window, cx| {
-            let spin = gpui_base::motion::transition(
+            let spin = crate::motion::step(
                 "pr-detail-refreshing",
                 if refreshing { 1. } else { 0. },
-                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             );

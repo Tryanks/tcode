@@ -327,10 +327,9 @@ pub(super) fn operation_chip(
             .rounded(material::radius_chip(cx))
             .text_secondary(compact, cx)
             .child(crate::motion::Sampled::new(move |window, cx| {
-                let color = gpui_base::motion::transition(
+                let color = crate::motion::step(
                     (gpui::ElementId::from(id.clone()), "color"),
                     color,
-                    gpui_base::motion::Transition::new(STEP),
                     window,
                     cx,
                 );
@@ -2643,13 +2642,8 @@ fn progress_view(
         StackRebaseStep::Failed { reason } => Some((layer.number, reason)),
         _ => None,
     });
-    let shown = crate::motion::shown(
-        "pr-stack-recovery",
-        (stopped.is_some() && ended).then_some(()),
-        STEP,
-        window,
-        cx,
-    );
+    let shown =
+        crate::motion::shown_if("pr-stack-recovery", stopped.is_some() && ended, window, cx);
     if let Some((failed, reason)) = stopped.filter(|_| ended) {
         let numbers = |wanted: fn(&StackRebaseStep) -> bool| -> Vec<u64> {
             last.iter()

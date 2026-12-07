@@ -308,14 +308,8 @@ pub(in crate::chat) fn wash(
     cx: &mut App,
 ) -> Option<gpui::Hsla> {
     let accent = cx.theme().accent;
-    crate::motion::shown(
-        crate::ss!("{key}-wash"),
-        highlighted.then_some(()),
-        STEP,
-        window,
-        cx,
-    )
-    .map(|shown| accent.opacity(shown.progress()))
+    crate::motion::shown_if(crate::ss!("{key}-wash"), highlighted, window, cx)
+        .map(|shown| accent.opacity(shown.progress()))
 }
 
 pub(in crate::chat) fn controls(
@@ -456,7 +450,7 @@ fn row(
     place: &Place,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> impl gpui::IntoElement + use<> {
     let standing = Standing::of(row, background.waited(row, cx));
     let task = &row.task;
     let id = task.id.clone();
@@ -538,7 +532,6 @@ fn row(
             }),
             (None, None) => row,
         })
-        .into_any_element()
 }
 
 fn transcript(store: &WorkspaceStore, lead: &str, item: &str) -> Option<String> {

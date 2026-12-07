@@ -568,10 +568,9 @@ impl Render for ImageViewer {
         let pannable = self.pannable();
         let muted = cx.theme().muted_foreground;
 
-        let arrived = transition(
+        let arrived = crate::motion::step(
             "image-viewer-arrived",
             if image.is_some() { 1. } else { 0. },
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );

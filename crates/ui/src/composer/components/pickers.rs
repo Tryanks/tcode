@@ -1193,7 +1193,7 @@ fn render_compact_model_footer(
     store_entity: &Entity<WorkspaceStore>,
     session_id: Option<String>,
     cx: &mut Context<PopoverState>,
-) -> AnyElement {
+) -> impl IntoElement {
     let composer_state = store_entity
         .read(cx)
         .composer_state_for(session_id.as_deref(), cx);
@@ -1319,7 +1319,6 @@ fn render_compact_model_footer(
         .occlude()
         .border_t_1()
         .border_color(cx.theme().border)
-        .into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1842,14 +1841,13 @@ fn render_effort_slider(
             .default_value(current as f32)
     });
     let shown = (state.read(cx).value().end().round() as usize).min(levels.len() - 1);
-    let accent = gpui_base::motion::transition(
+    let accent = crate::motion::step(
         crate::ss!("effort-accent-{key}"),
         if shown == levels.len() - 1 {
             cx.theme().max_effort_accent()
         } else {
             cx.theme().primary
         },
-        gpui_base::motion::Transition::new(STEP),
         window,
         cx,
     );
@@ -2270,14 +2268,13 @@ fn render_context_meter_pane(
     let muted = cx.theme().muted_foreground;
     let overloaded = pct.map(context_meter::is_overloaded).unwrap_or(false);
     let glide = |id: &str| crate::ss!("context-pane-{id}");
-    let bar_color: Hsla = gpui_base::motion::transition(
+    let bar_color: Hsla = crate::motion::step(
         glide("bar-color"),
         if overloaded {
             cx.theme().danger
         } else {
             cx.theme().primary
         },
-        gpui_base::motion::Transition::new(STEP),
         window,
         cx,
     );
@@ -2345,10 +2342,9 @@ fn render_context_meter_pane(
             .child(stat),
     );
 
-    let fraction = gpui_base::motion::transition(
+    let fraction = crate::motion::step(
         glide("bar-fraction"),
         pct.map_or(0., |pct| pct.clamp(0.0, 100.0) / 100.0),
-        gpui_base::motion::Transition::new(STEP),
         window,
         cx,
     );
@@ -2442,13 +2438,9 @@ fn render_context_meter_pane(
                 .child(crate::widgets::fade_text(crate::tr!("usage.title")))
                 .child(crate::widgets::fade_text(trailing)),
         );
-        if let Some(unavailable) = crate::motion::shown(
-            glide("unavailable"),
-            account.error.is_some().then_some(()),
-            STEP,
-            window,
-            cx,
-        ) {
+        if let Some(unavailable) =
+            crate::motion::shown_if(glide("unavailable"), account.error.is_some(), window, cx)
+        {
             section = section.child(unavailable.fold(crate::typography::secondary(
                 crate::tr!("usage.unavailable"),
                 compact,
@@ -2458,17 +2450,15 @@ fn render_context_meter_pane(
         let now = host_now;
         for (index, limit) in account.windows.iter().enumerate() {
             let limit_id = |part: &str| glide(&format!("limit-{index}-{part}"));
-            let fill = gpui_base::motion::transition(
+            let fill = crate::motion::step(
                 limit_id("fill"),
                 crate::usage::bar_color(limit.used_percent, cx),
-                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             );
-            let used = gpui_base::motion::transition(
+            let used = crate::motion::step(
                 limit_id("used"),
                 limit.used_percent.clamp(0.0, 100.0) / 100.0,
-                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             );
@@ -2527,7 +2517,7 @@ fn folding_note(
 ) -> crate::motion::Sampled {
     let id = id.into();
     crate::motion::Sampled::new(move |window, cx| {
-        match crate::motion::shown(id, present.then_some(()), STEP, window, cx) {
+        match crate::motion::shown_if(id, present, window, cx) {
             Some(shown) => shown.fold(build(cx)),
             None => gpui::Empty.into_any_element(),
         }
@@ -2556,7 +2546,7 @@ fn folding_suffix(
 ) -> crate::motion::Sampled {
     let id = id.into();
     crate::motion::Sampled::new(move |window, cx| {
-        match crate::motion::shown(id, present.then_some(()), STEP, window, cx) {
+        match crate::motion::shown_if(id, present, window, cx) {
             Some(shown) => shown.fold_across_gap(gap, build(cx)),
             None => gpui::Empty.into_any_element(),
         }

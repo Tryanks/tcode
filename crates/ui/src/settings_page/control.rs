@@ -194,10 +194,9 @@ fn agent_pill(
         return pill.pr(px(3.)).child(cross).into_any_element();
     }
     let (hovered, on_hover) = crate::motion::hovered(id.clone(), window, cx);
-    let shown = gpui_base::motion::transition(
+    let shown = crate::motion::step(
         (id.clone(), "remove-shown"),
         if hovered { 1. } else { 0. },
-        gpui_base::motion::Transition::new(STEP),
         window,
         cx,
     );
@@ -320,10 +319,9 @@ impl SettingsPage {
             SettingsPatch::VisualizeEnabled,
         );
 
-        let dim = gpui_base::motion::transition(
+        let dim = crate::motion::step(
             "control-dim",
             if control.enabled { 1. } else { 0.5 },
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -719,7 +717,7 @@ impl SettingsPage {
             .into_any_element()
     }
 
-    fn subagent_group(&mut self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn subagent_group(&mut self, compact: bool, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let subagents = self.store.read(cx).settings().subagents;
         let options = [
             (
@@ -813,7 +811,6 @@ impl SettingsPage {
                 compact,
                 cx,
             ))
-            .into_any_element()
     }
 
     fn control_activity_group(

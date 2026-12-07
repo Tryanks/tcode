@@ -678,7 +678,7 @@ pub(crate) fn toggle_share(
     report("spaces.failed", task, window, cx);
 }
 
-pub(crate) fn shared_badge(project_id: &str, names: &[String], cx: &App) -> AnyElement {
+pub(crate) fn shared_badge(project_id: &str, names: &[String], cx: &App) -> impl IntoElement {
     let tooltip = crate::tr_s!("spaces.share.badge", names = crate::i18n::join_list(names));
     let selector = format!("project-shared-{project_id}");
     div()
@@ -691,7 +691,6 @@ pub(crate) fn shared_badge(project_id: &str, names: &[String], cx: &App) -> AnyE
                 .text_color(cx.theme().muted_foreground),
         )
         .with_tooltip(move |_, _| crate::widgets::Tooltip::new(tooltip.clone()))
-        .into_any_element()
 }
 
 type Created = Rc<dyn Fn(&SpaceInfo, &mut Window, &mut App)>;
@@ -878,14 +877,13 @@ fn link_block(
         cx,
     )
     .map(|shown| {
-        let color = gpui_base::motion::transition(
+        let color = crate::motion::step(
             id("reason-color"),
             if space.link_dead {
                 cx.theme().danger_foreground
             } else {
                 cx.theme().muted_foreground
             },
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -1090,10 +1088,9 @@ mod section {
                     .map(|(_, bg, fg)| (bg, fg))
                     .unwrap_or((cx.theme().muted, cx.theme().muted_foreground));
                 let glide = |channel: &'static str, color, window: &mut Window, cx: &mut App| {
-                    gpui_base::motion::transition(
+                    crate::motion::step(
                         (crate::ss!("space-status-{id}"), channel),
                         color,
-                        gpui_base::motion::Transition::new(STEP),
                         window,
                         cx,
                     )
@@ -1805,7 +1802,7 @@ mod section {
                 .into_any_element()
         }
 
-        fn hidden_from_threads_row(&self, space: &SpaceInfo, compact: bool) -> AnyElement {
+        fn hidden_from_threads_row(&self, space: &SpaceInfo, compact: bool) -> impl IntoElement {
             let hidden = space.hidden_from_threads;
             let action = SetHiddenFromThreads {
                 space_id: space.id.clone(),
@@ -1819,7 +1816,6 @@ mod section {
                 move |_: &bool, window, cx| window.dispatch_action(Box::new(action.clone()), cx),
             )
             .description(crate::tr!("spaces.projects.hide_from_threads_description"))
-            .into_any_element()
         }
 
         fn members_section(
@@ -1851,13 +1847,12 @@ mod section {
                         return crate::material::empty_row(crate::tr!("spaces.members.empty"), cx)
                             .into_any_element();
                     };
-                    let status_color = gpui_base::motion::transition(
+                    let status_color = crate::motion::step(
                         (crate::ss!("member-status-{}", member.id), "color"),
                         match &member.path {
                             Some(_) => cx.theme().success,
                             None => cx.theme().muted_foreground,
                         },
-                        gpui_base::motion::Transition::new(STEP),
                         window,
                         cx,
                     );
@@ -2341,36 +2336,30 @@ mod machines {
                         .child(status),
                 )
                 .child(controls);
-            let qr = crate::motion::shown(
-                crate::ss!("machine-space-qr-{id}"),
-                open.then_some(()),
-                STEP,
-                window,
-                cx,
-            )
-            .map(|shown| {
-                shown.fold(
-                    div()
-                        .px(px(crate::material::CARD_INSET))
-                        .pb(px(crate::material::CARD_INSET))
-                        .child(link_block(
-                            &space,
-                            refusing.as_deref(),
-                            quoted("spaces.link.description", &space.name),
-                            false,
-                            None,
-                            motion.reflow_in(
-                                format!("machine-space-link-{id}"),
-                                u64::from(compact),
+            let qr = crate::motion::shown_if(crate::ss!("machine-space-qr-{id}"), open, window, cx)
+                .map(|shown| {
+                    shown.fold(
+                        div()
+                            .px(px(crate::material::CARD_INSET))
+                            .pb(px(crate::material::CARD_INSET))
+                            .child(link_block(
+                                &space,
+                                refusing.as_deref(),
+                                quoted("spaces.link.description", &space.name),
+                                false,
+                                None,
+                                motion.reflow_in(
+                                    format!("machine-space-link-{id}"),
+                                    u64::from(compact),
+                                    window,
+                                    cx,
+                                ),
+                                compact,
                                 window,
                                 cx,
-                            ),
-                            compact,
-                            window,
-                            cx,
-                        )),
-                )
-            });
+                            )),
+                    )
+                });
             rows.push(
                 v_flex()
                     .w_full()

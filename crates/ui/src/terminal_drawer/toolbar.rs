@@ -1,5 +1,4 @@
 use super::*;
-use crate::motion::STEP;
 
 impl TerminalDrawer {
     pub(super) fn render_tab_strip(
@@ -40,10 +39,9 @@ impl TerminalDrawer {
                             let drawer = drawer.clone();
                             h_flex()
                                 .children(
-                                    crate::motion::shown(
+                                    crate::motion::shown_if(
                                         ("terminal-bell", id),
-                                        bell.then_some(()),
-                                        STEP,
+                                        bell,
                                         window,
                                         cx,
                                     )
@@ -198,13 +196,8 @@ impl TerminalDrawer {
                 );
         } else {
             let gap = cx.theme().tokens.spacing.xs;
-            let restart = crate::motion::shown(
-                "terminal-restart-shown",
-                active_exited.then_some(()),
-                STEP,
-                window,
-                cx,
-            );
+            let restart =
+                crate::motion::shown_if("terminal-restart-shown", active_exited, window, cx);
             header = header
                 .when_some(restart, |this, shown| {
                     this.child(

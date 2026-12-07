@@ -237,7 +237,7 @@ impl LocalPermissions {
             .into_any_element()
     }
 
-    fn restart_banner(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn restart_banner(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
         crate::material::notice(cx.theme().warning, cx)
             .items_center()
             .text_body(compact, cx)
@@ -254,7 +254,6 @@ impl LocalPermissions {
                     .label(crate::tr!("permissions.relaunch"))
                     .on_click(cx.listener(|this, _, window, cx| this.relaunch(window, cx))),
             )
-            .into_any_element()
     }
 }
 
@@ -265,13 +264,7 @@ impl Render for LocalPermissions {
             .iter()
             .map(|kind| self.permission_row(*kind, compact, window, cx))
             .collect();
-        let banner = crate::motion::shown(
-            "perm-restart",
-            self.restart_hint.then_some(()),
-            STEP,
-            window,
-            cx,
-        );
+        let banner = crate::motion::shown_if("perm-restart", self.restart_hint, window, cx);
         v_flex()
             .w_full()
             .child(crate::material::grouped(rows, cx))

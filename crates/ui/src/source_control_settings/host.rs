@@ -823,7 +823,7 @@ impl HostEditor {
             }))
     }
 
-    fn field(label: String, value: impl IntoElement, compact: bool, cx: &App) -> AnyElement {
+    fn field(label: String, value: impl IntoElement, compact: bool, cx: &App) -> impl IntoElement {
         h_flex()
             .w_full()
             .gap_3()
@@ -842,7 +842,6 @@ impl HostEditor {
                     .text_color(cx.theme().foreground)
                     .child(value),
             )
-            .into_any_element()
     }
 
     fn problem(&self, platform: &Platform, cx: &App) -> Option<AnyElement> {

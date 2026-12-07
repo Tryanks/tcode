@@ -119,7 +119,7 @@ pub(crate) fn working_indicator(
     stopping: bool,
     window: &mut Window,
     cx: &App,
-) -> AnyElement {
+) -> impl IntoElement {
     const DELAYS_MS: [u64; 9] = [90, 180, 270, 0, 90, 180, 90, 180, 270];
     const CYCLE_MS: u64 = 650;
 
@@ -178,7 +178,6 @@ pub(crate) fn working_indicator(
         .child(pixels)
         .child(shimmer_label(crate::ss!("{id}-label"), label, cx))
         .children(timer)
-        .into_any_element()
 }
 
 pub(crate) type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;

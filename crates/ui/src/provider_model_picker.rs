@@ -456,7 +456,7 @@ fn option_row(
     picker: &Entity<ProviderModelPicker>,
     popover: &Entity<PopoverState>,
     cx: &App,
-) -> AnyElement {
+) -> impl IntoElement {
     let picker = picker.clone();
     let popover = popover.clone();
     let selected = option.clone();
@@ -519,7 +519,6 @@ fn option_row(
             }
         });
     })
-    .into_any_element()
 }
 
 fn account_caption(snapshot: &ProviderSnapshot) -> Option<String> {

@@ -1,4 +1,3 @@
-use crate::motion::STEP;
 use crate::scroll::ScrollableElement as _;
 use std::rc::Rc;
 
@@ -108,10 +107,9 @@ pub fn notification(
                             cx.notify();
                         })),
                 );
-                let reveal = crate::motion::shown(
+                let reveal = crate::motion::shown_if(
                     gpui::ElementId::from(("toast-detail", id as usize)),
-                    is_expanded.then_some(()),
-                    STEP,
+                    is_expanded,
                     window,
                     cx,
                 );

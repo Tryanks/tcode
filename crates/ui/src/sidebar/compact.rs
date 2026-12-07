@@ -531,13 +531,7 @@ impl SessionsSidebar {
         let layout = DevicePreferences::sidebar_layout(cx);
         let body = self.loading_body(
             move |this, window, cx| {
-                let empty = crate::motion::shown(
-                    "threads-empty",
-                    (!model.has_rows).then_some(()),
-                    STEP,
-                    window,
-                    cx,
-                );
+                let empty = crate::motion::shown_if("threads-empty", !model.has_rows, window, cx);
                 if let Some(empty) = empty.filter(|_| !model.has_rows) {
                     div()
                         .id("threads-empty")
@@ -867,10 +861,9 @@ impl SessionsSidebar {
             cached.project_name.clone(),
             cached.host_name.clone(),
         );
-        let fill = transition(
+        let fill = crate::motion::step(
             (cached.row_id.clone(), "fill"),
             row::row_fill(RowLight::None, shows.pinned, cx),
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );

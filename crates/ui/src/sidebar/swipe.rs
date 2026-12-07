@@ -434,13 +434,7 @@ fn swiped_surface(
     let scale = 0.6 + 0.4 * reveal;
     let under = (offset > px(0.)).then(|| {
         let key = crate::ss!("row-swipe-{id}");
-        let fill = transition(
-            (key.clone(), "fill"),
-            uncovered.colors(cx).0,
-            gpui_base::motion::Transition::new(STEP),
-            window,
-            cx,
-        );
+        let fill = crate::motion::step((key.clone(), "fill"), uncovered.colors(cx).0, window, cx);
         let id = id.to_owned();
         let shown = crate::motion::cross_fade_part(
             (gpui::ElementId::from(key), "uncovered"),

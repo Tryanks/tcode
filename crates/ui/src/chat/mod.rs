@@ -705,7 +705,7 @@ impl Render for ChatView {
             let thread = window.with_id(self.scene.id("chat-thread"), |window| {
                 self.render_thread(active, window, cx)
             });
-            layers.push((SURFACE_THREAD, thread));
+            layers.push((SURFACE_THREAD, thread.into_any_element()));
         }
         let side_header = self.render_side_header(window, cx);
         root.children(side_header)
@@ -761,7 +761,7 @@ impl ChatView {
         (title, cwd, is_draft): (String, std::path::PathBuf, bool),
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> impl IntoElement + use<> {
         let compact = self.window_state.read(cx).compact;
         let title = if is_draft { None } else { Some(title) };
         let agents = {
@@ -784,7 +784,6 @@ impl ChatView {
             .size_full()
             .when(!compact && !self.is_side(), |el| el.child(header))
             .child(div().flex_1().min_h_0().w_full().child(body))
-            .into_any_element()
     }
 
     fn render_body(

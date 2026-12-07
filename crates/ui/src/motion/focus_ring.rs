@@ -138,10 +138,9 @@ pub(crate) fn focus_reveal(
     let revealed = if keyboard {
         reveal(&handle, window, cx)
     } else {
-        gpui_base::motion::transition(
+        crate::motion::step(
             super::child_id(id, "focus-reveal"),
             if handle.is_focused(window) { 1f32 } else { 0. },
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         )

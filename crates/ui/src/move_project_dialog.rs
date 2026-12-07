@@ -1,4 +1,3 @@
-use crate::motion::STEP;
 use crate::overlay::{ConfirmSpec, DialogActions, OverlayExt as _};
 use crate::scroll::AutoscrollTarget as _;
 use crate::theme::ActiveTheme as _;
@@ -320,14 +319,13 @@ impl MoveProjectDialog {
                 Some(false) => crate::tr!("machines.move.machine_refuses"),
                 None => crate::tr!("machines.move.machine_unsaid"),
             };
-            let fill = gpui_base::motion::transition(
+            let fill = crate::motion::step(
                 gpui::ElementId::from(crate::ss!("move-project-machine-fill-{}", machine.id)),
                 if selected {
                     cx.theme().list_active
                 } else {
                     cx.theme().list_active.opacity(0.)
                 },
-                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             );
@@ -588,20 +586,15 @@ impl Render for MoveProjectDialog {
                 )
             }))
             .children(
-                crate::motion::shown(
-                    "move-project-working",
-                    self.busy.then_some(()),
-                    STEP,
-                    window,
-                    cx,
-                )
-                .map(|working| {
-                    working.fold(crate::typography::secondary(
-                        crate::tr!("machines.move.working"),
-                        false,
-                        cx,
-                    ))
-                }),
+                crate::motion::shown_if("move-project-working", self.busy, window, cx).map(
+                    |working| {
+                        working.fold(crate::typography::secondary(
+                            crate::tr!("machines.move.working"),
+                            false,
+                            cx,
+                        ))
+                    },
+                ),
             )
             .children(crate::material::shown_error(
                 "move-project-error",
@@ -612,7 +605,7 @@ impl Render for MoveProjectDialog {
     }
 }
 
-fn render_footer(dialog: &Entity<MoveProjectDialog>, cx: &App) -> AnyElement {
+fn render_footer(dialog: &Entity<MoveProjectDialog>, cx: &App) -> impl IntoElement {
     let ready = dialog.read(cx).can_move();
     let submit = dialog.clone();
     DialogActions::new()
@@ -632,7 +625,6 @@ fn render_footer(dialog: &Entity<MoveProjectDialog>, cx: &App) -> AnyElement {
                     submit.update(cx, |dialog, cx| dialog.request_move(window, cx));
                 }),
         )
-        .into_any_element()
 }
 
 fn blocker_sentence(blocker: &MoveBlocker, machine: &str) -> String {

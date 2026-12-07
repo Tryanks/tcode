@@ -1,5 +1,4 @@
 use super::*;
-use crate::motion::STEP;
 
 impl SessionsSidebar {
     pub(super) fn reveal_selected_settled(&mut self, cx: &mut Context<Self>) {
@@ -161,13 +160,7 @@ impl SessionsSidebar {
             Some(drag) if drag.target(scope) == Some(ThreadSection::Settled) => cx.theme().primary,
             Some(_) => cx.theme().sidebar_foreground,
         };
-        let color = transition(
-            (crate::ss!("settled-{key}"), "color"),
-            color,
-            gpui_base::motion::Transition::new(STEP),
-            window,
-            cx,
-        );
+        let color = crate::motion::step((crate::ss!("settled-{key}"), "color"), color, window, cx);
         let turned = self.fold_progress(&fold_key(Fold::Shelf, &key), expanded);
         let shelf = shelf.clone();
         let compact = self.compact(cx);

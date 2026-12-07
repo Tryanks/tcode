@@ -911,7 +911,7 @@ impl ChatView {
                     )
                     .with_appearance(std::rc::Rc::new(
                         move |handle: &ResizeHandleContext, window: &mut Window, cx: &mut App| {
-                            Some(side_grip(&motion, handle, window, cx))
+                            Some(side_grip(&motion, handle, window, cx).into_any_element())
                         },
                     ))
                     .on_drag(SideEdgeDrag(lead), |drag, _, _, cx| {
@@ -1020,7 +1020,7 @@ impl ChatView {
             .into_any_element()
     }
 
-    fn render_side_surface(&self, swap: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn render_side_surface(&self, swap: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.side.host.as_ref().or(self.side.leaving.as_ref());
         let under = self
             .side
@@ -1041,7 +1041,6 @@ impl ChatView {
                     .when(under.is_some(), |layer| layer.opacity(swap))
                     .child(current.frame.clone())
             }))
-            .into_any_element()
     }
 
     pub(super) fn render_side_header(
@@ -1191,7 +1190,7 @@ fn side_grip(
     handle: &ResizeHandleContext,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> impl IntoElement {
     let muted = cx.theme().muted_foreground;
     let fill = match handle.state() {
         ResizeHandleState::Idle => muted.opacity(0.),
@@ -1213,7 +1212,6 @@ fn side_grip(
         .flex()
         .items_center()
         .child(div().w_full().h(px(GRIP_LENGTH)).rounded_full().bg(fill.0))
-        .into_any_element()
 }
 
 fn close_side_thread(store: &Entity<WorkspaceStore>, host: &SideHost, cx: &mut App) {

@@ -276,20 +276,8 @@ impl Picker {
         } else {
             (cx.theme().border, cx.theme().background)
         };
-        let border = gpui_base::motion::transition(
-            (id.clone(), "border"),
-            border,
-            gpui_base::motion::Transition::new(STEP),
-            window,
-            cx,
-        );
-        let bg = gpui_base::motion::transition(
-            (id.clone(), "bg"),
-            bg,
-            gpui_base::motion::Transition::new(STEP),
-            window,
-            cx,
-        );
+        let border = crate::motion::step((id.clone(), "border"), border, window, cx);
+        let bg = crate::motion::step((id.clone(), "bg"), bg, window, cx);
         let (hover, on_hover) = crate::motion::hover_fill(
             crate::motion::Clock::Element,
             id.clone(),
@@ -379,17 +367,10 @@ impl Render for Picker {
             .max(1.) as usize;
         let viewport_height =
             (f32::from(window.viewport_size().height) * 0.9 - 360.).clamp(48., 320.);
-        let leaving = crate::motion::shown(
-            "icon-file-loading",
-            self.loading.then_some(()),
-            STEP,
-            window,
-            cx,
-        );
-        let arriving = gpui_base::motion::transition(
+        let leaving = crate::motion::shown_if("icon-file-loading", self.loading, window, cx);
+        let arriving = crate::motion::step(
             ("icon-file-grid", "opacity"),
             if self.loading { 0. } else { 1. },
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );

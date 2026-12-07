@@ -370,31 +370,27 @@ impl PreviewPanel {
             .on_click(cx.listener(|this, _, _, cx| this.reload(cx)))
         };
         let spinner =
-            crate::motion::shown("preview-loading", loading.then_some(()), STEP, window, cx).map(
-                |shown| {
-                    shown
-                        .fade(crate::widgets::Spinner::new().color(cx.theme().muted_foreground))
-                        .into_any_element()
-                },
-            );
-        vec![
+            crate::motion::shown_if("preview-loading", loading, window, cx).map(|shown| {
+                shown
+                    .fade(crate::widgets::Spinner::new().color(cx.theme().muted_foreground))
+                    .into_any_element()
+            });
+        crate::any_vec![
             toolbar_icon_button(
                 "preview-back",
                 IconName::ArrowLeft,
                 crate::tr!("preview.back"),
                 compact,
             )
-            .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx)))
-            .into_any_element(),
+            .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
             toolbar_icon_button(
                 "preview-forward",
                 IconName::ArrowRight,
                 crate::tr!("preview.forward"),
                 compact,
             )
-            .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx)))
-            .into_any_element(),
-            reload.into_any_element(),
+            .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx))),
+            reload
         ]
         .into_iter()
         .chain(spinner)
@@ -1111,18 +1107,13 @@ struct PageSize {
 }
 
 impl PageSize {
-    fn measure_area(&self, element: AnyElement) -> AnyElement {
+    fn measure_area(&self, element: AnyElement) -> impl IntoElement {
         let area = self.area.clone();
-        div()
-            .absolute()
-            .inset_0()
-            .child(element)
-            .child(
-                gpui::canvas(move |bounds, _, _| area.set(bounds.size), |_, _, _, _| {})
-                    .absolute()
-                    .inset_0(),
-            )
-            .into_any_element()
+        div().absolute().inset_0().child(element).child(
+            gpui::canvas(move |bounds, _, _| area.set(bounds.size), |_, _, _, _| {})
+                .absolute()
+                .inset_0(),
+        )
     }
 }
 

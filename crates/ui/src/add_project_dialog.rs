@@ -1100,7 +1100,7 @@ impl Render for ImportProgress {
     }
 }
 
-fn render_add_footer(dialog: &Entity<AddProjectDialog>, cx: &App) -> AnyElement {
+fn render_add_footer(dialog: &Entity<AddProjectDialog>, cx: &App) -> impl IntoElement {
     let this = dialog.read(cx);
     let rows = this.rows(cx);
     let highlighted = this.highlighted(&rows);
@@ -1180,7 +1180,6 @@ fn render_add_footer(dialog: &Entity<AddProjectDialog>, cx: &App) -> AnyElement 
                     });
                 }),
         ))
-        .into_any_element()
 }
 
 fn browse_target(typed: &str, start: &str) -> (String, String) {

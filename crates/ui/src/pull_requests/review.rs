@@ -577,7 +577,7 @@ impl PullRequestView {
             crate::motion::cross_fade(id("summary"), summary, STEP, window, cx, |summary, _, _| {
                 crate::widgets::fade_text(summary.clone()).into_any_element()
             });
-        let stale = crate::motion::shown(id("stale"), stale.then_some(()), STEP, window, cx);
+        let stale = crate::motion::shown_if(id("stale"), stale, window, cx);
         let finish = Button::new("pr-review-finish")
             .primary()
             .xsmall()

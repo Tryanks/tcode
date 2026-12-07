@@ -292,7 +292,7 @@ fn render_inline_diff_row(
     numbered: bool,
     gutter_width: Pixels,
     cx: &App,
-) -> AnyElement {
+) -> impl gpui::IntoElement + use<> {
     let (background, accent) = match row.kind {
         RowKind::Added => (
             Some(cx.theme().success.opacity(0.13)),
@@ -338,5 +338,4 @@ fn render_inline_diff_row(
                 .text_color(cx.theme().foreground)
                 .child(StyledText::new(row.text.clone()).with_highlights(row.runs.iter().cloned())),
         )
-        .into_any_element()
 }

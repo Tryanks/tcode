@@ -135,7 +135,7 @@ fn thread_link(
     title: SharedString,
     on_open: Option<ClickHandler>,
     cx: &App,
-) -> AnyElement {
+) -> impl gpui::IntoElement {
     crate::material::accessible_clickable(
         div(),
         SharedString::from(id.clone()),
@@ -155,7 +155,6 @@ fn thread_link(
             .on_click(move |event, window, cx| on_open(event, window, cx))
             .with_tooltip(|_, _| Tooltip::new(crate::tr!("tools.open_thread")))
     })
-    .into_any_element()
 }
 
 pub(crate) enum Sender {
@@ -169,7 +168,7 @@ pub(crate) struct SenderThread {
     pub(crate) on_open: Option<ClickHandler>,
 }
 
-fn on_machine(row: gpui::Div, link: AnyElement, machine: Option<&str>) -> gpui::Div {
+fn on_machine(row: gpui::Div, link: impl gpui::IntoElement, machine: Option<&str>) -> gpui::Div {
     let Some(machine) = machine else {
         return row.child(link);
     };
@@ -639,14 +638,13 @@ pub(crate) fn alert_line(id: String, label: String, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn alert_mark(cx: &App) -> AnyElement {
+fn alert_mark(cx: &App) -> impl gpui::IntoElement {
     div()
         .flex_none()
         .h(cx.theme().tokens.typography.xs.line_height)
         .flex()
         .items_center()
         .child(Icon::new(IconName::TriangleAlert).xsmall())
-        .into_any_element()
 }
 
 pub(crate) struct Expandable<'a> {
@@ -796,7 +794,7 @@ pub(crate) fn withheld_placeholder(
     bytes: u64,
     read: Option<WithheldRead>,
     cx: &App,
-) -> AnyElement {
+) -> impl gpui::IntoElement {
     let size = crate::thread_export::format_size(bytes);
     let control_id = format!("withheld-{id}-read");
     let (label, control) = match read {
@@ -842,5 +840,4 @@ pub(crate) fn withheld_placeholder(
                 .on_click(on_click)
                 .child(action)
         }))
-        .into_any_element()
 }

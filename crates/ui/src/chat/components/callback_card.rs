@@ -292,7 +292,7 @@ pub(crate) fn callback_card(
     .into_any_element()
 }
 
-fn settled(key: &str, lines: Vec<String>, cx: &App) -> AnyElement {
+fn settled(key: &str, lines: Vec<String>, cx: &App) -> impl gpui::IntoElement {
     let theme = cx.theme();
     let mut lines = lines.into_iter();
     let first = lines.next().unwrap_or_default();
@@ -315,7 +315,6 @@ fn settled(key: &str, lines: Vec<String>, cx: &App) -> AnyElement {
                 .child(crate::typography::body(first, false, cx)),
         )
         .children(lines.map(|line| div().pl_6().text_secondary(false, cx).child(line)))
-        .into_any_element()
 }
 
 fn question_form(
@@ -671,7 +670,7 @@ fn open_child_link(
     hover: &crate::motion::ListHover,
     reveal: f32,
     cx: &App,
-) -> AnyElement {
+) -> impl gpui::IntoElement {
     let id = crate::ss!("callback-open-{key}");
     let primary = cx.theme().primary;
     crate::material::accessible_clickable(
@@ -699,5 +698,4 @@ fn open_child_link(
         move || selector
     })
     .child(crate::widgets::fade_text(crate::tr!("agents.open_child")))
-    .into_any_element()
 }

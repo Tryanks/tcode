@@ -94,7 +94,7 @@ impl PluginsSettingsPanel {
         row: &Row,
         kind: ProviderKind,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> impl gpui::IntoElement + use<> {
         let root = self.project_root(cx);
         let muted = cx.theme().muted_foreground;
         let items = columns.iter().zip(&row.cells).map(|(account, cell)| {
@@ -203,7 +203,6 @@ impl PluginsSettingsPanel {
             .gap_1()
             .text_secondary(self.touch, cx)
             .children(items)
-            .into_any_element()
     }
 
     pub(super) fn row_menu(

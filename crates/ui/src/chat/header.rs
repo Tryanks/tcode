@@ -1327,7 +1327,7 @@ impl ChatView {
         cwd: Option<PathBuf>,
         zed: Option<&'static str>,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> impl IntoElement + use<> {
         let host = self.workspace_store.read(cx).host_key();
         let motion = self.motion.scope("measure-labels");
         let mut pairs: Vec<[Option<AnyElement>; 2]> =
@@ -1362,7 +1362,6 @@ impl ChatView {
         )
         .absolute()
         .size_0()
-        .into_any_element()
     }
 
     fn labelled_swap(
@@ -1764,7 +1763,7 @@ fn render_commit_footer(
     dialog: &Entity<CommitDialog>,
     _window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> impl IntoElement {
     let confirm_label = dialog.update(cx, |d, cx| d.confirm_label(cx));
     let confirm_dialog = dialog.clone();
     crate::overlay::DialogActions::new()
@@ -1785,7 +1784,6 @@ fn render_commit_footer(
                     }
                 }),
         )
-        .into_any_element()
 }
 
 fn segment_corners(leading: bool, cx: &App) -> gpui::Corners<gpui::Pixels> {

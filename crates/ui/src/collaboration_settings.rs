@@ -458,7 +458,7 @@ impl CollaborationsPanel {
             .into_any_element()
     }
 
-    fn templates_group(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn templates_group(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let (title, detail) = match &self.templates {
             Some(templates) => (
                 crate::tr_s!(
@@ -511,7 +511,6 @@ impl CollaborationsPanel {
                 compact,
                 cx,
             ))
-            .into_any_element()
     }
 }
 
@@ -783,7 +782,7 @@ impl PlanDialog {
         cx.notify();
     }
 
-    fn footer(dialog: &Entity<Self>, cx: &App) -> AnyElement {
+    fn footer(dialog: &Entity<Self>, cx: &App) -> impl IntoElement {
         let (existing, ready) = {
             let dialog = dialog.read(cx);
             (dialog.existing, dialog.lead.is_some())
@@ -824,7 +823,6 @@ impl PlanDialog {
                         window.close_dialog(cx);
                     }),
             )
-            .into_any_element()
     }
 
     fn save(&self, cx: &mut Context<Self>) {
@@ -1349,7 +1347,7 @@ impl GuideDialog {
             .update(cx, |input, cx| input.set_value(held, window, cx));
     }
 
-    fn footer(dialog: &Entity<Self>, cx: &App) -> AnyElement {
+    fn footer(dialog: &Entity<Self>, cx: &App) -> impl IntoElement {
         let this = dialog.read(cx);
         let store = this.store.read(cx);
         let guide = store.settings_ref().model_guide(&this.model).cloned();
@@ -1390,15 +1388,12 @@ impl GuideDialog {
                     cx,
                 ))
         });
-        DialogActions::new()
-            .leading(research_button)
-            .child(
-                Button::new("collaboration-guide-done")
-                    .primary()
-                    .label(crate::tr!("collaborations.guide.done"))
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
-            )
-            .into_any_element()
+        DialogActions::new().leading(research_button).child(
+            Button::new("collaboration-guide-done")
+                .primary()
+                .label(crate::tr!("collaborations.guide.done"))
+                .on_click(|_, window, cx| window.close_dialog(cx)),
+        )
     }
 }
 

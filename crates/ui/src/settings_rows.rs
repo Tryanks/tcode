@@ -66,12 +66,12 @@ pub fn settings_group(
         .child(crate::material::group(cx).children(rows))
 }
 
-pub fn grouped_keyed<T: Clone + 'static, C: std::borrow::BorrowMut<App>>(
+pub fn grouped_keyed<T: Clone + 'static, C: std::borrow::BorrowMut<App>, E: IntoElement>(
     id: impl Into<gpui::ElementId>,
     items: impl IntoIterator<Item = (SharedString, T)>,
     window: &mut Window,
     cx: &mut C,
-    mut build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> AnyElement,
+    mut build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> E,
 ) -> AnyElement {
     crate::motion::keyed(id, items, STEP, window, cx, |key, value, window, cx| {
         let row = build(key, value, window, cx);
@@ -152,13 +152,9 @@ struct ResetAction {
 
 impl RenderOnce for ResetAction {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Some(shown) = crate::motion::shown(
-            (self.id.clone(), "reset"),
-            self.overridden.then_some(()),
-            STEP,
-            window,
-            cx,
-        ) else {
+        let Some(shown) =
+            crate::motion::shown_if((self.id.clone(), "reset"), self.overridden, window, cx)
+        else {
             return div().into_any_element();
         };
         let label = crate::tr_s!("settings.reset_item");

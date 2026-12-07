@@ -96,14 +96,13 @@ impl HarnessDialog {
             let label: SharedString =
                 crate::tr_s!("providers.accent_select", color = hex.clone()).into();
             let profile = profile_id.to_owned();
-            let border = transition(
+            let border = crate::motion::step(
                 ElementId::from(("accent-ring", index)),
                 if selected {
                     cx.theme().foreground
                 } else {
                     cx.theme().foreground.opacity(0.)
                 },
-                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             );

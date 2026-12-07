@@ -539,7 +539,7 @@ fn thread_link(
     anchor: Anchor,
     machine: Option<&str>,
     cx: &gpui::App,
-) -> AnyElement {
+) -> impl gpui::IntoElement {
     let theme = cx.theme();
     let selector = format!("tool-thread-{call_id}-{index}");
     let url = match (machine, anchor.position) {
@@ -596,5 +596,4 @@ fn thread_link(
             Box::new(CopyText(url.clone())),
         )
     })
-    .into_any_element()
 }

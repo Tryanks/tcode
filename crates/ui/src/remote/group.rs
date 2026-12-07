@@ -586,16 +586,13 @@ impl gpui::Render for GroupSection {
             let spaces = spaces.read(cx);
             spaces.loaded().then(|| spaces.group().cloned())
         });
-        let off =
-            crate::motion::shown("group-off", state.is_none().then_some(()), STEP, window, cx).map(
-                |shown| {
-                    shown.fold(settings_group(
-                        crate::tr!("group.section"),
-                        vec![empty_row(crate::tr!("remote.hosting_off"), cx).into_any_element()],
-                        cx,
-                    ))
-                },
-            );
+        let off = crate::motion::shown_if("group-off", state.is_none(), window, cx).map(|shown| {
+            shown.fold(settings_group(
+                crate::tr!("group.section"),
+                vec![empty_row(crate::tr!("remote.hosting_off"), cx).into_any_element()],
+                cx,
+            ))
+        });
         let detail = crate::motion::shown(
             "group-detail",
             state.clone().flatten().flatten(),
@@ -604,21 +601,16 @@ impl gpui::Render for GroupSection {
             cx,
         )
         .map(|shown| shown.fold(self.detail(&shown.value, compact, window, cx)));
-        let intro = crate::motion::shown(
-            "group-intro",
-            matches!(state, Some(Some(None))).then_some(()),
-            STEP,
-            window,
-            cx,
-        )
-        .map(|shown| {
-            shown.fold(
-                v_flex()
-                    .w_full()
-                    .gap(section_gap(cx))
-                    .children(self.intro(compact, cx)),
-            )
-        });
+        let intro =
+            crate::motion::shown_if("group-intro", matches!(state, Some(Some(None))), window, cx)
+                .map(|shown| {
+                    shown.fold(
+                        v_flex()
+                            .w_full()
+                            .gap(section_gap(cx))
+                            .children(self.intro(compact, cx)),
+                    )
+                });
         v_flex()
             .w_full()
             .debug_selector(|| "group-section".into())
@@ -640,7 +632,7 @@ fn brought(spaces: &Entity<Spaces>, cx: &App) -> Vec<String> {
         .collect()
 }
 
-fn brought_warning(devices: &[String], compact: bool, cx: &App) -> AnyElement {
+fn brought_warning(devices: &[String], compact: bool, cx: &App) -> impl IntoElement {
     notice(cx.theme().warning, cx)
         .flex_col()
         .items_start()
@@ -661,7 +653,6 @@ fn brought_warning(devices: &[String], compact: bool, cx: &App) -> AnyElement {
                 .iter()
                 .map(|label| div().child(format!("• {label}"))),
         )
-        .into_any_element()
 }
 
 fn open_create(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
@@ -840,12 +831,11 @@ pub(crate) fn confirm_group_removal(
     );
 }
 
-pub(crate) fn invitation_note(group: &str, compact: bool, cx: &App) -> AnyElement {
+pub(crate) fn invitation_note(group: &str, compact: bool, cx: &App) -> impl IntoElement {
     div()
         .text_secondary(compact, cx)
         .debug_selector(|| "group-invitation-note".into())
         .child(crate::tr!("group.invitation_note", name = group.to_owned()))
-        .into_any_element()
 }
 
 #[cfg(all(test, feature = "remote-hosting"))]

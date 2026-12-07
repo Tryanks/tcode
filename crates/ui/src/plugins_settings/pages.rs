@@ -108,22 +108,23 @@ impl PluginsSettingsPanel {
         label: String,
         compact: bool,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        h_flex()
-            .w_full()
-            .child(
-                Button::new("plugins-back")
-                    .debug_selector(|| "plugins-back".into())
-                    .ghost()
-                    .when(!compact, |button| button.small())
-                    .icon(IconName::ChevronLeft)
-                    .label(label)
-                    .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
-            )
-            .into_any_element()
+    ) -> impl gpui::IntoElement {
+        h_flex().w_full().child(
+            Button::new("plugins-back")
+                .debug_selector(|| "plugins-back".into())
+                .ghost()
+                .when(!compact, |button| button.small())
+                .icon(IconName::ChevronLeft)
+                .label(label)
+                .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
+        )
     }
 
-    pub(super) fn harness_tabs(&self, kind: ProviderKind, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn harness_tabs(
+        &self,
+        kind: ProviderKind,
+        cx: &mut Context<Self>,
+    ) -> impl gpui::IntoElement {
         let tabs = self
             .harnesses(cx)
             .into_iter()
@@ -143,7 +144,6 @@ impl PluginsSettingsPanel {
             .w_full()
             .aria_label(crate::tr!("settings.plugins"))
             .items(tabs)
-            .into_any_element()
     }
 
     pub(super) fn harness_page(
@@ -379,7 +379,7 @@ impl PluginsSettingsPanel {
         accounts: &[Account],
         columns: &[Account],
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> impl gpui::IntoElement {
         let shown = columns.first().map(|account| account.id.clone());
         let items = accounts.iter().map(|account| {
             let id = account.id.clone();
@@ -393,6 +393,5 @@ impl PluginsSettingsPanel {
         TabBar::new("plugins-columns")
             .segmented()
             .items(items.collect::<Vec<_>>())
-            .into_any_element()
     }
 }

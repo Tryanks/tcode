@@ -310,19 +310,14 @@ impl SessionsSidebar {
                 })
         });
         let pin = if compact {
-            crate::motion::shown(
-                crate::ss!("compact-pin-{name}"),
-                shows.pinned.then_some(()),
-                STEP,
-                window,
-                cx,
+            crate::motion::shown_if(crate::ss!("compact-pin-{name}"), shows.pinned, window, cx).map(
+                |shown| {
+                    shown.fold_across_gap(
+                        scale.gap,
+                        Icon::new(IconName::Pin).flex_none().text_color(muted),
+                    )
+                },
             )
-            .map(|shown| {
-                shown.fold_across_gap(
-                    scale.gap,
-                    Icon::new(IconName::Pin).flex_none().text_color(muted),
-                )
-            })
         } else {
             self.pin_glyph(meta, state, window, cx)
                 .map(IntoElement::into_any_element)
@@ -504,10 +499,9 @@ impl SessionsSidebar {
             cx,
             |model, _, _| crate::widgets::fade_box(model.clone()).into_any_element(),
         );
-        let spinner = crate::motion::shown(
+        let spinner = crate::motion::shown_if(
             crate::ss!("title-spinner-{}", state.row_key),
-            state.title_generating.then_some(()),
-            STEP,
+            state.title_generating,
             window,
             cx,
         )

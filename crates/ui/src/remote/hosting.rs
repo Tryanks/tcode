@@ -1,4 +1,3 @@
-use crate::motion::STEP;
 use std::path::PathBuf;
 
 use gpui::prelude::FluentBuilder as _;
@@ -444,9 +443,7 @@ impl HostingPanel {
             .error(failure)
             .into_any_element(),
         ];
-        if let Some(shown) =
-            crate::motion::shown("remote-pairing", hosting.then_some(()), STEP, window, cx)
-        {
+        if let Some(shown) = crate::motion::shown_if("remote-pairing", hosting, window, cx) {
             rows.push(shown.fold(ToggleRow::new(
                 "remote-pairing",
                 crate::tr!("remote.pairing.title"),
@@ -489,9 +486,8 @@ impl Render for HostingPanel {
         self.observer.watch(spaces.as_ref(), cx);
         let hosting = spaces.is_some();
         let gap = crate::material::section_gap(cx);
-        let access =
-            crate::motion::shown("remote-access-gap", hosting.then_some(()), STEP, window, cx)
-                .map(|shown| shown.fold(div().h(gap)));
+        let access = crate::motion::shown_if("remote-access-gap", hosting, window, cx)
+            .map(|shown| shown.fold(div().h(gap)));
         v_flex()
             .w_full()
             .min_w_0()

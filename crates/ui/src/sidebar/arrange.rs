@@ -948,10 +948,9 @@ impl SessionsSidebar {
             window,
             cx,
         );
-        let lit = transition(
+        let lit = crate::motion::step(
             (id, "lit"),
             if targeted == Some(true) { 1. } else { 0. },
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -1086,10 +1085,9 @@ impl SessionsSidebar {
                 .map(|row| ArrangeRow::Thread(Box::new(row.clone()))),
         );
         let open = self.arrange_settled_expanded;
-        let settled_fold = transition(
+        let settled_fold = crate::motion::step(
             ("arrange-settled", "fold"),
             if open { 1. } else { 0. },
-            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -1205,14 +1203,13 @@ impl SessionsSidebar {
             .as_ref()
             .and_then(|drag| drag.target(scope.as_ref()));
         let mut caption_color = |section: ThreadSection| {
-            transition(
+            crate::motion::step(
                 (crate::ss!("arrange-caption-{section:?}"), "color"),
                 if target == Some(section) {
                     cx.theme().primary
                 } else {
                     cx.theme().muted_foreground
                 },
-                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             )
@@ -1230,13 +1227,9 @@ impl SessionsSidebar {
                     .into_any_element()
             }
             ArrangeRow::PinnedEmpty(empty) => {
-                let Some(shown) = crate::motion::shown(
-                    "arrange-pinned-empty",
-                    empty.then_some(()),
-                    STEP,
-                    window,
-                    cx,
-                ) else {
+                let Some(shown) =
+                    crate::motion::shown_if("arrange-pinned-empty", *empty, window, cx)
+                else {
                     return div().into_any_element();
                 };
                 let row =

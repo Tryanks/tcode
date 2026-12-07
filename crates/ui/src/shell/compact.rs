@@ -712,7 +712,7 @@ impl AppShell {
             .into_any_element()
     }
 
-    pub(super) fn no_hosts(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn no_hosts(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         use crate::widgets::button::{Button, ButtonVariants as _};
         let pairs = !self.client.fixed_machine();
         v_flex()
@@ -755,7 +755,6 @@ impl AppShell {
                             })),
                     ),
             )
-            .into_any_element()
     }
 
     pub(super) fn on_start_draft_for_project(
