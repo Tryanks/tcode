@@ -20,27 +20,14 @@ fn capabilities(
     }
 }
 
-fn scripted_store(
-    attachment: WorkspaceAttachment,
+fn mount_page(
+    store: Entity<WorkspaceStore>,
     cx: &mut TestAppContext,
-) -> (
-    Entity<WorkspaceStore>,
-    async_channel::Receiver<String>,
-    async_channel::Sender<String>,
-    gpui::Task<()>,
-) {
-    cx.update(crate::test_client::init);
-    let (to_host, outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let pump_link = link.clone();
-    let pump = cx.background_executor.spawn(async move {
-        pump_link.pump().await;
-    });
-    let store = cx.new(|cx| WorkspaceStore::new_attached(link, attachment, None, None, cx));
-    crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
-    (store, outgoing, incoming, pump)
+) -> (Entity<SettingsPage>, &mut VisualTestContext) {
+    let window_state = cx.new(|_| WindowState::default());
+    crate::test_client::add_root_view(cx, move |window, cx| {
+        cx.new(|cx| SettingsPage::new(store, window_state, window, cx))
+    })
 }
 
 #[gpui::test]
@@ -53,16 +40,10 @@ fn archived_delete_uses_response_worktree_sharing_and_preserves_the_cleanup_choi
     };
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    let (store, outgoing, incoming, _pump) = scripted_store(WorkspaceAttachment::Local, cx);
+    let (store, outgoing, incoming, _link, _pump) =
+        crate::test_client::scripted_store(WorkspaceAttachment::Local, cx);
     store.update(cx, |store, cx| store.show_alone("live".into(), cx));
-    let window_state = cx.new(|_| WindowState::default());
-    let mut page = None;
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SettingsPage::new(store.clone(), window_state, window, cx));
-        page = Some(view.clone());
-        gpui_base::Root::new(view, window, cx)
-    });
-    let page = page.unwrap();
+    let (page, cx) = mount_page(store.clone(), cx);
     page.update(cx, |page, cx| page.select_section(Section::Archived, cx));
     cx.run_until_parked();
     let mut archived_query = None;
@@ -181,15 +162,9 @@ fn maintenance_shows_the_hosts_storage_migration_only_while_it_runs(cx: &mut Tes
         host_id: "studio".into(),
         host_name: "Studio".into(),
     };
-    let (store, outgoing, incoming, _pump) = scripted_store(attachment, cx);
-    let window_state = cx.new(|_| WindowState::default());
-    let mut page = None;
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SettingsPage::new(store.clone(), window_state, window, cx));
-        page = Some(view.clone());
-        gpui_base::Root::new(view, window, cx)
-    });
-    let page = page.unwrap();
+    let (store, outgoing, incoming, _link, _pump) =
+        crate::test_client::scripted_store(attachment, cx);
+    let (page, cx) = mount_page(store.clone(), cx);
     let follows = |outgoing: &async_channel::Receiver<String>, subscribe: bool| {
         std::iter::from_fn(|| outgoing.try_recv().ok()).find_map(|line| {
             let message = decode_client_line(&line).unwrap();
@@ -269,15 +244,9 @@ fn maintenance_shows_the_hosts_disk_usage_and_keeps_it_while_measuring_again(
         host_id: "studio".into(),
         host_name: "Studio".into(),
     };
-    let (store, outgoing, incoming, _pump) = scripted_store(attachment, cx);
-    let window_state = cx.new(|_| WindowState::default());
-    let mut page = None;
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SettingsPage::new(store.clone(), window_state, window, cx));
-        page = Some(view.clone());
-        gpui_base::Root::new(view, window, cx)
-    });
-    let page = page.unwrap();
+    let (store, outgoing, incoming, _link, _pump) =
+        crate::test_client::scripted_store(attachment, cx);
+    let (page, cx) = mount_page(store.clone(), cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let send = |request_id, state| {
         incoming
@@ -556,15 +525,9 @@ fn the_activity_list_pages_and_filters_through_the_host(cx: &mut TestAppContext)
     };
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    let (store, outgoing, incoming, _pump) = scripted_store(WorkspaceAttachment::Local, cx);
-    let window_state = cx.new(|_| WindowState::default());
-    let mut page = None;
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SettingsPage::new(store.clone(), window_state, window, cx));
-        page = Some(view.clone());
-        gpui_base::Root::new(view, window, cx)
-    });
-    let page = page.unwrap();
+    let (store, outgoing, incoming, _link, _pump) =
+        crate::test_client::scripted_store(WorkspaceAttachment::Local, cx);
+    let (page, cx) = mount_page(store.clone(), cx);
     cx.simulate_resize(gpui::size(px(1024.), px(3000.)));
     let asked = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
@@ -733,18 +696,12 @@ fn editable_settings_wait_for_the_host_and_then_keep_the_user_edit(cx: &mut Test
 
 #[gpui::test]
 fn a_failed_ask_for_the_host_home_says_why_once(cx: &mut TestAppContext) {
-    use tcode_protocol::{ClientPayload, HostMessage, Query, decode_client_line, encode_line};
+    use tcode_protocol::{ClientPayload, Query, decode_client_line};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    let (store, outgoing, incoming, _pump) = scripted_store(WorkspaceAttachment::Local, cx);
-    let window_state = cx.new(|_| WindowState::default());
-    let mut page = None;
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SettingsPage::new(store.clone(), window_state, window, cx));
-        page = Some(view.clone());
-        gpui_base::Root::new(view, window, cx)
-    });
-    let page = page.unwrap();
+    let (store, outgoing, incoming, _link, _pump) =
+        crate::test_client::scripted_store(WorkspaceAttachment::Local, cx);
+    let (page, cx) = mount_page(store.clone(), cx);
     let reported = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     cx.update(|_, cx| {
         let reported = reported.clone();
@@ -770,9 +727,7 @@ fn a_failed_ask_for_the_host_home_says_why_once(cx: &mut TestAppContext) {
             .collect::<Vec<_>>()
     };
     let answer = |id, result| {
-        incoming
-            .try_send(encode_line(&HostMessage::QueryResult { id, result }).unwrap())
-            .unwrap();
+        crate::test_client::push_query(&incoming, id, result);
     };
     let drawn = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
@@ -825,21 +780,9 @@ fn an_attachment_limit_the_field_cannot_take_shows_the_one_in_effect(cx: &mut Te
     std::fs::create_dir_all(&root).unwrap();
     let device = std::rc::Rc::new(tcode_traverse::NativeClientHost::new(root.clone(), "phone"));
     cx.update(|cx| DevicePreferences::install(device.clone(), cx));
-    let (to_host, _outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let store =
-        cx.new(|cx| WorkspaceStore::new_attached(link, WorkspaceAttachment::Local, None, None, cx));
-    crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
-    let window_state = cx.new(|_| WindowState::default());
-    let mut page = None;
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SettingsPage::new(store.clone(), window_state, window, cx));
-        page = Some(view.clone());
-        gpui_base::Root::new(view, window, cx)
-    });
-    let page = page.unwrap();
+    let (store, _outgoing, _incoming, _link, _pump) =
+        crate::test_client::scripted_store(WorkspaceAttachment::Local, cx);
+    let (page, cx) = mount_page(store.clone(), cx);
     cx.update(|window, _| window.activate_window());
     page.update(cx, |page, cx| page.select_section(Section::General, cx));
     crate::test_frames::draw_settled(cx);
@@ -883,21 +826,9 @@ fn switching_language_relocalizes_the_device_name_placeholder(cx: &mut TestAppCo
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_SIMPLIFIED_CHINESE));
     cx.update(crate::test_client::init);
-    let (to_host, _outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let store =
-        cx.new(|cx| WorkspaceStore::new_attached(link, WorkspaceAttachment::Local, None, None, cx));
-    crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
-    let window_state = cx.new(|_| WindowState::default());
-    let mut page = None;
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SettingsPage::new(store.clone(), window_state, window, cx));
-        page = Some(view.clone());
-        gpui_base::Root::new(view, window, cx)
-    });
-    let page = page.unwrap();
+    let (store, _outgoing, _incoming, _link, _pump) =
+        crate::test_client::scripted_store(WorkspaceAttachment::Local, cx);
+    let (page, cx) = mount_page(store.clone(), cx);
     crate::settings::assert_follows_language_switch(cx, "settings.device_name.placeholder", |cx| {
         page.read_with(cx, |page, cx| {
             let input = page.device_name_input.state.read(cx);

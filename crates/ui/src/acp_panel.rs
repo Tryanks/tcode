@@ -531,24 +531,8 @@ mod tests {
         };
         let mut settings = crate::settings::Settings::default();
         settings.acp_agents.insert(agent.id.clone(), agent);
-        let (to_host, _outgoing) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
-        let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-        let link = tcode_client::HostLink::new(to_host, from_host);
-        let pump_link = link.clone();
-        let pump = cx.background_executor.spawn(async move {
-            pump_link.pump().await;
-        });
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                link,
-                crate::store::WorkspaceAttachment::Local,
-                None,
-                None,
-                cx,
-            )
-        });
-        crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
+        let (store, _outgoing, incoming, _link, pump) =
+            crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
         incoming
             .try_send(
                 encode_line(&HostMessage::Event(EventEnvelope {

@@ -43,6 +43,7 @@ struct ScriptedHost {
     store: Entity<WorkspaceStore>,
     incoming: async_channel::Sender<String>,
     _outgoing: async_channel::Receiver<String>,
+    _link: tcode_client::HostLink,
     _pump: gpui::Task<()>,
 }
 
@@ -54,15 +55,15 @@ impl ScriptedHost {
         summary: tcode_protocol::IndexSummary,
     ) -> Self {
         use tcode_protocol::{IndexSnapshot, ServerEvent, Topic};
-        cx.update(crate::test_client::init);
-        let (to_host, outgoing) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
-        let send = |topic, event| Self::say(&incoming, topic, event);
-        send(
+        let (store, outgoing, incoming, link, pump) =
+            crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
+        crate::test_client::push_event(
+            &incoming,
             Topic::Settings,
             ServerEvent::SettingsSnapshot(Default::default()),
         );
-        send(
+        crate::test_client::push_event(
+            &incoming,
             Topic::Index,
             ServerEvent::IndexSnapshot(IndexSnapshot {
                 sessions,
@@ -70,71 +71,22 @@ impl ScriptedHost {
                 summary,
             }),
         );
-        let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-        let link = tcode_client::HostLink::new(to_host, from_host);
-        let pump_link = link.clone();
-        let pump = cx.background_executor.spawn(async move {
-            pump_link.pump().await;
-        });
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                link,
-                crate::store::WorkspaceAttachment::Local,
-                None,
-                None,
-                cx,
-            )
-        });
-        crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
         Self {
             store,
             incoming,
             _outgoing: outgoing,
+            _link: link,
             _pump: pump,
         }
     }
 
-    fn say(
-        incoming: &async_channel::Sender<String>,
-        topic: tcode_protocol::Topic,
-        event: tcode_protocol::ServerEvent,
-    ) {
-        use tcode_protocol::{EventEnvelope, HostMessage, encode_line};
-        incoming
-            .try_send(
-                encode_line(&HostMessage::Event(EventEnvelope {
-                    request_id: None,
-                    topic,
-                    event,
-                }))
-                .unwrap(),
-            )
-            .unwrap();
-    }
-
     fn send(&self, topic: tcode_protocol::Topic, event: tcode_protocol::ServerEvent) {
-        Self::say(&self.incoming, topic, event);
+        crate::test_client::push_event(&self.incoming, topic, event);
     }
 }
 
 fn at_rest() -> tcode_protocol::SessionActivity {
-    tcode_protocol::SessionActivity {
-        working: false,
-        turn_running: false,
-        background: Default::default(),
-        unsettled: 0,
-        wakes: Default::default(),
-        waiting_for_approval: false,
-        waiting_for_input: false,
-        asking: Vec::new(),
-        settle_blocked: false,
-        failed: false,
-        unread: false,
-        last_activity_at: None,
-        fork: tcode_protocol::ForkAvailability::Available,
-        agent: None,
-        latest_activity: None,
-    }
+    crate::test_client::session_activity()
 }
 
 fn phone_row(sidebar: &SessionsSidebar, id: &str) -> Rc<CompactThreadRow> {
@@ -862,28 +814,24 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestApp
     };
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    cx.update(crate::test_client::init);
     cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
-    let (to_host, outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    let event = |topic, event| {
-        encode_line(&HostMessage::Event(EventEnvelope {
-            request_id: None,
-            topic,
-            event,
-        }))
-        .unwrap()
-    };
+    let (store, outgoing, incoming, _link, _pump) = crate::test_client::scripted_store(
+        crate::store::WorkspaceAttachment::Remote {
+            host_id: "studio".into(),
+            host_name: "Studio".into(),
+        },
+        cx,
+    );
     let mut project = Project::from_root(PathBuf::from("/a"));
     project.id = "a".into();
     let mut thread = session("thread", None);
     thread.project_id = Some(project.id.clone());
-    for line in [
-        event(
+    for (topic, event) in [
+        (
             Topic::Settings,
             ServerEvent::SettingsSnapshot(Default::default()),
         ),
-        event(
+        (
             Topic::Index,
             ServerEvent::IndexSnapshot(IndexSnapshot {
                 summary: Default::default(),
@@ -892,27 +840,8 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestApp
             }),
         ),
     ] {
-        incoming.try_send(line).unwrap();
+        crate::test_client::push_event(&incoming, topic, event);
     }
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let pump_link = link.clone();
-    let _pump = cx.background_executor.spawn(async move {
-        pump_link.pump().await;
-    });
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            link,
-            crate::store::WorkspaceAttachment::Remote {
-                host_id: "studio".into(),
-                host_name: "Studio".into(),
-            },
-            None,
-            None,
-            cx,
-        )
-    });
-    crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
     let window_state = cx.new(|_| WindowState::default());
     let (sidebar, cx) =
         cx.add_window_view(|_, cx| SessionsSidebar::new(vec![store.clone()], window_state, cx));
@@ -1052,24 +981,11 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestApp
 
 #[gpui::test]
 fn the_grouped_list_keeps_the_readers_place_as_threads_change(cx: &mut TestAppContext) {
-    use tcode_protocol::{
-        EventEnvelope, HostMessage, IndexSnapshot, ServerEvent, Topic, encode_line,
-    };
-    cx.update(crate::test_client::init);
-    let (to_host, _outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    let send = |topic, event| {
-        incoming
-            .try_send(
-                encode_line(&HostMessage::Event(EventEnvelope {
-                    request_id: None,
-                    topic,
-                    event,
-                }))
-                .unwrap(),
-            )
-            .unwrap()
-    };
+    use tcode_protocol::{IndexSnapshot, ServerEvent, Topic};
+    cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
+    let (store, _outgoing, incoming, _link, _pump) =
+        crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
+    let send = |topic, event| crate::test_client::push_event(&incoming, topic, event);
     let mut project = Project::from_root(PathBuf::from("/project"));
     project.id = "project".into();
     let mut sessions = (0..60)
@@ -1094,28 +1010,11 @@ fn the_grouped_list_keeps_the_readers_place_as_threads_change(cx: &mut TestAppCo
             projects: vec![project.clone(), other.clone()],
         })
     };
-    cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
     send(
         Topic::Settings,
         ServerEvent::SettingsSnapshot(Default::default()),
     );
     send(Topic::Index, snapshot(&sessions));
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let pump_link = link.clone();
-    let _pump = cx.background_executor.spawn(async move {
-        pump_link.pump().await;
-    });
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            link,
-            crate::store::WorkspaceAttachment::Local,
-            None,
-            None,
-            cx,
-        )
-    });
-    crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
     store.update(cx, |store, cx| store.show_alone("virtual-0".into(), cx));
     let window_state = cx.new(|_| WindowState::default());
     let (sidebar, cx) =
@@ -1211,12 +1110,9 @@ fn the_grouped_list_keeps_the_readers_place_as_threads_change(cx: &mut TestAppCo
 
 #[gpui::test]
 fn agents_are_not_listed(cx: &mut TestAppContext) {
-    use tcode_protocol::{
-        EventEnvelope, HostMessage, IndexSnapshot, ServerEvent, Topic, encode_line,
-    };
-    cx.update(crate::test_client::init);
-    let (to_host, _outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
+    use tcode_protocol::{IndexSnapshot, ServerEvent, Topic};
+    let (store, _outgoing, incoming, _link, _pump) =
+        crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
     let project = Project::from_root(PathBuf::from("/project"));
     let sessions = [
         ("parent", None),
@@ -1232,18 +1128,7 @@ fn agents_are_not_listed(cx: &mut TestAppContext) {
         meta
     })
     .collect();
-    let send = |topic, event| {
-        incoming
-            .try_send(
-                encode_line(&HostMessage::Event(EventEnvelope {
-                    request_id: None,
-                    topic,
-                    event,
-                }))
-                .unwrap(),
-            )
-            .unwrap()
-    };
+    let send = |topic, event| crate::test_client::push_event(&incoming, topic, event);
     send(
         Topic::Settings,
         ServerEvent::SettingsSnapshot(Default::default()),
@@ -1256,22 +1141,6 @@ fn agents_are_not_listed(cx: &mut TestAppContext) {
             projects: vec![project],
         }),
     );
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let pump_link = link.clone();
-    let _pump = cx.background_executor.spawn(async move {
-        pump_link.pump().await;
-    });
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            link,
-            crate::store::WorkspaceAttachment::Local,
-            None,
-            None,
-            cx,
-        )
-    });
-    crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
     store.update(cx, |store, cx| store.show_alone("other".into(), cx));
     let window_state = cx.new(|_| WindowState::default().with_compact(true));
     let (_, cx) = cx.add_window_view(|_, cx| {
@@ -1290,25 +1159,13 @@ fn agents_are_not_listed(cx: &mut TestAppContext) {
 fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_rows(
     cx: &mut TestAppContext,
 ) {
-    use tcode_protocol::{EventEnvelope, HostMessage, ServerEvent, Topic, encode_line};
+    use tcode_protocol::{ServerEvent, Topic};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    cx.update(crate::test_client::init);
     cx.update(|cx| cx.set_reduce_motion(true));
-    let (to_host, outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    let send = |topic, event| {
-        incoming
-            .try_send(
-                encode_line(&HostMessage::Event(EventEnvelope {
-                    request_id: None,
-                    topic,
-                    event,
-                }))
-                .unwrap(),
-            )
-            .unwrap();
-    };
+    let (store, outgoing, incoming, _link, _pump) =
+        crate::test_client::unseeded_store(crate::store::WorkspaceAttachment::Local, cx);
+    let send = |topic, event| crate::test_client::push_event(&incoming, topic, event);
     let mut project = Project::from_root(PathBuf::from("/sample"));
     project.id = "sample".into();
     let sessions = (0..8)
@@ -1326,35 +1183,20 @@ fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_ro
             meta
         }))
         .collect();
-    send(
-        Topic::Settings,
-        ServerEvent::SettingsSnapshot(Default::default()),
-    );
     let (index, outside) = crate::store::tests::host_index(
         sessions,
         vec![project, Project::from_root(PathBuf::from("/other-sample"))],
         Default::default(),
     );
-    send(Topic::Index, ServerEvent::IndexSnapshot(index));
     let _outside =
         crate::store::tests::answer_outside_index(cx, outgoing, incoming.clone(), outside.clone());
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let pump_link = link.clone();
-    let _pump = cx.background_executor.spawn(async move {
-        pump_link.pump().await;
-    });
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            link,
-            crate::store::WorkspaceAttachment::Local,
-            None,
-            None,
-            cx,
-        )
-    });
     crate::shell::tests::shell_behind(&store, cx);
-    crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
+    crate::store::tests::seed_full_scope(&store, &incoming, Vec::new(), cx);
+    send(
+        Topic::Settings,
+        ServerEvent::SettingsSnapshot(Default::default()),
+    );
+    send(Topic::Index, ServerEvent::IndexSnapshot(index));
     store.update(cx, |store, cx| {
         store.show_thread("settled-39".into(), cx);
         store.open_thread("settled-39", cx);
@@ -1459,27 +1301,13 @@ fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_ro
 
 #[gpui::test]
 fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut TestAppContext) {
-    use tcode_protocol::{
-        EventEnvelope, HostMessage, IndexSnapshot, ServerEvent, Topic, encode_line,
-    };
+    use tcode_protocol::{IndexSnapshot, ServerEvent, Topic};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    cx.update(crate::test_client::init);
     cx.update(|cx| cx.set_reduce_motion(true));
-    let (to_host, outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    let send = |topic, event| {
-        incoming
-            .try_send(
-                encode_line(&HostMessage::Event(EventEnvelope {
-                    request_id: None,
-                    topic,
-                    event,
-                }))
-                .unwrap(),
-            )
-            .unwrap();
-    };
+    let (store, outgoing, incoming, _link, _pump) =
+        crate::test_client::unseeded_store(crate::store::WorkspaceAttachment::Local, cx);
+    let send = |topic, event| crate::test_client::push_event(&incoming, topic, event);
     let mut project = Project::from_root(PathBuf::from("/sample"));
     project.id = "sample".into();
     let sessions = (0..40)
@@ -1496,33 +1324,18 @@ fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut Tes
             meta
         }))
         .collect();
+    let (index, outside) =
+        crate::store::tests::host_index(sessions, vec![project], Default::default());
+    let _outside =
+        crate::store::tests::answer_outside_index(cx, outgoing, incoming.clone(), outside.clone());
+    crate::store::tests::place_shown_threads(&store, cx);
+    crate::shell::tests::shell_behind(&store, cx);
+    crate::store::tests::seed_full_scope(&store, &incoming, Vec::new(), cx);
     send(
         Topic::Settings,
         ServerEvent::SettingsSnapshot(Default::default()),
     );
-    let (index, outside) =
-        crate::store::tests::host_index(sessions, vec![project], Default::default());
     send(Topic::Index, ServerEvent::IndexSnapshot(index));
-    let _outside =
-        crate::store::tests::answer_outside_index(cx, outgoing, incoming.clone(), outside.clone());
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let pump_link = link.clone();
-    let _pump = cx.background_executor.spawn(async move {
-        pump_link.pump().await;
-    });
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            link,
-            crate::store::WorkspaceAttachment::Local,
-            None,
-            None,
-            cx,
-        )
-    });
-    crate::store::tests::place_shown_threads(&store, cx);
-    crate::shell::tests::shell_behind(&store, cx);
-    crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
     store.update(cx, |store, cx| store.show_thread("settled-20".into(), cx));
     let window_state = cx.new(|_| WindowState::default());
     let (sidebar, cx) = cx.add_window_view(|_, cx| {
@@ -1615,25 +1428,14 @@ fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut Tes
 
 #[gpui::test]
 fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
-    use tcode_protocol::{EventEnvelope, HostMessage, ServerEvent, Topic, encode_line};
+    use tcode_protocol::{ServerEvent, Topic};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    cx.update(crate::test_client::init);
     cx.update(|cx| cx.set_reduce_motion(true));
-    let (to_host, outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    let send = |topic, event| {
-        incoming
-            .try_send(
-                encode_line(&HostMessage::Event(EventEnvelope {
-                    request_id: None,
-                    topic,
-                    event,
-                }))
-                .unwrap(),
-            )
-            .unwrap();
-    };
+    cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
+    let (store, outgoing, incoming, _link, _pump) =
+        crate::test_client::unseeded_store(crate::store::WorkspaceAttachment::Local, cx);
+    let send = |topic, event| crate::test_client::push_event(&incoming, topic, event);
     let projects = ["lead", "mixed", "many"].map(|id| {
         let mut project = Project::from_root(PathBuf::from(format!("/{id}")));
         project.id = id.into();
@@ -1670,33 +1472,17 @@ fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
     sessions.extend((0..8).map(|index| thread(&format!("many-{index}"), "many", 10 + index)));
     sessions.push(settled("many-settled-0", "many", 41, 41));
     sessions.push(settled("many-settled-1", "many", 40, 40));
+    let (index, outside) =
+        crate::store::tests::host_index(sessions, projects.to_vec(), Default::default());
+    let _outside =
+        crate::store::tests::answer_outside_index(cx, outgoing, incoming.clone(), outside.clone());
+    crate::shell::tests::shell_behind(&store, cx);
+    crate::store::tests::seed_full_scope(&store, &incoming, Vec::new(), cx);
     send(
         Topic::Settings,
         ServerEvent::SettingsSnapshot(Default::default()),
     );
-    let (index, outside) =
-        crate::store::tests::host_index(sessions, projects.to_vec(), Default::default());
     send(Topic::Index, ServerEvent::IndexSnapshot(index));
-    let _outside =
-        crate::store::tests::answer_outside_index(cx, outgoing, incoming.clone(), outside.clone());
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let pump_link = link.clone();
-    let _pump = cx.background_executor.spawn(async move {
-        pump_link.pump().await;
-    });
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            link,
-            crate::store::WorkspaceAttachment::Local,
-            None,
-            None,
-            cx,
-        )
-    });
-    crate::shell::tests::shell_behind(&store, cx);
-    cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
-    crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
     store.update(cx, |store, cx| store.show_thread("mixed-a".into(), cx));
     let window_state = cx.new(|_| WindowState::default());
     let (sidebar, cx) = cx.add_window_view(|_, cx| {
@@ -1887,15 +1673,14 @@ fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppContext) {
     use tcode_protocol::{
-        ClientPayload, CommandResponse, EventEnvelope, HostMessage, IndexSnapshot, ServerEvent,
-        Topic, decode_client_line, encode_line,
+        ClientPayload, CommandResponse, HostMessage, IndexSnapshot, ServerEvent, Topic,
+        decode_client_line, encode_line,
     };
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    cx.update(crate::test_client::init);
     cx.update(|cx| cx.set_reduce_motion(true));
-    let (to_host, outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
+    let (store, outgoing, incoming, link) =
+        crate::test_client::manual_store(crate::store::WorkspaceAttachment::Local, cx);
     let projects = ["alpha", "beta"].map(|id| {
         let mut project = Project::from_root(PathBuf::from(format!("/{id}")));
         project.id = id.into();
@@ -1914,41 +1699,20 @@ fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppC
         meta.pinned_at = Some(1);
         meta.pin_order = Some(key.into());
     }
-    let snapshot = |sessions: &Vec<SessionMeta>| {
-        encode_line(&HostMessage::Event(EventEnvelope {
-            request_id: None,
-            topic: Topic::Index,
-            event: ServerEvent::IndexSnapshot(IndexSnapshot {
-                sessions: sessions.clone(),
-                projects: projects.to_vec(),
-                summary: Default::default(),
-            }),
-        }))
-        .unwrap()
-    };
-    incoming
-        .try_send(
-            encode_line(&HostMessage::Event(EventEnvelope {
-                request_id: None,
-                topic: Topic::Settings,
-                event: ServerEvent::SettingsSnapshot(Default::default()),
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-    incoming.try_send(snapshot(&sessions)).unwrap();
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            link.clone(),
-            crate::store::WorkspaceAttachment::Local,
-            None,
-            None,
-            cx,
-        )
-    });
-    crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
+    crate::test_client::push_event(
+        &incoming,
+        Topic::Settings,
+        ServerEvent::SettingsSnapshot(Default::default()),
+    );
+    crate::test_client::push_event(
+        &incoming,
+        Topic::Index,
+        ServerEvent::IndexSnapshot(IndexSnapshot {
+            sessions: sessions.clone(),
+            projects: projects.to_vec(),
+            summary: Default::default(),
+        }),
+    );
     let mut driver = crate::store::tests::LocalHostDriver::from_link(link);
     let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let host_recorded = recorded.clone();
@@ -2042,7 +1806,15 @@ fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppC
         let meta = sessions.iter_mut().find(|meta| meta.id == id).unwrap();
         meta.pinned_at = Some(2);
         meta.pin_order = Some(key.clone());
-        incoming.try_send(snapshot(&sessions)).unwrap();
+        crate::test_client::push_event(
+            &incoming,
+            Topic::Index,
+            ServerEvent::IndexSnapshot(IndexSnapshot {
+                sessions: sessions.clone(),
+                projects: projects.to_vec(),
+                summary: Default::default(),
+            }),
+        );
         driver.wait_until(cx, "the pin", |cx| {
             store.read_with(cx, |store, _| {
                 store
@@ -2082,7 +1854,15 @@ fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppC
     started.created_at = 2_000;
     started.updated_at = 2_000;
     sessions.push(started);
-    incoming.try_send(snapshot(&sessions)).unwrap();
+    crate::test_client::push_event(
+        &incoming,
+        Topic::Index,
+        ServerEvent::IndexSnapshot(IndexSnapshot {
+            sessions: sessions.clone(),
+            projects: projects.to_vec(),
+            summary: Default::default(),
+        }),
+    );
     driver.wait_until(cx, "the new thread", |cx| {
         store.read_with(cx, |store, _| {
             store.thread_meta("started-elsewhere").is_some()
@@ -2098,15 +1878,14 @@ fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppC
 #[gpui::test]
 fn pinned_rows_lead_and_a_drag_or_undo_writes_their_keys(cx: &mut TestAppContext) {
     use tcode_protocol::{
-        ClientPayload, CommandResponse, EventEnvelope, HostMessage, IndexSnapshot, ServerEvent,
-        Topic, decode_client_line, encode_line,
+        ClientPayload, CommandResponse, HostMessage, IndexSnapshot, ServerEvent, Topic,
+        decode_client_line, encode_line,
     };
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    cx.update(crate::test_client::init);
     cx.update(|cx| cx.set_reduce_motion(true));
-    let (to_host, outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
+    let (store, outgoing, incoming, link) =
+        crate::test_client::manual_store(crate::store::WorkspaceAttachment::Local, cx);
     let mut project = Project::from_root(PathBuf::from("/sample"));
     project.id = "sample".into();
     let thread = |id: &str, created: u64| {
@@ -2154,29 +1933,8 @@ fn pinned_rows_lead_and_a_drag_or_undo_writes_their_keys(cx: &mut TestAppContext
             }),
         ),
     ] {
-        incoming
-            .try_send(
-                encode_line(&HostMessage::Event(EventEnvelope {
-                    request_id: None,
-                    topic,
-                    event,
-                }))
-                .unwrap(),
-            )
-            .unwrap();
+        crate::test_client::push_event(&incoming, topic, event);
     }
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            link.clone(),
-            crate::store::WorkspaceAttachment::Local,
-            None,
-            None,
-            cx,
-        )
-    });
-    crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
     store.update(cx, |store, cx| store.show_alone("shown".into(), cx));
     let mut driver = crate::store::tests::LocalHostDriver::from_link(link);
     let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));

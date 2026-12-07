@@ -3,8 +3,8 @@ use gpui::{Modifiers, TestAppContext, VisualTestContext, size};
 use tcode_core::provider_status::ProviderAuth;
 use tcode_core::settings::{ProviderProfile, ProviderSettings};
 use tcode_protocol::{
-    ClientPayload, Command, EventEnvelope, HostMessage, IndexSnapshot, ProviderVersionStatus,
-    ProvidersStatus, ServerEvent, Topic, decode_client_line, encode_line,
+    ClientPayload, Command, IndexSnapshot, ProviderVersionStatus, ProvidersStatus, ServerEvent,
+    Topic, decode_client_line,
 };
 
 struct Host {
@@ -21,21 +21,12 @@ impl Host {
         sessions: Vec<tcode_core::project::SessionMeta>,
         cx: &mut TestAppContext,
     ) -> Self {
-        cx.update(crate::test_client::init);
-        let (to_host, outgoing) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
-        let event = |topic, event| {
-            encode_line(&HostMessage::Event(EventEnvelope {
-                request_id: None,
-                topic,
-                event,
-            }))
-            .unwrap()
-        };
-        let deferred = vec![
-            event(Topic::Settings, ServerEvent::SettingsSnapshot(settings)),
-            event(Topic::Providers, ServerEvent::ProvidersReplaced(providers)),
-            event(
+        let (store, outgoing, incoming, _link, _pump) =
+            crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
+        for (topic, event) in [
+            (Topic::Settings, ServerEvent::SettingsSnapshot(settings)),
+            (Topic::Providers, ServerEvent::ProvidersReplaced(providers)),
+            (
                 Topic::Index,
                 ServerEvent::IndexSnapshot(IndexSnapshot {
                     summary: Default::default(),
@@ -43,29 +34,16 @@ impl Host {
                     projects: Vec::new(),
                 }),
             ),
-        ];
-        let link = tcode_client::HostLink::new(to_host, from_host);
-        let pump_link = link.clone();
-        let pump = cx.background_executor.spawn(async move {
-            pump_link.pump().await;
-        });
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                link,
-                crate::store::WorkspaceAttachment::Local,
-                None,
-                None,
-                cx,
-            )
-        });
-        crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
+        ] {
+            crate::test_client::push_event(&incoming, topic, event);
+        }
         cx.run_until_parked();
         cx.run_until_parked();
         Self {
             store,
             outgoing,
             incoming,
-            _pump: pump,
+            _pump,
         }
     }
 
@@ -290,22 +268,18 @@ fn a_harness_shows_its_own_mcp_servers_and_saves_its_default_permission(cx: &mut
             _ => None,
         })
         .expect("opening asks the host");
-    incoming
-        .try_send(
-            encode_line(&HostMessage::QueryResult {
-                id,
-                result: Ok(QueryResponse::NativeMcpServers(vec![
-                    agent::NativeMcpServer {
-                        name: "linear".into(),
-                        remote: true,
-                        target: "https://mcp.linear.app".into(),
-                        enabled: true,
-                    },
-                ])),
-            })
-            .unwrap(),
-        )
-        .unwrap();
+    crate::test_client::push_query(
+        &incoming,
+        id,
+        Ok(QueryResponse::NativeMcpServers(vec![
+            agent::NativeMcpServer {
+                name: "linear".into(),
+                remote: true,
+                target: "https://mcp.linear.app".into(),
+                enabled: true,
+            },
+        ])),
+    );
     cx.run_until_parked();
     crate::test_frames::draw_settled(cx);
     assert!(cx.debug_bounds("harness-native-mcp-linear").is_some());

@@ -145,12 +145,12 @@ fn flash_until_foreground(window: &Window) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{AppContext as _, TestAppContext};
+    use gpui::TestAppContext;
     use std::collections::HashMap;
     use tcode_core::project::SessionMeta;
     use tcode_protocol::{
-        EventEnvelope, ForkAvailability, HostMessage, IndexSnapshot, IndexSummary, ServerEvent,
-        SessionActivity, Topic, encode_line,
+        EventEnvelope, HostMessage, IndexSnapshot, IndexSummary, ServerEvent, SessionActivity,
+        Topic, encode_line,
     };
 
     fn index(meta: &SessionMeta, waiting: bool) -> String {
@@ -162,21 +162,8 @@ mod tests {
                     activity: HashMap::from([(
                         meta.id.clone(),
                         SessionActivity {
-                            working: false,
-                            turn_running: false,
-                            background: Default::default(),
-                            unsettled: 0,
-                            wakes: Default::default(),
                             waiting_for_approval: waiting,
-                            waiting_for_input: false,
-                            asking: Vec::new(),
-                            settle_blocked: false,
-                            failed: false,
-                            unread: false,
-                            last_activity_at: None,
-                            fork: ForkAvailability::Available,
-                            agent: None,
-                            latest_activity: None,
+                            ..crate::test_client::session_activity()
                         },
                     )]),
                     ..Default::default()
@@ -196,24 +183,9 @@ mod tests {
         SessionMeta,
         &mut gpui::VisualTestContext,
     ) {
-        cx.update(crate::test_client::init);
-        let (to_host, _outgoing) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
-        let link = tcode_client::HostLink::new(to_host, from_host);
-        let pump = link.clone();
-        cx.background_executor
-            .spawn(async move { pump.pump().await })
-            .detach();
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                link,
-                crate::store::WorkspaceAttachment::Local,
-                None,
-                None,
-                cx,
-            )
-        });
-        crate::store::tests::seed_full_scope(&store, &incoming, Vec::new(), cx);
+        let (store, _outgoing, incoming, _link, pump) =
+            crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
+        pump.detach();
         let meta = SessionMeta::new(agent::ProviderKind::Codex, "/work".into(), None);
         let window: &mut gpui::VisualTestContext = cx.add_empty_window();
         window.deactivate_window();

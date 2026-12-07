@@ -114,20 +114,7 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
                     run_started_at: None,
                     run_completed_at: None,
                 }),
-                working: false,
-                turn_running: false,
-                background: Default::default(),
-                unsettled: 0,
-                wakes: Default::default(),
-                waiting_for_approval: false,
-                waiting_for_input: false,
-                asking: Vec::new(),
-                settle_blocked: false,
-                failed: false,
-                unread: false,
-                last_activity_at: None,
-                fork: tcode_protocol::ForkAvailability::Available,
-                latest_activity: None,
+                ..crate::test_client::session_activity()
             },
         );
         (

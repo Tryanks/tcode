@@ -401,20 +401,17 @@ fn a_launch_that_names_no_host_reopens_the_kept_view(cx: &mut TestAppContext) {
         ),
         (Vec::new(), HostKey::Local, WorkspaceScope::Local),
     ] {
-        let client = Rc::new(WorkspaceClient {
-            saved: RefCell::new(saved.clone()),
-            transports: RefCell::default(),
-            preferences: RefCell::new(tcode_client::host::ClientPreferences {
-                workspace: Some(tcode_client::host::WorkspacePreference {
-                    scope: Some(kept.clone()),
+        let client = Rc::new(
+            TestHost::named("tablet", "tablet")
+                .with_hosts(saved.clone())
+                .with_preferences(tcode_client::host::ClientPreferences {
+                    workspace: Some(tcode_client::host::WorkspacePreference {
+                        scope: Some(kept.clone()),
+                        ..Default::default()
+                    }),
                     ..Default::default()
                 }),
-                ..Default::default()
-            }),
-            last_host_id: RefCell::default(),
-            pairs: RefCell::default(),
-            watchers: RefCell::default(),
-        });
+        );
         let _machines: Vec<_> = saved
             .iter()
             .map(|host| WorkspaceHost::offer(&client, &host.host_id, cx))
@@ -1418,8 +1415,11 @@ fn repairing_rebuilds_a_link_the_machine_rejected(cx: &mut TestAppContext) {
         store_of(&shell, cx).read_with(cx, |store, _| store.connection_state()),
         rejected
     );
-    let saved = client.saved.clone();
-    client.transports.borrow_mut().push(fresh_transport());
+    let saved = client.hosts.borrow()[0].clone();
+    client
+        .fallback_transports
+        .borrow_mut()
+        .push(fresh_transport());
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             shell.open_host(
@@ -1431,7 +1431,7 @@ fn repairing_rebuilds_a_link_the_machine_rejected(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(
-        client.transports.borrow().is_empty(),
+        client.fallback_transports.borrow().is_empty(),
         "the refused link is replaced"
     );
     assert_ne!(
@@ -1450,7 +1450,10 @@ fn repairing_rebuilds_a_link_the_machine_rejected(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
 
-    client.transports.borrow_mut().push(fresh_transport());
+    client
+        .fallback_transports
+        .borrow_mut()
+        .push(fresh_transport());
     let member = tcode_client::pairing::PairedHost {
         space_id: Some("space-1".into()),
         space_name: Some("Shared".into()),
@@ -1463,7 +1466,7 @@ fn repairing_rebuilds_a_link_the_machine_rejected(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(
-        client.transports.borrow().is_empty(),
+        client.fallback_transports.borrow().is_empty(),
         "a space membership replaces the full link"
     );
 }
@@ -1510,68 +1513,10 @@ fn connecting_from_the_hosts_panel_releases_its_entity_before_attachment(cx: &mu
 
 #[gpui::test]
 fn a_local_host_that_does_not_start_is_shown_and_retried(cx: &mut TestAppContext) {
-    struct Desk {
-        saved: tcode_client::pairing::PairedHost,
-        transports: RefCell<Vec<Transport>>,
-    }
-    impl ClientHost for Desk {
-        fn device_name(&self) -> String {
-            "desk".into()
-        }
-        fn device_id(&self) -> Result<String, tcode_client::host::FileFailure> {
-            Ok("desk".into())
-        }
-        fn device_platform(&self) -> Option<String> {
-            None
-        }
-        fn load_hosts(
-            &self,
-        ) -> Result<Vec<tcode_client::pairing::PairedHost>, tcode_client::host::FileFailure>
-        {
-            Ok(vec![self.saved.clone()])
-        }
-        fn save_hosts(
-            &self,
-            _: &[tcode_client::pairing::PairedHost],
-        ) -> Result<(), tcode_client::host::FileFailure> {
-            Ok(())
-        }
-        fn last_host_id(&self) -> Option<String> {
-            None
-        }
-        fn set_last_host_id(&self, _: Option<&str>) {}
-        fn pair(
-            &self,
-            _: tcode_client::pairing::PairInvite,
-            _: Option<std::net::IpAddr>,
-        ) -> tcode_client::host::HostFuture<
-            '_,
-            Result<tcode_client::pairing::PairedHost, tcode_client::pairing::PairError>,
-        > {
-            unreachable!("nothing is paired here")
-        }
-        fn connect(&self, _: &tcode_client::pairing::PairedHost) -> Transport {
-            self.transports.borrow_mut().pop().expect("one connection")
-        }
-    }
-    fn transport() -> (Transport, async_channel::Sender<String>) {
-        let (to_host, _) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
-        let (_, state) = async_channel::unbounded();
-        let transport = Transport {
-            originals: None,
-            to_host: to_host.into(),
-            from_host,
-            state,
-            current_host: None,
-        };
-        (transport, incoming)
-    }
-
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     cx.update(crate::test_client::init);
     let busy = "another Tcode host is already using the data directory /tmp/demo";
-    let (local_transport, local_incoming) = transport();
+    let (local_transport, _, local_incoming, _) = transport_pair();
     let answers = RefCell::new(vec![Ok(local_transport), Err(busy.to_owned())]);
     let attempts = Rc::new(Cell::new(0));
     let local: LocalTransport = {
@@ -1581,24 +1526,14 @@ fn a_local_host_that_does_not_start_is_shown_and_retried(cx: &mut TestAppContext
             answers.borrow_mut().pop().expect("an unexpected start")
         })
     };
-    let saved = tcode_client::pairing::PairedHost {
-        host_id: "studio".into(),
-        name: "Studio".into(),
-        traverse: Vec::new(),
-        relay: None,
-        addrs: vec!["127.0.0.1:47503".into()],
-        last_connected_unix: None,
-        group_id: None,
-        group_name: None,
-        label: None,
-        space_id: None,
-        space_name: None,
-    };
-    let (remote_transport, _remote_incoming) = transport();
-    let desk: Rc<dyn ClientHost> = Rc::new(Desk {
-        saved: saved.clone(),
-        transports: RefCell::new(vec![remote_transport]),
-    });
+    let mut saved = paired_host("studio", "Studio");
+    saved.addrs = vec!["127.0.0.1:47503".into()];
+    let (remote_transport, _, _remote_incoming, _) = transport_pair();
+    let mut desk_host = TestHost::named("desk", "desk")
+        .with_hosts(vec![saved.clone()])
+        .with_transports(vec![remote_transport]);
+    desk_host.pair_error = Some("nothing is paired here");
+    let desk: Rc<dyn ClientHost> = Rc::new(desk_host);
     cx.update(|cx| {
         cx.set_global(crate::remote::ClientAttachment::new(
             desk.clone(),

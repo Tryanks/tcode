@@ -3,8 +3,8 @@ use gpui::{TestAppContext, VisualTestContext, size};
 use tcode_core::project::Project;
 use tcode_core::settings::{ProviderProfile, ProviderSettings, Settings};
 use tcode_protocol::{
-    ClientPayload, Command, CommandResponse, EventEnvelope, HostMessage, IndexSnapshot,
-    ProvidersStatus, ServerEvent, Topic, decode_client_line, encode_line,
+    ClientPayload, Command, CommandResponse, IndexSnapshot, ProvidersStatus, ServerEvent, Topic,
+    decode_client_line,
 };
 
 use super::*;
@@ -39,15 +39,7 @@ impl Host {
             };
             if let ClientPayload::Command(command) = message.payload {
                 commands.push(command);
-                self.incoming
-                    .try_send(
-                        encode_line(&HostMessage::Ack {
-                            id: message.id,
-                            result: Ok(CommandResponse::Unit),
-                        })
-                        .unwrap(),
-                    )
-                    .unwrap();
+                crate::test_client::push_ack(&self.incoming, message.id, Ok(CommandResponse::Unit));
             }
         }
         commands
@@ -66,16 +58,7 @@ fn providers(plugins: Vec<ProviderPluginCatalog>) -> ServerEvent {
 }
 
 fn send(incoming: &async_channel::Sender<String>, topic: Topic, event: ServerEvent) {
-    incoming
-        .try_send(
-            encode_line(&HostMessage::Event(EventEnvelope {
-                request_id: None,
-                topic,
-                event,
-            }))
-            .unwrap(),
-        )
-        .unwrap();
+    crate::test_client::push_event(incoming, topic, event);
 }
 
 fn settings() -> Settings {
@@ -234,43 +217,27 @@ fn open_plugins(
     catalogs: Vec<ProviderPluginCatalog>,
     cx: &mut TestAppContext,
 ) -> (Host, &mut VisualTestContext) {
-    cx.update(crate::test_client::init);
-    let (to_host, outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    send(
-        &incoming,
-        Topic::Settings,
-        ServerEvent::SettingsSnapshot(settings),
+    let (store, outgoing, incoming, _link, pump) = crate::test_client::scripted_store(
+        WorkspaceAttachment::Remote {
+            host_id: "studio".into(),
+            host_name: "Studio".into(),
+        },
+        cx,
     );
-    send(
-        &incoming,
-        Topic::Index,
-        ServerEvent::IndexSnapshot(IndexSnapshot {
-            summary: Default::default(),
-            sessions: Vec::new(),
-            projects: vec![project()],
-        }),
-    );
-    send(&incoming, Topic::Providers, providers(catalogs));
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let pump_link = link.clone();
-    let pump = cx.background_executor.spawn(async move {
-        pump_link.pump().await;
-    });
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            link,
-            WorkspaceAttachment::Remote {
-                host_id: "studio".into(),
-                host_name: "Studio".into(),
-            },
-            None,
-            None,
-            cx,
-        )
-    });
-    crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
+    for (topic, event) in [
+        (Topic::Settings, ServerEvent::SettingsSnapshot(settings)),
+        (
+            Topic::Index,
+            ServerEvent::IndexSnapshot(IndexSnapshot {
+                summary: Default::default(),
+                sessions: Vec::new(),
+                projects: vec![project()],
+            }),
+        ),
+        (Topic::Providers, providers(catalogs)),
+    ] {
+        send(&incoming, topic, event);
+    }
     let host = Host {
         outgoing,
         incoming,

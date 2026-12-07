@@ -1,5 +1,5 @@
 use agent::{AgentEvent, ItemContent, ProviderKind, ThreadItem, TurnStatus};
-use gpui::{App, AppContext as _, TestAppContext};
+use gpui::{App, AppContext as _, Entity, TestAppContext};
 use tcode_core::{
     project::{Project, SessionMeta},
     session::{EntryContent, ReviewComment, ReviewSide, StoredEvent},
@@ -157,24 +157,18 @@ pub(crate) fn seed_scope_reply(
     view_only: bool,
     cx: &mut TestAppContext,
 ) {
-    incoming
-        .try_send(
-            tcode_protocol::encode_line(&tcode_protocol::HostMessage::Event(EventEnvelope {
-                request_id: Some(request_id),
-                topic: Topic::Scope,
-                event: ServerEvent::ScopeSnapshot {
-                    scope: tcode_protocol::Scope::Full,
-                    host_unix_ms: 0,
-                    view_only,
-                },
-            }))
-            .unwrap(),
-        )
-        .unwrap();
+    crate::test_client::push_request_event(
+        incoming,
+        Some(request_id),
+        Topic::Scope,
+        ServerEvent::ScopeSnapshot {
+            scope: tcode_protocol::Scope::Full,
+            host_unix_ms: 0,
+            view_only,
+        },
+    );
     let link = store.read_with(cx, |store, _| store.host.clone());
-    let mut pump = std::pin::pin!(link.pump());
-    let mut task_cx = std::task::Context::from_waker(std::task::Waker::noop());
-    assert!(std::future::Future::poll(pump.as_mut(), &mut task_cx).is_pending());
+    crate::test_client::poll_link(&link);
     cx.run_until_parked();
     for line in deferred {
         incoming.try_send(line).unwrap();
@@ -439,52 +433,19 @@ impl Drop for ScriptedSpace {
 
 #[gpui::test]
 fn unreadable_member_settings_are_reported_and_never_written_over(cx: &mut TestAppContext) {
-    use std::cell::RefCell;
-    use tcode_client::host::{ClientHost, ClientPreferences, Transport};
-    use tcode_client::pairing::PairedHost;
-    struct Device(RefCell<ClientPreferences>);
-    impl ClientHost for Device {
-        fn device_name(&self) -> String {
-            "member".into()
-        }
-        fn device_id(&self) -> Result<String, tcode_client::host::FileFailure> {
-            Ok("member-device".into())
-        }
-        fn device_platform(&self) -> Option<String> {
-            None
-        }
-        fn load_preferences(&self) -> Result<ClientPreferences, tcode_client::host::FileFailure> {
-            Ok(self.0.borrow().clone())
-        }
-        fn save_preferences(
-            &self,
-            preferences: &ClientPreferences,
-        ) -> Result<(), tcode_client::host::FileFailure> {
-            *self.0.borrow_mut() = preferences.clone();
-            Ok(())
-        }
-        fn load_hosts(&self) -> Result<Vec<PairedHost>, tcode_client::host::FileFailure> {
-            Ok(Vec::new())
-        }
-        fn save_hosts(&self, _: &[PairedHost]) -> Result<(), tcode_client::host::FileFailure> {
-            Ok(())
-        }
-        fn last_host_id(&self) -> Option<String> {
-            None
-        }
-        fn set_last_host_id(&self, _: Option<&str>) {}
-        fn connect(&self, _: &PairedHost) -> Transport {
-            unreachable!("the store is handed its link")
-        }
-    }
-    cx.update(crate::test_client::init);
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let saved = serde_json::json!("not this device's settings");
-    let device = std::rc::Rc::new(Device(RefCell::new(ClientPreferences {
-        navigation: Some(serde_json::json!({
-            "member_settings": { "machine:space-one": saved.clone() }
-        })),
-        ..ClientPreferences::default()
-    })));
+    let device = std::rc::Rc::new(
+        crate::test_client::TestHost::named("member", "member-device").with_preferences(
+            tcode_client::host::ClientPreferences {
+                navigation: Some(serde_json::json!({
+                    "member_settings": { "machine:space-one": saved.clone() }
+                })),
+                ..Default::default()
+            },
+        ),
+    );
+    cx.update(crate::test_client::init);
     cx.update(|cx| crate::device::DevicePreferences::install(device.clone(), cx));
     let mut space = ScriptedSpace::new();
     let workspace = cx.new(|cx| {
@@ -499,7 +460,7 @@ fn unreadable_member_settings_are_reported_and_never_written_over(cx: &mut TestA
             cx,
         )
     });
-    let reported = std::rc::Rc::new(RefCell::new(Vec::new()));
+    let reported = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     cx.update(|cx| {
         let reported = reported.clone();
         cx.subscribe(&workspace, move |_, event: &super::RuntimeEvent, _| {
@@ -523,7 +484,7 @@ fn unreadable_member_settings_are_reported_and_never_written_over(cx: &mut TestA
         Settings::default().project_sort
     );
     assert_eq!(
-        device.0.borrow().navigation.as_ref().unwrap()["member_settings"]["machine:space-one"],
+        device.preferences.borrow().navigation.as_ref().unwrap()["member_settings"]["machine:space-one"],
         saved
     );
 }
@@ -578,8 +539,8 @@ fn a_second_account_lists_the_cli_catalog_and_a_third_party_endpoint_only_its_ca
 ) {
     use tcode_core::settings::{EnvVar, ProviderProfile, ProviderSettings};
     cx.update(crate::test_client::init);
-    let (to_host, _outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
+    let (store, _outgoing, incoming, _link, _pump) =
+        crate::test_client::scripted_store(WorkspaceAttachment::Local, cx);
     let profile = |settings| ProviderProfile {
         kind: agent::ProviderKind::ClaudeCode,
         settings,
@@ -623,26 +584,9 @@ fn a_second_account_lists_the_cli_catalog_and_a_third_party_endpoint_only_its_ca
         (Topic::Settings, ServerEvent::SettingsSnapshot(settings)),
         (Topic::Providers, ServerEvent::ProvidersReplaced(providers)),
     ] {
-        incoming
-            .try_send(
-                tcode_protocol::encode_line(&tcode_protocol::HostMessage::Event(EventEnvelope {
-                    request_id: None,
-                    topic,
-                    event,
-                }))
-                .unwrap(),
-            )
-            .unwrap();
+        crate::test_client::push_event(&incoming, topic, event);
     }
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let pump_link = link.clone();
-    let _pump = cx.background_executor.spawn(async move {
-        pump_link.pump().await;
-    });
-    let store =
-        cx.new(|cx| WorkspaceStore::new_attached(link, WorkspaceAttachment::Local, None, None, cx));
-    seed_full_scope(&store, &incoming, deferred, cx);
+    cx.run_until_parked();
     cx.run_until_parked();
     cx.run_until_parked();
     let ids = |store: &WorkspaceStore, profile: &str| {
@@ -737,15 +681,7 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
         policy: tcode_protocol::SpacePolicy::unrestricted(),
     };
     workspace.update(cx, |store, _| {
-        let state = tcode_client::ConnectionState::Reconnecting {
-            attempt: 1,
-            reason: None,
-        };
-        store.host.set_connection_state(state.clone());
-        store.apply_connection_state(state);
-        let state = tcode_client::ConnectionState::Syncing { path: None };
-        store.host.set_connection_state(state.clone());
-        store.apply_connection_state(state);
+        cycle_reconnect(store);
     });
     host.driver.wait_until(cx, "new space baseline", |cx| {
         workspace.read_with(cx, |store, _| {
@@ -807,15 +743,7 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
     );
     *host.scope.lock().unwrap() = tcode_protocol::Scope::Full;
     workspace.update(cx, |store, _| {
-        let state = tcode_client::ConnectionState::Reconnecting {
-            attempt: 1,
-            reason: None,
-        };
-        store.host.set_connection_state(state.clone());
-        store.apply_connection_state(state);
-        let state = tcode_client::ConnectionState::Syncing { path: None };
-        store.host.set_connection_state(state.clone());
-        store.apply_connection_state(state);
+        cycle_reconnect(store);
     });
     host.driver.wait_until(cx, "full scope baseline", |cx| {
         workspace.read_with(cx, |store, _| {
@@ -1033,14 +961,9 @@ fn preview_reads_the_attachment_route_when_saved_hosts_are_stale(cx: &mut TestAp
 #[cfg(preview_backend)]
 #[gpui::test]
 fn preview_requests_for_an_unviewed_thread_reach_the_panel(cx: &mut TestAppContext) {
-    cx.update(crate::test_client::init);
     cx.update(crate::markdown::init);
-    let (to_host, _requests) = async_channel::unbounded();
-    let (_replies, from_host) = async_channel::unbounded();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
-    });
+    let (store, _requests, _replies, _link) =
+        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     let requests = store.read_with(cx, |store, _| store.remote_preview_requests());
     store.update(cx, |store, cx| {
         store.show_alone("viewed".into(), cx);
@@ -1072,18 +995,24 @@ fn preview_requests_for_an_unviewed_thread_reach_the_panel(cx: &mut TestAppConte
     ));
 }
 
+fn cycle_reconnect(store: &mut WorkspaceStore) {
+    for state in [
+        tcode_client::ConnectionState::Reconnecting {
+            attempt: 1,
+            reason: None,
+        },
+        tcode_client::ConnectionState::Syncing { path: None },
+    ] {
+        store.host.set_connection_state(state.clone());
+        store.apply_connection_state(state);
+    }
+}
+
 #[gpui::test]
 fn scripted_host_send_waits_for_ack_and_rejection_offers_retry(cx: &mut TestAppContext) {
-    cx.update(crate::test_client::init);
+    let (store, requests, replies, link) =
+        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     cx.update(crate::markdown::init);
-    let (to_host, requests) = async_channel::unbounded();
-    let (replies, from_host) = async_channel::unbounded();
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
-    });
-    crate::store::tests::seed_full_scope(&store, &replies, deferred, cx);
     let next_command = || loop {
         let request =
             tcode_protocol::decode_client_line(&requests.recv_blocking().unwrap()).unwrap();
@@ -1110,21 +1039,15 @@ fn scripted_host_send_waits_for_ack_and_rejection_offers_retry(cx: &mut TestAppC
             .delivery_messages_for(store.sole_thread().as_deref(), cx)),
         vec![(key.clone(), "hello".into(), None, false)]
     );
-    replies
-        .send_blocking(
-            tcode_protocol::encode_line(&tcode_protocol::HostMessage::Ack {
-                id: request.id,
-                result: Err(tcode_protocol::ProtocolError::new(
-                    "rejected",
-                    "Host refused this send",
-                )),
-            })
-            .unwrap(),
-        )
-        .unwrap();
-    let mut pump = std::pin::pin!(link.pump());
-    let mut task_cx = std::task::Context::from_waker(std::task::Waker::noop());
-    assert!(std::future::Future::poll(pump.as_mut(), &mut task_cx).is_pending());
+    crate::test_client::push_ack(
+        &replies,
+        request.id,
+        Err(tcode_protocol::ProtocolError::new(
+            "rejected",
+            "Host refused this send",
+        )),
+    );
+    crate::test_client::poll_link(&link);
     assert_eq!(
         store.read_with(cx, |store, cx| store
             .delivery_messages_for(store.sole_thread().as_deref(), cx)),
@@ -1160,16 +1083,12 @@ fn scripted_host_send_waits_for_ack_and_rejection_offers_retry(cx: &mut TestAppC
     let retry = next_command();
     assert_ne!(retry.key, request.key);
     assert_eq!(retry.payload, request.payload);
-    replies
-        .send_blocking(
-            tcode_protocol::encode_line(&tcode_protocol::HostMessage::Ack {
-                id: retry.id,
-                result: Ok(tcode_protocol::CommandResponse::Unit),
-            })
-            .unwrap(),
-        )
-        .unwrap();
-    assert!(std::future::Future::poll(pump.as_mut(), &mut task_cx).is_pending());
+    crate::test_client::push_ack(
+        &replies,
+        retry.id,
+        Ok(tcode_protocol::CommandResponse::Unit),
+    );
+    crate::test_client::poll_link(&link);
     assert_eq!(
         store.read_with(cx, |store, cx| store
             .delivery_messages_for(store.sole_thread().as_deref(), cx)),
@@ -1253,16 +1172,12 @@ fn scripted_host_send_waits_for_ack_and_rejection_offers_retry(cx: &mut TestAppC
             cx,
         );
     });
-    replies
-        .send_blocking(
-            tcode_protocol::encode_line(&tcode_protocol::HostMessage::Ack {
-                id: early.id,
-                result: Ok(tcode_protocol::CommandResponse::Unit),
-            })
-            .unwrap(),
-        )
-        .unwrap();
-    assert!(std::future::Future::poll(pump.as_mut(), &mut task_cx).is_pending());
+    crate::test_client::push_ack(
+        &replies,
+        early.id,
+        Ok(tcode_protocol::CommandResponse::Unit),
+    );
+    crate::test_client::poll_link(&link);
     store.update(cx, |store, cx| store.show_alone("scripted".into(), cx));
     assert!(
         store.read_with(cx, |store, cx| store
@@ -1278,19 +1193,15 @@ fn scripted_host_send_waits_for_ack_and_rejection_offers_retry(cx: &mut TestAppC
         )
     });
     let request = next_command();
-    replies
-        .send_blocking(
-            tcode_protocol::encode_line(&tcode_protocol::HostMessage::Ack {
-                id: request.id,
-                result: Err(tcode_protocol::ProtocolError::new(
-                    "unknown_session",
-                    "gone",
-                )),
-            })
-            .unwrap(),
-        )
-        .unwrap();
-    assert!(std::future::Future::poll(pump.as_mut(), &mut task_cx).is_pending());
+    crate::test_client::push_ack(
+        &replies,
+        request.id,
+        Err(tcode_protocol::ProtocolError::new(
+            "unknown_session",
+            "gone",
+        )),
+    );
+    crate::test_client::poll_link(&link);
     store.update(cx, |store, _| {
         store.discard_delivery(request.key.as_ref().unwrap())
     });
@@ -1301,16 +1212,8 @@ fn scripted_host_send_waits_for_ack_and_rejection_offers_retry(cx: &mut TestAppC
 
 #[gpui::test]
 fn archived_list_coalesces_revision_changes_and_reloads_a_stale_reply(cx: &mut TestAppContext) {
-    let (to_host, requests) = async_channel::unbounded();
-    let (replies, from_host) = async_channel::unbounded();
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
-    });
-    crate::store::tests::seed_full_scope(&store, &replies, deferred, cx);
-    let mut pump = std::pin::pin!(link.pump());
-    let mut task_cx = std::task::Context::from_waker(std::task::Waker::noop());
+    let (store, requests, replies, link) =
+        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     let queries = || {
         std::iter::from_fn(|| requests.try_recv().ok())
             .filter_map(|line| {
@@ -1352,30 +1255,26 @@ fn archived_list_coalesces_revision_changes_and_reloads_a_stale_reply(cx: &mut T
         meta.id = "archived".into();
         meta.title = title.into();
         meta.archived_at = Some(1);
-        replies
-            .try_send(
-                tcode_protocol::encode_line(&tcode_protocol::HostMessage::QueryResult {
-                    id,
-                    result: Ok(tcode_protocol::QueryResponse::ArchivedSessions(
-                        tcode_protocol::ArchivedSessions {
-                            sessions: vec![meta],
-                            worktree_shared: Default::default(),
-                            revision,
-                        },
-                    )),
-                })
-                .unwrap(),
-            )
-            .unwrap();
+        crate::test_client::push_query(
+            &replies,
+            id,
+            Ok(tcode_protocol::QueryResponse::ArchivedSessions(
+                tcode_protocol::ArchivedSessions {
+                    sessions: vec![meta],
+                    worktree_shared: Default::default(),
+                    revision,
+                },
+            )),
+        );
     };
     response(first[0], 10, "Stale title");
-    assert!(std::future::Future::poll(pump.as_mut(), &mut task_cx).is_pending());
+    crate::test_client::poll_link(&link);
     cx.run_until_parked();
     let second = queries();
     assert_eq!(second.len(), 1);
     assert!(store.read_with(cx, |store, _| store.archived_loading()));
     response(second[0], 12, "Current title");
-    assert!(std::future::Future::poll(pump.as_mut(), &mut task_cx).is_pending());
+    crate::test_client::poll_link(&link);
     cx.run_until_parked();
     store.read_with(cx, |store, _| {
         let archived = store.archived_replica.as_ref().unwrap();
@@ -1387,18 +1286,10 @@ fn archived_list_coalesces_revision_changes_and_reloads_a_stale_reply(cx: &mut T
     let third = queries();
     assert_eq!(third.len(), 1, "an archived rename invalidates a held list");
     response(third[0], 13, "Renamed again");
-    assert!(std::future::Future::poll(pump.as_mut(), &mut task_cx).is_pending());
+    crate::test_client::poll_link(&link);
     cx.run_until_parked();
     store.update(cx, |store, cx| {
-        let state = tcode_client::ConnectionState::Reconnecting {
-            attempt: 1,
-            reason: None,
-        };
-        store.host.set_connection_state(state.clone());
-        store.apply_connection_state(state);
-        let state = tcode_client::ConnectionState::Syncing { path: None };
-        store.host.set_connection_state(state.clone());
-        store.apply_connection_state(state);
+        cycle_reconnect(store);
         store.receive(
             EventEnvelope {
                 request_id: None,
@@ -1419,7 +1310,7 @@ fn archived_list_coalesces_revision_changes_and_reloads_a_stale_reply(cx: &mut T
     let reconnect = queries();
     assert_eq!(reconnect.len(), 1);
     response(reconnect[0], 1, "New host baseline");
-    assert!(std::future::Future::poll(pump.as_mut(), &mut task_cx).is_pending());
+    crate::test_client::poll_link(&link);
     cx.run_until_parked();
     store.update(cx, |store, cx| {
         assert_eq!(
@@ -1440,16 +1331,8 @@ fn archived_list_coalesces_revision_changes_and_reloads_a_stale_reply(cx: &mut T
 
 #[gpui::test]
 fn archived_list_that_fails_says_why_and_waits_for_a_new_revision(cx: &mut TestAppContext) {
-    let (to_host, requests) = async_channel::unbounded();
-    let (replies, from_host) = async_channel::unbounded();
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
-    });
-    crate::store::tests::seed_full_scope(&store, &replies, deferred, cx);
-    let mut pump = std::pin::pin!(link.pump());
-    let mut task_cx = std::task::Context::from_waker(std::task::Waker::noop());
+    let (store, requests, replies, link) =
+        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     let queries = || {
         std::iter::from_fn(|| requests.try_recv().ok())
             .filter_map(|line| {
@@ -1477,19 +1360,15 @@ fn archived_list_that_fails_says_why_and_waits_for_a_new_revision(cx: &mut TestA
     cx.run_until_parked();
     let asked = queries();
     assert_eq!(asked.len(), 1);
-    replies
-        .try_send(
-            tcode_protocol::encode_line(&tcode_protocol::HostMessage::QueryResult {
-                id: asked[0],
-                result: Err(tcode_protocol::ProtocolError::new(
-                    "storage",
-                    "the archive index is unreadable",
-                )),
-            })
-            .unwrap(),
-        )
-        .unwrap();
-    assert!(std::future::Future::poll(pump.as_mut(), &mut task_cx).is_pending());
+    crate::test_client::push_query(
+        &replies,
+        asked[0],
+        Err(tcode_protocol::ProtocolError::new(
+            "storage",
+            "the archive index is unreadable",
+        )),
+    );
+    crate::test_client::poll_link(&link);
     cx.run_until_parked();
     store.read_with(cx, |store, _| {
         assert_eq!(
@@ -1512,25 +1391,15 @@ fn threads_wait_for_baseline_before_rendering_empty(cx: &mut TestAppContext) {
     use gpui::{px, size};
     cx.update(crate::test_client::init);
     for remote in [true, false] {
-        let (to_host, _outgoing) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                tcode_client::HostLink::new(to_host, from_host),
-                if remote {
-                    super::WorkspaceAttachment::Remote {
-                        host_id: "test".into(),
-                        host_name: "Test".into(),
-                    }
-                } else {
-                    super::WorkspaceAttachment::Local
-                },
-                None,
-                None,
-                cx,
-            )
-        });
-        seed_full_scope(&store, &incoming, Vec::new(), cx);
+        let attachment = if remote {
+            super::WorkspaceAttachment::Remote {
+                host_id: "test".into(),
+                host_name: "Test".into(),
+            }
+        } else {
+            super::WorkspaceAttachment::Local
+        };
+        let (store, _outgoing, _incoming, _link) = crate::test_client::manual_store(attachment, cx);
         let window_state =
             cx.new(|_| crate::window_state::WindowState::default().with_compact(true));
         let (_sidebar, cx) = cx.add_window_view(|_, cx| {
@@ -1650,13 +1519,8 @@ fn deleted_thread_keeps_its_pending_and_rejected_send_visible(cx: &mut TestAppCo
 
 #[gpui::test]
 fn rapid_selection_is_immediate_idempotent_and_retires_old_loads(cx: &mut TestAppContext) {
-    let (to_host, outgoing) = async_channel::unbounded();
-    let (_incoming, from_host) = async_channel::unbounded();
-    let host = tcode_client::HostLink::new(to_host, from_host);
-    let workspace = cx.new(|cx| {
-        WorkspaceStore::new_attached(host.clone(), WorkspaceAttachment::Local, None, None, cx)
-    });
-    seed_full_scope(&workspace, &_incoming, Vec::new(), cx);
+    let (workspace, outgoing, _incoming, host) =
+        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     workspace.update(cx, |store, cx| {
         for index in 0..2 {
             let id = if index % 2 == 0 { "one" } else { "two" };
@@ -1710,19 +1574,8 @@ fn rapid_selection_is_immediate_idempotent_and_retires_old_loads(cx: &mut TestAp
 fn rapid_thread_revisit_keeps_cached_history_when_old_replies_arrive(cx: &mut TestAppContext) {
     for old_first in [false, true] {
         for empty in [false, true] {
-            let (to_host, _outgoing) = async_channel::unbounded();
-            let (incoming, from_host) = async_channel::unbounded();
-            let host = tcode_client::HostLink::new(to_host, from_host);
-            let workspace = cx.new(|cx| {
-                WorkspaceStore::new_attached(
-                    host.clone(),
-                    WorkspaceAttachment::Local,
-                    None,
-                    None,
-                    cx,
-                )
-            });
-            seed_full_scope(&workspace, &incoming, Vec::new(), cx);
+            let (workspace, _outgoing, _incoming, host) =
+                crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
             workspace.update(cx, |store, cx| {
                     let topic = Topic::SessionEvents { session_id: "a".into() };
                     store.show_alone("a".into(), cx);
@@ -1772,13 +1625,8 @@ fn rapid_thread_revisit_keeps_cached_history_when_old_replies_arrive(cx: &mut Te
 
 #[gpui::test]
 fn paged_history_keeps_event_and_turn_cursors_absolute(cx: &mut TestAppContext) {
-    let (to_host, outgoing) = async_channel::unbounded();
-    let (_incoming, from_host) = async_channel::unbounded();
-    let host = tcode_client::HostLink::new(to_host, from_host);
-    let workspace = cx.new(|cx| {
-        WorkspaceStore::new_attached(host.clone(), WorkspaceAttachment::Local, None, None, cx)
-    });
-    seed_full_scope(&workspace, &_incoming, Vec::new(), cx);
+    let (workspace, outgoing, _incoming, host) =
+        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     workspace.update(cx, |store, cx| {
         store.show_alone("large".into(), cx);
         let records = (450..500)
@@ -1861,13 +1709,8 @@ fn merged_windows_visits_and_summaries_apply_as_changes(cx: &mut TestAppContext)
     use std::collections::{HashMap, HashSet};
     use tcode_core::session::StoredEvent;
     use tcode_protocol::IndexSummary;
-    let (to_host, _outgoing) = async_channel::unbounded();
-    let (_incoming, from_host) = async_channel::unbounded();
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let workspace =
-        cx.new(|cx| WorkspaceStore::new_attached(link, WorkspaceAttachment::Local, None, None, cx));
-    crate::store::tests::seed_full_scope(&workspace, &_incoming, deferred, cx);
+    let (workspace, _outgoing, _incoming, _link) =
+        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     let topic = Topic::SessionEvents {
         session_id: "merged".into(),
     };
@@ -1955,22 +1798,13 @@ fn merged_windows_visits_and_summaries_apply_as_changes(cx: &mut TestAppContext)
 #[gpui::test]
 fn a_full_remote_device_attributes_only_space_members(cx: &mut TestAppContext) {
     use tcode_core::session::{Author, StoredEvent};
-    let (to_host, _outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let workspace = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            link,
-            WorkspaceAttachment::Remote {
-                host_id: "machine".into(),
-                host_name: "Machine".into(),
-            },
-            None,
-            None,
-            cx,
-        )
-    });
-    crate::store::tests::seed_full_scope(&workspace, &incoming, Vec::new(), cx);
+    let (workspace, _outgoing, _incoming, _link) = crate::test_client::manual_store(
+        WorkspaceAttachment::Remote {
+            host_id: "machine".into(),
+            host_name: "Machine".into(),
+        },
+        cx,
+    );
     let message = |id: &str, author: Option<Author>| StoredEvent {
         origin: None,
         author,
@@ -2064,13 +1898,8 @@ fn a_full_remote_device_attributes_only_space_members(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_thread_is_reported_read_once_its_conversation_loads(cx: &mut TestAppContext) {
-    let (to_host, outgoing) = async_channel::unbounded();
-    let (_incoming, from_host) = async_channel::unbounded();
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let workspace =
-        cx.new(|cx| WorkspaceStore::new_attached(link, WorkspaceAttachment::Local, None, None, cx));
-    crate::store::tests::seed_full_scope(&workspace, &_incoming, deferred, cx);
+    let (workspace, outgoing, _incoming, _link) =
+        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     let reads = || {
         std::iter::from_fn(|| outgoing.try_recv().ok())
             .filter_map(
@@ -2283,14 +2112,8 @@ fn the_status_settles_the_running_turn_whichever_topic_arrives_first(cx: &mut Te
         ],
     );
     for status_first in [false, true] {
-        let (to_host, _outgoing) = async_channel::unbounded();
-        let (_incoming, from_host) = async_channel::unbounded();
-        let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-        let link = tcode_client::HostLink::new(to_host, from_host);
-        let workspace = cx.new(|cx| {
-            WorkspaceStore::new_attached(link, WorkspaceAttachment::Local, None, None, cx)
-        });
-        crate::store::tests::seed_full_scope(&workspace, &_incoming, deferred, cx);
+        let (workspace, _outgoing, _incoming, _link) =
+            crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
         let open_question = |cx: &TestAppContext| {
             workspace.read_with(cx, |store, cx| {
                 store
@@ -2359,13 +2182,8 @@ fn open_threads_each_read_their_own_replica(cx: &mut TestAppContext) {
         },
         event: ServerEvent::SessionStatusReplaced(Box::new(status.clone())),
     };
-    let (to_host, _outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let workspace =
-        cx.new(|cx| WorkspaceStore::new_attached(link, WorkspaceAttachment::Local, None, None, cx));
-    crate::store::tests::seed_full_scope(&workspace, &incoming, deferred, cx);
+    let (workspace, _outgoing, _incoming, _link) =
+        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     workspace.update(cx, |store, cx| {
         store.show_alone(a.session_id.clone(), cx);
         store.open_thread(&b.session_id, cx);
@@ -2423,13 +2241,8 @@ fn a_window_cut_inside_the_running_turn_is_timed_from_the_host(cx: &mut TestAppC
         None,
     );
     let id = status.session_id.clone();
-    let (to_host, outgoing) = async_channel::unbounded();
-    let (_incoming, from_host) = async_channel::unbounded();
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let workspace =
-        cx.new(|cx| WorkspaceStore::new_attached(link, WorkspaceAttachment::Local, None, None, cx));
-    crate::store::tests::seed_full_scope(&workspace, &_incoming, deferred, cx);
+    let (workspace, outgoing, _incoming, _link) =
+        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     workspace.update(cx, |store, cx| {
         store.show_alone(id.clone(), cx);
         store.receive(
@@ -2562,8 +2375,8 @@ impl LocalHostDriver {
         }
     }
 
-    fn workspace(&mut self, cx: &mut TestAppContext) -> gpui::Entity<WorkspaceStore> {
-        let workspace = cx.new(|cx| {
+    pub(crate) fn attach_local(&self, cx: &mut TestAppContext) -> Entity<WorkspaceStore> {
+        cx.new(|cx| {
             WorkspaceStore::new_attached(
                 self.link.clone(),
                 WorkspaceAttachment::Local,
@@ -2571,7 +2384,11 @@ impl LocalHostDriver {
                 None,
                 cx,
             )
-        });
+        })
+    }
+
+    fn workspace(&mut self, cx: &mut TestAppContext) -> gpui::Entity<WorkspaceStore> {
+        let workspace = self.attach_local(cx);
         place_shown_threads(&workspace, cx);
         self.wait_until(cx, "workspace baseline", |cx| {
             workspace.read_with(cx, |store, _| store.baseline_ready())
@@ -3270,16 +3087,8 @@ fn a_settings_change_before_the_scope_arrives_is_queued(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn settled_pages_are_held_beside_the_index(cx: &mut TestAppContext) {
-    let (to_host, requests) = async_channel::unbounded();
-    let (replies, from_host) = async_channel::unbounded();
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
-    });
-    crate::store::tests::seed_full_scope(&store, &replies, deferred, cx);
-    let mut pump = std::pin::pin!(link.pump());
-    let mut task_cx = std::task::Context::from_waker(std::task::Waker::noop());
+    let (store, requests, replies, link) =
+        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     let root = std::path::Path::new("/project");
     let carried = tcode_protocol::IndexSnapshot {
         summary: tcode_protocol::IndexSummary {
@@ -3330,21 +3139,17 @@ fn settled_pages_are_held_beside_the_index(cx: &mut TestAppContext) {
         meta.settled_override = Some(tcode_core::project::SettledOverride::Settled);
         meta
     };
-    replies
-        .try_send(
-            tcode_protocol::encode_line(&tcode_protocol::HostMessage::QueryResult {
-                id: query.id,
-                result: Ok(tcode_protocol::QueryResponse::SettledSessions(
-                    tcode_protocol::SessionPage {
-                        sessions: vec![settled("done", 20)],
-                        ..Default::default()
-                    },
-                )),
-            })
-            .unwrap(),
-        )
-        .unwrap();
-    assert!(std::future::Future::poll(pump.as_mut(), &mut task_cx).is_pending());
+    crate::test_client::push_query(
+        &replies,
+        query.id,
+        Ok(tcode_protocol::QueryResponse::SettledSessions(
+            tcode_protocol::SessionPage {
+                sessions: vec![settled("done", 20)],
+                ..Default::default()
+            },
+        )),
+    );
+    crate::test_client::poll_link(&link);
     cx.run_until_parked();
 
     let held = |cx: &mut TestAppContext| {
@@ -3368,16 +3173,8 @@ fn settled_pages_are_held_beside_the_index(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn delete_confirmation_counts_archived_descendants(cx: &mut TestAppContext) {
-    let (to_host, requests) = async_channel::unbounded();
-    let (replies, from_host) = async_channel::unbounded();
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
-    });
-    crate::store::tests::seed_full_scope(&store, &replies, deferred, cx);
-    let mut pump = std::pin::pin!(link.pump());
-    let mut task_cx = std::task::Context::from_waker(std::task::Waker::noop());
+    let (store, requests, replies, link) =
+        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     let root = std::path::Path::new("/project");
     let archived = |id: &str, parent: &str| {
         let mut meta = thread(root, id, "p", Some(parent));
@@ -3417,25 +3214,18 @@ fn delete_confirmation_counts_archived_descendants(cx: &mut TestAppContext) {
                 == tcode_protocol::ClientPayload::Query(tcode_protocol::Query::ArchivedSessions)
         })
         .expect("the count fetches the archived threads");
-    replies
-        .try_send(
-            tcode_protocol::encode_line(&tcode_protocol::HostMessage::QueryResult {
-                id: query.id,
-                result: Ok(tcode_protocol::QueryResponse::ArchivedSessions(
-                    tcode_protocol::ArchivedSessions {
-                        sessions: vec![
-                            archived("child", "parent"),
-                            archived("grandchild", "child"),
-                        ],
-                        worktree_shared: Default::default(),
-                        revision: 0,
-                    },
-                )),
-            })
-            .unwrap(),
-        )
-        .unwrap();
-    assert!(std::future::Future::poll(pump.as_mut(), &mut task_cx).is_pending());
+    crate::test_client::push_query(
+        &replies,
+        query.id,
+        Ok(tcode_protocol::QueryResponse::ArchivedSessions(
+            tcode_protocol::ArchivedSessions {
+                sessions: vec![archived("child", "parent"), archived("grandchild", "child")],
+                worktree_shared: Default::default(),
+                revision: 0,
+            },
+        )),
+    );
+    crate::test_client::poll_link(&link);
     cx.run_until_parked();
     assert_eq!(count.take(), Some(Ok(3)));
 
@@ -3453,19 +3243,15 @@ fn delete_confirmation_counts_archived_descendants(cx: &mut TestAppContext) {
                 == tcode_protocol::ClientPayload::Query(tcode_protocol::Query::ArchivedSessions)
         })
         .expect("the count fetches the archived threads");
-    replies
-        .try_send(
-            tcode_protocol::encode_line(&tcode_protocol::HostMessage::QueryResult {
-                id: query.id,
-                result: Err(tcode_protocol::ProtocolError::new(
-                    "store",
-                    "the index could not be read",
-                )),
-            })
-            .unwrap(),
-        )
-        .unwrap();
-    assert!(std::future::Future::poll(pump.as_mut(), &mut task_cx).is_pending());
+    crate::test_client::push_query(
+        &replies,
+        query.id,
+        Err(tcode_protocol::ProtocolError::new(
+            "store",
+            "the index could not be read",
+        )),
+    );
+    crate::test_client::poll_link(&link);
     cx.run_until_parked();
     assert_eq!(
         count.take(),
@@ -3483,16 +3269,8 @@ fn delete_all_archived_counts_unarchived_descendants_once(cx: &mut TestAppContex
         meta
     };
     let delete_all = |cx: &mut TestAppContext, index, archived| {
-        let (to_host, requests) = async_channel::unbounded();
-        let (replies, from_host) = async_channel::unbounded();
-        let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-        let link = tcode_client::HostLink::new(to_host, from_host);
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
-        });
-        crate::store::tests::seed_full_scope(&store, &replies, deferred, cx);
-        let mut pump = std::pin::pin!(link.pump());
-        let mut task_cx = std::task::Context::from_waker(std::task::Waker::noop());
+        let (store, requests, replies, link) =
+            crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
         store.update(cx, |store, cx| {
             store.show_alone("other".into(), cx);
             store.receive(
@@ -3517,22 +3295,18 @@ fn delete_all_archived_counts_unarchived_descendants_once(cx: &mut TestAppContex
                     == tcode_protocol::ClientPayload::Query(tcode_protocol::Query::ArchivedSessions)
             })
             .expect("the Archived page fetches the archived threads");
-        replies
-            .try_send(
-                tcode_protocol::encode_line(&tcode_protocol::HostMessage::QueryResult {
-                    id: query.id,
-                    result: Ok(tcode_protocol::QueryResponse::ArchivedSessions(
-                        tcode_protocol::ArchivedSessions {
-                            sessions: archived,
-                            worktree_shared: Default::default(),
-                            revision: 0,
-                        },
-                    )),
-                })
-                .unwrap(),
-            )
-            .unwrap();
-        assert!(std::future::Future::poll(pump.as_mut(), &mut task_cx).is_pending());
+        crate::test_client::push_query(
+            &replies,
+            query.id,
+            Ok(tcode_protocol::QueryResponse::ArchivedSessions(
+                tcode_protocol::ArchivedSessions {
+                    sessions: archived,
+                    worktree_shared: Default::default(),
+                    revision: 0,
+                },
+            )),
+        );
+        crate::test_client::poll_link(&link);
         cx.run_until_parked();
         let deletion = store
             .read_with(cx, |store, _| store.archived_deletion())
@@ -4257,10 +4031,9 @@ fn removing_a_project_closes_its_draft_and_leaves_other_threads_shown(cx: &mut T
 
 #[gpui::test]
 fn active_threads_lead_with_those_that_want_the_user(cx: &mut TestAppContext) {
-    use tcode_protocol::{HostMessage, IndexSnapshot, IndexSummary, SessionActivity, encode_line};
-    cx.update(crate::test_client::init);
-    let (to_host, _outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
+    use tcode_protocol::{IndexSnapshot, IndexSummary, SessionActivity};
+    let (store, _outgoing, incoming, link) =
+        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     let project = tcode_core::project::Project::from_root("/project".into());
     let threads = [
         ("idle-renamed", 9_000, 100_000, false, false, false),
@@ -4289,19 +4062,11 @@ fn active_threads_lead_with_those_that_want_the_user(cx: &mut TestAppContext) {
                 SessionActivity {
                     working,
                     turn_running: working,
-                    background: Default::default(),
-                    unsettled: 0,
-                    wakes: Default::default(),
-                    waiting_for_approval: false,
                     waiting_for_input: waiting,
-                    asking: Vec::new(),
                     settle_blocked: working,
-                    failed: false,
                     unread,
                     last_activity_at: Some(at),
-                    fork: tcode_protocol::ForkAvailability::Available,
-                    agent: None,
-                    latest_activity: None,
+                    ..crate::test_client::session_activity()
                 },
             )
         })
@@ -4323,23 +4088,8 @@ fn active_threads_lead_with_those_that_want_the_user(cx: &mut TestAppContext) {
             }),
         ),
     ] {
-        incoming
-            .try_send(
-                encode_line(&HostMessage::Event(EventEnvelope {
-                    request_id: None,
-                    topic,
-                    event,
-                }))
-                .unwrap(),
-            )
-            .unwrap();
+        crate::test_client::push_event(&incoming, topic, event);
     }
-    let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
-    });
-    seed_full_scope(&store, &incoming, deferred, cx);
     let mut driver = LocalHostDriver::from_link(link);
     driver.wait_until(cx, "the threads", |cx| {
         store.read_with(cx, |store, _| !store.flat_sessions().is_empty())

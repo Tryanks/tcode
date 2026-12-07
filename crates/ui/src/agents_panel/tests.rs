@@ -1,31 +1,43 @@
 use agent::ProviderKind;
-use gpui::{AppContext as _, TestAppContext};
+use gpui::{AppContext as _, Entity, TestAppContext};
 use tcode_core::project::SessionMeta;
 use tcode_protocol::{EventEnvelope, HostMessage, IndexSnapshot, ServerEvent, Topic};
 
 use super::Agents;
 use crate::store::{WorkspaceAttachment, WorkspaceStore};
 
+fn thread_meta_p(provider: ProviderKind, id: &str, parent: Option<&str>) -> SessionMeta {
+    let mut meta = SessionMeta::new(provider, "/project".into(), None);
+    meta.id = id.into();
+    meta.title = id.into();
+    meta.parent_session_id = parent.map(str::to_owned);
+    meta
+}
+
+fn store_with_index(
+    cx: &mut TestAppContext,
+    index: IndexSnapshot,
+) -> (
+    Entity<WorkspaceStore>,
+    async_channel::Receiver<String>,
+    async_channel::Sender<String>,
+    tcode_client::HostLink,
+) {
+    let (store, outgoing, incoming, link) =
+        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
+    crate::test_client::push_event(&incoming, Topic::Index, ServerEvent::IndexSnapshot(index));
+    crate::test_client::poll_link(&link);
+    (store, outgoing, incoming, link)
+}
+
 #[gpui::test]
 fn a_settled_child_without_reported_activity_is_settled(cx: &mut TestAppContext) {
-    let (to_host, _requests) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
-    });
-    let thread = |id: &str, parent: Option<&str>| {
-        let mut meta = SessionMeta::new(ProviderKind::Codex, "/project".into(), None);
-        meta.id = id.into();
-        meta.parent_session_id = parent.map(str::to_string);
-        meta
-    };
+    let thread = |id: &str, parent: Option<&str>| thread_meta_p(ProviderKind::Codex, id, parent);
     let mut settled = thread("settled", Some("lead"));
     settled.settled_at = Some(1);
-    let index = tcode_protocol::encode_line(&HostMessage::Event(EventEnvelope {
-        request_id: None,
-        topic: Topic::Index,
-        event: ServerEvent::IndexSnapshot(IndexSnapshot {
+    let (store, _requests, _incoming, link) = store_with_index(
+        cx,
+        IndexSnapshot {
             projects: Vec::new(),
             sessions: vec![
                 thread("lead", None),
@@ -33,13 +45,8 @@ fn a_settled_child_without_reported_activity_is_settled(cx: &mut TestAppContext)
                 thread("unsettled", Some("lead")),
             ],
             summary: Default::default(),
-        }),
-    }))
-    .unwrap();
-    crate::store::tests::seed_full_scope(&store, &incoming, vec![index], cx);
-    let mut pump = std::pin::pin!(link.pump());
-    let mut task_cx = std::task::Context::from_waker(std::task::Waker::noop());
-    assert!(std::future::Future::poll(pump.as_mut(), &mut task_cx).is_pending());
+        },
+    );
     cx.run_until_parked();
 
     store.read_with(cx, |store, cx| {
@@ -58,18 +65,7 @@ fn a_child_awaiting_approval_says_so_first(cx: &mut TestAppContext) {
     use tcode_core::project::WorktreeInfo;
     use tcode_core::settlement::{AgentDelivery, AgentExecution, AgentReport};
     use tcode_protocol::{AgentStatus, SessionActivity};
-    let (to_host, _requests) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
-    });
-    let thread = |id: &str, parent: Option<&str>| {
-        let mut meta = SessionMeta::new(ProviderKind::Codex, "/project".into(), None);
-        meta.id = id.into();
-        meta.parent_session_id = parent.map(str::to_owned);
-        meta
-    };
+    let thread = |id: &str, parent: Option<&str>| thread_meta_p(ProviderKind::Codex, id, parent);
     let mut asking = thread("asking", Some("lead"));
     asking.model = Some("gpt-6".into());
     asking.worktree = Some(WorktreeInfo {
@@ -92,29 +88,12 @@ fn a_child_awaiting_approval_says_so_first(cx: &mut TestAppContext) {
                 run_started_at: None,
                 run_completed_at: None,
             }),
-            working: false,
             turn_running: true,
-            background: Default::default(),
-            unsettled: 0,
-            wakes: Default::default(),
             waiting_for_approval: true,
-            waiting_for_input: false,
-            asking: Vec::new(),
-            settle_blocked: false,
-            failed: false,
-            unread: false,
-            last_activity_at: None,
-            fork: tcode_protocol::ForkAvailability::Available,
-            latest_activity: None,
+            ..crate::test_client::session_activity()
         },
     );
-    let index = tcode_protocol::encode_line(&HostMessage::Event(EventEnvelope {
-        request_id: None,
-        topic: Topic::Index,
-        event: ServerEvent::IndexSnapshot(index),
-    }))
-    .unwrap();
-    crate::store::tests::seed_full_scope(&store, &incoming, vec![index], cx);
+    let (store, _requests, _incoming, link) = store_with_index(cx, index);
     let mut driver = crate::store::tests::LocalHostDriver::from_link(link.clone());
     driver.wait_until(cx, "child status", |cx| {
         store.read_with(cx, |store, _| store.agent_status("asking").is_some())
@@ -149,19 +128,9 @@ fn a_running_agents_activity_gives_way_to_its_result(cx: &mut TestAppContext) {
     use tcode_core::settlement::{AgentDelivery, AgentExecution, AgentReport};
     use tcode_protocol::{AgentStatus, SessionActivity};
     cx.update(crate::test_client::init);
-    let (to_host, _requests) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
-    });
-    let thread = |id: &str, parent: Option<&str>| {
-        let mut meta = SessionMeta::new(ProviderKind::Codex, "/project".into(), None);
-        meta.id = id.into();
-        meta.title = id.into();
-        meta.parent_session_id = parent.map(str::to_owned);
-        meta
-    };
+    let (store, _requests, incoming, link) =
+        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
+    let thread = |id: &str, parent: Option<&str>| thread_meta_p(ProviderKind::Codex, id, parent);
     let mut mirror = thread("mirror", Some("lead"));
     mirror.native_subagent = Some("spawn".into());
     let activity =
@@ -169,18 +138,8 @@ fn a_running_agents_activity_gives_way_to_its_result(cx: &mut TestAppContext) {
             agent,
             working: latest_activity.is_some(),
             turn_running: latest_activity.is_some(),
-            background: Default::default(),
-            unsettled: 0,
-            wakes: Default::default(),
-            waiting_for_approval: false,
-            waiting_for_input: false,
-            asking: Vec::new(),
-            settle_blocked: false,
-            failed: false,
-            unread: false,
-            last_activity_at: None,
-            fork: tcode_protocol::ForkAvailability::Available,
             latest_activity,
+            ..crate::test_client::session_activity()
         };
     let status = |execution, delivery, report| AgentStatus {
         execution,
@@ -379,20 +338,9 @@ fn settle_all_button_sends_the_lead_command(cx: &mut TestAppContext) {
     use tcode_protocol::{
         AgentStatus, ClientPayload, Command, SessionActivity, decode_client_line,
     };
-    cx.update(crate::test_client::init);
-    let (to_host, outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
-    });
-    let thread = |id: &str, parent: Option<&str>| {
-        let mut meta = SessionMeta::new(ProviderKind::Codex, "/project".into(), None);
-        meta.id = id.into();
-        meta.title = id.into();
-        meta.parent_session_id = parent.map(str::to_owned);
-        meta
-    };
+    let (store, outgoing, _incoming, link) =
+        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
+    let thread = |id: &str, parent: Option<&str>| thread_meta_p(ProviderKind::Codex, id, parent);
     let mut index = IndexSnapshot {
         sessions: vec![thread("lead", None), thread("finished", Some("lead"))],
         projects: vec![],
@@ -408,29 +356,11 @@ fn settle_all_button_sends_the_lead_command(cx: &mut TestAppContext) {
                 run_started_at: None,
                 run_completed_at: None,
             }),
-            working: false,
-            turn_running: false,
-            background: Default::default(),
-            unsettled: 0,
-            wakes: Default::default(),
-            waiting_for_approval: false,
-            waiting_for_input: false,
-            asking: Vec::new(),
-            settle_blocked: false,
-            failed: false,
-            unread: false,
-            last_activity_at: None,
-            fork: tcode_protocol::ForkAvailability::Available,
-            latest_activity: None,
+            ..crate::test_client::session_activity()
         },
     );
-    let index = tcode_protocol::encode_line(&HostMessage::Event(EventEnvelope {
-        request_id: None,
-        topic: Topic::Index,
-        event: ServerEvent::IndexSnapshot(index),
-    }))
-    .unwrap();
-    crate::store::tests::seed_full_scope(&store, &incoming, vec![index], cx);
+    crate::test_client::push_event(&_incoming, Topic::Index, ServerEvent::IndexSnapshot(index));
+    crate::test_client::poll_link(&link);
     let mut driver = crate::store::tests::LocalHostDriver::from_link(link.clone());
     driver.wait_until(cx, "child status", |cx| {
         store.read_with(cx, |store, _| store.agent_status("finished").is_some())
@@ -477,42 +407,22 @@ fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplic
     use tcode_core::settlement::AgentExecution;
     use tcode_protocol::NativeSubagentStatus;
 
-    let (to_host, _requests) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
-    });
     let thread = |id: &str, parent: Option<&str>, native: Option<&str>| {
-        let mut meta = SessionMeta::new(ProviderKind::ClaudeCode, "/project".into(), None);
-        meta.id = id.into();
-        meta.title = id.into();
-        meta.parent_session_id = parent.map(str::to_owned);
+        let mut meta = thread_meta_p(ProviderKind::ClaudeCode, id, parent);
         meta.native_subagent = native.map(str::to_owned);
         meta
     };
-    let line = |topic, event| {
-        tcode_protocol::encode_line(&HostMessage::Event(EventEnvelope {
-            request_id: None,
-            topic,
-            event,
-        }))
-        .unwrap()
-    };
-    let index = IndexSnapshot {
-        sessions: vec![
-            thread("lead", None, None),
-            thread("mirror_early", Some("lead"), Some("spawn_early")),
-            thread("mirror_recent", Some("lead"), Some("spawn_recent")),
-        ],
-        projects: vec![],
-        summary: Default::default(),
-    };
-    crate::store::tests::seed_full_scope(
-        &store,
-        &incoming,
-        vec![line(Topic::Index, ServerEvent::IndexSnapshot(index))],
+    let (store, _requests, incoming, link) = store_with_index(
         cx,
+        IndexSnapshot {
+            sessions: vec![
+                thread("lead", None, None),
+                thread("mirror_early", Some("lead"), Some("spawn_early")),
+                thread("mirror_recent", Some("lead"), Some("spawn_recent")),
+            ],
+            projects: vec![],
+            summary: Default::default(),
+        },
     );
     let mut driver = crate::store::tests::LocalHostDriver::from_link(link.clone());
     store.update(cx, |store, cx| store.show_alone("lead".into(), cx));
@@ -560,14 +470,14 @@ fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplic
     let events_topic = Topic::SessionEvents {
         session_id: "lead".into(),
     };
-    for msg in [
-        line(
+    for (topic, event) in [
+        (
             Topic::SessionStatus {
                 session_id: "lead".into(),
             },
             ServerEvent::SessionStatusReplaced(Box::new(status)),
         ),
-        line(
+        (
             events_topic.clone(),
             ServerEvent::SessionSnapshot {
                 total: 100,
@@ -585,7 +495,7 @@ fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplic
             },
         ),
     ] {
-        incoming.try_send(msg).unwrap();
+        crate::test_client::push_event(&incoming, topic, event);
     }
     driver.wait_until(cx, "lead status and tail page", |cx| {
         store.read_with(cx, |store, cx| {
@@ -628,35 +538,34 @@ fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplic
             effort: None,
         },
     };
-    incoming
-        .try_send(line(
-            events_topic,
-            ServerEvent::SessionSnapshot {
-                total: 100,
-                total_turns: 10,
-                truncated: false,
-                from: 0,
-                end: 100,
-                records: vec![
-                    AgentEvent::TurnStarted {
-                        turn_id: "turn-0".into(),
-                    }
-                    .into(),
-                    AgentEvent::ItemStarted(early_spawn).into(),
-                    AgentEvent::ItemBackgrounded {
-                        item_id: "spawn_early".into(),
-                        parent_item_id: None,
-                    }
-                    .into(),
-                    AgentEvent::TurnStarted {
-                        turn_id: "turn-9".into(),
-                    }
-                    .into(),
-                    AgentEvent::ItemCompleted(recent_spawn).into(),
-                ],
-            },
-        ))
-        .unwrap();
+    crate::test_client::push_event(
+        &incoming,
+        events_topic,
+        ServerEvent::SessionSnapshot {
+            total: 100,
+            total_turns: 10,
+            truncated: false,
+            from: 0,
+            end: 100,
+            records: vec![
+                AgentEvent::TurnStarted {
+                    turn_id: "turn-0".into(),
+                }
+                .into(),
+                AgentEvent::ItemStarted(early_spawn).into(),
+                AgentEvent::ItemBackgrounded {
+                    item_id: "spawn_early".into(),
+                    parent_item_id: None,
+                }
+                .into(),
+                AgentEvent::TurnStarted {
+                    turn_id: "turn-9".into(),
+                }
+                .into(),
+                AgentEvent::ItemCompleted(recent_spawn).into(),
+            ],
+        },
+    );
     driver.wait_until(cx, "full history loaded", |cx| {
         store.read_with(cx, |store, cx| {
             store

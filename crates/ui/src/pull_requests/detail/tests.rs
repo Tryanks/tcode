@@ -44,18 +44,14 @@ fn answer(
     response: PullRequestReadResponse,
     fresh_for: u64,
 ) {
-    incoming
-        .try_send(
-            encode_line(&HostMessage::QueryResult {
-                id,
-                result: Ok(QueryResponse::PullRequest {
-                    response: Box::new(response),
-                    fresh_for,
-                }),
-            })
-            .unwrap(),
-        )
-        .unwrap();
+    crate::test_client::push_query(
+        incoming,
+        id,
+        Ok(QueryResponse::PullRequest {
+            response: Box::new(response),
+            fresh_for,
+        }),
+    );
 }
 
 struct Mounted<'a> {
@@ -164,25 +160,9 @@ fn the_phone_navigation_menu_delivers_its_link_action(cx: &mut TestAppContext) {
 }
 
 fn mount(cx: &mut TestAppContext) -> Mounted<'_> {
-    cx.update(crate::test_client::init);
+    let (store, requests, incoming, _link, pump) =
+        crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
     cx.update(crate::markdown::init);
-    let (to_host, requests) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let pump = link.clone();
-    let pump = cx.background_executor.spawn(async move {
-        pump.pump().await;
-    });
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            link,
-            crate::store::WorkspaceAttachment::Local,
-            None,
-            None,
-            cx,
-        )
-    });
-    crate::store::tests::seed_full_scope(&store, &incoming, Vec::new(), cx);
     let window_state = cx.new(|_| WindowState::default());
     let (view, cx) =
         cx.add_window_view(|_, cx| PullRequestView::new(store.clone(), window_state.clone(), cx));

@@ -1963,51 +1963,6 @@ fn choosing_an_agent_shown_beside_its_lead_selects_its_card(cx: &mut TestAppCont
     );
 }
 
-struct BrowserDropClient {
-    drops: async_channel::Receiver<tcode_client::host::DroppedFiles>,
-}
-
-impl ClientHost for BrowserDropClient {
-    fn device_name(&self) -> String {
-        "Chrome".into()
-    }
-
-    fn device_id(&self) -> Result<String, tcode_client::host::FileFailure> {
-        Ok("browser".into())
-    }
-
-    fn device_platform(&self) -> Option<String> {
-        Some("Linux".into())
-    }
-
-    fn load_hosts(
-        &self,
-    ) -> Result<Vec<tcode_client::pairing::PairedHost>, tcode_client::host::FileFailure> {
-        Ok(Vec::new())
-    }
-
-    fn save_hosts(
-        &self,
-        _: &[tcode_client::pairing::PairedHost],
-    ) -> Result<(), tcode_client::host::FileFailure> {
-        Ok(())
-    }
-
-    fn last_host_id(&self) -> Option<String> {
-        None
-    }
-
-    fn set_last_host_id(&self, _: Option<&str>) {}
-
-    fn connect(&self, _: &tcode_client::pairing::PairedHost) -> Transport {
-        unreachable!("test runs over the local attachment")
-    }
-
-    fn dropped_files(&self) -> Option<async_channel::Receiver<tcode_client::host::DroppedFiles>> {
-        Some(self.drops.clone())
-    }
-}
-
 #[gpui::test]
 fn dropped_files_from_client_host_route_to_the_pane_under_the_pointer(cx: &mut TestAppContext) {
     use tcode_client::host::{DroppedEntry, DroppedFiles, PickedFile};
@@ -2015,7 +1970,10 @@ fn dropped_files_from_client_host_route_to_the_pane_under_the_pointer(cx: &mut T
 
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (drop_tx, drop_rx) = async_channel::unbounded();
-    let client: Rc<dyn ClientHost> = Rc::new(BrowserDropClient { drops: drop_rx });
+    let mut host = crate::test_client::TestHost::named("Chrome", "browser");
+    host.platform = Some("Linux".into());
+    host.drops = Some(drop_rx);
+    let client: Rc<dyn ClientHost> = Rc::new(host);
     let (shell, host, cx) = mount_with(cx, Some(client));
     cx.update(|window, cx| {
         window.activate_window();

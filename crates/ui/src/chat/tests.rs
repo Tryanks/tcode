@@ -55,15 +55,7 @@ fn a_compact_composer_shows_effort_approval_and_context(cx: &mut TestAppContext)
     let session_id = meta.id;
     let host = spawn_chat_host(disk, Default::default());
     let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            driver.link.clone(),
-            crate::store::WorkspaceAttachment::Local,
-            None,
-            None,
-            cx,
-        )
-    });
+    let store = driver.attach_local(cx);
     driver.wait_until(cx, "workspace baseline", |cx| {
         store.read_with(cx, |store, _| {
             store.baseline_ready()
@@ -394,15 +386,7 @@ pub(crate) fn running_thread(
     let scripts = tcode_runtime::app::Scripts::default();
     let host = spawn_chat_host(disk, scripts.launcher());
     let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            driver.link.clone(),
-            crate::store::WorkspaceAttachment::Local,
-            None,
-            None,
-            cx,
-        )
-    });
+    let store = driver.attach_local(cx);
     driver.wait_until(cx, "workspace baseline", |cx| {
         store.read_with(cx, |store, _| store.baseline_ready())
     });
@@ -535,15 +519,7 @@ pub(in crate::chat) fn seed_two_threads(
     let scripts = tcode_runtime::app::Scripts::default();
     let host = spawn_chat_host(store, scripts.launcher());
     let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            driver.link.clone(),
-            crate::store::WorkspaceAttachment::Local,
-            None,
-            None,
-            cx,
-        )
-    });
+    let store = driver.attach_local(cx);
     driver.wait_until(cx, "workspace baseline", |cx| {
         store.read_with(cx, |store, _| store.baseline_ready())
     });
@@ -660,15 +636,7 @@ pub(in crate::chat) fn seed_chat_scripted(
     let (host, session_id) = seeded_chat_host_on(cx, log, paged, provider, launcher);
     let scripted = scripted.map(|scripted| (scripted.commands.clone(), scripted.events.clone()));
     let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-    let workspace_store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            driver.link.clone(),
-            crate::store::WorkspaceAttachment::Local,
-            None,
-            None,
-            cx,
-        )
-    });
+    let workspace_store = driver.attach_local(cx);
     driver.wait_until(cx, "workspace baseline", |cx| {
         workspace_store.read_with(cx, |store, _| store.baseline_ready())
     });
@@ -730,6 +698,7 @@ pub(in crate::chat) struct ScriptedThread {
     pub(in crate::chat) held_from: usize,
     pub(in crate::chat) status: tcode_protocol::SessionStatus,
     pub(in crate::chat) outgoing: async_channel::Receiver<String>,
+    _link: tcode_client::HostLink,
     _pump: gpui::Task<()>,
 }
 
@@ -782,25 +751,8 @@ impl ScriptedThread {
         );
         meta.id = THREAD.into();
 
-        let (to_host, outgoing) = async_channel::unbounded::<String>();
-        let (incoming, from_host) = async_channel::unbounded::<String>();
-        let link = tcode_client::HostLink::new(to_host, from_host);
-        let pump = cx.background_executor.spawn({
-            let link = link.clone();
-            async move {
-                link.pump().await;
-            }
-        });
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                link,
-                crate::store::WorkspaceAttachment::Local,
-                None,
-                None,
-                cx,
-            )
-        });
-        crate::store::tests::seed_full_scope(&store, &incoming, Vec::new(), cx);
+        let (store, outgoing, incoming, link, pump) =
+            crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
         store.update(cx, |store, cx| store.show_alone(THREAD.into(), cx));
         let mut thread = Self {
             store,
@@ -809,6 +761,7 @@ impl ScriptedThread {
             held_from,
             status,
             outgoing,
+            _link: link,
             _pump: pump,
         };
         thread.event(

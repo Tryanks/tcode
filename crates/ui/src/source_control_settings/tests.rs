@@ -4,8 +4,8 @@ use gpui::{AppContext as _, TestAppContext, VisualTestContext};
 use std::collections::BTreeMap;
 use tcode_core::settings::{HostAccount, TokenCheck};
 use tcode_protocol::{
-    ClientPayload, Command, CommandResponse, EventEnvelope, HostMessage, ServerEvent,
-    SettingsPatch, Topic, decode_client_line, encode_line,
+    ClientPayload, Command, CommandResponse, HostMessage, ServerEvent, SettingsPatch, Topic,
+    decode_client_line, encode_line,
 };
 
 fn status(kind: HostKind, source: Option<CredentialSource>) -> HostStatus {
@@ -81,38 +81,18 @@ struct Remote {
 
 impl Remote {
     fn attach(settings: tcode_core::settings::Settings, cx: &mut TestAppContext) -> Self {
-        cx.update(crate::test_client::init);
-        let (to_host, outgoing) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
-        incoming
-            .try_send(
-                encode_line(&HostMessage::Event(EventEnvelope {
-                    request_id: None,
-                    topic: Topic::Settings,
-                    event: ServerEvent::SettingsSnapshot(settings),
-                }))
-                .unwrap(),
-            )
-            .unwrap();
-        let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-        let link = tcode_client::HostLink::new(to_host, from_host);
-        let pump = link.clone();
-        let pump = cx.background_executor.spawn(async move {
-            pump.pump().await;
-        });
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                link,
-                WorkspaceAttachment::Remote {
-                    host_id: "studio".into(),
-                    host_name: "Studio".into(),
-                },
-                None,
-                None,
-                cx,
-            )
-        });
-        crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
+        let (store, outgoing, incoming, _link, pump) = crate::test_client::scripted_store(
+            WorkspaceAttachment::Remote {
+                host_id: "studio".into(),
+                host_name: "Studio".into(),
+            },
+            cx,
+        );
+        crate::test_client::push_event(
+            &incoming,
+            Topic::Settings,
+            ServerEvent::SettingsSnapshot(settings),
+        );
         Self {
             store,
             outgoing,

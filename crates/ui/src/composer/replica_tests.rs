@@ -38,20 +38,11 @@ fn attach_over(
     SessionStatus,
     tcode_client::HostLink,
 ) {
-    cx.update(crate::test_client::init);
+    let (store, outgoing, incoming, link, pump) =
+        crate::test_client::scripted_store(attachment, cx);
+    pump.detach();
     cx.update(crate::markdown::init);
     let status = crate::store::tests::draft_status();
-    let (to_host, outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let pump = link.clone();
-    cx.background_executor
-        .spawn(async move {
-            pump.pump().await;
-        })
-        .detach();
-    let store = cx.new(|cx| WorkspaceStore::new_attached(link.clone(), attachment, None, None, cx));
-    crate::store::tests::seed_full_scope(&store, &incoming, Vec::new(), cx);
     store.update(cx, |store, cx| {
         store.show_alone(status.session_id.clone(), cx)
     });
@@ -76,14 +67,9 @@ fn composer_on<'a>(
     cx.run_until_parked();
     cx.run_until_parked();
     let store = store.clone();
-    let slot = std::rc::Rc::new(std::cell::OnceCell::new());
-    let view = slot.clone();
-    let (_root, cx) = cx.add_window_view(move |window, cx| {
-        let composer = cx.new(|cx| Composer::new(store, Some(session_id), window, cx));
-        let _ = view.set(composer.clone());
-        gpui_base::Root::new(composer, window, cx)
+    let (composer, cx) = crate::test_client::add_root_view(cx, move |window, cx| {
+        cx.new(|cx| Composer::new(store, Some(session_id), window, cx))
     });
-    let composer: Entity<Composer> = slot.get().unwrap().clone();
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(gpui::size(px(1024.), px(768.)));
     cx.update(|window, cx| {

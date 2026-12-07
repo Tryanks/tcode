@@ -9,6 +9,7 @@ use tcode_protocol::{
 };
 
 use super::*;
+use crate::test_client::{TestHost, paired_host, transport_pair};
 
 mod compact_agent;
 mod docked_panel;
@@ -21,86 +22,26 @@ struct MountedShell {
     states: async_channel::Sender<tcode_client::ConnectionState>,
 }
 
-struct ReturningClient {
+fn returning_client(
     saved: tcode_client::pairing::PairedHost,
-    transports: RefCell<Vec<Transport>>,
-    preferences: RefCell<tcode_client::host::ClientPreferences>,
+    transport: Transport,
+    preferences: tcode_client::host::ClientPreferences,
     machine_exists: bool,
     outbox: Option<std::sync::Arc<dyn tcode_client::outbox::Storage>>,
-}
-
-impl ClientHost for ReturningClient {
-    fn outbox_storage(&self, _: &str) -> Option<std::sync::Arc<dyn tcode_client::outbox::Storage>> {
-        self.outbox.clone()
-    }
-    fn device_name(&self) -> String {
-        "returning phone".into()
-    }
-
-    fn device_id(&self) -> Result<String, tcode_client::host::FileFailure> {
-        Ok("returning-phone".into())
-    }
-
-    fn device_platform(&self) -> Option<String> {
-        None
-    }
-
-    fn load_hosts(
-        &self,
-    ) -> Result<Vec<tcode_client::pairing::PairedHost>, tcode_client::host::FileFailure> {
-        Ok(if self.machine_exists {
-            vec![self.saved.clone()]
+) -> Rc<TestHost> {
+    let mut client = TestHost::named("returning phone", "returning-phone")
+        .with_hosts(if machine_exists {
+            vec![saved.clone()]
         } else {
             Vec::new()
         })
-    }
-
-    fn load_preferences(
-        &self,
-    ) -> Result<tcode_client::host::ClientPreferences, tcode_client::host::FileFailure> {
-        Ok(self.preferences.borrow().clone())
-    }
-
-    fn save_preferences(
-        &self,
-        preferences: &tcode_client::host::ClientPreferences,
-    ) -> Result<(), tcode_client::host::FileFailure> {
-        *self.preferences.borrow_mut() = preferences.clone();
-        Ok(())
-    }
-
-    fn save_hosts(
-        &self,
-        _: &[tcode_client::pairing::PairedHost],
-    ) -> Result<(), tcode_client::host::FileFailure> {
-        Ok(())
-    }
-
-    fn last_host_id(&self) -> Option<String> {
-        Some(self.saved.host_id.clone())
-    }
-
-    fn set_last_host_id(&self, host_id: Option<&str>) {
-        assert_eq!(host_id, Some(self.saved.host_id.as_str()));
-    }
-
-    fn pair(
-        &self,
-        _: tcode_client::pairing::PairInvite,
-        _: Option<std::net::IpAddr>,
-    ) -> tcode_client::host::HostFuture<
-        '_,
-        Result<tcode_client::pairing::PairedHost, tcode_client::pairing::PairError>,
-    > {
-        panic!("a cold start must reuse the saved pairing")
-    }
-
-    fn connect(&self, host: &tcode_client::pairing::PairedHost) -> Transport {
-        assert_eq!(host.host_id, self.saved.host_id);
-        let mut transports = self.transports.borrow_mut();
-        assert!(!transports.is_empty(), "an unexpected connection");
-        transports.remove(0)
-    }
+        .with_preferences(preferences)
+        .with_last_host_id(saved.host_id.clone())
+        .with_transports(vec![transport]);
+    client.expect_host_id = Some(saved.host_id);
+    client.outbox = outbox;
+    client.pair_error = Some("a cold start must reuse the saved pairing");
+    Rc::new(client)
 }
 
 fn mount_restored<'a>(
@@ -110,7 +51,7 @@ fn mount_restored<'a>(
 ) -> (
     Entity<AppShell>,
     MountedShell,
-    Rc<ReturningClient>,
+    Rc<TestHost>,
     &'a mut VisualTestContext,
 ) {
     cx.update(crate::window_seam::force_mobile_layout);
@@ -126,7 +67,7 @@ fn mount_restored_at_width<'a>(
 ) -> (
     Entity<AppShell>,
     MountedShell,
-    Rc<ReturningClient>,
+    Rc<TestHost>,
     &'a mut VisualTestContext,
 ) {
     mount_restored_with_outbox(cx, history, machine_exists, width, panel, None)
@@ -142,56 +83,34 @@ fn mount_restored_with_outbox<'a>(
 ) -> (
     Entity<AppShell>,
     MountedShell,
-    Rc<ReturningClient>,
+    Rc<TestHost>,
     &'a mut VisualTestContext,
 ) {
     cx.update(crate::test_client::init);
-    let (to_host, outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    let (states, state) = async_channel::unbounded();
-    let client = Rc::new(ReturningClient {
-        saved: tcode_client::pairing::PairedHost {
-            host_id: "last-host".into(),
-            name: "Last machine".into(),
-            traverse: Vec::new(),
-            relay: None,
-            addrs: vec!["127.0.0.1:47503".into()],
-            last_connected_unix: Some(1),
-            group_id: None,
-            group_name: None,
-            label: None,
-            space_id: None,
-            space_name: None,
-        },
-        transports: RefCell::new(vec![Transport {
-            originals: None,
-            to_host: to_host.into(),
-            from_host,
-            state,
-            current_host: None,
-        }]),
-        preferences: RefCell::new(tcode_client::host::ClientPreferences {
-            navigation: Some(serde_json::json!({
-                "history": history,
-                "host_id": "last-host",
-                "session_id": "thread-a",
-                "panel": panel
-            })),
-            workspace: Some(tcode_client::host::WorkspacePreference {
-                scope: Some(tcode_client::host::WorkspaceScope::Host {
-                    host_id: "last-host".into(),
-                }),
-                hosts: vec![tcode_client::host::WorkspaceHost {
-                    host_id: "last-host".into(),
-                    collapsed: false,
-                }],
-                left: Vec::new(),
+    let mut saved = paired_host("last-host", "Last machine");
+    saved.addrs = vec!["127.0.0.1:47503".into()];
+    saved.last_connected_unix = Some(1);
+    let (transport, outgoing, incoming, states) = transport_pair();
+    let prefs = tcode_client::host::ClientPreferences {
+        navigation: Some(serde_json::json!({
+            "history": history,
+            "host_id": "last-host",
+            "session_id": "thread-a",
+            "panel": panel
+        })),
+        workspace: Some(tcode_client::host::WorkspacePreference {
+            scope: Some(tcode_client::host::WorkspaceScope::Host {
+                host_id: "last-host".into(),
             }),
-            ..Default::default()
+            hosts: vec![tcode_client::host::WorkspaceHost {
+                host_id: "last-host".into(),
+                collapsed: false,
+            }],
+            left: Vec::new(),
         }),
-        machine_exists,
-        outbox,
-    });
+        ..Default::default()
+    };
+    let client = returning_client(saved, transport, prefs, machine_exists, outbox);
     let setup_client = client.clone();
     cx.update(|cx| {
         cx.set_global(crate::remote::ClientAttachment::new(
@@ -232,108 +151,13 @@ fn mount_restored_with_outbox<'a>(
     )
 }
 
-struct WorkspaceClient {
-    saved: RefCell<Vec<tcode_client::pairing::PairedHost>>,
-    transports: RefCell<HashMap<String, Vec<Transport>>>,
-    preferences: RefCell<tcode_client::host::ClientPreferences>,
-    last_host_id: RefCell<Option<String>>,
-    pairs: RefCell<Option<tcode_client::pairing::PairedHost>>,
-    watchers: RefCell<Vec<async_channel::Sender<()>>>,
-}
-
-impl ClientHost for WorkspaceClient {
-    fn device_name(&self) -> String {
-        "tablet".into()
-    }
-
-    fn device_id(&self) -> Result<String, tcode_client::host::FileFailure> {
-        Ok("tablet".into())
-    }
-
-    fn device_platform(&self) -> Option<String> {
-        None
-    }
-
-    fn load_preferences(
-        &self,
-    ) -> Result<tcode_client::host::ClientPreferences, tcode_client::host::FileFailure> {
-        Ok(self.preferences.borrow().clone())
-    }
-
-    fn save_preferences(
-        &self,
-        preferences: &tcode_client::host::ClientPreferences,
-    ) -> Result<(), tcode_client::host::FileFailure> {
-        *self.preferences.borrow_mut() = preferences.clone();
-        Ok(())
-    }
-
-    fn load_hosts(
-        &self,
-    ) -> Result<Vec<tcode_client::pairing::PairedHost>, tcode_client::host::FileFailure> {
-        Ok(self.saved.borrow().clone())
-    }
-
-    fn save_hosts(
-        &self,
-        hosts: &[tcode_client::pairing::PairedHost],
-    ) -> Result<(), tcode_client::host::FileFailure> {
-        *self.saved.borrow_mut() = hosts.to_vec();
-        for watcher in self.watchers.borrow().iter() {
-            let _ = watcher.try_send(());
-        }
-        Ok(())
-    }
-
-    fn saved_hosts_changes(&self) -> Option<async_channel::Receiver<()>> {
-        let (watcher, changes) = async_channel::unbounded();
-        self.watchers.borrow_mut().push(watcher);
-        Some(changes)
-    }
-
-    fn last_host_id(&self) -> Option<String> {
-        self.last_host_id.borrow().clone()
-    }
-
-    fn set_last_host_id(&self, host_id: Option<&str>) {
-        *self.last_host_id.borrow_mut() = host_id.map(str::to_owned);
-    }
-
-    fn pair(
-        &self,
-        _: tcode_client::pairing::PairInvite,
-        _: Option<std::net::IpAddr>,
-    ) -> tcode_client::host::HostFuture<
-        '_,
-        Result<tcode_client::pairing::PairedHost, tcode_client::pairing::PairError>,
-    > {
-        let paired = self
-            .pairs
-            .borrow_mut()
-            .take()
-            .expect("an invitation expected");
-        Box::pin(async move { Ok(paired) })
-    }
-
-    fn connect(&self, host: &tcode_client::pairing::PairedHost) -> Transport {
-        let mut transports = self.transports.borrow_mut();
-        let offered = transports.entry(host.host_id.clone()).or_default();
-        assert!(
-            !offered.is_empty(),
-            "an unexpected connection to {}",
-            host.host_id
-        );
-        offered.remove(0)
-    }
-}
-
 struct WorkspaceHost {
     host: MountedShell,
     wakes: async_channel::Receiver<tcode_client::recovery::Wake>,
 }
 
 impl WorkspaceHost {
-    fn offer(client: &WorkspaceClient, host_id: &str, cx: &mut TestAppContext) -> Self {
+    fn offer(client: &TestHost, host_id: &str, cx: &mut TestAppContext) -> Self {
         let (to_host, requests) = tcode_client::outgoing::channel();
         let (forward, outgoing) = async_channel::unbounded();
         let (incoming, from_host) = async_channel::unbounded();
@@ -351,18 +175,16 @@ impl WorkspaceHost {
                 }
             })
             .detach();
-        client
-            .transports
-            .borrow_mut()
-            .entry(host_id.into())
-            .or_default()
-            .push(Transport {
+        client.offer_transport(
+            host_id,
+            Transport {
                 originals: None,
                 to_host,
                 from_host,
                 state,
                 current_host: None,
-            });
+            },
+        );
         Self {
             host: MountedShell {
                 outgoing,
@@ -431,19 +253,11 @@ impl WorkspaceHost {
 }
 
 fn saved_machine(host_id: &str, group: bool) -> tcode_client::pairing::PairedHost {
-    tcode_client::pairing::PairedHost {
-        host_id: host_id.into(),
-        name: host_id.into(),
-        traverse: Vec::new(),
-        relay: None,
-        addrs: vec!["127.0.0.1:47503".into()],
-        last_connected_unix: None,
-        group_id: group.then(|| "group".into()),
-        group_name: group.then(|| "Home".into()),
-        label: None,
-        space_id: None,
-        space_name: None,
-    }
+    let mut host = paired_host(host_id, host_id);
+    host.addrs = vec!["127.0.0.1:47503".into()];
+    host.group_id = group.then(|| "group".into());
+    host.group_name = group.then(|| "Home".into());
+    host
 }
 
 fn mount_workspace(
@@ -454,19 +268,16 @@ fn mount_workspace(
 ) -> (
     Entity<AppShell>,
     HashMap<HostKey, WorkspaceHost>,
-    Rc<WorkspaceClient>,
+    Rc<TestHost>,
     &mut VisualTestContext,
 ) {
     cx.update(crate::test_client::init);
     cx.update(crate::window_seam::force_mobile_layout);
-    let client = Rc::new(WorkspaceClient {
-        saved: RefCell::new(saved.clone()),
-        transports: RefCell::default(),
-        preferences: RefCell::new(preferences),
-        last_host_id: RefCell::default(),
-        pairs: RefCell::default(),
-        watchers: RefCell::default(),
-    });
+    let client = Rc::new(
+        TestHost::named("tablet", "tablet")
+            .with_hosts(saved.clone())
+            .with_preferences(preferences),
+    );
     let hosts: HashMap<HostKey, WorkspaceHost> = saved
         .iter()
         .map(|host| {
@@ -530,11 +341,11 @@ const INVITATION: &str = "tcode://pair?v=3&id=a5f3c6ea6ba6c5c5d0c4e2b7a5f3c6ea6b
 
 fn pair_with(
     shell: &Entity<AppShell>,
-    client: &WorkspaceClient,
+    client: &TestHost,
     admitted: tcode_client::pairing::PairedHost,
     cx: &mut VisualTestContext,
 ) {
-    *client.pairs.borrow_mut() = Some(admitted);
+    client.set_next_pair(admitted);
     if shell.read_with(cx, |shell, cx| shell.destination(cx)) != Destination::Pair {
         shell.update(cx, |shell, cx| shell.go(Destination::Pair, cx));
     }
@@ -1857,23 +1668,7 @@ fn session_status(session: &str, cwd: &std::path::Path) -> tcode_protocol::Sessi
         terminal_open: false,
         terminal_height: 240.,
         delivery_in_flight: None,
-        activity: tcode_protocol::SessionActivity {
-            working: false,
-            turn_running: false,
-            background: Default::default(),
-            unsettled: 0,
-            wakes: Default::default(),
-            waiting_for_approval: false,
-            waiting_for_input: false,
-            asking: Vec::new(),
-            settle_blocked: false,
-            failed: false,
-            unread: false,
-            last_activity_at: None,
-            fork: tcode_protocol::ForkAvailability::Available,
-            agent: None,
-            latest_activity: None,
-        },
+        activity: crate::test_client::session_activity(),
         preparing_turn: false,
         stopping: false,
         stopping_since: None,
@@ -2238,9 +2033,7 @@ fn answer_query(
     id: u64,
     result: Result<tcode_protocol::QueryResponse, tcode_protocol::ProtocolError>,
 ) {
-    host.incoming
-        .try_send(encode_line(&HostMessage::QueryResult { id, result }).unwrap())
-        .unwrap();
+    crate::test_client::push_query(&host.incoming, id, result);
 }
 
 fn answer_git_diff(host: &MountedShell, id: u64, diff: &tcode_protocol::GitDiffResult) {

@@ -1584,9 +1584,8 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         use tcode_protocol::{EventEnvelope, HostMessage, IndexSnapshot, ServerEvent, Topic};
-        cx.update(crate::test_client::init);
-        let (to_host, requests) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
+        let (store, requests, incoming, _link, _pump) =
+            crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
         let project = |id: &str, quick: bool| {
             let mut project = tcode_core::project::Project::from_root(format!("/{id}").into());
             project.id = id.into();
@@ -1624,22 +1623,6 @@ mod tests {
                 ],
             })))
             .unwrap();
-        let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-        let link = tcode_client::HostLink::new(to_host, from_host);
-        let pump_link = link.clone();
-        let _pump = cx.background_executor.spawn(async move {
-            pump_link.pump().await;
-        });
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                link,
-                crate::store::WorkspaceAttachment::Local,
-                None,
-                None,
-                cx,
-            )
-        });
-        crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
         let palette_store = store.clone();
         let (harness, cx) = cx.add_window_view(move |window, cx| {
             PaletteHarness::new(palette_store.clone(), window, cx)
@@ -1710,21 +1693,8 @@ mod tests {
     fn switching_language_relocalizes_the_query_placeholder(cx: &mut TestAppContext) {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
         crate::settings::apply_locale(Some(crate::LANGUAGE_SIMPLIFIED_CHINESE));
-        cx.update(crate::test_client::init);
-        let (to_host, _outgoing) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
-        let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-        let link = tcode_client::HostLink::new(to_host, from_host);
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                link,
-                crate::store::WorkspaceAttachment::Local,
-                None,
-                None,
-                cx,
-            )
-        });
-        crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
+        let (store, _outgoing, _incoming, _link, _pump) =
+            crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
         let (harness, cx) =
             cx.add_window_view(move |window, cx| PaletteHarness::new(store, window, cx));
         let (palette, window_state) = harness.read_with(cx, |harness, _| {

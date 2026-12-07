@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::future::Future as _;
 
 use gpui::{TestAppContext, VisualTestContext};
 use tcode_protocol::{
@@ -31,9 +30,7 @@ impl Holder {
         self.incoming
             .try_send(tcode_protocol::encode_line(&message).unwrap())
             .unwrap();
-        let mut pump = std::pin::pin!(self.link.pump());
-        let mut task = std::task::Context::from_waker(std::task::Waker::noop());
-        assert!(pump.as_mut().poll(&mut task).is_pending());
+        crate::test_client::poll_link(&self.link);
         cx.run_until_parked();
         crate::test_frames::draw_settled(cx);
     }
@@ -134,39 +131,25 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
 fn holder_window(
     cx: &mut TestAppContext,
 ) -> (Entity<WorkspaceStore>, Holder, &mut VisualTestContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let (store, outgoing, incoming, link) = crate::test_client::manual_store(
+        WorkspaceAttachment::Remote {
+            host_id: "home".into(),
+            host_name: "Home".into(),
+        },
+        cx,
+    );
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     cx.update(|cx| {
-        crate::test_client::init(cx);
         crate::shortcut::init(cx);
         cx.set_reduce_motion(true);
     });
-    let (to_host, outgoing) = async_channel::unbounded();
-    let (incoming, from_host) = async_channel::unbounded();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            link.clone(),
-            WorkspaceAttachment::Remote {
-                host_id: "home".into(),
-                host_name: "Home".into(),
-            },
-            None,
-            None,
-            cx,
-        )
-    });
-    crate::store::tests::seed_full_scope(&store, &incoming, vec![], cx);
     let holder = Holder {
         link,
         incoming,
         outgoing,
         unanswered: RefCell::default(),
     };
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let body = cx.new(|_| Body);
-        gpui_base::Root::new(body, window, cx)
-    });
+    let (_, cx) = crate::test_client::add_root_view(cx, |_, cx| cx.new(|_| Body));
     holder.send(
         HostMessage::Event(EventEnvelope {
             request_id: None,

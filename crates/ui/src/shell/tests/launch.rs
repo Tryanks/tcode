@@ -24,34 +24,16 @@ fn pending_outbox_overrides_desktop_launch_without_a_snapshot(cx: &mut TestAppCo
     }
     cx.update(crate::test_client::init);
     cx.update(crate::markdown::init);
-    let (to_host, _outgoing) = async_channel::unbounded();
-    let (_incoming, from_host) = async_channel::unbounded();
-    let (_state_tx, state) = async_channel::unbounded();
-    let client = Rc::new(ReturningClient {
-        saved: tcode_client::pairing::PairedHost {
-            host_id: "pending-host".into(),
-            name: "Pending host".into(),
-            traverse: Vec::new(),
-            relay: None,
-            addrs: vec!["127.0.0.1:48442".into()],
-            last_connected_unix: None,
-            group_id: None,
-            group_name: None,
-            label: None,
-            space_id: None,
-            space_name: None,
-        },
-        transports: RefCell::new(vec![Transport {
-            originals: None,
-            to_host: to_host.into(),
-            from_host,
-            state,
-            current_host: None,
-        }]),
-        preferences: RefCell::new(Default::default()),
-        machine_exists: true,
-        outbox: Some(std::sync::Arc::new(SavedOutbox)),
-    });
+    let (transport, _, _, _) = transport_pair();
+    let mut saved = paired_host("pending-host", "Pending host");
+    saved.addrs = vec!["127.0.0.1:48442".into()];
+    let client = returning_client(
+        saved,
+        transport,
+        Default::default(),
+        true,
+        Some(std::sync::Arc::new(SavedOutbox)),
+    );
     cx.update(|cx| crate::test_client::attach(client, true, cx));
     let (shell, cx) = cx.add_window_view(|window, cx| {
         let state = cx.new(|_| WindowState::default());
@@ -589,7 +571,7 @@ fn a_restored_thread_leaves_the_checkpoint_only_while_its_content_loads(cx: &mut
         host: HostKey::Remote("last-host".into()),
         session_id: "thread-a".into(),
     };
-    let next_launch_opens = |client: &ReturningClient| {
+    let next_launch_opens = |client: &TestHost| {
         let saved = client.load_preferences().unwrap().navigation.unwrap();
         NavigationSnapshot::from_preferences(saved).unwrap().thread
     };
@@ -763,7 +745,7 @@ fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens(
     cx.simulate_click(back.center(), gpui::Modifiers::default());
     assert_on_empty_root(cx);
 
-    let saved = client.saved.clone();
+    let saved = client.hosts.borrow()[0].clone();
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             shell.open_host(AttachmentTarget::Remote(Box::new(saved)), window, cx)
