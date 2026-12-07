@@ -1,11 +1,78 @@
 use super::*;
-use gpui::{TestAppContext, VisualTestContext};
+use crate::test_client::ScriptedHost;
+use crate::test_frames::{draw_settled, resize, tap};
+use gpui::TestAppContext;
 use tcode_protocol::{
-    ClientPayload, HostMessage, PullRequestCapabilities, PullRequestComment, PullRequestPatch,
-    Query, QueryResponse, decode_client_line, encode_line,
+    PullRequestCapabilities, PullRequestComment, PullRequestPatch, Query, QueryResponse,
+    ServerEvent, Topic,
 };
 
 const HEAD: &str = "2222222222222222222222222222222222222222";
+
+struct Mounted<'a> {
+    host: ScriptedHost,
+    view: Entity<PullRequestView>,
+    cx: &'a mut gpui::VisualTestContext,
+}
+
+impl Mounted<'_> {
+    fn reads(&self) -> Vec<(u64, PullRequestRead)> {
+        self.host
+            .queries()
+            .into_iter()
+            .filter_map(|(id, query)| match query {
+                Query::PullRequest { read, .. } => Some((id, read)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn answer(&self, id: u64, response: PullRequestReadResponse, fresh_for: u64) {
+        self.host.reply_query(
+            id,
+            Ok(QueryResponse::PullRequest {
+                response: Box::new(response),
+                fresh_for,
+            }),
+        );
+    }
+
+    fn answer_other(&self, id: u64, read: PullRequestRead, fresh_for: u64) {
+        let response = match read {
+            PullRequestRead::Conversation => {
+                PullRequestReadResponse::Conversation(Box::new(conversation()))
+            }
+            PullRequestRead::ViewedFiles => {
+                PullRequestReadResponse::ViewedFiles(PullRequestViewedFiles {
+                    files: Vec::new(),
+                    complete: true,
+                })
+            }
+            read => panic!("unexpected read {read:?}"),
+        };
+        self.answer(id, response, fresh_for);
+    }
+}
+
+fn pr_session(
+    provider: agent::ProviderKind,
+    source: PullRequestSource,
+    snapshot: Option<tcode_core::pull_request::PullRequestSnapshot>,
+) -> tcode_core::project::SessionMeta {
+    let mut meta = tcode_core::project::SessionMeta::new(provider, "/tmp/tcode-pr".into(), None);
+    meta.id = "session".into();
+    meta.pull_requests = vec![ThreadPullRequestLink {
+        key: PullRequestKey::new("github.com", "octo/repo", 7),
+        url: "https://github.com/octo/repo/pull/7".into(),
+        source,
+        linked_at: None,
+        snapshot,
+        stack: Default::default(),
+        sync_error: None,
+        watch: None,
+    }];
+    meta
+}
 
 fn files(range: std::ops::Range<usize>, next_cursor: Option<&str>) -> PullRequestFiles {
     PullRequestFiles {
@@ -28,40 +95,6 @@ fn files(range: std::ops::Range<usize>, next_cursor: Option<&str>) -> PullReques
     }
 }
 
-fn reads(requests: &async_channel::Receiver<String>) -> Vec<(u64, PullRequestRead)> {
-    std::iter::from_fn(|| requests.try_recv().ok())
-        .map(|line| decode_client_line(&line).unwrap())
-        .filter_map(|request| match request.payload {
-            ClientPayload::Query(Query::PullRequest { read, .. }) => Some((request.id, read)),
-            _ => None,
-        })
-        .collect()
-}
-
-fn answer(
-    incoming: &async_channel::Sender<String>,
-    id: u64,
-    response: PullRequestReadResponse,
-    fresh_for: u64,
-) {
-    crate::test_client::push_query(
-        incoming,
-        id,
-        Ok(QueryResponse::PullRequest {
-            response: Box::new(response),
-            fresh_for,
-        }),
-    );
-}
-
-struct Mounted<'a> {
-    view: Entity<PullRequestView>,
-    requests: async_channel::Receiver<String>,
-    incoming: async_channel::Sender<String>,
-    _pump: gpui::Task<()>,
-    cx: &'a mut VisualTestContext,
-}
-
 struct PhonePage(Entity<PullRequestView>);
 impl Render for PhonePage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -82,91 +115,58 @@ impl Render for PhonePage {
 #[gpui::test]
 fn the_phone_navigation_menu_delivers_its_link_action(cx: &mut TestAppContext) {
     use gpui::VisualContext as _;
-    let Mounted {
-        view,
-        requests,
-        incoming,
-        _pump,
-        cx,
-    } = mount(cx);
-    let store = view.read_with(cx, |view, _| view.store.clone());
-    let mut meta = tcode_core::project::SessionMeta::new(
+    let Mounted { host, view, cx } = mount(cx);
+    let session = pr_session(
         agent::ProviderKind::Codex,
-        "/tmp/tcode-pr".into(),
+        PullRequestSource::Dismissed,
         None,
     );
-    meta.id = "session".into();
-    meta.pull_requests = vec![ThreadPullRequestLink {
-        key: PullRequestKey::new("github.com", "octo/repo", 7),
-        url: "https://github.com/octo/repo/pull/7".into(),
-        source: PullRequestSource::Dismissed,
-        linked_at: None,
-        snapshot: None,
-        stack: Default::default(),
-        sync_error: None,
-        watch: None,
-    }];
-    incoming
-        .try_send(
-            encode_line(&HostMessage::Event(tcode_protocol::EventEnvelope {
-                request_id: None,
-                topic: tcode_protocol::Topic::Index,
-                event: tcode_protocol::ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
-                    summary: Default::default(),
-                    sessions: vec![meta],
-                    projects: Vec::new(),
-                }),
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-    crate::test_frames::draw_settled(cx);
+    host.push(
+        Topic::Index,
+        ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
+            summary: Default::default(),
+            sessions: vec![session],
+            projects: Vec::new(),
+        }),
+    );
+    draw_settled(cx);
     cx.run_until_parked();
-    store.update(cx, |store, cx| store.show_alone("session".into(), cx));
+    host.store
+        .update(cx, |store, cx| store.show_alone("session".into(), cx));
     view.update(cx, |view, cx| {
         view.window_state
             .update(cx, |state, cx| state.set_compact(true, cx))
     });
     cx.replace_root_view(|_, _| PhonePage(view.clone()));
-    cx.simulate_resize(gpui::size(px(393.), px(852.)));
-    crate::test_frames::draw_settled(cx);
-    let touch = |cx: &mut VisualTestContext, phase, position| {
-        cx.simulate_event(gpui::TouchEvent {
-            id: gpui::TouchId(1),
-            phase,
-            position,
-            predicted_position: None,
-            force: None,
-        });
-        crate::test_frames::draw_settled(cx);
-    };
+    resize(cx, 393., 852.);
+    draw_settled(cx);
     let more = cx.debug_bounds("phone-action-1").unwrap().center();
-    touch(cx, gpui::TouchPhase::Started, more);
-    touch(cx, gpui::TouchPhase::Ended, more);
+    tap(cx, 1, more);
+    draw_settled(cx);
     let link = cx
         .debug_bounds("menu-item-3")
         .expect("link menu item")
         .center();
-    touch(cx, gpui::TouchPhase::Started, link);
-    touch(cx, gpui::TouchPhase::Ended, link);
-    let commands: Vec<_> = std::iter::from_fn(|| requests.try_recv().ok())
-        .map(|line| decode_client_line(&line).unwrap().payload)
-        .filter_map(|payload| match payload {
-            ClientPayload::Command(command) => Some(command),
-            _ => None,
-        })
-        .collect();
-    assert!(commands.iter().any(|command| matches!(command, Command::LinkPullRequest { session_id, .. } if session_id == "session")), "phone menu must send a link command: {commands:?}");
+    tap(cx, 1, link);
+    draw_settled(cx);
+    let commands = host.commands();
+    assert!(
+        commands.iter().any(|(_, command)| matches!(
+            command,
+            tcode_protocol::Command::LinkPullRequest { session_id, .. } if session_id == "session"
+        )),
+        "phone menu must send a link command: {commands:?}"
+    );
 }
 
 fn mount(cx: &mut TestAppContext) -> Mounted<'_> {
-    let (store, requests, incoming, _link, pump) =
-        crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
+    let host = ScriptedHost::local(cx);
     cx.update(crate::markdown::init);
     let window_state = cx.new(|_| WindowState::default());
+    let store = host.store.clone();
     let (view, cx) =
-        cx.add_window_view(|_, cx| PullRequestView::new(store.clone(), window_state.clone(), cx));
-    cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+        cx.add_window_view(|_, cx| PullRequestView::new(store, window_state.clone(), cx));
+    resize(cx, 1200., 800.);
     view.update(cx, |view, cx| {
         view.show(
             "session".into(),
@@ -174,14 +174,8 @@ fn mount(cx: &mut TestAppContext) -> Mounted<'_> {
             cx,
         )
     });
-    crate::test_frames::draw_settled(cx);
-    Mounted {
-        view,
-        requests,
-        incoming,
-        _pump: pump,
-        cx,
-    }
+    draw_settled(cx);
+    Mounted { host, view, cx }
 }
 
 fn conversation() -> PullRequestConversation {
@@ -209,59 +203,30 @@ fn conversation() -> PullRequestConversation {
     }
 }
 
-fn answer_other(
-    incoming: &async_channel::Sender<String>,
-    id: u64,
-    read: PullRequestRead,
-    fresh_for: u64,
-) {
-    let response = match read {
-        PullRequestRead::Conversation => {
-            PullRequestReadResponse::Conversation(Box::new(conversation()))
-        }
-        PullRequestRead::ViewedFiles => {
-            PullRequestReadResponse::ViewedFiles(PullRequestViewedFiles {
-                files: Vec::new(),
-                complete: true,
-            })
-        }
-        read => panic!("unexpected read {read:?}"),
-    };
-    answer(incoming, id, response, fresh_for);
-}
-
 #[gpui::test]
 fn an_expiry_reread_keeps_the_pages_read_after_page_one_and_the_scroll(cx: &mut TestAppContext) {
-    let Mounted {
-        view,
-        requests,
-        incoming,
-        _pump,
-        cx,
-    } = mount(cx);
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let m = mount(cx);
+    m.cx.update(|_, cx| cx.set_reduce_motion(true));
     let later = 3600;
-    let mut reread = None;
-    for (id, read) in reads(&requests) {
+    for (id, read) in m.reads() {
         match read {
-            PullRequestRead::Files { cursor: None } => answer(
-                &incoming,
+            PullRequestRead::Files { cursor: None } => m.answer(
                 id,
                 PullRequestReadResponse::Files(files(0..100, Some("2"))),
                 0,
             ),
-            read => answer_other(&incoming, id, read, later),
+            read => m.answer_other(id, read, later),
         }
     }
-    crate::test_frames::draw_settled(cx);
-    for (id, read) in reads(&requests) {
-        assert_eq!(read, PullRequestRead::Files { cursor: None });
-        reread = Some(id);
-    }
-    let reread = reread.expect("an expired page 1 is read again");
+    draw_settled(m.cx);
+    let reread = m
+        .reads()
+        .into_iter()
+        .find_map(|(id, read)| (read == PullRequestRead::Files { cursor: None }).then_some(id))
+        .expect("an expired page 1 is read again");
 
-    let scroll_to = |cx: &mut VisualTestContext, file: usize| {
-        view.update(cx, |view, cx| {
+    let scroll_to = |cx: &mut gpui::VisualTestContext, file: usize| {
+        m.view.update(cx, |view, cx| {
             view.page()
                 .unwrap()
                 .files_view
@@ -271,10 +236,10 @@ fn an_expiry_reread_keeps_the_pages_read_after_page_one_and_the_scroll(cx: &mut 
                 .scroll_to_file(file, cx);
             cx.notify();
         });
-        crate::test_frames::draw_settled(cx);
+        draw_settled(cx);
     };
-    scroll_to(cx, 95);
-    let page_two = reads(&requests);
+    scroll_to(m.cx, 95);
+    let page_two = m.reads();
     assert_eq!(
         page_two.iter().map(|(_, read)| read).collect::<Vec<_>>(),
         [&PullRequestRead::Files {
@@ -282,7 +247,7 @@ fn an_expiry_reread_keeps_the_pages_read_after_page_one_and_the_scroll(cx: &mut 
         }],
         "nearing the end of page 1 reads page 2"
     );
-    view.update(cx, |view, cx| {
+    m.view.update(m.cx, |view, cx| {
         view.page()
             .unwrap()
             .files_view
@@ -293,52 +258,41 @@ fn an_expiry_reread_keeps_the_pages_read_after_page_one_and_the_scroll(cx: &mut 
             .scroll_by(px(7.));
         cx.notify();
     });
-    crate::test_frames::draw_settled(cx);
-    let before_append = view.read_with(cx, |view, _| {
-        view.page()
-            .unwrap()
-            .files_view
-            .list
-            .as_ref()
-            .unwrap()
-            .unified_list
-            .logical_scroll_top()
-    });
-    answer(
-        &incoming,
+    draw_settled(m.cx);
+    let top_of = |cx: &mut gpui::VisualTestContext| {
+        m.view.read_with(cx, |view, _| {
+            view.page()
+                .unwrap()
+                .files_view
+                .list
+                .as_ref()
+                .unwrap()
+                .unified_list
+                .logical_scroll_top()
+        })
+    };
+    let before_append = top_of(m.cx);
+    m.answer(
         page_two[0].0,
         PullRequestReadResponse::Files(files(100..150, None)),
         later,
     );
-    crate::test_frames::draw_settled(cx);
-    let after_append = view.read_with(cx, |view, _| {
-        view.page()
-            .unwrap()
-            .files_view
-            .list
-            .as_ref()
-            .unwrap()
-            .unified_list
-            .logical_scroll_top()
-    });
+    draw_settled(m.cx);
+    let after_append = top_of(m.cx);
     assert_eq!(
-        after_append.item_ix, before_append.item_ix,
-        "paging keeps the same source row"
+        (after_append.item_ix, after_append.offset_in_item),
+        (before_append.item_ix, before_append.offset_in_item),
+        "paging keeps the same source row and exact offset"
     );
-    assert_eq!(
-        after_append.offset_in_item, before_append.offset_in_item,
-        "paging keeps the exact offset within the row"
-    );
-    scroll_to(cx, 120);
+    scroll_to(m.cx, 120);
 
-    answer(
-        &incoming,
+    m.answer(
         reread,
         PullRequestReadResponse::Files(files(0..100, Some("2"))),
         later,
     );
-    crate::test_frames::draw_settled(cx);
-    view.update(cx, |view, _| {
+    draw_settled(m.cx);
+    m.view.update(m.cx, |view, _| {
         let page = view.page().unwrap();
         let held = page.files.data.as_ref().unwrap();
         assert_eq!(
@@ -352,46 +306,38 @@ fn an_expiry_reread_keeps_the_pages_read_after_page_one_and_the_scroll(cx: &mut 
             "and the reader's place in them"
         );
     });
-    assert!(reads(&requests).is_empty());
+    assert!(m.reads().is_empty());
 }
 
 #[gpui::test]
 fn a_reread_with_a_new_comment_keeps_the_readers_place(cx: &mut TestAppContext) {
-    let Mounted {
-        view,
-        requests,
-        incoming,
-        _pump,
-        cx,
-    } = mount(cx);
+    let m = mount(cx);
     let with_comments = |count: usize| {
-        let mut conversation = conversation();
-        conversation.comments = (0..count)
+        let mut conv = conversation();
+        conv.comments = (0..count)
             .map(|index| PullRequestComment {
                 id: format!("C_{index}"),
                 body: format!("Comment {index}"),
                 created_at: format!("2026-10-02T00:00:{index:02}Z"),
-                ..conversation.description.clone()
+                ..conv.description.clone()
             })
             .collect();
-        PullRequestReadResponse::Conversation(Box::new(conversation))
+        PullRequestReadResponse::Conversation(Box::new(conv))
     };
     let later = 3600;
-    for (id, read) in reads(&requests) {
+    for (id, read) in m.reads() {
         match read {
-            PullRequestRead::Conversation => answer(&incoming, id, with_comments(40), 0),
-            PullRequestRead::Files { cursor: None } => answer(
-                &incoming,
-                id,
-                PullRequestReadResponse::Files(files(0..1, None)),
-                later,
-            ),
-            read => answer_other(&incoming, id, read, later),
+            PullRequestRead::Conversation => m.answer(id, with_comments(40), 0),
+            PullRequestRead::Files { cursor: None } => {
+                m.answer(id, PullRequestReadResponse::Files(files(0..1, None)), later)
+            }
+            read => m.answer_other(id, read, later),
         }
     }
-    view.update(cx, |view, cx| view.select_tab(Tab::Conversation, cx));
-    crate::test_frames::draw_settled(cx);
-    view.update(cx, |view, cx| {
+    m.view
+        .update(m.cx, |view, cx| view.select_tab(Tab::Conversation, cx));
+    draw_settled(m.cx);
+    m.view.update(m.cx, |view, cx| {
         view.page()
             .unwrap()
             .conversation_view
@@ -399,9 +345,9 @@ fn a_reread_with_a_new_comment_keeps_the_readers_place(cx: &mut TestAppContext) 
             .scroll_by(px(1500.));
         cx.notify();
     });
-    crate::test_frames::draw_settled(cx);
-    let top = |cx: &mut VisualTestContext| {
-        view.read_with(cx, |view, _| {
+    draw_settled(m.cx);
+    let top = |cx: &mut gpui::VisualTestContext| {
+        m.view.read_with(cx, |view, _| {
             view.page()
                 .unwrap()
                 .conversation_view
@@ -409,15 +355,16 @@ fn a_reread_with_a_new_comment_keeps_the_readers_place(cx: &mut TestAppContext) 
                 .logical_scroll_top()
         })
     };
-    let before = top(cx);
+    let before = top(m.cx);
     assert!(before.item_ix > 0, "the reader scrolled into the comments");
-    let reread = reads(&requests)
+    let (reread, _) = m
+        .reads()
         .into_iter()
         .find(|(_, read)| *read == PullRequestRead::Conversation)
         .expect("an expired conversation is read again");
-    answer(&incoming, reread.0, with_comments(41), later);
-    crate::test_frames::draw_settled(cx);
-    let after = top(cx);
+    m.answer(reread, with_comments(41), later);
+    draw_settled(m.cx);
+    let after = top(m.cx);
     assert_eq!(
         (after.item_ix, after.offset_in_item),
         (before.item_ix, before.offset_in_item),
@@ -432,17 +379,12 @@ fn the_labels_row_is_absent_where_the_host_has_no_labels(cx: &mut TestAppContext
         (false, false, false),
         (false, true, true),
     ] {
-        let Mounted {
-            view,
-            requests,
-            incoming,
-            _pump,
-            cx,
-        } = mount(cx);
+        let m = mount(cx);
         let later = 3600;
-        for (id, read) in reads(&requests) {
-            let response = match read {
-                PullRequestRead::Conversation => {
+        for (id, read) in m.reads() {
+            match read {
+                PullRequestRead::Conversation => m.answer(
+                    id,
                     PullRequestReadResponse::Conversation(Box::new(PullRequestConversation {
                         reviewers: vec![tcode_protocol::PullRequestReviewerState {
                             reviewer: tcode_protocol::PullRequestReviewer {
@@ -467,24 +409,22 @@ fn the_labels_row_is_absent_where_the_host_has_no_labels(cx: &mut TestAppContext
                             ..PullRequestCapabilities::ALL
                         },
                         ..conversation()
-                    }))
-                }
+                    })),
+                    later,
+                ),
                 PullRequestRead::Files { cursor: None } => {
-                    PullRequestReadResponse::Files(files(0..1, None))
+                    m.answer(id, PullRequestReadResponse::Files(files(0..1, None)), later)
                 }
-                read => {
-                    answer_other(&incoming, id, read, later);
-                    continue;
-                }
-            };
-            answer(&incoming, id, response, later);
+                read => m.answer_other(id, read, later),
+            }
         }
-        crate::test_frames::draw_settled(cx);
-        view.update(cx, |view, cx| view.select_tab(Tab::Conversation, cx));
-        crate::test_frames::draw_settled(cx);
-        assert!(cx.debug_bounds("pr-meta-reviewers").is_some());
+        draw_settled(m.cx);
+        m.view
+            .update(m.cx, |view, cx| view.select_tab(Tab::Conversation, cx));
+        draw_settled(m.cx);
+        assert!(m.cx.debug_bounds("pr-meta-reviewers").is_some());
         assert_eq!(
-            cx.debug_bounds("pr-meta-labels").is_some(),
+            m.cx.debug_bounds("pr-meta-labels").is_some(),
             shown,
             "labels offered: {labels}, applied: {applied}"
         );
@@ -494,25 +434,11 @@ fn the_labels_row_is_absent_where_the_host_has_no_labels(cx: &mut TestAppContext
 #[gpui::test]
 fn a_snapshot_without_a_file_count_labels_the_files_tab_without_one(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let Mounted {
-        view,
-        requests,
-        incoming,
-        _pump,
-        cx,
-    } = mount(cx);
-    let mut meta = tcode_core::project::SessionMeta::new(
+    let m = mount(cx);
+    let session = pr_session(
         agent::ProviderKind::ClaudeCode,
-        "/tmp/tcode-pr".into(),
-        None,
-    );
-    meta.id = "session".into();
-    meta.pull_requests = vec![ThreadPullRequestLink {
-        key: PullRequestKey::new("github.com", "octo/repo", 7),
-        url: "https://github.com/octo/repo/pull/7".into(),
-        source: PullRequestSource::Manual,
-        linked_at: None,
-        snapshot: Some(tcode_core::pull_request::PullRequestSnapshot {
+        PullRequestSource::Manual,
+        Some(tcode_core::pull_request::PullRequestSnapshot {
             state: PullRequestState::Open,
             title: "Change".into(),
             head_branch: "feature".into(),
@@ -530,44 +456,34 @@ fn a_snapshot_without_a_file_count_labels_the_files_tab_without_one(cx: &mut Tes
             checks_state: None,
             mergeability: Mergeability::Unknown,
         }),
-        stack: Default::default(),
-        sync_error: None,
-        watch: None,
-    }];
-    incoming
-        .try_send(
-            encode_line(&HostMessage::Event(tcode_protocol::EventEnvelope {
-                request_id: None,
-                topic: tcode_protocol::Topic::Index,
-                event: tcode_protocol::ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
-                    summary: Default::default(),
-                    sessions: vec![meta],
-                    projects: Vec::new(),
-                }),
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-    crate::test_frames::draw_settled(cx);
-    cx.run_until_parked();
-    crate::test_frames::draw_settled(cx);
-    let label = |cx: &mut VisualTestContext| view.read_with(cx, |view, cx| view.files_label(cx));
-    assert_eq!(label(cx), "Files");
+    );
+    m.host.push(
+        Topic::Index,
+        ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
+            summary: Default::default(),
+            sessions: vec![session],
+            projects: Vec::new(),
+        }),
+    );
+    draw_settled(m.cx);
+    m.cx.run_until_parked();
+    draw_settled(m.cx);
+    let label = |cx: &mut gpui::VisualTestContext| {
+        m.view
+            .read_with(cx, |view, cx| view.files_label(cx).to_string())
+    };
+    assert_eq!(label(m.cx), "Files");
 
     let later = 3600;
-    let (id, _) = reads(&requests)
+    let (id, _) = m
+        .reads()
         .into_iter()
         .find(|(_, read)| *read == PullRequestRead::Files { cursor: None })
         .expect("the first page of files is read");
-    answer(
-        &incoming,
-        id,
-        PullRequestReadResponse::Files(files(0..3, None)),
-        later,
-    );
-    crate::test_frames::draw_settled(cx);
+    m.answer(id, PullRequestReadResponse::Files(files(0..3, None)), later);
+    draw_settled(m.cx);
     assert_eq!(
-        label(cx),
+        label(m.cx),
         "Files 150",
         "the files read's count once it answers"
     );
@@ -577,28 +493,19 @@ fn a_snapshot_without_a_file_count_labels_the_files_tab_without_one(cx: &mut Tes
 fn switching_language_relocalizes_the_file_filter_placeholder(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_SIMPLIFIED_CHINESE));
-    let Mounted {
-        view,
-        requests,
-        incoming,
-        _pump,
-        cx,
-    } = mount(cx);
+    let m = mount(cx);
     let later = 3600;
-    for (id, read) in reads(&requests) {
+    for (id, read) in m.reads() {
         match read {
-            PullRequestRead::Files { cursor: None } => answer(
-                &incoming,
-                id,
-                PullRequestReadResponse::Files(files(0..3, None)),
-                later,
-            ),
-            read => answer_other(&incoming, id, read, later),
+            PullRequestRead::Files { cursor: None } => {
+                m.answer(id, PullRequestReadResponse::Files(files(0..3, None)), later)
+            }
+            read => m.answer_other(id, read, later),
         }
     }
-    crate::test_frames::draw_settled(cx);
-    crate::settings::assert_follows_language_switch(cx, "pull_requests.files.filter", |cx| {
-        view.read_with(cx, |view, cx| {
+    draw_settled(m.cx);
+    crate::settings::assert_follows_language_switch(m.cx, "pull_requests.files.filter", |cx| {
+        m.view.read_with(cx, |view, cx| {
             let (filter, _) = view.file_filter.as_ref().expect("the file column");
             filter.read(cx).presentation().placeholder().to_string()
         })

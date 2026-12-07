@@ -659,13 +659,16 @@ impl ChatView {
 
 #[cfg(test)]
 mod tests {
-    use agent::{AgentEvent, ItemContent, ItemStatus, ThreadItem};
-    use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, px, size};
-    use tcode_protocol::{ClientPayload, Command, ServerEvent, Topic};
+    use agent::{
+        AgentEvent, ItemStatus,
+        test_support::{ev, item},
+    };
+    use gpui::{AppContext as _, TestAppContext, VisualTestContext, px, size};
+    use tcode_protocol::Command;
 
     use super::*;
     use crate::chat::tests::*;
-    use crate::test_frames::draw_settled;
+    use crate::test_frames::{click, draw_settled};
 
     fn task(id: &str, item_id: Option<&str>, name: &str) -> BackgroundTaskStatus {
         BackgroundTaskStatus {
@@ -684,24 +687,14 @@ mod tests {
     }
 
     fn stops(thread: &ScriptedThread) -> Vec<Option<String>> {
-        std::iter::from_fn(|| thread.outgoing.try_recv().ok())
-            .filter_map(
-                |line| match tcode_protocol::decode_client_line(&line).unwrap().payload {
-                    ClientPayload::Command(Command::StopBackgroundTask { task_id, .. }) => {
-                        Some(task_id)
-                    }
-                    _ => None,
-                },
-            )
+        thread
+            .commands()
+            .into_iter()
+            .filter_map(|cmd| match cmd {
+                Command::StopBackgroundTask { task_id, .. } => Some(task_id),
+                _ => None,
+            })
             .collect()
-    }
-
-    fn click(cx: &mut VisualTestContext, selector: &'static str) {
-        let bounds = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector} is drawn"));
-        cx.simulate_click(bounds.center(), Modifiers::default());
-        draw_settled(cx);
     }
 
     fn backgrounded(
@@ -718,70 +711,41 @@ mod tests {
         width: f32,
         ran: usize,
     ) -> (ScriptedThread, Entity<ChatView>, &mut VisualTestContext) {
-        let command = |id: &str, command: &str, status| ThreadItem {
-            id: id.into(),
-            parent_item_id: None,
-            content: ItemContent::CommandExecution {
-                command: command.into(),
-                input: Vec::new(),
-                output: String::new(),
-                exit_code: (status == ItemStatus::Completed).then_some(0),
-                status,
-            },
-        };
-        let completed = |turn: &str| AgentEvent::TurnCompleted {
-            turn_id: turn.into(),
-            status: agent::TurnStatus::Completed,
-            usage: None,
-        };
         let mut events = vec![
-            AgentEvent::TurnStarted {
-                turn_id: "t1".into(),
-            },
+            ev::turn_started("t1"),
             user_event("u1", "Start the dev server and the tests."),
-            AgentEvent::ItemStarted(command("call_1", "npm run dev", ItemStatus::InProgress)),
+            ev::started(item::cmd("call_1", "npm run dev", ItemStatus::InProgress)),
             AgentEvent::ItemBackgrounded {
                 item_id: "call_1".into(),
                 parent_item_id: None,
             },
-            completed("t1"),
-            AgentEvent::TurnStarted {
-                turn_id: "t2".into(),
-            },
+            ev::turn_done("t1"),
+            ev::turn_started("t2"),
             user_event("u2", "Run the tests once more."),
         ];
         events.extend((0..ran).map(|index| {
-            AgentEvent::ItemCompleted(command(
+            ev::completed(item::cmd_done(
                 &format!("call_{}", 3 + index),
                 "cargo test",
-                ItemStatus::Completed,
+                "",
+                Some(0),
             ))
         }));
-        events.push(completed("t2"));
+        events.push(ev::turn_done("t2"));
         let mut thread = ScriptedThread::new(cx, events, 0, false);
         thread.status.background_tasks = tasks;
-        thread.event(
-            Topic::SessionStatus {
-                session_id: THREAD.into(),
-            },
-            ServerEvent::SessionStatusReplaced(Box::new(thread.status.clone())),
-        );
+        thread.host.seed_status(thread.status.clone());
         let store = thread.store.clone();
         let window_state = cx.new(|_| crate::window_state::WindowState::default());
-        let mut chat = None;
-        let (_root, cx) = cx.add_window_view(|window, cx| {
-            let view = cx
-                .new(|cx| ChatView::new(store, window_state, Some(THREAD.to_owned()), window, cx));
-            let frame = view.read(cx).frame();
-            chat = Some(view);
-            gpui_base::Root::new(frame, window, cx)
+        let (chat, cx) = add_chat_window_hosting_dialogs(cx, |window, cx| {
+            ChatView::new(store, window_state, Some(THREAD.to_owned()), window, cx)
         });
         cx.simulate_resize(size(px(width), px(900.)));
         cx.update(|_, cx| cx.set_reduce_motion(true));
         thread.deliver(cx);
         draw_settled(cx);
-        while thread.outgoing.try_recv().is_ok() {}
-        (thread, chat.expect("the chat is built"), cx)
+        thread.clear_outgoing();
+        (thread, chat, cx)
     }
 
     #[gpui::test]
@@ -908,21 +872,13 @@ mod tests {
     #[gpui::test]
     fn a_running_call_moves_to_the_background_where_the_harness_can(cx: &mut TestAppContext) {
         let events = vec![
-            AgentEvent::TurnStarted {
-                turn_id: "t1".into(),
-            },
+            ev::turn_started("t1"),
             user_event("u1", "Build it."),
-            AgentEvent::ItemStarted(ThreadItem {
-                id: "call_2".into(),
-                parent_item_id: None,
-                content: ItemContent::CommandExecution {
-                    command: "cargo build --release".into(),
-                    input: Vec::new(),
-                    output: String::new(),
-                    exit_code: None,
-                    status: ItemStatus::InProgress,
-                },
-            }),
+            ev::started(item::cmd(
+                "call_2",
+                "cargo build --release",
+                ItemStatus::InProgress,
+            )),
         ];
         let mut thread = ScriptedThread::new(cx, events, 0, true);
         thread.status.background_control = agent::ProviderKind::ClaudeCode.caps().background;
@@ -931,17 +887,15 @@ mod tests {
         cx.update(|_, cx| cx.set_reduce_motion(true));
         thread.deliver(cx);
         draw_settled(cx);
-        while thread.outgoing.try_recv().is_ok() {}
+        thread.clear_outgoing();
         click(cx, "move-to-background-call_2");
-        let moved: Vec<_> = std::iter::from_fn(|| thread.outgoing.try_recv().ok())
-            .filter_map(
-                |line| match tcode_protocol::decode_client_line(&line).unwrap().payload {
-                    ClientPayload::Command(Command::MoveToBackground { item_id, .. }) => {
-                        Some(item_id)
-                    }
-                    _ => None,
-                },
-            )
+        let moved: Vec<_> = thread
+            .commands()
+            .into_iter()
+            .filter_map(|cmd| match cmd {
+                Command::MoveToBackground { item_id, .. } => Some(item_id),
+                _ => None,
+            })
             .collect();
         assert_eq!(moved, ["call_2"]);
 

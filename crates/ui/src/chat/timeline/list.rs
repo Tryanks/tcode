@@ -704,47 +704,10 @@ mod tests {
 
     #[gpui::test]
     fn the_mark_stays_on_its_turn_as_history_is_read_in_above(cx: &mut TestAppContext) {
-        use crate::test_frames::draw;
-
-        let events = (0..20)
-            .flat_map(|turn| {
-                [
-                    agent::AgentEvent::TurnStarted {
-                        turn_id: turn.to_string(),
-                    },
-                    user_event(&format!("user-{turn}"), &format!("Question {turn}")),
-                    answer_event(
-                        &format!("answer-{turn}"),
-                        &format!("Answer {turn}, one paragraph of several.\n\n").repeat(8),
-                    ),
-                    agent::AgentEvent::TurnCompleted {
-                        turn_id: turn.to_string(),
-                        status: agent::TurnStatus::Completed,
-                        usage: None,
-                    },
-                ]
-            })
-            .collect();
-        let mut thread = ScriptedThread::new(cx, events, 4 * 16, false);
+        let mut thread = ScriptedThread::new(cx, qa_turns(20, 8), 4 * 16, false);
         let store = thread.store.clone();
         let (view, cx) = thread.open(cx);
-        let frame = |thread: &mut ScriptedThread, cx: &mut VisualTestContext| -> Option<u64> {
-            cx.run_until_parked();
-            draw(cx);
-            cx.update(|window, cx| {
-                window.simulate_next_frame(cx);
-            });
-            cx.run_until_parked();
-            let before = thread.answer_page(8)?;
-            cx.run_until_parked();
-            cx.executor().advance_clock(Duration::from_millis(250));
-            Some(before)
-        };
-        let settle = |thread: &mut ScriptedThread, cx: &mut VisualTestContext| {
-            let pages = std::iter::from_fn(|| frame(thread, cx)).take(100).count();
-            assert!(pages < 100, "the prefetch settles");
-        };
-        settle(&mut thread, cx);
+        thread.settle_pages(cx);
         let first_held = |cx: &mut VisualTestContext| {
             store.read_with(cx, |store, _| store.absolute_turn_for(Some(THREAD), 0))
         };
@@ -757,7 +720,7 @@ mod tests {
             view.read_with(cx, |chat, _| chat.timeline())
                 .read_with(cx, |chat, _| chat.highlighted_turn)
         };
-        settle(&mut thread, cx);
+        thread.settle_pages(cx);
         assert!(
             first_held(cx) + 1 < turn,
             "no page was read in above the turn"

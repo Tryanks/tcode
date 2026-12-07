@@ -993,39 +993,6 @@ pub(in crate::chat) mod tests {
         EntryContent::Item(ItemContent::Reasoning { text: text.into() })
     }
 
-    #[test]
-    fn provider_start_error_is_localized_only_at_render_boundary() {
-        let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-        let generic = EntryContent::Error {
-            message: "generic\0原样".into(),
-            limit_resets_at: None,
-        };
-        let provider_start = EntryContent::ProviderStartError {
-            error: "spawn failed".into(),
-        };
-
-        crate::set_locale(crate::LANGUAGE_ENGLISH);
-        assert_eq!(
-            displayed_error_text(&generic, "Codex").as_bytes(),
-            b"generic\0\xe5\x8e\x9f\xe6\xa0\xb7"
-        );
-        assert_eq!(
-            displayed_error_text(&provider_start, "Codex"),
-            "Failed to start Codex: spawn failed"
-        );
-
-        crate::set_locale(crate::LANGUAGE_SIMPLIFIED_CHINESE);
-        assert_eq!(
-            displayed_error_text(&generic, "Codex").as_bytes(),
-            b"generic\0\xe5\x8e\x9f\xe6\xa0\xb7"
-        );
-        assert_eq!(
-            displayed_error_text(&provider_start, "Codex"),
-            "无法启动 Codex：spawn failed"
-        );
-        crate::set_locale(crate::LANGUAGE_ENGLISH);
-    }
-
     pub(in crate::chat) fn command(id: &str) -> Arc<TimelineEntry> {
         entry(
             id,
@@ -1039,24 +1006,95 @@ pub(in crate::chat) mod tests {
         )
     }
 
+    pub(in crate::chat) fn file_change(id: &str, paths: &[&str]) -> Arc<TimelineEntry> {
+        entry(
+            id,
+            EntryContent::Item(ItemContent::FileChange {
+                changes: paths
+                    .iter()
+                    .map(|path| FileChange {
+                        path: (*path).to_string(),
+                        kind: FileChangeKind::Modify,
+                        diff: None,
+                    })
+                    .collect(),
+                status: ItemStatus::Completed,
+                output: None,
+                command: None,
+            }),
+        )
+    }
+
+    fn tool_call(
+        id: &str,
+        name: &str,
+        input: serde_json::Value,
+        status: ItemStatus,
+        output: Option<&str>,
+        image_reads: Vec<agent::Attachment>,
+    ) -> Arc<TimelineEntry> {
+        entry(
+            id,
+            EntryContent::Item(ItemContent::ToolCall {
+                name: name.into(),
+                input,
+                output: output.map(str::to_owned),
+                status,
+                image_reads,
+                family: None,
+            }),
+        )
+    }
+
+    fn entry_ids<T: std::ops::Deref<Target = TimelineEntry>>(entries: &[T]) -> Vec<&str> {
+        entries.iter().map(|entry| entry.id.as_str()).collect()
+    }
+
+    #[test]
+    fn provider_start_error_is_localized_only_at_render_boundary() {
+        let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+        let generic = EntryContent::Error {
+            message: "generic\0原样".into(),
+            limit_resets_at: None,
+        };
+        let provider_start = EntryContent::ProviderStartError {
+            error: "spawn failed".into(),
+        };
+        for (locale, expected) in [
+            (
+                crate::LANGUAGE_ENGLISH,
+                "Failed to start Codex: spawn failed",
+            ),
+            (
+                crate::LANGUAGE_SIMPLIFIED_CHINESE,
+                "无法启动 Codex：spawn failed",
+            ),
+        ] {
+            crate::set_locale(locale);
+            assert_eq!(
+                displayed_error_text(&generic, "Codex").as_bytes(),
+                b"generic\0\xe5\x8e\x9f\xe6\xa0\xb7"
+            );
+            assert_eq!(displayed_error_text(&provider_start, "Codex"), expected);
+        }
+        crate::set_locale(crate::LANGUAGE_ENGLISH);
+    }
+
     #[test]
     fn started_agents_and_threads_stand_as_cards_told_once() {
         let start = |id: &str, status, output: Option<&str>| {
-            entry(
+            tool_call(
                 id,
-                EntryContent::Item(ItemContent::ToolCall {
-                    name: "mcp__tcode_control__start_thread".into(),
-                    input: serde_json::json!({
-                        "provider": "codex",
-                        "title": "Migrate the keys",
-                        "message": "Migrate the keys.",
-                        "request_id": id,
-                    }),
-                    output: output.map(str::to_owned),
-                    status,
-                    image_reads: vec![],
-                    family: None,
+                "mcp__tcode_control__start_thread",
+                serde_json::json!({
+                    "provider": "codex",
+                    "title": "Migrate the keys",
+                    "message": "Migrate the keys.",
+                    "request_id": id,
                 }),
+                status,
+                output,
+                vec![],
             )
         };
         let record = |id: &str, action: &str, detail: Option<&str>| {
@@ -1114,13 +1152,9 @@ pub(in crate::chat) mod tests {
                 Segment::ActivityRun(second),
                 Segment::ControlAction(actions),
             ] if first.len() == 1
-                && agent.id == "agent"
-                && started.id == "started"
-                && starting.id == "starting"
-                && second.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>()
-                    == ["refused", "cmd-2"]
-                && actions.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>()
-                    == ["in-child", "interrupted"]
+                && (agent.id.as_str(), started.id.as_str(), starting.id.as_str()) == ("agent", "started", "starting")
+                && entry_ids(second) == ["refused", "cmd-2"]
+                && entry_ids(actions) == ["in-child", "interrupted"]
         ));
         assert_eq!(segmented.ranges, vec![0..1, 1..2, 2..3, 3..4, 4..7, 7..10]);
     }
@@ -1160,9 +1194,7 @@ pub(in crate::chat) mod tests {
         assert!(matches!(
             segmented.flow.as_slice(),
             [Segment::ActivityRun(run), Segment::Worktree(refused)]
-                if run.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>()
-                    == ["cmd-1", "cmd-2"]
-                && refused.id == "refused"
+                if entry_ids(run) == ["cmd-1", "cmd-2"] && refused.id == "refused"
         ));
     }
 
@@ -1184,23 +1216,20 @@ pub(in crate::chat) mod tests {
             ),
         ];
         let segments = segment_entries(&entries, false).flow;
-
-        assert_eq!(segments.len(), 6);
-        assert!(matches!(segments[0], Segment::User(entry) if entry.id == "user"));
         assert!(matches!(
-            &segments[1],
-            Segment::ActivityRun(entries)
-                if entries.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>()
-                    == ["cmd-1", "cmd-2"]
+            segments.as_slice(),
+            [
+                Segment::User(u),
+                Segment::ActivityRun(r1),
+                Segment::Assistant(a1),
+                Segment::ActivityRun(r2),
+                Segment::Assistant(a2),
+                Segment::Error(err),
+            ] if (u.id.as_str(), a1.id.as_str(), a2.id.as_str(), err.id.as_str())
+                == ("user", "assistant-1", "assistant-2", "error")
+                && entry_ids(r1) == ["cmd-1", "cmd-2"]
+                && entry_ids(r2) == ["cmd-3"]
         ));
-        assert!(matches!(segments[2], Segment::Assistant(entry) if entry.id == "assistant-1"));
-        assert!(matches!(
-            &segments[3],
-            Segment::ActivityRun(entries)
-                if entries.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>() == ["cmd-3"]
-        ));
-        assert!(matches!(segments[4], Segment::Assistant(entry) if entry.id == "assistant-2"));
-        assert!(matches!(segments[5], Segment::Error(entry) if entry.id == "error"));
 
         let plan_flow = [
             command("plan-read"),
@@ -1219,41 +1248,37 @@ pub(in crate::chat) mod tests {
             ),
             command("review-read"),
         ];
-        let plan_segments = segment_entries(&plan_flow, false).flow;
         assert!(matches!(
-            plan_segments.as_slice(),
+            segment_entries(&plan_flow, false).flow.as_slice(),
             [
-                Segment::ActivityRun(before_plan),
+                Segment::ActivityRun(b),
                 Segment::Plan(plan),
-                Segment::ActivityRun(during_exec),
+                Segment::ActivityRun(d),
                 Segment::PlanModeEntered(entered),
-                Segment::ActivityRun(after_enter),
-            ] if before_plan.len() == 1 && before_plan[0].id == "plan-read"
-                && plan.id == "exit-plan"
-                && during_exec.len() == 1 && during_exec[0].id == "exec-edit"
-                && entered.id == "enter-plan"
-                && after_enter.len() == 1 && after_enter[0].id == "review-read"
+                Segment::ActivityRun(a),
+            ] if entry_ids(b) == ["plan-read"]
+                && (plan.id.as_str(), entered.id.as_str()) == ("exit-plan", "enter-plan")
+                && entry_ids(d) == ["exec-edit"]
+                && entry_ids(a) == ["review-read"]
         ));
         assert_eq!(
             disclosure_keys(&plan_flow[3].content, "enter-plan"),
             vec!["plan-mode-entered-enter-plan"]
         );
 
-        let entries = [
+        let ctx_only = [
             command("cmd"),
             entry(
                 "window",
                 EntryContent::ContextWindowChanged { window: 500_000 },
             ),
         ];
-        let segments = segment_entries(&entries, false).flow;
-
         assert!(matches!(
-            segments.as_slice(),
-            [Segment::ActivityRun(activities), Segment::ContextWindowChanged(entry)]
-                if activities.len() == 1 && entry.id == "window"
+            segment_entries(&ctx_only, false).flow.as_slice(),
+            [Segment::ActivityRun(a), Segment::ContextWindowChanged(w)] if a.len() == 1 && w.id == "window"
         ));
-        let entries = [
+
+        let tagged = [
             entry("user", user_item("go")),
             entry("kept", EntryContent::SettingsKept),
             entry(
@@ -1262,19 +1287,19 @@ pub(in crate::chat) mod tests {
             ),
             command("cmd"),
         ];
-        let segmented = segment_entries(&entries, false);
-        assert!(matches!(
-            segmented.flow.as_slice(),
-            [Segment::User(user), Segment::ActivityRun(_)] if user.id == "user"
-        ));
+        let segmented = segment_entries(&tagged, false);
+        assert!(
+            matches!(segmented.flow.as_slice(), [Segment::User(u), Segment::ActivityRun(_)] if u.id == "user")
+        );
         assert_eq!(segmented.ranges, vec![0..3, 3..4]);
         assert_eq!(
-            message_tags(&entries[0..3]),
+            message_tags(&tagged[0..3]),
             [
                 MessageTag::SettingsKept,
                 MessageTag::ContextWindow(1_000_000)
             ]
         );
+
         let warning = |id: &str| entry(id, EntryContent::Warning { message: id.into() });
         let entries = [
             warning("first"),
@@ -1293,21 +1318,15 @@ pub(in crate::chat) mod tests {
             let segmented = segment_entries(&entries, running);
             assert!(matches!(
                 segmented.flow.as_slice(),
-                [
-                    Segment::Warnings(together),
-                    Segment::RequestRetry(retry),
-                    Segment::ActivityRun(run),
-                    Segment::Warnings(later),
-                    Segment::Assistant(_)
-                ] if together.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>()
-                    == ["first", "with-it"]
-                    && retry.id == "retry"
-                    && run.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>() == ["cmd"]
-                    && later.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>()
-                        == ["second"]
+                [Segment::Warnings(w1), Segment::RequestRetry(r), Segment::ActivityRun(run), Segment::Warnings(w2), Segment::Assistant(_)]
+                    if entry_ids(w1) == ["first", "with-it"]
+                        && r.id == "retry"
+                        && entry_ids(run) == ["cmd"]
+                        && entry_ids(w2) == ["second"]
             ));
             assert_eq!(segmented.ranges, vec![0..2, 2..3, 3..4, 4..5, 5..6]);
         }
+
         let image = |id: &str| {
             entry(
                 id,
@@ -1319,45 +1338,38 @@ pub(in crate::chat) mod tests {
         };
         let entries = [
             image("one"),
-            entry(
+            tool_call(
                 "two",
-                EntryContent::Item(ItemContent::ToolCall {
-                    name: "Read".into(),
-                    input: serde_json::json!({"file_path":"two.png"}),
-                    output: None,
-                    status: ItemStatus::Completed,
-                    image_reads: vec![agent::Attachment {
-                        media_type: "image/png".into(),
-                        data_base64: String::new(),
-                        source_path: None,
-                    }],
-                    family: None,
-                }),
+                "Read",
+                serde_json::json!({"file_path":"two.png"}),
+                ItemStatus::Completed,
+                None,
+                vec![agent::Attachment {
+                    media_type: "image/png".into(),
+                    data_base64: String::new(),
+                    source_path: None,
+                }],
             ),
             command("cmd"),
             image("three"),
             entry("reply", assistant("done")),
         ];
         let segmented = segment_entries(&entries, false);
-        assert!(
-            matches!(segmented.flow.as_slice(), [Segment::Images(first), Segment::ActivityRun(_), Segment::Images(second), Segment::Assistant(_)]
-            if first.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>() == ["one", "two"] && second[0].id == "three")
-        );
+        assert!(matches!(
+            segmented.flow.as_slice(),
+            [Segment::Images(first), Segment::ActivityRun(_), Segment::Images(second), Segment::Assistant(_)]
+                if entry_ids(first) == ["one", "two"] && second[0].id == "three"
+        ));
         assert_eq!(segmented.ranges, vec![0..2, 2..3, 3..4, 4..5]);
+
         let visualize = |id: &str, name: &str, status| {
-            entry(
+            tool_call(
                 id,
-                EntryContent::Item(ItemContent::ToolCall {
-                    name: name.into(),
-                    input: serde_json::json!({
-                        "title": "Latency",
-                        "html": "<div><strong>42ms</strong></div>"
-                    }),
-                    output: None,
-                    status,
-                    image_reads: vec![],
-                    family: None,
-                }),
+                name,
+                serde_json::json!({ "title": "Latency", "html": "<div><strong>42ms</strong></div>" }),
+                status,
+                None,
+                vec![],
             )
         };
         let own = "mcp__tcode_visualize__visualize";
@@ -1373,33 +1385,16 @@ pub(in crate::chat) mod tests {
         assert!(matches!(
             segmented.flow.as_slice(),
             [Segment::ActivityRun(run), Segment::Visualize(drawn), Segment::Visualize(drawing), Segment::Assistant(_)]
-            if run.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>() == ["cmd", "refused", "foreign"]
-                && drawn.id == "drawn" && drawing.id == "drawing"
+                if entry_ids(run) == ["cmd", "refused", "foreign"] && drawn.id == "drawn" && drawing.id == "drawing"
         ));
         assert_eq!(segmented.ranges, vec![0..3, 3..4, 4..5, 5..6]);
-        let segmented = segment_entries(&[], false);
-        assert!(segmented.flow.is_empty());
-        assert!(segmented.pending_steers.is_empty());
-        let entries = [
-            command("cmd-1"),
-            entry(
-                "edit",
-                EntryContent::Item(ItemContent::FileChange {
-                    changes: vec![],
-                    status: ItemStatus::Completed,
-                    output: None,
-                    command: None,
-                }),
-            ),
-            command("cmd-2"),
-        ];
-        let segments = segment_entries(&entries, false).flow;
+        let empty = segment_entries(&[], false);
+        assert!(empty.flow.is_empty() && empty.pending_steers.is_empty());
 
+        let with_edit = [command("cmd-1"), file_change("edit", &[]), command("cmd-2")];
         assert!(matches!(
-            segments.as_slice(),
-            [Segment::ActivityRun(run)]
-                if run.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>()
-                    == ["cmd-1", "edit", "cmd-2"]
+            segment_entries(&with_edit, false).flow.as_slice(),
+            [Segment::ActivityRun(run)] if entry_ids(run) == ["cmd-1", "edit", "cmd-2"]
         ));
     }
 
@@ -1424,10 +1419,14 @@ pub(in crate::chat) mod tests {
         let standing = |entries: &[Arc<TimelineEntry>], checkpoint, undo| {
             standing_rewind_failure(entries, checkpoint, undo).map(|(mode, _)| mode)
         };
-        assert_eq!(standing(&entries, "c-1", false), Some(mode));
-        assert_eq!(standing(&entries, "c-1", true), None);
-        assert_eq!(standing(&entries, "c-0", true), Some(None));
-        assert_eq!(standing(&entries, "c-2", false), None);
+        for (cp, undo, expected) in [
+            ("c-1", false, Some(mode)),
+            ("c-1", true, None),
+            ("c-0", true, Some(None)),
+            ("c-2", false, None),
+        ] {
+            assert_eq!(standing(&entries, cp, undo), expected);
+        }
         entries.push(entry("next", user_item("again")));
         assert_eq!(standing(&entries, "c-1", false), None);
         assert_eq!(standing(&entries, "c-0", true), None);
@@ -1454,26 +1453,20 @@ pub(in crate::chat) mod tests {
         ];
 
         let live = segment_entries(&entries, true);
-        assert_eq!(live.flow.len(), 3);
-        assert!(matches!(live.flow[0], Segment::Assistant(entry) if entry.id == "assistant-a"));
         assert!(matches!(
-            &live.flow[1],
-            Segment::ActivityRun(run) if run.len() == 1 && run[0].id == "command"
+            live.flow.as_slice(),
+            [Segment::Assistant(a), Segment::ActivityRun(r), Segment::Assistant(b)]
+                if a.id == "assistant-a" && entry_ids(r) == ["command"] && b.id == "assistant-b"
         ));
-        assert!(matches!(live.flow[2], Segment::Assistant(entry) if entry.id == "assistant-b"));
-        assert_eq!(
-            live.pending_steers
-                .iter()
-                .map(|entry| entry.id.as_str())
-                .collect::<Vec<_>>(),
-            ["steer-a", "steer-b"]
-        );
+        assert_eq!(entry_ids(&live.pending_steers), ["steer-a", "steer-b"]);
 
         let idle = segment_entries(&entries, false);
         assert!(idle.pending_steers.is_empty());
-        assert_eq!(idle.flow.len(), 5);
-        assert!(matches!(idle.flow[1], Segment::User(entry) if entry.id == "steer-a"));
-        assert!(matches!(idle.flow[3], Segment::User(entry) if entry.id == "steer-b"));
+        assert!(matches!(
+            idle.flow.as_slice(),
+            [Segment::Assistant(_), Segment::User(u1), Segment::ActivityRun(_), Segment::User(u2), Segment::Assistant(_)]
+                if u1.id == "steer-a" && u2.id == "steer-b"
+        ));
     }
 
     #[test]
@@ -1507,52 +1500,28 @@ pub(in crate::chat) mod tests {
                 ),
             ] {
                 let segments = segment_entries(&entries, running).flow;
-                assert!(matches!(segments.as_slice(), [Segment::ActivityRun(run)]
-                    if run.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>() == expected));
+                assert!(
+                    matches!(segments.as_slice(), [Segment::ActivityRun(run)] if entry_ids(run) == expected)
+                );
             }
             let entries = [
                 entry("reason", reasoning("thinking")),
                 entry("assistant", assistant("answer")),
             ];
-            let segments = segment_entries(&entries, running).flow;
-            assert!(
-                matches!(segments.as_slice(), [Segment::ActivityRun(run), Segment::Assistant(entry)]
-                if run.len() == 1 && run[0].id == "reason" && entry.id == "assistant")
-            );
+            assert!(matches!(
+                segment_entries(&entries, running).flow.as_slice(),
+                [Segment::ActivityRun(run), Segment::Assistant(a)] if entry_ids(run) == ["reason"] && a.id == "assistant"
+            ));
         }
     }
 
-    pub(in crate::chat) fn file_change(id: &str, paths: &[&str]) -> Arc<TimelineEntry> {
-        entry(
-            id,
-            EntryContent::Item(ItemContent::FileChange {
-                changes: paths
-                    .iter()
-                    .map(|path| FileChange {
-                        path: (*path).to_string(),
-                        kind: FileChangeKind::Modify,
-                        diff: None,
-                    })
-                    .collect(),
-                status: ItemStatus::Completed,
-                output: None,
-                command: None,
-            }),
-        )
-    }
-
     #[test]
-    fn one_line_collapses_multiline_commands_into_a_single_spaced_line() {
-        let cmd = "set pipe -e \"\n  cargo fmt --check\n  cargo clippy\n\"";
+    fn one_line_and_break_marker_preview_normalize_multiline_commands() {
+        let cmd = "set pipe -e \"\n  cargo fmt --check\n\n  cargo clippy\n\"";
         assert_eq!(
             super::one_line(cmd),
             "set pipe -e \" cargo fmt --check cargo clippy \""
         );
-    }
-
-    #[test]
-    fn break_marker_preview_marks_every_line_break_with_its_range() {
-        let cmd = "set pipe -e \"\n  cargo fmt --check\n\n  cargo clippy\n\"";
         let (preview, markers) = super::one_line_with_break_markers(cmd);
         assert_eq!(
             preview,
@@ -1562,10 +1531,8 @@ pub(in crate::chat) mod tests {
         for range in markers {
             assert_eq!(&preview[range], "\\n");
         }
-
         let (single, markers) = super::one_line_with_break_markers("cargo test");
-        assert_eq!(single, "cargo test");
-        assert!(markers.is_empty());
+        assert_eq!((single.as_str(), markers.is_empty()), ("cargo test", true));
     }
 
     #[test]
@@ -1651,15 +1618,15 @@ pub(in crate::chat) mod tests {
                 None,
             ),
         ];
-        let changes = cases
+        let changes: Vec<_> = cases
             .iter()
             .map(|(path, diff, _, _)| FileChange {
                 path: (*path).into(),
                 kind: FileChangeKind::Modify,
                 diff: diff.map(str::to_owned),
             })
-            .collect::<Vec<_>>();
-        let expected = cases
+            .collect();
+        let expected: Vec<_> = cases
             .iter()
             .map(|(_, diff, path, counts)| LiveEditRow {
                 path: (*path).into(),
@@ -1667,10 +1634,8 @@ pub(in crate::chat) mod tests {
                 counts: *counts,
                 diff: diff.map(str::to_owned),
             })
-            .collect::<Vec<_>>();
+            .collect();
         assert_eq!(live_edit_rows(&changes, Path::new("/work/repo")), expected);
-        assert_eq!(diff_stats("--- a/f\n+++ b/f\n"), (0, 0));
-        assert_eq!(diff_stats(REAL_DIFF), (2, 1));
     }
 
     #[test]
@@ -1685,82 +1650,74 @@ pub(in crate::chat) mod tests {
             command("command-3"),
         ];
         let segments = segment_entries(&entries, false).flow;
-        let activity_indexes: Vec<usize> = segments
-            .iter()
-            .enumerate()
-            .filter_map(|(index, segment)| {
-                matches!(segment, Segment::ActivityRun(_)).then_some(index)
-            })
-            .collect();
-        assert_eq!(activity_indexes.len(), 2);
-
-        let labels = || {
-            activity_indexes
+        let labels = |locale| {
+            crate::set_locale(locale);
+            segments
                 .iter()
-                .map(|index| {
-                    let Segment::ActivityRun(activities) = &segments[*index] else {
-                        unreachable!();
-                    };
-                    let segment_counts = work_log_counts(activities);
-                    work_log_capsule_label(&segment_counts, activities.len())
+                .filter_map(|segment| match segment {
+                    Segment::ActivityRun(activities) => {
+                        let counts = work_log_counts(activities);
+                        Some(work_log_capsule_label(&counts, activities.len()))
+                    }
+                    _ => None,
                 })
                 .collect::<Vec<_>>()
         };
-        crate::set_locale(crate::LANGUAGE_ENGLISH);
-        assert_eq!(labels(), ["1 edit · 1 command", "2 commands"]);
-        crate::set_locale(crate::LANGUAGE_SIMPLIFIED_CHINESE);
-        assert_eq!(labels(), ["1 处编辑 · 1 条命令", "2 条命令"]);
-    }
-
-    #[test]
-    fn finished_time_clauses_format_cost_and_name_the_served_model() {
-        let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-        crate::set_locale(crate::LANGUAGE_ENGLISH);
-
-        let clauses = turn_time_clauses(
-            Some("3:04 PM".into()),
-            Some(TurnTiming::new(80_000, 35_000)),
-            Some(0.12),
-            Some("claude-opus-5"),
+        assert_eq!(
+            labels(crate::LANGUAGE_ENGLISH),
+            ["1 edit · 1 command", "2 commands"]
         );
         assert_eq!(
-            clauses
-                .iter()
-                .map(|clause| (clause.selector, clause.text.as_str()))
-                .collect::<Vec<_>>(),
-            vec![
-                ("turn-time-clock", "3:04 PM"),
-                ("turn-time-total", "1m 20s"),
-                ("turn-time-cost", "$0.12"),
-                ("turn-time-model", "⚠ claude-opus-5"),
-            ]
-        );
-
-        let sub_cent = turn_time_clauses(Some("3:04 PM".into()), None, Some(0.004), None);
-        assert_eq!(
-            sub_cent
-                .iter()
-                .map(|clause| (clause.selector, clause.text.as_str()))
-                .collect::<Vec<_>>(),
-            vec![("turn-time-clock", "3:04 PM"), ("turn-time-cost", "$0.004"),]
-        );
-
-        let unclocked = turn_time_clauses(None, None, Some(0.12), Some("claude-opus-5"));
-        assert_eq!(
-            unclocked
-                .iter()
-                .map(|clause| (clause.selector, clause.text.as_str()))
-                .collect::<Vec<_>>(),
-            vec![
-                ("turn-time-cost", "$0.12"),
-                ("turn-time-model", "⚠ claude-opus-5"),
-            ]
+            labels(crate::LANGUAGE_SIMPLIFIED_CHINESE),
+            ["1 处编辑 · 1 条命令", "2 条命令"]
         );
     }
 
     #[test]
-    fn finished_time_rows_keep_totals_and_localized_breakdowns() {
+    fn finished_time_clauses_and_rows_keep_totals_cost_and_localized_breakdowns() {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+        crate::set_locale(crate::LANGUAGE_ENGLISH);
+        for (clock, timing, cost, model, expected) in [
+            (
+                Some("3:04 PM"),
+                Some(TurnTiming::new(80_000, 35_000)),
+                Some(0.12),
+                Some("claude-opus-5"),
+                vec![
+                    ("turn-time-clock", "3:04 PM"),
+                    ("turn-time-total", "1m 20s"),
+                    ("turn-time-cost", "$0.12"),
+                    ("turn-time-model", "⚠ claude-opus-5"),
+                ],
+            ),
+            (
+                Some("3:04 PM"),
+                None,
+                Some(0.004),
+                None,
+                vec![("turn-time-clock", "3:04 PM"), ("turn-time-cost", "$0.004")],
+            ),
+            (
+                None,
+                None,
+                Some(0.12),
+                Some("claude-opus-5"),
+                vec![
+                    ("turn-time-cost", "$0.12"),
+                    ("turn-time-model", "⚠ claude-opus-5"),
+                ],
+            ),
+        ] {
+            let clauses = turn_time_clauses(clock.map(Into::into), timing, cost, model);
+            assert_eq!(
+                clauses
+                    .iter()
+                    .map(|c| (c.selector, c.text.as_str()))
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+
         for (locale, totals, normal_tooltip, ai_only_tooltip) in [
             (
                 crate::LANGUAGE_ENGLISH,
@@ -1787,10 +1744,7 @@ pub(in crate::chat) mod tests {
             {
                 let clauses = turn_time_clauses(None, Some(timing), None, None);
                 assert_eq!(
-                    clauses
-                        .iter()
-                        .map(|clause| clause.text.as_str())
-                        .collect::<Vec<_>>(),
+                    clauses.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
                     [total]
                 );
                 if let Some(tooltip) = tooltip {

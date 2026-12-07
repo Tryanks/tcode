@@ -1,13 +1,15 @@
 use std::sync::Arc;
 
-use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use agent::test_support::{ev, item};
+use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, px};
 use tcode_core::session::TimelineEntry;
 
 use super::window::Chip;
 use super::{Activity, activity};
 use crate::chat::ChatView;
 use crate::store::WorkspaceStore;
-use crate::test_frames::draw_settled;
+use crate::test_client::ScratchDir;
+use crate::test_frames::{click_draw, draw_settled, resize};
 use crate::window_state::WindowState;
 
 pub(in crate::chat) struct StoredThread {
@@ -17,6 +19,7 @@ pub(in crate::chat) struct StoredThread {
     host: tcode_runtime::pipe::SpawnedHost,
     scripts: tcode_runtime::app::Scripts,
     scripted: Option<crate::chat::tests::ScriptedHandles>,
+    _dir: ScratchDir,
 }
 
 impl StoredThread {
@@ -31,7 +34,8 @@ impl StoredThread {
         cx.update(crate::test_client::init);
         cx.update(crate::markdown::init);
         cx.update(|cx| cx.set_reduce_motion(true));
-        let root = crate::store::tests::scratch_root("tool-window-test");
+        let dir = ScratchDir::new("tool-window-test");
+        let root = dir.as_path().to_path_buf();
         let sessions = SessionStore::open_at(root.clone()).expect("test session store");
         let meta = SessionMeta::new(agent::ProviderKind::ClaudeCode, root, None);
         let session_id = meta.id.clone();
@@ -49,18 +53,7 @@ impl StoredThread {
         )
         .expect("spawn test host");
         let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                driver.link.clone(),
-                crate::store::WorkspaceAttachment::Local,
-                None,
-                None,
-                cx,
-            )
-        });
-        driver.wait_until(cx, "workspace baseline", |cx| {
-            store.read_with(cx, |store, _| store.baseline_ready())
-        });
+        let store = driver.attach_local(cx);
         store.update(cx, |store, cx| store.show_alone(session_id.clone(), cx));
         driver.wait_until(cx, "the thread's history", |cx| {
             store.read_with(cx, |store, cx| {
@@ -84,7 +77,7 @@ impl StoredThread {
                 cx,
             )
         });
-        cx.simulate_resize(size(px(width), px(1_400.)));
+        resize(cx, width, 1_400.);
         draw_settled(cx);
         (
             Self {
@@ -94,6 +87,7 @@ impl StoredThread {
                 host,
                 scripts,
                 scripted: None,
+                _dir: dir,
             },
             cx,
         )
@@ -162,14 +156,8 @@ impl StoredThread {
             .expect("the thread is shown");
         let scripted = self.scripts.script(agent::ProviderKind::ClaudeCode);
         let (commands, sender) = (scripted.commands.clone(), scripted.events.clone());
-        self.driver.command(
-            cx,
-            tcode_protocol::Command::SendTurn {
-                session_id: thread,
-                text: text.into(),
-                attachment_paths: Vec::new(),
-            },
-        );
+        self.driver
+            .command(cx, tcode_protocol::test_support::cmd::send(&thread, text));
         let delivery_id = loop {
             if let agent::SessionCommand::SendTurn { delivery_id, .. } =
                 self.driver.recv(cx, &commands)
@@ -177,13 +165,13 @@ impl StoredThread {
                 break delivery_id;
             }
         };
-        let started = [
+        for event in [
             agent::AgentEvent::TurnAccepted { delivery_id },
-            agent::AgentEvent::TurnStarted {
-                turn_id: "live".into(),
-            },
-        ];
-        for event in started.into_iter().chain(events) {
+            ev::turn_started("live"),
+        ]
+        .into_iter()
+        .chain(events)
+        {
             sender.try_send(event).unwrap();
         }
         let store = self.store.clone();
@@ -208,11 +196,7 @@ impl StoredThread {
 }
 
 pub(in crate::chat) fn click(cx: &mut VisualTestContext, selector: &str) {
-    let bounds = cx
-        .debug_bounds(selector.to_owned().leak())
-        .unwrap_or_else(|| panic!("nothing to click at {selector}"));
-    cx.simulate_click(bounds.center(), Modifiers::default());
-    draw_settled(cx);
+    click_draw(cx, selector.to_owned().leak());
 }
 
 pub(in crate::chat) fn shows(cx: &mut VisualTestContext, selector: &str) -> bool {
@@ -234,22 +218,29 @@ impl Read {
     fn of(activity: &Activity) -> Self {
         let header = &activity.header;
         Self {
-            verb: header
-                .verb_text(activity.status)
-                .map(|verb| verb.to_string()),
-            subject: header.subject.as_ref().map(|subject| subject.to_string()),
-            title: header.title.as_ref().map(|title| title.to_string()),
-            argument: header
-                .argument
-                .as_ref()
-                .map(|argument| argument.text.clone()),
-            detail: header
-                .argument
-                .as_ref()
-                .and_then(|argument| argument.detail.clone()),
+            verb: header.verb_text(activity.status).map(|v| v.to_string()),
+            subject: header.subject.as_ref().map(|s| s.to_string()),
+            title: header.title.as_ref().map(|t| t.to_string()),
+            argument: header.argument.as_ref().map(|a| a.text.clone()),
+            detail: header.argument.as_ref().and_then(|a| a.detail.clone()),
             chips: header.chips.clone(),
             error: activity.failure(),
         }
+    }
+
+    fn detail(mut self, detail: &str) -> Self {
+        self.detail = Some(detail.to_owned());
+        self
+    }
+
+    fn count(mut self, count: &str) -> Self {
+        self.chips.push(Chip::Count(count.to_owned()));
+        self
+    }
+
+    fn chip(mut self, chip: Chip) -> Self {
+        self.chips.push(chip);
+        self
     }
 }
 
@@ -323,31 +314,30 @@ fn a_command_reads_as_what_it_ran_and_how_it_exited(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
     crate::set_locale("en");
     let (thread, cx) = StoredThread::open(cx, include_str!("fixtures/shell.jsonl"), 1_024.);
-    let ran = |argument: &str, chips: Vec<Chip>, error: Option<&str>| Read {
-        chips,
-        ..read("Ran", None, Some(argument), error)
-    };
     let declined = "exec-0000000c-0000-0000-0000-00000000000c";
     for (id, expected) in [
         (
             "toolu_010000000000000000000009",
-            ran(
-                "git status --short && git log --oneline -3 && ls",
-                vec![],
+            read(
+                "Ran",
+                None,
+                Some("git status --short && git log --oneline -3 && ls"),
                 None,
             ),
         ),
         (
             "toolu_010000000000000000000010",
-            ran("ls /home/user/project/src", vec![Chip::Exit(1)], None),
+            read("Ran", None, Some("ls /home/user/project/src"), None).chip(Chip::Exit(1)),
         ),
         (
             "exec-0000000b-0000-0000-0000-00000000000b",
-            ran(
-                "/bin/zsh -lc \"sed -n '1,130p' .github/scripts/check-links.sh\"",
-                vec![Chip::Exit(1)],
+            read(
+                "Ran",
                 None,
-            ),
+                Some("/bin/zsh -lc \"sed -n '1,130p' .github/scripts/check-links.sh\""),
+                None,
+            )
+            .chip(Chip::Exit(1)),
         ),
         (
             declined,
@@ -355,15 +345,14 @@ fn a_command_reads_as_what_it_ran_and_how_it_exited(cx: &mut TestAppContext) {
                 "Run",
                 None,
                 Some(
-                    "/bin/zsh -c '/usr/local/bin/docker compose -f deploy/compose.yml down \
-                     --volumes --remove-orphans'",
+                    "/bin/zsh -c '/usr/local/bin/docker compose -f deploy/compose.yml down --volumes --remove-orphans'",
                 ),
                 None,
             ),
         ),
         (
             "tool_000000000000000000000015",
-            ran("ls -la /home/user/project", vec![], None),
+            read("Ran", None, Some("ls -la /home/user/project"), None),
         ),
     ] {
         assert_eq!(thread.header(id, cx), expected, "{id}");
@@ -512,53 +501,11 @@ fn a_read_reads_as_its_file_and_lines(cx: &mut TestAppContext) {
     let pi = "tool_000000000000000000000021";
     let image = "toolu_010000000000000000000020";
     let rollout = "call_000000000000000000000022";
-    let with_detail = |read: Read, detail: Option<&str>| Read {
-        detail: detail.map(str::to_owned),
-        ..read
-    };
     for (id, expected) in [
-        (
-            claude,
-            with_detail(
-                super::tests::read(
-                    "Read",
-                    None,
-                    Some("/tmp/example-docs/guides/references/style-guide.md"),
-                    None,
-                ),
-                Some("L1–12"),
-            ),
-        ),
-        (
-            "toolu_010000000000000000000019",
-            super::tests::read(
-                "Read",
-                None,
-                Some("/tmp/shot-3.png"),
-                Some(
-                    "File does not exist. Note: your current working directory is /home/user/project",
-                ),
-            ),
-        ),
-        (
-            image,
-            super::tests::read("Viewed", None, Some("/tmp/example-shots/ui1.png"), None),
-        ),
-        (
-            pi,
-            with_detail(
-                super::tests::read(
-                    "Read",
-                    None,
-                    Some(
-                        "/home/user/.local/lib/node_modules/example-cli/\
-                         node_modules/example-sdk/dist/api/chat-completions.js",
-                    ),
-                    None,
-                ),
-                Some("L346–380"),
-            ),
-        ),
+        (claude, read("Read", None, Some("/tmp/example-docs/guides/references/style-guide.md"), None).detail("L1–12")),
+        ("toolu_010000000000000000000019", read("Read", None, Some("/tmp/shot-3.png"), Some("File does not exist. Note: your current working directory is /home/user/project"))),
+        (image, read("Viewed", None, Some("/tmp/example-shots/ui1.png"), None)),
+        (pi, read("Read", None, Some("/home/user/.local/lib/node_modules/example-cli/node_modules/example-sdk/dist/api/chat-completions.js"), None).detail("L346–380")),
     ] {
         assert_eq!(thread.header(id, cx), expected, "{id}");
     }
@@ -584,51 +531,21 @@ fn a_search_reads_as_its_pattern_and_opens_on_what_it_found(cx: &mut TestAppCont
     crate::set_locale("en");
     let (thread, cx) = StoredThread::open(cx, include_str!("fixtures/search.jsonl"), 1_024.);
     let refused = "toolu_010000000000000000000027:toolu_010000000000000000000028";
-    let found = |verb: &str, argument: &str, detail: Option<&str>, count: Option<&str>| Read {
-        detail: detail.map(str::to_owned),
-        chips: count
-            .map(|count| vec![Chip::Count(count.to_owned())])
-            .unwrap_or_default(),
-        ..read(verb, None, Some(argument), None)
-    };
     for (id, expected) in [
         (
             refused,
-            Read {
-                detail: Some(
-                    ".claude/worktrees/agent-a0000000000000001/crates/app/src/pages/settings/profiles"
-                        .to_owned(),
-                ),
-                ..read(
-                    "Searched",
-                    None,
-                    Some("PROFILES_TAB|DEFAULT_PROFILE_ID|tab\\.set|Import|import_"),
-                    Some(
-                        "<tool_use_error>Error: No such tool available: Grep. Grep is not \
-                         available in this session — search file contents with `grep` via the \
-                         Bash tool instead.</tool_use_error>",
-                    ),
-                )
-            },
-        ),
-        (
-            "shape-opencode-glob",
-            found("Found", "**/*.rs", Some("crates/term"), Some("3 results")),
-        ),
-        (
-            "shape-opencode-grep",
-            found(
+            read(
                 "Searched",
-                "fn new",
-                Some("crates/term/src · *.rs"),
-                Some("3 results"),
-            ),
+                None,
+                Some("PROFILES_TAB|DEFAULT_PROFILE_ID|tab\\.set|Import|import_"),
+                Some("<tool_use_error>Error: No such tool available: Grep. Grep is not available in this session — search file contents with `grep` via the Bash tool instead.</tool_use_error>"),
+            )
+            .detail(".claude/worktrees/agent-a0000000000000001/crates/app/src/pages/settings/profiles"),
         ),
-        (
-            "shape-pi-grep",
-            found("Searched", "TODO", Some("src"), Some("20 results")),
-        ),
-        ("shape-pi-ls", found("Listed", ".", None, Some("4 results"))),
+        ("shape-opencode-glob", read("Found", None, Some("**/*.rs"), None).detail("crates/term").count("3 results")),
+        ("shape-opencode-grep", read("Searched", None, Some("fn new"), None).detail("crates/term/src · *.rs").count("3 results")),
+        ("shape-pi-grep", read("Searched", None, Some("TODO"), None).detail("src").count("20 results")),
+        ("shape-pi-ls", read("Listed", None, Some("."), None).count("4 results")),
     ] {
         assert_eq!(thread.header(id, cx), expected, "{id}");
     }
@@ -670,15 +587,13 @@ fn a_web_call_reads_as_its_url_or_query(cx: &mut TestAppContext) {
         ),
         (
             search,
-            Read {
-                chips: vec![Chip::Count("9 links".to_owned())],
-                ..read(
-                    "Searched the web",
-                    None,
-                    Some("示例库 中间件 跨域配置 预检 缓存 API 文档"),
-                    None,
-                )
-            },
+            read(
+                "Searched the web",
+                None,
+                Some("示例库 中间件 跨域配置 预检 缓存 API 文档"),
+                None,
+            )
+            .count("9 links"),
         ),
         (
             "exec-00000021-0000-0000-0000-000000000021",
@@ -715,38 +630,37 @@ fn a_subagent_stands_as_a_card_of_its_task_and_agent(cx: &mut TestAppContext) {
     let claude = "toolu_010000000000000000000036";
     let codex = "call_000000000000000000000037";
     let interrupted = "call_000000000000000000000038";
-    let reads = |id: &str, cx: &mut VisualTestContext| {
-        let card = thread.card(id, cx);
-        (card.title, card.subtitle, card.standing, card.failure)
-    };
-    assert_eq!(
-        reads(claude, cx),
+    for (id, title, subtitle, standing) in [
         (
-            "Classify the parser tests".to_owned(),
-            "Explore".to_owned(),
+            claude,
+            "Classify the parser tests",
+            "Explore",
             Standing::Finished,
-            None
-        )
-    );
-    assert_eq!(
-        reads(codex, cx),
+        ),
         (
-            "/root/api_client".to_owned(),
-            "api_client · gpt-6-astra · low".to_owned(),
+            codex,
+            "/root/api_client",
+            "api_client · gpt-6-astra · low",
             Standing::Finished,
-            None
-        )
-    );
-    assert_eq!(
-        reads(interrupted, cx),
+        ),
         (
-            "/root/perf_review/cache_limits".to_owned(),
-            "cache_limits".to_owned(),
+            interrupted,
+            "/root/perf_review/cache_limits",
+            "cache_limits",
             Standing::Interrupted,
-            None
-        )
-    );
-    for id in [claude, codex, interrupted] {
+        ),
+    ] {
+        let card = thread.card(id, cx);
+        assert_eq!(
+            (
+                card.title.as_str(),
+                card.subtitle.as_str(),
+                card.standing,
+                card.failure
+            ),
+            (title, subtitle, standing, None),
+            "{id}"
+        );
         assert!(shows(cx, &format!("thread-card-{id}")), "{id}");
         assert!(!shows(cx, &format!("thread-card-failure-{id}")), "{id}");
     }
@@ -760,21 +674,33 @@ fn a_subagent_card_tells_a_running_and_a_failed_agent(cx: &mut TestAppContext) {
     crate::set_locale("en");
     let running = "call_000000000000000000000037";
     let failed = "spawn-failed";
-    let log = [
-        serde_json::json!({ "ts": 1_000, "event": { "type": "turn_started", "turn_id": "t" } }),
-        serde_json::json!({ "ts": 1_001, "event": { "type": "item_completed", "id": "user",
-            "content": { "kind": "user_message", "text": "Delegate it." } } }),
-        serde_json::json!({ "ts": 1_788_812_926_728_u64, "event": { "type": "item_updated",
-            "id": running, "content": { "kind": "subagent", "agent_type": "api_client",
-                "description": "/root/api_client", "status": "in_progress", "summary": null,
-                "model": "gpt-6-astra", "effort": "low" } } }),
-        serde_json::json!({ "ts": 1_788_812_926_800_u64, "event": { "type": "item_completed",
-            "id": failed, "content": { "kind": "subagent", "agent_type": "general",
-                "description": "Survey the store", "status": "failed",
-                "summary": "ProviderModelNotFoundError: model not found\n  at resolve (session.ts:12)" } } }),
-    ]
-    .map(|line| line.to_string())
-    .join("\n");
+    let mut running_item = item::subagent(
+        running,
+        None,
+        "api_client",
+        "/root/api_client",
+        agent::ItemStatus::InProgress,
+    );
+    if let agent::ItemContent::Subagent { model, effort, .. } = &mut running_item.content {
+        *model = Some("gpt-6-astra".into());
+        *effort = Some("low".into());
+    }
+    let mut failed_item = item::subagent(
+        failed,
+        None,
+        "general",
+        "Survey the store",
+        agent::ItemStatus::Failed,
+    );
+    if let agent::ItemContent::Subagent { summary, .. } = &mut failed_item.content {
+        *summary = Some(
+            "ProviderModelNotFoundError: model not found\n  at resolve (session.ts:12)".into(),
+        );
+    }
+    let log = turn_events(
+        "Delegate it.",
+        [ev::updated(running_item), ev::completed(failed_item)],
+    );
     let (thread, cx) = StoredThread::open(cx, &log, 1_024.);
     assert_eq!(thread.card(running, cx).standing, Standing::Working);
     let card = thread.card(failed, cx);
@@ -792,50 +718,52 @@ fn a_call_whose_work_goes_on_in_the_background_says_so_until_it_ends(cx: &mut Te
     use crate::chat::timeline::thread_card::Standing;
     let _locale = crate::settings::TestLocaleGuard::acquire();
     crate::set_locale("en");
-    let waited = "toolu_waited";
-    let agent = "toolu_agent";
-    let command = "toolu_command";
-    let ended = "toolu_ended";
-    let subagent = |id: &str, status: &str| {
-        serde_json::json!({ "type": "item_updated", "id": id, "content": { "kind": "subagent",
-            "agent_type": "general-purpose", "description": "Say OK", "status": status,
-            "summary": null } })
+    let (waited, ag, command, ended) = (
+        "toolu_waited",
+        "toolu_agent",
+        "toolu_command",
+        "toolu_ended",
+    );
+    let sub = |id: &str, status| {
+        ev::updated(item::subagent(
+            id,
+            None,
+            "general-purpose",
+            "Say OK",
+            status,
+        ))
     };
-    let backgrounded = |id: &str| serde_json::json!({ "type": "item_backgrounded", "item_id": id });
-    let log = [
-        serde_json::json!({ "type": "turn_started", "turn_id": "t" }),
-        serde_json::json!({ "type": "item_completed", "id": "user",
-            "content": { "kind": "user_message", "text": "Earlier." } }),
-        serde_json::json!({ "type": "turn_completed", "turn_id": "t", "status": "completed" }),
-    ]
-    .iter()
-    .enumerate()
-    .map(|(index, event)| serde_json::json!({ "ts": 1_000 + index, "event": event }).to_string())
-    .collect::<Vec<_>>()
-    .join("\n");
-    let live: Vec<agent::AgentEvent> = [
-        subagent(waited, "in_progress"),
-        subagent(agent, "in_progress"),
-        backgrounded(agent),
-        serde_json::json!({ "type": "item_updated", "id": command, "content": {
-            "kind": "command_execution", "command": "sleep 8 && echo BGDONE",
-            "output": "Command running in background with ID: bhfnwk091.",
-            "exit_code": null, "status": "in_progress" } }),
-        backgrounded(command),
-        subagent(ended, "in_progress"),
-        backgrounded(ended),
-        subagent(ended, "completed"),
-        serde_json::json!({ "type": "item_completed", "id": "said",
-            "content": { "kind": "assistant_message", "text": "Started." } }),
-    ]
-    .into_iter()
-    .map(|event| serde_json::from_value(event).unwrap())
-    .collect();
+    let bg = |id: &str| agent::AgentEvent::ItemBackgrounded {
+        item_id: id.into(),
+        parent_item_id: None,
+    };
+    let log = turn_events("Earlier.", []);
+    let live = vec![
+        sub(waited, agent::ItemStatus::InProgress),
+        sub(ag, agent::ItemStatus::InProgress),
+        bg(ag),
+        ev::updated(agent::ThreadItem {
+            id: command.into(),
+            parent_item_id: None,
+            content: agent::ItemContent::CommandExecution {
+                command: "sleep 8 && echo BGDONE".into(),
+                input: Vec::new(),
+                output: "Command running in background with ID: bhfnwk091.".into(),
+                exit_code: None,
+                status: agent::ItemStatus::InProgress,
+            },
+        }),
+        bg(command),
+        sub(ended, agent::ItemStatus::InProgress),
+        bg(ended),
+        sub(ended, agent::ItemStatus::Completed),
+        ev::assistant("said", "Started."),
+    ];
     let (mut thread, cx) = StoredThread::open(cx, &log, 1_024.);
     thread.provider("Start them.", live, "said", cx);
     let standing = |id: &str, cx: &mut VisualTestContext| thread.card(id, cx).standing;
     assert_eq!(standing(waited, cx), Standing::Working);
-    assert_eq!(standing(agent, cx), Standing::Background);
+    assert_eq!(standing(ag, cx), Standing::Background);
     assert_eq!(standing(ended, cx), Standing::Finished);
     assert_eq!(
         thread.header(command, cx).verb.as_deref(),
@@ -853,21 +781,16 @@ fn a_shortened_output_loads_whole_when_asked(cx: &mut TestAppContext) {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(output.len() > tcode_protocol::OUTPUT_PREVIEW_BYTES);
-    let call = serde_json::json!({
-        "ts": 2_000,
-        "event": {
-            "type": "item_completed",
-            "id": "long",
-            "content": {
-                "kind": "tool_call",
-                "name": "mcp__docs__dump",
-                "input": { "topic": "everything" },
-                "output": output,
-                "status": "completed",
-            },
-        },
-    });
-    let log = turn_log("Dump it.", &[call]);
+    let log = turn_events(
+        "Dump it.",
+        [ev::completed(item::tool(
+            "long",
+            "mcp__docs__dump",
+            serde_json::json!({ "topic": "everything" }),
+            Some(&output),
+            agent::ItemStatus::Completed,
+        ))],
+    );
     let (mut thread, cx) = StoredThread::open(cx, &log, 1_024.);
     thread.open_work_log("long", cx);
     click(cx, "activity-row-long");
@@ -889,18 +812,15 @@ fn numbered(lines: usize) -> String {
 }
 
 fn shell_log(id: &str, lines: usize) -> String {
-    let content = serde_json::json!({
-        "kind": "command_execution",
-        "command": format!("seq 1 {lines}"),
-        "output": numbered(lines),
-        "exit_code": 0,
-        "status": "completed",
-    });
-    let call = serde_json::json!({
-        "ts": 2_000,
-        "event": { "type": "item_completed", "id": id, "content": content },
-    });
-    turn_log("Count.", &[call])
+    turn_events(
+        "Count.",
+        [ev::completed(item::cmd_done(
+            id,
+            &format!("seq 1 {lines}"),
+            &numbered(lines),
+            Some(0),
+        ))],
+    )
 }
 
 fn copied_between(
@@ -926,26 +846,20 @@ fn copied_output(id: &str, cx: &mut VisualTestContext) -> String {
     copied_between(output, output, cx)
 }
 
-fn turn_log(prompt: &str, body: &[serde_json::Value]) -> String {
-    let user = serde_json::json!({
-        "type": "item_completed",
-        "id": "user",
-        "content": { "kind": "user_message", "text": prompt }
-    });
-    std::iter::once(
-        serde_json::json!({ "ts": 1_000, "event": { "type": "turn_started", "turn_id": "t" } }),
-    )
-    .chain(std::iter::once(
-        serde_json::json!({ "ts": 1_001, "event": user }),
-    ))
-    .chain(body.iter().cloned())
-    .chain(std::iter::once(serde_json::json!({
-        "ts": 3_000,
-        "event": { "type": "turn_completed", "turn_id": "t", "status": "completed", "usage": null }
-    })))
-    .map(|line| line.to_string())
-    .collect::<Vec<_>>()
-    .join("\n")
+fn turn_events(prompt: &str, body: impl IntoIterator<Item = agent::AgentEvent>) -> String {
+    std::iter::once((1_000_u64, ev::turn_started("t")))
+        .chain(std::iter::once((1_001, ev::user("user", prompt))))
+        .chain(
+            body.into_iter()
+                .enumerate()
+                .map(|(i, e)| (2_000 + i as u64, e)),
+        )
+        .chain(std::iter::once((3_000, ev::turn_done("t"))))
+        .map(|(ts, event)| {
+            serde_json::to_string(&tcode_core::test_support::stored(ts, event)).unwrap()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[gpui::test]
@@ -1005,31 +919,24 @@ fn a_selection_runs_from_a_reply_through_a_visualization(cx: &mut TestAppContext
     let html = "<p>Build <a href=\"https://example.com\">status</a> <b>green</b></p>\
                 <table><tr><th>Step</th><th>Took</th></tr>\
                 <tr><td>Compile</td><td>41 s</td></tr></table>";
-    let item = |id: &str, content: serde_json::Value| {
-        serde_json::json!({ "ts": 2_000,
-            "event": { "type": "item_completed", "id": id, "content": content } })
-    };
-    let log = turn_log(
+    let log = turn_events(
         "How did it go?",
-        &[
-            item(
-                "reply",
-                serde_json::json!({ "kind": "assistant_message", "text": "The run:" }),
-            ),
-            item(
+        [
+            ev::assistant("reply", "The run:"),
+            ev::completed(item::tool(
                 "page",
-                serde_json::json!({ "kind": "tool_call", "name": "mcp__tcode_visualize__visualize",
-                    "input": { "title": "Run", "html": html },
-                    "output": "{\"rendered\":true}", "status": "completed" }),
-            ),
+                "mcp__tcode_visualize__visualize",
+                serde_json::json!({ "title": "Run", "html": html }),
+                Some("{\"rendered\":true}"),
+                agent::ItemStatus::Completed,
+            )),
         ],
     );
     let (thread, cx) = StoredThread::open(cx, &log, 1_024.);
     let reply = cx.debug_bounds("markdown-block-0").expect("the reply");
     let page = cx.debug_bounds("visualize-page-page").expect("the page");
-    let copied = copied_between(reply, page, cx);
     assert_eq!(
-        copied,
+        copied_between(reply, page, cx),
         "The run:\nBuild status green\nStep\tTook\nCompile\t41 s"
     );
     thread.shutdown(cx);
@@ -1094,44 +1001,24 @@ fn a_desktop_call_reads_as_the_window_it_saw_and_the_steps_it_took(cx: &mut Test
     let observe = "toolu_010000000000000000000041:toolu_010000000000000000000042";
     let codex_observe = "exec-00000028-0000-0000-0000-000000000028";
     let act = "exec-00000030-0000-0000-0000-000000000030";
-    let with = |read: Read, detail: Option<&str>, chips: Vec<Chip>| Read {
-        detail: detail.map(str::to_owned),
-        chips,
-        ..read
-    };
-    let count = |text: &str| vec![Chip::Count(text.to_owned())];
     for (id, expected) in [
         (
             roots,
-            with(
-                read("Found windows", None, Some("pid 77739"), None),
-                None,
-                count("0 windows"),
-            ),
+            read("Found windows", None, Some("pid 77739"), None).count("0 windows"),
         ),
         (
             observe,
-            with(
-                read("Observed", None, Some("example-app"), None),
-                Some("Example App"),
-                count("6 elements"),
-            ),
+            read("Observed", None, Some("example-app"), None)
+                .detail("Example App")
+                .count("6 elements"),
         ),
         (
             codex_observe,
-            with(
-                read("Observed", None, Some("example-app"), None),
-                None,
-                count("6 elements"),
-            ),
+            read("Observed", None, Some("example-app"), None).count("6 elements"),
         ),
         (
             "toolu_010000000000000000000044",
-            with(
-                read("Searched", None, Some("终端"), None),
-                None,
-                count("0 matches"),
-            ),
+            read("Searched", None, Some("终端"), None).count("0 matches"),
         ),
         (
             "toolu_010000000000000000000047",
@@ -1140,11 +1027,8 @@ fn a_desktop_call_reads_as_the_window_it_saw_and_the_steps_it_took(cx: &mut Test
         (act, read("Clicked", None, Some("(625, 432)"), None)),
         (
             "toolu_010000000000000000000049",
-            with(
-                read("Waited for", None, Some("\"Threads\""), None),
-                None,
-                vec![Chip::Warning("timed out".to_owned())],
-            ),
+            read("Waited for", None, Some("\"Threads\""), None)
+                .chip(Chip::Warning("timed out".to_owned())),
         ),
         (
             "toolu_010000000000000000000051",
@@ -1223,15 +1107,13 @@ fn a_preview_call_reads_as_what_it_did_to_the_page(cx: &mut TestAppContext) {
         ),
         (
             snapshot,
-            Read {
-                chips: vec![Chip::Count("12 elements".to_owned())],
-                ..read(
-                    "Read the page",
-                    None,
-                    Some("登录 - Example - 示例应用演示站点，仅用于测试登录流程！"),
-                    None,
-                )
-            },
+            read(
+                "Read the page",
+                None,
+                Some("登录 - Example - 示例应用演示站点，仅用于测试登录流程！"),
+                None,
+            )
+            .count("12 elements"),
         ),
         (
             "toolu_010000000000000000000068",
@@ -1239,10 +1121,7 @@ fn a_preview_call_reads_as_what_it_did_to_the_page(cx: &mut TestAppContext) {
         ),
         (
             "toolu_010000000000000000000069",
-            Read {
-                detail: Some("#auth input".to_owned()),
-                ..read("Typed", None, Some("\"testpass123\""), None)
-            },
+            read("Typed", None, Some("\"testpass123\""), None).detail("#auth input"),
         ),
         (
             "toolu_010000000000000000000070",
@@ -1317,76 +1196,16 @@ fn a_thread_call_reads_as_what_it_did_to_which_thread(cx: &mut TestAppContext) {
     let outline = "toolu_010000000000000000000079:toolu_010000000000000000000080";
     let notify = "toolu_010000000000000000000100";
     let refused = "toolu_010000000000000000000097";
-    let with = |read: Read, detail: Option<&str>, chips: Vec<Chip>| Read {
-        detail: detail.map(str::to_owned),
-        chips,
-        ..read
-    };
     for (id, expected) in [
-        (
-            outline,
-            read("Outlined", None, Some("示例线程：整理示例模块文档"), None),
-        ),
-        (
-            "toolu_010000000000000000000082",
-            read("Read", None, Some("00000053 #1855–#1903"), None),
-        ),
-        (
-            "toolu_010000000000000000000084",
-            with(
-                read("Searched", None, Some("示例"), None),
-                Some("00000055"),
-                vec![Chip::Count("0 hits".to_owned())],
-            ),
-        ),
-        (
-            "toolu_010000000000000000000086",
-            read(
-                "Searched",
-                None,
-                Some("样例"),
-                Some("refused: scope host is wider than your grant's project"),
-            ),
-        ),
-        (
-            "toolu_010000000000000000000087",
-            with(
-                read("Searched", None, Some("git_commit"), None),
-                Some("00000058 #33670"),
-                Vec::new(),
-            ),
-        ),
-        (
-            "toolu_010000000000000000000092",
-            with(
-                read("Listed threads", None, Some("示例窗格"), None),
-                None,
-                vec![Chip::Count("1 thread".to_owned())],
-            ),
-        ),
-        (
-            refused,
-            with(
-                read(
-                    "Started a thread",
-                    None,
-                    Some("示例工作 10：示例文档"),
-                    Some(
-                        "unknown provider: gemini; start_thread starts any provider list_providers lists",
-                    ),
-                ),
-                Some("gemini"),
-                Vec::new(),
-            ),
-        ),
-        (
-            "toolu_010000000000000000000098",
-            read("Updated threads", None, Some("interrupt 00000063"), None),
-        ),
-        (
-            notify,
-            read("Set a watch on", None, Some("00000053, 00000065"), None),
-        ),
+        (outline, read("Outlined", None, Some("示例线程：整理示例模块文档"), None)),
+        ("toolu_010000000000000000000082", read("Read", None, Some("00000053 #1855–#1903"), None)),
+        ("toolu_010000000000000000000084", read("Searched", None, Some("示例"), None).detail("00000055").count("0 hits")),
+        ("toolu_010000000000000000000086", read("Searched", None, Some("样例"), Some("refused: scope host is wider than your grant's project"))),
+        ("toolu_010000000000000000000087", read("Searched", None, Some("git_commit"), None).detail("00000058 #33670")),
+        ("toolu_010000000000000000000092", read("Listed threads", None, Some("示例窗格"), None).count("1 thread")),
+        (refused, read("Started a thread", None, Some("示例工作 10：示例文档"), Some("unknown provider: gemini; start_thread starts any provider list_providers lists")).detail("gemini")),
+        ("toolu_010000000000000000000098", read("Updated threads", None, Some("interrupt 00000063"), None)),
+        (notify, read("Set a watch on", None, Some("00000053, 00000065"), None)),
     ] {
         assert_eq!(thread.header(id, cx), expected, "{id}");
     }
@@ -1462,22 +1281,17 @@ fn a_harness_call_reads_as_what_it_did_to_the_session(cx: &mut TestAppContext) {
     for (id, expected) in [
         (
             review,
-            Read {
-                chips: vec![Chip::Count("Risk: low".to_owned())],
-                ..read(
-                    "Denied",
-                    None,
-                    Some("MCP tool: tcode_preview/preview_evaluate"),
-                    Some(rationale),
-                )
-            },
+            read(
+                "Denied",
+                None,
+                Some("MCP tool: tcode_preview/preview_evaluate"),
+                Some(rationale),
+            )
+            .count("Risk: low"),
         ),
         (
             "toolu_010000000000000000000109",
-            Read {
-                chips: vec![Chip::Count("1 tool".to_owned())],
-                ..read("Loaded tools", None, Some("select:Monitor"), None)
-            },
+            read("Loaded tools", None, Some("select:Monitor"), None).count("1 tool"),
         ),
         (
             "toolu_010000000000000000000110",

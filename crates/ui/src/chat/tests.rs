@@ -1,11 +1,16 @@
 use super::ChatView;
 use crate::store::WorkspaceStore;
-use crate::test_frames::draw_settled;
+use crate::test_client::ScriptedHost;
+use crate::test_frames::{draw, draw_settled};
 use crate::window_state::WindowState;
-use agent::{ItemContent, ItemStatus};
-use gpui::{AppContext as _, Entity, TestAppContext};
+use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use std::sync::{Arc, atomic::AtomicU64};
-use tcode_core::session::{EntryContent, Timeline, TimelineEntry, TurnMeta};
+use tcode_core::session::{EntryContent, StoredEvent, Timeline, TimelineEntry, TurnMeta};
+use tcode_protocol::{Command, Query, QueryResponse, ServerEvent, SessionStatus, Topic};
+
+pub(in crate::chat) use crate::chat::model::tests::{
+    assistant, command, entry, reasoning, user_item,
+};
 
 pub(in crate::chat) static NEXT_RESIDENCY_TEST_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -134,58 +139,18 @@ pub(crate) fn add_chat_window_hosting_dialogs(
     (chat.expect("the chat is built"), cx)
 }
 
-pub(crate) fn entry(id: &str, content: EntryContent) -> Arc<TimelineEntry> {
-    Arc::new(TimelineEntry {
-        id: id.to_string(),
-        content,
-        ts: None,
-        finished_ts: None,
-        background: false,
-        turn: 0,
-    })
-}
-
-pub(crate) fn user_item(text: &str) -> EntryContent {
-    EntryContent::Item(ItemContent::UserMessage {
-        text: text.into(),
-        attachments: Vec::new(),
-    })
-}
-
-pub(crate) fn assistant(text: &str) -> EntryContent {
-    EntryContent::Item(ItemContent::AssistantMessage {
-        text: text.into(),
-        summarized: false,
-    })
-}
-
-pub(in crate::chat) fn reasoning(text: &str) -> EntryContent {
-    EntryContent::Item(ItemContent::Reasoning { text: text.into() })
-}
-
-pub(in crate::chat) fn command(id: &str) -> Arc<TimelineEntry> {
-    entry(
-        id,
-        EntryContent::Item(ItemContent::CommandExecution {
-            command: id.to_string(),
-            input: Vec::new(),
-            output: String::new(),
-            exit_code: Some(0),
-            status: agent::ItemStatus::Completed,
-        }),
-    )
-}
-
 pub(crate) fn command_with_output(id: &str) -> Arc<TimelineEntry> {
     entry(
         id,
-        EntryContent::Item(ItemContent::CommandExecution {
-            command: format!("run {id}"),
-            input: Vec::new(),
-            output: format!("output of {id}\n"),
-            exit_code: Some(0),
-            status: ItemStatus::Completed,
-        }),
+        EntryContent::Item(
+            agent::test_support::item::cmd_done(
+                id,
+                &format!("run {id}"),
+                &format!("output of {id}\n"),
+                Some(0),
+            )
+            .content,
+        ),
     )
 }
 
@@ -687,19 +652,12 @@ pub(in crate::chat) fn seed_chat_scripted(
     (workspace_store, window_state, session_id, driver, scripted)
 }
 
-use gpui::VisualTestContext;
-use tcode_core::session::StoredEvent;
-use tcode_protocol::{EventEnvelope, HostMessage, ServerEvent, Topic};
-
 pub(in crate::chat) struct ScriptedThread {
+    pub(in crate::chat) host: ScriptedHost,
     pub(in crate::chat) store: Entity<WorkspaceStore>,
-    pub(in crate::chat) incoming: async_channel::Sender<String>,
     pub(in crate::chat) records: Vec<StoredEvent>,
     pub(in crate::chat) held_from: usize,
-    pub(in crate::chat) status: tcode_protocol::SessionStatus,
-    pub(in crate::chat) outgoing: async_channel::Receiver<String>,
-    _link: tcode_client::HostLink,
-    _pump: gpui::Task<()>,
+    pub(in crate::chat) status: SessionStatus,
 }
 
 pub(in crate::chat) const THREAD: &str = "scripted";
@@ -711,25 +669,27 @@ pub(in crate::chat) fn events_topic() -> Topic {
 }
 
 pub(in crate::chat) fn user_event(id: &str, text: &str) -> agent::AgentEvent {
-    agent::AgentEvent::ItemCompleted(agent::ThreadItem {
-        id: id.into(),
-        parent_item_id: None,
-        content: agent::ItemContent::UserMessage {
-            text: text.into(),
-            attachments: Vec::new(),
-        },
-    })
+    agent::test_support::ev::user(id, text)
 }
 
 pub(in crate::chat) fn answer_event(id: &str, text: &str) -> agent::AgentEvent {
-    agent::AgentEvent::ItemCompleted(agent::ThreadItem {
-        id: id.into(),
-        parent_item_id: None,
-        content: agent::ItemContent::AssistantMessage {
-            text: text.into(),
-            summarized: false,
-        },
-    })
+    agent::test_support::ev::assistant(id, text)
+}
+
+pub(in crate::chat) fn qa_turns(count: usize, repeat: usize) -> Vec<agent::AgentEvent> {
+    (0..count)
+        .flat_map(|turn| {
+            [
+                agent::test_support::ev::turn_started(&turn.to_string()),
+                user_event(&format!("user-{turn}"), &format!("Question {turn}")),
+                answer_event(
+                    &format!("answer-{turn}"),
+                    &format!("Answer {turn}, one paragraph of several.\n\n").repeat(repeat),
+                ),
+                agent::test_support::ev::turn_done(&turn.to_string()),
+            ]
+        })
+        .collect()
 }
 
 impl ScriptedThread {
@@ -739,7 +699,7 @@ impl ScriptedThread {
         held_from: usize,
         running: bool,
     ) -> Self {
-        cx.update(crate::test_client::init);
+        let host = ScriptedHost::local(cx);
         cx.update(crate::markdown::init);
         let mut status = crate::store::tests::draft_status();
         status.session_id = THREAD.into();
@@ -750,48 +710,37 @@ impl ScriptedThread {
             None,
         );
         meta.id = THREAD.into();
-
-        let (store, outgoing, incoming, link, pump) =
-            crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
-        store.update(cx, |store, cx| store.show_alone(THREAD.into(), cx));
+        host.store
+            .update(cx, |store, cx| store.show_alone(THREAD.into(), cx));
+        let store = host.store.clone();
         let mut thread = Self {
+            host,
             store,
-            incoming,
             records: Vec::new(),
             held_from,
             status,
-            outgoing,
-            _link: link,
-            _pump: pump,
         };
-        thread.event(
-            Topic::Settings,
-            ServerEvent::SettingsSnapshot(Default::default()),
-        );
-        thread.event(
-            Topic::Index,
-            ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
-                summary: Default::default(),
-                sessions: vec![meta],
-                projects: vec![],
-            }),
-        );
+        thread.host.seed_settings(Default::default());
+        thread.host.seed_index(vec![], vec![meta]);
         thread.send_window(events);
         thread.set_running(running);
         thread
     }
 
     pub(in crate::chat) fn event(&self, topic: Topic, event: ServerEvent) {
-        self.incoming
-            .try_send(
-                tcode_protocol::encode_line(&HostMessage::Event(EventEnvelope {
-                    request_id: None,
-                    topic,
-                    event,
-                }))
-                .unwrap(),
-            )
-            .unwrap();
+        self.host.push(topic, event);
+    }
+
+    pub(in crate::chat) fn clear_outgoing(&self) {
+        let _ = self.host.drain_outgoing();
+    }
+
+    pub(in crate::chat) fn commands(&self) -> Vec<Command> {
+        self.host
+            .commands()
+            .into_iter()
+            .map(|(_, cmd)| cmd)
+            .collect()
     }
 
     pub(in crate::chat) fn turns(&self) -> u64 {
@@ -807,12 +756,7 @@ impl ScriptedThread {
             turn: self.turns() - 1,
             started_at: None,
         });
-        self.event(
-            Topic::SessionStatus {
-                session_id: THREAD.into(),
-            },
-            ServerEvent::SessionStatusReplaced(Box::new(self.status.clone())),
-        );
+        self.host.seed_status(self.status.clone());
     }
 
     pub(in crate::chat) fn send_window(&mut self, events: Vec<agent::AgentEvent>) {
@@ -842,25 +786,17 @@ impl ScriptedThread {
     }
 
     pub(in crate::chat) fn answer_page(&mut self, records: usize) -> Option<u64> {
-        use tcode_protocol::{ClientPayload, Query, QueryResponse};
-        let asked: Vec<_> = std::iter::from_fn(|| self.outgoing.try_recv().ok())
-            .map(|line| tcode_protocol::decode_client_line(&line).unwrap())
-            .filter_map(|message| match message.payload {
-                ClientPayload::Query(Query::SessionHistoryPage { before, .. }) => {
-                    Some((message.id, before))
-                }
-                ClientPayload::Query(Query::ThreadTurnMarks { .. }) => {
+        let asked: Vec<_> = self
+            .host
+            .queries()
+            .into_iter()
+            .filter_map(|(id, query)| match query {
+                Query::SessionHistoryPage { before, .. } => Some((id, before)),
+                Query::ThreadTurnMarks { .. } => {
                     let marks =
                         tcode_core::turn_marks::turn_marks(&Timeline::fold_stored(&self.records));
-                    self.incoming
-                        .try_send(
-                            tcode_protocol::encode_line(&HostMessage::QueryResult {
-                                id: message.id,
-                                result: Ok(QueryResponse::ThreadTurnMarks(marks)),
-                            })
-                            .unwrap(),
-                        )
-                        .unwrap();
+                    self.host
+                        .reply_query(id, Ok(QueryResponse::ThreadTurnMarks(marks)));
                     None
                 }
                 _ => None,
@@ -870,21 +806,33 @@ impl ScriptedThread {
         let (id, before) = *asked.first()?;
         let from = (before as usize).saturating_sub(records);
         self.held_from = from;
-        self.incoming
-            .try_send(
-                tcode_protocol::encode_line(&HostMessage::QueryResult {
-                    id,
-                    result: Ok(QueryResponse::SessionHistoryPage {
-                        records: self.records[from..before as usize].to_vec(),
-                        from: from as u64,
-                        end: before,
-                        truncated: false,
-                    }),
-                })
-                .unwrap(),
-            )
-            .unwrap();
+        self.host.reply_query(
+            id,
+            Ok(QueryResponse::SessionHistoryPage {
+                records: self.records[from..before as usize].to_vec(),
+                from: from as u64,
+                end: before,
+                truncated: false,
+            }),
+        );
         Some(before)
+    }
+
+    pub(in crate::chat) fn settle_pages(&mut self, cx: &mut VisualTestContext) {
+        let pages = std::iter::from_fn(|| {
+            cx.run_until_parked();
+            draw(cx);
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+            let before = self.answer_page(8)?;
+            cx.run_until_parked();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(250));
+            Some(before)
+        })
+        .take(100)
+        .count();
+        assert!(pages < 100, "the prefetch settles");
     }
 
     pub(in crate::chat) fn deliver(&self, cx: &mut VisualTestContext) {

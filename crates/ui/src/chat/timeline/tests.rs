@@ -1201,26 +1201,7 @@ fn a_reader_at_the_top_stays_there_as_the_pages_fill_the_thread_in(cx: &mut Test
     use std::time::Duration;
 
     const TURNS: usize = 40;
-    let events: Vec<_> = (0..TURNS)
-        .flat_map(|turn| {
-            [
-                agent::AgentEvent::TurnStarted {
-                    turn_id: turn.to_string(),
-                },
-                user_event(&format!("user-{turn}"), &format!("Question {turn}")),
-                answer_event(
-                    &format!("answer-{turn}"),
-                    &format!("Answer {turn}, one paragraph of several.\n\n").repeat(8),
-                ),
-                agent::AgentEvent::TurnCompleted {
-                    turn_id: turn.to_string(),
-                    status: agent::TurnStatus::Completed,
-                    usage: None,
-                },
-            ]
-        })
-        .collect();
-    let mut thread = ScriptedThread::new(cx, events, 4 * (TURNS - 8), false);
+    let mut thread = ScriptedThread::new(cx, qa_turns(TURNS, 8), 4 * (TURNS - 8), false);
     cx.update(|cx| cx.set_reduce_motion(true));
     let (view, cx) = thread.open(cx);
     draw_settled(cx);

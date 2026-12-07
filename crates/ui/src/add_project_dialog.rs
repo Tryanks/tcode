@@ -1279,16 +1279,17 @@ fn tool_counts(threads: &[ExternalThread]) -> String {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::future::Future as _;
 
     use gpui::{TestAppContext, VisualTestContext};
-    use tcode_protocol::{ClientPayload, Command, HostMessage, Query, QueryResponse};
+    use tcode_protocol::{ClientPayload, Command, Query, QueryResponse, ServerEvent, Topic};
     use tcode_runtime::pipe::{HostServices, spawn_host};
     use tcode_services::store::SessionStore;
     use tcode_services::user_files::UserDirectories;
 
     use super::*;
     use crate::store::WorkspaceAttachment;
+    use crate::test_client::{ScratchDir, ScriptedHost};
+    use crate::test_frames::draw_settled;
 
     struct Body;
 
@@ -1299,10 +1300,7 @@ mod tests {
     }
 
     struct Host {
-        store: Entity<WorkspaceStore>,
-        link: tcode_client::HostLink,
-        incoming: async_channel::Sender<String>,
-        outgoing: async_channel::Receiver<String>,
+        scripted: ScriptedHost,
         unanswered: RefCell<Vec<tcode_protocol::ClientMessage>>,
     }
 
@@ -1310,51 +1308,33 @@ mod tests {
 
     impl Host {
         fn open(cx: &mut TestAppContext) -> (Self, &mut VisualTestContext) {
+            let scripted = ScriptedHost::manual(WorkspaceAttachment::Local, cx);
             cx.update(|cx| {
-                crate::test_client::init(cx);
                 crate::shortcut::init(cx);
                 init(cx);
                 cx.set_reduce_motion(true);
             });
-            let (to_host, outgoing) = async_channel::unbounded();
-            let (incoming, from_host) = async_channel::unbounded();
-            let link = tcode_client::HostLink::new(to_host, from_host);
-            let store = cx.new(|cx| {
-                WorkspaceStore::new_attached(
-                    link.clone(),
-                    WorkspaceAttachment::Local,
-                    None,
-                    None,
-                    cx,
-                )
-            });
-            crate::store::tests::seed_full_scope(&store, &incoming, vec![], cx);
-            let host = Self {
-                store,
-                link,
-                incoming,
-                outgoing,
-                unanswered: RefCell::default(),
-            };
+            let store = scripted.store.clone();
             let (_, cx) = cx.add_window_view(|window, cx| {
                 let body = cx.new(|_| Body);
                 gpui_base::Root::new(body, window, cx)
             });
-            cx.update(|window, cx| open(host.store.clone(), window, cx));
-            crate::test_frames::draw_settled(cx);
+            cx.update(|window, cx| open(store, window, cx));
+            draw_settled(cx);
             cx.simulate_keystrokes("tab");
-            (host, cx)
+            (
+                Self {
+                    scripted,
+                    unanswered: RefCell::default(),
+                },
+                cx,
+            )
         }
 
-        fn send(&self, message: HostMessage, cx: &mut VisualTestContext) {
-            self.incoming
-                .try_send(tcode_protocol::encode_line(&message).unwrap())
-                .unwrap();
-            let mut pump = std::pin::pin!(self.link.pump());
-            let mut task = std::task::Context::from_waker(std::task::Waker::noop());
-            assert!(pump.as_mut().poll(&mut task).is_pending());
+        fn sync(&self, cx: &mut VisualTestContext) {
+            self.scripted.poll();
             cx.run_until_parked();
-            crate::test_frames::draw_settled(cx);
+            draw_settled(cx);
         }
 
         fn take(
@@ -1362,33 +1342,22 @@ mod tests {
             mut wanted: impl FnMut(&ClientPayload) -> bool,
         ) -> Vec<(u64, ClientPayload)> {
             let mut unanswered = self.unanswered.borrow_mut();
-            unanswered.extend(
-                std::iter::from_fn(|| self.outgoing.try_recv().ok())
-                    .map(|line| tcode_protocol::decode_client_line(&line).unwrap()),
-            );
+            unanswered.extend(self.scripted.drain_outgoing());
             let (taken, kept) = unanswered
                 .drain(..)
                 .partition::<Vec<_>, _>(|message| wanted(&message.payload));
             *unanswered = kept;
-            taken
-                .into_iter()
-                .map(|message| (message.id, message.payload))
-                .collect()
+            taken.into_iter().map(|m| (m.id, m.payload)).collect()
         }
 
         fn listings(&self) -> Vec<(u64, String)> {
-            self.take(|payload| {
-                matches!(
-                    payload,
-                    ClientPayload::Query(Query::BrowseDirectories { .. })
-                )
-            })
-            .into_iter()
-            .map(|(id, payload)| match payload {
-                ClientPayload::Query(Query::BrowseDirectories { path }) => (id, path),
-                _ => unreachable!(),
-            })
-            .collect()
+            self.take(|p| matches!(p, ClientPayload::Query(Query::BrowseDirectories { .. })))
+                .into_iter()
+                .map(|(id, p)| match p {
+                    ClientPayload::Query(Query::BrowseDirectories { path }) => (id, path),
+                    _ => unreachable!(),
+                })
+                .collect()
         }
 
         fn listing_of(&self, path: &str) -> u64 {
@@ -1401,37 +1370,32 @@ mod tests {
 
         fn list(&self, id: u64, directory: &str, entries: &[&str], cx: &mut VisualTestContext) {
             let directory = PathBuf::from(directory);
-            self.send(
-                HostMessage::QueryResult {
-                    id,
-                    result: Ok(QueryResponse::Directories(DirectoryListing {
-                        parent: directory.parent().map(std::path::Path::to_path_buf),
-                        directory,
-                        home: Some(HOME.into()),
-                        entries: entries.iter().map(|entry| entry.to_string()).collect(),
-                    })),
-                },
-                cx,
+            self.scripted.reply_query(
+                id,
+                Ok(QueryResponse::Directories(DirectoryListing {
+                    parent: directory.parent().map(std::path::Path::to_path_buf),
+                    directory,
+                    home: Some(HOME.into()),
+                    entries: entries.iter().map(|e| e.to_string()).collect(),
+                })),
             );
+            self.sync(cx);
         }
 
         fn refuse(&self, id: u64, cx: &mut VisualTestContext) {
-            self.send(
-                HostMessage::QueryResult {
-                    id,
-                    result: Err(tcode_protocol::ProtocolError::new(
-                        "io",
-                        "No such file or directory",
-                    )),
-                },
-                cx,
+            self.scripted.reply_query(
+                id,
+                Err(tcode_protocol::ProtocolError::new(
+                    "io",
+                    "No such file or directory",
+                )),
             );
+            self.sync(cx);
         }
 
         fn recents(&self, paths: &[&str], cx: &mut VisualTestContext) {
-            let asked = self.take(|payload| {
-                matches!(payload, ClientPayload::Query(Query::ScanExternalHistory))
-            });
+            let asked =
+                self.take(|p| matches!(p, ClientPayload::Query(Query::ScanExternalHistory)));
             let [(id, _)] = asked.as_slice() else {
                 panic!("expected one recents scan, asked: {asked:?}");
             };
@@ -1443,26 +1407,28 @@ mod tests {
                     threads: vec![],
                 })
                 .collect();
-            self.send(
-                HostMessage::QueryResult {
-                    id: *id,
-                    result: Ok(QueryResponse::ExternalHistory(ExternalHistory {
-                        dirs,
-                        unreadable: Vec::new(),
-                    })),
-                },
-                cx,
+            self.scripted.reply_query(
+                *id,
+                Ok(QueryResponse::ExternalHistory(ExternalHistory {
+                    dirs,
+                    unreadable: Vec::new(),
+                })),
             );
+            self.sync(cx);
         }
 
         fn commands(&self) -> Vec<(u64, Command)> {
-            self.take(|payload| matches!(payload, ClientPayload::Command(_)))
+            self.take(|p| matches!(p, ClientPayload::Command(_)))
                 .into_iter()
-                .map(|(id, payload)| match payload {
+                .map(|(id, p)| match p {
                     ClientPayload::Command(command) => (id, command),
                     _ => unreachable!(),
                 })
                 .collect()
+        }
+
+        fn just_commands(&self) -> Vec<Command> {
+            self.commands().into_iter().map(|(_, c)| c).collect()
         }
 
         fn list_home(&self, entries: &[&str], cx: &mut VisualTestContext) {
@@ -1477,14 +1443,19 @@ mod tests {
 
     fn type_text(cx: &mut VisualTestContext, text: &str) {
         cx.simulate_input(text);
-        crate::test_frames::draw_settled(cx);
+        draw_settled(cx);
     }
 
     fn press(cx: &mut VisualTestContext, keys: &str) {
         cx.simulate_keystrokes(keys);
-        crate::test_frames::draw_settled(cx);
+        draw_settled(cx);
     }
 
+    const SELECT_ALL: &str = if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    };
     const SECONDARY_ENTER: &str = if cfg!(target_os = "macos") {
         "cmd-enter"
     } else {
@@ -1501,10 +1472,7 @@ mod tests {
         assert!(!shown(cx, "add-project-folder-Applications"));
         press(cx, "enter");
         assert_eq!(
-            host.commands()
-                .into_iter()
-                .map(|(_, command)| command)
-                .collect::<Vec<_>>(),
+            host.just_commands(),
             [Command::CreateProject {
                 root: "/Users/me/src/app".into()
             }]
@@ -1527,40 +1495,28 @@ mod tests {
                 root: "~/src/app".into()
             }
         );
-        host.send(
-            HostMessage::Ack {
-                id: *id,
-                result: Ok(CommandResponse::ProjectId(Some("app".into()))),
-            },
-            cx,
-        );
+        host.scripted
+            .ack(*id, Ok(CommandResponse::ProjectId(Some("app".into()))));
+        host.sync(cx);
         assert!(host.commands().is_empty(), "the root is the host's to name");
-        host.send(
-            HostMessage::Event(tcode_protocol::EventEnvelope {
-                request_id: None,
-                topic: tcode_protocol::Topic::Index,
-                event: tcode_protocol::ServerEvent::IndexUpsertProject(
-                    tcode_core::project::Project {
-                        id: "app".into(),
-                        ..tcode_core::project::Project::from_root(PathBuf::from(
-                            "/host/home/src/app",
-                        ))
-                    },
-                ),
+        host.scripted.push(
+            Topic::Index,
+            ServerEvent::IndexUpsertProject(tcode_core::project::Project {
+                id: "app".into(),
+                ..tcode_core::project::Project::from_root(PathBuf::from("/host/home/src/app"))
             }),
-            cx,
         );
+        host.sync(cx);
         let started: Vec<_> = host
-            .commands()
+            .just_commands()
             .into_iter()
-            .map(|(_, command)| command)
-            .filter(|command| matches!(command, Command::StartDraft { .. }))
+            .filter(|c| matches!(c, Command::StartDraft { .. }))
             .collect();
         assert_eq!(
             started,
             [Command::StartDraft {
                 project_id: "app".into(),
-                cwd: "/host/home/src/app".into(),
+                cwd: "/host/home/src/app".into()
             }]
         );
     }
@@ -1576,10 +1532,7 @@ mod tests {
         assert!(!shown(cx, "add-project-create"));
         press(cx, SECONDARY_ENTER);
         assert_eq!(
-            host.commands()
-                .into_iter()
-                .map(|(_, command)| command)
-                .collect::<Vec<_>>(),
+            host.just_commands(),
             [Command::CreateProject {
                 root: "/host/home/src".into()
             }]
@@ -1621,7 +1574,7 @@ mod tests {
                 modifiers: Default::default(),
                 click_count,
             });
-            crate::test_frames::draw_settled(cx);
+            draw_settled(cx);
         };
         click(cx, 1);
         let id = host.listing_of("/host/home/alpha/");
@@ -1663,22 +1616,12 @@ mod tests {
         type_text(cx, "/nowhere/x");
         let id = host.listing_of("/nowhere/");
         host.refuse(id, cx);
-        press(
-            cx,
-            if cfg!(target_os = "macos") {
-                "cmd-a"
-            } else {
-                "ctrl-a"
-            },
-        );
+        press(cx, SELECT_ALL);
         type_text(cx, "app");
         assert!(!shown(cx, "add-project-create"));
         press(cx, "enter");
         assert_eq!(
-            host.commands()
-                .into_iter()
-                .map(|(_, command)| command)
-                .collect::<Vec<_>>(),
+            host.just_commands(),
             [Command::CreateProject {
                 root: "~/TcodeProjects/app".into()
             }]
@@ -1693,14 +1636,15 @@ mod tests {
             init(cx);
             cx.set_reduce_motion(true);
         });
-        let root = crate::store::tests::scratch_root("add-project-remote");
+        let scratch = ScratchDir::new("add-project-remote");
+        let root = scratch.as_path().to_path_buf();
         let workspace = root.join("workspace");
         std::fs::create_dir_all(&workspace).unwrap();
         let host = spawn_host(
             SessionStore::open_at(root.join("data")).unwrap(),
             HostServices {
                 user_directories: UserDirectories {
-                    home: Some(root.clone()),
+                    home: Some(root),
                     documents: None,
                 },
                 ..HostServices::default()
@@ -1739,11 +1683,7 @@ mod tests {
             field.update(cx, |field, cx| field.focus(window, cx));
         });
         let retype = |cx: &mut VisualTestContext, text: &str| {
-            cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-                "cmd-a"
-            } else {
-                "ctrl-a"
-            });
+            cx.simulate_keystrokes(SELECT_ALL);
             cx.simulate_input(text);
         };
 
@@ -1752,9 +1692,10 @@ mod tests {
         driver.wait_until(cx, "host path refusal", |cx| {
             dialog.read_with(cx, |dialog, _| dialog.error.is_some())
         });
-        let error = dialog.read_with(cx, |dialog, _| dialog.error.clone());
         assert!(
-            error.is_some_and(|error| error.contains(r"C:\Users\dev\src")),
+            dialog
+                .read_with(cx, |dialog, _| dialog.error.clone())
+                .is_some_and(|e| e.contains(r"C:\Users\dev\src")),
             "the dialog must show the host's reason for refusing the path"
         );
         driver.round_trip(cx);
@@ -1780,13 +1721,12 @@ mod tests {
             store.read_with(cx, |store, _| store
                 .projects()
                 .into_iter()
-                .map(|project| project.root)
+                .map(|p| p.root)
                 .collect::<Vec<_>>()),
-            vec![workspace.clone()],
+            vec![workspace],
             "the project is the host's directory, as the host wrote it down"
         );
 
         driver.shutdown(cx, &host);
-        let _ = std::fs::remove_dir_all(root);
     }
 }
