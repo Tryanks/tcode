@@ -267,28 +267,47 @@ impl Db {
         })
     }
 
-    fn query_integer(&self, connection: &Connection, sql: &str) -> io::Result<Option<i64>> {
-        let mut value = None;
-        self.query(connection, sql, (), |row| {
-            value = Some(integer(row, 0)?);
+    pub(super) fn query_one<T>(
+        &self,
+        connection: &Connection,
+        sql: &str,
+        params: impl turso::IntoParams,
+        mut map: impl FnMut(&Row) -> io::Result<T>,
+    ) -> io::Result<Option<T>> {
+        let mut out = None;
+        self.query(connection, sql, params, |row| {
+            out = Some(map(row)?);
             Ok(())
         })?;
-        Ok(value)
+        Ok(out)
+    }
+
+    pub(super) fn query_vec<T>(
+        &self,
+        connection: &Connection,
+        sql: &str,
+        params: impl turso::IntoParams,
+        mut map: impl FnMut(&Row) -> io::Result<T>,
+    ) -> io::Result<Vec<T>> {
+        let mut out = Vec::new();
+        self.query(connection, sql, params, |row| {
+            out.push(map(row)?);
+            Ok(())
+        })?;
+        Ok(out)
     }
 
     pub(super) fn user_version(&self) -> io::Result<i64> {
         let writer = self.writer()?;
         Ok(self
-            .query_integer(&writer, "PRAGMA user_version")?
+            .query_one(&writer, "PRAGMA user_version", (), |row| integer(row, 0))?
             .unwrap_or(0))
     }
 
     pub(super) fn checkpoint(&self) -> io::Result<()> {
         let writer = self.writer()?;
-        let mut busy = None;
-        self.query(&writer, "PRAGMA wal_checkpoint(TRUNCATE)", (), |row| {
-            busy = Some(integer(row, 0)?);
-            Ok(())
+        let busy = self.query_one(&writer, "PRAGMA wal_checkpoint(TRUNCATE)", (), |row| {
+            integer(row, 0)
         })?;
         if busy != Some(0) {
             return Err(io::Error::new(
@@ -309,46 +328,53 @@ pub(super) fn wal_path(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+pub(super) trait FromSql: Sized {
+    const KIND: &'static str;
+    fn extract(value: Value) -> Result<Self, Value>;
+}
+
+macro_rules! from_sql {
+    ($($ty:ty => $pat:ident : $kind:literal),* $(,)?) => {$(
+        impl FromSql for $ty {
+            const KIND: &'static str = $kind;
+            fn extract(value: Value) -> Result<Self, Value> {
+                match value {
+                    Value::$pat(v) => Ok(v),
+                    other => Err(other),
+                }
+            }
+        }
+    )*};
+}
+
+from_sql!(
+    i64 => Integer: "an integer",
+    Vec<u8> => Blob: "a blob",
+    String => Text: "a text",
+);
+
+pub(super) fn col<T: FromSql>(row: &Row, index: usize) -> io::Result<T> {
+    let value = row
+        .get_value(index)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+    T::extract(value).map_err(|other| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("expected {} column, found {other:?}", T::KIND),
+        )
+    })
+}
+
 pub(super) fn integer(row: &Row, index: usize) -> io::Result<i64> {
-    match row.get_value(index) {
-        Ok(Value::Integer(value)) => Ok(value),
-        Ok(other) => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("expected an integer column, found {other:?}"),
-        )),
-        Err(error) => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            error.to_string(),
-        )),
-    }
+    col(row, index)
 }
 
 pub(super) fn blob(row: &Row, index: usize) -> io::Result<Vec<u8>> {
-    match row.get_value(index) {
-        Ok(Value::Blob(bytes)) => Ok(bytes),
-        Ok(other) => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("expected a blob column, found {other:?}"),
-        )),
-        Err(error) => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            error.to_string(),
-        )),
-    }
+    col(row, index)
 }
 
 pub(super) fn text(row: &Row, index: usize) -> io::Result<String> {
-    match row.get_value(index) {
-        Ok(Value::Text(text)) => Ok(text),
-        Ok(other) => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("expected a text column, found {other:?}"),
-        )),
-        Err(error) => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            error.to_string(),
-        )),
-    }
+    col(row, index)
 }
 
 fn open_error(path: &Path, error: turso::Error) -> io::Error {

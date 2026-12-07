@@ -346,32 +346,9 @@ fn line_length(
     let PullRequestPatch::Hunks(hunks) = &files.iter().find(|file| file.path == path)?.patch else {
         return None;
     };
-    let (mut old, mut new) = (0u32, 0u32);
-    for raw in hunks.lines() {
-        if raw.starts_with("@@ ") {
-            let (old_first, _, new_first, _) = crate::forge::anchors::parse_hunk_header(raw)?;
-            old = old_first;
-            new = new_first;
-            continue;
-        }
-        let (on_old, on_new) = match raw.chars().next() {
-            Some('\\') => continue,
-            Some('-') => (true, false),
-            Some('+') => (false, true),
-            _ => (true, true),
-        };
-        let at = match side {
-            ReviewSide::Old if on_old => Some(old),
-            ReviewSide::New if on_new => Some(new),
-            _ => None,
-        };
-        if at == Some(line) {
-            return Some(raw.chars().count().saturating_sub(1));
-        }
-        old += u32::from(on_old);
-        new += u32::from(on_new);
-    }
-    None
+    crate::forge::anchors::find_hunk_line(hunks, side, line, |_, _, raw| {
+        Some(raw.chars().count().saturating_sub(1))
+    })
 }
 
 pub(super) fn submit_review(

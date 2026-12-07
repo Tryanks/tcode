@@ -9,7 +9,7 @@ use crate::{
         ForgeError, ForgeErrorKind, Repository, Summary, Tails, ViewedMarks, account,
         rest::{
             ANONYMOUS, FILE_BYTES, READ_TTL, ReadCache, RestBackend, RestForge, TEXT_TTL,
-            checks_summary, file_text_response, validate_revision_path,
+            checks_summary, file_text_response, merge_reviewers, validate_revision_path,
         },
     },
     settings::SettingsStore,
@@ -413,41 +413,26 @@ impl RestBackend for AzureBackend {
             }) => (Vec::new(), false),
             Err(failure) => return Err(failure),
         };
-        let mut reviewers: Vec<_> = read["reviewers"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|identity| {
-                Some(PullRequestReviewerCandidate {
-                    reviewer: reads::reviewer(identity)?,
-                    name: text(identity, "displayName"),
-                    avatar_url: text(identity, "imageUrl"),
-                    requested: true,
-                })
-            })
-            .collect();
-        for identity in members.iter().map(|member| &member["identity"]) {
-            let Some(reviewer) = reads::reviewer(identity) else {
-                continue;
-            };
-            if Some(reviewer.id.as_str()) == author
-                || reviewers
-                    .iter()
-                    .any(|known| known.reviewer.id == reviewer.id)
-            {
-                continue;
-            }
-            reviewers.push(PullRequestReviewerCandidate {
-                reviewer,
+        let candidate = |identity: &Value, requested: bool| {
+            Some(PullRequestReviewerCandidate {
+                reviewer: reads::reviewer(identity)?,
                 name: text(identity, "displayName"),
                 avatar_url: text(identity, "imageUrl"),
-                requested: false,
-            });
-        }
-        Ok(PullRequestReviewerCandidates {
-            reviewers,
+                requested,
+            })
+        };
+        Ok(merge_reviewers(
+            read["reviewers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|identity| candidate(identity, true)),
+            members
+                .iter()
+                .filter_map(|member| candidate(&member["identity"], false)),
+            author,
             complete,
-        })
+        ))
     }
 
     fn action_state(&self, key: &PullRequestKey) -> Result<PullRequestActionState, ForgeError> {

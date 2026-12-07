@@ -526,17 +526,14 @@ pub(super) fn copy(
 }
 
 pub(super) fn revision(st: &Storage, connection: &Connection, id: &str) -> io::Result<Vec<u8>> {
-    let mut revision = Vec::new();
-    st.query(
-        connection,
-        "SELECT revision FROM threads WHERE id = ?1",
-        [id],
-        |row| {
-            revision = blob(row, 0)?;
-            Ok(())
-        },
-    )?;
-    Ok(revision)
+    Ok(st
+        .query_one(
+            connection,
+            "SELECT revision FROM threads WHERE id = ?1",
+            [id],
+            |row| blob(row, 0),
+        )?
+        .unwrap_or_default())
 }
 
 pub(super) fn needs_compaction(st: &Storage, connection: &Connection, key: i64) -> io::Result<()> {
@@ -553,10 +550,5 @@ pub(super) fn thread_ids(
     connection: &Connection,
     sql: &str,
 ) -> io::Result<Vec<String>> {
-    let mut ids = Vec::new();
-    st.query(connection, sql, (), |row| {
-        ids.push(text(row, 0)?);
-        Ok(())
-    })?;
-    Ok(ids)
+    st.query_vec(connection, sql, (), |row| text(row, 0))
 }

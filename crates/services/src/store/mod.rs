@@ -708,37 +708,18 @@ impl SessionStore {
     }
 
     fn models_path(&self, provider: ProviderKind) -> PathBuf {
-        let name = match provider {
-            ProviderKind::Codex => "codex",
-            ProviderKind::ClaudeCode => "claude",
-            ProviderKind::Pi => "pi",
-            ProviderKind::OpenCode => "opencode",
-            ProviderKind::Cursor => "cursor",
-            ProviderKind::Grok => "grok",
-            ProviderKind::Antigravity => "antigravity",
-            ProviderKind::Acp => "acp",
-        };
-        self.root.join(format!("models-{name}.json"))
+        self.root
+            .join(format!("models-{}.json", provider_slug(provider)))
     }
 
     fn commands_path(&self, key: &CommandsCacheKey) -> PathBuf {
         let name = match key {
             CommandsCacheKey::Native { provider, home } => {
-                let provider = match provider {
-                    ProviderKind::Codex => "codex",
-                    ProviderKind::ClaudeCode => "claude",
-                    ProviderKind::Pi => "pi",
-                    ProviderKind::OpenCode => "opencode",
-                    ProviderKind::Cursor => "cursor",
-                    ProviderKind::Grok => "grok",
-                    ProviderKind::Antigravity => "antigravity",
-                    ProviderKind::Acp => "acp",
-                };
                 let home = home.as_deref().map_or_else(
                     || "default".to_string(),
                     |home| format!("{:016x}", fnv1a(home.as_os_str().as_encoded_bytes())),
                 );
-                format!("{provider}-{home}")
+                format!("{}-{home}", provider_slug(*provider))
             }
             CommandsCacheKey::Acp { agent_id } => format!("acp-{}", acp_file_key(agent_id)),
         };
@@ -751,45 +732,27 @@ impl SessionStore {
     }
 
     pub fn load_acp_catalog(&self, agent_id: &str) -> Option<agent::AcpCatalog> {
-        let bytes = fs::read(self.acp_catalog_path(agent_id)).ok()?;
-        serde_json::from_slice(&bytes).ok()
+        load_json_cache(&self.acp_catalog_path(agent_id))
     }
 
     pub fn save_acp_catalog(&self, agent_id: &str, catalog: &agent::AcpCatalog) -> io::Result<()> {
-        let path = self.acp_catalog_path(agent_id);
-        let tmp = path.with_extension("json.tmp");
-        let data = serde_json::to_vec_pretty(catalog).map_err(invalid_data)?;
-        fs::write(&tmp, data)?;
-        fs::rename(&tmp, path)
+        save_json_cache(self.acp_catalog_path(agent_id), catalog)
     }
 
     pub fn remove_acp_catalog(&self, agent_id: &str) -> io::Result<()> {
-        match fs::remove_file(self.acp_catalog_path(agent_id)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
+        remove_file_if_present(&self.acp_catalog_path(agent_id))
     }
 
     pub fn load_models(&self, provider: ProviderKind) -> Vec<ModelSpec> {
-        let Ok(bytes) = fs::read(self.models_path(provider)) else {
-            return Vec::new();
-        };
-        serde_json::from_slice(&bytes).unwrap_or_default()
+        load_json_cache(&self.models_path(provider)).unwrap_or_default()
     }
 
     pub fn save_models(&self, provider: ProviderKind, models: &[ModelSpec]) -> io::Result<()> {
-        let path = self.models_path(provider);
-        let tmp = path.with_extension("json.tmp");
-        let data = serde_json::to_vec_pretty(models).map_err(invalid_data)?;
-        fs::write(&tmp, data)?;
-        fs::rename(&tmp, path)
+        save_json_cache(self.models_path(provider), models)
     }
 
     pub fn load_commands(&self, key: &CommandsCacheKey) -> Vec<ProviderCommand> {
-        let Ok(bytes) = fs::read(self.commands_path(key)) else {
-            return Vec::new();
-        };
-        serde_json::from_slice(&bytes).unwrap_or_default()
+        load_json_cache(&self.commands_path(key)).unwrap_or_default()
     }
 
     pub fn save_commands(
@@ -797,18 +760,11 @@ impl SessionStore {
         key: &CommandsCacheKey,
         commands: &[ProviderCommand],
     ) -> io::Result<()> {
-        let path = self.commands_path(key);
-        let tmp = path.with_extension("json.tmp");
-        let data = serde_json::to_vec_pretty(commands).map_err(invalid_data)?;
-        fs::write(&tmp, data)?;
-        fs::rename(&tmp, path)
+        save_json_cache(self.commands_path(key), commands)
     }
 
     pub fn invalidate_commands(&self, key: &CommandsCacheKey) -> io::Result<()> {
-        match fs::remove_file(self.commands_path(key)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
+        remove_file_if_present(&self.commands_path(key))
     }
 
     pub fn read_file(&self) -> io::Result<IndexFile> {
@@ -903,12 +859,9 @@ impl SessionStore {
     pub fn kept_worktrees(&self) -> io::Result<Vec<PathBuf>> {
         self.run("read kept worktrees", |st| {
             st.read(|st, connection| {
-                let mut paths = Vec::new();
-                st.query(connection, "SELECT path FROM kept_worktrees", (), |row| {
-                    paths.push(PathBuf::from(db::text(row, 0)?));
-                    Ok(())
-                })?;
-                Ok(paths)
+                st.query_vec(connection, "SELECT path FROM kept_worktrees", (), |row| {
+                    Ok(PathBuf::from(db::text(row, 0)?))
+                })
             })
         })
     }
@@ -1279,15 +1232,11 @@ fn apply_op(
             }
         }
         Op::UpsertMeta(meta) => {
-            let mut previous_parent = None;
-            st.query(
+            let previous_parent = st.query_one(
                 connection,
                 "SELECT json_extract(body, '$.parent_session_id') IS NOT NULL FROM sessions WHERE id = ?1",
                 [meta.id.as_str()],
-                |row| {
-                    previous_parent = Some(integer(row, 0)? != 0);
-                    Ok(())
-                },
+                |row| Ok(integer(row, 0)? != 0),
             )?;
             let body = serde_json::to_vec(meta.as_ref()).map_err(invalid_data)?;
             st.execute(
@@ -1363,17 +1312,14 @@ fn stored_project(
     connection: &turso::Connection,
     id: &str,
 ) -> io::Result<Option<Project>> {
-    let mut project = None;
-    db.query(
-        connection,
-        "SELECT body FROM projects WHERE id = ?1",
-        (id,),
-        |row| {
-            project = serde_json::from_slice(&blob(row, 0)?).ok();
-            Ok(())
-        },
-    )?;
-    Ok(project)
+    Ok(db
+        .query_one(
+            connection,
+            "SELECT body FROM projects WHERE id = ?1",
+            (id,),
+            |row| Ok(serde_json::from_slice(&blob(row, 0)?).ok()),
+        )?
+        .flatten())
 }
 
 fn invalid_data(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
@@ -1386,6 +1332,38 @@ fn acp_file_key(agent_id: &str) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+fn provider_slug(provider: ProviderKind) -> &'static str {
+    match provider {
+        ProviderKind::Codex => "codex",
+        ProviderKind::ClaudeCode => "claude",
+        ProviderKind::Pi => "pi",
+        ProviderKind::OpenCode => "opencode",
+        ProviderKind::Cursor => "cursor",
+        ProviderKind::Grok => "grok",
+        ProviderKind::Antigravity => "antigravity",
+        ProviderKind::Acp => "acp",
+    }
+}
+
+fn load_json_cache<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    let bytes = fs::read(path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn save_json_cache<T: serde::Serialize + ?Sized>(path: PathBuf, value: &T) -> io::Result<()> {
+    let tmp = path.with_extension("json.tmp");
+    let data = serde_json::to_vec_pretty(value).map_err(invalid_data)?;
+    fs::write(&tmp, data)?;
+    fs::rename(&tmp, path)
+}
+
+fn remove_file_if_present(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 pub(crate) fn parse_stored_line(line: &str) -> Result<StoredEvent, serde_json::Error> {

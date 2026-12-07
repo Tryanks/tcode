@@ -204,24 +204,9 @@ pub(super) fn reaction_name(content: PullRequestReactionContent) -> &'static str
 }
 
 pub(super) fn reactions(rows: &[Value], viewer: Option<&str>) -> Vec<PullRequestReaction> {
-    PullRequestReactionContent::ALL
-        .into_iter()
-        .filter_map(|content| {
-            let given: Vec<_> = rows
-                .iter()
-                .filter(|row| row["content"].as_str() == Some(reaction_name(content)))
-                .collect();
-            (!given.is_empty()).then(|| PullRequestReaction {
-                content,
-                count: given.len() as u64,
-                viewer_reacted: viewer.is_some_and(|viewer| {
-                    given
-                        .iter()
-                        .any(|row| row["user"]["login"].as_str() == Some(viewer))
-                }),
-            })
-        })
-        .collect()
+    crate::forge::rest::aggregate_reactions(rows.iter(), reaction_name, "content", |row| {
+        viewer.is_some_and(|viewer| row["user"]["login"].as_str() == Some(viewer))
+    })
 }
 
 pub(super) fn review_state(raw: &Value) -> Option<PullRequestReviewState> {

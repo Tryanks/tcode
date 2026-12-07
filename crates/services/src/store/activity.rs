@@ -23,17 +23,12 @@ pub(super) fn create_table(db: &Db, connection: &Connection) -> io::Result<()> {
 }
 
 fn session_parent(st: &Storage, connection: &Connection, id: &str) -> io::Result<Option<bool>> {
-    let mut parent = None;
-    st.query(
+    st.query_one(
         connection,
         "SELECT json_extract(body, '$.parent_session_id') IS NOT NULL FROM sessions WHERE id = ?1",
         [id],
-        |row| {
-            parent = Some(integer(row, 0)? != 0);
-            Ok(())
-        },
-    )?;
-    Ok(parent)
+        |row| Ok(integer(row, 0)? != 0),
+    )
 }
 
 fn read(
@@ -42,20 +37,18 @@ fn read(
     thread: &Thread,
     parent: bool,
 ) -> io::Result<Option<ThreadActivity>> {
-    let mut activity = None;
-    st.query(
-        connection,
-        "SELECT body FROM thread_activity WHERE thread = ?1 AND fold_version = ?2 AND has_parent = ?3",
-        (thread.key, i64::from(THREAD_ACTIVITY_FOLD_VERSION), i64::from(parent)),
-        |row| {
-            match serde_json::from_slice(&blob(row, 0)?) {
-                Ok(value) => activity = Some(value),
-                Err(error) => log::warn!("thread activity for {} will be rebuilt: {error}", thread.id),
-            }
-            Ok(())
-        },
-    )?;
-    Ok(activity)
+    Ok(st
+        .query_one(
+            connection,
+            "SELECT body FROM thread_activity WHERE thread = ?1 AND fold_version = ?2 AND has_parent = ?3",
+            (thread.key, i64::from(THREAD_ACTIVITY_FOLD_VERSION), i64::from(parent)),
+            |row| {
+                Ok(serde_json::from_slice(&blob(row, 0)?)
+                    .map_err(|error| log::warn!("thread activity for {} will be rebuilt: {error}", thread.id))
+                    .ok())
+            },
+        )?
+        .flatten())
 }
 
 fn save(
@@ -114,19 +107,18 @@ pub(super) fn append(
     thread: &Thread,
     record: &StoredEvent,
 ) -> io::Result<()> {
-    let mut stored = None;
-    st.query(
+    let stored = st.query_one(
         connection,
         "SELECT has_parent, body FROM thread_activity WHERE thread = ?1 AND fold_version = ?2",
         (thread.key, i64::from(THREAD_ACTIVITY_FOLD_VERSION)),
         |row| {
-            if let Ok(activity) = serde_json::from_slice::<ThreadActivity>(&blob(row, 1)?) {
-                stored = Some((integer(row, 0)? != 0, activity));
-            }
-            Ok(())
+            let parent = integer(row, 0)? != 0;
+            Ok(serde_json::from_slice::<ThreadActivity>(&blob(row, 1)?)
+                .ok()
+                .map(|activity| (parent, activity)))
         },
     )?;
-    if let Some((parent, mut activity)) = stored {
+    if let Some(Some((parent, mut activity))) = stored {
         activity.apply(record, parent);
         save(st, connection, thread, parent, &activity)?;
     }

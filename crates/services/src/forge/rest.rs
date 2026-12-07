@@ -13,7 +13,8 @@ use std::{
 };
 use tcode_core::{
     pull_request::{
-        ChecksState, HostKind, HostTerms, PullRequestKey, PullRequestReviewDraftComment,
+        ChecksState, HostKind, HostTerms, Mergeability, PullRequestKey,
+        PullRequestReviewDraftComment,
     },
     pull_request_watch::{CheckStatus, PullRequestCheck, PullRequestRemark, PullRequestWatchRead},
     session::ReviewSide,
@@ -22,9 +23,10 @@ use tcode_core::{
 use tcode_protocol::{
     PullRequestAction, PullRequestActionResult as Outcome, PullRequestActionState,
     PullRequestCapabilities, PullRequestConversation, PullRequestFileText, PullRequestFiles,
-    PullRequestLabelCandidates, PullRequestMedia, PullRequestRead, PullRequestReadResponse,
-    PullRequestRejection as Rejection, PullRequestReviewVerdict, PullRequestReviewerCandidates,
-    PullRequestThreadReplies, PullRequestViewedFiles,
+    PullRequestLabelCandidates, PullRequestMedia, PullRequestMergeState, PullRequestReaction,
+    PullRequestReactionContent, PullRequestRead, PullRequestReadResponse,
+    PullRequestRejection as Rejection, PullRequestReviewVerdict, PullRequestReviewerCandidate,
+    PullRequestReviewerCandidates, PullRequestThreadReplies, PullRequestViewedFiles,
 };
 
 const REDIRECTS: usize = 3;
@@ -1021,6 +1023,71 @@ pub(crate) fn host_port_of(parsed: &url::Url) -> Option<String> {
         (host, Some(port)) => format!("{host}:{port}"),
         (host, None) => host.to_owned(),
     })
+}
+
+pub(crate) fn merge_reviewers(
+    requested: impl IntoIterator<Item = PullRequestReviewerCandidate>,
+    others: impl IntoIterator<Item = PullRequestReviewerCandidate>,
+    author_id: Option<&str>,
+    complete: bool,
+) -> PullRequestReviewerCandidates {
+    let mut reviewers: Vec<_> = requested.into_iter().collect();
+    for candidate in others {
+        let id = candidate.reviewer.id.as_str();
+        if Some(id) != author_id && !reviewers.iter().any(|known| known.reviewer.id == id) {
+            reviewers.push(candidate);
+        }
+    }
+    PullRequestReviewerCandidates {
+        reviewers,
+        complete,
+    }
+}
+
+pub(crate) fn simple_merge_state(
+    draft: bool,
+    open: bool,
+    mergeability: Mergeability,
+    blocked: bool,
+    unstable: bool,
+) -> PullRequestMergeState {
+    if draft {
+        return PullRequestMergeState::Draft;
+    }
+    if !open {
+        return PullRequestMergeState::Unknown;
+    }
+    match mergeability {
+        Mergeability::Conflicting => PullRequestMergeState::Dirty,
+        Mergeability::Pending | Mergeability::Unknown => PullRequestMergeState::Unknown,
+        Mergeability::Clean if blocked => PullRequestMergeState::Blocked,
+        Mergeability::Clean if unstable => PullRequestMergeState::Unstable,
+        Mergeability::Clean => PullRequestMergeState::Clean,
+    }
+}
+
+pub(crate) fn aggregate_reactions<'a>(
+    rows: impl Iterator<Item = &'a serde_json::Value>,
+    name_of: fn(PullRequestReactionContent) -> &'static str,
+    field: &str,
+    is_viewer: impl Fn(&serde_json::Value) -> bool,
+) -> Vec<PullRequestReaction> {
+    let rows: Vec<_> = rows.collect();
+    PullRequestReactionContent::ALL
+        .into_iter()
+        .filter_map(|content| {
+            let given: Vec<_> = rows
+                .iter()
+                .copied()
+                .filter(|row| row[field].as_str() == Some(name_of(content)))
+                .collect();
+            (!given.is_empty()).then(|| PullRequestReaction {
+                content,
+                count: given.len() as u64,
+                viewer_reacted: given.iter().any(|row| is_viewer(row)),
+            })
+        })
+        .collect()
 }
 
 pub(crate) trait RestBackend: Send + Sync {

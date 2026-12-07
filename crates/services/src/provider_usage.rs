@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use agent::{LaunchEnv, ProviderKind};
+use agent::{JsonValueExt as _, LaunchEnv, ProviderKind};
 use chrono::DateTime;
 use serde_json::Value;
 use tcode_core::usage::{ProviderUsage, UsageWindow, UsageWindowKind};
@@ -39,10 +39,7 @@ pub fn parse_codex_rate_limits(value: &Value, fetched_at: u64) -> ProviderUsage 
     let Some(rate_limits) = value.get("rateLimits").filter(|value| !value.is_null()) else {
         return error_usage(fetched_at, "no rate limits reported");
     };
-    let plan = rate_limits
-        .get("planType")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let plan = rate_limits.str_at("planType").map(str::to_owned);
     let mut windows: Vec<_> = ["primary", "secondary"]
         .into_iter()
         .filter_map(|key| rate_limits.get(key).filter(|value| !value.is_null()))
@@ -79,11 +76,8 @@ fn claude_window(
 }
 
 pub fn parse_claude_usage(value: &Value, fetched_at: u64) -> ProviderUsage {
-    let plan = value
-        .get("subscription_type")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    if value.get("rate_limits_available").and_then(Value::as_bool) == Some(false) {
+    let plan = value.str_at("subscription_type").map(str::to_owned);
+    if value.bool_at("rate_limits_available") == Some(false) {
         return ProviderUsage {
             plan,
             ..error_usage(fetched_at, "usage not available")
@@ -99,17 +93,16 @@ pub fn parse_claude_usage(value: &Value, fetched_at: u64) -> ProviderUsage {
     let mut five_hour = Vec::new();
     let mut weekly = Vec::new();
     let mut scoped = Vec::new();
-    if let Some(limits) = rate_limits.get("limits").and_then(Value::as_array) {
+    if let Some(limits) = rate_limits.array_at("limits") {
         for limit in limits {
             let scope = limit
-                .pointer("/scope/model/display_name")
-                .and_then(Value::as_str)
+                .str_ptr("/scope/model/display_name")
                 .map(str::to_owned);
-            if limit.get("kind").and_then(Value::as_str) == Some("session") {
+            if limit.str_at("kind") == Some("session") {
                 if let Some(window) = claude_window(limit, UsageWindowKind::FiveHour, scope) {
                     five_hour.push(window);
                 }
-            } else if limit.get("group").and_then(Value::as_str) == Some("weekly")
+            } else if limit.str_at("group") == Some("weekly")
                 && let Some(window) = claude_window(limit, UsageWindowKind::Weekly, scope.clone())
             {
                 if scope.is_some() {
@@ -157,40 +150,30 @@ pub fn parse_claude_usage(value: &Value, fetched_at: u64) -> ProviderUsage {
 }
 
 pub fn parse_antigravity_usage(value: &Value, fetched_at: u64) -> ProviderUsage {
-    if value.get("status").and_then(Value::as_str) != Some("SUCCESS") {
+    if value.str_at("status") != Some("SUCCESS") {
         let message = value
-            .get("error")
-            .and_then(Value::as_str)
+            .str_at("error")
             .filter(|text| !text.trim().is_empty())
             .unwrap_or("usage not available");
         return error_usage(fetched_at, message);
     }
-    let Some(groups) = value
-        .pointer("/command/data/groups")
-        .and_then(Value::as_array)
-    else {
+    let Some(groups) = value.arr_ptr("/command/data/groups") else {
         return error_usage(fetched_at, "usage not available");
     };
     let mut windows = Vec::new();
     for group in groups {
         let scope = group
-            .get("name")
-            .and_then(Value::as_str)
+            .str_at("name")
             .filter(|name| !name.is_empty())
             .map(str::to_owned);
         let mut group_windows = Vec::new();
-        for bucket in group
-            .get("buckets")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let kind = match bucket.get("window").and_then(Value::as_str) {
+        for bucket in group.arr_slice("buckets") {
+            let kind = match bucket.str_at("window") {
                 Some("5h") => UsageWindowKind::FiveHour,
                 Some("weekly") => UsageWindowKind::Weekly,
                 _ => continue,
             };
-            let Some(remaining) = bucket.get("remaining_fraction").and_then(Value::as_f64) else {
+            let Some(remaining) = bucket.f64_at("remaining_fraction") else {
                 continue;
             };
             let used_percent = ((1.0 - remaining) * 100.0).clamp(0.0, 100.0) as f32;

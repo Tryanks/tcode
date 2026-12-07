@@ -403,25 +403,13 @@ pub(super) fn award_name(content: PullRequestReactionContent) -> &'static str {
 }
 
 fn reactions(awards: &Value, viewer: Option<&str>) -> Vec<PullRequestReaction> {
-    PullRequestReactionContent::ALL
-        .into_iter()
-        .filter_map(|content| {
-            let given: Vec<_> = nodes(awards)
-                .filter(|award| award["name"].as_str() == Some(award_name(content)))
-                .collect();
-            (!given.is_empty()).then(|| PullRequestReaction {
-                content,
-                count: given.len() as u64,
-                viewer_reacted: viewer.is_some_and(|viewer| {
-                    given.iter().any(|award| {
-                        award["user"]["username"]
-                            .as_str()
-                            .is_some_and(|user| user.eq_ignore_ascii_case(viewer))
-                    })
-                }),
-            })
+    crate::forge::rest::aggregate_reactions(nodes(awards), award_name, "name", |award| {
+        viewer.is_some_and(|viewer| {
+            award["user"]["username"]
+                .as_str()
+                .is_some_and(|user| user.eq_ignore_ascii_case(viewer))
         })
-        .collect()
+    })
 }
 
 pub(super) fn absolute_uploads(body: &str, authority: &str, project: &str) -> String {

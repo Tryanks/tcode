@@ -1,7 +1,7 @@
 use super::{
     GitHubApi, GitHubError, RequestOptions,
     api::{Authentication, RestRequest},
-    graphql::{self, AliasItem, Document, Variables},
+    graphql::{self, AliasItem, Document, Variables, next_cursor, nodes},
     pull_request_reads::percent_encode,
     repository::Repository,
 };
@@ -481,13 +481,6 @@ fn review(raw: &Value) -> Option<PullRequestRemark> {
     })
 }
 
-fn next_cursor(connection: &Value) -> Option<String> {
-    connection["pageInfo"]["endCursor"]
-        .as_str()
-        .filter(|_| connection["pageInfo"]["hasNextPage"].as_bool() == Some(true))
-        .map(str::to_owned)
-}
-
 pub fn activity(
     api: &GitHubApi,
     key: &PullRequestKey,
@@ -522,24 +515,12 @@ pub fn activity(
             return Err(GitHubError::NotFound);
         }
         if comments {
-            remarks.extend(
-                pr["comments"]["nodes"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|raw| remark(raw, None)),
-            );
+            remarks.extend(nodes(&pr["comments"]).filter_map(|raw| remark(raw, None)));
             comments_after = next_cursor(&pr["comments"]).map_or(Value::Null, Value::String);
             comments = !comments_after.is_null();
         }
         if reviews {
-            remarks.extend(
-                pr["reviews"]["nodes"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(review),
-            );
+            remarks.extend(nodes(&pr["reviews"]).filter_map(review));
             reviews_after = next_cursor(&pr["reviews"]).map_or(Value::Null, Value::String);
             reviews = !reviews_after.is_null();
         }
@@ -549,49 +530,37 @@ pub fn activity(
     }
     complete &= !comments && !reviews;
 
-    let mut threads = Vec::new();
-    let mut cursor = Value::Null;
-    let mut pages = 0;
-    loop {
-        let mut variables = base.clone();
-        variables.insert("cursor".into(), cursor.clone());
-        let response = query(
-            api,
-            key,
-            &options,
-            format!(
-                "query PullRequestWatchThreads($owner: String!, $name: String!, $number: Int!, $cursor: String) {{ repository(owner: $owner, name: $name) {{ pullRequest(number: $number) {{ reviewThreads(first: 100, after: $cursor) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ id path comments(first: 10) {{ totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ {REMARK} }} }} }} }} }} }} }}"
-            ),
-            variables,
-        )?;
-        let connection = &response["data"]["repository"]["pullRequest"]["reviewThreads"];
-        threads.extend(
-            connection["nodes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .cloned(),
-        );
-        pages += 1;
-        match next_cursor(connection) {
-            Some(next) if pages < MAX_PAGES => cursor = Value::String(next),
-            Some(_) => {
-                complete = false;
-                break;
-            }
-            None => break,
-        }
-    }
+    let thread_pages = graphql::pages(
+        MAX_PAGES,
+        |after| {
+            let mut variables = base.clone();
+            variables.insert("cursor".into(), json!(after));
+            query(
+                api,
+                key,
+                &options,
+                format!(
+                    "query PullRequestWatchThreads($owner: String!, $name: String!, $number: Int!, $cursor: String) {{ repository(owner: $owner, name: $name) {{ pullRequest(number: $number) {{ reviewThreads(first: 100, after: $cursor) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ id path comments(first: 10) {{ totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ {REMARK} }} }} }} }} }} }} }}"
+                ),
+                variables,
+            )
+            .map(|r| r["data"]["repository"]["pullRequest"]["reviewThreads"].clone())
+        },
+        next_cursor,
+    )?;
+    complete &= !thread_pages.truncated;
+    let threads: Vec<_> = thread_pages
+        .pages
+        .iter()
+        .flat_map(|page| nodes(page).cloned())
+        .collect();
 
     let mut live = HashSet::new();
     for thread in &threads {
         let (Some(id), path) = (thread["id"].as_str(), thread["path"].as_str()) else {
             continue;
         };
-        let first_page: Vec<_> = thread["comments"]["nodes"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let first_page: Vec<_> = nodes(&thread["comments"])
             .filter_map(|raw| remark(raw, path))
             .collect();
         remarks.extend(first_page.iter().cloned());
@@ -638,37 +607,37 @@ fn read_tail(
     cursor: String,
     path: Option<&str>,
 ) -> Result<Option<Vec<PullRequestRemark>>, GitHubError> {
-    let mut comments: Vec<PullRequestRemark> = Vec::new();
-    let mut cursor = Some(cursor);
-    let mut pages = 0;
-    while let Some(after) = cursor.take() {
-        pages += 1;
-        if pages > MAX_PAGES {
-            return Ok(None);
-        }
-        let response = query(
-            api,
-            key,
-            options,
-            format!(
-                "query PullRequestWatchThreadComments($thread: ID!, $cursor: String) {{ node(id: $thread) {{ ... on PullRequestReviewThread {{ comments(first: 100, after: $cursor) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {REMARK} }} }} }} }} }}"
-            ),
-            BTreeMap::from([
-                ("thread".into(), json!(thread)),
-                ("cursor".into(), json!(after)),
-            ]),
-        )?;
-        let page = &response["data"]["node"]["comments"];
-        comments.extend(
-            page["nodes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|comment| remark(comment, path)),
-        );
-        cursor = next_cursor(page);
+    let mut first = Some(cursor);
+    let pages = graphql::pages(
+        MAX_PAGES,
+        |after| {
+            let cursor = first.take().or_else(|| after.map(str::to_owned));
+            query(
+                api,
+                key,
+                options,
+                format!(
+                    "query PullRequestWatchThreadComments($thread: ID!, $cursor: String) {{ node(id: $thread) {{ ... on PullRequestReviewThread {{ comments(first: 100, after: $cursor) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {REMARK} }} }} }} }} }}"
+                ),
+                BTreeMap::from([
+                    ("thread".into(), json!(thread)),
+                    ("cursor".into(), json!(cursor)),
+                ]),
+            )
+            .map(|r| r["data"]["node"]["comments"].clone())
+        },
+        next_cursor,
+    )?;
+    if pages.truncated {
+        return Ok(None);
     }
-    Ok(Some(comments))
+    Ok(Some(
+        pages
+            .pages
+            .iter()
+            .flat_map(|page| nodes(page).filter_map(|comment| remark(comment, path)))
+            .collect(),
+    ))
 }
 
 #[cfg(test)]

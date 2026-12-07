@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use agent::claude::TranscriptCall;
-use agent::{ItemContent, ItemStatus, ThreadItem};
+use agent::{ItemContent, ItemStatus, JsonValueExt as _, ThreadItem};
 use serde_json::Value;
 
 use super::{ConvertedEntry, ConvertedThread, file_modified_ms, timestamp_ms};
@@ -37,15 +37,11 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
         first_ts.get_or_insert(ts);
         last_ts = Some(ts);
         if should_skip(value)
-            || is_row(value)
-                && !value
-                    .get("uuid")
-                    .and_then(Value::as_str)
-                    .is_some_and(|uuid| live.contains(uuid))
+            || is_row(value) && !value.str_at("uuid").is_some_and(|uuid| live.contains(uuid))
         {
             continue;
         }
-        match value.get("type").and_then(Value::as_str) {
+        match value.str_at("type") {
             Some("user") => {
                 let Some(content) = value.pointer("/message/content") else {
                     continue;
@@ -92,29 +88,26 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                 }
             }
             Some("assistant") => {
-                let Some(blocks) = value.pointer("/message/content").and_then(Value::as_array)
-                else {
+                let Some(blocks) = value.arr_ptr("/message/content") else {
                     continue;
                 };
                 for block in blocks {
-                    let Some(kind) = block.get("type").and_then(Value::as_str) else {
+                    let Some(kind) = block.str_at("type") else {
                         continue;
                     };
                     let content = match kind {
-                        "text" => block.get("text").and_then(Value::as_str).map(|text| {
-                            ItemContent::AssistantMessage {
+                        "text" => block
+                            .str_at("text")
+                            .map(|text| ItemContent::AssistantMessage {
                                 text: text.to_string(),
                                 summarized: false,
-                            }
-                        }),
-                        "thinking" => block.get("thinking").and_then(Value::as_str).map(|text| {
-                            ItemContent::Reasoning {
-                                text: text.to_string(),
-                            }
+                            }),
+                        "thinking" => block.str_at("thinking").map(|text| ItemContent::Reasoning {
+                            text: text.to_string(),
                         }),
                         "tool_use" => {
-                            let id = block.get("id").and_then(Value::as_str).unwrap_or_default();
-                            let name = block.get("name").and_then(Value::as_str).unwrap_or("tool");
+                            let id = block.str_at("id").unwrap_or_default();
+                            let name = block.str_at("name").unwrap_or("tool");
                             let input = block.get("input").cloned().unwrap_or(Value::Null);
                             if let Some(steps) = agent::claude::todo_plan(name, &input) {
                                 entries.push(ConvertedEntry::Plan {
@@ -135,8 +128,7 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                     if let Some(content) = content {
                         next_id += 1;
                         let id = block
-                            .get("id")
-                            .and_then(Value::as_str)
+                            .str_at("id")
                             .map(str::to_string)
                             .unwrap_or_else(|| format!("imported-assistant-{next_id}"));
                         entries.push(ConvertedEntry::Item {
@@ -151,9 +143,7 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                     }
                 }
             }
-            Some("system")
-                if value.get("subtype").and_then(Value::as_str) == Some("compact_boundary") =>
-            {
+            Some("system") if value.str_at("subtype") == Some("compact_boundary") => {
                 entries.push(ConvertedEntry::Compacted { ts });
             }
             Some(kind @ ("agent-name" | "custom-title" | "ai-title")) => {
@@ -163,8 +153,7 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                     _ => ("ai-title", "aiTitle"),
                 };
                 let title = value
-                    .get(field)
-                    .and_then(Value::as_str)
+                    .str_at(field)
                     .filter(|title| !title.is_empty())
                     .map(str::to_string);
                 titles.insert(kind, title);
@@ -202,21 +191,20 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
 
 fn is_row(value: &Value) -> bool {
     matches!(
-        value.get("type").and_then(Value::as_str),
+        value.str_at("type"),
         Some("user" | "assistant" | "system" | "attachment")
     )
 }
 
 fn live_branch(records: &[Value]) -> HashSet<String> {
-    let text = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
     let mut parents = HashMap::<String, Option<String>>::new();
     let mut last_row = None;
     let mut named: Option<String> = None;
     let mut explicit = false;
     let mut emptied = false;
     for record in records {
-        if record.get("type").and_then(Value::as_str) == Some("last-prompt") {
-            let rewind = record.get("explicit") == Some(&Value::Bool(true));
+        if record.str_at("type") == Some("last-prompt") {
+            let rewind = record.flag("explicit");
             match record.get("leafUuid") {
                 Some(Value::String(leaf)) if !leaf.is_empty() => {
                     explicit = rewind || explicit && named.as_ref() == Some(leaf);
@@ -232,13 +220,16 @@ fn live_branch(records: &[Value]) -> HashSet<String> {
             }
             continue;
         }
-        let Some(uuid) = text(record, "uuid") else {
+        let Some(uuid) = record.str_at("uuid").map(str::to_owned) else {
             continue;
         };
-        let parent = text(record, "parentUuid").or_else(|| text(record, "logicalParentUuid"));
+        let parent = record
+            .str_at("parentUuid")
+            .or_else(|| record.str_at("logicalParentUuid"))
+            .map(str::to_owned);
         parents.insert(uuid.clone(), parent);
-        if is_row(record) && record.get("isSidechain") != Some(&Value::Bool(true)) {
-            if record.get("subtype").and_then(Value::as_str) == Some("compact_boundary") {
+        if is_row(record) && !record.flag("isSidechain") {
+            if record.str_at("subtype") == Some("compact_boundary") {
                 named = None;
             }
             last_row = Some(uuid);
@@ -271,8 +262,7 @@ fn live_branch(records: &[Value]) -> HashSet<String> {
 }
 
 fn should_skip(value: &Value) -> bool {
-    value.get("isSidechain").and_then(Value::as_bool) == Some(true)
-        || value.get("isMeta").and_then(Value::as_bool) == Some(true)
+    value.flag("isSidechain") || value.flag("isMeta")
 }
 
 fn user_text(text: String) -> Vec<ItemContent> {
@@ -333,16 +323,12 @@ fn content_blocks(content: &Value) -> Vec<UserBlock<'_>> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|block| match block.get("type").and_then(Value::as_str) {
+        .filter_map(|block| match block.str_at("type") {
             Some("text") => block
-                .get("text")
-                .and_then(Value::as_str)
+                .str_at("text")
                 .map(|text| UserBlock::Text(text.to_string())),
             Some("tool_result") => Some(UserBlock::ToolResult {
-                id: block
-                    .get("tool_use_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
+                id: block.str_at("tool_use_id").unwrap_or_default(),
                 block,
             }),
             _ => None,

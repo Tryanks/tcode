@@ -8,11 +8,13 @@ use crate::{
         ForgeError, ForgeErrorKind, Repository, Summary, Tails, ViewedMarks, account,
         rest::{
             ANONYMOUS, READ_TTL, ReadCache, RestBackend, RestForge, checks_summary,
-            conversation_names_url, file_text_response, host_port_of, validate_revision_path,
+            conversation_names_url, file_text_response, host_port_of, merge_reviewers,
+            validate_revision_path,
         },
     },
     settings::SettingsStore,
 };
+use agent::JsonValueExt as _;
 use api::{Api, Request, error};
 use reads::{MAX_PAGES, Mr, text};
 use serde_json::Value;
@@ -220,7 +222,7 @@ impl RestBackend for GitLabBackend {
     ) -> Result<PullRequestReviewerCandidates, ForgeError> {
         let mr = self.mr(key);
         let read = mr.mr()?;
-        let author = read["author"]["id"].as_u64();
+        let author = read["author"]["id"].as_u64().map(|id| id.to_string());
         let (rows, complete) = self.api.list(
             mr.authority(),
             &mr.project_path("/users"),
@@ -230,7 +232,7 @@ impl RestBackend for GitLabBackend {
         let candidate = |user: &Value, requested: bool| {
             Some(PullRequestReviewerCandidate {
                 reviewer: reads::user_reviewer(
-                    user["id"].as_u64()?.to_string(),
+                    user.u64_at("id")?.to_string(),
                     text(user, "username")?,
                 ),
                 name: text(user, "name").filter(|name| !name.is_empty()),
@@ -238,28 +240,14 @@ impl RestBackend for GitLabBackend {
                 requested,
             })
         };
-        let mut reviewers: Vec<_> = read["reviewers"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|user| candidate(user, true))
-            .collect();
-        for user in &rows {
-            if user["id"].as_u64() == author
-                || reviewers.iter().any(|known| {
-                    user["id"]
-                        .as_u64()
-                        .is_some_and(|id| known.reviewer.id == id.to_string())
-                })
-            {
-                continue;
-            }
-            reviewers.extend(candidate(user, false));
-        }
-        Ok(PullRequestReviewerCandidates {
-            reviewers,
+        Ok(merge_reviewers(
+            read.arr_slice("reviewers")
+                .iter()
+                .filter_map(|u| candidate(u, true)),
+            rows.iter().filter_map(|u| candidate(u, false)),
+            author.as_deref(),
             complete,
-        })
+        ))
     }
 
     fn action_state(&self, key: &PullRequestKey) -> Result<PullRequestActionState, ForgeError> {
@@ -271,8 +259,8 @@ impl RestBackend for GitLabBackend {
         let (failing_checks, pending_checks) = checks_summary(&checks);
         let merge_methods = reads::merge_methods(&project);
         let armed = reads::state(&read) == Some(tcode_core::pull_request::PullRequestState::Open)
-            && read["merge_when_pipeline_succeeds"].as_bool() == Some(true);
-        let armed_with = if read["squash_on_merge"].as_bool() == Some(true) {
+            && read.flag("merge_when_pipeline_succeeds");
+        let armed_with = if read.flag("squash_on_merge") {
             PullRequestMergeMethod::Squash
         } else {
             merge_methods
@@ -284,7 +272,7 @@ impl RestBackend for GitLabBackend {
         Ok(PullRequestActionState {
             head: text(&read, "sha").unwrap_or_default(),
             merge_state: reads::merge_state(&read, reads::mergeability(&read), &checks),
-            behind_by: read["diverged_commits_count"].as_u64(),
+            behind_by: read.u64_at("diverged_commits_count"),
             merge_queue: false,
             auto_merge_allowed: true,
             auto_merge: armed.then_some(armed_with),
@@ -295,7 +283,7 @@ impl RestBackend for GitLabBackend {
             pending_checks,
             can_update,
             can_update_branch: can_push,
-            can_merge: read["user"]["can_merge"].as_bool() == Some(true),
+            can_merge: read["user"].flag("can_merge"),
             capabilities: reads::capabilities(),
         })
     }

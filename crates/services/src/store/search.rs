@@ -87,18 +87,16 @@ impl SessionStore {
     pub fn search_entries_current(&self, id: &str, version: u32) -> io::Result<bool> {
         self.run("check search entries", |st| {
             st.read(|st, connection| {
-                let mut indexed = None;
-                st.query(
+                let indexed = st.query_one(
                     connection,
                     "SELECT s.revision, s.end_row FROM search_sources s \
                      JOIN threads t ON t.key = s.thread WHERE t.id = ?1 AND s.version = ?2",
                     (id, i64::from(version)),
                     |row| {
-                        indexed = Some(SearchSource {
+                        Ok(SearchSource {
                             revision: blob(row, 0)?,
                             end: integer(row, 1)? as u64,
-                        });
-                        Ok(())
+                        })
                     },
                 )?;
                 Ok(indexed.is_some_and(|indexed| {

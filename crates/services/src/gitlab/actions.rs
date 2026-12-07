@@ -380,39 +380,7 @@ pub(super) fn lines_at(
     side: ReviewSide,
     line: u32,
 ) -> Option<(Option<u32>, Option<u32>)> {
-    let (mut old, mut new) = (0u32, 0u32);
-    for raw in hunks.lines() {
-        if raw.starts_with("@@ ") {
-            let (old_first, _, new_first, _) = crate::forge::anchors::parse_hunk_header(raw)?;
-            old = old_first.saturating_sub(1);
-            new = new_first.saturating_sub(1);
-            continue;
-        }
-        let (at, here) = match raw.chars().next() {
-            Some('+') => {
-                new += 1;
-                ((None, Some(new)), side == ReviewSide::New && new == line)
-            }
-            Some('-') => {
-                old += 1;
-                ((Some(old), None), side == ReviewSide::Old && old == line)
-            }
-            Some('\\') => continue,
-            _ => {
-                old += 1;
-                new += 1;
-                let here = match side {
-                    ReviewSide::Old => old == line,
-                    ReviewSide::New => new == line,
-                };
-                ((Some(old), Some(new)), here)
-            }
-        };
-        if here {
-            return Some(at);
-        }
-    }
-    None
+    crate::forge::anchors::find_hunk_line(hunks, side, line, |old, new, _| Some((old, new)))
 }
 
 pub(super) fn submit_review(

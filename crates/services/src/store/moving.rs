@@ -22,17 +22,12 @@ const KEPT_BYTES: u64 = 64 << 20;
 
 pub(super) fn load_codec(db: &Db) -> io::Result<Codec> {
     db.read(|db, connection| {
-        let mut stored = Vec::new();
-        db.query(
+        Ok(Codec::new(db.query_vec(
             connection,
             "SELECT id, dict FROM codec_dicts ORDER BY id",
             (),
-            |row| {
-                stored.push((integer(row, 0)? as u32, blob(row, 1)?));
-                Ok(())
-            },
-        )?;
-        Ok(Codec::new(stored))
+            |row| Ok((integer(row, 0)? as u32, blob(row, 1)?)),
+        )?))
     })
 }
 
@@ -168,17 +163,15 @@ impl SessionStore {
                 return Ok(None);
             }
             st.read(|st, connection| {
-                let mut progress = (0, 0);
-                st.query(
-                    connection,
-                    "SELECT COALESCE(SUM(MIN(moved, old_end)), 0), COALESCE(SUM(old_end), 0) \
-                     FROM threads WHERE old_id IS NOT NULL",
-                    (),
-                    |row| {
-                        progress = (integer(row, 0)? as u64, integer(row, 1)? as u64);
-                        Ok(())
-                    },
-                )?;
+                let progress = st
+                    .query_one(
+                        connection,
+                        "SELECT COALESCE(SUM(MIN(moved, old_end)), 0), COALESCE(SUM(old_end), 0) \
+                         FROM threads WHERE old_id IS NOT NULL",
+                        (),
+                        |row| Ok((integer(row, 0)? as u64, integer(row, 1)? as u64)),
+                    )?
+                    .unwrap_or((0, 0));
                 Ok(Some(progress))
             })
         })
@@ -366,11 +359,11 @@ impl SessionStore {
         self.run("commit a storage step", |st| match step.0 {
             Step::Dictionary(dictionary) => {
                 let stored = st.write(|st, connection| {
-                    let mut existing = 0;
-                    st.query(connection, "SELECT COUNT(*) FROM codec_dicts", (), |row| {
-                        existing = integer(row, 0)?;
-                        Ok(())
-                    })?;
+                    let existing = st
+                        .query_one(connection, "SELECT COUNT(*) FROM codec_dicts", (), |row| {
+                            integer(row, 0)
+                        })?
+                        .unwrap_or(0);
                     if existing > 0 {
                         return Ok(false);
                     }
@@ -456,16 +449,14 @@ fn commit_chunk(st: &Storage, connection: &Connection, chunk: Chunk) -> io::Resu
     let done = chunk.end >= chunk.old_end;
     if done && chunk.compacted {
         let (lo, hi) = thread.keys(chunk.old_end..u64::MAX);
-        let mut appended = false;
-        st.query(
-            connection,
-            "SELECT 1 FROM events WHERE key >= ?1 AND key < ?2 LIMIT 1",
-            (lo, hi),
-            |_| {
-                appended = true;
-                Ok(())
-            },
-        )?;
+        let appended = st
+            .query_one(
+                connection,
+                "SELECT 1 FROM events WHERE key >= ?1 AND key < ?2 LIMIT 1",
+                (lo, hi),
+                |_| Ok(()),
+            )?
+            .is_some();
         if !appended {
             st.execute(
                 connection,
@@ -496,17 +487,12 @@ fn referenced(st: &Storage, connection: &Connection) -> io::Result<HashSet<Hash>
 fn sample(st: &Storage, connection: &Connection) -> io::Result<Vec<Vec<u8>>> {
     let codec = st.codec();
     let mut decoder = codec.decoder();
-    let mut rows = Vec::new();
-    st.query(
+    st.query_vec(
         connection,
         "SELECT line FROM events ORDER BY random() LIMIT ?1",
         [SAMPLES as i64],
-        |row| {
-            rows.push(decoder.bare(&blob(row, 0)?)?);
-            Ok(())
-        },
-    )?;
-    Ok(rows)
+        |row| decoder.bare(&blob(row, 0)?),
+    )
 }
 
 pub(super) fn free_space(path: &Path) -> io::Result<u64> {

@@ -95,6 +95,17 @@ pub fn aliased<'a>(
         .collect()
 }
 
+pub fn nodes(connection: &Value) -> impl Iterator<Item = &Value> {
+    connection["nodes"].as_array().into_iter().flatten()
+}
+
+pub fn next_cursor(connection: &Value) -> Option<String> {
+    connection["pageInfo"]["endCursor"]
+        .as_str()
+        .filter(|_| connection["pageInfo"]["hasNextPage"].as_bool() == Some(true))
+        .map(str::to_owned)
+}
+
 #[derive(Debug)]
 pub struct Pages<T> {
     pub pages: Vec<T>,

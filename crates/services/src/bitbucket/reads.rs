@@ -150,24 +150,15 @@ pub(super) fn merge_state(
     mergeability: Mergeability,
     checks: &[PullRequestCheck],
 ) -> PullRequestMergeState {
-    if pr["draft"].as_bool() == Some(true) {
-        PullRequestMergeState::Draft
-    } else if state(pr) != Some(PullRequestState::Open) {
-        PullRequestMergeState::Unknown
-    } else {
-        match mergeability {
-            Mergeability::Conflicting => PullRequestMergeState::Dirty,
-            Mergeability::Pending | Mergeability::Unknown => PullRequestMergeState::Unknown,
-            Mergeability::Clean
-                if checks
-                    .iter()
-                    .any(|check| check.status != CheckStatus::Success) =>
-            {
-                PullRequestMergeState::Unstable
-            }
-            Mergeability::Clean => PullRequestMergeState::Clean,
-        }
-    }
+    crate::forge::rest::simple_merge_state(
+        pr["draft"].as_bool() == Some(true),
+        state(pr) == Some(PullRequestState::Open),
+        mergeability,
+        false,
+        checks
+            .iter()
+            .any(|check| check.status != CheckStatus::Success),
+    )
 }
 
 pub(super) fn login(user: &Value) -> Option<String> {

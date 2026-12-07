@@ -171,21 +171,16 @@ impl LogRead {
             let range = positions.start.min(self.end)..positions.end.min(self.end);
             rows::visit(st, connection, thread, range, backwards, |position, row| {
                 let key = thread.row(position)?;
-                if let Stored::New(_) = row {
-                    let mut cached = None;
-                    st.query(
+                if let Stored::New(_) = row
+                    && let Some(body) = st.query_one(
                         connection,
                         "SELECT body FROM event_preview WHERE key = ?1 AND version = ?2",
                         (key, version),
-                        |preview| {
-                            cached = Some(blob(preview, 0)?);
-                            Ok(())
-                        },
-                    )?;
-                    if let Some(body) = cached {
-                        let record = serde_json::from_slice(&body).map_err(invalid_data)?;
-                        return Ok(visit(position, record));
-                    }
+                        |preview| blob(preview, 0),
+                    )?
+                {
+                    let record = serde_json::from_slice(&body).map_err(invalid_data)?;
+                    return Ok(visit(position, record));
                 }
                 let line = st.decode(&mut decoder, &row, Mode::Full)?.bytes;
                 let Some(record) = read_row(&line) else {

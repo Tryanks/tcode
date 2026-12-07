@@ -279,32 +279,20 @@ pub(super) fn merge_state(
     mergeability: Mergeability,
     checks: &[PullRequestCheck],
 ) -> PullRequestMergeState {
-    if pr["isDraft"].as_bool() == Some(true) {
-        return PullRequestMergeState::Draft;
-    }
-    if state(pr) != Some(PullRequestState::Open) {
-        return PullRequestMergeState::Unknown;
-    }
-    match mergeability {
-        Mergeability::Conflicting => PullRequestMergeState::Dirty,
-        Mergeability::Pending | Mergeability::Unknown => PullRequestMergeState::Unknown,
-        Mergeability::Clean
-            if checks.iter().any(|check| {
-                check.required == Some(true)
-                    && !matches!(check.status, CheckStatus::Success | CheckStatus::Skipped)
-            }) =>
-        {
-            PullRequestMergeState::Blocked
-        }
-        Mergeability::Clean
-            if checks.iter().any(|check| {
-                !matches!(check.status, CheckStatus::Success | CheckStatus::Skipped)
-            }) =>
-        {
-            PullRequestMergeState::Unstable
-        }
-        Mergeability::Clean => PullRequestMergeState::Clean,
-    }
+    let blocked = checks.iter().any(|check| {
+        check.required == Some(true)
+            && !matches!(check.status, CheckStatus::Success | CheckStatus::Skipped)
+    });
+    let unstable = checks
+        .iter()
+        .any(|check| !matches!(check.status, CheckStatus::Success | CheckStatus::Skipped));
+    crate::forge::rest::simple_merge_state(
+        pr["isDraft"].as_bool() == Some(true),
+        state(pr) == Some(PullRequestState::Open),
+        mergeability,
+        blocked,
+        unstable,
+    )
 }
 
 pub(super) fn login(identity: &Value) -> Option<String> {

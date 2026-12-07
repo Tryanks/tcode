@@ -74,17 +74,12 @@ impl SessionStore {
     pub fn project_moves(&self) -> io::Result<Vec<Vec<u8>>> {
         self.run("read project moves", |st| {
             st.read(|st, connection| {
-                let mut records = Vec::new();
-                st.query(
+                st.query_vec(
                     connection,
                     "SELECT body FROM project_moves ORDER BY rowid",
                     (),
-                    |row| {
-                        records.push(blob(row, 0)?);
-                        Ok(())
-                    },
-                )?;
-                Ok(records)
+                    |row| blob(row, 0),
+                )
             })
         })
     }

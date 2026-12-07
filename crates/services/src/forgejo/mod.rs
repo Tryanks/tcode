@@ -8,11 +8,13 @@ use crate::{
         ForgeError, ForgeErrorKind, Repository, Summary, Tails, ViewedMarks, account,
         rest::{
             ANONYMOUS, RestBackend, RestForge, checks_state, checks_summary, error,
-            file_text_response, host_port_of, validate_revision_path,
+            file_text_response, host_port_of, merge_reviewers, simple_merge_state,
+            validate_revision_path,
         },
     },
     settings::SettingsStore,
 };
+use agent::JsonValueExt as _;
 use api::{Api, Request};
 use reads::{MAX_PAGES, Pull, text};
 use serde_json::Value;
@@ -31,8 +33,8 @@ use tcode_protocol::{
     PullRequestAction, PullRequestActionResult as Outcome, PullRequestActionState,
     PullRequestCapabilities, PullRequestComment, PullRequestConversation, PullRequestFileText,
     PullRequestFiles, PullRequestLabelCandidate, PullRequestLabelCandidates, PullRequestMedia,
-    PullRequestMergeState, PullRequestPermissions, PullRequestReviewVerdict,
-    PullRequestReviewerCandidate, PullRequestReviewerCandidates,
+    PullRequestPermissions, PullRequestReviewVerdict, PullRequestReviewerCandidate,
+    PullRequestReviewerCandidates,
 };
 
 pub(crate) struct ForgejoBackend {
@@ -312,39 +314,25 @@ impl RestBackend for ForgejoBackend {
         let pr = pull.pull()?;
         let author = text(&pr["user"], "login");
         let rows = pull.get("assignees", "Assignees")?;
-        let mut reviewers: Vec<_> = pr["requested_reviewers"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|user| {
-                Some(PullRequestReviewerCandidate {
-                    reviewer: reads::user_reviewer(text(user, "login")?),
-                    name: text(user, "full_name").filter(|name| !name.is_empty()),
-                    avatar_url: text(user, "avatar_url"),
-                    requested: true,
-                })
-            })
-            .collect();
-        for user in rows.as_array().into_iter().flatten() {
-            let Some(login) = text(user, "login") else {
-                continue;
-            };
-            if Some(&login) == author.as_ref()
-                || reviewers.iter().any(|known| known.reviewer.login == login)
-            {
-                continue;
-            }
-            reviewers.push(PullRequestReviewerCandidate {
-                reviewer: reads::user_reviewer(login),
+        let candidate = |user: &Value, requested: bool| {
+            Some(PullRequestReviewerCandidate {
+                reviewer: reads::user_reviewer(text(user, "login")?),
                 name: text(user, "full_name").filter(|name| !name.is_empty()),
                 avatar_url: text(user, "avatar_url"),
-                requested: false,
-            });
-        }
-        Ok(PullRequestReviewerCandidates {
-            reviewers,
-            complete: true,
-        })
+                requested,
+            })
+        };
+        Ok(merge_reviewers(
+            pr.arr_slice("requested_reviewers")
+                .iter()
+                .filter_map(|u| candidate(u, true)),
+            rows.as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|u| candidate(u, false)),
+            author.as_deref(),
+            true,
+        ))
     }
 
     fn action_state(&self, key: &PullRequestKey) -> Result<PullRequestActionState, ForgeError> {
@@ -362,25 +350,17 @@ impl RestBackend for ForgejoBackend {
         };
         let permissions = &repository["permissions"];
         let writes = viewer.is_some()
-            && repository["archived"].as_bool() != Some(true)
-            && (permissions["push"].as_bool() == Some(true)
-                || permissions["admin"].as_bool() == Some(true));
+            && !repository.flag("archived")
+            && (permissions.flag("push") || permissions.flag("admin"));
         let is_author = viewer.is_some() && viewer == text(&pr["user"], "login");
         let (failing, pending) = checks_summary(&checks);
-        let merge_state = if pr["draft"].as_bool() == Some(true) {
-            PullRequestMergeState::Draft
-        } else {
-            match reads::mergeability(&pr) {
-                tcode_core::pull_request::Mergeability::Clean
-                    if !failing.is_empty() || pending > 0 =>
-                {
-                    PullRequestMergeState::Unstable
-                }
-                tcode_core::pull_request::Mergeability::Clean => PullRequestMergeState::Clean,
-                _ => PullRequestMergeState::Unknown,
-            }
-        };
-        let allowed = |field: &str| repository[field].as_bool() == Some(true);
+        let merge_state = simple_merge_state(
+            pr.flag("draft"),
+            true,
+            reads::mergeability(&pr),
+            false,
+            !failing.is_empty() || pending > 0,
+        );
         let merge_methods = [
             (
                 "allow_merge_commits",
@@ -396,7 +376,7 @@ impl RestBackend for ForgejoBackend {
             ),
         ]
         .into_iter()
-        .filter(|(field, _)| allowed(field))
+        .filter(|(field, _)| repository.flag(field))
         .map(|(_, method)| method)
         .collect();
         let capabilities = self.capabilities(key);

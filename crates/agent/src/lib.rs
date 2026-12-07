@@ -77,56 +77,81 @@ impl<T> MutexExt<T> for std::sync::Mutex<T> {
     }
 }
 
-#[cfg_attr(not(feature = "process"), allow(dead_code))]
-pub(crate) trait JsonValueExt {
-    fn str_at(&self, key: &str) -> Option<&str>;
-    fn flag(&self, key: &str) -> bool;
-    fn u64_at(&self, key: &str) -> Option<u64>;
-    fn i64_at(&self, key: &str) -> Option<i64>;
-    fn array_at(&self, key: &str) -> Option<&Vec<serde_json::Value>>;
-}
+pub trait JsonValueExt {
+    fn get_val(&self, key: &str) -> Option<&serde_json::Value>;
+    fn ptr_at(&self, pointer: &str) -> Option<&serde_json::Value>;
 
-impl JsonValueExt for serde_json::Value {
     fn str_at(&self, key: &str) -> Option<&str> {
-        self.get(key).and_then(Self::as_str)
+        self.get_val(key).and_then(serde_json::Value::as_str)
     }
 
     fn flag(&self, key: &str) -> bool {
-        self.get(key).and_then(Self::as_bool) == Some(true)
+        self.bool_at(key) == Some(true)
+    }
+
+    fn bool_at(&self, key: &str) -> Option<bool> {
+        self.get_val(key).and_then(serde_json::Value::as_bool)
     }
 
     fn u64_at(&self, key: &str) -> Option<u64> {
-        self.get(key).and_then(Self::as_u64)
+        self.get_val(key).and_then(serde_json::Value::as_u64)
     }
 
     fn i64_at(&self, key: &str) -> Option<i64> {
-        self.get(key).and_then(Self::as_i64)
+        self.get_val(key).and_then(serde_json::Value::as_i64)
+    }
+
+    fn f64_at(&self, key: &str) -> Option<f64> {
+        self.get_val(key).and_then(serde_json::Value::as_f64)
     }
 
     fn array_at(&self, key: &str) -> Option<&Vec<serde_json::Value>> {
-        self.get(key).and_then(Self::as_array)
+        self.get_val(key).and_then(serde_json::Value::as_array)
+    }
+
+    fn arr_slice(&self, key: &str) -> &[serde_json::Value] {
+        self.array_at(key).map_or(&[], Vec::as_slice)
+    }
+
+    fn str_ptr(&self, pointer: &str) -> Option<&str> {
+        self.ptr_at(pointer).and_then(serde_json::Value::as_str)
+    }
+
+    fn u64_ptr(&self, pointer: &str) -> Option<u64> {
+        self.ptr_at(pointer).and_then(serde_json::Value::as_u64)
+    }
+
+    fn arr_ptr(&self, pointer: &str) -> Option<&Vec<serde_json::Value>> {
+        self.ptr_at(pointer).and_then(serde_json::Value::as_array)
+    }
+}
+
+impl JsonValueExt for serde_json::Value {
+    fn get_val(&self, key: &str) -> Option<&serde_json::Value> {
+        self.get(key)
+    }
+
+    fn ptr_at(&self, pointer: &str) -> Option<&serde_json::Value> {
+        self.pointer(pointer)
     }
 }
 
 impl JsonValueExt for serde_json::Map<String, serde_json::Value> {
-    fn str_at(&self, key: &str) -> Option<&str> {
-        self.get(key).and_then(serde_json::Value::as_str)
+    fn get_val(&self, key: &str) -> Option<&serde_json::Value> {
+        self.get(key)
     }
 
-    fn flag(&self, key: &str) -> bool {
-        self.get(key).and_then(serde_json::Value::as_bool) == Some(true)
-    }
-
-    fn u64_at(&self, key: &str) -> Option<u64> {
-        self.get(key).and_then(serde_json::Value::as_u64)
-    }
-
-    fn i64_at(&self, key: &str) -> Option<i64> {
-        self.get(key).and_then(serde_json::Value::as_i64)
-    }
-
-    fn array_at(&self, key: &str) -> Option<&Vec<serde_json::Value>> {
-        self.get(key).and_then(serde_json::Value::as_array)
+    fn ptr_at(&self, pointer: &str) -> Option<&serde_json::Value> {
+        let rest = pointer.strip_prefix('/')?;
+        let (head, tail) = rest
+            .split_once('/')
+            .map_or((rest, None), |(h, t)| (h, Some(t)));
+        let key = head.replace("~1", "/").replace("~0", "~");
+        let val = self.get(&key)?;
+        match tail {
+            Some(tail) => val.pointer(&format!("/{tail}")),
+            None => Some(val),
+        }
     }
 }
 

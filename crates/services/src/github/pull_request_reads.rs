@@ -1,12 +1,12 @@
 use super::{
     GitHubApi, GitHubError, RequestOptions, RestRequest,
     api::{Authentication, DEADLINE_CAP},
-    graphql::{self, AliasItem, Document, Variables},
+    graphql::{self, AliasItem, Document, Variables, next_cursor, nodes},
     media,
     read_cache::{Fresh, ReadCache, ReadKey},
     repository::Repository,
 };
-use agent::FileChangeKind;
+use agent::{FileChangeKind, JsonValueExt as _};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -293,35 +293,36 @@ impl Reader<'_> {
                 break;
             }
         }
-        let mut complete = !more_comments && !more_reviews;
         comments.sort_by(|left, right| left.created_at.cmp(&right.created_at));
 
         let thread_query = format!(
             "query PullRequestReviewThreads($owner: String!, $name: String!, $number: Int!, $cursor: String) {{ repository(owner: $owner, name: $name) {{ pullRequest(number: $number) {{ reviewThreads(first: 100, after: $cursor) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ id isResolved isOutdated path line startLine originalLine originalStartLine diffSide startDiffSide viewerCanReply viewerCanResolve viewerCanUnresolve comments(first: 10) {{ totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ {comment} diffHunk commit {{ oid }} originalCommit {{ oid }} }} }} }} }} }} }} }}"
         );
-        let mut threads = Vec::new();
-        let mut cursor = Value::Null;
-        for page in 1..=MAX_PAGES {
-            let response = self.query(
-                "PullRequestReviewThreads",
-                thread_query.clone(),
-                [("cursor", cursor.clone())],
-            )?;
-            let connection = &response["data"]["repository"]["pullRequest"]["reviewThreads"];
-            threads.extend(nodes(connection).filter_map(thread_from));
-            match next_cursor(connection) {
-                Some(next) if page < MAX_PAGES => cursor = Value::String(next),
-                Some(_) => complete = false,
-                None => break,
-            }
-        }
+        let thread_pages = graphql::pages(
+            MAX_PAGES,
+            |cursor| {
+                self.query(
+                    "PullRequestReviewThreads",
+                    thread_query.clone(),
+                    [("cursor", json!(cursor))],
+                )
+                .map(|r| r["data"]["repository"]["pullRequest"]["reviewThreads"].clone())
+            },
+            next_cursor,
+        )?;
+        let complete = !more_comments && !more_reviews && !thread_pages.truncated;
+        let threads: Vec<_> = thread_pages
+            .pages
+            .iter()
+            .flat_map(|page| nodes(page).filter_map(thread_from))
+            .collect();
         let description = description.ok_or(GitHubError::InvalidResponse)?;
         let pr = &head["pullRequest"];
         let role = head["viewerPermission"].as_str().unwrap_or_default();
         let writes = matches!(role, "ADMIN" | "MAINTAIN" | "WRITE");
         let permissions = PullRequestPermissions {
             update: description.viewer_can_update,
-            verdicts: if pr["viewerDidAuthor"].as_bool() == Some(true) {
+            verdicts: if pr.flag("viewerDidAuthor") {
                 vec![PullRequestReviewVerdict::Comment]
             } else {
                 vec![
@@ -904,17 +905,6 @@ fn text(raw: &Value, field: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn nodes(connection: &Value) -> impl Iterator<Item = &Value> {
-    connection["nodes"].as_array().into_iter().flatten()
-}
-
-fn next_cursor(connection: &Value) -> Option<String> {
-    connection["pageInfo"]["endCursor"]
-        .as_str()
-        .filter(|_| connection["pageInfo"]["hasNextPage"].as_bool() == Some(true))
-        .map(str::to_owned)
-}
-
 fn comment_from(
     raw: &Value,
     review_state: Option<PullRequestReviewState>,
@@ -933,21 +923,20 @@ fn comment_from(
         edited_at: text("lastEditedAt"),
         url: text("url").filter(|url| !url.is_empty()),
         review_state,
-        viewer_can_update: raw["viewerCanUpdate"].as_bool() == Some(true),
-        viewer_can_react: raw["viewerCanReact"].as_bool() == Some(true),
-        reactions: raw["reactionGroups"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        viewer_can_update: raw.flag("viewerCanUpdate"),
+        viewer_can_react: raw.flag("viewerCanReact"),
+        reactions: raw
+            .arr_slice("reactionGroups")
+            .iter()
             .filter_map(|group| {
                 let count = group["reactors"]["totalCount"].as_u64()?;
                 let content = PullRequestReactionContent::ALL
                     .into_iter()
-                    .find(|content| Some(reaction_name(*content)) == group["content"].as_str())?;
+                    .find(|content| Some(reaction_name(*content)) == group.str_at("content"))?;
                 (count > 0).then(|| PullRequestReaction {
                     content,
                     count,
-                    viewer_reacted: group["viewerHasReacted"].as_bool().unwrap_or(false),
+                    viewer_reacted: group.flag("viewerHasReacted"),
                 })
             })
             .collect(),
@@ -1006,8 +995,8 @@ fn thread_from(raw: &Value) -> Option<PullRequestReviewThread> {
     Some(PullRequestReviewThread {
         id: raw["id"].as_str()?.to_owned(),
         path,
-        resolved: raw["isResolved"].as_bool().unwrap_or(false),
-        outdated: raw["isOutdated"].as_bool().unwrap_or(false),
+        resolved: raw.flag("isResolved"),
+        outdated: raw.flag("isOutdated"),
         anchor,
         diff_hunk: comments
             .first()
@@ -1025,14 +1014,12 @@ fn thread_from(raw: &Value) -> Option<PullRequestReviewThread> {
             .collect(),
         total_comments: raw["comments"]["totalCount"].as_u64()?,
         replies_after: next_cursor(&raw["comments"]),
-        viewer_can_reply: raw["viewerCanReply"].as_bool() == Some(true),
-        viewer_can_resolve: raw[if raw["isResolved"].as_bool() == Some(true) {
+        viewer_can_reply: raw.flag("viewerCanReply"),
+        viewer_can_resolve: raw.flag(if raw.flag("isResolved") {
             "viewerCanUnresolve"
         } else {
             "viewerCanResolve"
-        }]
-        .as_bool()
-            == Some(true),
+        }),
     })
 }
 

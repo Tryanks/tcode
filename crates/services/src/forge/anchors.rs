@@ -17,6 +17,40 @@ pub(crate) fn parse_hunk_header(header: &str) -> Option<(u32, u32, u32, u32)> {
     Some((old_first, old_count, new_first, new_count))
 }
 
+pub(crate) fn find_hunk_line<'a, T>(
+    hunks: &'a str,
+    side: ReviewSide,
+    target: u32,
+    mut map: impl FnMut(Option<u32>, Option<u32>, &'a str) -> Option<T>,
+) -> Option<T> {
+    let (mut old, mut new) = (0u32, 0u32);
+    for raw in hunks.lines() {
+        if raw.starts_with("@@ ") {
+            let (old_first, _, new_first, _) = parse_hunk_header(raw)?;
+            old = old_first;
+            new = new_first;
+            continue;
+        }
+        let (on_old, on_new, pair) = match raw.chars().next() {
+            Some('\\') => continue,
+            Some('-') => (true, false, (Some(old), None)),
+            Some('+') => (false, true, (None, Some(new))),
+            _ => (true, true, (Some(old), Some(new))),
+        };
+        let at = match side {
+            ReviewSide::Old if on_old => Some(old),
+            ReviewSide::New if on_new => Some(new),
+            _ => None,
+        };
+        old += u32::from(on_old);
+        new += u32::from(on_new);
+        if at == Some(target) {
+            return map(pair.0, pair.1, raw);
+        }
+    }
+    None
+}
+
 pub(crate) fn anchoring(
     files: &PullRequestFiles,
     head: &str,

@@ -62,19 +62,14 @@ impl SessionStore {
     pub fn threads_without_turn_index(&self) -> io::Result<Vec<String>> {
         self.run("list threads without a turn index", |st| {
             st.read(|st, connection| {
-                let mut ids = Vec::new();
-                st.query(
+                st.query_vec(
                     connection,
                     "SELECT id FROM sessions WHERE id NOT IN \
                     (SELECT t.id FROM threads t JOIN turn_index i ON i.thread = t.key \
                      WHERE i.fold_version = ?1)",
                     [i64::from(TURN_INDEX_FOLD_VERSION)],
-                    |row| {
-                        ids.push(super::db::text(row, 0)?);
-                        Ok(())
-                    },
-                )?;
-                Ok(ids)
+                    |row| super::db::text(row, 0),
+                )
             })
         })
     }
@@ -85,41 +80,35 @@ pub(super) fn read(
     connection: &Connection,
     thread: &Thread,
 ) -> io::Result<Option<TurnIndex>> {
-    let mut index = None;
-    st.query(
+    st.query_one(
         connection,
         "SELECT turns, starts FROM turn_index WHERE thread = ?1 AND fold_version = ?2",
         (thread.key, i64::from(TURN_INDEX_FOLD_VERSION)),
         |row| {
-            index = Some(TurnIndex {
+            Ok(TurnIndex {
                 turns: integer(row, 0)? as u64,
                 starts: serde_json::from_slice(&blob(row, 1)?).map_err(invalid_data)?,
-            });
-            Ok(())
+            })
         },
-    )?;
-    Ok(index)
+    )
 }
 
 fn load(st: &Storage, connection: &Connection, key: i64) -> io::Result<Option<Pending>> {
-    let mut pending = None;
-    st.query(
+    st.query_one(
         connection,
         "SELECT turns, starts, state FROM turn_index WHERE thread = ?1 AND fold_version = ?2",
         (key, i64::from(TURN_INDEX_FOLD_VERSION)),
         |row| {
-            pending = Some(Pending {
+            Ok(Pending {
                 index: TurnIndex {
                     turns: integer(row, 0)? as u64,
                     starts: serde_json::from_slice(&blob(row, 1)?).map_err(invalid_data)?,
                 },
                 state: serde_json::from_slice(&blob(row, 2)?).map_err(invalid_data)?,
                 dirty: false,
-            });
-            Ok(())
+            })
         },
-    )?;
-    Ok(pending)
+    )
 }
 
 pub(super) fn save(

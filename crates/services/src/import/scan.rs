@@ -3,6 +3,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
+use agent::JsonValueExt as _;
 use serde_json::Value;
 
 use super::{
@@ -52,23 +53,19 @@ pub fn scan_recent_dirs(roots: &ExternalRoots, exclude_roots: &[PathBuf]) -> Ext
             let Ok(value) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
-            if value.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+            if value.flag("isSidechain") {
                 head = None;
                 break;
             }
-            let Some(cwd) = value.get("cwd").and_then(Value::as_str) else {
+            let Some(cwd) = value.str_at("cwd") else {
                 continue;
             };
             let id = value
-                .get("sessionId")
-                .and_then(Value::as_str)
+                .str_at("sessionId")
                 .or_else(|| path.file_stem().and_then(|name| name.to_str()))
                 .unwrap_or_default()
                 .to_string();
-            let entrypoint = value
-                .get("entrypoint")
-                .and_then(Value::as_str)
-                .map(str::to_string);
+            let entrypoint = value.str_at("entrypoint").map(str::to_string);
             head = Some((
                 PathBuf::from(cwd),
                 id,
@@ -125,14 +122,10 @@ pub fn scan_recent_dirs(roots: &ExternalRoots, exclude_roots: &[PathBuf]) -> Ext
             };
             let value = serde_json::from_str::<Value>(&line)
                 .ok()
-                .filter(|value| value.get("type").and_then(Value::as_str) == Some("session_meta"));
+                .filter(|value| value.str_at("type") == Some("session_meta"));
             let payload = value.as_ref().and_then(|value| value.get("payload"));
-            let head = payload.and_then(|payload| {
-                Some((
-                    payload.get("id").and_then(Value::as_str)?,
-                    payload.get("cwd").and_then(Value::as_str)?,
-                ))
-            });
+            let head =
+                payload.and_then(|payload| Some((payload.str_at("id")?, payload.str_at("cwd")?)));
             let (Some(value), Some(payload), Some((id, cwd))) = (&value, payload, head) else {
                 unreadable.push(format!(
                     "{}: does not start with a session_meta naming its thread and directory",
@@ -140,10 +133,8 @@ pub fn scan_recent_dirs(roots: &ExternalRoots, exclude_roots: &[PathBuf]) -> Ext
                 ));
                 continue;
             };
-            let originator = payload.get("originator").and_then(Value::as_str);
-            if originator == Some("tcode")
-                || payload.get("attached_thread").and_then(Value::as_bool) == Some(true)
-            {
+            let originator = payload.str_at("originator");
+            if originator == Some("tcode") || payload.flag("attached_thread") {
                 continue;
             }
             let newest = super::codex::rollout_name(&path)
@@ -262,17 +253,14 @@ fn desktop_metadata(root: &Path, unreadable: &mut Vec<String>) -> HashMap<String
         let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
             continue;
         };
-        let Some(id) = value.get("cliSessionId").and_then(Value::as_str) else {
+        let Some(id) = value.str_at("cliSessionId") else {
             continue;
         };
         metadata.insert(
             id.to_string(),
             DesktopMeta {
-                title: value
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-                last_active_ms: value.get("lastActivityAt").and_then(Value::as_u64),
+                title: value.str_at("title").map(str::to_string),
+                last_active_ms: value.u64_at("lastActivityAt"),
             },
         );
     }

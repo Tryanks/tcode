@@ -8,7 +8,7 @@ use crate::{
         ForgeError, ForgeErrorKind, Repository, Summary, Tails, ViewedMarks, account,
         rest::{
             ANONYMOUS, READ_TTL, RestBackend, RestForge, checks_summary, file_text_response,
-            validate_revision_path,
+            merge_reviewers, validate_revision_path,
         },
     },
     settings::SettingsStore,
@@ -234,29 +234,20 @@ impl RestBackend for BitbucketBackend {
                 requested,
             })
         };
-        let mut reviewers: Vec<_> = read["reviewers"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|user| candidate(user, true))
-            .collect();
         let others = defaults
             .iter()
             .map(|row| &row["user"])
             .chain(members.iter().map(|row| &row["user"]));
-        for user in others {
-            let Some(uuid) = user["uuid"].as_str() else {
-                continue;
-            };
-            if Some(uuid) == author || reviewers.iter().any(|known| known.reviewer.id == uuid) {
-                continue;
-            }
-            reviewers.extend(candidate(user, false));
-        }
-        Ok(PullRequestReviewerCandidates {
-            reviewers,
-            complete: more_defaults.is_none() && !more_members,
-        })
+        Ok(merge_reviewers(
+            read["reviewers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|user| candidate(user, true)),
+            others.filter_map(|user| candidate(user, false)),
+            author,
+            more_defaults.is_none() && !more_members,
+        ))
     }
 
     fn action_state(&self, key: &PullRequestKey) -> Result<PullRequestActionState, ForgeError> {

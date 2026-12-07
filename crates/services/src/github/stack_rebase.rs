@@ -161,148 +161,96 @@ pub fn cascade(
         _ => String::new(),
     };
 
-    for args in [
-        &["init", "--quiet"][..],
-        &["remote", "add", "origin", remote][..],
-    ] {
-        let result = run(args);
-        if !ok(&result) {
-            fail(
-                &mut steps,
-                &mut set,
-                0,
-                git_failure(StackRebaseGitStep::Preparing, result),
-            );
-            return steps;
-        }
-    }
     let mut refspecs = vec![format!("+refs/heads/{base}:refs/remotes/origin/{base}")];
     refspecs.extend(
         layers
             .iter()
             .map(|layer| format!("+refs/heads/{0}:refs/remotes/origin/{0}", layer.branch)),
     );
-    let mut fetch = vec!["fetch", "--quiet", "--no-tags", "origin"];
-    fetch.extend(refspecs.iter().map(String::as_str));
-    let fetched = run(&fetch);
-    if !ok(&fetched) {
-        fail(
-            &mut steps,
-            &mut set,
-            0,
-            git_failure(StackRebaseGitStep::Fetching, fetched),
-        );
-        return steps;
-    }
-
-    let base_ref = format!("origin/{base}");
-    let mut parent_old = base_ref.clone();
-    let mut parent_new = base_ref;
-    for (index, layer) in layers.iter().enumerate() {
-        set(&mut steps, index, StackRebaseStep::Rebasing);
-        let upstream = if index == 0 {
-            let fork = run(&["merge-base", &parent_old, &layer.head]);
-            if !ok(&fork) {
-                fail(
-                    &mut steps,
-                    &mut set,
-                    index,
-                    git_failure(StackRebaseGitStep::ForkPoint, fork),
-                );
-                return steps;
+    let result = (|| -> Result<(), (usize, StackRebaseFailure)> {
+        let step = |index: usize, kind: StackRebaseGitStep, args: &[&str]| {
+            let result = run(args);
+            if ok(&result) {
+                Ok(output(result))
+            } else {
+                Err((index, git_failure(kind, result)))
             }
-            output(fork)
-        } else {
-            parent_old.clone()
         };
-        let checkout = run(&["checkout", "--quiet", "--detach", &layer.head]);
-        if !ok(&checkout) {
-            fail(
-                &mut steps,
-                &mut set,
-                index,
-                git_failure(StackRebaseGitStep::CheckingOut, checkout),
-            );
-            return steps;
-        }
-        match run(&["rebase", "--quiet", "--onto", &parent_new, &upstream]) {
-            Run::Exited { ok: true, .. } => {}
-            Run::Exited { ok: false, .. } => {
-                let _ = run(&["rebase", "--abort"]);
-                fail(&mut steps, &mut set, index, StackRebaseFailure::Conflict);
-                return steps;
-            }
-            failed => {
-                let _ = run(&["rebase", "--abort"]);
-                fail(
-                    &mut steps,
-                    &mut set,
+        step(0, StackRebaseGitStep::Preparing, &["init", "--quiet"])?;
+        step(
+            0,
+            StackRebaseGitStep::Preparing,
+            &["remote", "add", "origin", remote],
+        )?;
+        let mut fetch = vec!["fetch", "--quiet", "--no-tags", "origin"];
+        fetch.extend(refspecs.iter().map(String::as_str));
+        step(0, StackRebaseGitStep::Fetching, &fetch)?;
+
+        let base_ref = format!("origin/{base}");
+        let mut parent_old = base_ref.clone();
+        let mut parent_new = base_ref;
+        for (index, layer) in layers.iter().enumerate() {
+            set(&mut steps, index, StackRebaseStep::Rebasing);
+            let upstream = if index == 0 {
+                step(
                     index,
-                    git_failure(StackRebaseGitStep::Rebasing, failed),
-                );
-                return steps;
-            }
-        }
-        let rebased = run(&["rev-parse", "HEAD"]);
-        if !ok(&rebased) {
-            fail(
-                &mut steps,
-                &mut set,
+                    StackRebaseGitStep::ForkPoint,
+                    &["merge-base", &parent_old, &layer.head],
+                )?
+            } else {
+                parent_old.clone()
+            };
+            step(
                 index,
-                git_failure(StackRebaseGitStep::Rebasing, rebased),
-            );
-            return steps;
-        }
-        let rebased = output(rebased);
-        if rebased == layer.head {
-            set(&mut steps, index, StackRebaseStep::AlreadyCurrent);
-        } else {
-            set(&mut steps, index, StackRebaseStep::Pushing);
-            let lease = format!(
-                "--force-with-lease=refs/heads/{}:{}",
-                layer.branch, layer.head
-            );
-            let target = format!("{rebased}:refs/heads/{}", layer.branch);
-            match run(&["push", "--quiet", &lease, "origin", &target]) {
-                Run::Exited { ok: true, .. } => set(
-                    &mut steps,
-                    index,
-                    StackRebaseStep::Pushed {
-                        from: layer.head.clone(),
-                        to: rebased.clone(),
-                    },
-                ),
-                Run::Exited { stderr, .. } if stderr.contains("stale info") => {
-                    fail(
-                        &mut steps,
-                        &mut set,
-                        index,
-                        StackRebaseFailure::LeaseRefused,
-                    );
-                    return steps;
-                }
-                Run::Stopped => {
-                    fail(
-                        &mut steps,
-                        &mut set,
-                        index,
-                        StackRebaseFailure::PushUnconfirmed,
-                    );
-                    return steps;
+                StackRebaseGitStep::CheckingOut,
+                &["checkout", "--quiet", "--detach", &layer.head],
+            )?;
+            match run(&["rebase", "--quiet", "--onto", &parent_new, &upstream]) {
+                Run::Exited { ok: true, .. } => {}
+                Run::Exited { ok: false, .. } => {
+                    let _ = run(&["rebase", "--abort"]);
+                    return Err((index, StackRebaseFailure::Conflict));
                 }
                 failed => {
-                    fail(
-                        &mut steps,
-                        &mut set,
-                        index,
-                        git_failure(StackRebaseGitStep::Pushing, failed),
-                    );
-                    return steps;
+                    let _ = run(&["rebase", "--abort"]);
+                    return Err((index, git_failure(StackRebaseGitStep::Rebasing, failed)));
                 }
             }
+            let rebased = step(index, StackRebaseGitStep::Rebasing, &["rev-parse", "HEAD"])?;
+            if rebased == layer.head {
+                set(&mut steps, index, StackRebaseStep::AlreadyCurrent);
+            } else {
+                set(&mut steps, index, StackRebaseStep::Pushing);
+                let lease = format!(
+                    "--force-with-lease=refs/heads/{}:{}",
+                    layer.branch, layer.head
+                );
+                let target = format!("{rebased}:refs/heads/{}", layer.branch);
+                match run(&["push", "--quiet", &lease, "origin", &target]) {
+                    Run::Exited { ok: true, .. } => set(
+                        &mut steps,
+                        index,
+                        StackRebaseStep::Pushed {
+                            from: layer.head.clone(),
+                            to: rebased.clone(),
+                        },
+                    ),
+                    Run::Exited { stderr, .. } if stderr.contains("stale info") => {
+                        return Err((index, StackRebaseFailure::LeaseRefused));
+                    }
+                    Run::Stopped => return Err((index, StackRebaseFailure::PushUnconfirmed)),
+                    failed => {
+                        return Err((index, git_failure(StackRebaseGitStep::Pushing, failed)));
+                    }
+                }
+            }
+            parent_old = layer.head.clone();
+            parent_new = rebased;
         }
-        parent_old = layer.head.clone();
-        parent_new = rebased;
+        Ok(())
+    })();
+    if let Err((index, failure)) = result {
+        fail(&mut steps, &mut set, index, failure);
     }
     steps
 }

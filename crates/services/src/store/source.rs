@@ -109,28 +109,23 @@ impl Source {
 
     pub(super) fn next_thread(&self, after: Option<&str>) -> io::Result<Option<String>> {
         self.db().read(|db, connection| {
-            let mut next = None;
-            db.query(
+            db.query_one(
                 connection,
                 "SELECT session_id FROM events WHERE session_id > ?1 \
                  ORDER BY session_id LIMIT 1",
                 [after.unwrap_or("")],
-                |row| {
-                    next = Some(text(row, 0)?);
-                    Ok(())
-                },
-            )?;
-            Ok(next)
+                |row| text(row, 0),
+            )
         })
     }
 
     pub(super) fn sample(&self, count: usize) -> io::Result<Vec<Vec<u8>>> {
         self.db().read(|db, connection| {
-            let mut last = 0;
-            db.query(connection, "SELECT MAX(rowid) FROM events", (), |row| {
-                last = integer(row, 0).unwrap_or(0);
-                Ok(())
-            })?;
+            let last = db
+                .query_one(connection, "SELECT MAX(rowid) FROM events", (), |row| {
+                    Ok(integer(row, 0).unwrap_or(0))
+                })?
+                .unwrap_or(0);
             let mut rows = Vec::new();
             if last <= 0 {
                 return Ok(rows);
@@ -138,15 +133,14 @@ impl Source {
             let step = (last as u64 / count.max(1) as u64).max(1);
             let mut rowid = 1;
             while rowid <= last as u64 && rows.len() < count {
-                db.query(
+                if let Some(line) = db.query_one(
                     connection,
                     "SELECT line FROM events WHERE rowid >= ?1 LIMIT 1",
                     [rowid as i64],
-                    |row| {
-                        rows.push(blob(row, 0)?);
-                        Ok(())
-                    },
-                )?;
+                    |row| blob(row, 0),
+                )? {
+                    rows.push(line);
+                }
                 rowid += step;
             }
             Ok(rows)
@@ -179,33 +173,28 @@ pub(super) fn remove_source(path: &Path) {
 }
 
 fn end_of(db: &Db, connection: &Connection, id: &str) -> io::Result<u64> {
-    let mut end = 0;
-    db.query(
-        connection,
-        "SELECT MAX(position) FROM events WHERE session_id = ?1",
-        [id],
-        |row| {
-            if let Ok(turso::Value::Integer(last)) = row.get_value(0) {
-                end = last as u64 + 1;
-            }
-            Ok(())
-        },
-    )?;
-    Ok(end)
+    Ok(db
+        .query_one(
+            connection,
+            "SELECT MAX(position) FROM events WHERE session_id = ?1",
+            [id],
+            |row| {
+                Ok(match row.get_value(0) {
+                    Ok(turso::Value::Integer(last)) => last as u64 + 1,
+                    _ => 0,
+                })
+            },
+        )?
+        .unwrap_or(0))
 }
 
 fn tables(db: &Db, connection: &Connection) -> io::Result<Vec<String>> {
-    let mut names = Vec::new();
-    db.query(
+    db.query_vec(
         connection,
         "SELECT name FROM sqlite_master WHERE type = 'table'",
         (),
-        |row| {
-            names.push(text(row, 0)?);
-            Ok(())
-        },
-    )?;
-    Ok(names)
+        |row| text(row, 0),
+    )
 }
 
 type CarriedIndex = (String, i64, i64, Vec<u8>, Vec<u8>);
@@ -221,66 +210,62 @@ struct Carried {
 
 fn carried(db: &Db, connection: &Connection) -> io::Result<Carried> {
     let tables = tables(db, connection)?;
-    let pairs = |table: &str| -> io::Result<Vec<(String, Vec<u8>)>> {
-        let mut rows = Vec::new();
-        db.query(
+    let pairs = |table: &str| {
+        db.query_vec(
             connection,
             &format!("SELECT id, body FROM {table} ORDER BY rowid"),
             (),
-            |row| {
-                rows.push((text(row, 0)?, blob(row, 1)?));
-                Ok(())
-            },
-        )?;
-        Ok(rows)
+            |row| Ok((text(row, 0)?, blob(row, 1)?)),
+        )
     };
+    let has = |name: &str| tables.iter().any(|table| table == name);
     let mut carried = Carried {
         index: pairs("sessions")?,
         projects: pairs("projects")?,
-        kept_worktrees: Vec::new(),
+        kept_worktrees: if has("kept_worktrees") {
+            db.query_vec(connection, "SELECT path FROM kept_worktrees", (), |row| {
+                text(row, 0)
+            })?
+        } else {
+            Vec::new()
+        },
         threads: Vec::new(),
-        turn_index: Vec::new(),
-        activity: Vec::new(),
+        turn_index: if has("turn_index") {
+            db.query_vec(
+                connection,
+                "SELECT session_id, fold_version, turns, starts, state FROM turn_index",
+                (),
+                |row| {
+                    Ok((
+                        text(row, 0)?,
+                        integer(row, 1)?,
+                        integer(row, 2)?,
+                        blob(row, 3)?,
+                        blob(row, 4)?,
+                    ))
+                },
+            )?
+        } else {
+            Vec::new()
+        },
+        activity: if has("thread_activity") {
+            db.query_vec(
+                connection,
+                "SELECT session_id, fold_version, has_parent, body FROM thread_activity",
+                (),
+                |row| {
+                    Ok((
+                        text(row, 0)?,
+                        integer(row, 1)?,
+                        integer(row, 2)?,
+                        blob(row, 3)?,
+                    ))
+                },
+            )?
+        } else {
+            Vec::new()
+        },
     };
-    if tables.iter().any(|name| name == "kept_worktrees") {
-        db.query(connection, "SELECT path FROM kept_worktrees", (), |row| {
-            carried.kept_worktrees.push(text(row, 0)?);
-            Ok(())
-        })?;
-    }
-    if tables.iter().any(|name| name == "turn_index") {
-        db.query(
-            connection,
-            "SELECT session_id, fold_version, turns, starts, state FROM turn_index",
-            (),
-            |row| {
-                carried.turn_index.push((
-                    text(row, 0)?,
-                    integer(row, 1)?,
-                    integer(row, 2)?,
-                    blob(row, 3)?,
-                    blob(row, 4)?,
-                ));
-                Ok(())
-            },
-        )?;
-    }
-    if tables.iter().any(|name| name == "thread_activity") {
-        db.query(
-            connection,
-            "SELECT session_id, fold_version, has_parent, body FROM thread_activity",
-            (),
-            |row| {
-                carried.activity.push((
-                    text(row, 0)?,
-                    integer(row, 1)?,
-                    integer(row, 2)?,
-                    blob(row, 3)?,
-                ));
-                Ok(())
-            },
-        )?;
-    }
     let mut ids: Vec<String> = carried
         .index
         .iter()
@@ -289,18 +274,12 @@ fn carried(db: &Db, connection: &Connection) -> io::Result<Carried> {
         .chain(carried.activity.iter().map(|row| row.0.clone()))
         .collect();
     let mut after = String::new();
-    loop {
-        let mut next = None;
-        db.query(
-            connection,
-            "SELECT session_id FROM events WHERE session_id > ?1 ORDER BY session_id LIMIT 1",
-            [after.as_str()],
-            |row| {
-                next = Some(text(row, 0)?);
-                Ok(())
-            },
-        )?;
-        let Some(next) = next else { break };
+    while let Some(next) = db.query_one(
+        connection,
+        "SELECT session_id FROM events WHERE session_id > ?1 ORDER BY session_id LIMIT 1",
+        [after.as_str()],
+        |row| text(row, 0),
+    )? {
         ids.push(next.clone());
         after = next;
     }

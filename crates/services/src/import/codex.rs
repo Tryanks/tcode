@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read as _};
 use std::path::{Path, PathBuf};
 
-use agent::{ItemContent, ItemStatus, ThreadItem, ToolFamily, ToolOutput};
+use agent::{ItemContent, ItemStatus, JsonValueExt as _, ThreadItem, ToolFamily, ToolOutput};
 use serde_json::Value;
 
 use super::{ConvertedEntry, ConvertedThread, file_modified_ms, timestamp_ms};
@@ -53,14 +53,8 @@ fn inherited(path: &Path, meta: &Value, seen: &mut HashSet<String>) -> Result<Ve
         return Ok(Vec::new());
     };
     let malformed = || format!("{} has an unreadable history_base", path.display());
-    let rollout = base
-        .get("thread_id")
-        .and_then(Value::as_str)
-        .ok_or_else(malformed)?;
-    let end = base
-        .get("end_byte_offset")
-        .and_then(Value::as_u64)
-        .ok_or_else(malformed)?;
+    let rollout = base.str_at("thread_id").ok_or_else(malformed)?;
+    let end = base.u64_at("end_byte_offset").ok_or_else(malformed)?;
     if !seen.insert(rollout.to_owned()) {
         return Err(format!(
             "the history of {} returns to rollout {rollout}",
@@ -100,27 +94,23 @@ fn inherited(path: &Path, meta: &Value, seen: &mut HashSet<String>) -> Result<Ve
 
 fn at_parent(path: &Path, meta: &Value) -> bool {
     let meta = meta.get("payload").unwrap_or(&Value::Null);
-    meta.get("attached_thread").and_then(Value::as_bool) == Some(true)
+    meta.flag("attached_thread")
         && meta
-            .pointer("/history_base/end_ordinal_exclusive")
-            .and_then(Value::as_u64)
+            .u64_ptr("/history_base/end_ordinal_exclusive")
             .zip(fork_bookmark(path, meta))
             .is_some_and(|(end, bookmark)| end <= bookmark)
 }
 
 fn fork_bookmark(path: &Path, meta: &Value) -> Option<u64> {
-    let parent = meta.get("forked_from_id")?.as_str()?;
-    if let Some(bookmark) = meta
-        .get("forked_from_ordinal_exclusive")
-        .and_then(Value::as_u64)
-    {
+    let parent = meta.str_at("forked_from_id")?;
+    if let Some(bookmark) = meta.u64_at("forked_from_ordinal_exclusive") {
         return Some(bookmark);
     }
     let base = meta.get("history_base")?;
-    let first = rollout_name(path)
-        .is_some_and(|(_, _, rollout)| meta.get("id").and_then(Value::as_str) == Some(rollout));
-    (base.get("thread_id").and_then(Value::as_str) == Some(parent) || first)
-        .then(|| base.get("end_ordinal_exclusive")?.as_u64())
+    let first =
+        rollout_name(path).is_some_and(|(_, _, rollout)| meta.str_at("id") == Some(rollout));
+    (base.str_at("thread_id") == Some(parent) || first)
+        .then(|| base.u64_at("end_ordinal_exclusive"))
         .flatten()
 }
 
@@ -129,10 +119,7 @@ fn fork_opening(records: &[String]) -> usize {
         let Ok(record) = serde_json::from_str::<Value>(record) else {
             break;
         };
-        match (
-            record.get("type").and_then(Value::as_str),
-            record.pointer("/payload/type").and_then(Value::as_str),
-        ) {
+        match (record.str_at("type"), record.str_ptr("/payload/type")) {
             (Some("session_meta" | "response_item"), _)
             | (Some("event_msg"), Some("thread_settings_applied")) => {}
             (Some("event_msg"), Some("turn_aborted")) => return index + 1,
@@ -191,7 +178,7 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
             path.display()
         )
     })?;
-    if meta.get("type").and_then(Value::as_str) != Some("session_meta") {
+    if meta.str_at("type") != Some("session_meta") {
         return Err(format!(
             "{} does not start with session_meta",
             path.display()
@@ -241,17 +228,17 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
             .and_then(timestamp_ms)
             .unwrap_or(updated_ms);
         updated_ms = ts;
-        match value.get("type").and_then(Value::as_str) {
+        match value.str_at("type") {
             Some("response_item") => {
                 let Some(payload) = value.get("payload") else {
                     continue;
                 };
-                let Some(kind) = payload.get("type").and_then(Value::as_str) else {
+                let Some(kind) = payload.str_at("type") else {
                     continue;
                 };
                 match kind {
                     "message" => {
-                        let role = payload.get("role").and_then(Value::as_str);
+                        let role = payload.str_at("role");
                         if role == Some("developer") {
                             continue;
                         }
@@ -282,11 +269,9 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                     }
                     "reasoning" => {
                         let text = payload
-                            .get("summary")
-                            .and_then(Value::as_array)
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|part| part.get("text").and_then(Value::as_str))
+                            .arr_slice("summary")
+                            .iter()
+                            .filter_map(|part| part.str_at("text"))
                             .collect::<Vec<_>>()
                             .join("\n");
                         if !text.is_empty() {
@@ -300,11 +285,7 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                         }
                     }
                     "function_call" | "custom_tool_call" => {
-                        let call_id = payload
-                            .get("call_id")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string();
+                        let call_id = payload.str_at("call_id").unwrap_or_default().to_string();
                         let arguments = payload
                             .get("arguments")
                             .or_else(|| payload.get("input"))
@@ -317,14 +298,12 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                         let name = tool_name(payload);
                         if name == WRITE_STDIN
                             && let Some(&command) = input
-                                .get("session_id")
-                                .and_then(Value::as_u64)
+                                .u64_at("session_id")
                                 .and_then(|session| sessions.get(&session))
                         {
-                            let chars = input.get("chars").and_then(Value::as_str);
                             let lines = agent::codex::typed_lines(
                                 typing.entry(command).or_default(),
-                                chars.unwrap_or_default(),
+                                input.str_at("chars").unwrap_or_default(),
                             );
                             if let Some(ConvertedEntry::Item { item, .. }) =
                                 entries.get_mut(command)
@@ -346,7 +325,7 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                             });
                             continue;
                         }
-                        let content = match input.get("cmd").and_then(Value::as_str) {
+                        let content = match input.str_at("cmd") {
                             Some(command) if name == EXEC_COMMAND => {
                                 ItemContent::CommandExecution {
                                     command: command.to_owned(),
@@ -358,15 +337,14 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                             }
                             _ => ItemContent::ToolCall {
                                 image_reads: Vec::new(),
-                                family: match input.get("path").and_then(Value::as_str) {
+                                family: match input.str_at("path") {
                                     Some(path) if name == VIEW_IMAGE => Some(ToolFamily::Read {
                                         path: path.to_owned(),
                                         first_line: None,
                                         note: None,
                                     }),
                                     _ if is_sleep(payload) => input
-                                        .get("duration_ms")
-                                        .and_then(Value::as_u64)
+                                        .u64_at("duration_ms")
                                         .map(|duration_ms| ToolFamily::Wait { duration_ms }),
                                     _ => agent::codex::question_family(&name, &input, None),
                                 }
@@ -384,7 +362,7 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                         }
                     }
                     "function_call_output" | "custom_tool_call_output" => {
-                        let Some(call_id) = payload.get("call_id").and_then(Value::as_str) else {
+                        let Some(call_id) = payload.str_at("call_id") else {
                             continue;
                         };
                         if let Some(command) = stdin.remove(call_id) {
@@ -457,11 +435,7 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                                 if name == VIEW_IMAGE && !failed && !result.images.is_empty() =>
                             {
                                 item.content = ItemContent::ImageRead {
-                                    path: input
-                                        .get("path")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or_default()
-                                        .to_owned(),
+                                    path: input.str_at("path").unwrap_or_default().to_owned(),
                                     image: result.images.into_iter().next(),
                                 };
                             }
@@ -505,7 +479,7 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                                     payload.get("action").unwrap_or(&Value::Null),
                                 ),
                             },
-                            payload.get("id").and_then(Value::as_str),
+                            payload.str_at("id"),
                         );
                     }
                     "image_generation_call" => {
@@ -530,15 +504,11 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                             ts,
                             &mut next_id,
                             content,
-                            payload.get("id").and_then(Value::as_str),
+                            payload.str_at("id"),
                         );
                     }
                     "tool_search_call" => {
-                        let call_id = payload
-                            .get("call_id")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string();
+                        let call_id = payload.str_at("call_id").unwrap_or_default().to_string();
                         let index = entries.len();
                         push_item(
                             &mut entries,
@@ -547,15 +517,12 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                             ItemContent::ToolCall {
                                 image_reads: Vec::new(),
                                 name: "tool_search".into(),
-                                family: payload
-                                    .pointer("/arguments/query")
-                                    .and_then(Value::as_str)
-                                    .map(|query| {
-                                        Box::new(ToolFamily::LoadTools {
-                                            query: query.to_owned(),
-                                            tools: None,
-                                        })
-                                    }),
+                                family: payload.str_ptr("/arguments/query").map(|query| {
+                                    Box::new(ToolFamily::LoadTools {
+                                        query: query.to_owned(),
+                                        tools: None,
+                                    })
+                                }),
                                 input: payload.get("arguments").cloned().unwrap_or(Value::Null),
                                 output: None,
                                 status: ItemStatus::InProgress,
@@ -567,10 +534,8 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                         }
                     }
                     "tool_search_output" => {
-                        let Some(index) = payload
-                            .get("call_id")
-                            .and_then(Value::as_str)
-                            .and_then(|call_id| pending.remove(call_id))
+                        let Some(index) =
+                            payload.str_at("call_id").and_then(|id| pending.remove(id))
                         else {
                             continue;
                         };
@@ -596,10 +561,10 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                     }
                     "local_shell_call" => {
                         let command = payload
-                            .pointer("/action/command")
-                            .and_then(Value::as_array)
-                            .into_iter()
-                            .flatten()
+                            .arr_ptr("/action/command")
+                            .map(Vec::as_slice)
+                            .unwrap_or_default()
+                            .iter()
                             .filter_map(Value::as_str)
                             .collect::<Vec<_>>()
                             .join(" ");
@@ -614,30 +579,28 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                                 exit_code: None,
                                 status: ItemStatus::Completed,
                             },
-                            payload.get("id").and_then(Value::as_str),
+                            payload.str_at("id"),
                         );
                     }
                     _ => {}
                 }
             }
-            Some("event_msg") => match value.pointer("/payload/type").and_then(Value::as_str) {
+            Some("event_msg") => match value.str_ptr("/payload/type") {
                 Some("item_completed") => {
                     let item = value.pointer("/payload/item").unwrap_or(&Value::Null);
-                    let content = match item.get("type").and_then(Value::as_str) {
+                    let content = match item.str_at("type") {
                         Some("CommandExecution") => agent::codex::rollout_command(item),
                         Some("FileChange") => ItemContent::FileChange {
                             changes: agent::codex::rollout_file_changes(
                                 item.get("changes").unwrap_or(&Value::Null),
                             ),
-                            status: agent::codex::rollout_status(
-                                item.get("status").and_then(Value::as_str),
-                            ),
+                            status: agent::codex::rollout_status(item.str_at("status")),
                             output: agent::codex::rollout_patch_output(item),
                             command: None,
                         },
                         _ => continue,
                     };
-                    let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
+                    let id = item.str_at("id").unwrap_or_default();
                     record(&mut entries, &mut pending, ts, &mut next_id, id, content);
                 }
                 Some("patch_apply_end") => {
@@ -646,22 +609,16 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                         changes: agent::codex::rollout_file_changes(
                             payload.get("changes").unwrap_or(&Value::Null),
                         ),
-                        status: agent::codex::rollout_status(
-                            payload.get("status").and_then(Value::as_str),
-                        ),
+                        status: agent::codex::rollout_status(payload.str_at("status")),
                         output: agent::codex::rollout_patch_output(payload),
                         command: None,
                     };
-                    let id = payload
-                        .get("call_id")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
+                    let id = payload.str_at("call_id").unwrap_or_default();
                     record(&mut entries, &mut pending, ts, &mut next_id, id, content);
                 }
                 Some("context_compacted") => entries.push(ConvertedEntry::Compacted { ts }),
                 Some("thread_rolled_back") => {
-                    if let Some(turns) = value.pointer("/payload/num_turns").and_then(Value::as_u64)
-                    {
+                    if let Some(turns) = value.u64_ptr("/payload/num_turns") {
                         roll_back(&mut entries, &mut pending, turns);
                         sessions.retain(|_, command| *command < entries.len());
                         stdin.retain(|_, command| *command < entries.len());
@@ -764,17 +721,10 @@ fn push_item(
 
 fn message_texts(payload: &Value, kind: &str) -> Vec<String> {
     payload
-        .get("content")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|block| block.get("type").and_then(Value::as_str) == Some(kind))
-        .filter_map(|block| {
-            block
-                .get("text")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
+        .arr_slice("content")
+        .iter()
+        .filter(|block| block.str_at("type") == Some(kind))
+        .filter_map(|block| block.str_at("text").map(str::to_string))
         .collect()
 }
 
@@ -803,8 +753,7 @@ const UPDATE_PLAN: &str = "update_plan";
 const VIEW_IMAGE: &str = "view_image";
 
 fn is_sleep(payload: &Value) -> bool {
-    payload.get("namespace").and_then(Value::as_str) == Some("clock")
-        && payload.get("name").and_then(Value::as_str) == Some("sleep")
+    payload.str_at("namespace") == Some("clock") && payload.str_at("name") == Some("sleep")
 }
 
 fn exec_result(text: &str) -> (Option<i32>, &str) {
@@ -836,13 +785,9 @@ fn running_session(text: &str) -> Option<u64> {
 }
 
 fn tool_name(payload: &Value) -> String {
-    let name = payload
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or("tool");
+    let name = payload.str_at("name").unwrap_or("tool");
     match payload
-        .get("namespace")
-        .and_then(Value::as_str)
+        .str_at("namespace")
         .and_then(|namespace| namespace.strip_prefix("mcp__"))
     {
         Some(server) => format!("{server}/{name}"),
@@ -855,7 +800,7 @@ fn call_output(raw: &Value) -> (ToolOutput, bool) {
         .as_str()
         .and_then(|text| serde_json::from_str::<Value>(text).ok());
     let result = parsed.as_ref().unwrap_or(raw);
-    let failed = result.get("isError").and_then(Value::as_bool) == Some(true);
+    let failed = result.flag("isError");
     let blocks = result.is_array() || result.get("content").is_some_and(Value::is_array);
     let output = if blocks {
         ToolOutput::from_content(result)
@@ -869,21 +814,10 @@ fn call_output(raw: &Value) -> (ToolOutput, bool) {
 }
 
 fn web_search_query(action: &Value) -> String {
-    let field = |key: &str| {
-        action
-            .get(key)
-            .and_then(Value::as_str)
-            .filter(|text| !text.is_empty())
-    };
-    match action.get("type").and_then(Value::as_str) {
+    let field = |key: &str| action.str_at(key).filter(|text| !text.is_empty());
+    match action.str_at("type") {
         Some("search") => field("query")
-            .or_else(|| {
-                action
-                    .get("queries")
-                    .and_then(Value::as_array)
-                    .and_then(|queries| queries.first())
-                    .and_then(Value::as_str)
-            })
+            .or_else(|| action.arr_slice("queries").first().and_then(Value::as_str))
             .unwrap_or_default()
             .to_owned(),
         Some("open_page") => field("url").unwrap_or_default().to_owned(),

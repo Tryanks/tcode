@@ -2,7 +2,7 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use agent::ProviderKind;
+use agent::{JsonValueExt as _, ProviderKind};
 use serde_json::Value;
 
 use super::{InstallSource, npm_package};
@@ -510,7 +510,7 @@ async fn mise(context: &Context<'_>) -> Option<Installation> {
     }
     for (tool, records) in tools {
         for record in records.as_array().into_iter().flatten() {
-            let Some(root) = record.get("install_path").and_then(Value::as_str) else {
+            let Some(root) = record.str_at("install_path") else {
                 continue;
             };
             if !within(context, &selected, Path::new(root)) {
@@ -520,12 +520,7 @@ async fn mise(context: &Context<'_>) -> Option<Installation> {
                 .output(&list.program, &["tool", tool, "--json"])
                 .await
                 .and_then(|output| serde_json::from_str::<Value>(&output).ok())
-                .and_then(|value| {
-                    value
-                        .get("backend")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                });
+                .and_then(|value| value.str_at("backend").map(str::to_string));
             let Some(backend) = backend else {
                 return Some(context.managed(InstallSource::Mise, None));
             };
@@ -539,17 +534,12 @@ async fn mise(context: &Context<'_>) -> Option<Installation> {
             if !provider_backend(context.provider, &backend) {
                 return Some(context.managed(InstallSource::Mise, None));
             }
-            if record.get("active").and_then(Value::as_bool) != Some(true)
-                || record.get("installed").and_then(Value::as_bool) != Some(true)
-            {
+            if !record.flag("active") || !record.flag("installed") {
                 return Some(context.managed(InstallSource::Mise, None));
             }
-            let source = record
-                .get("source")
-                .and_then(|value| value.get("path"))
-                .and_then(Value::as_str);
-            let requested = record.get("requested_version").and_then(Value::as_str);
-            let current = record.get("version").and_then(Value::as_str);
+            let source = record.str_ptr("/source/path");
+            let requested = record.str_at("requested_version");
+            let current = record.str_at("version");
             let (Some(_), Some(requested), Some(current)) = (source, requested, current) else {
                 return Some(context.managed(InstallSource::Mise, None));
             };
@@ -661,25 +651,20 @@ fn brew_latest(info: &Value, target: &str, cask: bool) -> Option<String> {
         .as_array()?
         .iter()
         .find(|record| brew_name(record, cask) == Some(target))?;
-    if record.get("pinned").and_then(Value::as_bool) == Some(true) {
+    if record.flag("pinned") {
         return None;
     }
     if cask {
-        record.get("version")?.as_str().map(str::to_string)
+        record.str_at("version").map(str::to_string)
     } else {
-        record
-            .get("versions")?
-            .get("stable")?
-            .as_str()
-            .map(str::to_string)
+        record.str_ptr("/versions/stable").map(str::to_string)
     }
 }
 
 fn brew_name(record: &Value, cask: bool) -> Option<&str> {
     record
-        .get(if cask { "full_token" } else { "full_name" })
-        .or_else(|| record.get(if cask { "token" } else { "name" }))?
-        .as_str()
+        .str_at(if cask { "full_token" } else { "full_name" })
+        .or_else(|| record.str_at(if cask { "token" } else { "name" }))
 }
 
 async fn brew(context: &Context<'_>) -> Option<Installation> {
@@ -687,23 +672,16 @@ async fn brew(context: &Context<'_>) -> Option<Installation> {
     let json: Value = serde_json::from_str(&output(&info).await?).ok()?;
     let prefix = PathBuf::from(context.output(&info.program, &["--prefix"]).await?.trim());
     for cask in [false, true] {
-        for record in json
-            .get(if cask { "casks" } else { "formulae" })
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
+        for record in json.arr_slice(if cask { "casks" } else { "formulae" }) {
             let Some(target) = brew_name(record, cask) else {
                 continue;
             };
-            let owned_name = record
-                .get(if cask { "token" } else { "name" })
-                .and_then(Value::as_str)?;
+            let owned_name = record.str_at(if cask { "token" } else { "name" })?;
             if !provider_brew_package(context.provider, owned_name) {
                 continue;
             }
             let owns = if cask {
-                let Some(token) = record.get("token").and_then(Value::as_str) else {
+                let Some(token) = record.str_at("token") else {
                     continue;
                 };
                 within(
@@ -714,34 +692,23 @@ async fn brew(context: &Context<'_>) -> Option<Installation> {
                     .get("installed")
                     .is_some_and(|installed| !installed.is_null())
             } else {
-                let Some(name) = record.get("name").and_then(Value::as_str) else {
+                let Some(name) = record.str_at("name") else {
                     continue;
                 };
                 let root = prefix.join("Cellar").join(name);
-                record
-                    .get("installed")
-                    .and_then(Value::as_array)
-                    .is_some_and(|versions| {
-                        versions.iter().any(|version| {
-                            version
-                                .get("version")
-                                .and_then(Value::as_str)
-                                .is_some_and(|version| {
-                                    within(context, &context.canonical, &root.join(version))
-                                })
-                        })
+                record.arr_slice("installed").iter().any(|version| {
+                    version.str_at("version").is_some_and(|version| {
+                        within(context, &context.canonical, &root.join(version))
                     })
+                })
             };
             if !owns {
                 continue;
             }
             let kind = if cask { "--cask" } else { "--formula" };
             let query = context.at(info.program.clone(), &["info", "--json=v2", kind, target]);
-            let update = if record.get("pinned").and_then(Value::as_bool) == Some(true) {
-                None
-            } else {
-                Some(context.at(info.program.clone(), &["upgrade", kind, "--", target]))
-            };
+            let update = (!record.flag("pinned"))
+                .then(|| context.at(info.program.clone(), &["upgrade", kind, "--", target]));
             return Some(context.installation(
                 InstallSource::Brew,
                 update,
