@@ -490,8 +490,8 @@ pub(super) struct Target {
     pub(super) title: String,
     pub(super) head_branch: String,
     pub(super) base_branch: String,
-    project: Option<(String, String)>,
-    project_default: Option<PullRequestMergeMethod>,
+    pub(super) project: Option<(String, String)>,
+    pub(super) project_default: Option<PullRequestMergeMethod>,
     pub(super) started: Rc<dyn Fn(&mut App)>,
     pub(super) done: Answered,
 }

@@ -53,6 +53,51 @@ macro_rules! extract_query {
     }};
 }
 
+macro_rules! query_intents {
+    ($(
+        $(#[guard($guard:path)])?
+        $(@$mode:ident)?
+        $vis:vis fn $name:ident ($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty
+            => $query:expr => $pat:pat => $out:expr, $kind:literal;
+    )*) => {
+        $(
+            $vis fn $name(&self $(, $arg: $ty)*, cx: &mut App) -> $ret {
+                $(if !$guard(self) { return self.unavailable(cx); })?
+                extract_query!($($mode :)? self, $query, $pat => $out, $kind, cx)
+            }
+        )*
+    };
+}
+
+macro_rules! activity_flags {
+    ($( $vis:vis fn $name:ident => $field:ident ; )*) => {
+        $(
+            $vis fn $name(&self, session_id: &str) -> bool {
+                self.activity(session_id).is_some_and(|a| a.$field)
+            }
+        )*
+    };
+}
+
+#[derive(Default)]
+pub(crate) struct TopicHold(usize);
+
+impl TopicHold {
+    pub(crate) fn active(&self) -> bool {
+        self.0 > 0
+    }
+
+    fn hold(&mut self) -> bool {
+        self.0 += 1;
+        self.0 == 1
+    }
+
+    fn release(&mut self) -> bool {
+        self.0 = self.0.saturating_sub(1);
+        self.0 == 0
+    }
+}
+
 mod apply;
 mod chat_queries;
 mod command_output;
@@ -249,9 +294,9 @@ pub struct WorkspaceStore {
     preview: preview::PreviewReplica,
     import_statuses: HashMap<String, Option<ExternalImportStatus>>,
     storage_migration: Option<StorageMigration>,
-    storage_migration_holds: usize,
+    storage_migration_holds: TopicHold,
     disk_usage: DiskUsageState,
-    disk_usage_holds: usize,
+    disk_usage_holds: TopicHold,
     project_moves: moves::ProjectMoves,
     group_label: Option<String>,
     connection_state: ConnectionState,
@@ -262,7 +307,7 @@ pub struct WorkspaceStore {
     thread_list_revision: u64,
     archived_replica: Option<ArchivedSessions>,
     archived_failure: Option<(u64, String)>,
-    archived_holds: usize,
+    archived_holds: TopicHold,
     archived_task: Option<Task<()>>,
     settled_shelves: HashMap<tcode_protocol::SettledScope, settled::SettledShelf>,
     family_tasks: HashMap<String, Task<()>>,
@@ -426,16 +471,16 @@ impl WorkspaceStore {
             thread_list_revision: 0,
             archived_replica: None,
             archived_failure: None,
-            archived_holds: 0,
+            archived_holds: TopicHold::default(),
             archived_task: None,
             settled_shelves: HashMap::new(),
             family_tasks: HashMap::new(),
             family_unread: HashSet::new(),
             this: cx.weak_entity(),
             storage_migration: None,
-            storage_migration_holds: 0,
+            storage_migration_holds: TopicHold::default(),
             disk_usage: DiskUsageState::default(),
-            disk_usage_holds: 0,
+            disk_usage_holds: TopicHold::default(),
             project_moves: Default::default(),
             group_label: None,
             removed_session: None,
@@ -1637,7 +1682,7 @@ impl WorkspaceStore {
                 self.index_summary.worktree_shared.insert(id);
             }
         }
-        if self.archived_holds > 0
+        if self.archived_holds.active()
             && self
                 .archived_replica
                 .as_ref()
@@ -1680,15 +1725,13 @@ impl WorkspaceStore {
     }
 
     pub fn hold_archived_sessions(&mut self, cx: &mut Context<Self>) {
-        self.archived_holds += 1;
-        if self.archived_holds == 1 {
+        if self.archived_holds.hold() {
             self.load_archived_sessions(cx);
         }
     }
 
     pub fn release_archived_sessions(&mut self) {
-        self.archived_holds = self.archived_holds.saturating_sub(1);
-        if self.archived_holds == 0 {
+        if self.archived_holds.release() {
             self.archived_replica = None;
             self.archived_failure = None;
             self.archived_task = None;
@@ -1863,16 +1906,12 @@ impl WorkspaceStore {
         id
     }
 
-    pub fn turn_running_for(&self, session_id: &str) -> bool {
-        self.activity(session_id).is_some_and(|a| a.working)
-    }
-
-    pub fn settle_blocked_for(&self, session_id: &str) -> bool {
-        self.activity(session_id).is_some_and(|a| a.settle_blocked)
-    }
-
-    pub fn failed_for(&self, session_id: &str) -> bool {
-        self.activity(session_id).is_some_and(|a| a.failed)
+    activity_flags! {
+        pub fn turn_running_for => working;
+        pub fn settle_blocked_for => settle_blocked;
+        pub fn failed_for => failed;
+        pub fn pending_approval_for => waiting_for_approval;
+        pub fn pending_user_input_for => waiting_for_input;
     }
 
     pub fn agent_status(&self, session_id: &str) -> Option<tcode_protocol::AgentStatus> {
@@ -1909,16 +1948,6 @@ impl WorkspaceStore {
         self.activity(session_id)
             .map(|a| a.asking.as_slice())
             .unwrap_or_default()
-    }
-
-    pub fn pending_approval_for(&self, session_id: &str) -> bool {
-        self.activity(session_id)
-            .is_some_and(|a| a.waiting_for_approval)
-    }
-
-    pub fn pending_user_input_for(&self, session_id: &str) -> bool {
-        self.activity(session_id)
-            .is_some_and(|a| a.waiting_for_input)
     }
 
     pub fn sidebar_sessions(&self) -> &[SessionMeta] {
@@ -1997,37 +2026,17 @@ impl WorkspaceStore {
         cx.spawn(async |_| Err(crate::tr_s!("member.unavailable")))
     }
 
-    pub fn scan_external_history(
-        &self,
-        cx: &mut App,
-    ) -> Task<Result<tcode_protocol::ExternalHistory, String>> {
-        if !self.can_manage_host() {
-            return self.unavailable(cx);
-        }
-        extract_query!(
-            self,
-            Query::ScanExternalHistory,
-            QueryResponse::ExternalHistory(recent) => recent,
-            "external-history",
-            cx
-        )
+    fn has_full_scope(&self) -> bool {
+        self.scope.is_full() && self.baseline_topics.contains(&Topic::Scope)
     }
 
-    pub fn browse_directories(
-        &self,
-        path: String,
-        cx: &mut App,
-    ) -> Task<Result<tcode_protocol::DirectoryListing, String>> {
-        if !self.can_manage_host() {
-            return self.unavailable(cx);
-        }
-        extract_query!(
-            self,
-            Query::BrowseDirectories { path },
-            QueryResponse::Directories(listing) => listing,
-            "directory",
-            cx
-        )
+    query_intents! {
+        #[guard(Self::can_manage_host)]
+        pub fn scan_external_history() -> Task<Result<tcode_protocol::ExternalHistory, String>>
+            => Query::ScanExternalHistory => QueryResponse::ExternalHistory(recent) => recent, "external-history";
+        #[guard(Self::can_manage_host)]
+        pub fn browse_directories(path: String) -> Task<Result<tcode_protocol::DirectoryListing, String>>
+            => Query::BrowseDirectories { path } => QueryResponse::Directories(listing) => listing, "directory";
     }
 
     pub fn watch_external_import(&self, project_id: &str) {
@@ -2096,67 +2105,17 @@ impl WorkspaceStore {
         })
     }
 
-    pub fn render_thread_export(
-        &self,
-        session_id: String,
-        format: tcode_protocol::ThreadExportFormat,
-        cx: &mut App,
-    ) -> Task<Result<ThreadExportArtifact, String>> {
-        extract_query!(
-            self,
-            Query::RenderThreadExport { session_id, format },
-            QueryResponse::ThreadExport { bytes, suggested_name, mime } => ThreadExportArtifact { bytes, suggested_name, mime },
-            "thread-export",
-            cx
-        )
-    }
-
-    pub fn read_item_output(
-        &self,
-        session_id: String,
-        item_id: String,
-        cx: &mut App,
-    ) -> Task<Result<String, String>> {
-        extract_query!(
-            self,
-            Query::ReadItemOutput { session_id, item_id },
-            QueryResponse::ItemOutput(output) => output,
-            "item-output",
-            cx
-        )
-    }
-
-    pub fn computer_use_permissions(
-        &self,
-        cx: &mut App,
-    ) -> Task<Result<tcode_core::permissions::ComputerUsePermissions, String>> {
-        if !self.scope.is_full() || !self.baseline_topics.contains(&Topic::Scope) {
-            return self.unavailable(cx);
-        }
-        extract_query!(
-            self,
-            Query::ComputerUsePermissions,
-            QueryResponse::ComputerUsePermissions(status) => status,
-            "computer-use permissions",
-            cx
-        )
-    }
-
-    pub fn hosting(
-        &self,
-        action: tcode_protocol::HostingAction,
-        cx: &mut App,
-    ) -> Task<Result<tcode_protocol::HostingState, String>> {
-        if !self.can_manage_host() {
-            return self.unavailable(cx);
-        }
-        extract_query!(
-            self,
-            Query::Hosting { action },
-            QueryResponse::Hosting(state) => state,
-            "hosting",
-            cx
-        )
+    query_intents! {
+        pub fn render_thread_export(session_id: String, format: tcode_protocol::ThreadExportFormat) -> Task<Result<ThreadExportArtifact, String>>
+            => Query::RenderThreadExport { session_id, format } => QueryResponse::ThreadExport { bytes, suggested_name, mime } => ThreadExportArtifact { bytes, suggested_name, mime }, "thread-export";
+        pub fn read_item_output(session_id: String, item_id: String) -> Task<Result<String, String>>
+            => Query::ReadItemOutput { session_id, item_id } => QueryResponse::ItemOutput(output) => output, "item-output";
+        #[guard(Self::has_full_scope)]
+        pub fn computer_use_permissions() -> Task<Result<tcode_core::permissions::ComputerUsePermissions, String>>
+            => Query::ComputerUsePermissions => QueryResponse::ComputerUsePermissions(status) => status, "computer-use permissions";
+        #[guard(Self::can_manage_host)]
+        pub fn hosting(action: tcode_protocol::HostingAction) -> Task<Result<tcode_protocol::HostingState, String>>
+            => Query::Hosting { action } => QueryResponse::Hosting(state) => state, "hosting";
     }
 
     pub(crate) fn follow_hosting(&self, follow: bool) {
@@ -2169,8 +2128,7 @@ impl WorkspaceStore {
     }
 
     pub(crate) fn hold_storage_migration(&mut self) {
-        self.storage_migration_holds += 1;
-        if self.storage_migration_holds == 1 {
+        if self.storage_migration_holds.hold() {
             let _ = self
                 .host
                 .subscribe(Subscription::new(Topic::StorageMigration));
@@ -2178,8 +2136,7 @@ impl WorkspaceStore {
     }
 
     pub(crate) fn release_storage_migration(&mut self) {
-        self.storage_migration_holds = self.storage_migration_holds.saturating_sub(1);
-        if self.storage_migration_holds == 0 {
+        if self.storage_migration_holds.release() {
             let _ = self
                 .host
                 .unsubscribe(Subscription::new(Topic::StorageMigration));
@@ -2192,15 +2149,13 @@ impl WorkspaceStore {
     }
 
     pub(crate) fn hold_disk_usage(&mut self) {
-        self.disk_usage_holds += 1;
-        if self.disk_usage_holds == 1 {
+        if self.disk_usage_holds.hold() {
             let _ = self.host.subscribe(Subscription::new(Topic::DiskUsage));
         }
     }
 
     pub(crate) fn release_disk_usage(&mut self) {
-        self.disk_usage_holds = self.disk_usage_holds.saturating_sub(1);
-        if self.disk_usage_holds == 0 {
+        if self.disk_usage_holds.release() {
             let _ = self.host.unsubscribe(Subscription::new(Topic::DiskUsage));
             self.disk_usage = DiskUsageState::default();
         }
@@ -2214,46 +2169,14 @@ impl WorkspaceStore {
         self.dispatch(Command::MeasureDiskUsage);
     }
 
-    pub fn native_mcp_servers(
-        &self,
-        profile_id: String,
-        cx: &mut App,
-    ) -> Task<Result<Vec<agent::NativeMcpServer>, String>> {
-        extract_query!(
-            self,
-            Query::NativeMcpServers { profile_id },
-            QueryResponse::NativeMcpServers(servers) => servers,
-            "MCP server",
-            cx
-        )
-    }
-
-    pub fn control_activity(
-        &self,
-        limit: u32,
-        filter: tcode_protocol::ControlActivityFilter,
-        cx: &mut App,
-    ) -> Task<Result<tcode_protocol::ControlActivityPage, String>> {
-        if !self.scope.is_full() || !self.baseline_topics.contains(&Topic::Scope) {
-            return self.unavailable(cx);
-        }
-        extract_query!(
-            self,
-            Query::ControlActivity { limit, filter },
-            QueryResponse::ControlActivity(page) => page,
-            "control activity",
-            cx
-        )
-    }
-
-    pub fn read_file_preview(&self, path: PathBuf, cx: &mut App) -> Task<std::io::Result<Vec<u8>>> {
-        extract_query!(
-            io: self,
-            Query::ReadFilePreview { path },
-            QueryResponse::FileBytes(bytes) => bytes,
-            "file-bytes",
-            cx
-        )
+    query_intents! {
+        pub fn native_mcp_servers(profile_id: String) -> Task<Result<Vec<agent::NativeMcpServer>, String>>
+            => Query::NativeMcpServers { profile_id } => QueryResponse::NativeMcpServers(servers) => servers, "MCP server";
+        #[guard(Self::has_full_scope)]
+        pub fn control_activity(limit: u32, filter: tcode_protocol::ControlActivityFilter) -> Task<Result<tcode_protocol::ControlActivityPage, String>>
+            => Query::ControlActivity { limit, filter } => QueryResponse::ControlActivity(page) => page, "control activity";
+        @io pub fn read_file_preview(path: PathBuf) -> Task<std::io::Result<Vec<u8>>>
+            => Query::ReadFilePreview { path } => QueryResponse::FileBytes(bytes) => bytes, "file-bytes";
     }
 
     pub fn read_pull_request<T: 'static>(
@@ -2327,92 +2250,19 @@ impl WorkspaceStore {
         })
     }
 
-    pub fn list_workspace_for(
-        &self,
-        session_id: &str,
-        cx: &mut App,
-    ) -> Task<Result<tcode_protocol::WorkspaceListing, String>> {
-        extract_query!(
-            self,
-            Query::ListActiveWorkspace { session_id: session_id.to_owned() },
-            QueryResponse::ActiveWorkspace(listing) => listing,
-            "active-workspace",
-            cx
-        )
-    }
-
-    pub fn save_attachment_to_dir(
-        &self,
-        dir: PathBuf,
-        bytes: Vec<u8>,
-        ext: String,
-        cx: &mut App,
-    ) -> Task<std::io::Result<PathBuf>> {
-        extract_query!(
-            io: self,
-            Query::SaveAttachment { dir, bytes, ext },
-            QueryResponse::SavedAttachment(path) => path,
-            "save-attachment",
-            cx
-        )
-    }
-
-    pub fn begin_upload(
-        &self,
-        session_id: String,
-        name: String,
-        size: u64,
-        cx: &mut App,
-    ) -> Task<std::io::Result<PathBuf>> {
-        extract_query!(
-            io: self,
-            Query::BeginUpload { session_id, name, size },
-            QueryResponse::UploadBegun(path) => path,
-            "begin-upload",
-            cx
-        )
-    }
-
-    pub fn write_upload(
-        &self,
-        session_id: String,
-        path: PathBuf,
-        offset: u64,
-        bytes: Vec<u8>,
-        cx: &mut App,
-    ) -> Task<std::io::Result<()>> {
-        extract_query!(
-            io: self,
-            Query::WriteUpload { session_id, path, offset, bytes },
-            QueryResponse::UploadWritten => (),
-            "write-upload",
-            cx
-        )
-    }
-
-    pub fn discard_upload(
-        &self,
-        session_id: String,
-        path: PathBuf,
-        cx: &mut App,
-    ) -> Task<std::io::Result<()>> {
-        extract_query!(
-            io: self,
-            Query::DiscardUpload { session_id, path },
-            QueryResponse::UploadDiscarded => (),
-            "discard-upload",
-            cx
-        )
-    }
-
-    pub fn remove_user_file(&self, path: PathBuf, cx: &mut App) -> Task<std::io::Result<()>> {
-        extract_query!(
-            io: self,
-            Query::RemoveUserFile { path },
-            QueryResponse::UserFileRemoved => (),
-            "remove-file",
-            cx
-        )
+    query_intents! {
+        pub fn list_workspace_for(session_id: &str) -> Task<Result<tcode_protocol::WorkspaceListing, String>>
+            => Query::ListActiveWorkspace { session_id: session_id.to_owned() } => QueryResponse::ActiveWorkspace(listing) => listing, "active-workspace";
+        @io pub fn save_attachment_to_dir(dir: PathBuf, bytes: Vec<u8>, ext: String) -> Task<std::io::Result<PathBuf>>
+            => Query::SaveAttachment { dir, bytes, ext } => QueryResponse::SavedAttachment(path) => path, "save-attachment";
+        @io pub fn begin_upload(session_id: String, name: String, size: u64) -> Task<std::io::Result<PathBuf>>
+            => Query::BeginUpload { session_id, name, size } => QueryResponse::UploadBegun(path) => path, "begin-upload";
+        @io pub fn write_upload(session_id: String, path: PathBuf, offset: u64, bytes: Vec<u8>) -> Task<std::io::Result<()>>
+            => Query::WriteUpload { session_id, path, offset, bytes } => QueryResponse::UploadWritten => (), "write-upload";
+        @io pub fn discard_upload(session_id: String, path: PathBuf) -> Task<std::io::Result<()>>
+            => Query::DiscardUpload { session_id, path } => QueryResponse::UploadDiscarded => (), "discard-upload";
+        @io pub fn remove_user_file(path: PathBuf) -> Task<std::io::Result<()>>
+            => Query::RemoveUserFile { path } => QueryResponse::UserFileRemoved => (), "remove-file";
     }
 }
 

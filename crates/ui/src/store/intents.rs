@@ -102,13 +102,36 @@ impl WorkspaceStore {
                     return;
                 }
             }
-            self.thread_list_revision += 1;
-            if !self.scope.is_full() {
-                self.save_member_settings();
-            }
+            self.finish_local_setting();
             return;
         }
         self.send(command);
+    }
+
+    fn finish_local_setting(&mut self) {
+        self.thread_list_revision += 1;
+        if !self.scope.is_full() {
+            self.save_member_settings();
+        }
+    }
+
+    async fn report_if_refused(
+        link: tcode_client::HostLink,
+        refused: async_channel::Sender<ProtocolError>,
+        shown_in_thread: bool,
+        ack: impl std::future::Future<Output = Result<CommandResponse, ProtocolError>>,
+    ) {
+        if let Err(error) = ack.await
+            && !shown_in_thread
+            && error.code != "transport_closed"
+            && (error.code == "disconnected"
+                || !matches!(
+                    link.connection_state(),
+                    ConnectionState::Reconnecting { .. } | ConnectionState::Offline { .. }
+                ))
+        {
+            let _ = refused.send(error).await;
+        }
     }
 
     fn send(&self, command: Command) {
@@ -120,22 +143,9 @@ impl WorkspaceStore {
                 | Command::ConfirmRelayAndSend { .. }
         );
         let ack = self.host.command(command);
-        let link = self.host.clone();
-        let refused = self.refused.clone();
+        let (link, refused) = (self.host.clone(), self.refused.clone());
         self.background
-            .spawn(async move {
-                if let Err(error) = ack.await
-                    && !shown_in_thread
-                    && error.code != "transport_closed"
-                    && (error.code == "disconnected"
-                        || !matches!(
-                            link.connection_state(),
-                            ConnectionState::Reconnecting { .. } | ConnectionState::Offline { .. }
-                        ))
-                {
-                    let _ = refused.send(error).await;
-                }
-            })
+            .spawn(Self::report_if_refused(link, refused, shown_in_thread, ack))
             .detach();
     }
 
@@ -171,10 +181,7 @@ impl WorkspaceStore {
                 }
                 _ => return,
             }
-            self.thread_list_revision += 1;
-            if !self.scope.is_full() {
-                self.save_member_settings();
-            }
+            self.finish_local_setting();
             return;
         }
         self.dispatch(Command::PatchSettings { patch });
@@ -240,14 +247,9 @@ impl WorkspaceStore {
             self.patch_settings(SettingsPatch::SaveCollaboration(collaboration));
         }
     }
-    pub fn collaboration_templates(&self, cx: &mut App) -> Task<Result<Templates, String>> {
-        extract_query!(
-            self,
-            Query::CollaborationTemplates,
-            QueryResponse::CollaborationTemplates(templates) => templates,
-            "collaboration templates",
-            cx
-        )
+    query_intents! {
+        pub fn collaboration_templates() -> Task<Result<Templates, String>>
+            => Query::CollaborationTemplates => QueryResponse::CollaborationTemplates(templates) => templates, "collaboration templates";
     }
     pub fn fork_thread(&mut self, id: String, cx: &mut Context<Self>) {
         self.create_and_show(Command::ForkThread { id, at: None }, true, None, cx);
@@ -752,20 +754,8 @@ impl WorkspaceStore {
         let ack = self
             .host
             .command(Command::SetDraftText { session_id, text });
-        let link = self.host.clone();
-        let refused = self.refused.clone();
-        cx.spawn(async move |_| {
-            if let Err(error) = ack.await
-                && error.code != "transport_closed"
-                && (error.code == "disconnected"
-                    || !matches!(
-                        link.connection_state(),
-                        ConnectionState::Reconnecting { .. } | ConnectionState::Offline { .. }
-                    ))
-            {
-                let _ = refused.send(error).await;
-            }
-        })
+        let (link, refused) = (self.host.clone(), self.refused.clone());
+        cx.spawn(async move |_| Self::report_if_refused(link, refused, false, ack).await)
     }
     dispatch_intents! {
         pub fn set_draft_workspace_for(session_id: String, mode: WorkspaceMode) => SetDraftWorkspace { session_id, mode };

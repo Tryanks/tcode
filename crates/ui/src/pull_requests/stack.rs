@@ -2071,20 +2071,7 @@ impl Render for MergeStackDialog {
 }
 
 pub(super) fn open_merge_dialog(target: Target, window: &mut Window, cx: &mut App) {
-    let workspace = target.store.read(cx);
-    let project = workspace
-        .thread_meta(&target.session)
-        .and_then(|meta| meta.project_id.clone())
-        .and_then(|id| {
-            workspace
-                .projects()
-                .into_iter()
-                .find(|project| project.id == id)
-                .map(|project| (project.id, project.name))
-        });
-    let project_default = project
-        .as_ref()
-        .and_then(|(id, _)| workspace.settings().project_merge_methods.get(id).copied());
+    let (project, project_default) = (target.project.clone(), target.project_default);
     let scope = target
         .offer
         .stack

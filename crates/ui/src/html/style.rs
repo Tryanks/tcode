@@ -193,6 +193,12 @@ pub(crate) struct ComputedStyle {
     pub(crate) table_fixed: bool,
 }
 
+macro_rules! set_opt {
+    ($($dst:expr => $src:expr),* $(,)?) => {
+        $(if let Some(v) = $src { $dst = Some(v); })*
+    };
+}
+
 impl ComputedStyle {
     fn defaults(color: Hsla, font_family: SharedString, vars: Rc<Vars>) -> Self {
         Self {
@@ -392,12 +398,7 @@ impl ComputedStyle {
             }
         }
 
-        macro_rules! copy_opt {
-            ($($dst:expr => $src:expr),* $(,)?) => {
-                $(if let Some(v) = $src { $dst = Some(v); })*
-            };
-        }
-        copy_opt!(
+        set_opt!(
             style.flex_wrap => self.flex_wrap,
             style.justify_content => self.justify_content,
             style.align_items => self.align_items,
@@ -426,11 +427,6 @@ impl ComputedStyle {
     }
 
     fn apply_box_to(&self, style: &mut StyleRefinement) {
-        macro_rules! set_opt {
-            ($($dst:expr => $src:expr),* $(,)?) => {
-                $(if let Some(v) = $src { $dst = Some(v); })*
-            };
-        }
         if self.visibility == Visibility::Hidden {
             style.visibility = Some(Visibility::Hidden);
         }

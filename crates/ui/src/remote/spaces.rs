@@ -663,6 +663,12 @@ pub(crate) fn share_items(
     )
 }
 
+#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
+fn dispatch_space(spaces: &Entity<Spaces>, action: SpaceAction, window: &mut Window, cx: &mut App) {
+    let task = spaces.update(cx, |spaces, cx| spaces.act(vec![action], cx));
+    report("spaces.failed", task, window, cx);
+}
+
 pub(crate) fn toggle_share(
     spaces: &Entity<Spaces>,
     action: &ToggleShare,
@@ -1227,10 +1233,7 @@ mod section {
 
     impl SpaceDialog {
         fn act(&self, action: SpaceAction, window: &mut Window, cx: &mut App) {
-            let task = self
-                .spaces
-                .update(cx, |spaces, cx| spaces.act(vec![action], cx));
-            report("spaces.failed", task, window, cx);
+            dispatch_space(&self.spaces, action, window, cx);
         }
 
         fn on_toggle_share(
@@ -1620,10 +1623,12 @@ mod section {
             let regenerate: Regenerate = Rc::new({
                 let (spaces, id) = (self.spaces.clone(), id.clone());
                 move |window, cx| {
-                    let task = spaces.update(cx, |spaces, cx| {
-                        spaces.act(vec![SpaceAction::RegenerateLink { id: id.clone() }], cx)
-                    });
-                    report("spaces.failed", task, window, cx);
+                    dispatch_space(
+                        &spaces,
+                        SpaceAction::RegenerateLink { id: id.clone() },
+                        window,
+                        cx,
+                    );
                 }
             });
             let reflow = crate::motion::reflow("space-dialog-link", window, cx);
@@ -2053,16 +2058,15 @@ mod section {
                 if typed.is_empty() {
                     return false;
                 }
-                let task = spaces.update(cx, |spaces, cx| {
-                    spaces.act(
-                        vec![SpaceAction::Rename {
-                            id: id.clone(),
-                            name: typed,
-                        }],
-                        cx,
-                    )
-                });
-                report("spaces.failed", task, window, cx);
+                dispatch_space(
+                    &spaces,
+                    SpaceAction::Rename {
+                        id: id.clone(),
+                        name: typed,
+                    },
+                    window,
+                    cx,
+                );
                 true
             },
             window,
@@ -2091,10 +2095,7 @@ mod section {
             description.into_owned(),
             crate::tr_s!("spaces.delete_action"),
             move |window, cx| {
-                let task = spaces.update(cx, |spaces, cx| {
-                    spaces.act(vec![SpaceAction::Delete { id: id.clone() }], cx)
-                });
-                report("spaces.failed", task, window, cx);
+                dispatch_space(&spaces, SpaceAction::Delete { id: id.clone() }, window, cx);
                 window.close_all_dialogs(cx);
             },
             window,
@@ -2298,10 +2299,7 @@ mod machines {
                                     crate::tr!("spaces.machines.resume")
                                 })
                                 .on_click(move |_, window, cx| {
-                                    let task = spaces.update(cx, |spaces, cx| {
-                                        spaces.act(vec![action.clone()], cx)
-                                    });
-                                    report("spaces.failed", task, window, cx);
+                                    dispatch_space(&spaces, action.clone(), window, cx);
                                 })
                         }
                     };

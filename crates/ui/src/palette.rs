@@ -87,6 +87,21 @@ struct Item {
     action: Action,
 }
 
+impl Item {
+    fn new(icon: IconName, label: String, action: Action) -> Self {
+        Self {
+            icon,
+            label,
+            subtitle: None,
+            provider: None,
+            updated_at: None,
+            host_name: None,
+            current: false,
+            action,
+        }
+    }
+}
+
 struct Group {
     label: String,
     items: Vec<Item>,
@@ -394,19 +409,7 @@ impl CommandPalette {
         let mut actions: Vec<(i32, Item)> = Vec::new();
         let mut push_action = |label: String, icon: IconName, action: Action| {
             if let Some(score) = fuzzy_score(&query, &label) {
-                actions.push((
-                    score,
-                    Item {
-                        icon,
-                        label,
-                        subtitle: None,
-                        provider: None,
-                        updated_at: None,
-                        host_name: None,
-                        current: false,
-                        action,
-                    },
-                ));
+                actions.push((score, Item::new(icon, label, action)));
             }
         };
         for host in &hosts {
@@ -642,17 +645,17 @@ impl CommandPalette {
                         threads.push((
                             score,
                             Item {
-                                icon: IconName::SquareTerminal,
-                                label: meta.title.clone(),
                                 subtitle: Some(crate::project_icon::label(&group.project)),
                                 provider: Some((meta.provider, meta.profile_id.clone())),
                                 updated_at: Some(meta.updated_at),
-                                host_name: None,
-                                current: false,
-                                action: Action::OpenThread {
-                                    thread: store.thread_key(&meta.id),
-                                    turn: None,
-                                },
+                                ..Item::new(
+                                    IconName::SquareTerminal,
+                                    meta.title.clone(),
+                                    Action::OpenThread {
+                                        thread: store.thread_key(&meta.id),
+                                        turn: None,
+                                    },
+                                )
                             },
                         ));
                     }
@@ -701,31 +704,26 @@ impl CommandPalette {
                 .map(|hit| {
                     let meta = sessions.iter().find(|meta| meta.id == hit.session_id);
                     Item {
-                        icon: IconName::Search,
-                        label: hit.session_title.clone(),
                         subtitle: Some(hit.snippet.clone()),
                         provider: meta.map(|meta| (meta.provider, meta.profile_id.clone())),
                         updated_at: meta.map(|meta| meta.updated_at),
-                        host_name: None,
-                        current: false,
-                        action: Action::OpenThread {
-                            thread: store.thread_key(&hit.session_id),
-                            turn: Some(hit.turn),
-                        },
+                        ..Item::new(
+                            IconName::Search,
+                            hit.session_title.clone(),
+                            Action::OpenThread {
+                                thread: store.thread_key(&hit.session_id),
+                                turn: Some(hit.turn),
+                            },
+                        )
                     }
                 })
                 .collect();
             if found.truncated {
-                messages.push(Item {
-                    icon: IconName::Plus,
-                    label: crate::tr_s!("palette.more_messages"),
-                    subtitle: None,
-                    provider: None,
-                    updated_at: None,
-                    host_name: None,
-                    current: false,
-                    action: Action::MoreHits(key.clone()),
-                });
+                messages.push(Item::new(
+                    IconName::Plus,
+                    crate::tr_s!("palette.more_messages"),
+                    Action::MoreHits(key.clone()),
+                ));
             }
             groups.push(Group {
                 label: match on_host(store) {
@@ -762,14 +760,10 @@ impl CommandPalette {
                         return;
                     }
                     items.push(Item {
-                        icon: IconName::Folder,
-                        label,
-                        subtitle: None,
-                        provider: None,
                         updated_at: last,
                         host_name: several.then(|| host_name.clone()),
                         current: from.host == key && from.project_id == project_id,
-                        action,
+                        ..Item::new(IconName::Folder, label, action)
                     });
                 };
             for group in &groups {

@@ -82,8 +82,7 @@ impl GroupSection {
 
     fn act(&mut self, action: GroupAction, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(spaces) = self.spaces(cx) {
-            let task = spaces.update(cx, |spaces, cx| spaces.act_group(action, cx));
-            report("group.failed", task, window, cx);
+            act(&spaces, action, window, cx);
         }
     }
 
@@ -113,12 +112,7 @@ impl GroupSection {
             crate::tr_s!("group.machines.remove_title", name = machine.title()),
             crate::tr_s!("group.machines.remove_description"),
             crate::tr_s!("group.machines.remove"),
-            move |window, cx| {
-                let task = spaces.update(cx, |spaces, cx| {
-                    spaces.act_group(GroupAction::RemoveMachine(id.clone()), cx)
-                });
-                report("group.failed", task, window, cx);
-            },
+            move |window, cx| act(&spaces, GroupAction::RemoveMachine(id.clone()), window, cx),
             window,
             cx,
         );
@@ -168,12 +162,7 @@ impl GroupSection {
             crate::tr_s!(title),
             crate::tr_s!(description),
             crate::tr_s!(access_key(next)),
-            move |window, cx| {
-                let task = spaces.update(cx, |spaces, cx| {
-                    spaces.act_group(GroupAction::SetDeviceAccess(next), cx)
-                });
-                report("group.failed", task, window, cx);
-            },
+            move |window, cx| act(&spaces, GroupAction::SetDeviceAccess(next), window, cx),
             window,
             cx,
         );
@@ -271,10 +260,7 @@ impl GroupSection {
             crate::tr_s!("group.leave_title", name = group.name.clone()),
             crate::tr_s!("group.leave_description"),
             crate::tr_s!("group.leave"),
-            move |window, cx| {
-                let task = spaces.update(cx, |spaces, cx| spaces.act_group(GroupAction::Leave, cx));
-                report("group.failed", task, window, cx);
-            },
+            move |window, cx| act(&spaces, GroupAction::Leave, window, cx),
             window,
             cx,
         );
@@ -674,10 +660,7 @@ fn open_create(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
             if typed.is_empty() {
                 return false;
             }
-            let task = spaces.update(cx, |spaces, cx| {
-                spaces.act_group(GroupAction::Create { name: typed }, cx)
-            });
-            report("group.failed", task, window, cx);
+            act(&spaces, GroupAction::Create { name: typed }, window, cx);
             true
         },
         window,
@@ -798,12 +781,15 @@ pub(crate) fn open_label(
             }),
         )),
         move |typed, window, cx| {
-            let action = GroupAction::SetLabel {
-                machine: id.clone(),
-                label: (!typed.is_empty()).then_some(typed),
-            };
-            let task = spaces.update(cx, |spaces, cx| spaces.act_group(action, cx));
-            report("group.failed", task, window, cx);
+            act(
+                &spaces,
+                GroupAction::SetLabel {
+                    machine: id.clone(),
+                    label: (!typed.is_empty()).then_some(typed),
+                },
+                window,
+                cx,
+            );
             true
         },
         window,
@@ -833,6 +819,12 @@ pub(crate) fn invitation_note(group: &str, compact: bool, cx: &App) -> impl Into
         .text_secondary(compact, cx)
         .debug_selector(|| "group-invitation-note".into())
         .child(crate::tr!("group.invitation_note", name = group.to_owned()))
+}
+
+#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
+fn act(spaces: &Entity<Spaces>, action: GroupAction, window: &mut Window, cx: &mut App) {
+    let task = spaces.update(cx, |spaces, cx| spaces.act_group(action, cx));
+    report("group.failed", task, window, cx);
 }
 
 #[cfg(all(test, feature = "remote-hosting"))]

@@ -355,7 +355,7 @@ impl WorkspaceStore {
                     });
                     self.restore_index_selection(cx);
                     self.apply_index_summary(&snapshot.summary, cx);
-                    if self.archived_holds > 0 {
+                    if self.archived_holds.active() {
                         self.load_archived_sessions(cx);
                     }
                 }
@@ -380,7 +380,7 @@ impl WorkspaceStore {
                             }
                         }
                         self.restore_index_selection(cx);
-                        if self.archived_holds > 0 {
+                        if self.archived_holds.active() {
                             self.load_archived_sessions(cx);
                         }
                     } else {
@@ -431,7 +431,7 @@ impl WorkspaceStore {
                     cx.emit((**state).clone())
                 }
                 (Topic::StorageMigration, ServerEvent::StorageMigrationReplaced(migration))
-                    if self.storage_migration_holds > 0 =>
+                    if self.storage_migration_holds.active() =>
                 {
                     self.storage_migration.clone_from(migration);
                 }
@@ -439,7 +439,7 @@ impl WorkspaceStore {
                     self.apply_project_moves(state, cx);
                 }
                 (Topic::DiskUsage, ServerEvent::DiskUsageReplaced(usage))
-                    if self.disk_usage_holds > 0 =>
+                    if self.disk_usage_holds.active() =>
                 {
                     self.disk_usage.clone_from(usage);
                 }

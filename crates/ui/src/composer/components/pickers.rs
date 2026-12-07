@@ -133,18 +133,7 @@ impl Composer {
         let collaboration_id = active_collaboration.map(|collaboration| collaboration.id.clone());
 
         let query = self.model_search.read(cx).value().to_lowercase();
-        let fav_profiles: Vec<(String, ProviderKind)> = {
-            let profiles = store.enabled_profiles();
-            ProviderKind::NATIVE
-                .into_iter()
-                .flat_map(|kind| {
-                    profiles
-                        .iter()
-                        .filter(move |profile| profile.kind == kind)
-                        .map(|profile| (profile.id.clone(), profile.kind))
-                })
-                .collect()
-        };
+        let fav_profiles = native_enabled_profiles(store);
         let collaborations = &store.settings_ref().collaborations;
         let collaborations_rail = !collaborations.is_empty() || store.may_operate();
         let acp_rail_agents: Vec<(String, String)> = store
@@ -929,19 +918,7 @@ fn render_model_pane(
             PickerRail::Collaborations,
         ));
     }
-    let profiles: Vec<(String, ProviderKind)> = {
-        let store = store_entity.read(cx);
-        let profiles = store.enabled_profiles();
-        ProviderKind::NATIVE
-            .into_iter()
-            .flat_map(|kind| {
-                profiles
-                    .iter()
-                    .filter(move |profile| profile.kind == kind)
-                    .map(|profile| (profile.id.clone(), profile.kind))
-            })
-            .collect()
-    };
+    let profiles = native_enabled_profiles(store_entity.read(cx));
     for (id, kind) in profiles {
         let glyph = profile_glyph(store_entity.read(cx), kind, Some(&id));
         let label = store_entity.read(cx).provider_profile_display_name(&id);
@@ -1240,14 +1217,13 @@ fn render_compact_model_footer(
                 )
                 .selected(selected)
                 .on_select(move |_, cx| {
-                    let value = value.clone();
-                    store.update(cx, |store, _cx| {
-                        store.set_active_option_for(
-                            session_id.clone().unwrap_or_default(),
-                            effort_id.clone(),
-                            Some(serde_json::Value::String(value)),
-                        );
-                    });
+                    set_option(
+                        &store,
+                        session_id.as_deref(),
+                        &effort_id,
+                        serde_json::Value::String(value.clone()),
+                        cx,
+                    );
                 })
             })
             .collect::<Vec<_>>();
@@ -1279,13 +1255,7 @@ fn render_compact_model_footer(
                 .recommended(row.recommended)
                 .disabled(row.unavailable.is_some())
                 .on_select(move |_, cx| {
-                    store.update(cx, |store, _cx| {
-                        store.set_active_option_for(
-                            session_id.clone().unwrap_or_default(),
-                            id.clone(),
-                            Some(value.clone()),
-                        )
-                    });
+                    set_option(&store, session_id.as_deref(), &id, value.clone(), cx);
                 })
             })
             .collect::<Vec<_>>();
@@ -1696,13 +1666,7 @@ fn render_permission_pane(
             .when(disabled, |row| row.opacity(0.55))
             .when(!disabled, |row| {
                 row.cursor_pointer().on_click(move |_, window, cx| {
-                    store.update(cx, |store, _cx| {
-                        store.set_active_option_for(
-                            session_id.clone().unwrap_or_default(),
-                            id.clone(),
-                            Some(value.clone()),
-                        )
-                    });
+                    set_option(&store, session_id.as_deref(), &id, value.clone(), cx);
                     popover.update(cx, |state, cx| state.dismiss(window, cx));
                 })
             })
@@ -1819,14 +1783,13 @@ fn render_effort_slider(
                 return;
             };
             applied = index;
-            let value = value.clone();
-            store.update(cx, |store, _cx| {
-                store.set_active_option_for(
-                    session_id.clone().unwrap_or_default(),
-                    effort_id.clone(),
-                    Some(serde_json::Value::String(value)),
-                );
-            });
+            set_option(
+                &store,
+                session_id.as_deref(),
+                &effort_id,
+                serde_json::Value::String(value.clone()),
+                cx,
+            );
         })
         .detach();
         SliderState::new()
@@ -1990,15 +1953,7 @@ fn render_traits_pane(
                 this.child(Icon::new(IconName::Check).text_color(primary))
             })
             .on_click(move |_, window, cx| {
-                let opt_id = opt_id.clone();
-                let value = value.clone();
-                store.update(cx, |store, _cx| {
-                    store.set_active_option_for(
-                        session_id.clone().unwrap_or_default(),
-                        opt_id,
-                        Some(value),
-                    );
-                });
+                set_option(&store, session_id.as_deref(), &opt_id, value.clone(), cx);
                 pop.update(cx, |st, cx| st.dismiss(window, cx));
             })
     };
@@ -2171,14 +2126,13 @@ fn render_fast_mode_bolt(
             .debug_selector(|| "traits-fast-mode".into())
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
-                let value = fast.value(fast.next(level));
-                store.update(cx, |store, _cx| {
-                    store.set_active_option_for(
-                        session_id.clone().unwrap_or_default(),
-                        fast.option_id.clone(),
-                        Some(value),
-                    );
-                });
+                set_option(
+                    &store,
+                    session_id.as_deref(),
+                    &fast.option_id,
+                    fast.value(fast.next(level)),
+                    cx,
+                );
             }),
         )
         .into_any_element()
@@ -2501,6 +2455,33 @@ fn render_context_meter_pane(
     }
 
     pane.into_any_element()
+}
+
+fn native_enabled_profiles(store: &WorkspaceStore) -> Vec<(String, ProviderKind)> {
+    let profiles = store.enabled_profiles();
+    ProviderKind::NATIVE
+        .into_iter()
+        .flat_map(|kind| {
+            profiles
+                .iter()
+                .filter(move |profile| profile.kind == kind)
+                .map(|profile| (profile.id.clone(), profile.kind))
+        })
+        .collect()
+}
+
+fn set_option(
+    store: &Entity<WorkspaceStore>,
+    session_id: Option<&str>,
+    option_id: &str,
+    value: serde_json::Value,
+    cx: &mut App,
+) {
+    let session = session_id.unwrap_or_default().to_owned();
+    let id = option_id.to_owned();
+    store.update(cx, |store, _| {
+        store.set_active_option_for(session, id, Some(value))
+    });
 }
 
 fn folding_note(
