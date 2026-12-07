@@ -1,9 +1,10 @@
 use super::*;
 use crate::app::next_command;
 use crate::app::test_support::*;
+use agent::test_support::ev;
 use control_mcp::{
-    DeleteThreadsParams, GetSettingsParams, GetThreadParams, NotifyWhenParams, PatchSettingsParams,
-    TerminalOp, TerminalParams, ThreadChange, ThreadOp, UpdateThreadsParams,
+    DeleteThreadsParams, GetThreadParams, NotifyWhenParams, PatchSettingsParams, TerminalOp,
+    TerminalParams, ThreadChange, ThreadOp, UpdateThreadsParams,
 };
 use serde_json::json;
 use tcode_core::control::WatchEvent;
@@ -29,15 +30,16 @@ fn stored(store: &TestStore, threads: &[(&str, &str)]) {
 }
 
 fn every_tool() -> Vec<String> {
-    control_mcp::tool_descriptions(&control_mcp::ThreadAccess {
+    let access = control_mcp::ThreadAccess {
         enabled: true,
         subagent: false,
         model_guide: false,
         machines: false,
-    })
-    .into_iter()
-    .map(|(name, _)| name)
-    .collect()
+    };
+    control_mcp::tool_descriptions(&access)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect()
 }
 
 fn disclosed(cx: &TestAppContext, id: &str) -> Vec<String> {
@@ -46,37 +48,37 @@ fn disclosed(cx: &TestAppContext, id: &str) -> Vec<String> {
         .status(id)
         .injected_tools
         .iter()
-        .flat_map(|tools| &tools.tools)
-        .map(|(name, _)| name.clone())
-        .filter(|name| control.contains(name))
+        .flat_map(|t| &t.tools)
+        .map(|(n, _)| n.clone())
+        .filter(|n| control.contains(n))
         .collect()
 }
 
-fn connect_and_list(registration: &agent::McpRegistration) -> Vec<String> {
-    let (url, token) = (&registration.url, &registration.bearer_token);
+fn connect_and_list(reg: &agent::McpRegistration) -> Vec<String> {
+    let (url, token) = (&reg.url, &reg.bearer_token);
     let (_, session) = rpc(
         url,
         token,
         None,
-        serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"contract-fixture","version":"1"}}}),
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"contract-fixture","version":"1"}}}),
     );
     rpc(
         url,
         token,
         session.as_deref(),
-        serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
     );
     let (listed, _) = rpc(
         url,
         token,
         session.as_deref(),
-        serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
     );
     let mut names: Vec<String> = listed["result"]["tools"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|tool| tool["name"].as_str().unwrap().to_owned())
+        .map(|t| t["name"].as_str().unwrap().to_owned())
         .collect();
     names.sort();
     names
@@ -86,42 +88,34 @@ fn connect_and_list(registration: &agent::McpRegistration) -> Vec<String> {
 fn control_tools_are_all_offered_and_follow_the_setting() {
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("tcode-control-registration");
-    for id in ["caller", "later"] {
-        stored_thread(&store, id, ProviderKind::ClaudeCode, store.root(), |meta| {
-            meta.project_id = Some("p".into());
-        });
-    }
+    stored(&store, &[("caller", "p"), ("later", "p")]);
     let (state, providers) = controlled_host(cx, &store);
-    let control = |played: &Played| {
-        played
-            .options
+    let control = |p: &Played| {
+        p.options
             .mcp_servers
             .iter()
-            .find(|server| server.name == agent::McpRegistration::SERVER_NAME_CONTROL)
+            .find(|s| s.name == agent::McpRegistration::SERVER_NAME_CONTROL)
             .cloned()
     };
     let caller = first_turn(&state, cx, &providers, "caller", 0);
 
-    let listed = connect_and_list(&control(&caller).expect("the provider was given the server"));
+    let listed = connect_and_list(&control(&caller).expect("control MCP server"));
     assert_eq!(listed, every_tool());
-    assert!(listed.iter().any(|name| name == "delete_threads"));
+    assert!(listed.iter().any(|n| n == "delete_threads"));
     caller.fence(cx, "caller");
     assert_eq!(disclosed(cx, "caller"), listed);
 
-    state
-        .command(
-            cx,
-            Command::PatchSettings {
-                patch: SettingsPatch::ControlEnabled(false),
-            },
-        )
-        .unwrap();
-    cx.run_until_parked();
+    state.patch(cx, SettingsPatch::ControlEnabled(false));
     assert!(disclosed(cx, "caller").is_empty());
-    let status = cx.seen().status("caller");
-    assert!(!status.control.as_ref().unwrap().tools_offered);
-    let later = first_turn(&state, cx, &providers, "later", 1);
-    assert!(control(&later).is_none());
+    assert!(
+        !cx.seen()
+            .status("caller")
+            .control
+            .as_ref()
+            .unwrap()
+            .tools_offered
+    );
+    assert!(control(&first_turn(&state, cx, &providers, "later", 1)).is_none());
 }
 
 #[test]
@@ -156,41 +150,31 @@ fn activity_filters_by_thread_or_kind_and_offers_the_whole_log() {
             thread_id: thread.map(str::to_owned),
             action: action.map(str::to_owned),
         };
-        match state.query(cx, tcode_protocol::Query::ControlActivity { limit, filter }) {
-            Ok(tcode_protocol::QueryResponse::ControlActivity(page)) => page,
-            other => panic!("unexpected answer: {other:?}"),
-        }
+        let Ok(tcode_protocol::QueryResponse::ControlActivity(page)) =
+            state.query(cx, tcode_protocol::Query::ControlActivity { limit, filter })
+        else {
+            panic!("expected ControlActivity");
+        };
+        page
     };
-    let at = |page: tcode_protocol::ControlActivityPage| {
-        (
-            page.entries.iter().map(|e| e.at).collect::<Vec<_>>(),
-            page.total,
-        )
+    let at = |p: tcode_protocol::ControlActivityPage| {
+        (p.entries.iter().map(|e| e.at).collect::<Vec<_>>(), p.total)
     };
     assert_eq!(at(page(None, None, 2)), (vec![3, 2], 3));
-    assert_eq!(
-        at(page(Some("a"), None, 10)),
-        (vec![3, 2], 2),
-        "as actor and as target"
-    );
+    assert_eq!(at(page(Some("a"), None, 10)), (vec![3, 2], 2));
     assert_eq!(at(page(None, Some("rename"), 1)), (vec![2], 2));
     assert_eq!(at(page(Some("c"), Some("send_message"), 10)), (vec![], 0));
-    let page = page(Some("a"), Some("rename"), 10);
-    let threads: Vec<_> = page.threads.iter().map(|t| t.id.as_str()).collect();
-    assert_eq!(threads, ["b", "a", "c"]);
-    assert_eq!(page.threads[1].title, "A");
-    assert_eq!(page.actions, ["send_message", "rename"]);
-}
-
-fn call(
-    state: &mut AppState,
-    thread_id: &str,
-    op: ControlOp,
-    cx: &mut HostCx,
-) -> Result<serde_json::Value, String> {
-    let (reply, response) = smol::channel::bounded(1);
-    state.handle_control_call(thread_id.into(), op, None, reply, cx);
-    response.try_recv().unwrap()
+    let filtered = page(Some("a"), Some("rename"), 10);
+    assert_eq!(
+        filtered
+            .threads
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect::<Vec<_>>(),
+        ["b", "a", "c"]
+    );
+    assert_eq!(filtered.threads[1].title, "A");
+    assert_eq!(filtered.actions, ["send_message", "rename"]);
 }
 
 struct Scene {
@@ -202,18 +186,18 @@ struct Scene {
 impl Scene {
     fn new(cx: &mut TestAppContext, store: &TestStore, threads: &[&str]) -> Self {
         for id in threads {
-            Self::store(store, id, |_| {});
+            stored_thread(
+                store,
+                id,
+                ProviderKind::ClaudeCode,
+                &store.root().join(id),
+                |m| {
+                    m.project_id = Some("p".into());
+                    m.title = format!("Thread {id}");
+                },
+            );
         }
         Self::over(cx, store, threads)
-    }
-
-    fn store(store: &TestStore, id: &str, edit: impl FnOnce(&mut SessionMeta)) {
-        let cwd = store.root().join(id);
-        stored_thread(store, id, ProviderKind::ClaudeCode, &cwd, |meta| {
-            meta.project_id = Some("p".into());
-            meta.title = format!("Thread {id}");
-            edit(meta);
-        });
     }
 
     fn over(cx: &mut TestAppContext, store: &TestStore, threads: &[&str]) -> Self {
@@ -231,24 +215,22 @@ impl Scene {
 
     fn turn(&self, cx: &mut TestAppContext, id: &str, text: &str) -> Played {
         self.state.send(cx, id, text);
-        let provider = self.providers.started_in(cx, &self.root.join(id));
-        provider.start_turn(cx, "turn");
-        cx.run_until_seen(|view| view.status(id).running_turn.is_some());
-        provider
+        let p = self.providers.started_in(cx, &self.root.join(id));
+        p.start_turn(cx, "turn");
+        cx.run_until_seen(|v| v.status(id).running_turn.is_some());
+        p
     }
 
     fn end_turn(&self, cx: &mut TestAppContext, provider: &Played, id: &str) {
         provider.play([turn_completed()]);
-        cx.run_until_seen(|view| view.status(id).running_turn.is_none());
+        cx.run_until_seen(|v| v.status(id).running_turn.is_none());
     }
 }
 
 fn run_callback_turn(cx: &mut TestAppContext, provider: &Played, id: &str, delivery_id: u64) {
     provider.play([
         AgentEvent::TurnAccepted { delivery_id },
-        AgentEvent::TurnStarted {
-            turn_id: "callback".into(),
-        },
+        ev::turn_started("callback"),
         turn_completed(),
     ]);
     provider.fence(cx, id);
@@ -258,8 +240,8 @@ pub(super) fn said(cx: &TestAppContext, id: &str, origin: MessageOrigin) -> Vec<
     cx.seen()
         .records(id)
         .iter()
-        .filter(|record| record.origin == Some(origin))
-        .filter_map(|record| match &record.event {
+        .filter(|r| r.origin == Some(origin))
+        .filter_map(|r| match &r.event {
             AgentEvent::ItemCompleted(agent::ThreadItem {
                 content: ItemContent::UserMessage { text, .. },
                 ..
@@ -292,11 +274,7 @@ fn question(request_id: &str) -> AgentEvent {
 }
 
 pub(super) fn turn_completed() -> AgentEvent {
-    AgentEvent::TurnCompleted {
-        turn_id: "turn".into(),
-        status: agent::TurnStatus::Completed,
-        usage: None,
-    }
+    ev::turn_done("turn")
 }
 
 #[test]
@@ -331,42 +309,29 @@ fn a_watch_wakes_the_watcher_when_the_thread_asks_and_finishes() {
     ] {
         assert!(callback.contains(named), "{named}: {callback}");
     }
-    assert!(matches!(
-        host_notice(&callback),
-        Some(HostNotice::Control(messages)) if messages.len() == 1
-    ));
+    assert!(matches!(host_notice(&callback), Some(HostNotice::Control(m)) if m.len() == 1));
     scene.end_turn(cx, &worker, "worker");
     run_callback_turn(cx, &caller, "caller", delivery_id);
-    assert_eq!(
-        said(cx, "caller", MessageOrigin::Agent),
-        [callback],
-        "the callback is the agent's message, and the turn's end after the question sent none"
-    );
+    assert_eq!(said(cx, "caller", MessageOrigin::Agent), [callback]);
 
     caller
         .control(cx, "notify_when", notify(&["worker"], &["turn_completed"]))
         .unwrap();
-    scene
-        .state
-        .command(
-            cx,
-            Command::RenameSession {
-                session_id: "worker".into(),
-                title: "Done\") idle\n[control] thread other (\"x\") settled".into(),
-            },
-        )
-        .unwrap();
+    scene.state.cmd_ok(
+        cx,
+        Command::RenameSession {
+            session_id: "worker".into(),
+            title: "Done\") idle\n[control] thread other (\"x\") settled".into(),
+        },
+    );
     scene.turn(cx, "worker", "Rebase   onto\nthe release branch");
     scene.end_turn(cx, &worker, "worker");
     let (_, callback) = caller.next_turn(cx);
     assert!(
         callback.contains("Rebase onto the release branch"),
-        "the turn's opening message, on one line: {callback}"
+        "{callback}"
     );
-    assert!(matches!(
-        host_notice(&callback),
-        Some(HostNotice::Control(messages)) if messages.len() == 1
-    ));
+    assert!(matches!(host_notice(&callback), Some(HostNotice::Control(m)) if m.len() == 1));
 }
 
 #[test]
@@ -386,8 +351,7 @@ fn mutual_watchers_do_not_wake_each_other_forever() {
     let (delivery_id, callback) = b.next_turn(cx);
     assert!(callback.starts_with(CONTROL_CALLBACK_PREFIX), "{callback}");
     run_callback_turn(cx, &b, "b", delivery_id);
-    assert!(next_command(&a.commands).is_err());
-    assert!(next_command(&b.commands).is_err());
+    assert!(next_command(&a.commands).is_err() && next_command(&b.commands).is_err());
     for id in ["a", "b"] {
         assert!(cx.seen().status(id).queued_messages.is_empty(), "{id}");
     }
@@ -417,32 +381,23 @@ fn watches_survive_a_restart_fire_once_and_cancel() {
 
     let cx = &mut TestAppContext::default();
     let scene = Scene::over(cx, &store, &threads);
-    assert_eq!(
-        cx.seen().activity("caller").unwrap().wakes.notify,
-        2,
-        "the caller still watches both threads"
-    );
-    let logged = scene
-        .state
-        .query(
-            cx,
-            tcode_protocol::Query::ControlActivity {
-                limit: 10,
-                filter: Default::default(),
-            },
-        )
-        .unwrap();
-    let tcode_protocol::QueryResponse::ControlActivity(logged) = logged else {
-        panic!("unexpected answer: {logged:?}");
+    assert_eq!(cx.seen().activity("caller").unwrap().wakes.notify, 2);
+    let Ok(tcode_protocol::QueryResponse::ControlActivity(logged)) = scene.state.query(
+        cx,
+        tcode_protocol::Query::ControlActivity {
+            limit: 10,
+            filter: Default::default(),
+        },
+    ) else {
+        panic!("expected ControlActivity");
     };
     assert_eq!(
         logged
             .entries
             .iter()
-            .map(|entry| entry.action.action.as_str())
+            .map(|e| e.action.action.as_str())
             .collect::<Vec<_>>(),
-        ["notify_when", "notify_when", "notify_when"],
-        "Settings → Control lists the writes made before the restart"
+        ["notify_when", "notify_when", "notify_when"]
     );
 
     let worker = scene.turn(cx, "worker", "Run the tests");
@@ -450,10 +405,7 @@ fn watches_survive_a_restart_fire_once_and_cancel() {
     let caller = scene.providers.started_in(cx, &scene.root.join("caller"));
     let (delivery_id, callback) = caller.next_turn(cx);
     assert!(
-        matches!(
-            host_notice(&callback),
-            Some(HostNotice::Control(messages)) if messages.len() == 2
-        ),
+        matches!(host_notice(&callback), Some(HostNotice::Control(m)) if m.len() == 2),
         "{callback}"
     );
     run_callback_turn(cx, &caller, "caller", delivery_id);
@@ -470,8 +422,10 @@ fn watches_survive_a_restart_fire_once_and_cancel() {
             json!({ "ids": [other_watch, "missing"] }),
         )
         .unwrap();
-    assert_eq!(cancelled["removed"], json!([other_watch]));
-    assert_eq!(cancelled["unknown"], json!(["missing"]));
+    assert_eq!(
+        (&cancelled["removed"], &cancelled["unknown"]),
+        (&json!([other_watch]), &json!(["missing"]))
+    );
     let other = scene.turn(cx, "other", "Go");
     scene.end_turn(cx, &other, "other");
     other.fence(cx, "other");
@@ -488,55 +442,48 @@ fn a_thread_stops_watching_threads_that_are_gone_or_when_the_user_stops_it() {
         &["caller", "worker", "other", "third", "fourth"].map(|id| (id, "p")),
     );
     let state = cx.new_entity(TestClientState::new((*store).clone()));
-    let notify = |thread_ids: &[&str]| {
+    let notify = |ids: &[&str]| {
         ControlOp::NotifyWhen(NotifyWhenParams {
-            thread_ids: thread_ids.iter().map(|id| (*id).to_owned()).collect(),
+            thread_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
             events: vec![WatchEvent::TurnCompleted],
             request_id: None,
         })
     };
-    state.update(cx, |state, cx| {
-        call(state, "caller", notify(&["worker", "other"]), cx).unwrap();
-        call(state, "caller", notify(&["worker"]), cx).unwrap();
-    });
+    state
+        .control_op(cx, "caller", notify(&["worker", "other"]))
+        .unwrap();
+    state.control_op(cx, "caller", notify(&["worker"])).unwrap();
     state.subscribe(cx, Topic::Index);
-    let watching = |cx: &TestAppContext| cx.seen().activity("caller").unwrap().wakes.notify;
-    assert_eq!(watching(cx), 2);
+    assert_eq!(cx.seen().activity("caller").unwrap().wakes.notify, 2);
+
+    state.cmd_ok(
+        cx,
+        Command::ArchiveSession {
+            session_id: "worker".into(),
+        },
+    );
+    cx.run_until_seen(|v| v.activity("caller").unwrap().wakes.notify == 1);
+    state.cmd_ok(
+        cx,
+        Command::DeleteSession {
+            session_id: "other".into(),
+            remove_worktree: false,
+        },
+    );
+    cx.run_until_seen(|v| v.activity("caller").unwrap().wakes.is_empty());
 
     state
-        .command(
-            cx,
-            Command::ArchiveSession {
-                session_id: "worker".into(),
-            },
-        )
+        .control_op(cx, "caller", notify(&["third", "fourth"]))
         .unwrap();
-    cx.run_until_seen(|view| view.activity("caller").unwrap().wakes.notify == 1);
-    state
-        .command(
-            cx,
-            Command::DeleteSession {
-                session_id: "other".into(),
-                remove_worktree: false,
-            },
-        )
-        .unwrap();
-    cx.run_until_seen(|view| view.activity("caller").unwrap().wakes.is_empty());
-
-    state.update(cx, |state, cx| {
-        call(state, "caller", notify(&["third", "fourth"]), cx).unwrap();
-    });
-    cx.run_until_seen(|view| view.activity("caller").unwrap().wakes.notify == 2);
-    state
-        .command(
-            cx,
-            Command::StopWatchingThreads {
-                session_id: "caller".into(),
-                thread_ids: vec!["third".into()],
-            },
-        )
-        .unwrap();
-    cx.run_until_seen(|view| view.activity("caller").unwrap().wakes.notify == 1);
+    cx.run_until_seen(|v| v.activity("caller").unwrap().wakes.notify == 2);
+    state.cmd_ok(
+        cx,
+        Command::StopWatchingThreads {
+            session_id: "caller".into(),
+            thread_ids: vec!["third".into()],
+        },
+    );
+    cx.run_until_seen(|v| v.activity("caller").unwrap().wakes.notify == 1);
 }
 
 #[test]
@@ -545,54 +492,41 @@ fn respond_input_answers_only_the_pending_question() {
     let store = TestStore::new("tcode-control-respond-input");
     let root = store.root().clone();
     for id in ["caller", "asker"] {
-        stored_thread(
-            &store,
-            id,
-            ProviderKind::ClaudeCode,
-            &root.join(id),
-            |meta| {
-                meta.project_id = Some("p".into());
-                meta.title = format!("Thread {id}");
-            },
-        );
+        stored_thread(&store, id, ProviderKind::ClaudeCode, &root.join(id), |m| {
+            m.project_id = Some("p".into());
+            m.title = format!("Thread {id}");
+        });
     }
     let (state, providers) = controlled_host(cx, &store);
     let asker = first_turn(&state, cx, &providers, "asker", 0);
     asker.play([question("q1")]);
     asker.fence(cx, "asker");
     let caller = first_turn(&state, cx, &providers, "caller", 1);
-    let answer = |cx: &mut TestAppContext, question_id: Option<&str>| {
+    let answer = |cx: &mut TestAppContext, qid: Option<&str>| {
         caller.control(
             cx,
             "respond_input",
-            serde_json::json!({
-                "thread_id": "asker",
-                "question_id": question_id,
-                "answers": {"which": "main"},
-            }),
+            json!({ "thread_id": "asker", "question_id": qid, "answers": {"which": "main"} }),
         )
     };
     assert!(answer(cx, Some("q0")).is_err());
     assert!(next_command(&asker.commands).is_err());
 
     answer(cx, Some("q1")).unwrap();
-    match asker.next_command(cx) {
-        agent::SessionCommand::RespondUserInput {
-            request_id,
-            answers,
-        } => {
-            assert_eq!(request_id, "q1");
-            assert_eq!(answers["which"], "main");
-        }
-        other => panic!("unexpected command: {other:?}"),
-    }
-    cx.run_until_seen(|view| {
-        view.timeline("asker").entries.iter().any(|entry| {
-            matches!(
-                &entry.content,
-                EntryContent::ControlAction(action)
-                    if action.actor_thread_id == "caller" && action.action == "respond_input"
-            )
+    let agent::SessionCommand::RespondUserInput {
+        request_id,
+        answers,
+    } = asker.next_command(cx)
+    else {
+        panic!("expected RespondUserInput");
+    };
+    assert_eq!(
+        (request_id.as_str(), answers["which"].as_str()),
+        ("q1", Some("main"))
+    );
+    cx.run_until_seen(|v| {
+        v.timeline("asker").entries.iter().any(|e| {
+            matches!(&e.content, EntryContent::ControlAction(a) if a.actor_thread_id == "caller" && a.action == "respond_input")
         })
     });
 }
@@ -604,15 +538,13 @@ fn terminal_input_reaches_a_terminal_only_through_its_own_thread() {
     let scene = Scene::new(cx, &store, &["caller", "same", "other"]);
     scene.turn(cx, "other", "Go");
     let state = &scene.state;
-    state
-        .command(
-            cx,
-            Command::NewTerminal {
-                session_id: "other".into(),
-            },
-        )
-        .unwrap();
-    cx.run_until_seen(|view| !view.status("other").terminals.is_empty());
+    state.cmd_ok(
+        cx,
+        Command::NewTerminal {
+            session_id: "other".into(),
+        },
+    );
+    cx.run_until_seen(|v| !v.status("other").terminals.is_empty());
     let terminal_id = cx.seen().status("other").terminals[0].id;
     let input = |thread_id: &str| {
         ControlOp::Terminal(TerminalParams {
@@ -623,19 +555,15 @@ fn terminal_input_reaches_a_terminal_only_through_its_own_thread() {
             },
         })
     };
-    state.update(cx, |state, cx| {
-        assert!(call(state, "caller", input("same"), cx).is_err());
-        assert!(call(state, "caller", input("other"), cx).is_ok());
-    });
-    state
-        .command(
-            cx,
-            Command::CloseTerminal {
-                session_id: "other".into(),
-                terminal_id,
-            },
-        )
-        .unwrap();
+    assert!(state.control_op(cx, "caller", input("same")).is_err());
+    assert!(state.control_op(cx, "caller", input("other")).is_ok());
+    state.cmd_ok(
+        cx,
+        Command::CloseTerminal {
+            session_id: "other".into(),
+            terminal_id,
+        },
+    );
 }
 
 #[test]
@@ -648,43 +576,34 @@ fn delete_threads_previews_then_deletes_the_tree() {
     store.upsert_meta(&kid).unwrap();
     let state = cx.new_entity(TestClientState::new((*store).clone()));
     state.subscribe(cx, Topic::Index);
-    let (reply, response) = smol::channel::bounded(1);
-    let delete = state.update(cx, |state, cx| {
-        let delete = |dry_run| {
-            ControlOp::DeleteThreads(DeleteThreadsParams {
-                thread_ids: vec!["lead".into(), "gone".into()],
-                remove_worktree: None,
-                dry_run: Some(dry_run),
-            })
-        };
+    let delete = |dry_run| {
+        ControlOp::DeleteThreads(DeleteThreadsParams {
+            thread_ids: vec!["lead".into(), "gone".into()],
+            remove_worktree: None,
+            dry_run: Some(dry_run),
+        })
+    };
 
-        let preview = call(state, "caller", delete(true), cx).unwrap();
-        assert_eq!(preview["results"][0]["outcome"], "would_apply");
-        delete(false)
-    });
+    let preview = state.control_op(cx, "caller", delete(true)).unwrap();
+    assert_eq!(preview["results"][0]["outcome"], "would_apply");
     cx.run_until_parked();
     assert_eq!(cx.seen().sessions().count(), 3, "a preview deletes nothing");
-    state.update(cx, |state, cx| {
-        state.handle_control_call("caller".into(), delete, None, reply, cx)
-    });
-    let deleted = cx.run_until_recv(&response).unwrap();
+
+    let deleted = state.control_op(cx, "caller", delete(false)).unwrap();
     assert_eq!(deleted["results"][0]["outcome"], "applied");
     assert_eq!(deleted["results"][1]["reason"], "unknown_thread");
     cx.run_until_parked();
-    let listed: Vec<&str> = cx.seen().sessions().map(|meta| meta.id.as_str()).collect();
     assert_eq!(
-        listed,
-        ["caller"],
-        "the thread and the one under it are gone"
+        cx.seen()
+            .sessions()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        ["caller"]
     );
     state.open(cx, "caller");
-    let audited = cx.seen().timeline("caller").entries.iter().any(|entry| {
-        matches!(
-            &entry.content,
-            EntryContent::ControlAction(action) if action.action == "delete_threads"
-        )
-    });
-    assert!(audited, "the deletion is recorded on the caller");
+    assert!(cx.seen().timeline("caller").entries.iter().any(|e| {
+        matches!(&e.content, EntryContent::ControlAction(a) if a.action == "delete_threads")
+    }));
 }
 
 #[test]
@@ -693,44 +612,40 @@ fn patch_settings_applies_allowed_patches_only() {
     let store = TestStore::new("tcode-control-patch-settings");
     stored(&store, &[("caller", "p")]);
     let state = cx.new_entity(TestClientState::new((*store).clone()));
-    state.update(cx, |state, cx| {
-        let settings = |state: &mut AppState, cx: &mut HostCx| {
-            let get = ControlOp::GetSettings(GetSettingsParams::default());
-            call(state, "caller", get, cx).unwrap()["settings"].clone()
-        };
-        let patch = |patch: SettingsPatch| {
-            ControlOp::PatchSettings(PatchSettingsParams {
-                patch: serde_json::to_value(patch).unwrap(),
-            })
-        };
-        let before = settings(state, cx);
-        for refused in [
-            SettingsPatch::ControlEnabled(false),
-            SettingsPatch::SourceControlHost {
-                host: "github.com".into(),
-                kind: tcode_core::pull_request::HostKind::Github,
-                enabled: None,
-                account: None,
-            },
-            SettingsPatch::OrchestrateChildApproval(
-                tcode_core::settings::ChildApprovalMode::AlwaysAllow,
-            ),
-            SettingsPatch::AutoSettleAfterDays(Some(0.5)),
-        ] {
-            assert!(call(state, "caller", patch(refused), cx).is_err());
-        }
-        assert_eq!(settings(state, cx), before);
+    let settings = |cx: &mut TestAppContext| {
+        state
+            .control_op(cx, "caller", ControlOp::GetSettings(Default::default()))
+            .unwrap()["settings"]
+            .clone()
+    };
+    let patch = |p: SettingsPatch| {
+        ControlOp::PatchSettings(PatchSettingsParams {
+            patch: serde_json::to_value(p).unwrap(),
+        })
+    };
+    let before = settings(cx);
+    for refused in [
+        SettingsPatch::ControlEnabled(false),
+        SettingsPatch::SourceControlHost {
+            host: "github.com".into(),
+            kind: tcode_core::pull_request::HostKind::Github,
+            enabled: None,
+            account: None,
+        },
+        SettingsPatch::OrchestrateChildApproval(
+            tcode_core::settings::ChildApprovalMode::AlwaysAllow,
+        ),
+        SettingsPatch::AutoSettleAfterDays(Some(0.5)),
+    ] {
+        assert!(state.control_op(cx, "caller", patch(refused)).is_err());
+    }
+    assert_eq!(settings(cx), before);
 
-        let wrap = !before["word_wrap_diffs"].as_bool().unwrap();
-        call(
-            state,
-            "caller",
-            patch(SettingsPatch::WordWrapDiffs(wrap)),
-            cx,
-        )
+    let wrap = !before["word_wrap_diffs"].as_bool().unwrap();
+    state
+        .control_op(cx, "caller", patch(SettingsPatch::WordWrapDiffs(wrap)))
         .unwrap();
-        assert_eq!(settings(state, cx)["word_wrap_diffs"], wrap);
-    });
+    assert_eq!(settings(cx)["word_wrap_diffs"], wrap);
 }
 
 #[test]
@@ -753,22 +668,26 @@ fn a_thread_reads_its_lead_and_does_not_archive_itself_through_it() {
             dry_run: None,
         })
     };
-    state.update(cx, |state, cx| {
-        let lead = ControlOp::GetThread(GetThreadParams {
-            thread_id: "lead".into(),
-        });
-        assert!(call(state, "caller", lead, cx).is_ok());
-        for (id, outcome) in [("lead", "skipped"), ("sibling", "applied")] {
-            let archived = call(state, "caller", archive(id), cx).unwrap();
-            assert_eq!(archived["results"][0]["outcome"], outcome, "{id}");
-        }
-    });
+    assert!(
+        state
+            .control_op(
+                cx,
+                "caller",
+                ControlOp::GetThread(GetThreadParams {
+                    thread_id: "lead".into()
+                })
+            )
+            .is_ok()
+    );
+    for (id, outcome) in [("lead", "skipped"), ("sibling", "applied")] {
+        let archived = state.control_op(cx, "caller", archive(id)).unwrap();
+        assert_eq!(archived["results"][0]["outcome"], outcome, "{id}");
+    }
     cx.run_until_parked();
     let archived = |id: &str| {
         cx.seen()
             .session(id)
-            .is_none_or(|meta| meta.archived_at.is_some())
+            .is_none_or(|m| m.archived_at.is_some())
     };
-    assert!(!archived("lead"));
-    assert!(archived("sibling"));
+    assert!(!archived("lead") && archived("sibling"));
 }

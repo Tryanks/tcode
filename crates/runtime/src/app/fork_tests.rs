@@ -1,20 +1,22 @@
-use agent::{
-    AgentEvent, ForkPoint, ItemContent, ItemStatus, ProviderKind, RewindMode, ThreadItem,
-    TurnStatus,
-};
+use agent::{AgentEvent, ForkPoint, ItemContent, ItemStatus, ProviderKind, RewindMode, ThreadItem};
 use serde_json::{Value, json};
 use tcode_core::project::SessionMeta;
 use tcode_core::session::EntryContent;
-use tcode_protocol::{Command, CommandResponse, HostMessage, ProtocolError};
+use tcode_protocol::{Command, CommandResponse, ProtocolError};
 
 use super::*;
 use crate::app::scripted_provider;
 use crate::app::test_support::*;
+use agent::test_support::ev;
 
 const SOURCE: &str = "source";
 
-fn host(store: &TestStore, cx: &mut TestAppContext) -> TestEntity {
-    cx.new_entity(TestClientState::new((**store).clone()))
+fn setup_host(name: &str, cx: &mut TestAppContext) -> (TestStore, PathBuf, TestEntity) {
+    let store = TestStore::new(name);
+    let cwd = store.root().join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let state = cx.new_entity(TestClientState::new((*store).clone()));
+    (store, cwd, state)
 }
 
 fn install(state: &mut AppState, id: &str, provider: ProviderKind, cwd: PathBuf, cx: &mut HostCx) {
@@ -34,40 +36,28 @@ fn turn(
     state: &mut AppState,
     id: &str,
     cx: &mut HostCx,
-    index: usize,
+    i: usize,
     prompt: &str,
     attachments: &[&str],
 ) {
-    let turn_id = format!("turn-{index}");
+    let tid = format!("turn-{i}");
+    let user = AgentEvent::ItemCompleted(ThreadItem {
+        id: format!("user-{i}"),
+        parent_item_id: None,
+        content: ItemContent::UserMessage {
+            text: prompt.into(),
+            attachments: attachments.iter().map(|p| (*p).to_owned()).collect(),
+        },
+    });
     for event in [
-        AgentEvent::ItemCompleted(ThreadItem {
-            id: format!("user-{index}"),
-            parent_item_id: None,
-            content: ItemContent::UserMessage {
-                text: prompt.into(),
-                attachments: attachments.iter().map(|path| (*path).to_owned()).collect(),
-            },
-        }),
-        AgentEvent::TurnStarted {
-            turn_id: turn_id.clone(),
-        },
+        user,
+        ev::turn_started(&tid),
         AgentEvent::TurnCheckpoint {
-            turn_id: turn_id.clone(),
-            checkpoint_id: format!("checkpoint-{index}"),
+            turn_id: tid.clone(),
+            checkpoint_id: format!("checkpoint-{i}"),
         },
-        AgentEvent::ItemCompleted(ThreadItem {
-            id: format!("answer-{index}"),
-            parent_item_id: None,
-            content: ItemContent::AssistantMessage {
-                text: format!("answer to {prompt}"),
-                summarized: false,
-            },
-        }),
-        AgentEvent::TurnCompleted {
-            turn_id,
-            status: TurnStatus::Completed,
-            usage: None,
-        },
+        ev::assistant(&format!("answer-{i}"), &format!("answer to {prompt}")),
+        ev::turn_done(&tid),
     ] {
         state.record_event(id, &event, cx);
     }
@@ -89,39 +79,24 @@ fn rewound(checkpoint: &str, later_history: agent::LaterHistory, undo: Option<&s
 fn send(
     state: &TestEntity,
     cx: &mut TestAppContext,
-    id: u64,
     command: Value,
 ) -> Result<CommandResponse, ProtocolError> {
-    let command: Command = serde_json::from_value(command).unwrap();
-    state.dispatch_command(cx, id, command);
-    cx.run_until_sent(|message| match message {
-        HostMessage::Ack { id: acked, result } if *acked == id => Some(result.clone()),
-        _ => None,
-    })
-    .0
+    state.command(cx, serde_json::from_value::<Command>(command).unwrap())
 }
 
 fn fork_at(id: &str, turn: usize, checkpoint: &str) -> Value {
-    json!({"type": "fork_thread", "content": {
-        "id": id, "at": {"turn": turn, "checkpoint_id": checkpoint},
-    }})
+    json!({"type": "fork_thread", "content": {"id": id, "at": {"turn": turn, "checkpoint_id": checkpoint}}})
 }
 
 fn forked(response: Result<CommandResponse, ProtocolError>) -> String {
-    match response {
-        Ok(CommandResponse::SessionId(Some(id))) => id,
-        other => panic!("{other:?}"),
-    }
-}
-
-fn open_branch(turn: usize, checkpoint: &str) -> Value {
-    open_branch_of(SOURCE, turn, checkpoint)
+    let Ok(CommandResponse::SessionId(Some(id))) = response else {
+        panic!("{response:?}");
+    };
+    id
 }
 
 fn open_branch_of(id: &str, turn: usize, checkpoint: &str) -> Value {
-    json!({"type": "open_rewound_branch", "content": {
-        "session_id": id, "turn": turn, "checkpoint_id": checkpoint,
-    }})
+    json!({"type": "open_rewound_branch", "content": {"session_id": id, "turn": turn, "checkpoint_id": checkpoint}})
 }
 
 fn prompts(session: &ActiveSession) -> Vec<String> {
@@ -129,7 +104,7 @@ fn prompts(session: &ActiveSession) -> Vec<String> {
         .timeline
         .entries
         .iter()
-        .filter_map(|entry| match &entry.content {
+        .filter_map(|e| match &e.content {
             EntryContent::Item(ItemContent::UserMessage { text, .. }) => Some(text.clone()),
             _ => None,
         })
@@ -137,12 +112,11 @@ fn prompts(session: &ActiveSession) -> Vec<String> {
 }
 
 fn settled(cx: &mut TestAppContext, id: &str) {
-    cx.run_until(|state| {
-        state
-            .residents
+    cx.run_until(|s| {
+        s.residents
             .live
             .get(id)
-            .is_some_and(|thread| !thread.timeline.entries.is_empty())
+            .is_some_and(|t| !t.timeline.entries.is_empty())
     });
     cx.run_until_parked();
 }
@@ -154,65 +128,43 @@ fn a_fork_through_a_turn_holds_it_and_what_came_before_and_leaves_the_source_alo
     let cwd = store.root().join("project");
     std::fs::create_dir_all(&cwd).unwrap();
     let scripted = scripted_provider(ProviderKind::ClaudeCode);
-    let launches = scripted.launches.clone();
-    let events = scripted.events.clone();
+    let (launches, events) = (scripted.launches.clone(), scripted.events.clone());
     let state = cx.new_entity({
-        let mut state = TestClientState::new((*store).clone());
-        state.set_provider_launcher(scripted.launcher);
-        state
+        let mut s = TestClientState::new((*store).clone());
+        s.set_provider_launcher(scripted.launcher);
+        s
     });
-    state.update(cx, |state, cx| {
-        install(state, SOURCE, ProviderKind::ClaudeCode, cwd.clone(), cx);
-        turn(state, SOURCE, cx, 0, "first", &[]);
-        turn(state, SOURCE, cx, 1, "second", &["/images/second.png"]);
-        turn(state, SOURCE, cx, 2, "third", &[]);
-        state.record_event(
-            SOURCE,
-            &AgentEvent::TurnStarted {
-                turn_id: "turn-running".into(),
-            },
-            cx,
-        );
+    state.update(cx, |s, cx| {
+        install(s, SOURCE, ProviderKind::ClaudeCode, cwd.clone(), cx);
+        turn(s, SOURCE, cx, 0, "first", &[]);
+        turn(s, SOURCE, cx, 1, "second", &["/images/second.png"]);
+        turn(s, SOURCE, cx, 2, "third", &[]);
+        s.record_event(SOURCE, &ev::turn_started("turn-running"), cx);
     });
     cx.run_until_parked();
     let source_log = store.read_event_log(SOURCE).unwrap();
 
-    let session_id = forked(send(&state, cx, 1, fork_at(SOURCE, 1, "checkpoint-1")));
+    let session_id = forked(send(&state, cx, fork_at(SOURCE, 1, "checkpoint-1")));
     settled(cx, &session_id);
 
-    state.read(|state| {
-        let fork = &state.residents.live[&session_id];
+    state.read(|s| {
+        let fork = &s.residents.live[&session_id];
         assert_eq!(prompts(fork), ["first", "second"]);
         assert!(matches!(
             &fork.timeline.entries.last().unwrap().content,
-            EntryContent::Item(ItemContent::AssistantMessage { text, .. })
-                if text == "answer to second"
+            EntryContent::Item(ItemContent::AssistantMessage { text, .. }) if text == "answer to second"
         ));
         assert_eq!(fork.timeline.turns.len(), 2);
-        assert_eq!(
-            fork.meta.pending_fork,
-            Some(ForkPoint::Before {
-                checkpoint_id: "checkpoint-2".into()
-            })
-        );
+        assert_eq!(fork.meta.pending_fork, Some(ForkPoint::Before { checkpoint_id: "checkpoint-2".into() }));
         let origin = fork.meta.fork_origin.as_ref().unwrap();
-        assert_eq!(origin.thread_id, SOURCE);
-        assert_eq!(origin.title, "The source");
-        let source = &state.residents.live[SOURCE];
-        assert_eq!(prompts(source), ["first", "second", "third"]);
-        assert!(source.timeline.turn_running, "the source's turn runs on");
+        assert_eq!((origin.thread_id.as_str(), origin.title.as_str()), (SOURCE, "The source"));
+        let src = &s.residents.live[SOURCE];
+        assert_eq!(prompts(src), ["first", "second", "third"]);
+        assert!(src.timeline.turn_running, "the source's turn runs on");
     });
     assert_eq!(store.read_event_log(SOURCE).unwrap(), source_log);
 
-    send(
-        &state,
-        cx,
-        2,
-        json!({"type": "send_turn", "content": {
-            "session_id": session_id, "text": "something else", "attachment_paths": [],
-        }}),
-    )
-    .unwrap();
+    send(&state, cx, json!({"type": "send_turn", "content": {"session_id": session_id, "text": "something else", "attachment_paths": []}})).unwrap();
     let launch = cx.run_until_recv(&launches);
     assert_eq!(
         launch.fork,
@@ -237,10 +189,7 @@ fn a_fork_through_a_turn_goes_only_where_the_harness_can() {
     }
     const RUNNING: Then = Then::Prompt { point: true };
     let cx = &mut TestAppContext::default();
-    let store = TestStore::new("tcode-fork-at-refused");
-    let cwd = store.root().join("project");
-    std::fs::create_dir_all(&cwd).unwrap();
-    let state = host(&store, cx);
+    let (_store, cwd, state) = setup_host("tcode-fork-at-refused", cx);
     for (case, (provider, turn_index, checkpoint, then, forks)) in [
         (
             ProviderKind::ClaudeCode,
@@ -285,49 +234,35 @@ fn a_fork_through_a_turn_goes_only_where_the_harness_can() {
     .enumerate()
     {
         let id = format!("source-{case}");
-        let id = id.as_str();
-        state.update(cx, |state, cx| {
-            install(state, id, provider, cwd.clone(), cx);
-            turn(state, id, cx, 0, "first", &[]);
-            turn(state, id, cx, 1, "second", &[]);
+        state.update(cx, |s, cx| {
+            install(s, &id, provider, cwd.clone(), cx);
+            turn(s, &id, cx, 0, "first", &[]);
+            turn(s, &id, cx, 1, "second", &[]);
             match then {
                 Then::Nothing => {}
-                Then::InFlight => state.resident_mut(id).unwrap().turn_in_flight = true,
+                Then::InFlight => s.resident_mut(&id).unwrap().turn_in_flight = true,
                 Then::Prompt { point } => {
-                    let prompt = AgentEvent::ItemCompleted(ThreadItem {
-                        id: "user-2".into(),
-                        parent_item_id: None,
-                        content: ItemContent::UserMessage {
-                            text: "third".into(),
-                            attachments: Vec::new(),
-                        },
-                    });
-                    state.record_event(id, &prompt, cx);
-                    let started = AgentEvent::TurnStarted {
-                        turn_id: "turn-2".into(),
-                    };
-                    state.record_event(id, &started, cx);
+                    s.record_event(&id, &ev::user("user-2", "third"), cx);
+                    s.record_event(&id, &ev::turn_started("turn-2"), cx);
                     if point {
-                        let checkpoint = AgentEvent::TurnCheckpoint {
-                            turn_id: "turn-2".into(),
-                            checkpoint_id: "checkpoint-2".into(),
-                        };
-                        state.record_event(id, &checkpoint, cx);
+                        s.record_event(
+                            &id,
+                            &AgentEvent::TurnCheckpoint {
+                                turn_id: "turn-2".into(),
+                                checkpoint_id: "checkpoint-2".into(),
+                            },
+                            cx,
+                        );
                     }
                 }
             }
         });
         cx.run_until_parked();
-        match send(
-            &state,
-            cx,
-            case as u64 + 1,
-            fork_at(id, turn_index, checkpoint),
-        ) {
+        match send(&state, cx, fork_at(&id, turn_index, checkpoint)) {
             Ok(CommandResponse::SessionId(Some(_))) => assert!(forks, "{provider:?} {turn_index}"),
-            Err(error) => {
+            Err(err) => {
                 assert!(!forks, "{provider:?} {turn_index}");
-                assert_eq!(error.code, "fork_unavailable");
+                assert_eq!(err.code, "fork_unavailable");
             }
             other => panic!("{other:?}"),
         }
@@ -337,32 +272,25 @@ fn a_fork_through_a_turn_goes_only_where_the_harness_can() {
 #[test]
 fn a_fork_after_a_rewind_holds_what_the_rewind_left() {
     let cx = &mut TestAppContext::default();
-    let store = TestStore::new("tcode-fork-after-rewind");
-    let cwd = store.root().join("project");
-    std::fs::create_dir_all(&cwd).unwrap();
-    let state = host(&store, cx);
-    state.update(cx, |state, cx| {
-        install(state, SOURCE, ProviderKind::ClaudeCode, cwd.clone(), cx);
-        turn(state, SOURCE, cx, 0, "first", &[]);
-        turn(state, SOURCE, cx, 1, "taken out", &[]);
-        state.record_event(
+    let (_store, cwd, state) = setup_host("tcode-fork-after-rewind", cx);
+    state.update(cx, |s, cx| {
+        install(s, SOURCE, ProviderKind::ClaudeCode, cwd.clone(), cx);
+        turn(s, SOURCE, cx, 0, "first", &[]);
+        turn(s, SOURCE, cx, 1, "taken out", &[]);
+        s.record_event(
             SOURCE,
             &rewound("checkpoint-1", agent::LaterHistory::Truncated, None),
             cx,
         );
-        turn(state, SOURCE, cx, 2, "sent again", &[]);
+        turn(s, SOURCE, cx, 2, "sent again", &[]);
     });
     cx.run_until_parked();
-    let session_id = forked(send(&state, cx, 1, fork_at(SOURCE, 0, "checkpoint-0")));
+    let session_id = forked(send(&state, cx, fork_at(SOURCE, 0, "checkpoint-0")));
     settled(cx, &session_id);
-    state.read(|state| {
-        let fork = &state.residents.live[&session_id];
+    state.read(|s| {
+        let fork = &s.residents.live[&session_id];
         assert_eq!(prompts(fork), ["first"]);
-        assert_eq!(
-            fork.timeline.turns.len(),
-            2,
-            "the divider's turn, then the next"
-        );
+        assert_eq!(fork.timeline.turns.len(), 2);
     });
 
     for (case, (later_history, undo, forks)) in [
@@ -377,44 +305,42 @@ fn a_fork_after_a_rewind_holds_what_the_rewind_left() {
     .enumerate()
     {
         let id = format!("unsent-{case}");
-        let id = id.as_str();
-        state.update(cx, |state, cx| {
-            install(state, id, ProviderKind::ClaudeCode, cwd.clone(), cx);
-            turn(state, id, cx, 0, "first", &[]);
-            turn(state, id, cx, 1, "taken out", &[]);
-            state.record_event(id, &rewound("checkpoint-1", later_history, undo), cx);
+        state.update(cx, |s, cx| {
+            install(s, &id, ProviderKind::ClaudeCode, cwd.clone(), cx);
+            turn(s, &id, cx, 0, "first", &[]);
+            turn(s, &id, cx, 1, "taken out", &[]);
+            s.record_event(&id, &rewound("checkpoint-1", later_history, undo), cx);
         });
         cx.run_until_parked();
-        let answer = send(&state, cx, case as u64 + 2, fork_at(id, 0, "checkpoint-0"));
-        assert_eq!(answer.is_ok(), forks, "{later_history:?}");
+        assert_eq!(
+            send(&state, cx, fork_at(&id, 0, "checkpoint-0")).is_ok(),
+            forks,
+            "{later_history:?}"
+        );
     }
 }
 
 #[test]
 fn a_fork_of_a_fork_not_started_keeps_its_point() {
     let cx = &mut TestAppContext::default();
-    let store = TestStore::new("tcode-fork-of-fork");
-    let cwd = store.root().join("project");
-    std::fs::create_dir_all(&cwd).unwrap();
-    let state = host(&store, cx);
-    state.update(cx, |state, cx| {
-        install(state, SOURCE, ProviderKind::ClaudeCode, cwd, cx);
-        turn(state, SOURCE, cx, 0, "first", &[]);
-        turn(state, SOURCE, cx, 1, "second", &[]);
+    let (_store, cwd, state) = setup_host("tcode-fork-of-fork", cx);
+    state.update(cx, |s, cx| {
+        install(s, SOURCE, ProviderKind::ClaudeCode, cwd, cx);
+        turn(s, SOURCE, cx, 0, "first", &[]);
+        turn(s, SOURCE, cx, 1, "second", &[]);
     });
     cx.run_until_parked();
-    let session_id = forked(send(&state, cx, 1, fork_at(SOURCE, 0, "checkpoint-0")));
+    let session_id = forked(send(&state, cx, fork_at(SOURCE, 0, "checkpoint-0")));
     settled(cx, &session_id);
-    let again = [
+    for command in [
         json!({"type": "fork_thread", "content": {"id": session_id}}),
         json!({"type": "fork_thread", "content": {"id": session_id, "at": {"turn": 0}}}),
-    ];
-    for (id, command) in (2..).zip(again) {
-        let again = forked(send(&state, cx, id, command));
+    ] {
+        let again = forked(send(&state, cx, command));
         settled(cx, &again);
-        state.read(|state| {
+        state.read(|s| {
             assert_eq!(
-                state.residents.live[&again].meta.pending_fork,
+                s.residents.live[&again].meta.pending_fork,
                 Some(ForkPoint::Before {
                     checkpoint_id: "checkpoint-1".into()
                 })
@@ -427,86 +353,78 @@ fn a_fork_of_a_fork_not_started_keeps_its_point() {
 fn the_branch_a_rewind_left_opens_as_a_thread_of_its_own_after_the_next_send() {
     const LEFT: &str = "/sessions/left.jsonl";
     let cx = &mut TestAppContext::default();
-    let store = TestStore::new("tcode-open-branch");
-    let cwd = store.root().join("project");
-    std::fs::create_dir_all(&cwd).unwrap();
-    let state = host(&store, cx);
-    state.update(cx, |state, cx| {
-        install(state, SOURCE, ProviderKind::Pi, cwd, cx);
-        turn(state, SOURCE, cx, 0, "first", &[]);
-        turn(state, SOURCE, cx, 1, "second", &[]);
-        turn(state, SOURCE, cx, 2, "third", &[]);
-        state.record_event(
+    let (store, cwd, state) = setup_host("tcode-open-branch", cx);
+    state.update(cx, |s, cx| {
+        install(s, SOURCE, ProviderKind::Pi, cwd, cx);
+        turn(s, SOURCE, cx, 0, "first", &[]);
+        turn(s, SOURCE, cx, 1, "second", &[]);
+        turn(s, SOURCE, cx, 2, "third", &[]);
+        s.record_event(
             SOURCE,
             &rewound("checkpoint-1", agent::LaterHistory::Branch, Some(LEFT)),
             cx,
         );
     });
     cx.run_until_parked();
+    assert_eq!(
+        send(&state, cx, open_branch_of(SOURCE, 1, "checkpoint-1"))
+            .unwrap_err()
+            .code,
+        "rewind_unavailable"
+    );
 
-    let refused = send(&state, cx, 1, open_branch(1, "checkpoint-1")).unwrap_err();
-    assert_eq!(refused.code, "rewind_unavailable", "the undo is still open");
-
-    state.update(cx, |state, cx| {
-        turn(state, SOURCE, cx, 3, "second, edited", &[]);
-        turn(state, SOURCE, cx, 4, "and on", &[]);
+    state.update(cx, |s, cx| {
+        turn(s, SOURCE, cx, 3, "second, edited", &[]);
+        turn(s, SOURCE, cx, 4, "and on", &[]);
     });
     cx.run_until_parked();
     let source_log = store.read_event_log(SOURCE).unwrap();
-    let CommandResponse::SessionId(Some(branch)) =
-        send(&state, cx, 2, open_branch(1, "checkpoint-1")).unwrap()
-    else {
-        panic!("the branch answers with its thread");
-    };
+    let branch = forked(send(&state, cx, open_branch_of(SOURCE, 1, "checkpoint-1")));
     settled(cx, &branch);
-    state.read(|state| {
-        let thread = &state.residents.live[&branch];
+    state.read(|s| {
+        let thread = &s.residents.live[&branch];
         assert_eq!(prompts(thread), ["first", "second", "third"]);
         assert_eq!(
             thread.meta.pending_fork,
             Some(ForkPoint::Branch { token: LEFT.into() })
         );
         let origin = thread.meta.fork_origin.as_ref().unwrap();
-        assert_eq!(origin.thread_id, SOURCE);
-        assert_eq!(origin.branch.as_deref(), Some(LEFT));
         assert_eq!(
-            thread.timeline.turns[1].provider_checkpoint_id.as_deref(),
-            Some("checkpoint-1"),
-            "the same session, so its restore points still address it"
+            (origin.thread_id.as_str(), origin.branch.as_deref()),
+            (SOURCE, Some(LEFT))
         );
         assert_eq!(
-            prompts(&state.residents.live[SOURCE]),
+            thread.timeline.turns[1].provider_checkpoint_id.as_deref(),
+            Some("checkpoint-1")
+        );
+        assert_eq!(
+            prompts(&s.residents.live[SOURCE]),
             ["first", "second, edited", "and on"]
         );
     });
     assert_eq!(store.read_event_log(SOURCE).unwrap(), source_log);
-
     assert_eq!(
-        send(&state, cx, 3, open_branch(1, "checkpoint-1")).unwrap(),
-        CommandResponse::SessionId(Some(branch.clone())),
+        send(&state, cx, open_branch_of(SOURCE, 1, "checkpoint-1")).unwrap(),
+        CommandResponse::SessionId(Some(branch))
     );
 
-    let session_id = forked(send(&state, cx, 4, fork_at(SOURCE, 1, "checkpoint-3")));
+    let session_id = forked(send(&state, cx, fork_at(SOURCE, 1, "checkpoint-3")));
     settled(cx, &session_id);
-    state.read(|state| {
-        let carried = state.residents.live[&session_id]
-            .timeline
-            .entries
-            .iter()
-            .any(|entry| {
-                matches!(&entry.content, EntryContent::Rewound(rewound) if rewound.branch.is_some())
-            });
-        assert!(!carried, "only the thread that has the divider opens it");
+    state.read(|s| {
+        assert!(
+            !s.residents.live[&session_id]
+                .timeline
+                .entries
+                .iter()
+                .any(|e| { matches!(&e.content, EntryContent::Rewound(r) if r.branch.is_some()) })
+        );
     });
 }
 
 #[test]
 fn a_rewind_that_left_no_branch_opens_nothing() {
     let cx = &mut TestAppContext::default();
-    let store = TestStore::new("tcode-no-branch");
-    let cwd = store.root().join("project");
-    std::fs::create_dir_all(&cwd).unwrap();
-    let state = host(&store, cx);
+    let (_store, cwd, state) = setup_host("tcode-no-branch", cx);
     for (case, (later_history, undo)) in [
         (agent::LaterHistory::Truncated, None),
         (agent::LaterHistory::HiddenUntilNextSend, Some("revert")),
@@ -515,23 +433,20 @@ fn a_rewind_that_left_no_branch_opens_nothing() {
     .enumerate()
     {
         let id = format!("source-{case}");
-        let id = id.as_str();
-        state.update(cx, |state, cx| {
-            install(state, id, ProviderKind::OpenCode, cwd.clone(), cx);
-            turn(state, id, cx, 0, "first", &[]);
-            turn(state, id, cx, 1, "second", &[]);
-            state.record_event(id, &rewound("checkpoint-1", later_history, undo), cx);
-            turn(state, id, cx, 2, "again", &[]);
+        state.update(cx, |s, cx| {
+            install(s, &id, ProviderKind::OpenCode, cwd.clone(), cx);
+            turn(s, &id, cx, 0, "first", &[]);
+            turn(s, &id, cx, 1, "second", &[]);
+            s.record_event(&id, &rewound("checkpoint-1", later_history, undo), cx);
+            turn(s, &id, cx, 2, "again", &[]);
         });
         cx.run_until_parked();
-        let refused = send(
-            &state,
-            cx,
-            case as u64 + 1,
-            open_branch_of(id, 1, "checkpoint-1"),
-        )
-        .unwrap_err();
-        assert_eq!(refused.code, "rewind_unavailable");
+        assert_eq!(
+            send(&state, cx, open_branch_of(&id, 1, "checkpoint-1"))
+                .unwrap_err()
+                .code,
+            "rewind_unavailable"
+        );
     }
 }
 
@@ -540,81 +455,63 @@ fn a_branch_opened_after_two_rewinds_cannot_return_to_the_earlier_one() {
     const EARLIER: &str = "/sessions/earlier.jsonl";
     const LATER: &str = "/sessions/later.jsonl";
     let cx = &mut TestAppContext::default();
-    let store = TestStore::new("tcode-two-rewinds");
-    let cwd = store.root().join("project");
-    std::fs::create_dir_all(&cwd).unwrap();
-    let state = host(&store, cx);
-    state.update(cx, |state, cx| {
-        install(state, SOURCE, ProviderKind::Pi, cwd, cx);
-        turn(state, SOURCE, cx, 0, "first", &[]);
-        turn(state, SOURCE, cx, 1, "second", &[]);
-        turn(state, SOURCE, cx, 2, "third", &[]);
-        state.record_event(
+    let (_store, cwd, state) = setup_host("tcode-two-rewinds", cx);
+    state.update(cx, |s, cx| {
+        install(s, SOURCE, ProviderKind::Pi, cwd, cx);
+        turn(s, SOURCE, cx, 0, "first", &[]);
+        turn(s, SOURCE, cx, 1, "second", &[]);
+        turn(s, SOURCE, cx, 2, "third", &[]);
+        s.record_event(
             SOURCE,
             &rewound("checkpoint-2", agent::LaterHistory::Branch, Some(EARLIER)),
             cx,
         );
-        state.record_event(
+        s.record_event(
             SOURCE,
             &rewound("checkpoint-1", agent::LaterHistory::Branch, Some(LATER)),
             cx,
         );
-        turn(state, SOURCE, cx, 3, "second, edited", &[]);
+        turn(s, SOURCE, cx, 3, "second, edited", &[]);
     });
     cx.run_until_parked();
 
-    let CommandResponse::SessionId(Some(branch)) =
-        send(&state, cx, 1, open_branch(1, "checkpoint-1")).unwrap()
-    else {
-        panic!("the branch answers with its thread");
-    };
+    let branch = forked(send(&state, cx, open_branch_of(SOURCE, 1, "checkpoint-1")));
     settled(cx, &branch);
-    state.read(|state| {
+    state.read(|s| {
         assert_eq!(
-            state.residents.live[&branch].meta.pending_fork,
+            s.residents.live[&branch].meta.pending_fork,
             Some(ForkPoint::Branch {
                 token: LATER.into()
             })
         );
     });
 
-    let undone = json!({"type": "undo_rewind", "content": {
-        "session_id": branch, "checkpoint_id": "checkpoint-2",
-    }});
-    let refused = send(&state, cx, 2, undone).unwrap_err();
-    assert_eq!(refused.code, "rewind_unavailable");
+    let undone = json!({"type": "undo_rewind", "content": {"session_id": branch, "checkpoint_id": "checkpoint-2"}});
+    assert_eq!(
+        send(&state, cx, undone).unwrap_err().code,
+        "rewind_unavailable"
+    );
+    assert_eq!(
+        send(&state, cx, fork_at(&branch, 1, "checkpoint-1"))
+            .unwrap_err()
+            .code,
+        "fork_unavailable"
+    );
 
-    let refused = send(
-        &state,
-        cx,
-        3,
-        json!({"type": "fork_thread", "content": {
-            "id": branch, "at": {"turn": 1, "checkpoint_id": "checkpoint-1"},
-        }}),
-    )
-    .unwrap_err();
-    assert_eq!(refused.code, "fork_unavailable");
-
-    let open_earlier = json!({"type": "open_rewound_branch", "content": {
-        "session_id": branch, "turn": 2, "checkpoint_id": "checkpoint-2",
-    }});
-    let CommandResponse::SessionId(Some(earlier)) =
-        send(&state, cx, 4, open_earlier.clone()).unwrap()
-    else {
-        panic!("the earlier branch answers with its thread");
-    };
+    let open_earlier = open_branch_of(&branch, 2, "checkpoint-2");
+    let earlier = forked(send(&state, cx, open_earlier.clone()));
     settled(cx, &earlier);
-    state.read(|state| {
+    state.read(|s| {
         assert_eq!(
-            state.residents.live[&earlier].meta.pending_fork,
+            s.residents.live[&earlier].meta.pending_fork,
             Some(ForkPoint::Branch {
                 token: EARLIER.into()
             })
         );
     });
     assert_eq!(
-        send(&state, cx, 5, open_earlier).unwrap(),
-        CommandResponse::SessionId(Some(earlier)),
+        send(&state, cx, open_earlier).unwrap(),
+        CommandResponse::SessionId(Some(earlier))
     );
 }
 
@@ -622,34 +519,25 @@ fn a_branch_opened_after_two_rewinds_cannot_return_to_the_earlier_one() {
 fn the_branch_a_branch_thread_left_opens_again_as_a_thread_of_its_own() {
     const LEFT: &str = "/sessions/left.jsonl";
     let cx = &mut TestAppContext::default();
-    let store = TestStore::new("tcode-branch-left-again");
-    let cwd = store.root().join("project");
-    std::fs::create_dir_all(&cwd).unwrap();
-    let state = host(&store, cx);
-    state.update(cx, |state, cx| {
-        install(state, SOURCE, ProviderKind::Pi, cwd, cx);
-        turn(state, SOURCE, cx, 0, "first", &[]);
-        turn(state, SOURCE, cx, 1, "second", &[]);
-        state.record_event(
+    let (_store, cwd, state) = setup_host("tcode-branch-left-again", cx);
+    state.update(cx, |s, cx| {
+        install(s, SOURCE, ProviderKind::Pi, cwd, cx);
+        turn(s, SOURCE, cx, 0, "first", &[]);
+        turn(s, SOURCE, cx, 1, "second", &[]);
+        s.record_event(
             SOURCE,
             &rewound("checkpoint-1", agent::LaterHistory::Branch, Some(LEFT)),
             cx,
         );
-        turn(state, SOURCE, cx, 2, "second, edited", &[]);
+        turn(s, SOURCE, cx, 2, "second, edited", &[]);
     });
     cx.run_until_parked();
-    let CommandResponse::SessionId(Some(branch)) =
-        send(&state, cx, 1, open_branch(1, "checkpoint-1")).unwrap()
-    else {
-        panic!("the branch answers with its thread");
-    };
+    let branch = forked(send(&state, cx, open_branch_of(SOURCE, 1, "checkpoint-1")));
     settled(cx, &branch);
 
-    let rewound_in_branch = json!({"type": "open_rewound_branch", "content": {
-        "session_id": branch, "turn": 1, "checkpoint_id": "checkpoint-1",
-    }});
-    state.update(cx, |state, cx| {
-        state.record_event(
+    let rewound_in_branch = open_branch_of(&branch, 1, "checkpoint-1");
+    state.update(cx, |s, cx| {
+        s.record_event(
             &branch,
             &rewound("checkpoint-1", agent::LaterHistory::Branch, Some(LEFT)),
             cx,
@@ -657,43 +545,25 @@ fn the_branch_a_branch_thread_left_opens_again_as_a_thread_of_its_own() {
     });
     cx.run_until_parked();
     assert_eq!(
-        send(&state, cx, 2, open_branch(1, "checkpoint-1")).unwrap(),
-        CommandResponse::SessionId(Some(branch.clone())),
-        "until it sends, the branch thread can go back to it"
+        send(&state, cx, open_branch_of(SOURCE, 1, "checkpoint-1")).unwrap(),
+        CommandResponse::SessionId(Some(branch.clone()))
     );
 
-    state.update(cx, |state, cx| {
+    state.update(cx, |s, cx| {
         for event in [
-            AgentEvent::ItemCompleted(ThreadItem {
-                id: "branch-user".into(),
-                parent_item_id: None,
-                content: ItemContent::UserMessage {
-                    text: "second, again".into(),
-                    attachments: Vec::new(),
-                },
-            }),
-            AgentEvent::TurnStarted {
-                turn_id: "branch-turn".into(),
-            },
-            AgentEvent::TurnCompleted {
-                turn_id: "branch-turn".into(),
-                status: TurnStatus::Completed,
-                usage: None,
-            },
+            ev::user("branch-user", "second, again"),
+            ev::turn_started("branch-turn"),
+            ev::turn_done("branch-turn"),
         ] {
-            state.record_event(&branch, &event, cx);
+            s.record_event(&branch, &event, cx);
         }
     });
     cx.run_until_parked();
-    let CommandResponse::SessionId(Some(original)) =
-        send(&state, cx, 3, open_branch(1, "checkpoint-1")).unwrap()
-    else {
-        panic!("the original branch answers with its thread");
-    };
+    let original = forked(send(&state, cx, open_branch_of(SOURCE, 1, "checkpoint-1")));
     assert_ne!(original, branch);
     settled(cx, &original);
-    state.read(|state| {
-        let thread = &state.residents.live[&original];
+    state.read(|s| {
+        let thread = &s.residents.live[&original];
         assert_eq!(
             thread.meta.pending_fork,
             Some(ForkPoint::Branch { token: LEFT.into() })
@@ -701,12 +571,12 @@ fn the_branch_a_branch_thread_left_opens_again_as_a_thread_of_its_own() {
         assert_eq!(prompts(thread), ["first", "second"]);
     });
     assert_eq!(
-        send(&state, cx, 4, rewound_in_branch).unwrap(),
-        CommandResponse::SessionId(Some(original.clone())),
+        send(&state, cx, rewound_in_branch).unwrap(),
+        CommandResponse::SessionId(Some(original.clone()))
     );
     assert_eq!(
-        send(&state, cx, 5, open_branch(1, "checkpoint-1")).unwrap(),
-        CommandResponse::SessionId(Some(original)),
+        send(&state, cx, open_branch_of(SOURCE, 1, "checkpoint-1")).unwrap(),
+        CommandResponse::SessionId(Some(original))
     );
 }
 
@@ -717,88 +587,68 @@ fn background_work_open_at_a_fork_point_ends_as_interrupted_in_the_fork() {
             .timeline
             .entries
             .iter()
-            .find_map(|entry| match &entry.content {
+            .find_map(|e| match &e.content {
                 EntryContent::Item(ItemContent::CommandExecution { status, .. }) => {
-                    Some((*status, entry.finished_ts.is_some()))
+                    Some((*status, e.finished_ts.is_some()))
                 }
                 _ => None,
             })
             .unwrap()
     }
     let cx = &mut TestAppContext::default();
-    let store = TestStore::new("tcode-fork-background");
-    let cwd = store.root().join("project");
-    std::fs::create_dir_all(&cwd).unwrap();
-    let state = host(&store, cx);
-    for (case, id) in ["whole", "through"].into_iter().enumerate() {
+    let (store, cwd, state) = setup_host("tcode-fork-background", cx);
+    for id in ["whole", "through"] {
         let command = match id {
             "whole" => json!({"type": "fork_thread", "content": {"id": id}}),
             _ => fork_at(id, 0, "checkpoint-0"),
         };
-        state.update(cx, |state, cx| {
-            install(state, id, ProviderKind::ClaudeCode, cwd.clone(), cx);
-            state.record_event(
-                id,
-                &AgentEvent::ItemCompleted(ThreadItem {
-                    id: "user-0".into(),
-                    parent_item_id: None,
-                    content: ItemContent::UserMessage {
-                        text: "first".into(),
-                        attachments: Vec::new(),
-                    },
-                }),
-                cx,
-            );
-            for event in [
-                AgentEvent::TurnStarted {
-                    turn_id: "turn-0".into(),
+        state.update(cx, |s, cx| {
+            install(s, id, ProviderKind::ClaudeCode, cwd.clone(), cx);
+            let bg = AgentEvent::ItemStarted(ThreadItem {
+                id: "serve".into(),
+                parent_item_id: None,
+                content: ItemContent::CommandExecution {
+                    command: "serve".into(),
+                    input: Vec::new(),
+                    output: "listening".into(),
+                    exit_code: None,
+                    status: ItemStatus::InProgress,
                 },
+            });
+            for event in [
+                ev::user("user-0", "first"),
+                ev::turn_started("turn-0"),
                 AgentEvent::TurnCheckpoint {
                     turn_id: "turn-0".into(),
                     checkpoint_id: "checkpoint-0".into(),
                 },
-                AgentEvent::ItemStarted(ThreadItem {
-                    id: "serve".into(),
-                    parent_item_id: None,
-                    content: ItemContent::CommandExecution {
-                        command: "serve".into(),
-                        input: Vec::new(),
-                        output: "listening".into(),
-                        exit_code: None,
-                        status: ItemStatus::InProgress,
-                    },
-                }),
+                bg,
                 AgentEvent::ItemBackgrounded {
                     item_id: "serve".into(),
                     parent_item_id: None,
                 },
-                AgentEvent::TurnCompleted {
-                    turn_id: "turn-0".into(),
-                    status: TurnStatus::Completed,
-                    usage: None,
-                },
+                ev::turn_done("turn-0"),
             ] {
-                state.record_event(id, &event, cx);
+                s.record_event(id, &event, cx);
             }
-            turn(state, id, cx, 1, "second", &[]);
+            turn(s, id, cx, 1, "second", &[]);
         });
         cx.run_until_parked();
         let source_log = store.read_event_log(id).unwrap();
 
-        let fork = forked(send(&state, cx, case as u64 + 1, command));
+        let fork = forked(send(&state, cx, command));
         settled(cx, &fork);
 
-        state.read(|state| {
+        state.read(|s| {
             assert_eq!(
-                status(&state.residents.live[&fork]),
+                status(&s.residents.live[&fork]),
                 (ItemStatus::Interrupted, true)
             );
             assert_eq!(
-                status(&state.residents.live[id]),
-                (ItemStatus::InProgress, false),
-                "the source's work goes on"
+                status(&s.residents.live[id]),
+                (ItemStatus::InProgress, false)
             );
-            assert!(state.residents.live[&fork].meta.pending_fork.is_some());
+            assert!(s.residents.live[&fork].meta.pending_fork.is_some());
         });
         assert_eq!(store.read_event_log(id).unwrap(), source_log);
     }

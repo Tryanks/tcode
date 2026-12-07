@@ -1,6 +1,7 @@
 use crate::app::test_support::*;
 use crate::app::{Runtime, ScriptedProvider, scripted_provider};
-use agent::{AgentError, AgentEvent, ProviderKind, SessionCommand};
+use agent::test_support::ev;
+use agent::{AgentError, ProviderKind, SessionCommand};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tcode_core::project::{Project, SessionMeta};
@@ -18,7 +19,7 @@ fn acked(
     command: Command,
 ) -> (Result<CommandResponse, ProtocolError>, Vec<HostMessage>) {
     state.dispatch_command(cx, id, command);
-    cx.run_until_sent(|message| match message {
+    cx.run_until_sent(|m| match m {
         HostMessage::Ack { id: acked, result } if *acked == id => Some(result.clone()),
         _ => None,
     })
@@ -32,12 +33,7 @@ fn set_project_icon_saves_replaces_and_resets_the_managed_override() {
     std::fs::create_dir_all(&project.root).unwrap();
     store.upsert_project(&project).unwrap();
     let state = cx.new_entity(TestClientState::new((*store).clone()));
-    state.deliver(
-        cx,
-        100,
-        ClientPayload::Subscribe(Subscription::new(Topic::Index)),
-    );
-    cx.run_until_parked();
+    state.subscribe(cx, Topic::Index);
     cx.drain_outgoing();
     let source = project.root.join("logo.png");
     std::fs::write(
@@ -50,12 +46,12 @@ fn set_project_icon_saves_replaces_and_resets_the_managed_override() {
     let stored = || store.read_file().unwrap().projects[0].icon_path.clone();
     let upserts = |sent: &[HostMessage]| -> Vec<Option<PathBuf>> {
         sent.iter()
-            .filter_map(|message| match message {
+            .filter_map(|m| match m {
                 HostMessage::Event(EventEnvelope {
                     topic: Topic::Index,
-                    event: ServerEvent::IndexUpsertProject(upserted),
+                    event: ServerEvent::IndexUpsertProject(p),
                     ..
-                }) if upserted.id == project.id => Some(upserted.icon_path.clone()),
+                }) if p.id == project.id => Some(p.icon_path.clone()),
                 _ => None,
             })
             .collect()
@@ -66,53 +62,52 @@ fn set_project_icon_saves_replaces_and_resets_the_managed_override() {
     };
 
     let (result, sent) = acked(&state, cx, 1, set(None));
-    assert_eq!(result, Ok(CommandResponse::Unit));
-    assert_eq!(upserts(&sent), [None]);
-    assert_eq!(stored(), None);
+    assert_eq!(
+        (result, upserts(&sent), stored()),
+        (Ok(CommandResponse::Unit), vec![None], None)
+    );
 
     let mut previous = None::<PathBuf>;
     for id in [2, 3] {
         let (result, sent) = acked(&state, cx, id, set(Some(png.clone())));
         assert_eq!(result, Ok(CommandResponse::Unit));
-        let saved = match upserts(&sent).as_slice() {
-            [Some(saved)] => saved.clone(),
-            other => panic!("one upsert carrying the override, got {other:?}"),
+        let [Some(ref saved)] = upserts(&sent)[..] else {
+            panic!("expected single icon upsert")
         };
+        let saved = saved.clone();
         assert_eq!(saved.parent(), Some(icons.as_path()));
         assert_eq!(std::fs::read(&saved).unwrap(), png);
         assert_eq!(stored().as_ref(), Some(&saved));
-        if let Some(previous) = previous.replace(saved.clone()) {
-            assert_ne!(previous, saved);
-            assert!(!previous.exists(), "a replaced managed copy is deleted");
+        if let Some(prev) = previous.replace(saved.clone()) {
+            assert!(prev != saved && !prev.exists(), "replaced copy is deleted");
         }
     }
 
     let (result, sent) = acked(&state, cx, 4, set(None));
-    assert_eq!(result, Ok(CommandResponse::Unit));
-    assert_eq!(upserts(&sent), [None]);
-    assert_eq!(stored(), None);
+    assert_eq!(
+        (result, upserts(&sent), stored()),
+        (Ok(CommandResponse::Unit), vec![None], None)
+    );
     assert!(
         !previous.unwrap().exists(),
-        "a reset deletes the managed copy"
+        "reset deletes the managed copy"
     );
-    assert!(source.exists(), "the chosen source is never touched");
+    assert!(source.exists());
 
-    for (id, command) in [
+    for (id, cmd) in [
         (
             5,
             Command::SetProjectIcon {
                 project_id: "missing".into(),
-                png: Some(png.clone()),
+                png: Some(png),
             },
         ),
         (6, set(Some(b"broken".to_vec()))),
     ] {
-        let (result, sent) = acked(&state, cx, id, command);
-        assert!(result.is_err(), "{id}: {result:?}");
-        assert!(upserts(&sent).is_empty());
+        let (result, sent) = acked(&state, cx, id, cmd);
+        assert!(result.is_err() && upserts(&sent).is_empty(), "{id}");
     }
-    assert_eq!(stored(), None);
-    assert_eq!(std::fs::read_dir(&icons).unwrap().count(), 0);
+    assert!(stored().is_none() && std::fs::read_dir(&icons).unwrap().count() == 0);
 }
 
 fn provider_in_real_directories() -> (
@@ -122,16 +117,17 @@ fn provider_in_real_directories() -> (
 ) {
     let scripted = scripted_provider(ProviderKind::Codex);
     let (launched_tx, launched) = smol::channel::unbounded();
-    let scripted_launcher = scripted.launcher.clone();
+    let inner = scripted.launcher.clone();
     let launcher = ProviderLauncher(Arc::new(move |kind, options: agent::SessionOptions| {
         if !options.cwd.is_dir() {
-            return Box::pin(std::future::ready(Err(AgentError::Spawn(format!(
+            let err = AgentError::Spawn(format!(
                 "working directory `{}` no longer exists",
                 options.cwd.display()
-            ))))) as ProviderLaunchFuture;
+            ));
+            return Box::pin(std::future::ready(Err(err))) as ProviderLaunchFuture;
         }
         launched_tx.try_send(options.clone()).unwrap();
-        (scripted_launcher.0)(kind, options)
+        (inner.0)(kind, options)
     }));
     (launcher, scripted, launched)
 }
@@ -151,44 +147,21 @@ fn thread_in_moved_project(
     ));
     store.upsert_meta(&meta).unwrap();
     for (ts, event) in [
-        (
-            1,
-            AgentEvent::TurnStarted {
-                turn_id: "turn-1".into(),
-            },
-        ),
-        (
-            2,
-            AgentEvent::ItemCompleted(agent::ThreadItem {
-                id: "assistant-1".into(),
-                parent_item_id: None,
-                content: agent::ItemContent::AssistantMessage {
-                    text: "the earlier answer".into(),
-                    summarized: false,
-                },
-            }),
-        ),
-        (
-            3,
-            AgentEvent::TurnCompleted {
-                turn_id: "turn-1".into(),
-                status: agent::TurnStatus::Completed,
-                usage: None,
-            },
-        ),
+        (1, ev::turn_started("turn-1")),
+        (2, ev::assistant("assistant-1", "the earlier answer")),
+        (3, ev::turn_done("turn-1")),
     ] {
         store.append_event("thread", ts, &event).unwrap();
     }
     let state = cx.new_entity({
-        let mut state = TestClientState::new((**store).clone());
-        state.set_provider_launcher(launcher);
-        state
+        let mut s = TestClientState::new((**store).clone());
+        s.set_provider_launcher(launcher);
+        s
     });
-    state.update(cx, |state, cx| state.select_session("thread", cx));
-    cx.run_until(|state| {
-        state
-            .resident("thread")
-            .is_some_and(|thread| !thread.timeline.entries.is_empty())
+    state.update(cx, |s, cx| s.select_session("thread", cx));
+    cx.run_until(|s| {
+        s.resident("thread")
+            .is_some_and(|t| !t.timeline.entries.is_empty())
     });
     (state, project)
 }
@@ -210,33 +183,34 @@ fn a_changed_root_delivers_what_a_missing_directory_left_queued() {
     let moved_to = store.root().join("after");
     std::fs::create_dir_all(&moved_to).unwrap();
 
-    let (result, sent) = acked(&state, cx, 1, send("do not lose me"));
+    let (result, mut sent) = acked(&state, cx, 1, send("do not lose me"));
     assert_eq!(result, Ok(CommandResponse::Unit));
-    let mut sent = sent;
-    cx.run_until(|state| {
-        state
-            .resident("thread")
-            .is_some_and(|thread| matches!(thread.runtime, Runtime::Idle))
+    cx.run_until(|s| {
+        s.resident("thread")
+            .is_some_and(|t| matches!(t.runtime, Runtime::Idle))
     });
     cx.run_until_parked();
     sent.extend(cx.drain_outgoing());
-    assert!(
-        sent.iter().any(|message| matches!(
-            message,
-            HostMessage::Event(EventEnvelope {
-                event: ServerEvent::Runtime(RuntimeNotification::Error(
-                    RuntimeError::WorkingDirectoryMissing { .. }
-                )),
-                ..
-            })
-        )),
-        "the failure offers the dialog this path change comes from"
-    );
-    state.read(|state| {
-        let thread = state.resident("thread").unwrap();
-        assert_eq!(thread.queue[0].text, "do not lose me");
-        let activity = state.session_status_snapshot("thread").unwrap().activity;
-        assert!(!activity.working, "a failed start leaves nothing working");
+    assert!(sent.iter().any(|m| matches!(
+        m,
+        HostMessage::Event(EventEnvelope {
+            event: ServerEvent::Runtime(RuntimeNotification::Error(
+                RuntimeError::WorkingDirectoryMissing { .. }
+            )),
+            ..
+        })
+    )));
+    state.read(|s| {
+        assert_eq!(
+            s.resident("thread").unwrap().queue[0].text,
+            "do not lose me"
+        );
+        assert!(
+            !s.session_status_snapshot("thread")
+                .unwrap()
+                .activity
+                .working
+        );
     });
 
     let change = |root: PathBuf| Command::SetProjectRoot {
@@ -244,23 +218,15 @@ fn a_changed_root_delivers_what_a_missing_directory_left_queued() {
         root,
         move_files: false,
     };
-    let (refused, _) = acked(&state, cx, 2, change(store.root().join("nowhere")));
     assert_eq!(
-        refused.map_err(|error| error.code),
-        Err("invalid_project_root".to_string())
+        state.cmd_err_code(cx, change(store.root().join("nowhere"))),
+        "invalid_project_root"
     );
-    state.read(|state| {
-        assert_eq!(
-            state.resident("thread").unwrap().queue.len(),
-            1,
-            "a change that did not happen costs nothing"
-        );
-    });
+    state.read(|s| assert_eq!(s.resident("thread").unwrap().queue.len(), 1));
 
-    let (changed, _) = acked(&state, cx, 3, change(moved_to.clone()));
-    assert_eq!(changed, Ok(CommandResponse::Unit));
+    state.cmd_ok(cx, change(moved_to.clone()));
     let SessionCommand::SendTurn { text, .. } = cx.run_until_command(&scripted.commands) else {
-        panic!("the queued message goes out on the new provider");
+        panic!("expected queued message on new provider");
     };
     let options = launched.try_recv().unwrap();
     assert_eq!(options.cwd, moved_to);
@@ -268,14 +234,10 @@ fn a_changed_root_delivers_what_a_missing_directory_left_queued() {
         options.resume,
         Some(agent::ResumeCursor(
             serde_json::json!({"thread_id": "native"})
-        )),
-        "Codex resumes its native session in the new directory"
+        ))
     );
-    assert_eq!(
-        text, "do not lose me",
-        "no handoff to a session that has it all"
-    );
-    assert!(launched.is_empty(), "one start, one delivery");
+    assert_eq!(text, "do not lose me");
+    assert!(launched.is_empty());
 }
 
 #[test]
@@ -284,41 +246,28 @@ fn a_changed_root_waits_for_a_live_provider() {
     let store = TestStore::new("tcode-root-live");
     let (launcher, scripted, launched) = provider_in_real_directories();
     let (state, project) = thread_in_moved_project(&store, cx, launcher);
-    let original = store.root().join("before");
+    let (original, moved_to) = (store.root().join("before"), store.root().join("after"));
     std::fs::create_dir_all(&original).unwrap();
-    let moved_to = store.root().join("after");
     std::fs::create_dir_all(&moved_to).unwrap();
 
-    let (result, _) = acked(&state, cx, 1, send("first"));
-    assert_eq!(result, Ok(CommandResponse::Unit));
+    state.cmd_ok(cx, send("first"));
     assert!(matches!(
         cx.run_until_recv(&scripted.commands),
         SessionCommand::SendTurn { .. }
     ));
     assert_eq!(launched.try_recv().unwrap().cwd, original);
 
-    let (refused, _) = acked(
-        &state,
-        cx,
-        2,
-        Command::SetProjectRoot {
-            project_id: project.id.clone(),
-            root: moved_to,
-            move_files: false,
-        },
-    );
-    assert_eq!(
-        refused.map_err(|error| error.code),
-        Err("project_busy".to_string())
-    );
-    assert!(
-        scripted.commands.is_empty(),
-        "the refused change stops nothing"
-    );
-    state.read(|state| {
-        assert_eq!(state.find_meta("thread").unwrap().cwd, original);
+    let set_root = Command::SetProjectRoot {
+        project_id: project.id.clone(),
+        root: moved_to,
+        move_files: false,
+    };
+    assert_eq!(state.cmd_err_code(cx, set_root), "project_busy");
+    assert!(scripted.commands.is_empty());
+    state.read(|s| {
+        assert_eq!(s.find_meta("thread").unwrap().cwd, original);
         assert!(matches!(
-            state.resident("thread").unwrap().runtime,
+            s.resident("thread").unwrap().runtime,
             Runtime::Live(_)
         ));
     });
@@ -332,13 +281,10 @@ fn an_import_that_fails_names_the_thread_and_why() {
     std::fs::create_dir_all(&project.root).unwrap();
     store.upsert_project(&project).unwrap();
     let state = cx.new_entity(TestClientState::new((*store).clone()));
-    state.deliver(
-        cx,
-        100,
-        ClientPayload::Subscribe(Subscription::new(Topic::ExternalImport {
-            project_id: project.id.clone(),
-        })),
-    );
+    let sub = Subscription::new(Topic::ExternalImport {
+        project_id: project.id.clone(),
+    });
+    state.deliver(cx, 100, ClientPayload::Subscribe(sub));
     let missing = store.root().join("history/gone.jsonl");
     let thread = tcode_protocol::ExternalThread {
         source: tcode_protocol::SourceTool::ClaudeCode,
@@ -352,19 +298,18 @@ fn an_import_that_fails_names_the_thread_and_why() {
         cx,
         1,
         Command::StartExternalImport {
-            project_id: project.id.clone(),
+            project_id: project.id,
             threads: vec![thread],
         },
     );
-    let (finished, _) = cx.run_until_sent(|message| match message {
+    let ((imported, skipped, failed), _) = cx.run_until_sent(|m| match m {
         HostMessage::Event(EventEnvelope {
             event:
                 ServerEvent::ExternalImportStatusReplaced {
-                    status: Some(status),
-                    ..
+                    status: Some(s), ..
                 },
             ..
-        }) => match &status.state {
+        }) => match &s.state {
             tcode_protocol::ExternalImportState::Finished {
                 imported,
                 skipped,
@@ -374,11 +319,8 @@ fn an_import_that_fails_names_the_thread_and_why() {
         },
         _ => None,
     });
-    let (imported, skipped, failed) = finished;
-    assert_eq!((imported, skipped), (0, 0));
-    assert_eq!(failed.len(), 1);
-    assert_eq!(failed[0].file, missing);
-    assert!(!failed[0].error.is_empty());
+    assert_eq!((imported, skipped, failed.len()), (0, 0, 1));
+    assert!(failed[0].file == missing && !failed[0].error.is_empty());
 }
 
 #[test]
@@ -393,33 +335,31 @@ fn a_host_without_its_mcp_servers_says_so_when_the_first_thread_starts() {
     });
     let scripted = scripted_provider(ProviderKind::ClaudeCode);
     let state = cx.new_entity({
-        let mut state = TestClientState::new((*store).clone());
-        state.set_provider_launcher(scripted.launcher);
-        state
+        let mut s = TestClientState::new((*store).clone());
+        s.set_provider_launcher(scripted.launcher);
+        s
     });
-    state.update(cx, |state, _| {
-        state.mcp_unavailable(Some("address in use".into()))
-    });
-    for (id, project) in (1..).zip(&projects) {
+    state.update(cx, |s, _| s.mcp_unavailable(Some("address in use".into())));
+    for (id, p) in (1..).zip(&projects) {
         state.dispatch_command(
             cx,
             id,
             Command::StartDraft {
-                project_id: project.id.clone(),
-                cwd: project.root.clone(),
+                project_id: p.id.clone(),
+                cwd: p.root.clone(),
             },
         );
     }
-    let drafts: Vec<String> = state.read(|state| state.residents.live.keys().cloned().collect());
+    let drafts: Vec<String> = state.read(|s| s.residents.live.keys().cloned().collect());
     assert_eq!(drafts.len(), 2);
     for id in &drafts {
-        state.update(cx, |state, cx| state.ensure_session_started(id, cx));
+        state.update(cx, |s, cx| s.ensure_session_started(id, cx));
     }
     cx.run_until_parked();
     let told: Vec<_> = cx
         .drain_outgoing()
         .into_iter()
-        .filter_map(|message| match message {
+        .filter_map(|m| match m {
             HostMessage::Event(EventEnvelope {
                 event:
                     ServerEvent::Runtime(RuntimeNotification::Error(RuntimeError::McpUnavailable {
@@ -436,9 +376,9 @@ fn a_host_without_its_mcp_servers_says_so_when_the_first_thread_starts() {
 #[test]
 fn each_profile_history_is_looked_for_where_its_cli_keeps_it() {
     use tcode_core::settings::{EnvVar, ProviderProfile, ProviderSettings, Settings};
-    let config_dir = |value: &str| EnvVar {
+    let config_dir = |v: &str| EnvVar {
         name: "CLAUDE_CONFIG_DIR".into(),
-        value: value.into(),
+        value: v.into(),
         sensitive: false,
     };
     let mut settings = Settings::default();
@@ -448,14 +388,14 @@ fn each_profile_history_is_looked_for_where_its_cli_keeps_it() {
             "work",
             ProviderSettings {
                 home_path: Some("/profile-homes/work".into()),
-                ..ProviderSettings::default()
+                ..Default::default()
             },
         ),
         (
             "kimi",
             ProviderSettings {
                 env: vec![config_dir("/elsewhere")],
-                ..ProviderSettings::default()
+                ..Default::default()
             },
         ),
     ] {

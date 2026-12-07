@@ -1,4 +1,6 @@
-use agent::{ItemContent, ItemStatus, SessionCommand, SessionOptions, ThreadItem};
+use agent::test_support::{ev, item};
+use agent::{ItemStatus, SessionCommand, SessionOptions};
+use serde_json::{Value, json};
 use tcode_client::machines::MACHINE_REFUSES;
 use tcode_core::control::RemoteChildOp;
 use tcode_protocol::{Command, EventEnvelope, MachineCaller, ServerEvent, Subscription, Topic};
@@ -28,7 +30,7 @@ impl Index {
     }
 
     fn thread(&mut self, id: &str, check: impl Fn(&SessionMeta) -> bool) -> SessionMeta {
-        self.until(|threads| threads.get(id).is_some_and(&check));
+        self.until(|t| t.get(id).is_some_and(&check));
         self.threads[id].clone()
     }
 
@@ -41,22 +43,12 @@ impl Index {
                 session_id: id.into(),
             },
         ] {
-            self.link
-                .subscribe(Subscription {
-                    known_index: None,
-                    topic,
-                    after: None,
-                })
-                .unwrap();
+            self.link.subscribe(Subscription::new(topic)).unwrap();
         }
         loop {
-            let envelope = self.events.recv_blocking().expect("the host stopped");
-            let shown = matches!(
-                (&envelope.topic, &envelope.event),
-                (Topic::SessionEvents { session_id }, ServerEvent::SessionSnapshot { .. })
-                    if session_id == id
-            );
-            self.apply(envelope);
+            let env = self.events.recv_blocking().expect("the host stopped");
+            let shown = matches!((&env.topic, &env.event), (Topic::SessionEvents { session_id }, ServerEvent::SessionSnapshot { .. }) if session_id == id);
+            self.apply(env);
             if shown {
                 return;
             }
@@ -65,29 +57,23 @@ impl Index {
 
     fn until(&mut self, check: impl Fn(&HashMap<String, SessionMeta>) -> bool) {
         while !check(&self.threads) {
-            let envelope = self.events.recv_blocking().expect("the host stopped");
-            self.apply(envelope);
+            let env = self.events.recv_blocking().expect("the host stopped");
+            self.apply(env);
         }
     }
 
     fn apply(&mut self, envelope: EventEnvelope) {
-        {
-            match envelope.event {
-                ServerEvent::IndexSnapshot(snapshot) => {
-                    self.threads = snapshot
-                        .sessions
-                        .into_iter()
-                        .map(|meta| (meta.id.clone(), meta))
-                        .collect();
-                }
-                ServerEvent::IndexUpsertSession(meta) => {
-                    self.threads.insert(meta.id.clone(), *meta);
-                }
-                ServerEvent::IndexRemoveSession { session_id } => {
-                    self.threads.remove(&session_id);
-                }
-                _ => {}
+        match envelope.event {
+            ServerEvent::IndexSnapshot(s) => {
+                self.threads = s.sessions.into_iter().map(|m| (m.id.clone(), m)).collect();
             }
+            ServerEvent::IndexUpsertSession(m) => {
+                self.threads.insert(m.id.clone(), *m);
+            }
+            ServerEvent::IndexRemoveSession { session_id } => {
+                self.threads.remove(&session_id);
+            }
+            _ => {}
         }
     }
 }
@@ -117,9 +103,7 @@ fn begin_turn(provider: &ScriptedProvider, turn_id: &str) -> String {
                 provider,
                 [
                     AgentEvent::TurnAccepted { delivery_id },
-                    AgentEvent::TurnStarted {
-                        turn_id: turn_id.into(),
-                    },
+                    ev::turn_started(turn_id),
                 ],
             );
             return text;
@@ -128,32 +112,20 @@ fn begin_turn(provider: &ScriptedProvider, turn_id: &str) -> String {
 }
 
 fn play(provider: &ScriptedProvider, events: impl IntoIterator<Item = AgentEvent>) {
-    for event in events {
-        provider.events.try_send(event).unwrap();
-    }
-}
-
-fn completed(turn_id: &str) -> AgentEvent {
-    AgentEvent::TurnCompleted {
-        turn_id: turn_id.into(),
-        status: TurnStatus::Completed,
-        usage: None,
+    for ev in events {
+        provider.events.try_send(ev).unwrap();
     }
 }
 
 fn reported(id: &str, text: &str) -> AgentEvent {
-    AgentEvent::ItemCompleted(ThreadItem {
-        id: id.into(),
-        parent_item_id: None,
-        content: ItemContent::ToolCall {
-            image_reads: Vec::new(),
-            name: "mcp__tcode_control__report_result".into(),
-            input: serde_json::json!({ "text": text }),
-            output: Some("{\"ok\":true}".into()),
-            status: ItemStatus::Completed,
-            family: None,
-        },
-    })
+    let tool = item::tool(
+        id,
+        "mcp__tcode_control__report_result",
+        json!({ "text": text }),
+        Some("{\"ok\":true}"),
+        ItemStatus::Completed,
+    );
+    ev::completed(tool)
 }
 
 struct Tools {
@@ -164,23 +136,19 @@ struct Tools {
 
 impl Tools {
     fn connect(options: &SessionOptions) -> Self {
-        let registration = options
+        let reg = options
             .mcp_servers
             .iter()
-            .find(|server| server.name == agent::McpRegistration::SERVER_NAME_CONTROL)
+            .find(|s| s.name == agent::McpRegistration::SERVER_NAME_CONTROL)
             .expect("the harness was given tcode_control");
-        let (url, token) = (registration.url.clone(), registration.bearer_token.clone());
-        let (_, session) = rpc(
-            &url,
-            &token,
-            None,
-            serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"played-harness","version":"1"}}}),
-        );
+        let (url, token) = (reg.url.clone(), reg.bearer_token.clone());
+        let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"played-harness","version":"1"}}});
+        let (_, session) = rpc(&url, &token, None, init);
         rpc(
             &url,
             &token,
             session.as_deref(),
-            serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
         );
         Self {
             url,
@@ -194,23 +162,19 @@ impl Tools {
             &self.url,
             &self.token,
             self.session.as_deref(),
-            serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
         );
         listed["result"]["tools"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|tool| tool["name"].as_str().unwrap().to_owned())
+            .map(|t| t["name"].as_str().unwrap().to_owned())
             .collect()
     }
 
-    fn call(&self, tool: &str, arguments: serde_json::Value) -> Result<serde_json::Value, String> {
-        let (reply, _) = rpc(
-            &self.url,
-            &self.token,
-            self.session.as_deref(),
-            serde_json::json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":tool,"arguments":arguments}}),
-        );
+    fn call(&self, tool: &str, arguments: Value) -> Result<Value, String> {
+        let body = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":tool,"arguments":arguments}});
+        let (reply, _) = rpc(&self.url, &self.token, self.session.as_deref(), body);
         if let Some(error) = reply.get("error") {
             return Err(error["message"].as_str().unwrap_or_default().to_owned());
         }
@@ -255,9 +219,9 @@ fn seed_real(dir: &super::real_group::TestDir, project: &str, thread: Option<&st
     let mut seeded = Project::from_root(root.clone());
     seeded.id = project.into();
     store.upsert_project(&seeded).unwrap();
-    if let Some(thread) = thread {
+    if let Some(id) = thread {
         let mut meta = SessionMeta::new(ProviderKind::Codex, root, None);
-        meta.id = thread.into();
+        meta.id = id.into();
         meta.title = "Lead".into();
         meta.project_id = Some(project.into());
         store.upsert_meta(&meta).unwrap();
@@ -284,28 +248,28 @@ fn pair(tag: &str) -> Pair {
     desk.machine.group(GroupAction::Create {
         name: "Home".into(),
     });
+    let url = desk
+        .machine
+        .endpoint
+        .as_ref()
+        .unwrap()
+        .new_invitation()
+        .url();
     laptop.machine.group(GroupAction::Join {
-        link: desk
-            .machine
-            .endpoint
-            .as_ref()
-            .unwrap()
-            .new_invitation()
-            .url(),
+        link: url,
         address: Some("127.0.0.1".into()),
     });
     let laptop_id = laptop.machine.id();
     desk.index.show("lead");
-    desk.machine
-        .command(Command::SendTurn {
-            session_id: "lead".into(),
-            text: "Work with the laptop".into(),
-            attachment_paths: Vec::new(),
-        })
-        .unwrap();
+    let turn = Command::SendTurn {
+        session_id: "lead".into(),
+        text: "Work with the laptop".into(),
+        attachment_paths: Vec::new(),
+    };
+    desk.machine.command(turn).unwrap();
     let lead_options = desk.harness.launches.recv_blocking().unwrap();
     begin_turn(&desk.harness, "lead-1");
-    play(&desk.harness, [completed("lead-1")]);
+    play(&desk.harness, [ev::turn_done("lead-1")]);
     let tools = Tools::connect(&lead_options);
     Pair {
         desk,
@@ -317,30 +281,21 @@ fn pair(tag: &str) -> Pair {
     }
 }
 
-fn start_subagent(pair: &Pair, request_id: &str) -> Result<serde_json::Value, String> {
-    pair.tools.call(
-        "start_thread_on_machine",
-        serde_json::json!({
-            "machine": pair.laptop_id,
-            "project_id": LAPTOP_PROJECT,
-            "provider": "codex",
-            "subagent": true,
-            "title": "Check the laptop build",
-            "message": "Build it here and report what fails.",
-            "request_id": request_id,
-        }),
-    )
+fn start_subagent(pair: &Pair, request_id: &str) -> Result<Value, String> {
+    let args = json!({
+        "machine": pair.laptop_id, "project_id": LAPTOP_PROJECT, "provider": "codex",
+        "subagent": true, "title": "Check the laptop build", "message": "Build it here and report what fails.",
+        "request_id": request_id,
+    });
+    pair.tools.call("start_thread_on_machine", args)
 }
 
-fn lead_lineage(tools: &Tools) -> serde_json::Value {
-    tools
-        .call("get_thread", serde_json::json!({ "thread_id": "self" }))
+fn children(tools: &Tools) -> Vec<Value> {
+    let lineage = tools
+        .call("get_thread", json!({ "thread_id": "self" }))
         .unwrap()["lineage"]
-        .clone()
-}
-
-fn children(tools: &Tools) -> Vec<serde_json::Value> {
-    lead_lineage(tools)["remote_children"]
+        .clone();
+    lineage["remote_children"]
         .as_array()
         .cloned()
         .unwrap_or_default()
@@ -378,32 +333,39 @@ fn a_thread_started_on_another_machine_is_a_root_thread_there_once_per_request()
     );
 
     let again = start_subagent(&pair, "build-1").unwrap();
-    assert_eq!(again["thread_id"], child.as_str());
-    assert_eq!(again["created"], false);
+    assert_eq!(
+        (&again["thread_id"], &again["created"]),
+        (&json!(child), &json!(false))
+    );
     let listed = pair
         .tools
         .call(
             "list_threads",
-            serde_json::json!({ "machine": pair.laptop_id, "scope": "host" }),
+            json!({ "machine": pair.laptop_id, "scope": "host" }),
         )
         .unwrap();
     let started_there = listed["threads"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|thread| thread["started_by"]["request_id"] == "build-1")
+        .filter(|t| t["started_by"]["request_id"] == "build-1")
         .count();
     assert_eq!(started_there, 1);
     let kept = children(&pair.tools);
     assert_eq!(kept.len(), 1);
-    assert_eq!(kept[0]["thread_id"], child.as_str());
-    assert_eq!(kept[0]["state"], "running");
+    assert_eq!(
+        (&kept[0]["thread_id"], &kept[0]["state"]),
+        (&json!(child), &json!("running"))
+    );
 
     pair.laptop
         .machine
         .group(GroupAction::SetAcceptThreads(false));
-    let refusal = start_subagent(&pair, "build-2").unwrap_err();
-    assert!(refusal.contains(MACHINE_REFUSES), "{refusal}");
+    assert!(
+        start_subagent(&pair, "build-2")
+            .unwrap_err()
+            .contains(MACHINE_REFUSES)
+    );
     assert_eq!(children(&pair.tools).len(), 1);
     pair.laptop
         .machine
@@ -415,16 +377,15 @@ fn a_thread_started_on_another_machine_is_a_root_thread_there_once_per_request()
             patch: tcode_core::settings::SettingsPatch::ControlMachines(false),
         })
         .unwrap();
+    let listed = Tools::connect(&pair.lead_options).listed();
+    assert!(
+        !listed.contains(&"start_thread_on_machine".to_owned())
+            && !listed.contains(&"list_machines".to_owned())
+    );
     let reconnected = Tools::connect(&pair.lead_options);
-    let listed = reconnected.listed();
-    assert!(!listed.contains(&"start_thread_on_machine".to_owned()));
-    assert!(!listed.contains(&"list_machines".to_owned()));
     assert!(
         reconnected
-            .call(
-                "list_projects",
-                serde_json::json!({ "machine": pair.laptop_id })
-            )
+            .call("list_projects", json!({ "machine": pair.laptop_id }))
             .unwrap_err()
             .starts_with("refused")
     );
@@ -433,23 +394,27 @@ fn a_thread_started_on_another_machine_is_a_root_thread_there_once_per_request()
 #[test]
 fn a_report_made_while_the_lead_s_machine_is_unreachable_reaches_the_lead_when_it_returns() {
     let mut pair = pair("report");
-    let started = start_subagent(&pair, "build-1").unwrap();
-    let child = started["thread_id"].as_str().unwrap().to_owned();
-    let brief = begin_turn(&pair.laptop.harness, "child-1");
-    assert!(brief.starts_with("Build it here and report what fails."));
+    let child = start_subagent(&pair, "build-1").unwrap()["thread_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        begin_turn(&pair.laptop.harness, "child-1")
+            .starts_with("Build it here and report what fails.")
+    );
     pair.desk.machine.stop_hosting();
 
     play(
         &pair.laptop.harness,
         [
             reported("report-1", "Two tests fail on the laptop."),
-            completed("child-1"),
+            ev::turn_done("child-1"),
         ],
     );
-    pair.laptop.index.thread(&child, |meta| {
-        meta.expectation
+    pair.laptop.index.thread(&child, |m| {
+        m.expectation
             .as_ref()
-            .is_some_and(|expectation| expectation.undelivered.is_some())
+            .is_some_and(|e| e.undelivered.is_some())
     });
 
     pair.desk.machine.start_hosting();
@@ -459,15 +424,15 @@ fn a_report_made_while_the_lead_s_machine_is_unreachable_reaches_the_lead_when_i
         taken.contains(&format!("thread {child}@{} (", pair.laptop_id)),
         "{taken}"
     );
-    pair.laptop.index.thread(&child, |meta| {
-        meta.expectation
+    pair.laptop.index.thread(&child, |m| {
+        m.expectation
             .as_ref()
-            .is_some_and(|expectation| expectation.undelivered.is_none())
+            .is_some_and(|e| e.undelivered.is_none())
     });
-    let lead = pair.desk.index.thread("lead", |meta| {
-        meta.remote_children
+    let lead = pair.desk.index.thread("lead", |m| {
+        m.remote_children
             .iter()
-            .any(|kept| kept.report_taken.is_some() && !kept.report_taken_unsent)
+            .any(|k| k.report_taken.is_some() && !k.report_taken_unsent)
     });
     assert_eq!(lead.remote_children[0].state, RemoteChildState::Reported);
 }
@@ -481,29 +446,21 @@ fn a_machine_is_refused_what_lies_outside_what_machines_may_ask() {
         request_id: None,
     };
     for (tool, args) in [
-        (
-            "delete_threads",
-            serde_json::json!({ "thread_ids": ["laptop-own"] }),
-        ),
-        (
-            "git",
-            serde_json::json!({ "thread_id": "laptop-own", "op": "push" }),
-        ),
+        ("delete_threads", json!({ "thread_ids": ["laptop-own"] })),
+        ("git", json!({ "thread_id": "laptop-own", "op": "push" })),
         (
             "respond_approval",
-            serde_json::json!({ "thread_id": "laptop-own", "cancel": true }),
+            json!({ "thread_id": "laptop-own", "cancel": true }),
         ),
     ] {
-        let answer = smol::block_on(pair.desk.machine.link.call(
-            &pair.laptop_id,
-            MachineRequest::Control {
-                caller: caller(),
-                tool: tool.into(),
-                args,
-            },
-        ));
+        let req = MachineRequest::Control {
+            caller: caller(),
+            tool: tool.into(),
+            args,
+        };
+        let answer = smol::block_on(pair.desk.machine.link.call(&pair.laptop_id, req));
         assert_eq!(
-            answer.map_err(|error| error.code),
+            answer.map_err(|e| e.code),
             Err("refused".to_owned()),
             "{tool}"
         );
@@ -514,54 +471,54 @@ fn a_machine_is_refused_what_lies_outside_what_machines_may_ask() {
         .unwrap()
         .to_owned();
     begin_turn(&pair.laptop.harness, "child-1");
-    let on_laptop = |tool: &str, mut args: serde_json::Value| {
+    let on_laptop = |tool: &str, mut args: Value| {
         args["machine"] = pair.laptop_id.as_str().into();
         pair.tools.call(tool, args)
     };
-    let item = |answer: serde_json::Value| {
-        let result = &answer["results"][0];
+    let item = |answer: Value| {
+        let r = &answer["results"][0];
         (
-            result["outcome"].as_str().unwrap().to_owned(),
-            result["reason"].as_str().map(str::to_owned),
+            r["outcome"].as_str().unwrap().to_owned(),
+            r["reason"].as_str().map(str::to_owned),
         )
     };
     for (tool, args) in [
-        (
-            "get_thread",
-            serde_json::json!({ "thread_id": "laptop-own" }),
-        ),
-        ("outline", serde_json::json!({ "thread_id": "laptop-own" })),
+        ("get_thread", json!({ "thread_id": "laptop-own" })),
+        ("outline", json!({ "thread_id": "laptop-own" })),
         (
             "respond_input",
-            serde_json::json!({ "thread_id": "laptop-own", "answers": {} }),
+            json!({ "thread_id": "laptop-own", "answers": {} }),
         ),
     ] {
-        let refusal = on_laptop(tool, args).unwrap_err();
-        assert!(refusal.contains("unknown thread"), "{tool}: {refusal}");
+        assert!(
+            on_laptop(tool, args)
+                .unwrap_err()
+                .contains("unknown thread"),
+            "{tool}"
+        );
     }
-    let message = |thread: &str| serde_json::json!({ "thread_ids": [thread], "text": "Status?", "mode": "queue" });
-    let interrupt = |thread: &str| serde_json::json!({ "changes": [{ "thread_id": thread, "op": "interrupt" }] });
+    let message = |t: &str| json!({ "thread_ids": [t], "text": "Status?", "mode": "queue" });
+    let interrupt = |t: &str| json!({ "changes": [{ "thread_id": t, "op": "interrupt" }] });
     for (tool, args) in [
         ("send_message", message("laptop-own")),
         ("control_thread", interrupt("laptop-own")),
     ] {
         assert_eq!(
             item(on_laptop(tool, args).unwrap()),
-            ("skipped".to_owned(), Some("unknown_thread".to_owned())),
+            ("skipped".into(), Some("unknown_thread".into())),
             "{tool}"
         );
     }
-    let listed: Vec<String> = on_laptop("list_threads", serde_json::json!({ "scope": "host" }))
-        .unwrap()["threads"]
+    let listed: Vec<_> = on_laptop("list_threads", json!({ "scope": "host" })).unwrap()["threads"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|thread| thread["id"].as_str().unwrap().to_owned())
+        .map(|t| t["id"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(listed, std::slice::from_ref(&child));
 
-    on_laptop("get_thread", serde_json::json!({ "thread_id": child })).unwrap();
-    on_laptop("outline", serde_json::json!({ "thread_id": child })).unwrap();
+    on_laptop("get_thread", json!({ "thread_id": child })).unwrap();
+    on_laptop("outline", json!({ "thread_id": child })).unwrap();
     assert_eq!(
         item(on_laptop("send_message", message(&child)).unwrap()).0,
         "applied"
@@ -582,16 +539,9 @@ fn a_cancel_issued_while_the_machine_is_unreachable_reaches_it_when_it_returns()
     begin_turn(&pair.laptop.harness, "child-1");
     pair.laptop.machine.stop_hosting();
 
-    let cancelled = pair
-        .tools
-        .call(
-            "control_thread",
-            serde_json::json!({
-                "machine": pair.laptop_id,
-                "changes": [{ "thread_id": child, "op": "cancel" }],
-            }),
-        )
-        .unwrap();
+    let args =
+        json!({ "machine": pair.laptop_id, "changes": [{ "thread_id": child, "op": "cancel" }] });
+    let cancelled = pair.tools.call("control_thread", args).unwrap();
     assert_eq!(cancelled["results"][0]["outcome"], "applied");
     assert!(
         cancelled["results"][0]["reason"]
@@ -604,11 +554,11 @@ fn a_cancel_issued_while_the_machine_is_unreachable_reaches_it_when_it_returns()
     pair.laptop.machine.start_hosting();
     pair.laptop
         .index
-        .thread(&child, |meta| meta.cancelled_at.is_some());
-    pair.desk.index.thread("lead", |meta| {
-        meta.remote_children
+        .thread(&child, |m| m.cancelled_at.is_some());
+    pair.desk.index.thread("lead", |m| {
+        m.remote_children
             .iter()
-            .any(|kept| kept.state == RemoteChildState::Cancelled && kept.pending.is_none())
+            .any(|k| k.state == RemoteChildState::Cancelled && k.pending.is_none())
     });
 }
 
@@ -621,17 +571,17 @@ fn a_client_reaches_a_subagent_on_another_machine_through_its_lead_s_host() {
         .to_owned();
     begin_turn(&pair.laptop.harness, "child-1");
     let laptop_id = pair.laptop_id.clone();
-    let op = |thread: &str, op| Command::ControlRemoteChild {
+    let op = |t: &str, op| Command::ControlRemoteChild {
         session_id: "lead".into(),
         machine: laptop_id.clone(),
-        thread_id: thread.into(),
+        thread_id: t.into(),
         op,
     };
     assert_eq!(
         pair.desk
             .machine
             .command(op("laptop-own", RemoteChildOp::Cancel))
-            .map_err(|error| error.code),
+            .map_err(|e| e.code),
         Err("not_a_remote_child".to_owned())
     );
 
@@ -650,10 +600,10 @@ fn a_client_reaches_a_subagent_on_another_machine_through_its_lead_s_host() {
         .unwrap();
     pair.laptop
         .index
-        .thread(&child, |meta| meta.cancelled_at.is_some());
-    pair.desk.index.thread("lead", |meta| {
-        meta.remote_children
+        .thread(&child, |m| m.cancelled_at.is_some());
+    pair.desk.index.thread("lead", |m| {
+        m.remote_children
             .first()
-            .is_some_and(|kept| kept.state == RemoteChildState::Cancelled && kept.pending.is_none())
+            .is_some_and(|k| k.state == RemoteChildState::Cancelled && k.pending.is_none())
     });
 }

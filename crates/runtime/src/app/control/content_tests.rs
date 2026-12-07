@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::test_support::*;
+use agent::test_support::ev;
 use agent::{Compaction, ResumeCursor, RewindMode, ThreadItem, TurnRetry};
 use control_mcp::{ControlOp, PositionRange};
 use serde_json::{Value, json};
@@ -43,62 +44,35 @@ impl StoredThread {
     }
 
     fn turn(&mut self, n: usize, prompt: &str, reply: &str) -> (u64, u64) {
-        let user = self.record(item(&format!("u{n}"), user_message(prompt)));
-        self.record(AgentEvent::TurnStarted {
-            turn_id: format!("turn-{n}"),
-        });
+        let user = self.record(ev::user(&format!("u{n}"), prompt));
+        self.record(ev::turn_started(&format!("turn-{n}")));
         self.record(AgentEvent::TurnCheckpoint {
             turn_id: format!("turn-{n}"),
             checkpoint_id: format!("cp-{n}"),
         });
-        let assistant = self.record(item(
-            &format!("a{n}"),
-            ItemContent::AssistantMessage {
-                text: reply.into(),
-                summarized: false,
-            },
-        ));
-        self.record(turn_completed(n));
+        let assistant = self.record(ev::assistant(&format!("a{n}"), reply));
+        self.record(ev::turn_done(&format!("turn-{n}")));
         (user, assistant)
     }
 }
 
-fn item(id: &str, content: ItemContent) -> AgentEvent {
-    AgentEvent::ItemCompleted(ThreadItem {
+fn cmd_fail(id: &str, command: &str, output: String) -> AgentEvent {
+    ev::completed(ThreadItem {
         id: id.into(),
         parent_item_id: None,
-        content,
+        content: ItemContent::CommandExecution {
+            command: command.into(),
+            input: Vec::new(),
+            output,
+            exit_code: Some(1),
+            status: agent::ItemStatus::Failed,
+        },
     })
 }
 
-fn user_message(text: &str) -> ItemContent {
-    ItemContent::UserMessage {
-        text: text.into(),
-        attachments: Vec::new(),
-    }
-}
-
-fn command(command: &str, output: String) -> ItemContent {
-    ItemContent::CommandExecution {
-        command: command.into(),
-        input: Vec::new(),
-        output,
-        exit_code: Some(1),
-        status: agent::ItemStatus::Failed,
-    }
-}
-
-fn turn_completed(n: usize) -> AgentEvent {
-    AgentEvent::TurnCompleted {
-        turn_id: format!("turn-{n}"),
-        status: agent::TurnStatus::Completed,
-        usage: None,
-    }
-}
-
 fn host(store: &TestStore, threads: Vec<&mut StoredThread>) -> (TestAppContext, TestEntity) {
-    for thread in threads {
-        thread.save(store);
+    for t in threads {
+        t.save(store);
     }
     let mut cx = TestAppContext::default();
     let (state, _providers) = played_host(&mut cx, store);
@@ -106,24 +80,14 @@ fn host(store: &TestStore, threads: Vec<&mut StoredThread>) -> (TestAppContext, 
     (cx, state)
 }
 
-fn call(
-    state: &TestEntity,
-    cx: &mut TestAppContext,
-    caller: &str,
-    op: Value,
-) -> Result<Value, String> {
-    let params = op["params"].clone();
-    let op = match op["tool"].as_str().unwrap() {
+fn call(state: &TestEntity, cx: &mut TestAppContext, tool: &str, params: Value) -> Value {
+    let op = match tool {
         "read" => ControlOp::Read(serde_json::from_value(params).unwrap()),
         "outline" => ControlOp::Outline(serde_json::from_value(params).unwrap()),
         "search_in_item" => ControlOp::SearchInItem(serde_json::from_value(params).unwrap()),
-        tool => unreachable!("{tool}"),
+        _ => unreachable!("{tool}"),
     };
-    let (reply, answer) = smol::channel::bounded(1);
-    state.update(cx, |state, cx| {
-        state.handle_control_call(caller.into(), op, None, reply, cx)
-    });
-    cx.run_until_recv(&answer)
+    state.control_op(cx, "caller", op).unwrap()
 }
 
 fn unfenced(text: &str) -> String {
@@ -136,36 +100,31 @@ fn texts(answer: &Value) -> Vec<&str> {
         .as_array()
         .unwrap()
         .iter()
-        .map(|entry| entry["text"].as_str().unwrap())
+        .map(|e| e["text"].as_str().unwrap())
         .collect()
 }
 
 #[test]
 fn original_entries_are_read_by_anchor_after_compaction_rewind_retry_and_fork() {
     let store = TestStore::new("tcode-control-content-anchors");
-    let mut caller = StoredThread::new("caller", "p");
-    let mut target = StoredThread::new("target", "p");
+    let (mut caller, mut target) = (
+        StoredThread::new("caller", "p"),
+        StoredThread::new("target", "p"),
+    );
     let detail = "thread 'flaky' panicked at tests/sync.rs:41: lock poisoned by worker 3";
-    let user = target.record(item("u1", user_message("Why is the sync test flaky?")));
-    target.record(AgentEvent::TurnStarted {
-        turn_id: "turn-1".into(),
-    });
+    let user = target.record(ev::user("u1", "Why is the sync test flaky?"));
+    target.record(ev::turn_started("turn-1"));
     target.record(AgentEvent::TurnCheckpoint {
         turn_id: "turn-1".into(),
         checkpoint_id: "cp-1".into(),
     });
-    let run = target.record(item(
+    let run = target.record(cmd_fail(
         "c1",
-        command("cargo test sync", format!("running 1 test\n{detail}\n")),
+        "cargo test sync",
+        format!("running 1 test\n{detail}\n"),
     ));
-    target.record(item(
-        "a1",
-        ItemContent::AssistantMessage {
-            text: "Worker 3 poisons the lock.".into(),
-            summarized: false,
-        },
-    ));
-    target.record(turn_completed(1));
+    target.record(ev::assistant("a1", "Worker 3 poisons the lock."));
+    target.record(ev::turn_done("turn-1"));
     target.record(AgentEvent::ContextCompacted(Compaction {
         trigger: Some("auto".into()),
         ..Default::default()
@@ -192,19 +151,15 @@ fn original_entries_are_read_by_anchor_after_compaction_rewind_retry_and_fork() 
     target.meta.resume_cursor = Some(ResumeCursor(json!({ "session_id": "native" })));
 
     let (mut cx, state) = host(&store, vec![&mut caller, &mut target]);
-    let read = |state: &TestEntity, cx: &mut TestAppContext, thread: &str| {
+    let read_four = |cx: &mut TestAppContext, thread: &str| {
         call(
-            state,
+            &state,
             cx,
-            "caller",
-            json!({ "tool": "read", "params": {
-                "anchors": [format!("{thread}#{user}"), format!("{thread}#{run}"),
-                            format!("{thread}#{retried}"), format!("{thread}#{rewound}")]
-            }}),
+            "read",
+            json!({ "anchors": [format!("{thread}#{user}"), format!("{thread}#{run}"), format!("{thread}#{retried}"), format!("{thread}#{rewound}")] }),
         )
-        .unwrap()
     };
-    let answer = read(&state, &mut cx, "target");
+    let answer = read_four(&mut cx, "target");
     let entries = texts(&answer);
     assert_eq!(entries.len(), 3, "{answer:#}");
     assert!(entries[0].contains("Why is the sync test flaky?"));
@@ -214,65 +169,51 @@ fn original_entries_are_read_by_anchor_after_compaction_rewind_retry_and_fork() 
             .lines()
             .next()
             .unwrap()
-            .contains(&format!("target#{run}")),
-        "an entry is fenced as data under its anchor: {}",
-        entries[1]
+            .contains(&format!("target#{run}"))
     );
     assert!(entries[2].contains("Working on it."));
-    assert!(
-        answer["omitted"].is_string(),
-        "the rewound turn is gone from the fold, and the answer says an anchor was left out"
-    );
+    assert!(answer["omitted"].is_string());
 
-    let outline = call(
-        &state,
-        &mut cx,
-        "caller",
-        json!({ "tool": "outline", "params": { "thread_id": "target" } }),
-    )
-    .unwrap();
+    let outline = call(&state, &mut cx, "outline", json!({ "thread_id": "target" }));
     let turns = outline["turns"].as_array().unwrap();
     assert_eq!(turns[0]["start_anchor"], format!("target#{user}"));
     let markers: Vec<&str> = turns
         .iter()
-        .flat_map(|turn| turn["markers"].as_array().into_iter().flatten())
-        .map(|marker| marker["kind"].as_str().unwrap())
+        .flat_map(|t| t["markers"].as_array().into_iter().flatten())
+        .map(|m| m["kind"].as_str().unwrap())
         .collect();
-    assert!(markers.contains(&"context_compacted"), "{outline:#}");
-    assert!(markers.contains(&"rewind"), "{outline:#}");
+    assert!(
+        markers.contains(&"context_compacted") && markers.contains(&"rewind"),
+        "{outline:#}"
+    );
 
-    let fork = state
-        .command(
-            &mut cx,
-            Command::ForkThread {
-                id: "target".into(),
-                at: None,
-            },
-        )
-        .unwrap();
-    let CommandResponse::SessionId(Some(fork)) = fork else {
-        panic!("unexpected answer: {fork:?}");
+    let CommandResponse::SessionId(Some(fork)) = state.cmd_ok(
+        &mut cx,
+        Command::ForkThread {
+            id: "target".into(),
+            at: None,
+        },
+    ) else {
+        panic!("expected fork session id");
     };
     assert_ne!(fork, "target");
-    let forked = read(&state, &mut cx, &fork);
+    let forked = read_four(&mut cx, &fork);
     assert_eq!(
         texts(&forked)
             .iter()
-            .map(|text| unfenced(text))
+            .map(|t| unfenced(t))
             .collect::<Vec<_>>(),
-        entries
-            .iter()
-            .map(|text| unfenced(text))
-            .collect::<Vec<_>>(),
-        "a fork answers the same anchors with the same entries"
+        entries.iter().map(|t| unfenced(t)).collect::<Vec<_>>()
     );
 }
 
 #[test]
 fn entries_an_undone_rewind_restores_keep_their_anchors() {
     let store = TestStore::new("tcode-control-content-undo-anchors");
-    let mut caller = StoredThread::new("caller", "p");
-    let mut target = StoredThread::new("target", "p");
+    let (mut caller, mut target) = (
+        StoredThread::new("caller", "p"),
+        StoredThread::new("target", "p"),
+    );
     target.turn(
         1,
         "Why is the sync test flaky?",
@@ -298,10 +239,9 @@ fn entries_an_undone_rewind_restores_keep_their_anchors() {
         let answer = call(
             &state,
             &mut cx,
-            "caller",
-            json!({ "tool": "read", "params": { "anchors": [format!("target#{anchor}")] } }),
-        )
-        .unwrap();
+            "read",
+            json!({ "anchors": [format!("target#{anchor}")] }),
+        );
         let entries = texts(&answer);
         assert_eq!(entries.len(), 1, "target#{anchor}: {answer:#}");
         assert!(entries[0].contains(text), "target#{anchor}: {answer:#}");
@@ -311,14 +251,16 @@ fn entries_an_undone_rewind_restores_keep_their_anchors() {
 #[test]
 fn reading_a_very_long_thread_stays_within_budget_and_says_what_it_left_out() {
     let store = TestStore::new("tcode-control-content-budget");
-    let mut caller = StoredThread::new("caller", "p");
-    let mut target = StoredThread::new("target", "p");
-    let first = target.record(item("u0", user_message("Build everything")));
+    let (mut caller, mut target) = (
+        StoredThread::new("caller", "p"),
+        StoredThread::new("target", "p"),
+    );
+    let first = target.record(ev::user("u0", "Build everything"));
     let log: String = (0..4_000)
-        .map(|line| format!("compiling crate {line}\n"))
+        .map(|l| format!("compiling crate {l}\n"))
         .collect();
-    let run = target.record(item("c0", command("cargo build", log.clone())));
-    target.record(turn_completed(0));
+    let run = target.record(cmd_fail("c0", "cargo build", log));
+    target.record(ev::turn_done("turn-0"));
     for n in 1..300 {
         target.turn(
             n,
@@ -331,13 +273,12 @@ fn reading_a_very_long_thread_stays_within_budget_and_says_what_it_left_out() {
     let answer = call(
         &state,
         &mut cx,
-        "caller",
-        json!({ "tool": "read", "params": { "from": format!("target#{first}") } }),
-    )
-    .unwrap();
+        "read",
+        json!({ "from": format!("target#{first}") }),
+    );
     let size = serde_json::to_vec(&answer).unwrap().len();
     assert!(size <= 32 * 1024, "{size} bytes");
-    assert!(answer["omitted"].is_string(), "what was left out is said");
+    assert!(answer["omitted"].is_string());
     let output = &answer["entries"][1];
     assert_eq!(output["anchor"], format!("target#{run}"));
     let cursor = output["truncated"]["cursor"].as_str().unwrap().to_owned();
@@ -348,10 +289,9 @@ fn reading_a_very_long_thread_stays_within_budget_and_says_what_it_left_out() {
     let continued = call(
         &state,
         &mut cx,
-        "caller",
-        json!({ "tool": "read", "params": { "cursor": cursor, "max_bytes": 1_000_000 } }),
-    )
-    .unwrap();
+        "read",
+        json!({ "cursor": cursor, "max_bytes": 1_000_000 }),
+    );
     assert!(serde_json::to_vec(&continued).unwrap().len() <= 32 * 1024);
     let head = text.split("\n[… ").next().unwrap();
     let last_shown: usize = head
@@ -362,37 +302,30 @@ fn reading_a_very_long_thread_stays_within_budget_and_says_what_it_left_out() {
         .parse()
         .unwrap();
     let body = unfenced(continued["entries"][0]["text"].as_str().unwrap());
-    assert!(
-        body.starts_with(&format!("compiling crate {}\n", last_shown + 1)),
-        "the cursor continues where the head stopped"
-    );
+    assert!(body.starts_with(&format!("compiling crate {}\n", last_shown + 1)));
 
     let outline = call(
         &state,
         &mut cx,
-        "caller",
-        json!({ "tool": "outline", "params": { "thread_id": "target", "level": "segments" } }),
-    )
-    .unwrap();
+        "outline",
+        json!({ "thread_id": "target", "level": "segments" }),
+    );
     assert!(serde_json::to_vec(&outline).unwrap().len() <= 32 * 1024);
-    assert!(outline["omitted"].is_string(), "what was left out is said");
-    let turns = outline["turns"].as_array().unwrap();
+    assert!(outline["omitted"].is_string());
     assert_eq!(
-        turns.last().unwrap()["turn"],
-        299,
-        "the newest turns are kept"
+        outline["turns"].as_array().unwrap().last().unwrap()["turn"],
+        299
     );
 }
 
 #[test]
 fn a_discussion_outline_shows_each_turns_conclusion() {
     let store = TestStore::new("tcode-control-content-discussion");
-    let mut caller = StoredThread::new("caller", "p");
-    let mut target = StoredThread::new("target", "p");
-    target.turn(1,
-        "Which store should the index use?",
-        "## Decision: SQLite\nIt is already embedded and handles the write rate.\n\nDetails follow.",
+    let (mut caller, mut target) = (
+        StoredThread::new("caller", "p"),
+        StoredThread::new("target", "p"),
     );
+    target.turn(1, "Which store should the index use?", "## Decision: SQLite\nIt is already embedded and handles the write rate.\n\nDetails follow.");
     let (_, last) = target.turn(
         2,
         "And for search?",
@@ -406,10 +339,9 @@ fn a_discussion_outline_shows_each_turns_conclusion() {
     let outline = call(
         &state,
         &mut cx,
-        "caller",
-        json!({ "tool": "outline", "params": { "thread_id": "target", "level": "coarse" } }),
-    )
-    .unwrap();
+        "outline",
+        json!({ "thread_id": "target", "level": "coarse" }),
+    );
     let turns = outline["turns"].as_array().unwrap();
     assert_eq!(turns.len(), 2);
     assert_eq!(turns[0]["headings"], json!(["Decision: SQLite"]));
@@ -432,55 +364,56 @@ fn a_discussion_outline_shows_each_turns_conclusion() {
     let range = call(
         &state,
         &mut cx,
-        "caller",
-        json!({ "tool": "outline", "params": {
-            "thread_id": "target",
-            "range": serde_json::to_value(PositionRange { from: 0, to: 5 }).unwrap(),
-        }}),
-    )
-    .unwrap();
+        "outline",
+        json!({ "thread_id": "target", "range": serde_json::to_value(PositionRange { from: 0, to: 5 }).unwrap() }),
+    );
     assert_eq!(range["turns"].as_array().unwrap().len(), 1);
 }
 
 #[test]
 fn search_in_item_finds_an_error_inside_a_large_output() {
     let store = TestStore::new("tcode-control-content-search");
-    let mut caller = StoredThread::new("caller", "p");
-    let mut target = StoredThread::new("target", "p");
+    let (mut caller, mut target) = (
+        StoredThread::new("caller", "p"),
+        StoredThread::new("target", "p"),
+    );
     let mut output: String = (1..=30_000)
-        .map(|line| format!("test case {line} ok\n"))
+        .map(|l| format!("test case {l} ok\n"))
         .collect();
     output.push_str("AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\n");
     output.push_str("error[E0599]: no method named `flush` found for `Sink`\n");
     output.push_str("  --> src/sink.rs:12:9\n");
-    let run = target.record(item("c1", command("cargo test", output)));
+    let run = target.record(cmd_fail("c1", "cargo test", output));
     let (mut cx, state) = host(&store, vec![&mut caller, &mut target]);
 
     let answer = call(
         &state,
         &mut cx,
-        "caller",
-        json!({ "tool": "search_in_item", "params": {
-            "anchor": format!("target#{run}"), "query": "error[E0599]", "context_lines": 1
-        }}),
-    )
-    .unwrap();
-    assert_eq!(answer["total_lines"], 30_003);
-    assert_eq!(answer["redacted"], 1);
+        "search_in_item",
+        json!({ "anchor": format!("target#{run}"), "query": "error[E0599]", "context_lines": 1 }),
+    );
+    assert_eq!(
+        (&answer["total_lines"], &answer["redacted"]),
+        (&json!(30_003), &json!(1))
+    );
     let hits = answer["hits"].as_array().unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0]["line_no"], 30_002);
     let excerpt = hits[0]["excerpt"].as_str().unwrap();
-    assert!(excerpt.contains("src/sink.rs:12:9"), "{excerpt}");
-    assert!(excerpt.contains("[redacted]"), "{excerpt}");
+    assert!(
+        excerpt.contains("src/sink.rs:12:9") && excerpt.contains("[redacted]"),
+        "{excerpt}"
+    );
     assert!(!answer.to_string().contains("AKIAIOSFODNN7EXAMPLE"));
 }
 
 #[test]
 fn a_read_leaves_the_target_untouched() {
     let store = TestStore::new("tcode-control-content-scope");
-    let mut caller = StoredThread::new("caller", "a");
-    let mut target = StoredThread::new("target", "a");
+    let (mut caller, mut target) = (
+        StoredThread::new("caller", "a"),
+        StoredThread::new("target", "a"),
+    );
     let (asked, _) = target.turn(1, "Summarize the release notes", "Summarized.");
     target.meta.settled_at = Some(target.ts / 1000 + 10);
     let (mut cx, state) = host(&store, vec![&mut caller, &mut target]);
@@ -490,29 +423,22 @@ fn a_read_leaves_the_target_untouched() {
             cx.seen().activity("target").cloned(),
         )
     };
-    cx.run_until_seen(|view| {
-        view.activity("target")
-            .is_some_and(|activity| activity.last_activity_at.is_some())
+    cx.run_until_seen(|v| {
+        v.activity("target")
+            .is_some_and(|a| a.last_activity_at.is_some())
     });
     let before = shown(&cx);
     let answer = call(
         &state,
         &mut cx,
-        "caller",
-        json!({ "tool": "read", "params": { "anchors": [format!("target#{asked}")] } }),
-    )
-    .unwrap();
+        "read",
+        json!({ "anchors": [format!("target#{asked}")] }),
+    );
     assert!(texts(&answer)[0].contains("Summarize the release notes"));
-    call(
-        &state,
-        &mut cx,
-        "caller",
-        json!({ "tool": "outline", "params": { "thread_id": "target" } }),
-    )
-    .unwrap();
+    call(&state, &mut cx, "outline", json!({ "thread_id": "target" }));
     cx.run_until_parked();
     assert!(shown(&cx) == before);
-    let logged = state
+    let QueryResponse::ControlActivity(logged) = state
         .query(
             &mut cx,
             tcode_protocol::Query::ControlActivity {
@@ -520,9 +446,9 @@ fn a_read_leaves_the_target_untouched() {
                 filter: Default::default(),
             },
         )
-        .unwrap();
-    let tcode_protocol::QueryResponse::ControlActivity(logged) = logged else {
-        panic!("unexpected answer: {logged:?}");
+        .unwrap()
+    else {
+        panic!("expected ControlActivity response");
     };
     assert!(logged.entries.is_empty(), "a read is not a write");
 }
