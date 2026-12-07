@@ -1,9 +1,11 @@
+mod common;
+
 use std::{
     io::{self, Read as _, Write as _},
     net::TcpListener,
-    path::PathBuf,
 };
 
+use common::{TestDir, device, pair_local, silent_mux, start_host, wait_state};
 use futures_lite::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tcode_client::{
     ConnectionState,
@@ -11,60 +13,24 @@ use tcode_client::{
     pairing::PairedHost,
 };
 use tcode_traverse::{
-    DeviceIdentity, HostConfig, HostMux, TraverseHost,
+    TraverseHost,
     wire::{self, ClientLine, DeviceClaim, HostLine},
 };
 
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(tag: &str) -> Self {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "tcode-tunnel-{tag}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 struct Machine {
     host: Option<TraverseHost>,
-    _backend: (
-        async_channel::Receiver<tcode_client::attachment::AttachmentMessage>,
-        async_channel::Sender<String>,
-    ),
+    _backend: common::SilentChannels,
     _dir: TestDir,
 }
 
 impl Machine {
     fn start() -> Self {
-        let dir = TestDir::new("host");
-        let (to_host, host_rx) =
-            async_channel::unbounded::<tcode_client::attachment::AttachmentMessage>();
-        let (host_tx, from_host) = async_channel::unbounded::<String>();
-        let host = TraverseHost::start(
-            HostMux::new(to_host, from_host),
-            HostConfig {
-                host_name: "Tunnel Host".into(),
-                data_dir: dir.0.clone(),
-                traverse: Vec::new(),
-                pairing_enabled: true,
-                bind_port: None,
-            },
-        )
-        .unwrap();
+        let dir = TestDir::new("tcode-tunnel", "host");
+        let (mux, _backend) = silent_mux();
+        let host = start_host(mux, &dir, "Tunnel Host", None);
         Self {
             host: Some(host),
-            _backend: (host_rx, host_tx),
+            _backend,
             _dir: dir,
         }
     }
@@ -89,16 +55,10 @@ struct Device {
 }
 
 fn attach(machine: &Machine) -> Device {
-    let dir = TestDir::new("device");
-    let device = DeviceIdentity::load_or_create(&dir.0).unwrap();
-    device.set_details("phone".into(), None);
+    let dir = TestDir::new("tcode-tunnel", "device");
+    let device = device(&dir, "phone");
     let minted = machine.host().new_invitation();
-    let paired: PairedHost = tcode_traverse::pair_blocking(
-        &minted.invite,
-        Some(std::net::Ipv4Addr::LOCALHOST.into()),
-        &device,
-    )
-    .unwrap();
+    let paired: PairedHost = pair_local(&minted.invite, &device).unwrap();
     let transport = tcode_traverse::connect(&paired, &device);
     wait_syncing(&transport);
     let tunnels = transport.current_host.as_ref().unwrap().tunnels().unwrap();
@@ -107,21 +67,6 @@ fn attach(machine: &Machine) -> Device {
         tunnels,
         _dir: dir,
     }
-}
-
-fn next<T>(channel: &async_channel::Receiver<T>) -> Option<T> {
-    channel.recv_blocking().ok()
-}
-
-fn wait_state(transport: &Transport, wanted: impl Fn(&ConnectionState) -> bool) {
-    let mut seen = Vec::new();
-    while let Some(state) = next(&transport.state) {
-        if wanted(&state) {
-            return;
-        }
-        seen.push(state);
-    }
-    panic!("did not observe the wanted state; saw {seen:?}");
 }
 
 fn wait_syncing(transport: &Transport) {
@@ -376,7 +321,7 @@ fn an_ssh_stream_runs_commands_through_the_machine_shell_and_takes_sftp_writes()
     let machine = Machine::start();
     let device = attach(&machine);
     let tunnel = tcode_traverse::block_on(device.tunnels.open(StreamTarget::Ssh)).unwrap();
-    let files = TestDir::new("sftp");
+    let files = TestDir::new("tcode-tunnel", "sftp");
     let uploaded = files.0.join("uploaded.bin");
     let (stdout, stderr, exit_status) = tcode_traverse::block_on(async {
         let mut ssh = russh::client::connect_stream(

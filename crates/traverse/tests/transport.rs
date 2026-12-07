@@ -1,11 +1,15 @@
+mod common;
 #[path = "common/original.rs"]
 mod original_fixture;
 #[path = "common/host.rs"]
 mod real_host;
 
-use std::path::PathBuf;
 use std::time::Instant;
 
+use common::{
+    TestDir, create_space, device, next, pair_local as pair, silent_mux, space_act, space_link_url,
+    spaces, wait_state,
+};
 use serde_json::{Value, json};
 use tcode_client::host::{StreamTarget, Transport};
 use tcode_client::pairing::{PairInvite, PairedHost};
@@ -15,44 +19,18 @@ use tcode_protocol::HostingAction;
 use tcode_traverse::manifest::ManifestSource;
 use tcode_traverse::{DeviceIdentity, HostConfig, HostMux, PairError, TraverseHost};
 
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(tag: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "tcode-traverse-{tag}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+fn dir(tag: &str) -> TestDir {
+    TestDir::new("tcode-traverse", tag)
 }
 
 struct Silent {
     mux: HostMux,
-    _host: (
-        async_channel::Receiver<tcode_client::attachment::AttachmentMessage>,
-        async_channel::Sender<String>,
-    ),
+    _host: common::SilentChannels,
 }
 
 fn silent_host() -> Silent {
-    let (to_host, host_rx) = async_channel::unbounded();
-    let (host_tx, from_host) = async_channel::unbounded();
-    Silent {
-        mux: HostMux::new(to_host, from_host),
-        _host: (host_rx, host_tx),
-    }
+    let (mux, _host) = silent_mux();
+    Silent { mux, _host }
 }
 
 fn running_host(dir: &TestDir) -> (tcode_runtime::pipe::SpawnedHost, HostMux) {
@@ -60,27 +38,7 @@ fn running_host(dir: &TestDir) -> (tcode_runtime::pipe::SpawnedHost, HostMux) {
 }
 
 fn start_host(mux: HostMux, dir: &TestDir, bind_port: Option<u16>) -> TraverseHost {
-    TraverseHost::start(
-        mux,
-        HostConfig {
-            host_name: "Test Host".into(),
-            data_dir: dir.0.clone(),
-            traverse: Vec::new(),
-            pairing_enabled: true,
-            bind_port,
-        },
-    )
-    .unwrap()
-}
-
-fn device(dir: &TestDir, name: &str) -> DeviceIdentity {
-    let device = DeviceIdentity::load_or_create(&dir.0).unwrap();
-    device.set_details(name.into(), None);
-    device
-}
-
-fn pair(invite: &PairInvite, device: &DeviceIdentity) -> Result<PairedHost, PairError> {
-    tcode_traverse::pair_blocking(invite, Some(std::net::Ipv4Addr::LOCALHOST.into()), device)
+    common::start_host(mux, dir, "Test Host", bind_port)
 }
 
 fn connected_directly(state: &ConnectionState) -> bool {
@@ -111,21 +69,6 @@ fn syncing_directly(state: &ConnectionState) -> bool {
     )
 }
 
-fn next<T>(channel: &async_channel::Receiver<T>) -> Option<T> {
-    channel.recv_blocking().ok()
-}
-
-fn wait_state(transport: &Transport, wanted: impl Fn(&ConnectionState) -> bool) {
-    let mut seen = Vec::new();
-    while let Some(state) = next(&transport.state) {
-        if wanted(&state) {
-            return;
-        }
-        seen.push(state);
-    }
-    panic!("did not observe the wanted state; saw {seen:?}");
-}
-
 fn recv_type(transport: &Transport, kind: &str, id: Option<u64>) -> Value {
     while let Some(line) = next(&transport.from_host) {
         let value: Value = serde_json::from_str(line.trim_end()).unwrap();
@@ -142,23 +85,21 @@ fn subscribe(id: u64) -> String {
         id,
         key: None,
         principal: None,
-        payload: tcode_protocol::ClientPayload::Subscribe(tcode_protocol::Subscription {
-            known_index: None,
-            topic: tcode_protocol::Topic::Index,
-            after: None,
-        }),
+        payload: tcode_protocol::ClientPayload::Subscribe(tcode_protocol::Subscription::new(
+            tcode_protocol::Topic::Index,
+        )),
     })
     .unwrap()
 }
 
 #[test]
 fn invitations_are_single_use_five_wrong_secrets_invalidate_and_unpaired_devices_are_rejected() {
-    let host_dir = TestDir::new("pair-host");
+    let host_dir = dir("pair-host");
     let silent = silent_host();
     let host = start_host(silent.mux.clone(), &host_dir, None);
-    let phone_dir = TestDir::new("pair-phone");
+    let phone_dir = dir("pair-phone");
     let phone = device(&phone_dir, "phone");
-    let other_dir = TestDir::new("pair-other");
+    let other_dir = dir("pair-other");
     let other = device(&other_dir, "other");
 
     let minted = host.new_invitation();
@@ -239,10 +180,10 @@ fn invitations_are_single_use_five_wrong_secrets_invalidate_and_unpaired_devices
 
 #[test]
 fn an_invitation_that_finds_no_path_pairs_at_a_typed_address() {
-    let host_dir = TestDir::new("typed-host");
+    let host_dir = dir("typed-host");
     let silent = silent_host();
     let host = start_host(silent.mux.clone(), &host_dir, None);
-    let dir = TestDir::new("typed-phone");
+    let dir = dir("typed-phone");
     let phone = device(&dir, "phone");
     phone.set_lan_options(tcode_traverse::lan::LanOptions {
         browse: tcode_traverse::lan::Browse::Off,
@@ -283,10 +224,10 @@ fn an_invitation_that_finds_no_path_pairs_at_a_typed_address() {
 
 #[test]
 fn invitation_changes_are_reported_in_order() {
-    let host_dir = TestDir::new("events-host");
+    let host_dir = dir("events-host");
     let silent = silent_host();
     let host = start_host(silent.mux.clone(), &host_dir, None);
-    let phone_dir = TestDir::new("events-phone");
+    let phone_dir = dir("events-phone");
     let phone = device(&phone_dir, "phone");
     let events = host.invitation_events();
 
@@ -356,13 +297,13 @@ fn wait_relays(device: &DeviceIdentity, wanted: &[&str]) {
 #[test]
 fn device_relays_follow_the_traverse_instances_of_its_machines() {
     let silent = silent_host();
-    let off_dir = TestDir::new("relays-off-host");
+    let off_dir = dir("relays-off-host");
     let off_host = start_host(silent.mux.clone(), &off_dir, None);
-    let official_dir = TestDir::new("relays-official-host");
+    let official_dir = dir("relays-official-host");
     let official_host = start_host(silent.mux.clone(), &official_dir, None);
-    let custom_dir = TestDir::new("relays-custom-host");
+    let custom_dir = dir("relays-custom-host");
     let custom_host = start_host(silent.mux.clone(), &custom_dir, None);
-    let dir = TestDir::new("relays-phone");
+    let dir = dir("relays-phone");
     cache_manifest(&dir.0.join("traverse-manifest-official.json"), "official");
     let custom_base: url::Url = "https://custom.traverse.test/".parse().unwrap();
     cache_manifest(
@@ -436,7 +377,7 @@ fn device_relays_follow_the_traverse_instances_of_its_machines() {
 
 #[test]
 fn an_unreachable_self_hosted_instance_still_lets_the_lan_pair_and_connect() {
-    let host_dir = TestDir::new("dead-traverse-host");
+    let host_dir = dir("dead-traverse-host");
     let (runtime, mux) = running_host(&host_dir);
     let dead = url::Url::from_file_path(host_dir.0.join("missing").join("relays.json")).unwrap();
     let host = TraverseHost::start(
@@ -452,7 +393,7 @@ fn an_unreachable_self_hosted_instance_still_lets_the_lan_pair_and_connect() {
     .expect("hosting starts without the manifest");
     assert_eq!(host.endpoint_id().len(), 64);
     assert!(host.addr().relay.is_none(), "no relay in hand");
-    let dir = TestDir::new("dead-traverse-phone");
+    let dir = dir("dead-traverse-phone");
     let phone = device(&dir, "phone");
     let minted = host.new_invitation();
     assert_eq!(minted.invite.traverse, [dead.to_string()]);
@@ -474,10 +415,10 @@ fn an_unreachable_self_hosted_instance_still_lets_the_lan_pair_and_connect() {
 
 #[test]
 fn a_parked_link_closes_the_endpoint_and_the_return_delivers_what_was_written_meanwhile() {
-    let host_dir = TestDir::new("park-host");
+    let host_dir = dir("park-host");
     let (runtime, mux) = running_host(&host_dir);
     let host = start_host(mux.clone(), &host_dir, None);
-    let dir = TestDir::new("park-device");
+    let dir = dir("park-device");
     cache_manifest(&dir.0.join("traverse-manifest-official.json"), "official");
     let phone = device(&dir, "phone");
     let minted = host.new_invitation();
@@ -518,11 +459,11 @@ fn a_parked_link_closes_the_endpoint_and_the_return_delivers_what_was_written_me
 
 #[test]
 fn two_devices_route_acks_broadcast_events_and_scope_keys() {
-    let host_dir = TestDir::new("route-host");
+    let host_dir = dir("route-host");
     let (runtime, mux) = running_host(&host_dir);
     let host = start_host(mux.clone(), &host_dir, None);
-    let dir_a = TestDir::new("route-a");
-    let dir_b = TestDir::new("route-b");
+    let dir_a = dir("route-a");
+    let dir_b = dir("route-b");
     let device_a = device(&dir_a, "A");
     let device_b = device(&dir_b, "B");
     let minted = host.new_invitation();
@@ -623,11 +564,11 @@ fn follow_hosting(id: u64) -> String {
 
 #[test]
 fn hosting_followers_hear_of_a_change_made_elsewhere() {
-    let host_dir = TestDir::new("follow-host");
+    let host_dir = dir("follow-host");
     let silent = silent_host();
     let host = start_host(silent.mux.clone(), &host_dir, None);
     let window = host.hosting_events();
-    let design = host.create_space("Design".into()).unwrap();
+    let design = create_space(&host, "Design");
     loop {
         let state = next(&window).expect("the window was told");
         if state.spaces.iter().any(|space| space.id == design) {
@@ -635,7 +576,7 @@ fn hosting_followers_hear_of_a_change_made_elsewhere() {
         }
     }
 
-    let dir = TestDir::new("follow-phone");
+    let dir = dir("follow-phone");
     let phone = device(&dir, "phone");
     let minted = host.new_invitation();
     let paired = pair(&minted.invite, &phone).unwrap();
@@ -651,7 +592,7 @@ fn hosting_followers_hear_of_a_change_made_elsewhere() {
         design.as_str()
     );
 
-    let review = host.create_space("Review".into()).unwrap();
+    let review = create_space(&host, "Review");
     loop {
         let pushed = recv_type(&client, "event", None);
         assert_eq!(pushed["content"]["request_id"], Value::Null);
@@ -666,10 +607,10 @@ fn hosting_followers_hear_of_a_change_made_elsewhere() {
 
 #[test]
 fn revocation_closes_the_live_connection_and_rejects_reconnects() {
-    let host_dir = TestDir::new("revoke-host");
+    let host_dir = dir("revoke-host");
     let (runtime, mux) = running_host(&host_dir);
     let host = start_host(mux.clone(), &host_dir, None);
-    let dir = TestDir::new("revoke-phone");
+    let dir = dir("revoke-phone");
     let phone = device(&dir, "phone");
     let minted = host.new_invitation();
     let paired = pair(&minted.invite, &phone).unwrap();
@@ -726,10 +667,10 @@ fn revocation_closes_the_live_connection_and_rejects_reconnects() {
 
 #[test]
 fn a_restarted_machine_keeps_its_key_devices_and_pairing_switch() {
-    let host_dir = TestDir::new("restart-host");
+    let host_dir = dir("restart-host");
     let silent = silent_host();
     let host = start_host(silent.mux.clone(), &host_dir, None);
-    let dir = TestDir::new("restart-phone");
+    let dir = dir("restart-phone");
     let phone = device(&dir, "phone");
     phone.set_details("phone".into(), Some("Android 15".into()));
     let paired = pair(&host.new_invitation().invite, &phone).unwrap();
@@ -795,7 +736,7 @@ fn a_restarted_machine_keeps_its_key_devices_and_pairing_switch() {
 }
 
 fn space_invite(host: &TraverseHost, id: &str) -> PairInvite {
-    tcode_client::pairing::parse_pair_url(&host.space_link_url(id).unwrap()).unwrap()
+    tcode_client::pairing::parse_pair_url(&space_link_url(host, id).unwrap()).unwrap()
 }
 
 fn scoped_ping(
@@ -880,7 +821,7 @@ fn space_links_scope_members_survive_link_changes_and_revoke_until_repaired() {
     use tcode_protocol::{DeviceAccess, HostingAction, Principal, SpaceAction};
     use tcode_traverse::identity::{DeviceGrant, HostIdentity};
 
-    let host_dir = TestDir::new("spaces-host");
+    let host_dir = dir("spaces-host");
     let (to_host, host_rx) = async_channel::unbounded();
     let (host_tx, from_host) = async_channel::unbounded();
     let host = start_host(HostMux::new(to_host, from_host), &host_dir, None);
@@ -898,13 +839,19 @@ fn space_links_scope_members_survive_link_changes_and_revoke_until_repaired() {
             .created_space_id
             .is_none()
     );
-    host.set_space_projects(&id, vec!["project-a".into(), "project-b".into()])
-        .unwrap();
+    space_act(
+        &host,
+        SpaceAction::SetProjects {
+            id: (&id).into(),
+            project_ids: vec!["project-a".into(), "project-b".into()],
+        },
+    )
+    .unwrap();
     let invite = space_invite(&host, &id);
     assert_eq!(invite.space.as_deref(), Some(id.as_str()));
-    let member_dir = TestDir::new("spaces-member");
+    let member_dir = dir("spaces-member");
     let member = device(&member_dir, "Collaborator");
-    let other_dir = TestDir::new("spaces-other");
+    let other_dir = dir("spaces-other");
     let other = device(&other_dir, "Other");
     let paired = pair(&invite, &member).unwrap();
     assert!(host.invitation().is_some());
@@ -955,7 +902,7 @@ fn space_links_scope_members_survive_link_changes_and_revoke_until_repaired() {
         .unwrap();
     let refusal = recv_type(&client, "query_result", Some(2));
     assert_eq!(refusal["content"]["result"]["Err"]["code"], "out_of_scope");
-    assert_eq!(host.spaces().len(), 1);
+    assert_eq!(spaces(&host).len(), 1);
     client.to_host.send_blocking(follow_hosting(30)).unwrap();
     let refusal = recv_type(&client, "ack", Some(30));
     assert_eq!(refusal["content"]["result"]["Err"]["code"], "out_of_scope");
@@ -980,10 +927,24 @@ fn space_links_scope_members_survive_link_changes_and_revoke_until_repaired() {
         "{refusal}"
     );
 
-    host.set_space_link_enabled(&id, false).unwrap();
-    assert!(host.space_link_url(&id).is_none());
+    space_act(
+        &host,
+        SpaceAction::SetLinkEnabled {
+            id: (&id).into(),
+            enabled: false,
+        },
+    )
+    .unwrap();
+    assert!(space_link_url(&host, &id).is_none());
     assert_eq!(pair(&invite, &other), Err(PairError::SpaceUnavailable));
-    host.set_space_link_enabled(&id, true).unwrap();
+    space_act(
+        &host,
+        SpaceAction::SetLinkEnabled {
+            id: (&id).into(),
+            enabled: true,
+        },
+    )
+    .unwrap();
     host.hosting(HostingAction::SetEnabled(false)).unwrap();
     assert_eq!(pair(&invite, &other), Err(PairError::Disabled));
     host.hosting(HostingAction::SetEnabled(true)).unwrap();
@@ -1008,8 +969,8 @@ fn space_links_scope_members_survive_link_changes_and_revoke_until_repaired() {
     for _ in 0..5 {
         assert_eq!(pair(&wrong, &other), Err(PairError::Invalid));
     }
-    assert!(host.spaces()[0].link_dead);
-    assert!(host.space_link_url(&id).is_none());
+    assert!(spaces(&host)[0].link_dead);
+    assert!(space_link_url(&host, &id).is_none());
     assert_eq!(
         HostIdentity::load_or_create(&host_dir.0, "Test Host")
             .unwrap()
@@ -1018,14 +979,14 @@ fn space_links_scope_members_survive_link_changes_and_revoke_until_repaired() {
         5
     );
     assert_eq!(pair(&invite, &other), Err(PairError::SpaceUnavailable));
-    let full_dir = TestDir::new("spaces-full");
+    let full_dir = dir("spaces-full");
     let full = device(&full_dir, "Owner");
     let full_paired = pair(&one_shot.invite, &full).unwrap();
     assert!(full_paired.space_id.is_none());
     scoped_ping(&client, &host_rx, &host_tx, &principal, 3);
     assert_stayed_connected(&client);
 
-    host.regenerate_space_link(&id).unwrap();
+    space_act(&host, SpaceAction::RegenerateLink { id: (&id).into() }).unwrap();
     let regenerated = space_invite(&host, &id);
     assert_eq!(pair(&regenerated, &full), Err(PairError::AlreadyMember));
 
@@ -1056,8 +1017,14 @@ fn space_links_scope_members_survive_link_changes_and_revoke_until_repaired() {
     scoped_ping(&client, &host_rx, &host_tx, &principal, 4);
     assert_stayed_connected(&client);
 
-    host.remove_member(&member.endpoint_id().to_string(), false)
-        .unwrap();
+    space_act(
+        &host,
+        SpaceAction::RemoveMember {
+            device_id: (&member.endpoint_id().to_string()).into(),
+            regenerate_link: false,
+        },
+    )
+    .unwrap();
     let unpaired = |state: &ConnectionState| {
         state
             == &ConnectionState::Offline {
@@ -1073,8 +1040,14 @@ fn space_links_scope_members_survive_link_changes_and_revoke_until_repaired() {
     let blocker = host_dir.0.join("traverse.tmp");
     std::fs::create_dir(&blocker).unwrap();
     assert!(
-        host.remove_member(&member.endpoint_id().to_string(), true)
-            .is_err()
+        space_act(
+            &host,
+            SpaceAction::RemoveMember {
+                device_id: (&member.endpoint_id().to_string()).into(),
+                regenerate_link: true
+            }
+        )
+        .is_err()
     );
     assert_eq!(space_invite(&host, &id).secret, regenerated.secret);
     assert!(
@@ -1105,10 +1078,16 @@ fn space_links_scope_members_survive_link_changes_and_revoke_until_repaired() {
     let blocker = host_dir.0.join("traverse.tmp");
     std::fs::create_dir(&blocker).unwrap();
     assert!(
-        host.set_space_projects(&id, vec!["unpersisted".into()])
-            .is_err()
+        space_act(
+            &host,
+            SpaceAction::SetProjects {
+                id: (&id).into(),
+                project_ids: vec!["unpersisted".into()],
+            },
+        )
+        .is_err()
     );
-    assert_eq!(host.spaces()[0].project_ids, ["project-a", "project-b"]);
+    assert_eq!(spaces(&host)[0].project_ids, ["project-a", "project-b"]);
     scoped_ping(&client, &host_rx, &host_tx, &principal, 6);
     std::fs::remove_dir(blocker).unwrap();
     host.hosting(HostingAction::Spaces(SpaceAction::SetProjects {
@@ -1142,7 +1121,14 @@ fn space_links_scope_members_survive_link_changes_and_revoke_until_repaired() {
         *project_ids = vec!["project-b".into()];
     }
     scoped_ping(&other_client, &host_rx, &host_tx, &other_principal, 11);
-    host.rename_space(&id, "Renamed".into()).unwrap();
+    space_act(
+        &host,
+        SpaceAction::Rename {
+            id: (&id).into(),
+            name: "Renamed".into(),
+        },
+    )
+    .unwrap();
     rejoin(&client);
     if let Principal::Space {
         space_name,
@@ -1156,11 +1142,17 @@ fn space_links_scope_members_survive_link_changes_and_revoke_until_repaired() {
         *space_name = "Renamed".into();
     }
     scoped_ping(&client, &host_rx, &host_tx, &principal, 8);
-    let moved_space = host.create_space("Moved".into()).unwrap();
+    let moved_space = create_space(&host, "Moved");
     let moved_invite = space_invite(&host, &moved_space);
     assert_eq!(pair(&moved_invite, &member), Err(PairError::AlreadyMember));
-    host.move_member(&member.endpoint_id().to_string(), &moved_space)
-        .unwrap();
+    space_act(
+        &host,
+        SpaceAction::MoveMember {
+            device_id: (&member.endpoint_id().to_string()).into(),
+            space_id: (&moved_space).into(),
+        },
+    )
+    .unwrap();
     rejoin(&client);
     if let Principal::Space {
         space_id,
@@ -1178,12 +1170,18 @@ fn space_links_scope_members_survive_link_changes_and_revoke_until_repaired() {
         project_ids.clear();
     }
     scoped_ping(&client, &host_rx, &host_tx, &principal, 9);
-    host.delete_space(&id).unwrap();
+    space_act(&host, SpaceAction::Delete { id: (&id).into() }).unwrap();
     wait_state(&other_client, unpaired);
     other_client.to_host.close();
     scoped_ping(&client, &host_rx, &host_tx, &principal, 12);
     assert_stayed_connected(&client);
-    host.delete_space(&moved_space).unwrap();
+    space_act(
+        &host,
+        SpaceAction::Delete {
+            id: (&moved_space).into(),
+        },
+    )
+    .unwrap();
 
     wait_state(&client, unpaired);
     assert_eq!(host.devices().len(), 1);
@@ -1199,7 +1197,7 @@ fn space_links_scope_members_survive_link_changes_and_revoke_until_repaired() {
 #[test]
 fn legacy_devices_migrate_to_full_and_v3_missing_or_invalid_access_fails_closed() {
     use tcode_traverse::identity::{DeviceGrant, HOST_FILE, HostIdentity};
-    let dir = TestDir::new("spaces-migration");
+    let dir = dir("spaces-migration");
     let key = iroh::SecretKey::generate();
     let key_hex: String = key
         .to_bytes()
@@ -1264,8 +1262,8 @@ const ORIGINAL_BYTES: usize = 4 * 1024 * 1024;
 fn originals_preserve_control_progress_bytes_and_cancelled_admission() {
     use tcode_client::HostLink;
     use tcode_protocol::{OriginalTarget, Query, QueryResponse};
-    let host_dir = TestDir::new("originals");
-    let device_dir = TestDir::new("original-device");
+    let host_dir = dir("originals");
+    let device_dir = dir("original-device");
     let bytes: Vec<_> = (0..ORIGINAL_BYTES)
         .map(|index| ((index * 17 + index / 257) % 251) as u8)
         .collect();
@@ -1340,8 +1338,8 @@ fn originals_preserve_control_progress_bytes_and_cancelled_admission() {
 fn revoked_project_original_never_completes() {
     use tcode_client::HostLink;
     use tcode_protocol::{HostingAction, OriginalTarget, SpaceAction};
-    let host_dir = TestDir::new("original-revoke");
-    let device_dir = TestDir::new("original-member");
+    let host_dir = dir("original-revoke");
+    let device_dir = dir("original-member");
     let bytes = vec![0x91; ORIGINAL_BYTES];
     let path = host_dir.0.join("original.png");
     std::fs::write(&path, &bytes).unwrap();
@@ -1354,8 +1352,14 @@ fn revoked_project_original_never_completes() {
         }))
         .unwrap();
     let space_id = created.created_space_id.unwrap();
-    host.set_space_projects(&space_id, vec![project_id])
-        .unwrap();
+    space_act(
+        &host,
+        SpaceAction::SetProjects {
+            id: (&space_id).into(),
+            project_ids: vec![project_id],
+        },
+    )
+    .unwrap();
     let device = device(&device_dir, "Member phone");
     let paired = pair(&space_invite(&host, &space_id), &device).unwrap();
     let transport = tcode_traverse::connect(&paired, &device);
@@ -1369,7 +1373,14 @@ fn revoked_project_original_never_completes() {
         let target = OriginalTarget::File { path };
         let mut transfer = link.read_original(target.clone());
         assert!(!transfer.read().await.unwrap().unwrap().is_empty());
-        host.set_space_projects(&space_id, Vec::new()).unwrap();
+        space_act(
+            &host,
+            SpaceAction::SetProjects {
+                id: (&space_id).into(),
+                project_ids: Vec::new(),
+            },
+        )
+        .unwrap();
         let result = loop {
             match transfer.read().await {
                 Ok(Some(_)) => {}

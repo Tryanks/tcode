@@ -324,79 +324,6 @@ impl TraverseHost {
         self.shared.revoke(id)
     }
 
-    pub fn spaces(&self) -> Vec<SpaceInfo> {
-        let addr = self.shared.snapshot();
-        let state = self.shared.state.lock().unwrap();
-        self.shared.spaces(&state, &addr)
-    }
-
-    pub fn create_space(&self, name: String) -> io::Result<String> {
-        self.shared
-            .space_action(SpaceAction::Create { name })
-            .map(|id| id.unwrap())
-    }
-
-    pub fn rename_space(&self, id: &str, name: String) -> io::Result<()> {
-        self.shared
-            .space_action(SpaceAction::Rename {
-                id: id.into(),
-                name,
-            })
-            .map(|_| ())
-    }
-
-    pub fn delete_space(&self, id: &str) -> io::Result<()> {
-        self.shared
-            .space_action(SpaceAction::Delete { id: id.into() })
-            .map(|_| ())
-    }
-
-    pub fn set_space_projects(&self, id: &str, project_ids: Vec<String>) -> io::Result<()> {
-        self.shared
-            .space_action(SpaceAction::SetProjects {
-                id: id.into(),
-                project_ids,
-            })
-            .map(|_| ())
-    }
-
-    pub fn regenerate_space_link(&self, id: &str) -> io::Result<()> {
-        self.shared
-            .space_action(SpaceAction::RegenerateLink { id: id.into() })
-            .map(|_| ())
-    }
-
-    pub fn set_space_link_enabled(&self, id: &str, enabled: bool) -> io::Result<()> {
-        self.shared
-            .space_action(SpaceAction::SetLinkEnabled {
-                id: id.into(),
-                enabled,
-            })
-            .map(|_| ())
-    }
-
-    pub fn space_link_url(&self, id: &str) -> Option<String> {
-        self.spaces().into_iter().find(|space| space.id == id)?.link
-    }
-
-    pub fn move_member(&self, device_id: &str, space_id: &str) -> io::Result<()> {
-        self.shared
-            .space_action(SpaceAction::MoveMember {
-                device_id: device_id.into(),
-                space_id: space_id.into(),
-            })
-            .map(|_| ())
-    }
-
-    pub fn remove_member(&self, device_id: &str, regenerate_link: bool) -> io::Result<()> {
-        self.shared
-            .space_action(SpaceAction::RemoveMember {
-                device_id: device_id.into(),
-                regenerate_link,
-            })
-            .map(|_| ())
-    }
-
     pub fn traverse_status(&self) -> Vec<TraverseSourceStatus> {
         self.shared.traverse_status()
     }
@@ -1097,18 +1024,15 @@ impl Shared {
         let mut created_space_id = None;
         match action {
             HostingAction::Spaces(action) => {
-                created_space_id = self.space_action(action).map_err(|error| ProtocolError {
-                    code: "space_update_failed".into(),
-                    message: error.to_string(),
+                created_space_id = self.space_action(action).map_err(|error| {
+                    ProtocolError::new("space_update_failed", error.to_string())
                 })?;
             }
             HostingAction::State => {}
             HostingAction::SetEnabled(enabled) => {
-                self.set_pairing_enabled(enabled)
-                    .map_err(|error| ProtocolError {
-                        code: "pairing_update_failed".into(),
-                        message: error.to_string(),
-                    })?;
+                self.set_pairing_enabled(enabled).map_err(|error| {
+                    ProtocolError::new("pairing_update_failed", error.to_string())
+                })?;
                 if enabled && self.allow_pairing {
                     self.mint();
                 }
@@ -1120,9 +1044,8 @@ impl Shared {
             }
             HostingAction::RevokeDevice(id) => self.revoke(&id).map_err(revoke_error)?,
             HostingAction::Group(action) => {
-                self.group_action(action).map_err(|error| ProtocolError {
-                    code: "group_update_failed".into(),
-                    message: error.to_string(),
+                self.group_action(action).map_err(|error| {
+                    ProtocolError::new("group_update_failed", error.to_string())
                 })?;
             }
         }

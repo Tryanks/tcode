@@ -110,12 +110,6 @@ impl IndexedLog {
         &self.timeline
     }
 
-    pub fn position_of(&self, entry_id: &str) -> Option<u64> {
-        self.entries()
-            .find(|(_, entry)| entry.id == entry_id)
-            .map(|(position, _)| position)
-    }
-
     fn at(&self, position: u64) -> impl Iterator<Item = (u64, &TimelineEntry)> {
         self.entries().filter(move |(at, _)| *at == position)
     }

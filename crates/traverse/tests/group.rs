@@ -1,66 +1,28 @@
-use std::path::PathBuf;
-
-use tcode_client::ConnectionState;
-use tcode_client::host::Transport;
+mod common;
+use common::{TestDir, next, silent_mux, start_host, up, wait_state};
 use tcode_client::pairing::{PairInvite, PairedHost, pair_url, parse_pair_url};
 use tcode_protocol::{GroupAction, HostingAction, HostingState};
-use tcode_traverse::{DeviceIdentity, HostConfig, HostMux, TraverseHost};
+use tcode_traverse::{DeviceIdentity, TraverseHost};
 
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(tag: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "tcode-group-{tag}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+fn dir(tag: &str) -> TestDir {
+    TestDir::new("tcode-group", tag)
 }
 
 struct Machine {
     host: TraverseHost,
-    _channels: (
-        async_channel::Receiver<tcode_client::attachment::AttachmentMessage>,
-        async_channel::Sender<String>,
-    ),
+    _channels: common::SilentChannels,
 }
 
 fn machine(dir: &TestDir, name: &str) -> Machine {
-    let (to_host, host_rx) =
-        async_channel::unbounded::<tcode_client::attachment::AttachmentMessage>();
-    let (host_tx, from_host) = async_channel::unbounded::<String>();
-    let host = TraverseHost::start(
-        HostMux::new(to_host, from_host),
-        HostConfig {
-            host_name: name.into(),
-            data_dir: dir.0.clone(),
-            traverse: Vec::new(),
-            pairing_enabled: true,
-            bind_port: None,
-        },
-    )
-    .unwrap();
+    let (mux, _channels) = silent_mux();
     Machine {
-        host,
-        _channels: (host_rx, host_tx),
+        host: start_host(mux, dir, name, None),
+        _channels,
     }
 }
 
 fn device(dir: &TestDir, name: &str) -> DeviceIdentity {
-    let device = DeviceIdentity::load_or_create(&dir.0).unwrap();
-    device.set_details(name.into(), None);
+    let device = common::device(dir, name);
     device.set_lan_options(tcode_traverse::lan::LanOptions {
         browse: tcode_traverse::lan::Browse::Off,
         multicast_lock: None,
@@ -85,9 +47,7 @@ fn invitation(machine: &Machine) -> String {
 
 fn pair(link: &str, device: &DeviceIdentity) -> PairedHost {
     let invite: PairInvite = parse_pair_url(link).unwrap();
-    let paired =
-        tcode_traverse::pair_blocking(&invite, Some(std::net::Ipv4Addr::LOCALHOST.into()), device)
-            .unwrap();
+    let paired = common::pair_local(&invite, device).unwrap();
     tcode_traverse::hosts::update_hosts(device.data_dir(), |hosts| {
         tcode_client::pairing::remember_host(hosts, paired.clone());
     })
@@ -104,10 +64,6 @@ fn saved(device: &DeviceIdentity, machine: &Machine) -> PairedHost {
         .unwrap_or_else(|| panic!("{id} is not saved"))
 }
 
-fn next<T>(channel: &async_channel::Receiver<T>) -> Option<T> {
-    channel.recv_blocking().ok()
-}
-
 fn eventually(machine: &Machine, what: &str, check: impl Fn() -> bool) {
     let changes = machine.host.hosting_events();
     while !check() {
@@ -120,32 +76,14 @@ fn admits(machine: &Machine, device: &DeviceIdentity) -> bool {
     machine.host.devices().iter().any(|record| record.id == id)
 }
 
-fn wait_state(transport: &Transport, wanted: impl Fn(&ConnectionState) -> bool) {
-    let mut seen = Vec::new();
-    while let Some(state) = next(&transport.state) {
-        if wanted(&state) {
-            return;
-        }
-        seen.push(state);
-    }
-    panic!("did not observe the wanted state; saw {seen:?}");
-}
-
-fn up(state: &ConnectionState) -> bool {
-    matches!(
-        state,
-        ConnectionState::Syncing { .. } | ConnectionState::Connected { .. }
-    )
-}
-
 #[test]
 fn a_device_paired_with_one_member_reaches_every_member_and_outlives_the_first() {
-    let headless_dir = TestDir::new("headless");
+    let headless_dir = dir("headless");
     let headless = machine(&headless_dir, "Docker");
-    let desktop_dir = TestDir::new("desktop");
+    let desktop_dir = dir("desktop");
     let window = device(&desktop_dir, "Desktop window");
     let desktop = machine(&desktop_dir, "Desktop");
-    let early_dir = TestDir::new("early");
+    let early_dir = dir("early");
     let early = device(&early_dir, "Early phone");
     pair(&invitation(&headless), &early);
     let outstanding = parse_pair_url(&invitation(&headless)).unwrap();
@@ -210,7 +148,7 @@ fn a_device_paired_with_one_member_reaches_every_member_and_outlives_the_first()
     wait_state(&client, up);
     client.to_host.close();
 
-    let phone_dir = TestDir::new("phone");
+    let phone_dir = dir("phone");
     let phone = device(&phone_dir, "Phone");
     let paired = pair(&invitation(&desktop), &phone);
     assert_eq!(paired.name, "Desktop");
@@ -240,7 +178,7 @@ fn a_device_paired_with_one_member_reaches_every_member_and_outlives_the_first()
     wait_state(&to_desktop, up);
     to_desktop.to_host.close();
 
-    let second_dir = TestDir::new("second-phone");
+    let second_dir = dir("second-phone");
     let second = device(&second_dir, "Second phone");
     pair(&invitation(&desktop), &second);
     assert!(admits(&desktop, &second));

@@ -1,8 +1,8 @@
+mod common;
 #[path = "common/host.rs"]
 mod real_host;
 
-use std::path::PathBuf;
-
+use common::{TestDir, start_host, up, wait_state};
 use serde_json::Value;
 use tcode_client::ConnectionState;
 use tcode_client::host::Transport;
@@ -13,29 +13,10 @@ use tcode_protocol::{
     MachineResponse, PROTOCOL_VERSION, ProtocolError,
 };
 use tcode_traverse::wire::{self, ClientLine, DeviceClaim, HelloRejection, HostLine};
-use tcode_traverse::{DeviceIdentity, HostConfig, HostMux, TraverseHost};
+use tcode_traverse::{DeviceIdentity, HostMux, TraverseHost};
 
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(tag: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "tcode-machines-{tag}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+fn dir(tag: &str) -> TestDir {
+    TestDir::new("tcode-machines", tag)
 }
 
 struct Machine {
@@ -57,17 +38,7 @@ impl Machine {
             |_| {},
         );
         let mux = mux.with_machine_link(link.clone());
-        let host = TraverseHost::start(
-            mux.clone(),
-            HostConfig {
-                host_name: name.into(),
-                data_dir: dir.0.clone(),
-                traverse: Vec::new(),
-                pairing_enabled: true,
-                bind_port: None,
-            },
-        )
-        .unwrap();
+        let host = start_host(mux.clone(), dir, name, None);
         Self {
             host: Some(host),
             runtime: Some(runtime),
@@ -214,8 +185,8 @@ fn pong() -> HostLine {
 
 #[test]
 fn only_the_group_s_machines_open_machine_streams_and_they_open_nothing_else() {
-    let a_dir = TestDir::new("admit-a");
-    let b_dir = TestDir::new("admit-b");
+    let a_dir = dir("admit-a");
+    let b_dir = dir("admit-b");
     let a = Machine::start(&a_dir, "Desk");
     let mut b = Machine::start(&b_dir, "Laptop");
     join(&a, &b);
@@ -339,8 +310,8 @@ fn passes(result: Result<MachineResponse, ProtocolError>) -> bool {
 #[test]
 fn a_machine_s_switches_gate_threads_and_projects_replies_always_come_back_and_a_label_reaches_every_member()
  {
-    let a_dir = TestDir::new("gate-a");
-    let b_dir = TestDir::new("gate-b");
+    let a_dir = dir("gate-a");
+    let b_dir = dir("gate-b");
     let a = Machine::start(&a_dir, "Desk");
     let b = Machine::start(&b_dir, "Laptop");
     join(&a, &b);
@@ -418,8 +389,7 @@ fn a_machine_s_switches_gate_threads_and_projects_replies_always_come_back_and_a
 }
 
 fn device(dir: &TestDir, name: &str) -> DeviceIdentity {
-    let device = DeviceIdentity::load_or_create(&dir.0).unwrap();
-    device.set_details(name.into(), None);
+    let device = common::device(dir, name);
     device.set_lan_options(tcode_traverse::lan::LanOptions {
         browse: tcode_traverse::lan::Browse::Off,
         multicast_lock: None,
@@ -429,26 +399,7 @@ fn device(dir: &TestDir, name: &str) -> DeviceIdentity {
 
 fn pair(machine: &Machine, device: &DeviceIdentity) -> PairedHost {
     let invite = parse_pair_url(&machine.host().new_invitation().url()).unwrap();
-    tcode_traverse::pair_blocking(&invite, Some(std::net::Ipv4Addr::LOCALHOST.into()), device)
-        .unwrap()
-}
-
-fn wait_state(transport: &Transport, wanted: impl Fn(&ConnectionState) -> bool) {
-    let mut seen = Vec::new();
-    while let Ok(state) = transport.state.recv_blocking() {
-        if wanted(&state) {
-            return;
-        }
-        seen.push(state);
-    }
-    panic!("did not observe the wanted state; saw {seen:?}");
-}
-
-fn up(state: &ConnectionState) -> bool {
-    matches!(
-        state,
-        ConnectionState::Syncing { .. } | ConnectionState::Connected { .. }
-    )
+    common::pair_local(&invite, device).unwrap()
 }
 
 fn ask(transport: &Transport, id: u64, payload: Value) -> Value {
@@ -480,9 +431,9 @@ fn command_accepted(transport: &Transport, id: u64) -> bool {
 
 #[test]
 fn a_device_connected_before_view_only_comes_back_unable_to_change_anything() {
-    let dir = TestDir::new("view");
-    let desk = Machine::start(&dir, "Desk");
-    let phone_dir = TestDir::new("view-phone");
+    let desk_dir = dir("view");
+    let desk = Machine::start(&desk_dir, "Desk");
+    let phone_dir = dir("view-phone");
     let phone = device(&phone_dir, "Phone");
     let saved = pair(&desk, &phone);
     desk.group(GroupAction::Create {

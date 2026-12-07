@@ -14,10 +14,7 @@ use super::*;
 const PROBE_BUDGET: Duration = Duration::from_secs(5);
 
 fn error(code: &str, message: impl Into<String>) -> ProtocolError {
-    ProtocolError {
-        code: code.into(),
-        message: message.into(),
-    }
+    ProtocolError::new(code, message)
 }
 
 fn host_gone() -> ProtocolError {
