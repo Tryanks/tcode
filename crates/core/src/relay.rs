@@ -439,51 +439,14 @@ pub(crate) fn truncate_chars(value: &str, limit: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use agent::test_support::{ev, item};
+    use agent::{ItemStatus, TurnStatus};
     use std::path::Path;
 
-    use agent::{AgentEvent, ItemContent, ItemStatus, ThreadItem, TurnStatus};
-
-    use super::*;
-
-    fn item(id: &str, content: ItemContent) -> AgentEvent {
-        AgentEvent::ItemCompleted(ThreadItem {
-            id: id.into(),
-            parent_item_id: None,
-            content,
-        })
-    }
-
-    fn user(id: &str, text: &str) -> AgentEvent {
-        item(
-            id,
-            ItemContent::UserMessage {
-                text: text.into(),
-                attachments: Vec::new(),
-            },
-        )
-    }
-
-    fn assistant(id: &str, text: &str) -> AgentEvent {
-        item(
-            id,
-            ItemContent::AssistantMessage {
-                text: text.into(),
-                summarized: false,
-            },
-        )
-    }
-
-    fn completed(id: &str) -> AgentEvent {
-        AgentEvent::TurnCompleted {
-            turn_id: id.into(),
-            status: TurnStatus::Completed,
-            usage: None,
-        }
-    }
-
-    fn render(timeline: &Timeline, max_chars: usize) -> String {
+    fn render(tl: &Timeline, max_chars: usize) -> String {
         render_relay_transcript(
-            timeline,
+            tl,
             Path::new("/work/project"),
             ProviderKind::ClaudeCode,
             Some("opus"),
@@ -493,117 +456,104 @@ mod tests {
 
     #[test]
     fn transcript_preserves_turn_and_message_order() {
-        let timeline = Timeline::fold_events([
-            user("u1", "first request"),
-            assistant("a1", "first answer"),
-            completed("t1"),
-            user("u2", "second request"),
-            assistant("a2", "second answer"),
-            completed("t2"),
+        let tl = Timeline::fold_events([
+            ev::user("u1", "first request"),
+            ev::assistant("a1", "first answer"),
+            ev::turn_done("t1"),
+            ev::user("u2", "second request"),
+            ev::assistant("a2", "second answer"),
+            ev::turn_done("t2"),
         ]);
-
-        let transcript = render(&timeline, 60_000);
-        let positions = [
+        let t = render(&tl, 60_000);
+        let pos = [
             "first request",
             "first answer",
             "second request",
             "second answer",
         ]
-        .map(|needle| transcript.find(needle).unwrap());
-        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
-        assert!(transcript.contains("Original provider/model: Claude Code / opus"));
-        assert!(transcript.contains("Completed turns: 2"));
+        .map(|s| t.find(s).unwrap());
+        assert!(pos.windows(2).all(|p| p[0] < p[1]));
+        assert!(
+            t.contains("Original provider/model: Claude Code / opus")
+                && t.contains("Completed turns: 2")
+        );
     }
 
     #[test]
     fn work_activity_is_compacted_to_one_line_with_error_outcome() {
-        let timeline = Timeline::fold_events([
-            user("u1", "run it"),
-            item(
+        let tl = Timeline::fold_events([
+            ev::user("u1", "run it"),
+            ev::completed(item::tool(
                 "tool",
-                ItemContent::ToolCall {
-                    image_reads: Vec::new(),
-                    name: "read_file".into(),
-                    input: serde_json::json!({"path": "src/main.rs"}),
-                    output: Some("line one\nline two".into()),
-                    status: ItemStatus::Completed,
-                    family: None,
-                },
-            ),
-            item(
+                "read_file",
+                serde_json::json!({"path": "src/main.rs"}),
+                Some("line one\nline two"),
+                ItemStatus::Completed,
+            )),
+            ev::completed(item::tool(
                 "failed",
-                ItemContent::ToolCall {
-                    image_reads: Vec::new(),
-                    name: "build".into(),
-                    input: serde_json::json!({"target": "workspace"}),
-                    output: Some("compiler error\nmore detail".into()),
-                    status: ItemStatus::Failed,
-                    family: None,
-                },
-            ),
-            completed("t1"),
+                "build",
+                serde_json::json!({"target": "workspace"}),
+                Some("compiler error\nmore detail"),
+                ItemStatus::Failed,
+            )),
+            ev::turn_done("t1"),
         ]);
-
-        let transcript = render(&timeline, 60_000);
-        assert!(transcript.contains("`read_file` — src/main.rs — line one line two"));
-        assert!(transcript.contains("`build` — workspace — failed: compiler error more detail"));
-        assert!(!transcript.contains("line one\nline two"));
+        let t = render(&tl, 60_000);
+        assert!(t.contains("`read_file` — src/main.rs — line one line two"));
+        assert!(t.contains("`build` — workspace — failed: compiler error more detail"));
+        assert!(!t.contains("line one\nline two"));
     }
 
     #[test]
     fn oversized_transcript_keeps_first_user_and_recent_turns() {
         let huge = "middle ".repeat(2_000);
-        let timeline = Timeline::fold_events([
-            user("u1", "keep this first request"),
-            assistant("a1", "old answer"),
-            completed("t1"),
-            user("u2", "middle request"),
-            assistant("a2", &huge),
-            completed("t2"),
-            user("u3", "keep this recent request"),
-            assistant("a3", "keep this recent answer"),
-            completed("t3"),
+        let tl = Timeline::fold_events([
+            ev::user("u1", "keep this first request"),
+            ev::assistant("a1", "old answer"),
+            ev::turn_done("t1"),
+            ev::user("u2", "middle request"),
+            ev::assistant("a2", &huge),
+            ev::turn_done("t2"),
+            ev::user("u3", "keep this recent request"),
+            ev::assistant("a3", "keep this recent answer"),
+            ev::turn_done("t3"),
         ]);
-
-        let transcript = render(&timeline, 1_000);
-        assert!(transcript.chars().count() <= 1_000);
-        assert!(transcript.contains("keep this first request"));
-        assert!(transcript.contains("keep this recent request"));
-        assert!(transcript.contains("keep this recent answer"));
-        assert!(transcript.contains("[... 2 earlier turns elided ...]"));
-        assert!(!transcript.contains("middle request"));
+        let t = render(&tl, 1_000);
+        assert!(t.chars().count() <= 1_000);
+        assert!(
+            t.contains("keep this first request")
+                && t.contains("keep this recent request")
+                && t.contains("keep this recent answer")
+        );
+        assert!(t.contains("[... 2 earlier turns elided ...]") && !t.contains("middle request"));
     }
 
     #[test]
     fn an_unfinished_turn_with_provider_work_is_relayed_with_a_note() {
-        let started = AgentEvent::TurnStarted {
-            turn_id: "t1".into(),
-        };
         let running = Timeline::fold_events([
-            started.clone(),
-            user("u1", "compare them"),
-            assistant("a1", "They differ in"),
+            ev::turn_started("t1"),
+            ev::user("u1", "compare them"),
+            ev::assistant("a1", "They differ in"),
         ]);
         assert!(has_meaningful_history(&running));
-        let transcript = render(&running, 60_000);
-        assert!(transcript.contains("They differ in"));
-        assert!(transcript.contains("still running when the conversation was handed over"));
+        let t = render(&running, 60_000);
+        assert!(
+            t.contains("They differ in")
+                && t.contains("still running when the conversation was handed over")
+        );
 
         let interrupted = Timeline::fold_events([
-            started.clone(),
-            user("u1", "compare them"),
-            assistant("a1", "They differ in"),
-            AgentEvent::TurnCompleted {
-                turn_id: "t1".into(),
-                status: TurnStatus::Interrupted,
-                usage: None,
-            },
+            ev::turn_started("t1"),
+            ev::user("u1", "compare them"),
+            ev::assistant("a1", "They differ in"),
+            ev::turn_end("t1", TurnStatus::Interrupted),
         ]);
         assert!(has_meaningful_history(&interrupted));
         assert!(render(&interrupted, 60_000).contains("interrupted before it completed"));
 
-        let opening = Timeline::fold_events([started, user("u1", "compare them")]);
-        assert!(!has_meaningful_history(&opening));
-        assert_eq!(render(&opening, 60_000), "");
+        let opening =
+            Timeline::fold_events([ev::turn_started("t1"), ev::user("u1", "compare them")]);
+        assert!(!has_meaningful_history(&opening) && render(&opening, 60_000).is_empty());
     }
 }

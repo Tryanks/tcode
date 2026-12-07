@@ -289,6 +289,8 @@ pub fn automatic_settlement_due(
 mod tests {
     use super::*;
     use crate::project::SettledOverride;
+    use crate::test_support::{meta, pr_link, stored};
+    use agent::test_support::ev;
 
     fn automatic_settlement_at(
         meta: &SessionMeta,
@@ -303,17 +305,90 @@ mod tests {
             .map(|due| due.activity_at)
     }
 
+    const HOUR: u64 = 3_600_000;
+    const NOW: u64 = 1_790_000_000_000;
+
+    fn msg(origin: MessageOrigin, ts: u64) -> StoredEvent {
+        StoredEvent {
+            origin: Some(origin),
+            ..stored(ts, ev::user(&format!("message-{ts}"), "Sample request"))
+        }
+    }
+
+    fn run(start: u64, end: u64) -> [StoredEvent; 2] {
+        let tid = format!("turn-{start}");
+        [
+            stored(start, ev::turn_started(&tid)),
+            stored(end, ev::turn_done(&tid)),
+        ]
+    }
+
+    fn worked() -> Vec<StoredEvent> {
+        let mut r = vec![msg(MessageOrigin::Human, NOW - 5 * HOUR)];
+        r.extend(run(NOW - 5 * HOUR + 1, NOW - 4 * HOUR));
+        r
+    }
+
+    fn thread(links: &[Option<(PullRequestState, Option<u64>)>]) -> SessionMeta {
+        let mut m = meta("t", agent::ProviderKind::Codex, None);
+        m.created_at = (NOW - 10 * HOUR) / 1000;
+        for (i, link) in links.iter().enumerate() {
+            let n = i as u64 + 1;
+            let mut l = pr_link(
+                "sample/project",
+                n,
+                link.map_or(PullRequestState::Open, |(s, _)| s),
+            );
+            l.source = crate::pull_request::PullRequestSource::Agent;
+            l.snapshot = link.map(|(state, at)| {
+                let ts = at.map(|t| {
+                    chrono::DateTime::from_timestamp_millis(t as i64)
+                        .unwrap()
+                        .to_rfc3339()
+                });
+                let mut s = l.snapshot.unwrap();
+                s.state = state;
+                s.title = format!("Change {n}");
+                s.head_branch = format!("change-{n}");
+                s.updated_at = Some("2026-10-08T00:00:00Z".into());
+                s.closed_at = ts.clone();
+                s.merged_at = (state == PullRequestState::Merged).then_some(ts).flatten();
+                s.mergeability = crate::pull_request::Mergeability::Unknown;
+                s
+            });
+            m.pull_requests.push(l);
+        }
+        m
+    }
+
+    fn settle_at(
+        meta: &SessionMeta,
+        records: &[StoredEvent],
+        now: u64,
+        on_merge: bool,
+    ) -> Option<u64> {
+        let activity = ThreadActivity::fold_stored(records, false);
+        automatic_settlement_at(
+            meta,
+            &activity,
+            SettlementBlockers::default(),
+            now,
+            Some(3.0),
+            on_merge,
+        )
+    }
+
     #[test]
     fn settlement_deadlines_include_future_inactivity_and_queued_turn_grace() {
-        let meta = thread(&[]);
-        let activity = ThreadActivity {
+        let m = thread(&[]);
+        let act = ThreadActivity {
             last_run_completed_at: Some(NOW - HOUR),
             ..Default::default()
         };
         assert_eq!(
             automatic_settlement_due(
-                &meta,
-                &activity,
+                &m,
+                &act,
                 SettlementBlockers::default(),
                 NOW,
                 Some(3.0),
@@ -347,37 +422,23 @@ mod tests {
 
     #[test]
     fn inactivity_settles_at_the_last_activity_unless_blocked() {
-        let meta = SessionMeta::new(agent::ProviderKind::Codex, "/sample".into(), None);
-        let activity = ThreadActivity {
+        let m = SessionMeta::new(agent::ProviderKind::Codex, "/sample".into(), None);
+        let act = ThreadActivity {
             last_message_at: Some(100_000),
             last_run_completed_at: Some(90_000),
             ..Default::default()
         };
         let three_days = 3 * 86_400_000;
-        let settle = |meta: &SessionMeta, activity: &ThreadActivity, blockers, now| {
-            automatic_settlement_at(meta, activity, blockers, now, Some(3.0), true)
+        let settle = |m: &SessionMeta, a: &ThreadActivity, b, now| {
+            automatic_settlement_at(m, a, b, now, Some(3.0), true)
         };
-        let blockers = SettlementBlockers::default();
-        assert_eq!(
-            settle(&meta, &activity, blockers, 100_000 + three_days + 1),
-            Some(100_000)
-        );
-        assert_eq!(
-            settle(&meta, &activity, blockers, 100_000 + three_days),
-            None,
-            "strictly older than the window"
-        );
+        let b = SettlementBlockers::default();
+        assert_eq!(settle(&m, &act, b, 100_000 + three_days + 1), Some(100_000));
+        assert_eq!(settle(&m, &act, b, 100_000 + three_days), None);
         let now = 100_000 + three_days + 1;
-        assert_eq!(
-            automatic_settlement_at(&meta, &activity, blockers, now, None, true),
-            None,
-            "never"
-        );
-        assert_eq!(
-            settle(&meta, &ThreadActivity::default(), blockers, now),
-            None,
-            "no activity never ages"
-        );
+        assert_eq!(automatic_settlement_at(&m, &act, b, now, None, true), None);
+        assert_eq!(settle(&m, &ThreadActivity::default(), b, now), None);
+
         for blocker in [
             "archived",
             "active",
@@ -398,7 +459,7 @@ mod tests {
             "parked",
             "dismissed",
         ] {
-            let mut blocked = meta.clone();
+            let mut blocked = m.clone();
             match blocker {
                 "archived" => blocked.archived_at = Some(1),
                 "active" => blocked.settled_override = Some(SettledOverride::Active),
@@ -427,166 +488,28 @@ mod tests {
                 scheduled_wake: blocker == "wake",
                 pending_agent_message: blocker == "agent message",
             };
-            assert_eq!(
-                settle(&blocked, &activity, blockers, now),
-                None,
-                "{blocker}"
-            );
+            assert_eq!(settle(&blocked, &act, blockers, now), None, "{blocker}");
         }
-        let mut dismissed_earlier = meta.clone();
+        let mut dismissed_earlier = m.clone();
         dismissed_earlier.settle_suggestion_dismissed_at = Some(99);
-        assert_eq!(
-            settle(&dismissed_earlier, &activity, blockers, now),
-            Some(100_000),
-            "activity after a dismissed suggestion ends the dismissal"
-        );
-    }
-
-    const HOUR: u64 = 3_600_000;
-    const NOW: u64 = 1_790_000_000_000;
-
-    fn record(origin: Option<MessageOrigin>, ts: u64, event: AgentEvent) -> StoredEvent {
-        StoredEvent {
-            origin,
-            author: None,
-            ts: Some(ts),
-            event,
-            elided: None,
-        }
-    }
-
-    fn message(origin: MessageOrigin, ts: u64) -> StoredEvent {
-        record(
-            Some(origin),
-            ts,
-            AgentEvent::ItemCompleted(ThreadItem {
-                id: format!("message-{ts}"),
-                parent_item_id: None,
-                content: ItemContent::UserMessage {
-                    text: "Sample request".into(),
-                    attachments: vec![],
-                },
-            }),
-        )
-    }
-
-    fn run(started: u64, completed: u64) -> [StoredEvent; 2] {
-        [
-            record(
-                None,
-                started,
-                AgentEvent::TurnStarted {
-                    turn_id: format!("turn-{started}"),
-                },
-            ),
-            record(
-                None,
-                completed,
-                AgentEvent::TurnCompleted {
-                    turn_id: format!("turn-{started}"),
-                    status: TurnStatus::Completed,
-                    usage: None,
-                },
-            ),
-        ]
-    }
-
-    fn worked() -> Vec<StoredEvent> {
-        let mut records = vec![message(MessageOrigin::Human, NOW - 5 * HOUR)];
-        records.extend(run(NOW - 5 * HOUR + 1, NOW - 4 * HOUR));
-        records
-    }
-
-    fn thread(links: &[Option<(PullRequestState, Option<u64>)>]) -> SessionMeta {
-        use crate::pull_request::{
-            Mergeability, PullRequestKey, PullRequestSnapshot, PullRequestSource, link_pull_request,
-        };
-        let mut meta = SessionMeta::new(agent::ProviderKind::Codex, "/sample".into(), None);
-        meta.created_at = (NOW - 10 * HOUR) / 1000;
-        for (index, link) in links.iter().enumerate() {
-            let number = index as u64 + 1;
-            link_pull_request(
-                &mut meta.pull_requests,
-                PullRequestKey::new("github.com", "sample/project", number),
-                format!("https://github.com/sample/project/pull/{number}"),
-                PullRequestSource::Agent,
-                1,
-                true,
-            );
-            meta.pull_requests[index].snapshot = link.map(|(state, at)| {
-                let at = at.map(|at| {
-                    chrono::DateTime::from_timestamp_millis(at as i64)
-                        .unwrap()
-                        .to_rfc3339()
-                });
-                PullRequestSnapshot {
-                    state,
-                    title: format!("Change {number}"),
-                    head_branch: format!("change-{number}"),
-                    base_branch: "main".into(),
-                    is_draft: false,
-                    updated_at: Some("2026-10-08T00:00:00Z".into()),
-                    synced_at: 1,
-                    closed_at: at.clone(),
-                    merged_at: (state == PullRequestState::Merged).then_some(at).flatten(),
-                    author: None,
-                    additions: Some(1),
-                    deletions: Some(1),
-                    changed_files: Some(1),
-                    review_decision: None,
-                    checks_state: None,
-                    mergeability: Mergeability::Unknown,
-                }
-            });
-        }
-        meta
-    }
-
-    fn settle_at(
-        meta: &SessionMeta,
-        records: &[StoredEvent],
-        now: u64,
-        on_merge: bool,
-    ) -> Option<u64> {
-        let activity = ThreadActivity::fold_stored(records, false);
-        automatic_settlement_at(
-            meta,
-            &activity,
-            SettlementBlockers::default(),
-            now,
-            Some(3.0),
-            on_merge,
-        )
+        assert_eq!(settle(&dismissed_earlier, &act, b, now), Some(100_000));
     }
 
     #[test]
     fn the_latest_terminal_pull_request_settles_at_the_last_activity() {
         use PullRequestState::{Closed, Merged, Open};
         let records = worked();
-        let aged = NOW + 3 * 86_400_000;
-        let worked_at = Some(NOW - 4 * HOUR);
+        let (aged, worked_at) = (NOW + 3 * 86_400_000, Some(NOW - 4 * HOUR));
         let merged = thread(&[Some((Merged, Some(NOW - 3 * HOUR)))]);
         assert_eq!(settle_at(&merged, &records, NOW, true), worked_at);
-        assert_eq!(
-            settle_at(&merged, &records, NOW, false),
-            None,
-            "a merge settles only with the merge setting"
-        );
-        assert_eq!(
-            settle_at(&merged, &records, aged, false),
-            worked_at,
-            "inactivity still settles"
-        );
+        assert_eq!(settle_at(&merged, &records, NOW, false), None);
+        assert_eq!(settle_at(&merged, &records, aged, false), worked_at);
         let mut pinned = merged.clone();
         pinned.pinned_at = Some(1);
-        assert_eq!(settle_at(&pinned, &records, NOW, true), None, "pinned");
+        assert_eq!(settle_at(&pinned, &records, NOW, true), None);
         let closed = thread(&[Some((Closed, Some(NOW - 3 * HOUR)))]);
         assert_eq!(settle_at(&closed, &records, NOW, false), worked_at);
-        assert_eq!(
-            settle_at(&closed, &[], NOW, false),
-            Some(NOW - 10 * HOUR),
-            "a thread that never ran settles at its creation"
-        );
+        assert_eq!(settle_at(&closed, &[], NOW, false), Some(NOW - 10 * HOUR));
         for (blocking, label) in [
             (
                 thread(&[Some((Closed, Some(NOW - 3 * HOUR))), Some((Open, None))]),
@@ -597,30 +520,29 @@ mod tests {
                 "unsynced",
             ),
         ] {
-            assert_eq!(settle_at(&blocking, &records, NOW, true), None, "{label}");
             assert_eq!(
-                settle_at(&blocking, &records, aged, true),
-                None,
-                "an {label} link blocks inactivity too"
+                (
+                    settle_at(&blocking, &records, NOW, true),
+                    settle_at(&blocking, &records, aged, true)
+                ),
+                (None, None),
+                "{label}"
             );
         }
         let mut dismissed = thread(&[Some((Closed, Some(NOW - 3 * HOUR))), Some((Open, None))]);
         let key = dismissed.pull_requests[1].key.clone();
         crate::pull_request::unlink_pull_request(&mut dismissed.pull_requests, &key);
-        assert_eq!(
-            settle_at(&dismissed, &records, NOW, true),
-            worked_at,
-            "an unlinked pull request is not a link"
-        );
-        let latest_merged = thread(&[
+        assert_eq!(settle_at(&dismissed, &records, NOW, true), worked_at);
+        let latest = thread(&[
             Some((Closed, Some(NOW - 4 * HOUR + 1))),
             Some((Merged, Some(NOW - 3 * HOUR))),
         ]);
-        assert_eq!(settle_at(&latest_merged, &records, NOW, true), worked_at);
         assert_eq!(
-            settle_at(&latest_merged, &records, NOW, false),
-            None,
-            "an older closed link does not stand in for the latest merged one"
+            (
+                settle_at(&latest, &records, NOW, true),
+                settle_at(&latest, &records, NOW, false)
+            ),
+            (worked_at, None)
         );
     }
 
@@ -628,12 +550,12 @@ mod tests {
     fn only_a_later_human_message_keeps_a_terminal_pull_request_open() {
         let closed = thread(&[Some((PullRequestState::Closed, Some(NOW - 3 * HOUR)))]);
         let mut resumed = worked();
-        resumed.push(message(MessageOrigin::Human, NOW - 2 * HOUR));
+        resumed.push(msg(MessageOrigin::Human, NOW - 2 * HOUR));
         resumed.extend(run(NOW - 2 * HOUR + 1, NOW - HOUR));
         assert_eq!(settle_at(&closed, &resumed, NOW, true), None);
         for origin in [MessageOrigin::Agent, MessageOrigin::Server] {
             let mut woken = worked();
-            woken.push(message(origin, NOW - 2 * HOUR));
+            woken.push(msg(origin, NOW - 2 * HOUR));
             woken.extend(run(NOW - 2 * HOUR + 1, NOW - HOUR));
             assert_eq!(
                 settle_at(&closed, &woken, NOW, true),
@@ -647,31 +569,23 @@ mod tests {
     fn a_fresh_user_message_holds_settlement_until_a_run_takes_it() {
         let closed = thread(&[Some((PullRequestState::Closed, Some(NOW - 3 * HOUR)))]);
         let mut queued = worked();
-        queued.push(message(MessageOrigin::Server, NOW - 60_000));
+        queued.push(msg(MessageOrigin::Server, NOW - 60_000));
         assert_eq!(settle_at(&closed, &queued, NOW, true), None);
         assert_eq!(
             settle_at(&closed, &queued, NOW + 61_000, true),
-            Some(NOW - 60_000),
-            "the grace lasts two minutes"
+            Some(NOW - 60_000)
         );
         let mut started = queued.clone();
-        started.push(record(
-            None,
-            NOW - 30_000,
-            AgentEvent::TurnStarted {
-                turn_id: "taken".into(),
-            },
-        ));
+        started.push(stored(NOW - 30_000, ev::turn_started("taken")));
         assert_eq!(settle_at(&closed, &started, NOW, true), Some(NOW - 30_000));
         let mut failed = worked();
-        failed.push(record(
-            None,
+        failed.push(stored(
             NOW - 90_000,
             AgentEvent::ProviderStartFailed {
                 error: "sample failure".into(),
             },
         ));
-        failed.push(message(MessageOrigin::Agent, NOW - 60_000));
+        failed.push(msg(MessageOrigin::Agent, NOW - 60_000));
         assert_eq!(settle_at(&closed, &failed, NOW, true), Some(NOW - 60_000));
     }
 }

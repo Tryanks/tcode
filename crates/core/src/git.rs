@@ -470,11 +470,21 @@ mod tests {
         }
     }
 
-    #[test]
-    fn quick_action_selects_the_next_available_repository_operation() {
-        let clean = GitStatus {
+    fn clean(edit: impl FnOnce(&mut GitStatus)) -> GitStatus {
+        let mut s = GitStatus {
             has_working_tree_changes: false,
             ..dirty_upstream()
+        };
+        edit(&mut s);
+        s
+    }
+
+    #[test]
+    fn quick_action_selects_the_next_available_repository_operation() {
+        let dirty = |edit: fn(&mut GitStatus)| {
+            let mut s = dirty_upstream();
+            edit(&mut s);
+            s
         };
         for (label, status, action, hint) in [
             (
@@ -491,123 +501,80 @@ mod tests {
             ),
             (
                 "dirty untracked",
-                GitStatus {
-                    has_upstream: false,
-                    ..dirty_upstream()
-                },
+                dirty(|s| s.has_upstream = false),
                 GitAction::Commit,
                 None,
             ),
-            (
-                "ahead",
-                GitStatus {
-                    ahead: 2,
-                    ..clean.clone()
-                },
-                GitAction::Push,
-                None,
-            ),
-            (
-                "behind",
-                GitStatus {
-                    behind: 3,
-                    ..clean.clone()
-                },
-                GitAction::Pull,
-                None,
-            ),
+            ("ahead", clean(|s| s.ahead = 2), GitAction::Push, None),
+            ("behind", clean(|s| s.behind = 3), GitAction::Pull, None),
             (
                 "diverged",
-                GitStatus {
-                    ahead: 1,
-                    behind: 1,
-                    ..clean.clone()
-                },
+                clean(|s| {
+                    s.ahead = 1;
+                    s.behind = 1;
+                }),
                 GitAction::Pull,
                 Some(GitHint::Diverged),
             ),
             (
                 "publish",
-                GitStatus {
-                    has_upstream: false,
-                    ..clean.clone()
-                },
+                clean(|s| s.has_upstream = false),
                 GitAction::PublishBranch,
                 None,
             ),
             (
                 "no remote",
-                GitStatus {
-                    has_upstream: false,
-                    has_origin_remote: false,
-                    ..clean.clone()
-                },
+                clean(|s| {
+                    s.has_upstream = false;
+                    s.has_origin_remote = false;
+                }),
                 GitAction::Commit,
                 Some(GitHint::NoRemote),
             ),
             (
                 "detached",
-                GitStatus {
-                    detached: true,
-                    ..dirty_upstream()
-                },
+                dirty(|s| s.detached = true),
                 GitAction::Commit,
                 Some(GitHint::Detached),
             ),
             (
                 "initial dirty",
-                GitStatus {
-                    has_commits: false,
-                    ..dirty_upstream()
-                },
+                dirty(|s| s.has_commits = false),
                 GitAction::Commit,
                 None,
             ),
             (
                 "initial clean",
-                GitStatus {
-                    has_commits: false,
-                    ..clean.clone()
-                },
+                clean(|s| s.has_commits = false),
                 GitAction::Commit,
                 Some(GitHint::NoCommits),
             ),
             (
                 "up to date",
-                clean,
+                clean(|_| {}),
                 GitAction::Commit,
                 Some(GitHint::UpToDate),
             ),
         ] {
-            assert_eq!(
-                quick_action(&status, false),
-                QuickAction {
-                    action: hint.is_none().then_some(action),
-                    label: action,
-                    hint,
-                    disabled: hint.is_some(),
-                },
-                "{label}"
-            );
-            assert_eq!(
-                quick_action(&status, true),
-                QuickAction {
-                    action: None,
-                    label: GitAction::Commit,
-                    hint: Some(GitHint::InProgress),
-                    disabled: true,
-                },
-                "{label}: busy takes precedence"
-            );
+            let exp = QuickAction {
+                action: hint.is_none().then_some(action),
+                label: action,
+                hint,
+                disabled: hint.is_some(),
+            };
+            assert_eq!(quick_action(&status, false), exp, "{label}");
+            let busy = QuickAction {
+                action: None,
+                label: GitAction::Commit,
+                hint: Some(GitHint::InProgress),
+                disabled: true,
+            };
+            assert_eq!(quick_action(&status, true), busy, "{label}: busy");
         }
     }
 
     #[test]
     fn local_controls_offer_nothing_that_reaches_the_remote() {
-        let clean = GitStatus {
-            has_working_tree_changes: false,
-            ..dirty_upstream()
-        };
         for (label, status, action, hint) in [
             (
                 "dirty tracked",
@@ -617,10 +584,7 @@ mod tests {
             ),
             (
                 "ahead",
-                GitStatus {
-                    ahead: 2,
-                    ..clean.clone()
-                },
+                clean(|s| s.ahead = 2),
                 None,
                 Some(GitHint::NoChanges),
             ),
@@ -628,7 +592,7 @@ mod tests {
             let (quick, items) = local_controls(&status, false);
             assert_eq!((quick.action, quick.hint), (action, hint), "{label}");
             assert!(
-                items.iter().all(|item| !item.action.remote()),
+                items.iter().all(|i| !i.action.remote()),
                 "{label}: {items:?}"
             );
         }
@@ -636,12 +600,16 @@ mod tests {
 
     #[test]
     fn repository_menu_offers_applicable_actions_and_explains_unavailable_ones() {
-        let repo = GitStatus {
-            is_repo: true,
-            has_commits: true,
-            has_origin_remote: true,
-            branch: Some("main".into()),
-            ..Default::default()
+        let repo = |edit: fn(&mut GitStatus)| {
+            let mut s = GitStatus {
+                is_repo: true,
+                has_commits: true,
+                has_origin_remote: true,
+                branch: Some("main".into()),
+                ..Default::default()
+            };
+            edit(&mut s);
+            s
         };
         for (label, status, expected) in [
             (
@@ -651,7 +619,7 @@ mod tests {
             ),
             (
                 "unpublished",
-                repo.clone(),
+                repo(|_| {}),
                 vec![
                     (GitAction::Commit, true, Some(GitHint::NoChanges)),
                     (GitAction::Push, true, Some(GitHint::NoUpstream)),
@@ -660,12 +628,11 @@ mod tests {
             ),
             (
                 "dirty and ahead",
-                GitStatus {
-                    has_working_tree_changes: true,
-                    has_upstream: true,
-                    ahead: 2,
-                    ..repo.clone()
-                },
+                repo(|s| {
+                    s.has_working_tree_changes = true;
+                    s.has_upstream = true;
+                    s.ahead = 2;
+                }),
                 vec![
                     (GitAction::Commit, false, None),
                     (GitAction::Push, false, None),
@@ -674,11 +641,10 @@ mod tests {
             ),
             (
                 "behind",
-                GitStatus {
-                    has_upstream: true,
-                    behind: 2,
-                    ..repo.clone()
-                },
+                repo(|s| {
+                    s.has_upstream = true;
+                    s.behind = 2;
+                }),
                 vec![
                     (GitAction::Commit, true, Some(GitHint::NoChanges)),
                     (GitAction::Push, true, Some(GitHint::Behind)),
@@ -687,12 +653,11 @@ mod tests {
             ),
             (
                 "diverged",
-                GitStatus {
-                    has_upstream: true,
-                    ahead: 1,
-                    behind: 2,
-                    ..repo.clone()
-                },
+                repo(|s| {
+                    s.has_upstream = true;
+                    s.ahead = 1;
+                    s.behind = 2;
+                }),
                 vec![
                     (GitAction::Commit, true, Some(GitHint::NoChanges)),
                     (GitAction::Push, true, Some(GitHint::Diverged)),
@@ -701,11 +666,10 @@ mod tests {
             ),
             (
                 "detached",
-                GitStatus {
-                    detached: true,
-                    branch: None,
-                    ..repo
-                },
+                repo(|s| {
+                    s.detached = true;
+                    s.branch = None;
+                }),
                 vec![
                     (GitAction::Commit, true, Some(GitHint::Detached)),
                     (GitAction::Push, true, Some(GitHint::Detached)),
@@ -733,8 +697,8 @@ mod tests {
 
     #[test]
     fn commit_selection_distinguishes_all_some_and_no_files() {
-        let files = ["a.rs", "b.rs", "c.rs"].map(|path| GitFileEntry {
-            path: path.into(),
+        let files = ["a.rs", "b.rs", "c.rs"].map(|p| GitFileEntry {
+            path: p.into(),
             insertions: 0,
             deletions: 0,
         });

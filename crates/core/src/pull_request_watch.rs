@@ -512,10 +512,10 @@ mod tests {
         }
     }
     fn watch() -> PullRequestWatch {
-        let mut watch = PullRequestWatch::new(0);
-        watch.started_at = "2026-10-08T10:00:00.000Z".into();
-        watch.remarks_through = watch.started_at.clone();
-        watch
+        let mut w = PullRequestWatch::new(0);
+        w.started_at = "2026-10-08T10:00:00.000Z".into();
+        w.remarks_through = w.started_at.clone();
+        w
     }
     fn kinds(report: &WatchReport) -> Vec<WatchChangeKind> {
         report.changes.iter().map(WatchChange::kind).collect()
@@ -524,9 +524,9 @@ mod tests {
     #[test]
     fn required_gate_wakes_once_and_again_for_a_late_required_job() {
         use CheckStatus::*;
-        let mut watch = watch();
+        let mut w = watch();
         let first = evaluate(
-            &watch,
+            &w,
             &read(
                 "a",
                 vec![
@@ -538,15 +538,14 @@ mod tests {
         );
         assert_eq!(
             first.changes,
-            vec![WatchChange::ChecksPassed {
+            [WatchChange::ChecksPassed {
                 count: 1,
                 required: true
-            }],
-            "advisory work never holds the required gate"
+            }]
         );
-        watch = first.next;
+        w = first.next;
         let quiet = evaluate(
-            &watch,
+            &w,
             &read(
                 "a",
                 vec![
@@ -556,10 +555,10 @@ mod tests {
             ),
             None,
         );
-        assert!(quiet.changes.is_empty(), "an advisory job never re-wakes");
-        watch = quiet.next;
+        assert!(quiet.changes.is_empty());
+        w = quiet.next;
         let late = evaluate(
-            &watch,
+            &w,
             &read(
                 "a",
                 vec![
@@ -571,82 +570,74 @@ mod tests {
         );
         assert_eq!(
             late.changes,
-            vec![WatchChange::ChecksPassed {
+            [WatchChange::ChecksPassed {
                 count: 2,
                 required: true
-            }],
-            "a required job that first appears already passed is news"
+            }]
         );
     }
 
     #[test]
     fn failures_report_by_name_and_a_new_head_resets_them_without_waking() {
         use CheckStatus::*;
-        let mut watch = watch();
+        let mut w = watch();
         let failed = evaluate(
-            &watch,
+            &w,
             &read(
                 "a",
                 vec![check("test", Failure, None), check("slow", Pending, None)],
             ),
             None,
         );
-        assert_eq!(kinds(&failed), vec![WatchChangeKind::ChecksFailed]);
-        watch = failed.next;
+        assert_eq!(kinds(&failed), [WatchChangeKind::ChecksFailed]);
+        w = failed.next;
         assert!(
-            evaluate(&watch, &read("a", vec![check("test", Failure, None)]), None)
+            evaluate(&w, &read("a", vec![check("test", Failure, None)]), None)
                 .changes
-                .is_empty(),
-            "a failure is told once"
+                .is_empty()
         );
         assert!(
-            evaluate(&watch, &read("a", Vec::new()), None)
+            evaluate(&w, &read("a", Vec::new()), None)
                 .next
                 .failed_checks
-                .contains(&"test".to_owned()),
-            "an empty check read keeps what the agent was told"
+                .contains(&"test".to_owned())
         );
-        let pushed = evaluate(&watch, &read("b", vec![check("test", Pending, None)]), None);
-        assert!(pushed.changes.is_empty(), "a push alone is not news");
-        assert!(pushed.next.failed_checks.is_empty());
+        let pushed = evaluate(&w, &read("b", vec![check("test", Pending, None)]), None);
+        assert!(pushed.changes.is_empty() && pushed.next.failed_checks.is_empty());
         let rerun = evaluate(
             &pushed.next,
             &read("b", vec![check("test", Failure, None)]),
             None,
         );
-        assert_eq!(
-            kinds(&rerun),
-            vec![WatchChangeKind::ChecksFailed],
-            "the same check failing on the new head is reported again"
-        );
+        assert_eq!(kinds(&rerun), [WatchChangeKind::ChecksFailed]);
     }
 
     #[test]
     fn remarks_by_others_wake_once_including_same_second_and_edits() {
-        let watch = watch();
         let remarks = [
             remark("old", "reviewer", "2026-10-08T09:00:00Z", None),
             remark("mine", "TCODE-BOT", "2026-10-08T10:05:00Z", None),
             remark("a", "reviewer", "2026-10-08T10:05:00Z", None),
         ];
-        let first = evaluate(&watch, &read("a", Vec::new()), Some(&remarks));
+        let first = evaluate(&watch(), &read("a", Vec::new()), Some(&remarks));
         let WatchChange::Remarks(fresh) = &first.changes[0] else {
-            panic!("expected remarks: {:?}", first.changes);
+            panic!("expected remarks")
         };
         assert_eq!(
             fresh.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
-            vec!["a"],
-            "the viewer's own remark never wakes, even when the PR author is someone else"
+            ["a"]
         );
+
         let late = [
             remarks[2].clone(),
             remark("b", "reviewer", "2026-10-08T10:05:00Z", None),
         ];
         let second = evaluate(&first.next, &read("a", Vec::new()), Some(&late));
         let WatchChange::Remarks(fresh) = &second.changes[0] else {
-            panic!("expected the same-second arrival");
+            panic!("expected remarks")
         };
         assert_eq!(fresh[0].id, "b");
+
         let edited = [remark(
             "old",
             "summary-bot",
@@ -654,17 +645,15 @@ mod tests {
             Some("2026-10-08T10:07:00Z"),
         )];
         let third = evaluate(&second.next, &read("a", Vec::new()), Some(&edited));
-        assert_eq!(kinds(&third), vec![WatchChangeKind::NewComments]);
+        assert_eq!(kinds(&third), [WatchChangeKind::NewComments]);
         assert!(
             evaluate(&third.next, &read("a", Vec::new()), Some(&edited))
                 .changes
-                .is_empty(),
-            "an edit wakes once"
+                .is_empty()
         );
         assert_eq!(
             evaluate(&third.next, &read("a", Vec::new()), None).next,
-            third.next,
-            "an incomplete read never moves the watermark"
+            third.next
         );
     }
 
@@ -673,7 +662,7 @@ mod tests {
         let mut conflicting = read("a", Vec::new());
         conflicting.mergeability = Mergeability::Conflicting;
         let first = evaluate(&watch(), &conflicting, None);
-        assert_eq!(kinds(&first), vec![WatchChangeKind::MergeConflict]);
+        assert_eq!(kinds(&first), [WatchChangeKind::MergeConflict]);
         let mut unknown = conflicting.clone();
         unknown.mergeability = Mergeability::Unknown;
         let computing = evaluate(&first.next, &unknown, None);
@@ -686,38 +675,42 @@ mod tests {
         let clean = evaluate(&computing.next, &read("a", Vec::new()), None);
         assert_eq!(
             kinds(&evaluate(&clean.next, &conflicting, None)),
-            vec![WatchChangeKind::MergeConflict],
-            "a clean answer lets the next conflict wake"
+            [WatchChangeKind::MergeConflict]
         );
     }
 
     #[test]
     fn comment_loop_ends_at_the_limit_and_check_news_or_a_push_resets_it() {
-        let mut watch = watch();
-        let at = |minute: u32| format!("2026-10-08T10:{minute:02}:00Z");
-        let comment = |minute| [remark(&format!("c{minute}"), "bot", &at(minute), None)];
+        let mut w = watch();
+        let comment = |m| {
+            [remark(
+                &format!("c{m}"),
+                "bot",
+                &format!("2026-10-08T10:{m:02}:00Z"),
+                None,
+            )]
+        };
         for minute in 1..WAKE_LIMIT {
-            let report = evaluate(&watch, &read("a", Vec::new()), Some(&comment(minute)));
-            assert!(!report.exhausted);
-            watch = report.next;
+            let r = evaluate(&w, &read("a", Vec::new()), Some(&comment(minute)));
+            assert!(!r.exhausted);
+            w = r.next;
         }
-        assert_eq!(watch.wakes, WAKE_LIMIT - 1);
+        assert_eq!(w.wakes, WAKE_LIMIT - 1);
         let checks = evaluate(
-            &watch,
+            &w,
             &read("a", vec![check("ci", CheckStatus::Success, None)]),
             Some(&comment(30)),
         );
-        assert_eq!(checks.next.wakes, 0, "check news resets the count");
-        let mut pushed = watch.clone();
+        assert_eq!(checks.next.wakes, 0);
+        let mut pushed = w.clone();
         pushed.head_sha = Some("old".into());
         assert_eq!(
             evaluate(&pushed, &read("a", Vec::new()), Some(&comment(31)))
                 .next
                 .wakes,
-            1,
-            "a push resets the count before this wake"
+            1
         );
-        let last = evaluate(&watch, &read("a", Vec::new()), Some(&comment(32)));
+        let last = evaluate(&w, &read("a", Vec::new()), Some(&comment(32)));
         assert!(last.exhausted);
         let text = update_message(7, "https://github.com/sample/project/pull/7", "main", &last);
         assert_eq!(
@@ -735,14 +728,14 @@ mod tests {
     #[test]
     fn messages_list_every_item_and_parse_back() {
         let failed: Vec<_> = (0..2)
-            .map(|index| PullRequestCheck {
-                name: format!("job {index}"),
-                status: if index == 0 {
+            .map(|i| PullRequestCheck {
+                name: format!("job {i}"),
+                status: if i == 0 {
                     CheckStatus::Cancelled
                 } else {
                     CheckStatus::Failure
                 },
-                url: Some(format!("https://ci.test/{index}")),
+                url: Some(format!("https://ci.test/{i}")),
                 required: None,
             })
             .collect();
@@ -766,31 +759,23 @@ mod tests {
             },
             exhausted: false,
         };
-        let text = update_message(
-            5,
-            "https://github.com/sample/project/pull/5",
-            "main",
-            &report,
-        );
+        let url = "https://github.com/sample/project/pull/5";
+        let text = update_message(5, url, "main", &report);
         let lines: Vec<_> = text.lines().collect();
         assert_eq!(
-            lines[0],
-            "Update on pull request #5 (https://github.com/sample/project/pull/5), which Tcode is watching for you:"
+            lines[..9],
+            [
+                "Update on pull request #5 (https://github.com/sample/project/pull/5), which Tcode is watching for you:",
+                "- Checks failed on 0123456:",
+                "  - job 0 (cancelled) https://ci.test/0",
+                "  - job 1 https://ci.test/1",
+                "- 3 new comments:",
+                "  - reviewer on src/lib.rs: \"Rename this. Then add a test.\"",
+                "  - lead: APPROVED",
+                "  - author: \"Needs a test <!-- unfinished\"",
+                "- The branch now conflicts with main.",
+            ]
         );
-        assert_eq!(lines[1], "- Checks failed on 0123456:");
-        assert_eq!(lines[2], "  - job 0 (cancelled) https://ci.test/0");
-        assert_eq!(lines[3], "  - job 1 https://ci.test/1");
-        assert_eq!(lines[4], "- 3 new comments:");
-        assert_eq!(
-            lines[5],
-            "  - reviewer on src/lib.rs: \"Rename this. Then add a test.\""
-        );
-        assert_eq!(lines[6], "  - lead: APPROVED");
-        assert_eq!(
-            lines[7], "  - author: \"Needs a test <!-- unfinished\"",
-            "an unclosed comment marker hides nothing"
-        );
-        assert_eq!(lines[8], "- The branch now conflicts with main.");
         assert_eq!(lines.last(), Some(&KEEP_WATCHING));
         assert_eq!(
             parse_message(&text),
@@ -802,11 +787,10 @@ mod tests {
                         WatchChangeKind::NewComments,
                         WatchChangeKind::MergeConflict
                     ],
-                    stopped: false
+                    stopped: false,
                 }
             ))
         );
-        let url = "https://github.com/sample/project/pull/5";
         assert_eq!(
             parse_message(&closed_message(5, url)),
             Some((5, WatchNotice::Closed))

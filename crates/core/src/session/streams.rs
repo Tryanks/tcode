@@ -186,57 +186,13 @@ fn completed_text(content: &ItemContent) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use agent::{DeltaKind, ItemStatus, ThreadItem, TurnStatus};
-
     use super::*;
     use crate::session::StoredEvent;
+    use crate::test_support::stored as at;
+    use agent::test_support::{ev, item};
+    use agent::{DeltaKind, ItemStatus, ThreadItem};
 
-    fn at(ts: u64, event: AgentEvent) -> StoredEvent {
-        StoredEvent {
-            origin: None,
-            author: None,
-            ts: Some(ts),
-            event,
-            elided: None,
-        }
-    }
-
-    fn turn(id: &str) -> AgentEvent {
-        AgentEvent::TurnStarted { turn_id: id.into() }
-    }
-
-    fn turn_done(id: &str) -> AgentEvent {
-        AgentEvent::TurnCompleted {
-            turn_id: id.into(),
-            status: TurnStatus::Completed,
-            usage: None,
-        }
-    }
-
-    fn delta(id: &str, kind: DeltaKind, text: &str) -> AgentEvent {
-        AgentEvent::Delta {
-            item_id: id.into(),
-            kind,
-            text: text.into(),
-        }
-    }
-
-    fn item(id: &str, content: ItemContent) -> ThreadItem {
-        ThreadItem {
-            id: id.into(),
-            parent_item_id: None,
-            content,
-        }
-    }
-
-    fn message(text: &str) -> ItemContent {
-        ItemContent::AssistantMessage {
-            text: text.into(),
-            summarized: false,
-        }
-    }
-
-    fn command(output: &str, status: ItemStatus) -> ItemContent {
+    fn cmd(output: &str, status: ItemStatus) -> ItemContent {
         ItemContent::CommandExecution {
             command: "cargo test".into(),
             input: Vec::new(),
@@ -250,9 +206,9 @@ mod tests {
         let mut fold = Timeline::default();
         let mut streams = ItemStreams::default();
         let (mut delete, mut empty) = (Vec::new(), Vec::new());
-        for (index, record) in records.iter().enumerate() {
-            fold.apply_stored(record);
-            if let Some(found) = streams.follow(&mut fold, record.ts, &record.event, index) {
+        for (i, r) in records.iter().enumerate() {
+            fold.apply_stored(r);
+            if let Some(found) = streams.follow(&mut fold, r.ts, &r.event, i) {
                 delete.extend(found.delete);
                 empty.extend(found.empty);
             }
@@ -261,15 +217,15 @@ mod tests {
         let kept = records
             .iter()
             .enumerate()
-            .filter(|(index, _)| !delete.contains(index))
-            .map(|(index, record)| {
-                let mut record = record.clone();
-                if empty.contains(&index)
-                    && let AgentEvent::Delta { text, .. } = &mut record.event
+            .filter(|(i, _)| !delete.contains(i))
+            .map(|(i, r)| {
+                let mut r = r.clone();
+                if empty.contains(&i)
+                    && let AgentEvent::Delta { text, .. } = &mut r.event
                 {
                     text.clear();
                 }
-                record
+                r
             })
             .collect();
         (kept, removed)
@@ -277,159 +233,135 @@ mod tests {
 
     #[test]
     fn only_deltas_a_completion_covers_are_superseded_and_the_fold_never_changes() {
-        let completed = |id: &str, content| AgentEvent::ItemCompleted(item(id, content));
-        let started = |id: &str, content| AgentEvent::ItemStarted(item(id, content));
+        let st = |ts, id: &str, c| at(ts, ev::started(ThreadItem::new(id, c)));
+        let done = |ts, id: &str, c| at(ts, ev::completed(ThreadItem::new(id, c)));
+        let msg = |ts, id: &str, text| at(ts, ev::assistant(id, text));
+        let dt = |ts, id, kind, text| at(ts, ev::delta(id, kind, text));
+        let (a64, b64) = ("a".repeat(64), "b".repeat(64));
         let cases: Vec<(&str, Vec<StoredEvent>, usize)> = vec![
             (
-                "Claude text streamed before its item, completed verbatim",
+                "Claude text verbatim",
                 vec![
-                    at(1, turn("t1")),
-                    at(2, delta("a", DeltaKind::AssistantText, "Hel")),
-                    at(3, delta("a", DeltaKind::AssistantText, "lo")),
-                    at(4, delta("a", DeltaKind::AssistantText, " world")),
-                    at(5, completed("a", message("Hello world"))),
-                    at(6, turn_done("t1")),
+                    at(1, ev::turn_started("t1")),
+                    dt(2, "a", DeltaKind::AssistantText, "Hel"),
+                    dt(3, "a", DeltaKind::AssistantText, "lo"),
+                    dt(4, "a", DeltaKind::AssistantText, " world"),
+                    msg(5, "a", "Hello world"),
+                    at(6, ev::turn_done("t1")),
                 ],
                 2,
             ),
             (
-                "command started, output streamed, completion extends it",
+                "command completion extends stream",
                 vec![
-                    at(1, turn("t1")),
-                    at(2, started("c", command("", ItemStatus::InProgress))),
-                    at(3, delta("c", DeltaKind::CommandOutput, "line 1\n")),
-                    at(4, delta("c", DeltaKind::CommandOutput, "line 2\n")),
-                    at(
-                        5,
-                        completed("c", command("line 1\nline 2\nok\n", ItemStatus::Completed)),
-                    ),
+                    at(1, ev::turn_started("t1")),
+                    st(2, "c", cmd("", ItemStatus::InProgress)),
+                    dt(3, "c", DeltaKind::CommandOutput, "line 1\n"),
+                    dt(4, "c", DeltaKind::CommandOutput, "line 2\n"),
+                    done(5, "c", cmd("line 1\nline 2\nok\n", ItemStatus::Completed)),
                 ],
                 2,
             ),
             (
-                "Codex truncated output: the completion abbreviates the stream",
+                "Codex truncated output",
                 vec![
-                    at(1, turn("t1")),
-                    at(2, started("c", command("", ItemStatus::InProgress))),
-                    at(
-                        3,
-                        delta("c", DeltaKind::CommandOutput, "a".repeat(64).as_str()),
-                    ),
-                    at(
-                        4,
-                        delta("c", DeltaKind::CommandOutput, "b".repeat(64).as_str()),
-                    ),
-                    at(
+                    at(1, ev::turn_started("t1")),
+                    st(2, "c", cmd("", ItemStatus::InProgress)),
+                    dt(3, "c", DeltaKind::CommandOutput, &a64),
+                    dt(4, "c", DeltaKind::CommandOutput, &b64),
+                    done(
                         5,
-                        completed(
-                            "c",
-                            command("aaaa… 120 bytes omitted …bbbb", ItemStatus::Completed),
-                        ),
+                        "c",
+                        cmd("aaaa… 120 bytes omitted …bbbb", ItemStatus::Completed),
                     ),
                 ],
                 0,
             ),
             (
-                "lossy chunk decode: the completion has the right character",
+                "lossy chunk decode",
                 vec![
-                    at(1, turn("t1")),
-                    at(2, delta("c", DeltaKind::CommandOutput, "caf\u{FFFD}")),
-                    at(3, delta("c", DeltaKind::CommandOutput, "\u{FFFD}\n")),
-                    at(4, completed("c", command("café\n", ItemStatus::Completed))),
+                    at(1, ev::turn_started("t1")),
+                    dt(2, "c", DeltaKind::CommandOutput, "caf\u{FFFD}"),
+                    dt(3, "c", DeltaKind::CommandOutput, "\u{FFFD}\n"),
+                    done(4, "c", cmd("café\n", ItemStatus::Completed)),
                 ],
                 0,
             ),
             (
-                "Codex reasoning: summary and content joined with a newline",
+                "Codex reasoning joined",
                 vec![
-                    at(1, turn("t1")),
-                    at(2, delta("r", DeltaKind::ReasoningText, "Plan")),
-                    at(3, delta("r", DeltaKind::ReasoningText, "Do it")),
-                    at(
-                        4,
-                        completed(
-                            "r",
-                            ItemContent::Reasoning {
-                                text: "Plan\nDo it".into(),
-                            },
-                        ),
-                    ),
+                    at(1, ev::turn_started("t1")),
+                    dt(2, "r", DeltaKind::ReasoningText, "Plan"),
+                    dt(3, "r", DeltaKind::ReasoningText, "Do it"),
+                    at(4, ev::completed(item::reasoning("r", "Plan\nDo it"))),
                 ],
                 0,
             ),
             (
-                "an empty completion keeps the streamed text",
+                "empty completion keeps stream",
                 vec![
-                    at(1, turn("t1")),
-                    at(2, delta("a", DeltaKind::AssistantText, "kept")),
-                    at(3, delta("a", DeltaKind::AssistantText, " too")),
-                    at(4, completed("a", message(""))),
+                    at(1, ev::turn_started("t1")),
+                    dt(2, "a", DeltaKind::AssistantText, "kept"),
+                    dt(3, "a", DeltaKind::AssistantText, " too"),
+                    msg(4, "a", ""),
                 ],
                 0,
             ),
             (
                 "redacted thinking never completes",
                 vec![
-                    at(1, turn("t1")),
-                    at(2, delta("r", DeltaKind::ReasoningText, "secret")),
-                    at(3, delta("r", DeltaKind::ReasoningText, " more")),
-                    at(4, turn_done("t1")),
+                    at(1, ev::turn_started("t1")),
+                    dt(2, "r", DeltaKind::ReasoningText, "secret"),
+                    dt(3, "r", DeltaKind::ReasoningText, " more"),
+                    at(4, ev::turn_done("t1")),
                 ],
                 0,
             ),
             (
-                "an id reused from an earlier turn merges into that turn's entry",
+                "reused id earlier turn",
                 vec![
-                    at(1, turn("t1")),
-                    at(2, completed("msg-1", message("first turn"))),
-                    at(3, turn_done("t1")),
-                    at(4, turn("t2")),
-                    at(5, delta("msg-1", DeltaKind::AssistantText, "second")),
-                    at(6, delta("msg-1", DeltaKind::AssistantText, " turn")),
-                    at(7, completed("msg-1", message("second turn"))),
+                    at(1, ev::turn_started("t1")),
+                    msg(2, "msg-1", "first turn"),
+                    at(3, ev::turn_done("t1")),
+                    at(4, ev::turn_started("t2")),
+                    dt(5, "msg-1", DeltaKind::AssistantText, "second"),
+                    dt(6, "msg-1", DeltaKind::AssistantText, " turn"),
+                    msg(7, "msg-1", "second turn"),
                 ],
                 0,
             ),
             (
-                "a delta stamped after the record that follows it",
+                "delta stamped after record",
                 vec![
-                    at(1, turn("t1")),
-                    at(2, started("c", command("", ItemStatus::InProgress))),
-                    at(9, delta("c", DeltaKind::CommandOutput, "out")),
-                    at(5, completed("c", command("out", ItemStatus::Completed))),
-                    at(6, turn_done("t1")),
+                    at(1, ev::turn_started("t1")),
+                    st(2, "c", cmd("", ItemStatus::InProgress)),
+                    dt(9, "c", DeltaKind::CommandOutput, "out"),
+                    done(5, "c", cmd("out", ItemStatus::Completed)),
+                    at(6, ev::turn_done("t1")),
                 ],
                 0,
             ),
             (
-                "a stream completed after its turn ended",
+                "stream completed after turn",
                 vec![
-                    at(1, turn("t1")),
-                    at(2, delta("a", DeltaKind::AssistantText, "late")),
-                    at(3, delta("a", DeltaKind::AssistantText, " text")),
-                    at(4, turn_done("t1")),
-                    at(5, completed("a", message("late text"))),
+                    at(1, ev::turn_started("t1")),
+                    dt(2, "a", DeltaKind::AssistantText, "late"),
+                    dt(3, "a", DeltaKind::AssistantText, " text"),
+                    at(4, ev::turn_done("t1")),
+                    msg(5, "a", "late text"),
                 ],
                 0,
             ),
             (
-                "two streams interleaved, each covered by its completion",
+                "two streams interleaved",
                 vec![
-                    at(1, turn("t1")),
-                    at(2, delta("r", DeltaKind::ReasoningText, "think")),
-                    at(3, delta("a", DeltaKind::AssistantText, "an")),
-                    at(4, delta("r", DeltaKind::ReasoningText, "ing")),
-                    at(5, delta("a", DeltaKind::AssistantText, "swer")),
-                    at(
-                        6,
-                        completed(
-                            "r",
-                            ItemContent::Reasoning {
-                                text: "thinking".into(),
-                            },
-                        ),
-                    ),
-                    at(7, completed("a", message("answer"))),
+                    at(1, ev::turn_started("t1")),
+                    dt(2, "r", DeltaKind::ReasoningText, "think"),
+                    dt(3, "a", DeltaKind::AssistantText, "an"),
+                    dt(4, "r", DeltaKind::ReasoningText, "ing"),
+                    dt(5, "a", DeltaKind::AssistantText, "swer"),
+                    at(6, ev::completed(item::reasoning("r", "thinking"))),
+                    msg(7, "a", "answer"),
                 ],
                 2,
             ),
