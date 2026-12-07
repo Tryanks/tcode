@@ -34,44 +34,32 @@ use crate::store::WorkspaceStore;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 
-/// How long the spine takes to unfold under the pointer and to fold back.
 const UNFOLD: Duration = Duration::from_millis(180);
 
-/// How long the messages take to slide to the mark the pointer comes onto.
 const SLIDE: Duration = Duration::from_millis(140);
 
 /// How long the pointer rests on the column before the spine unfolds: one
 /// crossing it on its way elsewhere opens nothing.
 const REST: Duration = Duration::from_millis(120);
 
-/// The width of the column of marks, and the inset of a mark from its left.
 pub(super) const SLOT: f32 = 28.;
 const INSET: f32 = 6.;
 
-/// The height a mark takes in the column, and a message beside it.
 const PITCH: f32 = 10.;
 const LINE: f32 = 26.;
 
-/// How many messages show above and below the one level with the pointer.
 const AROUND: f32 = 4.;
 
-/// A mark's length by how long its turn worked, and the length of the one
-/// the pointer is on.
 const LENGTHS: [f32; 3] = [6., 10., 14.];
 const POINTED_LENGTH: f32 = 18.;
 
-/// How long a turn worked to earn each longer mark, in milliseconds.
 const LONGER: [u64; 2] = [30_000, 300_000];
 
-/// The width of the messages beside the column and the inset of their
-/// edges, and the room the column keeps above and below itself.
 const LABEL: f32 = 380.;
 const EDGE: f32 = 4.;
 const MARGIN: f32 = 56.;
 
-/// One mark: the message that opened a turn.
 struct Row {
-    /// The turn among every turn of the thread.
     turn: usize,
     text: SharedString,
     length: f32,
@@ -84,26 +72,16 @@ pub(in crate::chat) struct SpineView {
     workspace_store: Entity<WorkspaceStore>,
     session_id: Option<String>,
     motion: crate::motion::owned::Owned,
-    /// The marks known of the thread, by turn among all its turns: those of
-    /// the turns the client holds, and what the host said of the ones above.
     held: BTreeMap<usize, TurnMark>,
-    /// The revision of the thread's items the held marks were last read at.
     revision: Option<u64>,
-    /// Whether the host was asked for the turns above the held window.
     asked: bool,
     asking: Option<Task<()>>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
-    /// See [`Self::set_reading`].
     reading: Option<usize>,
-    /// The pointer's height within the spine while it is over it, and the
-    /// last it had, which the spine folds back around.
     pointer: Option<f32>,
     last_pointer: f32,
-    /// Whether the pointer has rested on the column, and the wait for it.
     rested: bool,
     resting: Option<Task<()>>,
-    /// The first mark shown of a thread with more than fit, and what a
-    /// wheel has turned of the next step.
     first: usize,
     wheel: f32,
 }
@@ -145,8 +123,6 @@ impl SpineView {
         cx.notify();
     }
 
-    /// Reads the marks of the turns the client holds, once its items have
-    /// changed, and asks the host for the turns above them.
     fn sync(&mut self, cx: &mut Context<Self>) {
         let store = self.workspace_store.read(cx);
         let session_id = self.session_id.as_deref();
@@ -164,8 +140,6 @@ impl SpineView {
                 cx,
             )
             .unwrap_or_default();
-        // The first held turn of a window with history above it may lack
-        // its opening: what the host said of it stands.
         let whole_from = offset + usize::from(above);
         self.held
             .retain(|turn, _| *turn < whole_from && *turn < offset + turns);
@@ -261,8 +235,6 @@ impl SpineView {
             .collect()
     }
 
-    /// The turn the reader is at, among those the client holds, as each
-    /// frame of the timeline says it.
     pub(super) fn set_reading(&mut self, turn: usize, cx: &mut Context<Self>) {
         if self.reading != Some(turn) {
             self.reading = Some(turn);
@@ -270,7 +242,6 @@ impl SpineView {
         }
     }
 
-    /// Goes to the turn `turn`, among all the thread's.
     fn go(&mut self, turn: usize, cx: &mut Context<Self>) {
         let Some(session_id) = self.session_id.clone() else {
             return;
@@ -280,7 +251,6 @@ impl SpineView {
         });
     }
 
-    /// The pointer is over the spine at `y` within it.
     fn point(&mut self, y: f32, cx: &mut Context<Self>) {
         if self.pointer == Some(y) {
             return;
@@ -300,7 +270,6 @@ impl SpineView {
         cx.notify();
     }
 
-    /// The pointer has left the spine.
     fn leave(&mut self) {
         self.pointer = None;
         self.rested = false;
@@ -313,13 +282,10 @@ fn smooth(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
-/// The top of `count` marks in a spine `height` tall.
 fn column_top(count: usize, height: f32) -> f32 {
     ((height - count as f32 * PITCH) / 2.).max(0.)
 }
 
-/// Where among `count` marks in a spine `height` tall a pointer at
-/// `pointer` is, in marks from the first, and the mark it is on.
 fn pointed(count: usize, height: f32, pointer: f32) -> (f32, usize) {
     let at = ((pointer - column_top(count, height)) / PITCH).clamp(0., count as f32);
     (at, (at as usize).min(count.saturating_sub(1)))
@@ -336,7 +302,6 @@ impl Render for SpineView {
                 .size_full()
                 .on_prepaint(move |measured, _, _| bounds.set(measured)),
         );
-        // One message is where the thread starts: there is nowhere to go.
         if rows.len() < 2 {
             return root;
         }
@@ -351,8 +316,6 @@ impl Render for SpineView {
         let fit = (((height - 2. * MARGIN) / PITCH).max(1.) as usize).min(rows.len());
         let last_first = rows.len() - fit;
         if self.pointer.is_none() {
-            // A thread with more marks than fit shows those around the
-            // reader; under the pointer they hold still.
             let read = reading.map_or(rows.len(), |turn| {
                 rows.partition_point(|row| row.turn <= turn)
             });
@@ -372,14 +335,9 @@ impl Render for SpineView {
         );
         let pointer = self.pointer.unwrap_or(self.last_pointer);
         let (_, mark) = pointed(count, height, pointer);
-        // The middle of the mark the pointer is on, in marks from the
-        // first, gliding from the one it was on: the messages go by it, so
-        // the one the mark stands for comes to rest level with its mark.
         let at = self
             .motion
             .transition("at", mark as f32 + 0.5, SLIDE, window, cx);
-        // How far each mark is from that one, in marks, and how far it is
-        // the one the pointer is on.
         let away = |index: usize| index as f32 + 0.5 - at;
         let on = |index: usize| presence * smooth(1. - away(index).abs());
         let breath = rows.iter().any(|row| row.running).then(|| {
@@ -433,7 +391,6 @@ impl Render for SpineView {
                 })
         };
 
-        // The marks keep their places in the column.
         let mut marks: Vec<AnyElement> = Vec::with_capacity(count);
         for (index, row) in rows.iter().enumerate() {
             let selector = format!("chat-spine-mark-{}", row.turn);
@@ -477,7 +434,6 @@ impl Render for SpineView {
                 .shadow_md();
             for (index, row) in rows.iter().enumerate() {
                 let away = away(index);
-                // A message fades as it nears the edge it slides out by.
                 let shown = smooth(AROUND + 0.5 - away.abs());
                 if shown <= 0. {
                     continue;
@@ -524,8 +480,6 @@ impl Render for SpineView {
             panel
         });
 
-        // The strip takes the pointer over the column, and over the
-        // messages once they are out, so going onto one does not fold them.
         let column_bottom = column_top + count as f32 * PITCH;
         let (strip_top, strip_bottom) = if unfolded {
             (top.min(column_top), bottom.max(column_bottom))
@@ -542,7 +496,6 @@ impl Render for SpineView {
             .cursor_pointer()
             .block_mouse_except_scroll()
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                // A touch has no pointer to rest over the spine.
                 if !window.last_input_was_touch() {
                     let y = f32::from(event.position.y - this.bounds.get().origin.y);
                     this.point(y, cx);
@@ -569,7 +522,6 @@ impl Render for SpineView {
                 }))
             })
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                // The message level with the press.
                 let spine = this.bounds.get();
                 let y = f32::from(event.position().y - spine.origin.y);
                 let (_, mark) = pointed(count, f32::from(spine.size.height), y);

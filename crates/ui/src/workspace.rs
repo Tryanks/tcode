@@ -11,19 +11,14 @@ use tcode_client::pairing::PairedHost;
 use crate::attachment::AttachmentTarget;
 use crate::store::HostKey;
 
-/// What a device's workspace is drawn from.
 pub(crate) struct Device<'a> {
     pub saved: &'a [PairedHost],
     pub preference: Option<&'a WorkspacePreference>,
-    /// The host the window was last on.
     pub last_host_id: Option<&'a str>,
-    /// Whether this client has a host in its own process.
     pub local: bool,
     /// That host's machine id, which a saved record never stands in for.
     pub local_machine_id: Option<&'a str>,
-    /// The group id that this client's own host belongs to, if any.
     pub local_group_id: Option<&'a str>,
-    /// A browser reaches the one machine that served it.
     pub fixed_machine: bool,
 }
 
@@ -33,8 +28,6 @@ fn joins_group(host: &PairedHost, group_id: &str, local_machine_id: Option<&str>
         && host.group_id.as_deref() == Some(group_id)
 }
 
-/// The display name of `group_id`, from the local machine's group when it
-/// belongs to it or from any saved member of that group.
 pub(crate) fn group_name<'a>(
     group_id: &str,
     saved: &'a [PairedHost],
@@ -54,9 +47,6 @@ pub(crate) fn group_name<'a>(
     })
 }
 
-/// The scope this device's window is on. A preference with an explicit scope
-/// wins; an older preference (no `scope`) or a fresh device resolves once from
-/// its saved hosts, `last_host_id`, and this machine's group.
 pub(crate) fn active_scope(device: &Device) -> WorkspaceScope {
     if device.fixed_machine {
         return device
@@ -144,7 +134,6 @@ pub(crate) fn active_scope(device: &Device) -> WorkspaceScope {
             WorkspaceScope::Empty
         };
     }
-    // Fresh launch (no workspace preference yet).
     if device.local {
         return match device.local_group_id {
             Some(group_id) => WorkspaceScope::Group {
@@ -244,20 +233,16 @@ pub(crate) fn set_scope(workspace: &mut WorkspacePreference, scope: WorkspaceSco
     workspace.scope = Some(scope);
 }
 
-/// Include `host_id` back in its group's multi-host view.
 pub(crate) fn include_in_group(workspace: &mut WorkspacePreference, host_id: &str) {
     workspace.left.retain(|left| left != host_id);
 }
 
-/// Hide a group member from its group's multi-host view.
 pub(crate) fn leave_group_member(workspace: &mut WorkspacePreference, host: &HostKey) {
     if !workspace.left.iter().any(|left| left == host.name()) {
         workspace.left.push(host.name().to_owned());
     }
 }
 
-/// Clear any hidden-member records for `host_ids` (used when entering a group
-/// whose every member had been hidden).
 pub(crate) fn clear_left_for<'a>(
     workspace: &mut WorkspacePreference,
     host_ids: impl IntoIterator<Item = &'a str>,
@@ -306,7 +291,6 @@ pub(crate) fn shift(
     workspace.hosts = kept;
 }
 
-/// Fold `host`'s section away or open it again.
 pub(crate) fn set_collapsed(workspace: &mut WorkspacePreference, host: &HostKey, collapsed: bool) {
     match workspace
         .hosts

@@ -267,7 +267,6 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
     // Codex gave them, and the `write_stdin` calls to them.
     let mut sessions = HashMap::<u64, usize>::new();
     let mut stdin = HashMap::<String, usize>::new();
-    // What was written to each command's stdin since its last finished line.
     let mut typing = HashMap::<usize, String>::new();
     let mut next_id = 0_u64;
 
@@ -785,8 +784,6 @@ fn roll_back(entries: &mut Vec<ConvertedEntry>, pending: &mut HashMap<String, us
     pending.retain(|_, index| *index < cut);
 }
 
-/// `content` as the item `id` names: in place of the call of that id, which
-/// is then answered, or as an item of its own when no call has the id.
 fn record(
     entries: &mut Vec<ConvertedEntry>,
     pending: &mut HashMap<String, usize>,
@@ -881,8 +878,6 @@ fn aborted(output: &str) -> bool {
 /// Codex 0.167's tool that runs a command line (`create_exec_command_tool`,
 /// `core/src/tools/handlers/shell_spec.rs`), whose `cmd` is the command.
 const EXEC_COMMAND: &str = "exec_command";
-/// The tool that writes to a running command's stdin, named by the
-/// session id its command's result gave (`shell_spec.rs`).
 const WRITE_STDIN: &str = "write_stdin";
 /// The tool that sets Codex's plan (`plan_spec.rs`).
 const UPDATE_PLAN: &str = "update_plan";
@@ -921,9 +916,6 @@ fn exec_result(text: &str) -> (Option<i32>, &str) {
     (code, printed)
 }
 
-/// The session id a command's result gives when the command was still
-/// running as its call returned (`Process running with session ID N` in
-/// `ExecCommandToolOutput::response_header`, `core/src/tools/context.rs`).
 fn running_session(text: &str) -> Option<u64> {
     text.lines()
         .take_while(|line| *line != "Output:")
@@ -935,8 +927,6 @@ fn running_session(text: &str) -> Option<u64> {
         })
 }
 
-/// The live adapter's name for a call: an MCP tool, which the rollout files
-/// under a `mcp__<server>` namespace, is `<server>/<tool>`.
 fn tool_name(payload: &Value) -> String {
     let name = payload
         .get("name")
@@ -952,9 +942,6 @@ fn tool_name(payload: &Value) -> String {
     }
 }
 
-/// A call's output as text and images, and whether the tool reported an
-/// error. Rollouts hold the model's content array, or a string that may
-/// itself be a serialized MCP result.
 fn call_output(raw: &Value) -> (ToolOutput, bool) {
     let parsed = raw
         .as_str()
@@ -1003,7 +990,6 @@ fn web_search_query(action: &Value) -> String {
     }
 }
 
-/// The tools a search loaded, named as calls name them.
 fn found_tools(tools: Option<&Value>) -> Vec<String> {
     let mut names = Vec::new();
     for tool in tools.and_then(Value::as_array).into_iter().flatten() {

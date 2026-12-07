@@ -17,9 +17,6 @@ enum TooltipContent {
 
 type ElementBuilder = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
-/// A tooltip's content. It is shown through the window's tooltip layer by
-/// [`TooltipTrigger::with_tooltip`] or [`tooltip_area`], which builds it when
-/// it shows and keeps it drawn while it leaves.
 pub struct Tooltip {
     style: StyleRefinement,
     content: TooltipContent,
@@ -46,7 +43,6 @@ impl Tooltip {
         }
     }
 
-    /// The popup at `progress` of its appear motion.
     pub(crate) fn surface(&self, progress: f32, window: &mut Window, cx: &mut App) -> AnyElement {
         crate::material::raised(gpui_base::Tooltip::new("tooltip-popup"))
             .h_flex()
@@ -79,10 +75,7 @@ impl Styled for Tooltip {
     }
 }
 
-/// An element that shows a tooltip while the pointer rests on it.
 pub trait TooltipTrigger: ParentElement + StatefulInteractiveElement + Sized {
-    /// Shows `build`'s tooltip beside this element while the pointer rests on
-    /// it, with gpui-base's show delay and grace period.
     fn with_tooltip(self, build: impl Fn(&mut Window, &mut App) -> Tooltip + 'static) -> Self {
         let build: TooltipBuilder = Rc::new(build);
         self.child(
@@ -109,8 +102,6 @@ pub trait TooltipTrigger: ParentElement + StatefulInteractiveElement + Sized {
 
 impl<E: ParentElement + StatefulInteractiveElement> TooltipTrigger for E {}
 
-/// `child`, showing `build`'s tooltip while the pointer rests on it, for an
-/// element that takes no children (an image).
 pub fn tooltip_area(
     id: impl Into<ElementId>,
     child: impl IntoElement,
@@ -188,8 +179,6 @@ impl Element for TooltipArea {
     }
 }
 
-/// A part of a trigger the pointer is over: which one, the bounds its
-/// tooltip is placed beside, and the tooltip.
 pub(crate) type TooltipPart = (usize, Bounds<Pixels>, TooltipBuilder);
 
 fn track(
@@ -220,7 +209,6 @@ pub(crate) fn track_parts(
     window: &mut Window,
     cx: &mut App,
 ) {
-    // A touch is hit-tested as a pointer at rest; see `motion::pointer_hover`.
     let part_at = move |window: &Window, cx: &App| {
         (!window.last_input_was_touch())
             .then(|| part_at(window, cx))

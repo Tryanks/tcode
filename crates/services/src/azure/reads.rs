@@ -1,7 +1,3 @@
-//! What Tcode reads of an Azure DevOps pull request, in Tcode's terms. An account shows by its
-//! unique name (its sign-in), or its display name where Azure withholds that, as it does from
-//! anonymous reads; a write names it by its identity id.
-
 use super::{
     api::{Api, PREVIEW, Request},
     repository,
@@ -24,22 +20,17 @@ use tcode_protocol::{
     PullRequestReviewerKind, PullRequestReviewerState,
 };
 
-/// The pull request itself, as edits name it.
 pub(super) const PULL_REQUEST: &str = "pr";
 
 pub(super) fn capabilities() -> PullRequestCapabilities {
     PullRequestCapabilities {
         reply: true,
-        // A thread's status: active, or fixed once resolved.
         resolve: true,
-        // Azure has likes on comments, not reactions.
         reactions: false,
         labels: true,
         request_changes: true,
         draft: true,
-        // An abandoned pull request is reactivated.
         reopen: true,
-        // Auto-complete, which Azure reads back and cancels.
         auto_merge: true,
         update_branch: false,
         update_merge: false,
@@ -49,7 +40,6 @@ pub(super) fn capabilities() -> PullRequestCapabilities {
     }
 }
 
-/// A pull request's place on Azure DevOps and the requests that read it.
 pub(super) struct Pr<'a> {
     pub(super) api: &'a Api,
     pub(super) key: &'a PullRequestKey,
@@ -59,7 +49,6 @@ impl Pr<'_> {
     pub(super) fn authority(&self) -> &str {
         &self.key.host
     }
-    /// Below the project.
     pub(super) fn project_path(&self, rest: &str) -> String {
         let (project, _) = repository::names(self.key);
         format!(
@@ -67,7 +56,6 @@ impl Pr<'_> {
             crate::github::pull_request_reads::percent_encode(project)
         )
     }
-    /// Below the repository.
     pub(super) fn repository_path(&self, rest: &str) -> String {
         let (_, name) = repository::names(self.key);
         self.project_path(&format!(
@@ -75,7 +63,6 @@ impl Pr<'_> {
             crate::github::pull_request_reads::percent_encode(name)
         ))
     }
-    /// Below the pull request.
     pub(super) fn path(&self, rest: &str) -> String {
         self.repository_path(&format!("/pullRequests/{}{rest}", self.key.number))
     }
@@ -87,18 +74,15 @@ impl Pr<'_> {
     pub(super) fn pr(&self) -> Result<Value, ForgeError> {
         self.get(self.path(""), "PullRequest")
     }
-    /// The account the credential reads as; `None` anonymously.
     pub(super) fn viewer(&self) -> Result<Option<Value>, ForgeError> {
         self.api.viewer(self.authority())
     }
-    /// Every thread, which Azure answers unpaged.
     pub(super) fn threads(&self) -> Result<Vec<Value>, ForgeError> {
         Ok(self.get(self.path("/threads"), "Threads")?["value"]
             .as_array()
             .cloned()
             .unwrap_or_default())
     }
-    /// Every push, oldest first.
     pub(super) fn iterations(&self) -> Result<Vec<Value>, ForgeError> {
         Ok(self.get(self.path("/iterations"), "Iterations")?["value"]
             .as_array()
@@ -132,8 +116,6 @@ impl Pr<'_> {
             })
             .collect())
     }
-    /// The statuses posted to the pull request and its branch policies' evaluations, as checks.
-    /// Azure keeps both from anonymous reads, which then have none.
     pub(super) fn checks(&self, pr: &Value) -> Result<Vec<PullRequestCheck>, ForgeError> {
         let statuses = self.api.send(
             self.authority(),
@@ -182,7 +164,6 @@ pub(super) fn text(raw: &Value, field: &str) -> Option<String> {
     raw[field].as_str().map(str::to_owned)
 }
 
-/// The commit the pull request's source branch was last merged from.
 pub(super) fn head(pr: &Value) -> Option<String> {
     text(&pr["lastMergeSourceCommit"], "commitId")
 }
@@ -196,7 +177,6 @@ pub(super) fn state(pr: &Value) -> Option<PullRequestState> {
     }
 }
 
-/// A branch name without `refs/heads/`.
 pub(super) fn branch(reference: &str) -> String {
     reference
         .strip_prefix("refs/heads/")
@@ -204,9 +184,6 @@ pub(super) fn branch(reference: &str) -> String {
         .to_owned()
 }
 
-/// Azure's trial merge of the source into the target. A policy that rejects the pull request
-/// and a merge that failed for another reason are no conflict; one queued or not yet set is
-/// still to run.
 pub(super) fn mergeability(pr: &Value) -> Mergeability {
     match pr["mergeStatus"].as_str() {
         Some("succeeded") => Mergeability::Clean,
@@ -216,9 +193,6 @@ pub(super) fn mergeability(pr: &Value) -> Mergeability {
     }
 }
 
-/// The strategy auto-complete or a completion was set with, among GitPullRequestMergeStrategy's
-/// values. `rebaseMerge` rebases the source and then writes the same two-parent merge commit
-/// `noFastForward` does, and Tcode names no method of its own for it.
 pub(super) fn merge_method(strategy: &str) -> Option<PullRequestMergeMethod> {
     match strategy {
         "noFastForward" | "rebaseMerge" => Some(PullRequestMergeMethod::Merge),
@@ -232,15 +206,10 @@ pub(super) fn merge_strategy(method: PullRequestMergeMethod) -> &'static str {
     match method {
         PullRequestMergeMethod::Merge => "noFastForward",
         PullRequestMergeMethod::Squash => "squash",
-        // Rebased onto the target and fast-forwarded, the linear history GitHub's rebase
-        // merge writes.
         PullRequestMergeMethod::Rebase => "rebase",
     }
 }
 
-/// What auto-complete is armed with, when someone set it. An explicit `mergeStrategy` decides
-/// and the deprecated `squashMerge` is then ignored; without one, `squashMerge` picks squash or
-/// a no-fast-forward merge (GitPullRequestCompletionOptions).
 pub(super) fn auto_complete(pr: &Value) -> Option<PullRequestMergeMethod> {
     pr["autoCompleteSetBy"]["id"].as_str()?;
     let options = &pr["completionOptions"];
@@ -253,7 +222,6 @@ pub(super) fn auto_complete(pr: &Value) -> Option<PullRequestMergeMethod> {
     }
 }
 
-/// Each status context's latest state: a later post to the same context replaces the earlier.
 pub(super) fn status_checks(statuses: &Value) -> Vec<PullRequestCheck> {
     let mut checks: Vec<(String, PullRequestCheck)> = Vec::new();
     for status in statuses["value"].as_array().into_iter().flatten() {
@@ -285,7 +253,6 @@ pub(super) fn status_checks(statuses: &Value) -> Vec<PullRequestCheck> {
     checks.into_iter().map(|(_, check)| check).collect()
 }
 
-/// Each branch policy's evaluation, required when the policy blocks completion.
 pub(super) fn policy_checks(evaluations: &Value) -> Vec<PullRequestCheck> {
     evaluations["value"]
         .as_array()
@@ -332,7 +299,6 @@ pub(super) fn checks_state(checks: &[PullRequestCheck]) -> Option<ChecksState> {
     }
 }
 
-/// What completing now would meet: a blocking policy not yet approved holds it back.
 pub(super) fn merge_state(
     pr: &Value,
     mergeability: Mergeability,
@@ -366,7 +332,6 @@ pub(super) fn merge_state(
     }
 }
 
-/// An account as Tcode shows it.
 pub(super) fn login(identity: &Value) -> Option<String> {
     text(identity, "uniqueName")
         .or_else(|| text(identity, "displayName"))
@@ -384,8 +349,6 @@ pub(super) fn actor(identity: &Value) -> Option<PullRequestActor> {
     })
 }
 
-/// A reviewer's vote: 10 approved, 5 approved with suggestions, -5 waiting for the author, -10
-/// rejected, 0 none yet.
 fn vote(reviewer: &Value) -> Option<PullRequestReviewState> {
     match reviewer["vote"].as_i64()? {
         vote if vote > 0 => Some(PullRequestReviewState::Approved),
@@ -394,8 +357,6 @@ fn vote(reviewer: &Value) -> Option<PullRequestReviewState> {
     }
 }
 
-/// The decision the votes come to: a vote against holds it back, then a required reviewer who
-/// has not approved, then any approval.
 fn review_decision(pr: &Value) -> Option<ReviewDecision> {
     let reviewers: Vec<&Value> = pr["reviewers"].as_array().into_iter().flatten().collect();
     if reviewers
@@ -418,8 +379,6 @@ fn review_decision(pr: &Value) -> Option<ReviewDecision> {
     }
 }
 
-/// The pull request from one read; `checks` are its statuses and policies. Azure keeps no
-/// last-update time.
 pub(super) fn snapshot(
     pr: &Value,
     checks: &[PullRequestCheck],
@@ -452,7 +411,6 @@ pub(super) fn snapshot(
     })
 }
 
-/// Where a thread's comments are on the pull request's page.
 fn thread_url(pr_url: &str, thread: &Value) -> Option<String> {
     Some(format!("{pr_url}?discussionId={}", thread["id"].as_u64()?))
 }
@@ -464,7 +422,6 @@ fn edited_at(comment: &Value) -> Option<String> {
     (changed != published).then(|| changed.to_owned())
 }
 
-/// A comment someone wrote, not one Azure wrote of an event, and not deleted.
 fn written(comment: &Value) -> bool {
     comment["commentType"].as_str() == Some("text") && comment["isDeleted"].as_bool() != Some(true)
 }
@@ -490,7 +447,6 @@ fn comment(
     })
 }
 
-/// Whether a thread's status says it was dealt with.
 fn resolved(thread: &Value) -> bool {
     matches!(
         thread["status"].as_str(),
@@ -498,7 +454,6 @@ fn resolved(thread: &Value) -> bool {
     )
 }
 
-/// A push's head and the commit it was compared with the target at.
 pub(super) struct Iteration {
     pub(super) id: u64,
     pub(super) head: String,
@@ -513,9 +468,6 @@ pub(super) fn iteration(raw: &Value) -> Option<Iteration> {
     })
 }
 
-/// Where a thread's lines are, at the commit Azure showed them at: the right side is the head
-/// of the second iteration it compares; the left is the first iteration's head, or the common
-/// commit when it compares one iteration with its own base.
 fn anchor(thread: &Value, iterations: &[Iteration]) -> Option<PullRequestReviewAnchor> {
     let context = &thread["threadContext"];
     let latest = iterations.last()?.id;
@@ -571,10 +523,6 @@ pub(super) struct Conversation {
     pub(super) reviewers: Vec<PullRequestReviewerState>,
 }
 
-/// The conversation: the description; every comment of a thread on no file, oldest first; and
-/// each thread on a file's lines as a review thread, which replies and resolution address by the
-/// thread's id. `iterations` anchor them, and without them (anonymously) threads carry no
-/// anchor. `viewer` is the reading account's id, `None` anonymously.
 pub(super) fn conversation(
     pr: &Value,
     raw: &[Value],
@@ -678,7 +626,6 @@ pub(super) fn reviewer(identity: &Value) -> Option<PullRequestReviewer> {
     })
 }
 
-/// The reviewers, each with their vote.
 pub(super) fn reviewers(pr: &Value) -> Vec<PullRequestReviewerState> {
     pr["reviewers"]
         .as_array()
@@ -694,7 +641,6 @@ pub(super) fn reviewers(pr: &Value) -> Vec<PullRequestReviewerState> {
         .collect()
 }
 
-/// The written comments and the votes among a pull request's threads, as news for a watch.
 pub(super) fn remarks(threads: &[Value], pr_url: &str) -> Vec<PullRequestRemark> {
     let mut remarks = Vec::new();
     for thread in threads {
@@ -756,7 +702,6 @@ pub(super) fn remarks(threads: &[Value], pr_url: &str) -> Vec<PullRequestRemark>
     remarks
 }
 
-/// Each reviewer's vote by identity id, as the pull request holds them.
 pub(super) fn votes(pr: &Value) -> HashMap<String, i64> {
     pr["reviewers"]
         .as_array()
@@ -771,11 +716,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A pull request as Azure answers it (shape: Azure DevOps REST 7.1, "Pull Requests - Get
-    /// Pull Request": GitPullRequest's `status`, `mergeStatus`, `creationDate`, `closedDate`,
-    /// `sourceRefName`, `reviewers` as IdentityRefWithVote, `autoCompleteSetBy` and
-    /// `completionOptions`; content invented). Its state, trial merge, votes and auto-complete
-    /// read as the reference defines them.
     #[test]
     fn a_pull_request_reads_as_azure_defines_it() {
         let pr = |status: &str, merge: &str, reviewers: Value| {
@@ -818,7 +758,6 @@ mod tests {
                 "{merge}"
             );
         }
-        // 5 approves with suggestions; -5 waits for the author.
         for (reviewers, decision) in [
             (json!([voter(5, false)]), Some(ReviewDecision::Approved)),
             (
@@ -833,7 +772,6 @@ mod tests {
                 decision
             );
         }
-        // An explicit mergeStrategy decides; without one, the deprecated squashMerge does.
         let armed = |options: Value| {
             let mut read = pr("active", "succeeded", json!([]));
             read["autoCompleteSetBy"] = json!({ "id": "a1" });
@@ -856,11 +794,6 @@ mod tests {
         assert_eq!(auto_complete(&pr("active", "succeeded", json!([]))), None);
     }
 
-    /// Statuses and policy evaluations as Azure lists them (shape: Azure DevOps REST 7.1,
-    /// "Pull Request Statuses - List" GitStatus with `context.genre`, `context.name`,
-    /// `state`; "Evaluations - List" PolicyEvaluationRecord with `status` and `configuration`'s
-    /// `isBlocking`, `isEnabled`, `type.displayName`; content invented). A blocking policy not
-    /// yet approved holds completion back.
     #[test]
     fn statuses_and_policies_read_as_checks() {
         let statuses = status_checks(&json!({ "value": [
@@ -908,13 +841,6 @@ mod tests {
         );
     }
 
-    /// Threads as Azure lists them (shape: Azure DevOps REST 7.1, "Pull Request Threads -
-    /// List" sample: GitPullRequestCommentThread with `comments` of `commentType` `system` or
-    /// `text`, a soft-deleted reply, `threadContext.filePath` with `rightFileStart`, and
-    /// `pullRequestThreadContext.iterationContext`; GitPullRequestIteration's
-    /// `sourceRefCommit` and `commonRefCommit`; content invented). Azure's own events are no
-    /// comments, a thread on a file's lines anchors at the head it was written against, and it
-    /// is outdated once a later push exists.
     #[test]
     fn threads_read_as_azure_lists_them() {
         let author = json!({ "id": "a1", "displayName": "Ada", "uniqueName": "ada@example.test" });

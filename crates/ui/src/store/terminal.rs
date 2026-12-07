@@ -1,5 +1,3 @@
-//! Client-side terminal handles over the replicated host grid.
-
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
@@ -19,17 +17,11 @@ use super::{WorkspaceStore, thread::Revision};
 pub(crate) mod model;
 pub(crate) use model::{HyperlinkMatch, SelectionKind, SelectionSide, TerminalModel};
 
-/// One replicated terminal: the host's grid plus this viewer's own scroll
-/// position and selection. There is no emulator here — input is encoded from
-/// the replicated mode bits and sent back as bytes.
 pub struct ClientTerminal {
     id: u64,
     host: HostLink,
     model: RefCell<TerminalModel>,
-    /// Moves on with every frame and delta: what draws the grid reads it.
     grid: Entity<Revision>,
-    /// Moves on when the title or the exit changes: what draws its tab
-    /// reads it, so another tab's output draws no tab strip again.
     label: Entity<Revision>,
 }
 
@@ -44,13 +36,10 @@ impl ClientTerminal {
         }
     }
 
-    /// Read as a view drawing the terminal's grid: its output draws the view
-    /// again without the store being notified.
     pub(crate) fn watch_grid(&self, cx: &App) {
         Revision::watch(&self.grid, cx);
     }
 
-    /// Read as a view drawing the terminal's tab.
     pub(crate) fn watch_label(&self, cx: &App) {
         Revision::watch(&self.label, cx);
     }
@@ -95,8 +84,6 @@ impl ClientTerminal {
             .unwrap_or_default()
     }
 
-    /// Typing returns this viewer to the live viewport and drops its selection,
-    /// then sends the bytes to the host.
     pub fn write_input(&self, bytes: impl Into<Vec<u8>>) {
         self.model.borrow_mut().prepare_input();
         self.send(bytes.into());
@@ -116,8 +103,6 @@ impl ClientTerminal {
     }
 
     pub fn resize_with_cell_size(&self, cols: usize, rows: usize, width: u32, height: u32) {
-        // Held to the host's bound, so the size compared below is the one
-        // the host will give.
         let cols = cols.min(usize::from(MAX_TERMINAL_CELLS));
         let rows = rows.min(usize::from(MAX_TERMINAL_CELLS));
         let model = self.model.borrow();
@@ -254,7 +239,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// Replicate the terminals of every open thread and no other.
     pub(super) fn sync_terminal_topics(&mut self, cx: &mut App) {
         let entries: Vec<_> = self
             .threads

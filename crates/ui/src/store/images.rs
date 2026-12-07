@@ -37,17 +37,13 @@ use tcode_protocol::{Query, QueryResponse};
 #[cfg(target_family = "wasm")]
 use web_time::Instant;
 
-/// The host a picture is read from. Several hosts' pictures are on screen at once, so a caller
-/// names its host, through its store, and nothing here assumes one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ImageHost(u64);
 
 impl ImageHost {
-    /// No host: what it asks for reads as unreached, and draws a surface's fallback.
     pub(crate) const NONE: Self = Self(0);
 }
 
-/// The link each open host's pictures are read through.
 #[derive(Default)]
 pub(crate) struct HostImages {
     links: HashMap<ImageHost, HostLink>,
@@ -102,7 +98,6 @@ enum ImageRequest {
     },
 }
 
-/// Media a pull request names, keyed by the GitHub account that read its conversation.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct MediaRequest {
     session_id: String,
@@ -111,7 +106,6 @@ struct MediaRequest {
     url: String,
 }
 
-/// Where an image is read from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Source {
     Host(ImageHost, ImageRequest),
@@ -120,7 +114,6 @@ enum Source {
 }
 
 impl Source {
-    /// The host whose answer this is, for a source a host reads.
     fn host(&self) -> Option<ImageHost> {
         match self {
             Self::Host(host, _) | Self::Media(host, _) => Some(*host),
@@ -129,23 +122,17 @@ impl Source {
     }
 }
 
-/// What a source answered.
 #[derive(Clone)]
 enum Answer {
     Image(Rc<Decoded>),
-    /// Video or audio a pull request names, by MIME type.
     External(String),
-    /// Pull request media the host does not read; drawn by its URL.
     Elsewhere,
     TooLarge,
-    /// The answer that there is nothing to draw, such as no preview for this source.
     Unavailable(SharedString),
     /// The read never reached the host's answer; it is asked again when next drawn.
     Unreached(Instant),
 }
 
-/// When pull request media expires, by this window's clock from when the host's answer
-/// arrived, and the validator to read it again with.
 #[derive(Clone)]
 struct Expiry {
     at: Instant,
@@ -155,9 +142,7 @@ struct Expiry {
 struct Entry {
     answer: Option<Answer>,
     read: Option<Task<()>>,
-    /// Shared with every element that asks for it.
     hold: Rc<Hold>,
-    /// The views drawing it, drawn again when the read lands.
     waiting: HashSet<EntityId>,
     /// Read again when next drawn, and drawn as it is until that read lands.
     stale: bool,
@@ -179,7 +164,6 @@ impl Entry {
         }
     }
 
-    /// Whether an element of a frame some window may still show asks for it or draws it.
     fn held(&self) -> bool {
         Rc::strong_count(&self.hold) > 1
             || matches!(&self.answer, Some(Answer::Image(decoded)) if Rc::strong_count(decoded) > 1)
@@ -187,13 +171,10 @@ impl Entry {
 }
 
 struct Hold {
-    /// When the last element asking for it let go of it.
     released: Cell<u64>,
     after_frame: Rc<AfterFrame>,
 }
 
-/// Kept in the element state of every element that asks a source for its image, from its first
-/// ask on, so neither what it draws nor a read landing for it is let go while it is drawn.
 struct Claim(Rc<Hold>);
 
 impl Drop for Claim {
@@ -203,7 +184,6 @@ impl Drop for Claim {
     }
 }
 
-/// What a read found, off the main thread.
 enum Read {
     Image {
         image: Arc<RenderImage>,
@@ -220,7 +200,6 @@ enum Read {
 
 type Reading = Pin<Box<dyn Future<Output = Read> + Send>>;
 
-/// A time no read is due by: a freshness too long to add to now.
 fn far_future() -> Instant {
     Instant::now() + Duration::from_secs(100 * 365 * 24 * 3600)
 }
@@ -232,24 +211,16 @@ const UNREACHED: [&str; 2] = ["transport_closed", "disconnected"];
 /// so a link that fails at once cannot turn each redraw into another read.
 const RETRY_UNREACHED: Duration = Duration::from_secs(5);
 
-/// The largest side, in physical pixels, the host renders a preview at.
 pub(crate) const MAX_PREVIEW_PIXELS: u32 = 1024;
 
-/// What decoded images may cost, each counted once in memory and once in every window's atlas
-/// that drew it. A drawn image stays whatever it costs; past this, those no longer drawn go,
-/// released longest ago first.
-// A full 5K screen of pictures costs ~118 MB; the rest keeps the last few image threads.
 #[cfg(not(any(target_os = "ios", target_os = "android", target_family = "wasm")))]
 const BUDGET: usize = 256 << 20;
-// A phone's full screen of pictures costs ~24 MB; the rest keeps the last thread or two.
 #[cfg(any(target_os = "ios", target_os = "android", target_family = "wasm"))]
 const BUDGET: usize = 96 << 20;
 
-/// A decoded image. Once nothing holds it, it leaves every window's atlas.
 struct Decoded {
     image: Arc<RenderImage>,
     bytes: usize,
-    /// The windows whose atlas has a copy.
     windows: RefCell<Vec<WindowId>>,
     after_frame: Rc<AfterFrame>,
 }
@@ -283,8 +254,6 @@ impl Drop for Decoded {
     }
 }
 
-/// Kept in the element state of every element that draws a decoded image, which may be one its
-/// source no longer answers, or one Tcode made itself.
 struct Lease(Rc<Decoded>);
 
 /// Sweeps after the frame that let go of an image. Leases are let go while a window draws, when
@@ -295,7 +264,6 @@ struct AfterFrame {
     alive: Weak<()>,
     scheduled: Cell<bool>,
     clock: Cell<u64>,
-    /// Images nothing holds anymore, whose tiles the sweep drops from every window.
     retired: RefCell<Vec<Arc<RenderImage>>>,
 }
 
@@ -325,7 +293,6 @@ impl AfterFrame {
 
 struct Images {
     entries: HashMap<Source, Entry>,
-    /// The account each host's GitHub host was last read as.
     accounts: HashMap<(ImageHost, String), String>,
     after_frame: Rc<AfterFrame>,
     _alive: Rc<()>,
@@ -352,8 +319,6 @@ fn images(cx: &mut App) -> &mut Images {
     cx.global_mut::<Images>()
 }
 
-/// What `source` answers the view drawing it, read when it has no answer yet or is due to be
-/// read again; the view is drawn again when the read lands.
 fn answer(source: &Source, window: &mut Window, cx: &mut App) -> Option<Answer> {
     let view = window.current_view();
     let now = cx.background_executor().now();
@@ -392,8 +357,6 @@ fn answer(source: &Source, window: &mut Window, cx: &mut App) -> Option<Answer> 
     answer
 }
 
-/// Reads `source` (pull request media with the validator of the copy it holds), in place of any
-/// read in flight.
 fn start_read(source: &Source, cx: &mut App) {
     let validator = images(cx)
         .entries
@@ -583,7 +546,6 @@ fn landed(source: &Source, read: Read, cx: &mut App) {
     let Some(entry) = images.entries.get_mut(source) else {
         return;
     };
-    // The read landing is this task's own: detached, not cancelled from inside its run.
     if let Some(task) = entry.read.take() {
         task.detach();
     }
@@ -595,7 +557,6 @@ fn landed(source: &Source, read: Read, cx: &mut App) {
         }
         Read::NotModified(at) => {
             if let (Some(Answer::Image(_)), Some(expiry)) = (&entry.answer, &mut entry.expiry) {
-                // The same decode draws on: nothing drawn changes.
                 expiry.at = at;
                 entry.waiting.clear();
                 return;
@@ -666,9 +627,6 @@ fn draw(
     Some(drawn(answer, window))
 }
 
-/// Lets go of what no element asks for: past the budget, the decodes released longest ago, and at
-/// once answers without a picture, first reads still in flight and those of a host this client no
-/// longer reads; then every retired image's atlas tiles.
 fn sweep(cx: &mut App) {
     let windows: Vec<WindowId> = cx
         .windows()
@@ -720,8 +678,6 @@ fn sweep(cx: &mut App) {
     after_frame.scheduled.set(false);
 }
 
-/// A picture Tcode makes and owns itself, outside the budget: it leaves memory and every atlas
-/// once its owners and every frame drawing it have let go of it.
 #[derive(Clone)]
 pub(crate) struct Owned(Rc<Decoded>);
 
@@ -735,14 +691,12 @@ impl Owned {
         &self.0.image
     }
 
-    /// Draws the picture, leasing it to the elements that do.
     pub(crate) fn source(&self) -> ImageSource {
         let decoded = self.0.clone();
         ImageSource::from(move |window: &mut Window, _: &mut App| Some(Ok(lease(&decoded, window))))
     }
 }
 
-/// Draws a host image; an `img` shows its fallback for every read without an image.
 fn source(host: ImageHost, request: impl Fn(&Window) -> ImageRequest + 'static) -> ImageSource {
     ImageSource::from(move |window: &mut Window, cx: &mut App| {
         draw(Source::Host(host, request(window)), window, cx)
@@ -788,26 +742,20 @@ pub(crate) fn item_image_preview(
     })
 }
 
-/// A picture by its URL, read as a browser reads it.
 pub(crate) fn remote_image(uri: SharedUri) -> ImageSource {
     ImageSource::from(move |window: &mut Window, cx: &mut App| {
         draw(Source::Url(uri.clone()), window, cx)
     })
 }
 
-/// Where one pull request media read stands for a view drawing it.
 pub(crate) enum MediaState {
     Loading,
     Ready,
-    /// Video or audio, by MIME type.
     External(String),
     TooLarge,
-    /// The read failed, in the host's words when it answered.
     Unavailable(Option<SharedString>),
 }
 
-/// The host's answer for a media URL; an image past its expiry keeps drawing while it is read
-/// again with its validator.
 fn media_answer(
     host: ImageHost,
     session_id: &str,
@@ -827,8 +775,6 @@ fn media_answer(
     answer(&Source::Media(host, request), window, cx)
 }
 
-/// Each account's copies are its own: reading a host's conversations as another account forgets
-/// every copy the previous one read.
 fn read_as(host: ImageHost, request: &MediaRequest, cx: &mut App) {
     let images = images(cx);
     let partition = (host, request.key.host.clone());
@@ -855,7 +801,6 @@ pub(crate) fn pull_request_media_state(
 ) -> MediaState {
     match media_answer(host, session_id, key, account, url, window, cx) {
         None => MediaState::Loading,
-        // An image elsewhere is drawn by its URL, as any page would draw it.
         Some(Answer::Image(_) | Answer::Elsewhere) => MediaState::Ready,
         Some(Answer::External(mime)) => MediaState::External(mime),
         Some(Answer::TooLarge) => MediaState::TooLarge,
@@ -864,9 +809,6 @@ pub(crate) fn pull_request_media_state(
     }
 }
 
-/// Media a pull request's conversation names, read by the host. Each account's copies are
-/// its own: a conversation read as another account names another `account`, and reading
-/// one drops every copy the previous account read.
 pub(crate) fn pull_request_media(
     host: ImageHost,
     session_id: String,
@@ -882,7 +824,6 @@ pub(crate) fn pull_request_media(
     })
 }
 
-/// Drops the pull request's failed media reads, so the next draw asks the host again.
 pub(crate) fn retry_failed_pull_request_media(
     key: &tcode_core::pull_request::PullRequestKey,
     cx: &mut App,
@@ -925,14 +866,9 @@ pub(crate) enum IconReset {
     /// config changes, and a read in flight may have been answered before the change, so it is
     /// read again now, for the views waiting on it.
     Changed,
-    /// A fresh index baseline, which may follow changes this client missed. A read in flight was
-    /// sent on the current connection, since losing the connection fails every read in flight
-    /// (`HostLink::set_connection_state`), and stands: reading it again would ask the host twice
-    /// for what one read answers.
     Baseline,
 }
 
-/// Every display scale's icon of `project`, error included, is read again when next drawn.
 pub(crate) fn invalidate_project_icon(
     host: ImageHost,
     project: &tcode_core::project::Project,
@@ -989,7 +925,6 @@ mod tests {
         bmp.into_inner()
     }
 
-    /// The host end of a scripted link.
     struct Host {
         image: ImageHost,
         requests: async_channel::Receiver<String>,
@@ -1014,7 +949,6 @@ mod tests {
             }
         }
 
-        /// Answers every query asked since with `answer`, returning the queries.
         fn answer(
             &self,
             answer: impl Fn(&Query) -> Result<QueryResponse, ProtocolError>,
@@ -1041,7 +975,6 @@ mod tests {
         }
     }
 
-    /// The host's answer of an image, current for `fresh_for` seconds.
     fn media_image(
         bytes: Vec<u8>,
         validator: Option<&str>,
@@ -1073,7 +1006,6 @@ mod tests {
         }
     }
 
-    /// Where Tcode reads a picture from.
     #[derive(Clone, Copy)]
     enum Kind {
         Preview,
@@ -1081,7 +1013,6 @@ mod tests {
     }
 
     impl Kind {
-        /// The `index`th picture read this way, named `…/{index}.bmp`.
         fn source(self, host: ImageHost, index: usize) -> ImageSource {
             match self {
                 Kind::Preview => {
@@ -1098,13 +1029,11 @@ mod tests {
         }
     }
 
-    /// The index a `…/{index}.bmp` name was given.
     fn index(name: &str) -> usize {
         let name = name.rsplit('/').next().unwrap();
         name.strip_suffix(".bmp").unwrap().parse().unwrap()
     }
 
-    /// Draws one picture at a time, as a tile does, noting what it decoded to.
     struct Shelf {
         source: Option<ImageSource>,
         drawn: Rc<RefCell<Option<Arc<RenderImage>>>>,
@@ -1144,8 +1073,6 @@ mod tests {
         });
     }
 
-    /// Pull request media past its expiry keeps drawing while the host is asked again with its
-    /// validator.
     #[gpui::test]
     fn expired_pull_request_media_is_read_again_with_its_validator(cx: &mut TestAppContext) {
         let host = Host::attach(cx);
@@ -1173,18 +1100,15 @@ mod tests {
             cx.run_until_parked();
         };
 
-        // Read once, already past its expiry.
         frame(cx);
         let asked = host.answer(|_| media_image(bmp(4), Some("first"), 0));
         assert_eq!(validators(asked), [None]);
         cx.run_until_parked();
-        // Drawn, and so read again with its validator.
         frame(cx);
         assert!(drawn.borrow().is_some(), "the picture is drawn");
         let asked = host.answer(|_| media(PullRequestMedia::NotModified { expires_at: 0 }, 0));
         assert_eq!(validators(asked), [Some("first".to_string())]);
         cx.run_until_parked();
-        // Still current, and still past its expiry: drawn on while it is read again.
         frame(cx);
         assert!(drawn.borrow().is_some(), "a current copy is drawn on");
         let asked = host.answer(|_| media_image(bmp(4), Some("second"), u64::MAX));
@@ -1194,8 +1118,6 @@ mod tests {
         assert!(drawn.borrow().is_some(), "the new picture is drawn");
     }
 
-    /// Each open host's pictures are read through its own link, so a second host opening takes
-    /// nothing from the first, and a host closing takes nothing from the one still open.
     #[gpui::test]
     fn open_hosts_read_their_own_pictures_and_outlast_each_other(cx: &mut TestAppContext) {
         let first = Host::attach(cx);
@@ -1251,10 +1173,8 @@ mod tests {
         assert!(drawn.borrow().is_none(), "a closed host reads nothing");
     }
 
-    /// What a reader answered a frame.
     type Drawn = Option<Result<Arc<RenderImage>, ImageCacheError>>;
 
-    /// Draws a project's icon at two display sizes, noting what each decoded to.
     struct ProjectIcons {
         host: ImageHost,
         project: tcode_core::project::Project,
@@ -1294,7 +1214,6 @@ mod tests {
             WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
         });
         crate::store::tests::seed_full_scope(&store, &replies, Vec::new(), cx);
-        // Keep navigation out of this test when its Index baseline arrives.
         store.update(cx, |store, cx| store.show_alone("selected".into(), cx));
         let _pump = cx.background_executor.spawn(async move {
             link.pump().await;
@@ -1322,7 +1241,6 @@ mod tests {
         ] {
             store.update(cx, |store, cx| {
                 let event = if reconnect == Some(false) {
-                    // Also delivered to clients that did not open the picker.
                     ServerEvent::IndexUpsertProject(project.clone())
                 } else {
                     if reconnect == Some(true) {

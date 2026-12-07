@@ -43,7 +43,6 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Drop from each watch the threads `ends` names for it, and the watches left following none.
 fn unwatch(watches: &mut Vec<ControlWatch>, ends: impl Fn(&ControlWatch, &str) -> bool) {
     for watch in watches.iter_mut() {
         let kept = watch
@@ -57,8 +56,6 @@ fn unwatch(watches: &mut Vec<ControlWatch>, ends: impl Fn(&ControlWatch, &str) -
     watches.retain(|watch| !watch.thread_ids.is_empty());
 }
 
-/// `[<status>, ]turn <n> from "<opening message>"`: which turn ended, numbered as `outline`
-/// numbers them, so a watcher can tell one turn of the thread from the next.
 fn last_turn_detail(timeline: &Timeline, event: WatchEvent) -> Option<String> {
     let turn = timeline.turns.len().checked_sub(1)?;
     let status = (event == WatchEvent::TurnCompleted)
@@ -106,7 +103,6 @@ impl AppState {
             return Ok(self.watch_for_machine(caller, &remote.peer.id, params, cx));
         }
         let mut meta = self.find_meta(&caller.thread_id).ok_or("unknown thread")?;
-        // A retried call finds the watch its first attempt stored under the same key.
         if let Some(watch) = params.request_id.as_deref().and_then(|request_id| {
             meta.control_watches
                 .iter()
@@ -162,8 +158,6 @@ impl AppState {
         Ok(answer)
     }
 
-    /// `notify_when` for a thread on another machine: each watched thread here keeps the
-    /// watch, which a restart keeps, and its firing goes back to that machine.
     fn watch_for_machine(
         &mut self,
         caller: &Caller,
@@ -193,7 +187,6 @@ impl AppState {
                     continue;
                 }
             };
-            // A retried call finds the watch its first attempt stored under the same key.
             let held = meta.remote_watches.iter().any(|watch| {
                 watch.id == id && watch.machine == machine && watch.thread_id == caller.thread_id
             });
@@ -221,7 +214,6 @@ impl AppState {
         })
     }
 
-    /// `cancel_notify` for a thread on another machine: the watches it keeps here go.
     fn unwatch_for_machine(
         &mut self,
         caller: &Caller,
@@ -361,8 +353,6 @@ impl AppState {
             let Some(mut meta) = self.find_meta(&watcher) else {
                 continue;
             };
-            // The target may have left the watcher's reach since it asked, as when its
-            // project left the space the watcher runs in.
             let caller = self.caller_of(&meta);
             if !self.open_to(&caller, &target) {
                 continue;
@@ -382,8 +372,6 @@ impl AppState {
         }
     }
 
-    /// Stop every thread watching `ids`, archived or deleted threads that show no further
-    /// event to report.
     pub(in crate::app) fn end_control_watches_on(&mut self, ids: &HashSet<&str>, cx: &mut HostCx) {
         let changed: Vec<SessionMeta> = self
             .sessions
@@ -399,7 +387,6 @@ impl AppState {
         }
     }
 
-    /// The user's stop: `session_id` no longer watches `thread_ids`.
     pub fn stop_watching_threads(
         &mut self,
         session_id: &str,
@@ -413,7 +400,6 @@ impl AppState {
         });
     }
 
-    /// `: <what happened>`, read from the target as it stands when the event fires.
     fn watch_event_detail(&self, target: &SessionMeta, event: WatchEvent) -> String {
         let resident = self.resident(&target.id);
         let detail = match event {

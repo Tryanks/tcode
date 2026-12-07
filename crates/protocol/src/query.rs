@@ -4,13 +4,10 @@ use agent::FileChange;
 use serde::{Deserialize, Serialize};
 pub use tcode_core::control::{AgentAccess, AgentGrant, AgentScope, ModelGrant};
 
-/// Which `tcode_control` writes a [`Query::ControlActivity`] asks for.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControlActivityFilter {
-    /// A thread that made the write or was its target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<String>,
-    /// The write's `ControlAction::action`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
 }
@@ -26,19 +23,15 @@ impl ControlActivityFilter {
     }
 }
 
-/// A thread the activity log names, under the title it last had there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControlActivityThread {
     pub id: String,
     pub title: String,
 }
 
-/// The newest writes a filter matches, and what the whole log offers to
-/// filter by.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControlActivityPage {
     pub entries: Vec<crate::ControlActivityEntry>,
-    /// How many writes the filter matches, of which `entries` is the newest.
     pub total: u32,
     pub threads: Vec<ControlActivityThread>,
     pub actions: Vec<String>,
@@ -48,11 +41,9 @@ pub struct ControlActivityPage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum Query {
-    /// Listener-owned operations, handled by the authenticated remote pipe.
     Hosting {
         action: HostingAction,
     },
-    /// Read the agent host's system grants without requesting access.
     ComputerUsePermissions,
     Ping,
     /// Records strictly before the absolute event cursor, oldest first.
@@ -78,17 +69,12 @@ pub enum Query {
     BrowseIconImages {
         directory: PathBuf,
     },
-    /// The folders directly inside a host directory, for picking a project
-    /// root. `path` is in the host's own path rules; a leading `~` stands for
-    /// the host's home, and an empty path is the home itself.
     BrowseDirectories {
         path: String,
     },
     ReadIconImage {
         path: PathBuf,
     },
-    /// A preview in the source's own shape: inside a `pixels` square, or with `cover` reaching
-    /// both of its edges for the client to clip.
     ReadImagePreview {
         path: PathBuf,
         pixels: u32,
@@ -96,16 +82,13 @@ pub enum Query {
     },
     ReadProjectIcon {
         project_id: String,
-        /// Physical display size, from 1 through 128 pixels.
         pixels: u32,
     },
-    /// Complete file contents; network bridges cap the optional read budget.
     ReadFileBytes {
         path: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_bytes: Option<u64>,
     },
-    /// Complete file contents for a preview, rejected above 512 KiB.
     ReadFilePreview {
         path: PathBuf,
     },
@@ -135,14 +118,10 @@ pub enum Query {
         #[serde(with = "crate::wire::base64_bytes")]
         bytes: Vec<u8>,
     },
-    /// Drop a reserved upload, finished or not.
     DiscardUpload {
         session_id: String,
         path: PathBuf,
     },
-    /// Render a stored thread into a transferable artifact. Rendering belongs to
-    /// the host (it owns the event log); where the bytes land belongs to the
-    /// client, so nothing is written here.
     RenderThreadExport {
         session_id: String,
         format: crate::ThreadExportFormat,
@@ -173,7 +152,6 @@ pub enum Query {
     ThreadTurnMarks {
         session_id: String,
     },
-    /// Image bytes returned to the model by a read tool; omitted from timeline windows.
     ReadItemImage {
         session_id: String,
         item_id: String,
@@ -181,7 +159,6 @@ pub enum Query {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_bytes: Option<u64>,
     },
-    /// A preview covering a `width`×`height` tile, in the image's own shape.
     ReadItemImagePreview {
         session_id: String,
         item_id: String,
@@ -189,7 +166,6 @@ pub enum Query {
         width: u32,
         height: u32,
     },
-    /// Every archived thread, most recently archived first.
     ArchivedSessions,
     /// The settled threads a client lists, most recently settled first: at
     /// most `limit` of `scope`'s after `before`.
@@ -199,37 +175,27 @@ pub enum Query {
         before: Option<crate::SettledCursor>,
         limit: u32,
     },
-    /// The settled threads whose titles match `query`
-    /// ([`tcode_core::fuzzy::fuzzy_score`]), the best `limit` of them.
     FindSettledSessions {
         query: String,
         limit: u32,
     },
-    /// The thread nobody started that `session_id` descends from and every
-    /// unarchived thread that descends from it.
     ThreadFamily {
         session_id: String,
     },
-    /// The latest `tcode_control` writes across every thread, newest first.
     ControlActivity {
         limit: u32,
         filter: ControlActivityFilter,
     },
-    /// The mandates collaborations are written from, as the host holds them.
     CollaborationTemplates,
-    /// The MCP servers a profile's harness is configured with in its own files.
     NativeMcpServers {
         profile_id: String,
     },
-    /// A read of a pull request linked to the thread, answered from GitHub by the host.
     PullRequest {
         session_id: String,
         key: tcode_core::pull_request::PullRequestKey,
         read: crate::PullRequestRead,
     },
-    /// A request from another machine of the group; refused from anyone else.
     Machine(crate::MachineRequest),
-    /// What moving a project to `machine` would take.
     ProjectMovePreview {
         project_id: String,
         machine: String,
@@ -241,8 +207,6 @@ pub enum Query {
     },
 }
 
-/// The widest the host renders command output: a client asks for any width up
-/// to it, and the bound is what one render may cost the host.
 pub const MAX_STORED_OUTPUT_COLS: u16 = 400;
 
 /// Rows of a command's output its frame holds: the last ones, as the host's
@@ -260,15 +224,12 @@ pub const STORED_OUTPUT_ROWS: u16 = 32;
 /// plus its envelope must stay well inside that.
 pub const MAX_THREAD_EXPORT_BYTES: usize = 8 * 1024 * 1024;
 
-/// Typed response paired with a [`Query`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum QueryResponse {
     Hosting(HostingState),
     ComputerUsePermissions(tcode_core::permissions::ComputerUsePermissions),
     Pong,
-    /// Records standing for the log cursors `from..end`, with the same
-    /// merging as [`crate::ServerEvent::SessionSnapshot`].
     SessionHistoryPage {
         records: Vec<tcode_core::session::StoredEvent>,
         from: u64,
@@ -291,8 +252,6 @@ pub enum QueryResponse {
     UploadBegun(PathBuf),
     UploadWritten,
     UploadDiscarded,
-    /// A rendered thread export. `suggested_name` is already safe for a file
-    /// name on any client OS; the client picks the destination.
     ThreadExport {
         #[serde(with = "crate::wire::base64_bytes")]
         bytes: Vec<u8>,
@@ -322,20 +281,14 @@ pub enum QueryResponse {
     MovedThread(Option<String>),
 }
 
-/// A content search's matches, and the sessions it could not search.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionContentHits {
     pub hits: Vec<SessionSearchHit>,
-    /// More sessions' messages matched than `limit` asked for; a larger
-    /// `limit` lists them.
     pub truncated: bool,
     /// A session that could not be searched, and why, one per entry.
     pub unreadable: Vec<String>,
 }
 
-/// One content match in a stored session, addressed by the folded timeline
-/// entry it came from. The sole owner of this shape: the search service builds
-/// it and the palette renders it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionSearchHit {
     pub session_id: String,
@@ -345,7 +298,6 @@ pub struct SessionSearchHit {
     pub snippet: String,
 }
 
-/// Scope used when loading a Git diff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GitDiffScope {
@@ -353,14 +305,12 @@ pub enum GitDiffScope {
     Branch,
 }
 
-/// Full base- and new-side text for one changed file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitFileText {
     pub old: Option<String>,
     pub new: Option<String>,
 }
 
-/// Result of loading a Git diff.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitDiffResult {
     pub changes: Vec<FileChange>,
@@ -368,26 +318,17 @@ pub struct GitDiffResult {
     pub truncated: bool,
     pub error: Option<String>,
     pub branches: Vec<String>,
-    /// What a branch diff was read against: the base asked for, else the default branch.
     pub base: Option<String>,
 }
 
-/// The folders inside one host directory. Clients return paths unchanged:
-/// their path separator and drive semantics may differ from the host's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DirectoryListing {
-    /// The directory listed, absolute, with `~` expanded.
     pub directory: PathBuf,
-    /// `None` at a filesystem root.
     pub parent: Option<PathBuf>,
-    /// The host's home, which `~` stands for.
     pub home: Option<PathBuf>,
-    /// Each folder's name, hidden ones included, sorted case-insensitively.
     pub entries: Vec<String>,
 }
 
-/// A picker entry on the host. Clients return `path` unchanged: their path
-/// separator and drive semantics may differ from the host's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IconImageEntry {
     pub path: PathBuf,
@@ -395,17 +336,14 @@ pub struct IconImageEntry {
     pub is_dir: bool,
 }
 
-/// A thread's working directory as the `@` menu lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceListing {
     pub entries: Vec<PathEntry>,
-    /// The listing stopped at its entry limit; there is more than `entries`.
     pub truncated: bool,
     /// A folder the listing could not read, and why, one per entry.
     pub unreadable: Vec<String>,
 }
 
-/// One listable workspace entry (relative to the workspace root).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PathEntry {
     pub rel_path: String,
@@ -429,7 +367,6 @@ impl PathEntry {
     }
 }
 
-/// External tool that owns an importable thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceTool {
@@ -455,7 +392,6 @@ impl SourceTool {
     }
 }
 
-/// One importable external thread.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExternalThread {
     pub source: SourceTool,
@@ -463,14 +399,10 @@ pub struct ExternalThread {
     pub external_id: String,
     pub title_hint: Option<String>,
     pub last_active_ms: u64,
-    /// The profile whose CLI keeps the thread, which resumes it; `None` for
-    /// the harness's built-in profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
 }
 
-/// What a scan of external agents' histories found, and what it could not
-/// read.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExternalHistory {
     pub dirs: Vec<RecentDir>,
@@ -478,7 +410,6 @@ pub struct ExternalHistory {
     pub unreadable: Vec<String>,
 }
 
-/// Recently active directory containing external threads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecentDir {
     pub path: PathBuf,
@@ -488,11 +419,7 @@ pub struct RecentDir {
 
 /// Fresh history and backwards pages are bounded independently of live cursors.
 pub const SESSION_HISTORY_RECORDS: usize = 200;
-/// What one history reply aims for. A reply always carries at least one
-/// record, so a larger record still arrives alone.
 pub const SESSION_WINDOW_BYTES: usize = 512 * 1024;
-/// Tool and command output a history record carries; the rest is read with
-/// [`Query::ReadItemOutput`].
 pub const OUTPUT_PREVIEW_BYTES: usize = 4 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -500,21 +427,15 @@ pub const OUTPUT_PREVIEW_BYTES: usize = 4 * 1024;
 pub enum HostingAction {
     State,
     SetEnabled(bool),
-    /// Mint an invitation, replacing the current one.
     NewInvitation,
-    /// Remove a device; from every machine of the group when it is a group
-    /// member.
     RevokeDevice(String),
     Spaces(SpaceAction),
     Group(GroupAction),
 }
 
-/// Machine groups: machines that admit the devices any member admits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum GroupAction {
-    /// Start a group with this machine and every full-access device paired
-    /// with it.
     Create {
         name: String,
     },
@@ -528,34 +449,23 @@ pub enum GroupAction {
     },
     Leave,
     RemoveMachine(String),
-    /// Admit here a group member declined while new devices were refused.
     Admit(String),
-    /// What the whole group calls `machine`, any member's included; `None`
-    /// or blank clears it.
     SetLabel {
         machine: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
     },
-    /// Whether this machine takes the threads other members start on it.
     SetAcceptThreads(bool),
-    /// Whether this machine takes the projects other members move to it.
     SetAcceptProjects(bool),
-    /// What the group's other devices may do on this machine.
     SetDeviceAccess(GroupDeviceAccess),
 }
 
-/// What a full-access device may do on a machine of its group. The machine's
-/// own window and space members are unaffected.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GroupDeviceAccess {
-    /// Everything this machine's own window may do.
     #[default]
     Operate,
-    /// Read, and nothing that changes anything.
     View,
-    /// Not admitted at all.
     None,
 }
 
@@ -563,15 +473,11 @@ pub enum GroupDeviceAccess {
 pub struct GroupInfo {
     pub id: String,
     pub name: String,
-    /// Every member machine, this one included.
     pub machines: Vec<GroupMachineInfo>,
     /// Group members this machine has not admitted because new devices were
     /// refused when they arrived.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub declined: Vec<HostedDevice>,
-    /// What this machine takes from the group's other machines now: its
-    /// switch for each, while the group's devices may operate it, and
-    /// nothing below that.
     pub accept_threads: bool,
     pub accept_projects: bool,
     pub device_access: GroupDeviceAccess,
@@ -583,10 +489,8 @@ pub struct GroupMachineInfo {
     pub name: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub this_machine: bool,
-    /// What the group calls the machine, when anyone gave it a label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    /// What the machine says it takes; `None` while it has not said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accepts_threads: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -594,7 +498,6 @@ pub struct GroupMachineInfo {
 }
 
 impl GroupMachineInfo {
-    /// What the group calls the machine: its label, else its own name.
     pub fn title(&self) -> &str {
         self.label.as_deref().unwrap_or(&self.name)
     }
@@ -632,14 +535,10 @@ pub enum SpaceAction {
         device_id: String,
         regenerate_link: bool,
     },
-    /// Replace what the space's members may do. Members reconnect under it;
-    /// a turn already running finishes under the policy it started with.
     SetPolicy {
         id: String,
         policy: SpacePolicy,
     },
-    /// Whether the machine's own screens leave the space's projects out of
-    /// the threads view. Members see no change.
     SetHiddenFromThreads {
         id: String,
         hidden: bool,
@@ -663,25 +562,14 @@ pub struct SpaceInfo {
     pub hidden_from_threads: bool,
 }
 
-/// What a space's members may do with its projects beyond reading and
-/// writing their threads. Every turn a member sends, and everything that turn
-/// does through Tcode, runs under it. It scopes what Tcode offers; it is not
-/// isolation: a terminal or an editor gives a member a shell under the
-/// machine's account, from which none of it binds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpacePolicy {
     pub agents: AgentScope,
     pub approval: SpaceApproval,
-    /// Open, type into and restart terminals.
     pub terminals: bool,
-    /// Push, pull and publish branches, and work with pull requests, all
-    /// under the machine's own credentials.
     pub git_remote: bool,
-    /// Reach the machine's local services through Preview tunnels.
     pub preview: bool,
-    /// Let a member's turn operate the machine's desktop through computer use.
     pub computer_use: bool,
-    /// Open the space's projects in an editor over the machine's SSH channel.
     pub editor: bool,
 }
 
@@ -714,7 +602,6 @@ impl SpacePolicy {
         }
     }
 
-    /// The grant for `profile_id`, when members may run that profile at all.
     pub fn agent(&self, profile_id: &str) -> Option<AgentAccess<'_>> {
         self.agents.agent(profile_id)
     }
@@ -746,14 +633,11 @@ impl SpacePolicy {
     }
 }
 
-/// How a member's turn may settle what its harness would stop to ask.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpaceApproval {
     /// Any permission value; members answer approvals themselves.
     Any,
-    /// No value that lets everything run unasked; members answer approvals
-    /// themselves.
     NoUnrestricted,
     /// Only values under which the harness settles approvals itself. What it
     /// still asks during a member's turn is declined at once, and members
@@ -795,11 +679,8 @@ pub struct HostingState {
     pub group: Option<GroupInfo>,
 }
 
-/// One Traverse source a hosting machine publishes to, as it stands now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TraverseSourceStatus {
-    /// `official`, or the self-hosted instance's base URL, as invitations
-    /// name it.
     pub source: String,
     pub manifest: TraverseManifestStatus,
     /// The relays the manifest in effect lists, in its order.
@@ -811,8 +692,6 @@ pub struct TraverseSourceStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TraverseManifestStatus {
     pub state: TraverseManifestState,
-    /// Unix seconds the copy in effect was fetched; absent for the bundled
-    /// copy and without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fetched_unix: Option<u64>,
     /// Why the last fetch failed, until one succeeds.
@@ -823,11 +702,8 @@ pub struct TraverseManifestStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TraverseManifestState {
-    /// Fetched by this run of the machine.
     Live,
-    /// Read from the copy an earlier run fetched.
     Cached,
-    /// The official manifest built into this build.
     Bundled,
     /// No manifest: a self-hosted instance that has never answered.
     Failed,
@@ -836,14 +712,12 @@ pub enum TraverseManifestState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TraverseRelayStatus {
     pub url: String,
-    /// The region the manifest gives the relay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<String>,
     /// The lowest round trip the machine's latest network report measured;
     /// absent until one has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latency_ms: Option<u32>,
-    /// The machine's home relay: the one invitations name.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub home: bool,
     /// Why the connection to this home relay last failed, while it is down.
@@ -855,7 +729,6 @@ pub struct TraverseRelayStatus {
 pub struct TraverseLookupStatus {
     pub url: String,
     pub state: TraverseLookupState,
-    /// Unix seconds of the last check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked_unix: Option<u64>,
     /// Why the last check failed.
@@ -863,11 +736,9 @@ pub struct TraverseLookupStatus {
     pub error: Option<String>,
 }
 
-/// Whether the machine's own record reads back from a pkarr URL.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TraverseLookupState {
-    /// Not checked yet.
     Pending,
     Ok,
     Failed,
@@ -882,31 +753,21 @@ pub struct HostedDevice {
     /// Operating system name and version the device last reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
-    /// How the device reaches the machine while connected; `None` offline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<PathInfo>,
 }
 
-/// How one live connection between a device and a machine is carried.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PathInfo {
-    /// The selected path is a direct UDP path rather than a relay.
     pub direct: bool,
-    /// The relay URL carrying the connection when it is not direct.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<String>,
-    /// The direct path's remote address is on this machine's own network
-    /// (private, link-local or loopback) rather than punched across the
-    /// internet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lan: bool,
-    /// A relay carries the connection while a direct path is open but not
-    /// yet the selected one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub probing_direct: bool,
 }
 
-/// The selected path, as the flags spell it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PathKind<'a> {
     Lan,

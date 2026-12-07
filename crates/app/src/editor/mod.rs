@@ -24,7 +24,6 @@ use tcode_client::host::{
     HostFuture, MachineEditor, MachinePath, StreamTarget, Tunnel, TunnelOpener,
 };
 
-/// The longest machine id line the proxy may send.
 const MAX_REQUEST: usize = 256;
 
 /// Whether Zed reaches a machine through one ControlMaster connection,
@@ -32,8 +31,6 @@ const MAX_REQUEST: usize = 256;
 /// `MasterProcess`); on Windows each command is a connection of its own.
 const ZED_USES_A_MASTER: bool = cfg!(unix);
 
-/// The proxy `pid`, its parent and its grandparent, as the system reports
-/// them.
 fn chain(pid: u32) -> Option<grant::Chain> {
     let read = |pid: u32, zed: bool| {
         let info = process::process(pid)?;
@@ -54,19 +51,16 @@ fn chain(pid: u32) -> Option<grant::Chain> {
     Some(grant::Chain { proxy, ssh, zed })
 }
 
-/// Whether the process `key` names still runs.
 fn alive(key: grant::ProcessKey) -> bool {
     process::process(key.pid).is_some_and(|info| info.started == key.started)
 }
 
-/// The desktop's side of Open in Zed for paired machines.
 #[derive(Clone)]
 pub(crate) struct ZedRemote(Arc<Inner>);
 
 struct Inner {
     data_dir: PathBuf,
     grants: Mutex<grant::Grants>,
-    /// Each machine's tunnels, as the window's attachment holds them.
     links: Mutex<HashMap<String, Weak<dyn TunnelOpener>>>,
     listening: OnceLock<Result<(), String>>,
 }
@@ -81,7 +75,6 @@ impl ZedRemote {
         }))
     }
 
-    /// Bind the local endpoint once and serve it for the rest of the run.
     fn listen(&self) -> Result<(), String> {
         let inner = self.0.clone();
         self.0
@@ -119,8 +112,6 @@ impl MachineEditor for ZedRemote {
         zed_config::zed_settings_path()
     }
 
-    /// Tcode's ssh config and Zed's settings entries in place for every
-    /// paired machine, the machine's grant window open, then `zed ssh://…`.
     fn open(&self, target: MachinePath) -> HostFuture<'static, Result<(), String>> {
         let prepared = self.prepare(&target);
         Box::pin(async move {
@@ -173,8 +164,6 @@ impl ZedRemote {
     }
 }
 
-/// Add or refresh Zed's settings entry for each of `machines`, `(id,
-/// name)`; whether the file changed.
 fn update_zed_settings(
     data_dir: &std::path::Path,
     machines: &[(String, String)],
@@ -215,7 +204,6 @@ fn machine_url(alias: &str, path: &str) -> Result<String, String> {
     Ok(url.into())
 }
 
-/// One connection from a proxy: who it is, whether it may, then its bytes.
 fn serve(inner: &Inner, mut stream: endpoint::LocalStream) {
     let Some(machine) = read_request(&mut stream) else {
         return;

@@ -33,16 +33,13 @@ use crate::widgets::spinner::Spinner;
 use crate::widgets::tooltip::Tooltip;
 use gpui_base::PopoverState;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
@@ -60,8 +57,6 @@ struct AgentCancel(String);
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_agents, no_json)]
 struct AgentStopBackground(String);
-/// Stop, cancel or settle a subagent on another machine of the group, through
-/// its lead's host.
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_agents, no_json)]
 struct AgentRemoteOp {
@@ -70,12 +65,10 @@ struct AgentRemoteOp {
     op: RemoteChildOp,
 }
 
-/// A subagent on another machine of the group, as its row's actions reach it.
 #[derive(Clone)]
 struct RemoteAgent {
     machine: String,
     thread_id: String,
-    /// The op its lead still has to send it.
     pending: Option<RemoteChildOp>,
 }
 
@@ -84,65 +77,37 @@ struct AgentRow {
     key: String,
     title: String,
     provider: Option<ProviderKind>,
-    /// The profile it runs on; absent on its provider's built-in one.
     profile_id: Option<String>,
-    /// The model it runs on, and the reasoning effort it runs with, as
-    /// reported.
     model: Option<String>,
     effort: Option<String>,
-    /// Absent for a settled or archived agent the host reports no activity
-    /// for.
     execution: Option<AgentExecution>,
-    /// What it waits on the user for, when the host reports it waiting.
     attention: Option<Attention>,
-    /// The branch it works on, when that is not its lead's.
     branch: Option<String>,
-    /// Absent for a provider-native subagent.
     delivery: Option<AgentDelivery>,
-    /// Whether the child's `report_result` reached its lead.
     report: AgentReport,
     archived: bool,
-    /// What it is doing, while it runs and its host reports that.
     activity: Option<LatestActivity>,
     preview: Option<String>,
-    /// The thread Open selects: the dispatched agent, or a native mirror.
     open: Option<String>,
-    /// The dispatched agent that Stop, Settle and Cancel act on.
     agent: Option<String>,
-    /// The piece of its lead's background work a native subagent runs as,
-    /// while its harness lists it and stops it on its own, and no stop for
-    /// it is out.
     stop_task: Option<String>,
-    /// The provider that manages a native subagent.
     managed_by: Option<&'static str>,
-    /// A native subagent's type, which its provider names it by.
     agent_type: Option<String>,
-    /// When the latest run started and, once it has, ended (unix ms).
     started_at: Option<u64>,
     ended_at: Option<u64>,
-    /// The name of the machine of the group it runs on, when it is not its
-    /// lead's.
     machine: Option<String>,
-    /// How it stands where its run says nothing: out of reach, or its
-    /// machine gone from the group.
     standing: Option<AgentState>,
     /// What its lead still has to tell its machine, or why it may not be
     /// heard from, in place of what it is doing.
     note: Option<String>,
-    /// The machine and thread a press opens, for an agent on another
-    /// machine of the group while this window is linked to that machine.
     elsewhere: Option<(String, String)>,
     /// Why a press opens nothing, for an agent on a machine this window is
     /// not linked to.
     closed: Option<SharedString>,
-    /// The agent on another machine of the group its actions reach, where
-    /// this device may operate its lead's machine.
     remote: Option<RemoteAgent>,
 }
 
 impl AgentRow {
-    /// "provider · model · effort"; a native row leaves the provider to the
-    /// caption its list sits under.
     fn detail(&self) -> String {
         [
             self.machine.as_deref(),
@@ -158,12 +123,10 @@ impl AgentRow {
         .join(" · ")
     }
 
-    /// Its result, once what it is doing no longer takes that line.
     fn result(&self) -> Option<String> {
         self.preview.clone().filter(|_| self.activity.is_none())
     }
 
-    /// What it waits on the user for, or else how its run stands.
     fn state(&self) -> Option<AgentState> {
         match self.attention {
             Some(attention) => Some(AgentState::Attention(attention)),
@@ -171,7 +134,6 @@ impl AgentRow {
         }
     }
 
-    /// How long its last run took, once it no longer runs.
     fn elapsed(&self) -> Option<String> {
         if self.execution.is_some_and(AgentExecution::running) {
             return None;
@@ -190,22 +152,17 @@ impl AgentRow {
             && self.run_ended().is_none()
     }
 
-    /// When its last run ended. A start no later than the last end belongs to
-    /// a finished run: a running agent whose next run has not started yet
-    /// has no elapsed time.
     fn run_ended(&self) -> Option<u64> {
         let started = self.started_at?;
         self.ended_at.filter(|ended| *ended >= started)
     }
 }
 
-/// A lead thread's agents in the Agents view's groups, newest first.
 #[derive(Default)]
 pub(crate) struct Agents {
     needs_settle: Vec<AgentRow>,
     running: Vec<AgentRow>,
     native: Vec<AgentRow>,
-    /// Dispatched agents whose result will not be delivered, not settled.
     done: Vec<AgentRow>,
     /// Agents whose thread is settled, dispatched or a native subagent's
     /// mirror: shown only on the Agents view's Settled shelf.
@@ -303,7 +260,6 @@ impl Agents {
                 effort: sub.effort.map(str::to_owned),
                 execution: Some(execution),
                 attention: attention(mirror.map(|meta| meta.id.as_str())),
-                // It runs in its lead's process, on its lead's checkout.
                 branch: None,
                 delivery: None,
                 report: AgentReport::None,
@@ -461,8 +417,6 @@ impl Agents {
         }
     }
 
-    /// Add each dispatched agent's result: the report its latest callback
-    /// delivered to the lead, as the child wrote it.
     pub(crate) fn with_results(
         mut self,
         store: &WorkspaceStore,
@@ -508,18 +462,14 @@ impl Agents {
                 .any(|row| row.execution.is_some_and(AgentExecution::running))
     }
 
-    /// Whether the lead has no agents at all, settled ones included.
     pub(crate) fn is_empty(&self) -> bool {
         self.count() == 0 && self.settled.is_empty()
     }
 
-    /// How many agents are not settled: those the rail lists.
     pub(crate) fn count(&self) -> usize {
         self.needs_settle.len() + self.running.len() + self.native.len() + self.done.len()
     }
 
-    /// The cue on the panel toggle and the phone pill: running work first,
-    /// then results awaiting settle.
     pub(crate) fn cue(&self, cx: &App) -> Option<Hsla> {
         if self.any_running() {
             Some(cx.theme().primary)
@@ -572,8 +522,6 @@ impl Agents {
             .collect()
     }
 
-    /// What the lead's agents wait on the user for, then the running work
-    /// and the results awaiting settle.
     pub(crate) fn summary(&self) -> Option<String> {
         let mut parts = Vec::new();
         let waiting = |attention| {
@@ -614,8 +562,6 @@ impl Agents {
         (!parts.is_empty()).then(|| parts.join(" · "))
     }
 
-    /// What the agent whose thread is `open` goes by: its row's title, or
-    /// its thread's.
     pub(crate) fn title(&self, store: &WorkspaceStore, open: &str) -> String {
         self.heading(open)
             .map(|heading| heading.title)
@@ -624,8 +570,6 @@ impl Agents {
             .unwrap_or_else(|| crate::tr!("agents.untitled").into_owned())
     }
 
-    /// The row of the agent whose thread is `open`, as its lead's Agents
-    /// view shows it.
     pub(crate) fn heading(&self, open: &str) -> Option<AgentHeading> {
         self.needs_settle
             .iter()
@@ -667,7 +611,6 @@ fn remote_row(
     };
     let delivery = match child.state {
         RemoteChildState::Running => AgentDelivery::Running,
-        // Its lead settled it, and its machine is yet to hear so.
         RemoteChildState::Reported | RemoteChildState::Failed
             if child.pending == Some(RemoteChildOp::Settle) =>
         {
@@ -695,8 +638,6 @@ fn remote_row(
             .filter(|title| !title.trim().is_empty())
             .unwrap_or_else(|| child.title.clone()),
         provider: meta.map(|meta| meta.provider),
-        // Its profiles are its machine's, which the lead's store does not
-        // hold.
         profile_id: None,
         model: meta.and_then(|meta| meta.model.clone()),
         effort: None,
@@ -743,16 +684,12 @@ fn remote_row(
     (delivery, row)
 }
 
-/// What an agent's row says of it, for a surface that heads its thread.
 pub(crate) struct AgentHeading {
-    /// The row's key, which its status mark's motion is kept under.
     pub(crate) key: String,
     pub(crate) title: String,
     pub(crate) execution: Option<AgentExecution>,
 }
 
-/// The line that says what an agent is doing, folding in under its row (each
-/// `surface` keeps its own) and cross-fading to what it does next.
 pub(crate) fn activity_line(
     surface: &str,
     key: &str,
@@ -829,23 +766,18 @@ fn activity_label(activity: &LatestActivity) -> String {
     label.trim_end().to_owned()
 }
 
-/// What an agent waits on the user for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Attention {
     Approval,
     Answer,
 }
 
-/// The word an agent's row says of where it stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AgentState {
     Attention(Attention),
-    /// Finished, and its result not yet settled into its lead.
     AwaitingSettle,
     Execution(AgentExecution),
-    /// Running as last heard, on a machine out of this window's reach.
     Unreachable,
-    /// Its machine left the group.
     MachineLeft,
 }
 
@@ -872,40 +804,28 @@ impl AgentState {
             Self::Attention(Attention::Approval) | Self::AwaitingSettle => cx.theme().warning,
             Self::Attention(Attention::Answer) => cx.theme().primary,
             Self::Execution(execution) => execution_color(execution, cx),
-            // Out of reach is not failed: the agent may still be running.
             Self::Unreachable | Self::MachineLeft => cx.theme().muted_foreground,
         }
     }
 }
 
-/// One of a lead's agents, as a list beside its thread names it.
 #[derive(Clone, PartialEq)]
 pub(crate) struct AgentLine {
     pub(crate) key: String,
     pub(crate) title: String,
     pub(crate) execution: Option<AgentExecution>,
-    /// Where it stands, in a word.
     pub(crate) state: Option<AgentState>,
     pub(crate) model: Option<String>,
     pub(crate) effort: Option<String>,
-    /// The branch it works on, when that is not its lead's.
     pub(crate) branch: Option<String>,
-    /// What it is doing, while it runs.
     pub(crate) activity: Option<LatestActivity>,
-    /// Its result, once it has one, on one line.
     pub(crate) preview: Option<String>,
-    /// When the run under way started, while it runs.
     pub(crate) running_since: Option<u64>,
-    /// How long its last run took, once it has finished.
     pub(crate) elapsed: Option<String>,
-    /// The thread that shows it.
     pub(crate) open: Option<String>,
-    /// The machine and thread a press opens, for an agent on another machine
-    /// of the group while this window is linked to that machine.
     pub(crate) elsewhere: Option<(String, String)>,
 }
 
-/// The key the panel's row opening `id` has among the lead's origins.
 fn panel_origin(id: String) -> SharedString {
     format!("agents-panel-{id}").into()
 }
@@ -947,9 +867,6 @@ pub(crate) fn open_agent(
     let host = host.filter(|_| !crate::shell::shown_in_pane(&thread, cx));
     match host {
         Some(host) => {
-            // A right panel covering the host's pane lies over the chat,
-            // where the agent would show beneath it. One docked beside the
-            // chat stays: the agent is in the chat's body.
             if host.read(cx).panel_lies_over(cx)
                 && let Some(lead) = host.read(cx).session_id().map(str::to_owned)
             {
@@ -961,8 +878,6 @@ pub(crate) fn open_agent(
     }
 }
 
-/// Go back from `agent`, opened in its lead's place, to the lead, in the
-/// pane it was drawn in, wherever the keyboard is.
 pub(crate) fn back_to_lead(
     store: &Entity<WorkspaceStore>,
     lead: String,
@@ -1004,7 +919,6 @@ enum BadgeStyle {
 
 pub(crate) fn execution_color(execution: AgentExecution, cx: &App) -> Hsla {
     match execution {
-        // Running in the background is running: it reads as Working does.
         AgentExecution::Working | AgentExecution::Background => cx.theme().primary,
         AgentExecution::Waiting => cx.theme().warning,
         AgentExecution::Finished => cx.theme().success,
@@ -1069,26 +983,17 @@ pub(crate) fn status_mark(
 pub struct AgentsPanel {
     store: Entity<WorkspaceStore>,
     session_id: Option<String>,
-    /// Whether the panel is on screen and so holds the store's archived
-    /// threads, from which archived agents come.
     shown: bool,
-    /// Whether the Settled shelf is open.
     settled_expanded: bool,
-    /// The row the pointer is over, whose actions fade in over its time.
     hover: crate::motion::ListHover,
-    /// The phone sheet this panel fills, dismissed when an agent opens.
     sheet: Option<WeakEntity<PopoverState>>,
-    /// What the entries that left the list showed, as they fold away.
     left: Rc<RefCell<crate::scroll::LeftRows<Entry>>>,
     focus: Rc<RefCell<ActionFocus>>,
-    /// The stores of the machines the lead started agents on.
     machines: crate::machines::Followed,
     _subscriptions: Vec<Subscription>,
 }
 
 impl AgentsPanel {
-    /// The agents of `session_id`'s thread, shown through [`Self::set_shown`]
-    /// by the host: the right panel's Agents tab, or the phone's sheet.
     pub(crate) fn new(
         store: Entity<WorkspaceStore>,
         session_id: Option<String>,
@@ -1217,7 +1122,6 @@ impl AgentsPanel {
         }
     }
 
-    /// The actions a row offers, with their icons and the action each sends.
     fn row_actions(row: &AgentRow) -> Vec<(IconName, SharedString, Box<dyn Action>)> {
         let mut actions: Vec<(IconName, SharedString, Box<dyn Action>)> = Vec::new();
         if let Some(remote) = &row.remote {
@@ -1228,8 +1132,6 @@ impl AgentsPanel {
                     op,
                 })
             };
-            // What is still to be sent is not offered again, nor anything
-            // else once a cancel is.
             let offered = |wanted: RemoteChildOp| match remote.pending {
                 Some(RemoteChildOp::Cancel) => false,
                 Some(pending) => pending != wanted,
@@ -1322,7 +1224,6 @@ impl AgentsPanel {
             })
     }
 
-    /// A row's badges, keyed by what each says: (key, style, checked).
     fn delivery_badges(row: &AgentRow) -> Vec<(SharedString, (BadgeStyle, bool))> {
         let mut badges = Vec::new();
         match row.delivery {
@@ -1334,7 +1235,6 @@ impl AgentsPanel {
                 "agents.delivery_not_delivered".into(),
                 (BadgeStyle::Plain, false),
             )),
-            // A settled row is listed under Settled, which says it.
             Some(AgentDelivery::Running | AgentDelivery::Settled) | None => {}
         }
         match row.report {
@@ -1380,13 +1280,10 @@ struct Entries {
     compact: bool,
 }
 
-/// The focus handles of each row's actions, by row, kept while the row is
-/// listed whether the list draws it or not.
 #[derive(Default)]
 struct ActionFocus(std::collections::HashMap<String, Vec<gpui::FocusHandle>>);
 
 impl ActionFocus {
-    /// The handles of row `key`'s `count` actions.
     fn handles(&mut self, key: &str, count: usize, cx: &mut App) -> Vec<gpui::FocusHandle> {
         let handles = self.0.entry(key.to_owned()).or_default();
         while handles.len() < count {
@@ -1395,7 +1292,6 @@ impl ActionFocus {
         handles[..count].to_vec()
     }
 
-    /// Whether one of row `key`'s actions holds the keyboard's focus.
     fn holds_keyboard(&self, key: &str, window: &Window) -> bool {
         window.last_input_was_keyboard()
             && self
@@ -1406,8 +1302,6 @@ impl ActionFocus {
 }
 
 impl Entries {
-    /// One entry of the list, carrying the gap under it, so the gap goes
-    /// with it.
     fn render_entry(&self, entry: &Entry, window: &mut Window, cx: &mut App) -> AnyElement {
         let compact = self.compact;
         let inset = px(if compact {
@@ -1536,8 +1430,6 @@ impl Entries {
         } else {
             AgentsPanel::row_actions(row)
         };
-        // Hover reveals the actions over the elapsed time; a touch screen has
-        // no hover, so there they stand in its place.
         let coarse = crate::window_seam::is_mobile(cx);
         let inline_actions = !compact && !actions.is_empty();
         // A running clock ticks in a view of its own, only while it is drawn.
@@ -1553,11 +1445,6 @@ impl Entries {
             None => row.elapsed().map(IntoElement::into_any_element),
         }
         .filter(|_| !(inline_actions && coarse));
-        // The actions fade in over the time as the pointer comes onto the
-        // row, and the time fades out under them.
-        // Each action button tracks a handle the panel keeps, so the actions
-        // also fade in while the keyboard holds focus on one of them, and
-        // the focus outlives the row scrolled out of the list.
         let focus = self.focus.borrow_mut().handles(&row.key, actions.len(), cx);
         let keyboard = self.focus.borrow().holds_keyboard(&row.key, window);
         let reveal = if inline_actions && !coarse {
@@ -1599,8 +1486,6 @@ impl Entries {
                             .right_0()
                             .top_0()
                             .gap_0p5()
-                            // Opacity, not visibility, keeps the buttons tab
-                            // stops so keyboard focus can reveal them.
                             .when(!coarse, |cluster| cluster.opacity(reveal))
                             .children(actions.iter().enumerate().map(
                                 |(index, (icon, label, action))| {
@@ -1706,7 +1591,6 @@ impl Entries {
                 .text_color(muted)
                 .child(crate::widgets::fade_text(note))
         });
-        // The result's preview folds in under the row as it arrives.
         let failed = row.execution == Some(AgentExecution::Failed);
         let preview = crate::motion::shown(
             SharedString::from(format!("agent-preview-{}", row.key)),
@@ -1778,8 +1662,6 @@ impl Entries {
                 }),
             )
         });
-        // What the agent beside the lead grows out of: the lead's chat
-        // records where the row is.
         let origins = self
             .session_id
             .as_deref()
@@ -1877,21 +1759,14 @@ impl Render for AgentsPanel {
     }
 }
 
-/// One entry of the agents list.
 #[derive(Clone)]
 enum Entry {
-    SettleAll {
-        disabled: bool,
-    },
+    SettleAll { disabled: bool },
     Summary(String),
     Row(Box<AgentRow>),
-    /// Names the provider that runs the native subagents listed under it.
     NativeCaption(Option<&'static str>),
     ReadOnly,
-    SettledHeader {
-        count: usize,
-        expanded: bool,
-    },
+    SettledHeader { count: usize, expanded: bool },
 }
 
 impl AgentsPanel {
@@ -1964,8 +1839,6 @@ impl AgentsPanel {
             .collect();
         let mut focus = self.focus.borrow_mut();
         focus.0.retain(|key, _| listed.contains(key.as_str()));
-        // The row the keyboard is on is scrolled into view, where it can
-        // be seen and stays drawn.
         let focused = entries.iter().position(|entry| match entry {
             Entry::Row(row) => focus.holds_keyboard(&row.key, window),
             _ => false,

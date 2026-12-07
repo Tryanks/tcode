@@ -8,15 +8,12 @@ use gpui_base::motion::{Transition, transition};
 use gpui_base::slider::SliderState;
 use gpui_base::{SliderIndicator, SliderThumb, SliderTrack, StyledExt as _};
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const TRACK_HEIGHT: f32 = 24.;
 const THUMB_SIZE: f32 = 28.;
 const THUMB_PRESSED_SIZE: f32 = 32.;
 const TICK_SIZE: f32 = 4.;
-/// Thumb centers stop this far inside the track's ends, so the thumb at either
-/// end sits flush with the rounded cap.
 const END_INSET: f32 = TRACK_HEIGHT / 2. + 1.;
 
 /// A stepped horizontal slider in Codex's model-picker style: a 24px pill track
@@ -46,7 +43,6 @@ impl Slider {
         self.accessibility_label = Some(label.into());
         self
     }
-    /// The filled portion's color; the theme's primary by default.
     pub fn fill(mut self, color: impl Into<Hsla>) -> Self {
         self.fill = Some(color.into());
         self
@@ -85,7 +81,6 @@ impl RenderOnce for Slider {
         let settle = || Transition::new(GLIDE);
         let motion_id = |name: &'static str| ElementId::from((name, entity_id));
         let filled = transition(motion_id("slider-fill"), target, settle(), window, cx);
-        // Raised while hovered, and kept through a drag that leaves the thumb.
         let raised = window.use_keyed_state(("slider-thumb-raised", entity_id), cx, |_, _| false);
         let thumb_size = transition(
             motion_id("slider-thumb-size"),

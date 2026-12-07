@@ -1,7 +1,3 @@
-//! A single-choice list whose options each say what they mean: a styled
-//! composition of `gpui_base::RadioGroup`/`Radio`, one row per option with
-//! its description under the title. [`super::choice`] is the same control
-//! drawn as a segmented track, for options whose names say everything.
 use crate::{theme::ActiveTheme as _, typography::TextRole as _};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString,
@@ -11,7 +7,6 @@ use gpui_base::motion::{Transition, transition};
 use gpui_base::{Radio, RadioGroup, StyledExt as _, v_flex};
 use std::rc::Rc;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// The indicator's diameter; a glyph, not text, so no type token sizes it.
@@ -19,7 +14,6 @@ const INDICATOR: f32 = 16.;
 
 type SelectHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// One option of a [`RadioList`].
 pub struct RadioOption {
     id: ElementId,
     title: SharedString,
@@ -57,8 +51,6 @@ impl RadioOption {
         self
     }
 
-    /// Called when the option is chosen, including when it is chosen again
-    /// while already selected, so an option can open what it stands for.
     pub fn on_select(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(handler));
         self
@@ -67,7 +59,6 @@ impl RadioOption {
 
 impl FluentBuilder for RadioOption {}
 
-/// Options in grouped-card rows, a hairline between each.
 #[derive(IntoElement)]
 pub struct RadioList {
     id: ElementId,

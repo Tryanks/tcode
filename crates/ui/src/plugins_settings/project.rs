@@ -1,8 +1,6 @@
 use super::*;
 
 impl PluginsSettingsPanel {
-    /// The project's own switch for each project scope the plugin is in,
-    /// changed through any account that offers it: the file is shared.
     pub(super) fn project_switches(
         &self,
         columns: &[Account],
@@ -90,8 +88,6 @@ impl PluginsSettingsPanel {
             .into_any_element()
     }
 
-    /// Whether each account's sessions in the project get the plugin: the
-    /// enablement is shared, the files are each account's own.
     pub(super) fn readiness(
         &self,
         columns: &[Account],
@@ -115,8 +111,6 @@ impl PluginsSettingsPanel {
                 )
             });
             let id = format!("plugin-ready-{}-{}", account.id, row.entry.id);
-            // A short state beside the account, and for an account the
-            // project's plugin does not reach, what the Harness does then.
             let (state, color, why) = match ready {
                 Some(installation) => (
                     match &installation.version {
@@ -212,7 +206,6 @@ impl PluginsSettingsPanel {
             .into_any_element()
     }
 
-    /// The row's menu: each account's update and uninstall the host offered.
     pub(super) fn row_menu(
         &self,
         columns: &[Account],
@@ -389,8 +382,6 @@ impl PluginsSettingsPanel {
                 .contains(&PluginScope::Local))
         .then(|| crate::tr!("providers.plugins.local_note").into_owned());
         let caption = crate::tr!("providers.plugins.project_scope").into_owned();
-        // A project's plugins have one switch for every account, so the
-        // caption carries no account headings.
         self.section(caption, Some(lead), &[], compact, body, note, cx)
     }
 }

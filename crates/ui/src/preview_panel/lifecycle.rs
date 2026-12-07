@@ -59,8 +59,6 @@ enum WebViewSlot {
     },
 }
 
-/// One page's identity for its event stream, which outlives key
-/// migrations, and what it reported.
 struct Page {
     id: u64,
     events: PageEvents,
@@ -119,18 +117,11 @@ enum Creator {
 /// owning panel, the GPUI window, and its exact generation are all still live.
 pub struct BrowserLifecycle {
     owner: Weak<()>,
-    /// Where the user's own input in a page is reported.
     store: WeakEntity<WorkspaceStore>,
     slots: HashMap<String, WebViewSlot>,
     next_page: u64,
-    /// The session and key each panel addresses.
     active_identity: HashMap<EntityId, (String, String)>,
-    /// The key each panel last showed; one panel per pane can show a page.
-    /// Any other page still on screen is leaving: it fades out
-    /// (`PreviewPanel::native_fade`) and hides when that lands.
     shown: HashMap<EntityId, String>,
-    /// The size the Preview panel last showed a page at: what a conversation
-    /// nobody is looking at would get on screen.
     #[cfg(not(target_os = "android"))]
     panel_size: Option<gpui::Size<gpui::Pixels>>,
     creator: Creator,
@@ -230,12 +221,10 @@ impl BrowserLifecycle {
         self.active_identity.get(&owner)
     }
 
-    /// Whether a panel has `key`'s page on screen.
     pub(super) fn is_shown(&self, key: &str) -> bool {
         self.shown.values().any(|shown| shown == key)
     }
 
-    /// The panel `owner` is gone: it shows and addresses nothing any more.
     pub(super) fn forget_owner(&mut self, owner: EntityId, cx: &mut Context<Self>) {
         self.active_identity.remove(&owner);
         self.hide_except(owner, None, cx);
@@ -265,8 +254,6 @@ impl BrowserLifecycle {
         platform::start(self, key, initial_url, window, cx)
     }
 
-    /// Navigate a session; calls wait for the document it loads.
-    /// An asynchronous creation in progress retains the newest requested URL instead.
     pub fn navigate(
         &mut self,
         key: &str,
@@ -291,7 +278,6 @@ impl BrowserLifecycle {
         availability
     }
 
-    /// Load `url` into `key`'s page: calls wait for the document it loads.
     fn load(&mut self, key: &str, webview: &Entity<WebView>, url: &str, cx: &mut Context<Self>) {
         // Calls wait for the next document now rather than from
         // WebKit's asynchronous didStart, so a wait_for issued right
@@ -401,8 +387,6 @@ impl BrowserLifecycle {
         let _ = fading;
     }
 
-    /// Record the page `owner` wants on screen; whether that changed, so a
-    /// fade starts.
     fn set_wanted(&mut self, owner: EntityId, key: Option<&str>) -> bool {
         if self.shown.get(&owner).map(String::as_str) == key {
             return false;
@@ -494,13 +478,11 @@ impl BrowserLifecycle {
         }
     }
 
-    /// Whether any page is held, made or on its way.
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(super) fn has_pages(&self) -> bool {
         !self.slots.is_empty()
     }
 
-    /// Every ready page and whether the panel wants it on screen.
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(super) fn native_pages(
         &self,
@@ -509,8 +491,6 @@ impl BrowserLifecycle {
             .iter()
             .filter_map(|(key, slot)| {
                 let view = slot.ready()?;
-                // Keyed by the browser, which keeps its fade when a draft's
-                // key migrates to the stored thread's.
                 Some((
                     view.entity_id().to_string().into(),
                     view.clone(),
@@ -561,13 +541,11 @@ impl BrowserLifecycle {
         }
     }
 
-    /// Tear down one ready or in-progress browser generation.
     pub fn drop_view(&mut self, key: &str, cx: &App) {
         self.close_page(key, cx);
         self.slots.remove(key);
     }
 
-    /// Tear down every browser whose session key is no longer live.
     pub fn prune(&mut self, live: impl Fn(&str, &App) -> bool, cx: &App) {
         let deleted = self
             .slots
@@ -581,8 +559,6 @@ impl BrowserLifecycle {
         }
     }
 
-    /// The last navigation failure the platform reported for this browser, if
-    /// the current page is still the one it left behind.
     pub(super) fn load_error(&self, key: &str, cx: &App) -> Option<LoadError> {
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         if let Some(remote) = self.remote_browser(key) {
@@ -634,8 +610,6 @@ impl BrowserLifecycle {
         }
     }
 
-    /// The page is going away: its callers hear so, and its engine stops
-    /// reporting.
     fn close_page(&mut self, key: &str, cx: &App) {
         if let Some(view) = self.ready_view(key) {
             page_agent::forget(view.read(cx).raw());
@@ -656,8 +630,6 @@ impl BrowserLifecycle {
         self.slots.get(key).and_then(WebViewSlot::ready).cloned()
     }
 
-    /// A new page's event stream: what its engine and agent report, and the
-    /// nonce the agent signs with.
     fn open_page(
         &mut self,
         nonce: String,
@@ -679,7 +651,6 @@ impl BrowserLifecycle {
         )
     }
 
-    /// Feed a page's events to it for as long as its engine reports any.
     fn watch_page(&self, id: u64, events: async_channel::Receiver<Event>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             while let Ok(event) = events.recv().await {
@@ -716,7 +687,6 @@ impl BrowserLifecycle {
         self.apply(&key, outcome, cx);
     }
 
-    /// Carry out what a page's state change asks for.
     fn apply(&mut self, key: &str, outcome: Outcome, cx: &mut Context<Self>) {
         if let Some(view) = self.ready_view(key) {
             for script in &outcome.scripts {
@@ -790,7 +760,6 @@ impl BrowserLifecycle {
         .detach();
     }
 
-    /// Ask `key`'s page agent to run `method`.
     pub fn call(
         &mut self,
         key: &str,
@@ -853,7 +822,6 @@ impl BrowserLifecycle {
         answered
     }
 
-    /// Tcode loads a document into `view` itself: calls wait for it.
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(super) fn loading(&mut self, view: &Entity<WebView>, cx: &mut Context<Self>) {
         let Some((key, page)) = self.slots.iter_mut().find_map(|(key, slot)| match slot {
@@ -870,7 +838,6 @@ impl BrowserLifecycle {
         self.apply(&key, outcome, cx);
     }
 
-    /// Stop `key`'s page loading, as a browser's Stop does.
     pub(super) fn stop(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(WebViewSlot::Ready { view, page, .. }) = self.slots.get_mut(key) else {
             return;
@@ -880,7 +847,6 @@ impl BrowserLifecycle {
         self.apply(key, outcome, cx);
     }
 
-    /// Whether `key`'s page agent can answer now.
     pub(super) fn page_settled(&self, key: &str) -> bool {
         self.slots
             .get(key)
@@ -888,8 +854,6 @@ impl BrowserLifecycle {
             .is_some_and(|page| page.events.settled())
     }
 
-    /// A picture of `key`'s page: what is on screen, the element
-    /// `reference` names, or the whole document.
     pub fn screenshot(
         &mut self,
         key: &str,
@@ -949,7 +913,6 @@ impl BrowserLifecycle {
         pictured
     }
 
-    /// Whether a navigation is replacing `key`'s document.
     pub(super) fn page_loading(&self, key: &str) -> bool {
         self.slots
             .get(key)
@@ -957,7 +920,6 @@ impl BrowserLifecycle {
             .is_some_and(|page| page.events.navigating())
     }
 
-    /// The console since `key`'s last navigation.
     pub fn page_summary(&self, key: &str) -> Option<Value> {
         Some(self.slots.get(key)?.page()?.events.summary())
     }
@@ -970,8 +932,6 @@ impl BrowserLifecycle {
         }
     }
 
-    /// Evaluate `script` in `key`'s page, in the page's own world, once no
-    /// navigation is replacing the document.
     pub(super) fn evaluate_json(
         &mut self,
         key: &str,
@@ -1087,7 +1047,6 @@ impl BrowserLifecycle {
     }
 }
 
-/// Evaluate `script` in the page's own world; `reply` gets its JSON value.
 fn evaluate_in_page(
     view: &Entity<WebView>,
     script: &str,
@@ -1334,7 +1293,6 @@ mod platform {
 
     pub(super) struct Adapter {
         environment: Rc<webview2::Environment>,
-        /// Whether pages are in-private: those of an attached browser.
         private: bool,
         next_creation_id: u64,
     }
@@ -1590,8 +1548,6 @@ mod tests {
 
     use super::BrowserLifecycle;
 
-    /// Two panes can show a page each: one panel letting its page go, or
-    /// moving to another, leaves the other panel's on screen.
     #[gpui::test]
     fn each_panel_keeps_the_page_it_shows(cx: &mut TestAppContext) {
         let (left, right) = (cx.new(|_| ()).entity_id(), cx.new(|_| ()).entity_id());

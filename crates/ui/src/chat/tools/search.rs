@@ -1,6 +1,3 @@
-//! The search window: the pattern and where it looked, then what it found,
-//! each path opening its file.
-
 use crate::scroll::AutoscrollTarget as _;
 use std::path::Path;
 
@@ -113,8 +110,6 @@ impl ToolView for Search<'_> {
                 ))
                 .into_any_element()
         });
-        // The harness's own words around what it found: a count, that it
-        // stopped short.
         let raw = call
             .output
             .filter(|output| !output.trim().is_empty())
@@ -155,8 +150,6 @@ impl ToolView for Search<'_> {
     }
 }
 
-/// One thing a search found: its path, which opens the file, and for a
-/// match its line and text.
 fn result_row(id: &str, index: usize, hit: &SearchHit, ctx: &ToolCtx<'_, '_>) -> AnyElement {
     let cx = ctx.app();
     let theme = cx.theme();

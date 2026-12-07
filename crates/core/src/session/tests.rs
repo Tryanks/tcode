@@ -181,10 +181,6 @@ fn latest_activity_takes_what_an_update_names_and_clips_it() {
     );
 }
 
-/// While an earlier command of the running turn is still in progress and not
-/// handed off to the background, interim prose or a quick finished tool does
-/// not hide it behind `Writing`; new thinking still surfaces as `Thinking`,
-/// and backgrounding the command lets `latest_activity` move on.
 #[test]
 fn latest_activity_prefers_an_earlier_in_progress_command_over_interim_prose() {
     let command = |id: &str, cmd: &str, status| ThreadItem {
@@ -606,7 +602,6 @@ fn provider_conversation_rewind_is_an_append_only_timeline_marker() {
 fn a_restore_point_lands_on_the_latest_turn_its_provider_named() {
     let mut events = Vec::new();
     for (prompt, checkpoint) in [("first", "uuid-first"), ("second", "uuid-second")] {
-        // Each prompt reaches a freshly started provider process.
         events.extend([
             user_msg(prompt, prompt),
             AgentEvent::TurnStarted {
@@ -750,7 +745,6 @@ fn a_rewind_to_a_steer_keeps_the_turn_before_it() {
     timeline.apply_at(None, &stale);
     assert_eq!(timeline.turns.len(), 2);
 
-    // An undo gives the turn back its steers' restore points.
     events.push(rewind(Some("revert")));
     let mut timeline = Timeline::fold_events(events);
     timeline.apply_at(
@@ -1387,7 +1381,6 @@ fn provider_start_failure_folds_semantically() {
     ));
 }
 
-/// A harness's warning is shown nowhere but in its thread.
 #[test]
 fn a_warning_before_any_turn_is_an_entry_of_the_thread() {
     let mut timeline = Timeline::default();
@@ -1406,8 +1399,6 @@ fn a_warning_before_any_turn_is_an_entry_of_the_thread() {
     ));
 }
 
-/// Attempts at one request are one entry, which says the latest; a request
-/// retried later in the turn is its own.
 #[test]
 fn attempts_at_a_request_share_one_entry() {
     let mut timeline = Timeline::default();
@@ -1501,9 +1492,7 @@ fn errors_and_session_close_fold_into_timeline() {
         &timeline.entries[0].content,
         EntryContent::Error { message, .. } if message == "boom"
     ));
-    // A silent close (reason: None) leaves no entry…
     let entries_after_silent_close = timeline.entries.len();
-    // …but an abnormal close records the provider's dying words.
     timeline.apply_at(
         None,
         &AgentEvent::SessionClosed {
@@ -1569,8 +1558,6 @@ fn parented_items_are_dropped_while_subagent_spawn_status_merges() {
     ));
 }
 
-/// A message stored while Tcode still marked a context prefix in it
-/// reads, and reads as its whole text: the stored length is ignored.
 #[test]
 fn a_stored_user_message_with_a_context_length_reads_as_its_whole_text() {
     let record = r#"{"type":"item_completed","id":"u1","content":{"kind":"user_message","text":"PREFIX\n\nvisible","context_len":8}}"#;
@@ -1616,12 +1603,10 @@ fn command(id: &str, status: ItemStatus) -> ThreadItem {
     }
 }
 
-/// A shell command that is still running.
 fn running(id: &str) -> ThreadItem {
     command(id, ItemStatus::InProgress)
 }
 
-/// The same command, finished.
 fn ran(id: &str) -> ThreadItem {
     command(id, ItemStatus::Completed)
 }
@@ -1664,8 +1649,6 @@ fn web_search(id: &str) -> ThreadItem {
     }
 }
 
-/// The other statusless shape: a provider item canonicalization does not
-/// model yet.
 fn other_item(id: &str) -> ThreadItem {
     ThreadItem {
         id: id.into(),
@@ -1691,7 +1674,6 @@ fn turn_completed() -> AgentEvent {
     }
 }
 
-/// Fold timestamped events and return the first turn's breakdown.
 fn timing_of(events: Vec<StoredEvent>) -> Option<TurnTiming> {
     Timeline::fold_events(events).turns[0].timing
 }
@@ -2183,7 +2165,6 @@ fn a_restarted_provider_reusing_an_earlier_turns_item_ids_keeps_both_turns_repli
     let process_turn = |n: u64, answer: &str| -> Vec<StoredEvent> {
         [
             user_msg(&format!("user-{n}"), "go"),
-            // `turn_seq` restarts with the process too.
             AgentEvent::TurnStarted {
                 turn_id: "turn-1".into(),
             },

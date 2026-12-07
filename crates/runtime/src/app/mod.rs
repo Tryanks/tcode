@@ -1,5 +1,3 @@
-//! Application state: session registry, active session runtime, event pump.
-
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::future::Future;
@@ -87,9 +85,6 @@ const TITLE_SOURCE_MAX_CHARS: usize = 8_000;
 /// Anthropic's prompt cache expires after one hour, so a provider kept longer
 /// cannot preserve a useful cached conversation prefix.
 const RESIDENT_IDLE_GRACE: Duration = Duration::from_secs(60 * 60);
-/// Runaway backstop for unusually large resident fleets; the grace reaper is
-/// the primary bound, while this comfortably preserves typical orchestrate
-/// fleets whose idle children may be re-messaged.
 const MAX_IDLE_RESIDENTS: usize = 16;
 const MAX_IDLE_REPLAY_RESIDENTS: usize = 4;
 const MAX_IDLE_REPLAY_BYTES: usize = 32 * 1024 * 1024;
@@ -113,7 +108,6 @@ pub struct ScriptedProvider {
     pub launcher: ProviderLauncher,
     pub commands: smol::channel::Receiver<SessionCommand>,
     pub events: smol::channel::Sender<AgentEvent>,
-    /// Every launch's options, which carry the profile's environment and home.
     pub launches: smol::channel::Receiver<SessionOptions>,
 }
 
@@ -138,7 +132,6 @@ impl Scripts {
         }))
     }
 
-    /// The next launches are `provider`'s, played on the returned channels.
     pub fn script(&self, provider: ProviderKind) -> ScriptedProvider {
         let scripted = scripted_provider(provider);
         *self.0.lock().unwrap() = Some(scripted.launcher.clone());
@@ -146,7 +139,6 @@ impl Scripts {
     }
 }
 
-/// Build a provider launcher whose command and event channels are owned by the test.
 #[cfg(any(test, feature = "test-support"))]
 pub fn scripted_provider(provider: ProviderKind) -> ScriptedProvider {
     let (commands_tx, commands) = smol::channel::unbounded();
@@ -225,7 +217,6 @@ enum TimelineLoadTarget {
     Background,
 }
 
-/// One request to rebuild a resident session's timeline from its log.
 #[derive(Debug, Clone, Copy)]
 struct TimelineLoad {
     generation: u64,
@@ -331,7 +322,6 @@ pub struct ProviderVersionState {
     pub installed: Option<String>,
     /// Latest version offered by this installation's channel and constraints.
     pub latest: Option<String>,
-    /// Whether `latest` is strictly newer than `installed`.
     pub update_available: bool,
     /// Why `latest` could not be looked up.
     pub latest_error: Option<String>,
@@ -340,13 +330,10 @@ pub struct ProviderVersionState {
     announced: Option<String>,
     /// Whether a version check is currently running.
     pub checking: bool,
-    /// Whether an installation update is currently running.
     pub updating: bool,
-    /// The installation and the update plan presented to the user.
     pub installation: Option<Installation>,
 }
 
-/// The result of checking the running tcode build against GitHub Releases.
 #[derive(Debug, Clone)]
 pub struct TcodeUpdateState {
     pub current: String,
@@ -386,9 +373,7 @@ pub struct AppState {
     store_write_receiver: Option<smol::channel::Receiver<StoreWrite>>,
     store_write_failures: smol::channel::Sender<StoreWriteFailure>,
     store_write_failure_receiver: Option<smol::channel::Receiver<StoreWriteFailure>>,
-    /// The store-writer thread, joined by [`AppState::close_store`].
     store_writer: Option<std::thread::JoinHandle<()>>,
-    /// Set once the store failed and every thread was stopped.
     store_failed: bool,
     /// Why settings.json could not be read at start. While set, no settings
     /// are written: these settings are defaults standing in for it.
@@ -408,10 +393,7 @@ pub struct AppState {
     space_scopes: HashMap<String, BTreeSet<String>>,
     space_policies: HashMap<String, tcode_protocol::SpacePolicy>,
     space_policy_revisions: HashMap<String, u64>,
-    /// How this machine reaches the other machines of its group; `None` where the
-    /// composition has no transport for them.
     machine_link: Option<tcode_client::machines::MachineLink>,
-    /// Projects moving to and from the other machines of the group.
     moves: machines::moves::Moves,
     machine_work: machines::MachineWork,
     space_archives_revision: Option<u64>,
@@ -424,32 +406,19 @@ pub struct AppState {
     /// Terminal resources parked by conversation destination. Drawer chrome is
     /// client-owned; this map retains only PTYs, tabs, splits, and contexts.
     terminal_workspaces: HashMap<ConversationDestination, TerminalWorkspace>,
-    /// Host-private index from terminal id to its PTY. Clients receive the
-    /// replicated grid instead; nothing here crosses the pipe.
     terminal_registry: TerminalRegistry,
-    /// The replicated grid published on `Topic::Terminal`, one per live PTY.
     terminal_projections: HashMap<u64, TerminalProjection>,
-    /// The command output screens published on `Topic::CommandOutput`, one
-    /// per subscribed width.
     command_output_feeds: HashMap<Topic, command_output::CommandOutputFeed>,
     next_command_output_feed: u64,
     previews: preview::Previews,
     dev_servers: dev_servers::DevServerReads,
-    /// The rewind or undo each thread's harness was asked for and has not
-    /// answered.
     rewind_requests: HashMap<String, rewind::RewindRequest>,
-    /// Clients waiting for what a rewind would restore, by thread.
     rewind_previews: HashMap<String, Vec<rewind::PreviewRequest>>,
     /// Provider-native subagent item ids mapped to their read-only mirror sessions.
     native_subagent_sessions: HashMap<(String, String), String>,
-    /// Synthetic turn state survives eviction; false remembers a finished child.
     native_subagent_turns: HashMap<String, bool>,
-    /// Child items rerouted into a mirror and not yet completed, by (session,
-    /// item id): their streamed deltas carry no parent and follow them there.
     native_subagent_streams: HashMap<(String, String), String>,
     pub settings: Settings,
-    /// The mandates collaborations are written from: the newest of those the app ships
-    /// with and those last fetched from the repository.
     collaboration_templates: tcode_core::collaboration::Templates,
     executions: ProviderExecutions,
     pub providers: Revisioned<ProviderCatalog>,
@@ -462,63 +431,40 @@ pub struct AppState {
     /// Kept off in unit tests so dispatching a synthetic turn never launches a
     /// real provider process. Production titles are generated in the background.
     ai_title_generation_enabled: bool,
-    /// Titles being generated, by thread.
     title_generating: Revisioned<HashMap<String, events::TitleGeneration>>,
     provider_launcher: ProviderLauncher,
-    /// The ACP agent marketplace: the registry index (from the CDN, cached on
-    /// disk with a one-hour TTL), whether a refresh is in flight, and the last
-    /// failure to show when there is nothing cached to fall back on.
     pub acp_registry: Revisioned<Option<Registry>>,
     pub acp_registry_loading: bool,
     pub acp_registry_error: Option<String>,
-    /// Registry agents currently installing, by id (their marketplace row
-    /// shows a spinner).
     pub(crate) acp_installing: HashMap<String, acp::AcpInstall>,
-    /// Native plugin catalogs by profile and context, listed on demand.
     plugin_catalogs: Revisioned<HashMap<plugins::CatalogKey, plugins::PluginCatalog>>,
     mcp: McpWiring,
-    /// The reset of the usage window each profile's exhaustion was last told
-    /// for: its other threads meet the same window and say so in themselves.
     usage_limits_told: HashMap<String, u64>,
     control: control::ControlState,
     callback_approval_requests: HashSet<(String, String)>,
     callback_user_input_requests: HashSet<(String, String)>,
-    /// Live provider approvals for every resident session. This is the sole
-    /// host-side authority; persisted timeline approvals remain client state.
     approvals: Revisioned<HashMap<String, Vec<agent::ApprovalRequest>>>,
     /// Background-computed git state of the active session's cwd, or git's
     /// error reading it, driving the adaptive header quick-action button
     /// (absent until the first refresh / with no active session). See
     /// [`AppState::refresh_git_status`].
     pub git_status: HashMap<String, Result<GitStatus, String>>,
-    /// A git quick-action (commit/push/pull/…) is currently running, so the
-    /// button is disabled with an in-progress hint.
     pub git_busy: HashSet<String>,
-    /// Source of ids used to correlate semantic operation lifecycle events.
     next_operation_id: u64,
     /// Monotonic token so a stale background status refresh (from a session the
     /// user has since switched away from) is ignored.
     git_status_generation: HashMap<String, u64>,
     /// Per-session token used to discard superseded timeline loads.
     timeline_load_generations: HashMap<String, u64>,
-    /// Threads whose timeline is being folded from their log, with what waits
-    /// for it: each waiter hears the load settle when its sender goes.
     timeline_loads: HashMap<String, Vec<smol::channel::Sender<()>>>,
     subscriptions: HashSet<Topic>,
-    /// Resident sessions' event logs; see [`SessionLog`] for what is cached
-    /// and when it is dropped.
     event_records: HashMap<String, SessionLog>,
     /// Logs being read off the mailbox, by session; never one that is in
     /// `event_records`.
     log_hydrations: HashMap<String, Hydration>,
     storage_pass: Option<storage_pass::StoragePassRun>,
-    /// The move of an older build's threads, while one runs or waits for
-    /// disk space.
     storage_migration: Option<tcode_protocol::StorageMigration>,
-    /// The last disk-usage measurement, and whether one runs.
     disk_usage: tcode_protocol::DiskUsageState,
-    /// The drafts deleted last, oldest first, for a client to take the
-    /// deletion back ([`Self::restore_draft`]).
     deleted_drafts: Vec<SessionMeta>,
     /// Composer-draft review notes, keyed by session id (in-memory only).
     review_comment_drafts: HashMap<String, Vec<ReviewComment>>,
@@ -559,12 +505,10 @@ impl UnreadableFile {
         }
     }
 
-    /// The reason, the first time a write is refused.
     pub(super) fn first_refusal(&mut self) -> Option<String> {
         (!std::mem::replace(&mut self.reported, true)).then(|| self.error.clone())
     }
 
-    /// The reason, for a change the user asked for: they hear it each time.
     pub(super) fn refusal(&mut self) -> String {
         self.reported = true;
         self.error.clone()
@@ -630,9 +574,6 @@ impl AppState {
             tcode_services::relaunch::take(store.root()),
             computer_use_mcp::permissions::check(),
         );
-        // Seed the model picker from the persisted cache so it is instant and
-        // works offline; a background refresh (see `refresh_model_catalogs`)
-        // updates it once the providers respond.
         let mut model_catalogs = HashMap::new();
         for provider in ProviderKind::NATIVE {
             let cached = store.load_models(provider);
@@ -788,7 +729,6 @@ impl AppState {
                 self.store_write_failures.clone(),
                 cx.clock().clone(),
             );
-            // Its own thread: every commit blocks on the database's fsync.
             match std::thread::Builder::new()
                 .name("tcode-store-writer".into())
                 .spawn(move || writer.run(writes))
@@ -835,9 +775,6 @@ impl AppState {
         }
     }
 
-    /// The store stopped serving: stop every provider so nothing keeps
-    /// producing events that can no longer be saved. The failed writes were
-    /// reported with the reason.
     fn store_failed(&mut self, reason: &str, cx: &mut HostCx) {
         if std::mem::replace(&mut self.store_failed, true) {
             return;

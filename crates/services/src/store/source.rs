@@ -33,9 +33,7 @@ pub(super) struct Source {
     db: Option<Db>,
     path: PathBuf,
     ends: Mutex<HashMap<String, u64>>,
-    /// Every thread in it is registered in the store.
     enumerated: AtomicBool,
-    /// Delete the file once the last handle on it drops.
     retired: AtomicBool,
 }
 
@@ -143,7 +141,6 @@ impl Source {
         })
     }
 
-    /// Up to `count` rows spread over the file.
     pub(super) fn sample(&self, count: usize) -> io::Result<Vec<Vec<u8>>> {
         self.db().read(|db, connection| {
             let mut last = 0;
@@ -315,7 +312,6 @@ fn carried(db: &Db, connection: &Connection) -> io::Result<Carried> {
         .chain(carried.turn_index.iter().map(|row| row.0.clone()))
         .chain(carried.activity.iter().map(|row| row.0.clone()))
         .collect();
-    // Every log, a session's or not, through the primary key alone.
     let mut after = String::new();
     loop {
         let mut next = None;
@@ -341,7 +337,6 @@ fn carried(db: &Db, connection: &Connection) -> io::Result<Carried> {
     Ok(carried)
 }
 
-/// Whether `tcode.db` is an older build's file still to be turned over.
 pub(super) fn needed(root: &Path) -> io::Result<bool> {
     let db = Db::open(&root.join(DB_FILE), None)?;
     Ok(db.user_version()? == V1_VERSION)
@@ -355,8 +350,6 @@ pub(super) fn switch(root: &Path) -> io::Result<()> {
     let staging = root.join(STAGING_FILE);
     let linked = root.join(SOURCE_FILE);
     if linked.exists() {
-        // An unfinished switch leaves a second name for `tcode.db` itself.
-        // Anything else there is not ours to delete.
         let (link, file) = (fs::metadata(&linked)?, fs::metadata(&path)?);
         if link.len() != file.len() || link.modified()? != file.modified()? {
             let aside = root.join(format!("{SOURCE_FILE}.{}", uuid::Uuid::new_v4()));

@@ -4,8 +4,6 @@ use super::super::tests::{tree, write_older_data_dir};
 use super::*;
 use crate::fs_tree::CHUNK_BYTES;
 
-/// An older data dir and the data dir to move it into, under one temporary
-/// directory removed when the test ends.
 struct Dirs {
     base: PathBuf,
     previous: PathBuf,
@@ -42,8 +40,6 @@ impl Dirs {
         );
     }
 
-    /// What a finished move leaves in the data dir: the older entries
-    /// without what is not data, and the data dir's own.
     fn moved(
         &self,
         older: &std::collections::BTreeMap<PathBuf, Vec<u8>>,
@@ -72,7 +68,6 @@ fn a_name_in_both_directories_stops_the_move_before_anything_moves() {
     assert!(error.to_string().contains("attachments"), "{error}");
 
     let mut after = tree(&dirs.previous);
-    // Taken to keep an older build out while moving.
     assert!(after.remove(Path::new(LOCK_FILE)).is_some());
     assert_eq!(after, previous);
     assert_eq!(tree(&dirs.root), root);
@@ -96,7 +91,6 @@ fn a_cancelled_move_keeps_what_it_moved_and_the_next_start_finishes_it() {
         .unwrap();
     assert_eq!(outcome, Migration::Cancelled);
 
-    // Nothing lost: every older entry is in exactly one of the two.
     let (left, moved) = (tree(&dirs.previous), tree(&dirs.root));
     for (path, bytes) in dirs.moved(&older) {
         let found = [left.get(&path), moved.get(&path)];
@@ -116,8 +110,6 @@ fn a_cancelled_move_keeps_what_it_moved_and_the_next_start_finishes_it() {
     assert!(!needed(&dirs.root, Some(&dirs.previous)).unwrap());
 }
 
-/// The branch a failed `rename` across filesystems takes, on one entry with
-/// nested directories, a file of several chunks, an empty file and a link.
 #[test]
 fn a_copied_entry_arrives_whole_and_its_source_is_deleted() {
     let dirs = Dirs::new();
@@ -185,8 +177,6 @@ fn a_copied_entry_arrives_whole_and_its_source_is_deleted() {
     }
 }
 
-/// Killed while copying: one entry's copy is staged but partial, another's
-/// is complete and its source already retired.
 #[test]
 fn a_start_after_an_interrupted_copy_recopies_a_partial_file_and_publishes_a_complete_one() {
     let dirs = Dirs::new();

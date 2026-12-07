@@ -1,7 +1,3 @@
-//! What there is to know about the thread itself, shown while there is
-//! something: the thread it was forked from, and the threads its
-//! `notify_when` watches follow.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -19,13 +15,11 @@ use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
 
-/// A thread the card names: its title, and its id while the index holds it.
 type Named = (String, Option<String>);
 
 #[derive(Clone)]
 struct Shown {
     source: Option<Named>,
-    /// Each watched thread's id, with the thread as the card names it.
     watched: Vec<(String, Named)>,
 }
 
@@ -47,14 +41,10 @@ fn shown(rail: &RailView, cx: &App) -> Option<Shown> {
     (source.is_some() || !watched.is_empty()).then_some(Shown { source, watched })
 }
 
-/// Whether the card has something to show for `rail`'s thread now.
 pub(super) fn present(rail: &RailView, cx: &App) -> bool {
     shown(rail, cx).is_some()
 }
 
-/// What the card shows below its header: the thread this one was forked
-/// from and the threads it watches, whose rows open them while they exist.
-/// Each watched thread can be stopped from its row.
 pub(super) fn body(
     rail: &RailView,
     _window: &mut Window,
@@ -124,7 +114,6 @@ pub(super) fn body(
     )
 }
 
-/// A row naming another thread, which opens it while `thread_id` says it exists.
 fn row(
     id: SharedString,
     icon: IconName,

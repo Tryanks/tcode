@@ -26,46 +26,34 @@ use crate::{RewindConflict, RewindConflictKind, RewindFile, RewindFiles, RewindP
 const INDEX: &str = "index.jsonl";
 const BLOBS: &str = "blobs";
 
-/// One write, as the index holds it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Line {
-    /// The restore point of the turn the write was made in
-    /// ([`crate::AgentEvent::TurnCheckpoint`]).
     checkpoint: String,
     path: PathBuf,
-    /// What the turn's first write to `path` replaced; absent on its later
-    /// writes to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     before: Option<Before>,
-    /// The digest of what the write left.
     after: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Before {
-    /// There was no file.
     Absent,
-    /// The file's bytes, by the digest they are kept under.
     Blob(String),
 }
 
-/// A thread's journal, in a directory of its own.
 #[derive(Debug)]
 pub struct WriteJournal {
     dir: PathBuf,
-    /// The turn and file pairs whose replaced bytes are already kept.
     kept: HashSet<(String, PathBuf)>,
 }
 
-/// What undoing a suffix of the journal does to one file.
 struct Undo {
     before: Before,
     after: String,
 }
 
 impl WriteJournal {
-    /// The journal in `dir`, which is made with its first write.
     pub fn open(dir: PathBuf) -> Self {
         let kept = read_lines(&dir)
             .into_iter()
@@ -120,7 +108,6 @@ impl WriteJournal {
         let path = blobs.join(&name);
         if !path.exists() {
             std::fs::create_dir_all(&blobs)?;
-            // Renamed into place, so a blob that is there is whole.
             let partial = blobs.join(format!("{name}.partial"));
             std::fs::write(&partial, bytes)?;
             std::fs::rename(&partial, &path)?;
@@ -235,9 +222,6 @@ fn read_lines(dir: &Path) -> Vec<Line> {
         .collect()
 }
 
-/// Where the writes of the turns of `checkpoints` begin in `lines`, and what
-/// undoing everything from there does to each file: back to what the first of
-/// those writes replaced, from what the last one left.
 fn undos(lines: &[Line], checkpoints: &[String]) -> (Option<usize>, BTreeMap<PathBuf, Undo>) {
     let mut undos = BTreeMap::new();
     let Some(from) = lines
@@ -250,8 +234,6 @@ fn undos(lines: &[Line], checkpoints: &[String]) -> (Option<usize>, BTreeMap<Pat
         match undos.get_mut(&line.path) {
             Some(Undo { after, .. }) => *after = line.after.clone(),
             None => {
-                // A turn's later write to a file follows its first, which is
-                // in the suffix with it.
                 let Some(before) = line.before.clone() else {
                     continue;
                 };
@@ -297,8 +279,6 @@ mod tests {
             self.0.join("work").join(name)
         }
 
-        /// A session's write of `content` to `name` in the turn of
-        /// `checkpoint`, reported with what it replaced.
         fn write(&self, journal: &mut WriteJournal, checkpoint: &str, name: &str, content: &[u8]) {
             let path = self.file(name);
             let before = std::fs::read(&path).ok();
@@ -377,7 +357,6 @@ mod tests {
         assert_eq!(scratch.read("empty").unwrap(), b"");
         assert_eq!(scratch.read("made.txt"), None);
 
-        // The first turn's write is still the journal's to take back.
         let restored = WriteJournal::restore(&scratch.journal(), &turns(&["t1"])).unwrap();
         assert_eq!(paths(&restored), ["kept.txt"]);
         assert_eq!(scratch.read("kept.txt").unwrap(), b"one\r\ntwo");
@@ -441,7 +420,6 @@ mod tests {
             "b.txt",
             b"from a turn rewound out of the log\n",
         );
-        // The journal a later session of the thread opens.
         let mut journal = WriteJournal::open(journal.dir);
         scratch.write(&mut journal, "t2", "c.txt", b"t2\n");
 
@@ -449,7 +427,6 @@ mod tests {
         assert_eq!(scratch.read("c.txt"), None);
         assert!(scratch.read("b.txt").is_some());
 
-        // `gone` is no turn of the log now, and `t2` wrote nothing since.
         WriteJournal::restore(&scratch.journal(), &turns(&["t1", "t2"])).unwrap();
         assert_eq!(scratch.read("a.txt").unwrap(), b"start\n");
         assert_eq!(scratch.read("b.txt"), None);

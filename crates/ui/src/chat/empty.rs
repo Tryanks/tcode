@@ -39,12 +39,9 @@ impl ChatView {
     }
 }
 
-/// How many of its threads the new-thread page offers to pick up again.
 const RECENT_THREADS: usize = 3;
 
 impl ChatView {
-    /// The project this view's thread is in: one of the host's projects, or
-    /// the one its quick threads share.
     pub(super) fn location(&self, cx: &App) -> Option<tcode_core::project::Project> {
         let store = self.workspace_store.read(cx);
         let id = self.session_id.as_deref()?;
@@ -55,7 +52,6 @@ impl ChatView {
         store.project(&project_id).cloned()
     }
 
-    /// Open the picker of where a new thread starts, this view's place marked.
     pub(super) fn open_project_picker(&self, cx: &mut Context<Self>) {
         let from = crate::window_state::PickerFrom {
             host: self.workspace_store.read(cx).host_key(),
@@ -68,7 +64,6 @@ impl ChatView {
             .update(cx, |state, cx| state.open_project_picker(from, cx));
     }
 
-    /// The slogan's seed while the new-thread page shows, picked as it comes in.
     pub(super) fn slogan_seed(&mut self) -> u64 {
         *self.slogan_seed.get_or_insert_with(|| {
             use std::hash::{BuildHasher as _, Hasher as _};
@@ -78,9 +73,6 @@ impl ChatView {
         })
     }
 
-    /// A fresh draft's page: a slogan with the chip of where the thread
-    /// starts, the composer, and the place's latest threads to pick up
-    /// again, as one block in the middle of the body.
     pub(super) fn render_new_thread_page(
         &mut self,
         composer: AnyElement,
@@ -99,7 +91,6 @@ impl ChatView {
                 .text_color(cx.theme().foreground)
                 .child(crate::widgets::fade_text(text.trim().to_owned()))
         };
-        // Where the thread starts, as the chip that opens the picker.
         let picker = |id: &'static str, lead: AnyElement, label: AnyElement| {
             Button::new(id)
                 .motion(&self.motion)
@@ -119,7 +110,6 @@ impl ChatView {
                 .on_click(cx.listener(|this, _, _, cx| this.open_project_picker(cx)))
         };
 
-        // A thread with no folder of its own offers to give the host one.
         let add_project =
             self.workspace_store.read(cx).may_operate().then(|| {
                 Button::new("new-thread-add-project")
@@ -145,8 +135,6 @@ impl ChatView {
                         crate::add_project_dialog::open(this.workspace_store.clone(), window, cx);
                     }))
             });
-        // The slogan, one of the place's kind; a project's has the chip
-        // where its language puts the name, a quick thread's under it.
         let title = h_flex()
             .flex_wrap()
             .justify_center()
@@ -212,7 +200,6 @@ impl ChatView {
             .min_h_0()
             .w_full()
             .justify_center()
-            // A little above the middle, as the eye reads it.
             .pb(px(48.))
             .child(hero)
             .child(composer)
@@ -220,7 +207,6 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// The place's latest threads, to open again; nothing when it has none.
     fn render_recent_threads(
         &self,
         project: Option<&tcode_core::project::Project>,

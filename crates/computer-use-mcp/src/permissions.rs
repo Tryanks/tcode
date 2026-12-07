@@ -23,7 +23,6 @@ pub struct PermissionGrantFlow {
 }
 
 impl PermissionGrantFlow {
-    /// Return the action the UI should label without mutating the flow.
     pub fn action(&self, kind: PermissionKind) -> PermissionGrantAction {
         if self.attempted.granted(kind) {
             PermissionGrantAction::OpenSettings
@@ -32,8 +31,6 @@ impl PermissionGrantFlow {
         }
     }
 
-    /// Return the explicit effect for this click and advance a first request to
-    /// the System Settings fallback for later clicks.
     pub fn advance(&mut self, kind: PermissionKind) -> PermissionGrantAction {
         let action = self.action(kind);
         if action == PermissionGrantAction::Request {
@@ -46,7 +43,6 @@ impl PermissionGrantFlow {
     }
 }
 
-/// Non-prompting snapshot of both TCC grants for this process.
 pub fn check() -> PermissionStatus {
     imp::check()
 }
@@ -61,7 +57,6 @@ pub fn code_changed_on_disk() -> bool {
     imp::code_changed_on_disk()
 }
 
-/// Non-prompting host snapshot including whether these grants apply at all.
 pub fn host_status() -> ComputerUsePermissions {
     if cfg!(target_os = "macos") {
         ComputerUsePermissions::MacOs(check())
@@ -86,10 +81,6 @@ pub fn open_settings_pane(kind: PermissionKind) {
     imp::open_settings_pane(kind)
 }
 
-/// Start a fresh instance of tcode and return; the caller is responsible for
-/// quitting the current instance afterwards. Prefers relaunching the enclosing
-/// `.app` bundle (so LaunchServices identity — and thus TCC attribution — is
-/// preserved); falls back to re-spawning the bare executable in dev builds.
 pub fn relaunch_app() -> std::io::Result<()> {
     let exe = std::env::current_exe()?;
     let bundle = exe
@@ -220,8 +211,6 @@ mod imp {
     use super::{PermissionKind, PermissionStatus};
 
     pub(super) fn check() -> PermissionStatus {
-        // Unsupported platforms have no TCC; the settings UI shows the
-        // platform as unsupported rather than ungranted.
         PermissionStatus::default()
     }
 

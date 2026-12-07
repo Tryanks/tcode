@@ -26,18 +26,15 @@ use gpui_base::ScrollBounceMotion;
 #[cfg(target_family = "wasm")]
 use web_time::Instant;
 
-/// A bounce's displacement kept by the view that draws it; see [`Bounce`].
 #[derive(Clone, Default)]
 pub(crate) struct BounceState(Rc<RefCell<State>>);
 
 #[derive(Default)]
 struct State {
-    /// The id path the bounce was last drawn under.
     parent: Option<GlobalElementId>,
     /// What gpui-base displaced the content by on the last frame and the one
     /// before it, and when.
     seen: [Option<(f32, Instant)>; 2],
-    /// A displacement left behind under the old parent, on its way home.
     carried: Option<Carried>,
 }
 
@@ -48,8 +45,6 @@ struct Carried {
     at: Instant,
 }
 
-/// gpui-base's return spring's rate, for the motion `page_viewport` gives
-/// its bounce.
 fn omega() -> Option<f32> {
     let seconds = ScrollBounceMotion::default().response().as_secs_f32();
     (seconds > 0.).then(|| std::f32::consts::TAU / seconds)
@@ -80,7 +75,6 @@ impl Carried {
         }
     }
 
-    /// Advanced to `now`, as gpui-base steps its spring; `None` once home.
     fn step(self, now: Instant, omega: f32) -> Option<Self> {
         let seconds = now.saturating_duration_since(self.at).as_secs_f32();
         let decay = (-omega * seconds).exp();
@@ -95,10 +89,6 @@ impl Carried {
     }
 }
 
-/// A bounce whose displacement, when it is drawn under a new parent, is
-/// carried home; made by [`BounceState::render`]. Clipped to its own bounds,
-/// as the bounce clips its content, so what is carried uncovers the edge it
-/// stretched rather than the page past it.
 pub(crate) struct Bounce {
     id: ElementId,
     state: BounceState,
@@ -130,7 +120,6 @@ impl BounceState {
     }
 }
 
-/// A bounce's child, recording where the bounce drew it.
 pub(crate) struct Probe {
     at: Rc<Cell<Option<Pixels>>>,
     child: AnyElement,
@@ -233,8 +222,6 @@ impl Element for Bounce {
                         && let [Some(last), before] = state.seen
                         && last.0 != 0.
                     {
-                        // What the old parent still drew, plus what it was
-                        // still carrying, goes home from here.
                         let carried = state
                             .carried
                             .and_then(|carried| carried.step(last.1, omega))

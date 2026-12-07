@@ -7,11 +7,8 @@ use agent::context_window;
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// The context-window choice for the active model: its presets, each applied
-/// as it is chosen, and a custom size.
 pub(in super::super) struct ContextWindowDialog {
     store: Entity<WorkspaceStore>,
-    /// The thread whose model the dialog sizes.
     session_id: Option<String>,
     custom: Entity<InputState>,
     invalid: bool,
@@ -90,8 +87,6 @@ impl Render for ContextWindowDialog {
         let pending = requested.and_then(context_window::parse_tokens);
         let note = states.unconfirmed_note(&id);
         let tokens_of = |value: &str| context_window::parse_tokens(&serde_json::json!(value));
-        // A preset is named by its value, or by its size when it has one: a
-        // custom size equal to a preset is that preset.
         let names = |value: Option<&serde_json::Value>, option: &str| {
             value.is_some_and(|value| {
                 value.as_str() == Some(option)
@@ -199,8 +194,6 @@ impl Render for ContextWindowDialog {
                 .px_2()
                 .pt_1()
                 .child(Input::new(&self.custom))
-                // The error folds in under the field on Apply and away as
-                // the field is edited.
                 .children(invalid.map(|shown| {
                     shown.fold(
                         div()
@@ -219,8 +212,6 @@ impl Render for ContextWindowDialog {
     }
 }
 
-/// The active model's context-window option: its id, presets and default,
-/// when it has one.
 pub(in super::super) fn context_window_descriptor(
     composer: &ComposerState,
 ) -> Option<(String, Vec<agent::SelectOption>, Option<String>)> {
@@ -235,10 +226,6 @@ pub(in super::super) fn context_window_descriptor(
     }
 }
 
-/// The sizes a custom window can take: at least the smallest the harness
-/// says it takes, and at most the active model's largest preset, the window
-/// it can launch with. An end the harness and the model leave open is open
-/// here too, and the harness holds the size to what the model takes.
 fn custom_range(
     store: &Entity<WorkspaceStore>,
     session_id: Option<&str>,
@@ -253,7 +240,6 @@ fn custom_range(
     (min, context_window::largest(descriptors))
 }
 
-/// The custom field's placeholder, or the error under it, for a range.
 fn range_text(invalid: bool, min: Option<u64>, max: Option<u64>) -> String {
     let (min, max) = (
         min.map(context_window::format),
@@ -287,7 +273,6 @@ fn range_text(invalid: bool, min: Option<u64>, max: Option<u64>) -> String {
     .into_owned()
 }
 
-/// Open the context-window dialog for the model of `session_id`'s thread.
 pub(in super::super) fn open(
     store: Entity<WorkspaceStore>,
     session_id: Option<String>,

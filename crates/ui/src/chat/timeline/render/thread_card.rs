@@ -1,8 +1,3 @@
-//! The card an agent or a thread stands as in the flow of the thread that
-//! started it: what it was asked to do, who runs it and how it stands. A
-//! press opens it where its work is: an agent beside its lead, as its row
-//! in the Agents panel does, a thread of its own in its own place.
-
 use agent::{ItemStatus, ProviderKind};
 use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
@@ -24,27 +19,19 @@ use crate::widgets::TooltipTrigger as _;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 use crate::widgets::{BreathingDot, Spinner};
 
-/// How what the card stands for stands, in a word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::chat) enum Standing {
-    /// The call that starts the thread has not returned.
     Starting,
     Working,
-    /// Waiting on a request inside it.
     Waiting,
-    /// No turn runs, while work it started does.
     Background,
     Finished,
     Failed,
     Interrupted,
     Cancelled,
-    /// The user did not let it run.
     Declined,
-    /// A thread of its own: started, and none of this thread's to follow.
     Started,
-    /// Running as last heard, on a machine out of this window's reach.
     Unreachable,
-    /// Its machine left the group.
     MachineLeft,
 }
 
@@ -115,7 +102,6 @@ impl Standing {
             Self::Interrupted => (icon(IconName::CircleAlert), theme.warning),
             Self::Cancelled | Self::Declined => (icon(IconName::Ban), theme.muted_foreground),
             Self::Started => (None, theme.muted_foreground),
-            // Out of reach is not failed: the thread may still be running.
             Self::Unreachable => (icon(IconName::Unlink), theme.muted_foreground),
             Self::MachineLeft => (icon(IconName::CircleDashed), theme.muted_foreground),
         };
@@ -123,44 +109,28 @@ impl Standing {
     }
 }
 
-/// What a press on the card opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::chat) enum Opens {
-    /// An agent, beside its lead.
     Agent(String),
-    /// A thread of its own.
     Thread(String),
-    /// A thread on another machine of the group, where that machine's
-    /// store places it.
     Elsewhere { machine: String, thread: String },
 }
 
-/// The glyph the card's tile shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::chat) enum Mark {
-    /// A subagent of the harness's own.
     Bot,
-    /// The started thread's harness in its profile's colour, as the sidebar
-    /// marks the thread.
     Profile(ProviderKind, Option<String>),
-    /// The provider the call asked for, while the thread is not known here.
     Provider(ProviderKind),
 }
 
-/// A card as it reads.
 #[derive(Debug, PartialEq)]
 pub(in crate::chat) struct ThreadCard {
     pub(in crate::chat) mark: Mark,
-    /// A bot hung off the tile: the thread reports back as an agent.
     pub(in crate::chat) badge: bool,
-    /// The task it was given.
     pub(in crate::chat) title: String,
-    /// Who runs it: the agent's type or the harness, and the model.
     pub(in crate::chat) subtitle: String,
     pub(in crate::chat) standing: Standing,
-    /// The line a failed agent is told by.
     pub(in crate::chat) failure: Option<String>,
-    /// The first message a thread of its own was started with.
     pub(in crate::chat) message: Option<String>,
     /// Muted lines on a thread elsewhere: what is still to be told its
     /// machine, and why it may not be heard from.
@@ -172,7 +142,6 @@ pub(in crate::chat) struct ThreadCard {
     copy: Vec<(String, String)>,
 }
 
-/// The provider `list_providers` names `name`.
 fn provider_named(name: &str) -> Option<ProviderKind> {
     ProviderKind::NATIVE
         .into_iter()
@@ -191,7 +160,6 @@ fn joined<'a>(parts: impl IntoIterator<Item = Option<&'a str>>) -> String {
 }
 
 impl TimelineView {
-    /// The card `entry` stands as, `None` when it stands as none.
     pub(in crate::chat) fn thread_card(
         &self,
         entry: &TimelineEntry,
@@ -224,8 +192,6 @@ impl TimelineView {
                     } else {
                         Standing::of_item(status)
                     },
-                    // A completed agent's summary is its report, which
-                    // reaches the lead as a message of its own.
                     failure: summary
                         .filter(|_| status == ItemStatus::Failed)
                         .and_then(tools::window::first_line),
@@ -272,7 +238,6 @@ impl TimelineView {
                     (_, false) => Standing::Started,
                     (Some(id), true) => match store.agent_status(id) {
                         Some(status) => Standing::of_execution(status.execution),
-                        // Not reported: settled, archived, or not yet heard of.
                         None => match meta {
                             Some(meta)
                                 if meta.report() == tcode_core::settlement::AgentReport::Failed =>
@@ -304,7 +269,6 @@ impl TimelineView {
                     tools::copy(&mut copy, "tools.copy_link", &link.url());
                 }
                 ThreadCard {
-                    // The bot alone already says agent.
                     badge: start.subagent && mark != Mark::Bot,
                     mark,
                     title,
@@ -362,7 +326,6 @@ impl TimelineView {
             .or(start.title.clone())
             .or_else(|| start.message.map(one_line))
             .unwrap_or_default();
-        // What this thread's host keeps of the thread it started there.
         let record = start.thread_id.as_deref().and_then(|thread| {
             let lead = self.session_id.as_deref()?;
             self.workspace_store
@@ -384,7 +347,6 @@ impl TimelineView {
                         crate::machines::notes(child, standing, &machine, cx),
                     )
                 }
-                // Answered, and not yet kept by the host.
                 None => (Standing::Working, Vec::new()),
             },
             (None, true) => (Standing::Finished, Vec::new()),
@@ -429,9 +391,6 @@ impl TimelineView {
         })
     }
 
-    /// `entry`'s card: a header of its tile, its task over who runs it, and
-    /// how it stands; under it the line a failed agent is told by, or what
-    /// a thread of its own was asked.
     pub(super) fn compose_thread_card(
         &mut self,
         entry: &TimelineEntry,
@@ -461,8 +420,6 @@ impl TimelineView {
             &entry.content,
             tcode_core::session::EntryContent::Item(agent::ItemContent::Subagent { .. })
         );
-        // The harness's own controls over an agent it runs in the
-        // background, as over a command it runs there.
         let action = match card.standing {
             Standing::Background if native => Some(self.background_link(&id, cx)),
             Standing::Working if native && self.moves_to_background(cx) => {
@@ -618,7 +575,6 @@ impl TimelineView {
             .into_any_element();
         let surface = self.ringed_when_located(&id, radius, surface, window, cx);
         match card.opens {
-            // What the agent's card beside its lead grows out of.
             Some(Opens::Agent(_)) => self
                 .side_origins
                 .mark(origin, radius, surface)

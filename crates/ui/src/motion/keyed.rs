@@ -54,17 +54,11 @@ impl FlipBounds {
         self.0.borrow().get(key).copied()
     }
 
-    /// Forgets every key `keep` rejects.
     pub(crate) fn retain(&self, keep: impl Fn(&SharedString) -> bool) {
         RefCell::borrow_mut(&self.0).retain(|key, _| keep(key));
     }
 }
 
-/// How far from its laid-out place to draw a participant whose layout just
-/// jumped by `jump` (old place minus new; zero on a frame it did not): the
-/// jump is added to whatever offset it was still carrying, which then springs
-/// back to zero over `response`, keeping its velocity through a later jump.
-/// Kept by `clock` under `id`; reduced motion draws it in place at once.
 pub(crate) fn flip_offset(
     clock: Clock<'_>,
     id: impl Into<ElementId>,
@@ -74,8 +68,6 @@ pub(crate) fn flip_offset(
     cx: &mut App,
 ) -> Point<Pixels> {
     let id = id.into();
-    // The spring tracks minus the sum of every jump, so a new jump moves its
-    // target and leaves its position, which is the offset still to travel.
     let jumps: Rc<Cell<Point<Pixels>>> = clock.keep(super::child_id(&id, "flip-jumps"), window, cx);
     if jump != Point::default() {
         jumps.set(jumps.get() + jump);
@@ -89,13 +81,9 @@ pub(crate) fn flip_offset(
 }
 
 thread_local! {
-    /// How far the glides of the rows being prepainted draw them from their
-    /// places, summed over every gliding row around them.
     static GLIDING: Cell<Point<Pixels>> = Cell::default();
 }
 
-/// Prepaints, with `prepaint`, a row drawn `offset` from its laid-out place
-/// as it glides there; what it holds can ask [`gliding`] how far.
 pub(crate) fn prepaint_gliding<R>(
     offset: Point<Pixels>,
     window: &mut Window,
@@ -108,8 +96,6 @@ pub(crate) fn prepaint_gliding<R>(
     prepainted
 }
 
-/// How far from where it is laid out what is being prepainted is drawn by
-/// the glides of the rows it is in ([`prepaint_gliding`]).
 pub(crate) fn gliding() -> Point<Pixels> {
     GLIDING.get()
 }
@@ -117,14 +103,11 @@ pub(crate) fn gliding() -> Point<Pixels> {
 struct ListState<T> {
     /// The keys drawn last frame, in order, those leaving included.
     drawn: Vec<SharedString>,
-    /// Each drawn key's last value, from which a leaving row is rebuilt.
     values: HashMap<SharedString, T>,
     bounds: FlipBounds,
-    /// Whether the list has been drawn, so a key it opens with is at rest.
     started: bool,
 }
 
-/// A list's state, as its window or its owner keeps it.
 struct Kept<T>(Rc<RefCell<ListState<T>>>);
 
 impl<T> Clone for Kept<T> {
@@ -144,13 +127,6 @@ impl<T> Default for Kept<T> {
     }
 }
 
-/// Rows keyed by identity, for [`Keyed::render`] to lay out: a key the list
-/// opens with is at rest; a new key folds in; a key that goes is rebuilt from
-/// its last value by `build` and folds away in its old place, taking no input;
-/// a row whose place changes glides there from where it was. `build` draws
-/// every row, arriving, present or leaving, with the same element ids, so a
-/// row keeps its state through all three. `cx` is the caller's own context,
-/// so a view's `build` can make listeners.
 pub(crate) fn keyed<T: Clone + 'static, C: BorrowMut<App>>(
     id: impl Into<ElementId>,
     items: impl IntoIterator<Item = (SharedString, T)>,
@@ -171,9 +147,6 @@ pub(crate) fn keyed<T: Clone + 'static, C: BorrowMut<App>>(
     )
 }
 
-/// [`keyed`] for rows that sit side by side — chips, tabs, buttons in a row
-/// or a wrapping row: an arriving or leaving one folds along its width, so
-/// its neighbours move over as it does.
 pub(crate) fn keyed_across<T: Clone + 'static, C: BorrowMut<App>>(
     id: impl Into<ElementId>,
     items: impl IntoIterator<Item = (SharedString, T)>,
@@ -194,10 +167,8 @@ pub(crate) fn keyed_across<T: Clone + 'static, C: BorrowMut<App>>(
     )
 }
 
-/// How the rows of [`keyed_in`] fold in and out.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Fold {
-    /// In a column, along their height ([`keyed`]).
     Down,
     /// Side by side, along their width, each bringing the row's `gap` before
     /// it ([`Shown::fold_across_gap`]).
@@ -207,7 +178,6 @@ pub(crate) enum Fold {
     Share(Pixels),
 }
 
-/// [`keyed`] with the rows folding as `fold` says.
 pub(crate) fn keyed_in<T: Clone + 'static, C: BorrowMut<App>>(
     id: impl Into<ElementId>,
     fold: Fold,
@@ -229,10 +199,6 @@ pub(crate) fn keyed_in<T: Clone + 'static, C: BorrowMut<App>>(
     )
 }
 
-/// [`keyed_in`] with every row's clock, value, fold and glide kept by
-/// `motion` under `key` rather than in element state, so rows coming,
-/// going or changing places carry on when the view is drawn under a new
-/// parent. `key` is also the list's element id.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn keyed_owned<T: Clone + 'static, C: BorrowMut<App>>(
     motion: &super::owned::Owned,
@@ -377,7 +343,6 @@ fn keyed_along<T: Clone + 'static, C: BorrowMut<App>>(
     Keyed { origin, rows }
 }
 
-/// The rows [`keyed`] built, for a container to lay out.
 pub(crate) struct Keyed {
     origin: Rc<Cell<Point<Pixels>>>,
     rows: Vec<AnyElement>,
@@ -390,8 +355,6 @@ impl Keyed {
         self
     }
 
-    /// The rows as the children of `container`, which lays them out; they
-    /// glide relative to it.
     pub(crate) fn render(self, container: impl ParentElement + IntoElement) -> AnyElement {
         Scope {
             origin: self.origin,
@@ -401,7 +364,6 @@ impl Keyed {
     }
 }
 
-/// The frame of reference a list's rows measure their places in.
 struct Scope {
     origin: Rc<Cell<Point<Pixels>>>,
     child: AnyElement,
@@ -460,16 +422,10 @@ impl gpui::Element for Scope {
 /// its layout, and so its neighbours', is never moved.
 struct FlipRow {
     id: ElementId,
-    /// How long it springs to a new place over.
     response: std::time::Duration,
-    /// The row's own part of its list's owner, which keeps its glide.
     motion: Option<super::owned::Owned>,
     key: SharedString,
-    /// Whether the list's rows changed this frame, so a move is a jump to
-    /// glide rather than a fold pushing it along.
     jumped: bool,
-    /// Rows side by side that may wrap: one a fold pushes onto another line
-    /// jumps there, so a move to another line glides whenever it happens.
     wraps: bool,
     bounds: FlipBounds,
     origin: Rc<Cell<Point<Pixels>>>,

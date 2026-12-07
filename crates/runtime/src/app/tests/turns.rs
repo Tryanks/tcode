@@ -138,7 +138,6 @@ fn stop_then_new_thread_keeps_the_first_message_visible() {
     });
     let (state, providers) = played_host(cx, &test_store);
     let a = first_turn(&state, cx, &providers, "a", 0);
-    // Stop. The provider reports an error and an interrupted turn.
     state
         .command(
             cx,
@@ -157,7 +156,6 @@ fn stop_then_new_thread_keeps_the_first_message_visible() {
     ]);
     cx.run_until_seen(|view| has_record(view, "a", is_turn_end));
 
-    // Immediately: a new thread, and its first message.
     let Ok(CommandResponse::SessionId(Some(b))) = state.command(
         cx,
         Command::StartDraft {
@@ -197,7 +195,6 @@ fn stop_then_new_thread_keeps_the_first_message_visible() {
             .any(|entry| matches!(entry.content, EntryContent::Error { .. })),
         "session A's interrupt error leaked into the new thread"
     );
-    // And it is durable: a replay of the log shows the same thing.
     let replayed = Timeline::fold_events(test_store.read_events(&b).unwrap());
     assert!(replayed.entries.iter().any(|entry| matches!(
         &entry.content,
@@ -205,8 +202,6 @@ fn stop_then_new_thread_keeps_the_first_message_visible() {
     )));
 }
 
-/// A user message is activity: once the provider accepts it the thread's
-/// updated time moves, which is what lifts it in the threads list.
 #[test]
 fn an_accepted_user_message_moves_the_thread_updated_time() {
     let cx = &mut TestAppContext::default();
@@ -313,8 +308,6 @@ fn event_stream_end_closes_only_its_own_live_provider_in_any_residency() {
         let ending = if current {
             provider.clone()
         } else {
-            // The thread takes another model: its provider is replaced, and
-            // the old one's stream ends afterwards.
             state
                 .command(
                     cx,
@@ -373,10 +366,6 @@ fn event_stream_end_closes_only_its_own_live_provider_in_any_residency() {
     }
 }
 
-/// A thread's activity reads the same whether a client shows it or not:
-/// working while its own turn runs, its message is being taken or waits for
-/// the provider, and background work counted apart; a turn a gone process
-/// left open in its log is not working.
 #[test]
 fn a_threads_activity_reads_the_same_viewed_or_parked() {
     let cx = &mut TestAppContext::default();
@@ -421,7 +410,6 @@ fn a_threads_activity_reads_the_same_viewed_or_parked() {
         match id {
             "stale-timeline" => state.open(cx, id),
             "queued" => {
-                // The provider takes its time to start.
                 providers.hold();
                 state.open(cx, id);
                 state.send(cx, id, "waiting");
@@ -526,9 +514,6 @@ fn switching_threads_parks_a_working_session_instead_of_killing_it() {
         "a parked working session keeps its sidebar Working status"
     );
 
-    // The parked session keeps streaming, and its turn completes in the
-    // background: the queued follow-up goes out as the next turn, on the
-    // same process.
     a.play([
         AgentEvent::ItemCompleted(ThreadItem {
             id: "bg-1".into(),
@@ -545,8 +530,6 @@ fn switching_threads_parks_a_working_session_instead_of_killing_it() {
     a.play([AgentEvent::TurnAccepted { delivery_id }]);
     cx.run_until_seen(|view| view.activity("a").unwrap().turn_running);
 
-    // Coming back: everything that happened while parked is there, and the
-    // turn still runs.
     state.open(cx, "a");
     let timeline = cx.seen().timeline("a");
     assert!(timeline.entries.iter().any(|entry| matches!(

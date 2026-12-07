@@ -25,8 +25,6 @@ pub(crate) type RowRenderArgs<'a> = (
     (Option<&'a str>, Option<&'a str>),
 );
 
-/// A chronological block in a turn. File-change entries stay in activity runs
-/// for summary counting, but are rendered by the turn-level CHANGED FILES card.
 #[derive(Debug)]
 pub(crate) enum Segment<'a> {
     ActivityRun(Vec<&'a TimelineEntry>),
@@ -36,33 +34,22 @@ pub(crate) enum Segment<'a> {
     ContextCompacted(&'a TimelineEntry),
     /// A context-window change no user message stands before to carry it.
     ContextWindowChanged(&'a TimelineEntry),
-    /// Settings kept for a message not loaded here to carry them.
     SettingsKept(&'a TimelineEntry),
     SessionMoved(&'a TimelineEntry),
     ThreadMoved(&'a TimelineEntry),
     Worktree(&'a TimelineEntry),
-    /// Consecutive actions of one other thread on this thread's run.
     ControlAction(Vec<&'a TimelineEntry>),
-    /// A rewind's divider.
     Rewind(&'a TimelineEntry),
-    /// A user message, with the notes on its settings that follow it in its
-    /// range ([`message_tags`]).
     User(&'a TimelineEntry),
     Assistant(&'a TimelineEntry),
     Plan(&'a TimelineEntry),
     PlanModeEntered(&'a TimelineEntry),
     Visualize(&'a TimelineEntry),
-    /// A call that linked a pull request to the thread, as its record.
     PullRequest(&'a TimelineEntry),
-    /// A subagent, or a thread a call started.
     ThreadCard(&'a TimelineEntry),
     Error(&'a TimelineEntry),
-    /// A request the harness tries again, in its words for the latest
-    /// attempt.
     RequestRetry(&'a TimelineEntry),
-    /// Consecutive warnings of the harness, each in its words.
     Warnings(Vec<&'a TimelineEntry>),
-    /// A record too large to send here, kept on the host.
     Withheld(&'a TimelineEntry),
 }
 
@@ -86,10 +73,8 @@ pub(crate) fn displayed_error_text<'a>(content: &'a EntryContent, harness: &str)
     }
 }
 
-/// What the error card of an exhausted usage window offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LimitResumeAction {
-    /// A resume is queued for the reset: countdown plus cancel.
     Scheduled {
         queued_id: u64,
     },
@@ -131,7 +116,6 @@ pub(crate) fn user_content(content: &EntryContent) -> Option<UserContent<'_>> {
     }
 }
 
-/// IDs whose message action rows stay visible without hover.
 pub(crate) fn latest_message_ids(
     entries: &[Arc<TimelineEntry>],
 ) -> (Option<String>, Option<String>) {
@@ -227,7 +211,6 @@ pub(crate) fn segment_entries<'a>(
             EntryContent::Item(item)
                 if matches!(item, ItemContent::ImageRead { .. })
                     || matches!(item, ItemContent::ToolCall { image_reads, status: ItemStatus::Completed, .. } if !image_reads.is_empty())
-                        // A computer run keeps its screenshots in its window.
                         && !super::tools::run::is_computer(entry) =>
             {
                 flush_activities(
@@ -320,8 +303,6 @@ pub(crate) fn segment_entries<'a>(
             EntryContent::Worktree { .. } => {
                 single(&mut segments, &mut ranges, Segment::Worktree(entry));
             }
-            // In no segment's range, so no row re-segments it without the
-            // card that tells it.
             EntryContent::ControlAction(action)
                 if super::tools::pull_request::told_by_card(action, entries) =>
             {
@@ -333,9 +314,6 @@ pub(crate) fn segment_entries<'a>(
                     index,
                 );
             }
-            // The card of the call that started a thread tells it. The record
-            // the starting thread keeps names the started one in its detail;
-            // the started thread's own has no detail, and stays.
             EntryContent::ControlAction(action)
                 if action.action == tcode_core::control::action::START_THREAD
                     && action.detail.is_some() => {}
@@ -396,7 +374,6 @@ pub(crate) fn segment_entries<'a>(
                     ranges.push(index..index + 1);
                 }
             }
-            // The thread's banner tells them, once.
             EntryContent::Unreadable { .. } => {}
         }
     }
@@ -414,9 +391,6 @@ pub(crate) fn segment_entries<'a>(
     }
 }
 
-/// Whether the action at `index` goes on the last segment's run of one
-/// actor's actions: nothing stands between them but actions no segment
-/// tells, none of them told by a card in `entries`.
 fn continues_control_run(
     segments: &[Segment<'_>],
     ranges: &[Range<usize>],
@@ -447,8 +421,6 @@ pub(crate) fn message_tags(range: &[Arc<TimelineEntry>]) -> Vec<MessageTag> {
         .collect()
 }
 
-/// The rewind to `checkpoint_id`, or with `undo` its undo, that the harness
-/// last failed to make, while no message was sent since.
 pub(crate) fn standing_rewind_failure<'a>(
     entries: &'a [Arc<TimelineEntry>],
     checkpoint_id: &str,
@@ -485,8 +457,6 @@ pub(crate) fn live_activity_segment(segments: &[Segment<'_>], turn_running: bool
     (!turn_running || last + 1 == segments.len()).then_some(last)
 }
 
-/// Whether `entry` is an activity still in progress and not handed off to the
-/// background.
 pub(crate) fn entry_in_progress(entry: &TimelineEntry) -> bool {
     !entry.background
         && matches!(
@@ -551,7 +521,6 @@ pub(crate) struct WorkLogCounts {
     pub(crate) tools: usize,
 }
 
-/// What a run of activities did, each counted by the window it shows as.
 pub(crate) fn work_log_counts(entries: &[&TimelineEntry]) -> WorkLogCounts {
     use super::tools::Family;
     let mut counts = WorkLogCounts::default();
@@ -662,10 +631,6 @@ pub(crate) fn one_line(text: &str) -> String {
         .collect()
 }
 
-/// Like [`one_line`], but line breaks stay visible: each break between
-/// non-empty lines becomes a literal `\n` marker in the output, and the
-/// returned byte ranges let the row paint those markers fainter than the
-/// text around them so they read as break symbols, not command content.
 pub(crate) fn one_line_with_break_markers(text: &str) -> (String, Vec<Range<usize>>) {
     const MAX_CHARS: usize = 600;
     let mut out = String::new();
@@ -736,9 +701,6 @@ pub(crate) fn format_elapsed(elapsed_ms: u64) -> String {
     }
 }
 
-/// [`format_elapsed`] for a span counted in seconds, as a clock that ticks
-/// each second or a harness's goal reports it, where tenths would say nothing:
-/// whole seconds, floored, under a minute.
 pub(crate) fn format_elapsed_seconds(elapsed_ms: u64) -> String {
     let secs = elapsed_ms / 1000;
     if secs < MINUTE {
@@ -773,8 +735,6 @@ pub(crate) fn format_cost_usd(cost: f64) -> String {
     }
 }
 
-/// The total's breakdown a finished turn's timing row shows on hover, so the
-/// buckets do not compete with the clock, the total and the cost.
 pub(crate) fn turn_time_breakdown(timing: TurnTiming) -> String {
     let ai = timing.total_ms - timing.tool_ms;
     [
@@ -789,13 +749,9 @@ pub(crate) struct TurnTimeClause {
     pub(crate) text: String,
     pub(crate) selector: &'static str,
     pub(crate) warning: bool,
-    /// What the clause shows on hover: the total's breakdown.
     pub(crate) tooltip: Option<String>,
 }
 
-/// A finished turn's timing row: when it finished, how long it took, what it
-/// cost, and the model that served it where that is not the one asked for
-/// (`served_model`, by its shown name); each where the turn has it.
 pub(crate) fn turn_time_clauses(
     clock: Option<String>,
     timing: Option<TurnTiming>,
@@ -842,8 +798,6 @@ pub(crate) fn turn_time_clauses(
     clauses
 }
 
-/// Count added / removed lines in a unified diff (ignoring the `+++`/`---`
-/// file headers).
 fn diff_stats(diff: &str) -> (u32, u32) {
     let mut added = 0;
     let mut removed = 0;
@@ -864,9 +818,6 @@ fn diff_stats(diff: &str) -> (u32, u32) {
     (added, removed)
 }
 
-/// One live Work Log row for an edited file: the workspace-relative display
-/// path plus `+added` / `-deleted` counts. The counts are `None` when the entry
-/// carries no diff — "+0 -0" would read as "this edit changed nothing".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LiveEditRow {
     pub(crate) path: String,
@@ -875,14 +826,10 @@ pub(crate) struct LiveEditRow {
     pub(crate) diff: Option<String>,
 }
 
-/// The lines a turn's changes add and remove, over the files whose lines
-/// could be counted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ChangeTotals {
     pub(crate) added: u32,
     pub(crate) deleted: u32,
-    /// How many files the totals leave out: the provider named them and gave
-    /// no lines to count.
     pub(crate) uncounted: usize,
 }
 
@@ -905,7 +852,6 @@ impl ChangeTotals {
         totals
     }
 
-    /// What a header says beside the totals when they leave files out.
     pub(crate) fn uncounted_label(&self) -> Option<String> {
         (self.uncounted > 0).then(|| {
             crate::tr!("chat.changed_files_uncounted", count = self.uncounted).into_owned()
@@ -938,9 +884,6 @@ pub(crate) fn live_edit_rows(changes: &[FileChange], cwd: &Path) -> Vec<LiveEdit
         .collect()
 }
 
-/// Maximum number of windows kept directly visible at the tail of a live
-/// activity run. Older ones move into a separate collapsed Work Log; once
-/// prose ends the run, the full run becomes that settled Work Log instead.
 pub(crate) const LIVE_ACTIVITY_WINDOW: usize = 5;
 
 pub(crate) fn partition_activity_run<'a, 'b>(
@@ -956,7 +899,6 @@ pub(crate) fn partition_activity_run<'a, 'b>(
     activities.split_at(windows.get(first_visible).map_or(0, |window| window.start))
 }
 
-/// Format a unix-ms timestamp as a local 12-hour clock, e.g. "2:39 AM".
 pub(crate) fn format_local_time(unix_ms: u64) -> String {
     use chrono::{Local, TimeZone as _};
 
@@ -981,18 +923,14 @@ pub(crate) fn timeline_overdraw(viewport_height: f32) -> f32 {
     (viewport_height.max(0.) * TIMELINE_OVERDRAW_VIEWPORTS).max(TIMELINE_MIN_OVERDRAW)
 }
 
-/// How to bring a mirrored [`MdState`] in line with the timeline's text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MdSync {
-    /// Already in sync.
     Noop,
-    /// The text grew by an append.
     Push(String),
     /// The text changed in a way an append cannot express.
     Reset,
 }
 
-/// The pure delta/reset decision behind [`MdState::sync`].
 pub(crate) fn md_sync(synced: &str, text: &str) -> MdSync {
     if synced == text {
         return MdSync::Noop;
@@ -1003,7 +941,6 @@ pub(crate) fn md_sync(synced: &str, text: &str) -> MdSync {
     }
 }
 
-/// Encode plain text as markdown whose rendered text is still literal input.
 pub(crate) fn plain_text_as_markdown(text: &str) -> String {
     let mut markdown = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -1045,7 +982,6 @@ pub(crate) fn plain_text_as_markdown(text: &str) -> String {
         }
 
         if ch.is_ascii_punctuation() {
-            // Backslash-escaped brackets are LaTeX delimiters in Markdown.
             markdown.push_str(&format!("&#{};", ch as u32));
         } else {
             markdown.push(ch);
@@ -1055,13 +991,10 @@ pub(crate) fn plain_text_as_markdown(text: &str) -> String {
     markdown
 }
 
-/// The expansion key of the Work Log folding a run whose first activity is
-/// `segment_id`, an id no other entry of the thread has.
 pub(crate) fn work_log_key(segment_id: &str) -> String {
     format!("worklog-{segment_id}")
 }
 
-/// The notice the host wrote as a user message.
 pub(crate) fn user_notice(content: &EntryContent) -> Option<HostNotice> {
     let (text, _, _) = user_content(content)?;
     host_notice(text)
@@ -1078,9 +1011,6 @@ pub(crate) fn notice_keys(notice: &HostNotice, entry_id: &str) -> Vec<String> {
     }
 }
 
-/// The per-entry expansion keys of a user message's disclosure rows, one per
-/// row its notice renders as. Empty for an ordinary user message, which stays
-/// a plain bubble.
 pub(crate) fn disclosure_keys(content: &EntryContent, entry_id: &str) -> Vec<String> {
     if matches!(
         content,
@@ -1275,9 +1205,6 @@ pub(in crate::chat) mod tests {
         assert_eq!(segmented.ranges, vec![0..1, 1..2, 2..3, 3..4, 4..7, 7..10]);
     }
 
-    /// A worktree Tcode made ready for the harness stays out of the flow, the
-    /// checkout row showing where the thread works; one it could not make
-    /// stands in it.
     #[test]
     fn only_a_worktree_tcode_could_not_make_stands_in_the_flow() {
         let worktree = |id: &str, answer| {
@@ -1504,10 +1431,6 @@ pub(in crate::chat) mod tests {
             if first.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>() == ["one", "two"] && second[0].id == "three")
         );
         assert_eq!(segmented.ranges, vec![0..2, 2..3, 3..4, 4..5]);
-        // A call to Tcode's own visualize tool stands in the thread as a
-        // card while it runs and once it completed. One that failed drew
-        // nothing, and another server's tool of the same name is not
-        // Tcode's: both stay activities.
         let visualize = |id: &str, name: &str, status| {
             entry(
                 id,
@@ -1911,8 +1834,6 @@ pub(in crate::chat) mod tests {
             vec![("turn-time-clock", "3:04 PM"), ("turn-time-cost", "$0.004"),]
         );
 
-        // A turn with no finish time still says what it cost and which model
-        // served it.
         let unclocked = turn_time_clauses(None, None, Some(0.12), Some("claude-opus-5"));
         assert_eq!(
             unclocked

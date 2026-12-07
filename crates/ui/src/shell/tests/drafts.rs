@@ -18,8 +18,6 @@ fn project_choice_reuses_drafts_and_focuses_only_on_desktop(cx: &mut TestAppCont
     }
 }
 
-/// The draft an empty workspace falls back on comes up in its pane and
-/// leaves a phone on its threads list: nobody asked to go there.
 #[gpui::test]
 fn a_fallback_draft_leaves_a_phone_on_its_threads(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -119,7 +117,6 @@ fn an_empty_column_opens_the_remembered_projects_draft(cx: &mut TestAppContext) 
         );
         await_restore_update(&shell, cx, |store, _| store.index_hydrated());
         draw(cx);
-        // The project a draft was asked for, `None` for the quick thread's.
         let drafted: Vec<Option<String>> = std::iter::from_fn(|| host.outgoing.try_recv().ok())
             .filter_map(
                 |line| match decode_client_line(&line).expect("client line").payload {
@@ -136,8 +133,6 @@ fn an_empty_column_opens_the_remembered_projects_draft(cx: &mut TestAppContext) 
     }
 }
 
-/// Deleting the project of the draft on screen takes the draft away; the
-/// pane takes the draft of a project still listed rather than emptying.
 #[gpui::test]
 fn deleting_the_shown_drafts_project_opens_another_projects_draft(cx: &mut TestAppContext) {
     use crate::store::tests::{project_at, scratch_root, thread};
@@ -175,18 +170,12 @@ fn deleting_the_shown_drafts_project_opens_another_projects_draft(cx: &mut TestA
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Archiving a parent archives its children in one batch. A pane showing
-/// one of those children has no visible parent to return to, so it takes
-/// the standing draft of the last interacted project: the same draft
-/// session id, so its composer state survives.
 #[gpui::test]
 fn batch_archive_without_a_visible_parent_reopens_the_standing_draft(cx: &mut TestAppContext) {
     use crate::store::tests::{archived, project_at, scratch_root, thread};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let root = scratch_root("archive-to-draft");
     let disk = tcode_services::store::SessionStore::open_at(root.clone()).expect("open test store");
-    // "other" is listed first, so a draft for it proves nothing about the
-    // remembered project; "p" is the one the user last worked in.
     disk.upsert_project(&project_at("other", &root.join("other")))
         .expect("persist project");
     disk.upsert_project(&project_at("p", &root))

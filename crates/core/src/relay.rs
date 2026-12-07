@@ -1,5 +1,3 @@
-//! Provider-independent conversation handoff rendering.
-
 use std::path::Path;
 
 use agent::{ItemContent, ItemStatus, PlanStepStatus, ProviderKind};
@@ -62,7 +60,6 @@ fn is_provider_work(content: &EntryContent) -> bool {
     }
 }
 
-/// Render the canonical folded timeline as a compact markdown handoff.
 pub fn render_relay_transcript(
     timeline: &Timeline,
     project_path: &Path,
@@ -348,7 +345,6 @@ fn render_turn(number: usize, entries: &[&TimelineEntry]) -> String {
                 "tcode",
                 &crate::session::worktree_summary(request, answer),
             ),
-            // The removed turns are no longer the harness's conversation.
             EntryContent::ModelChanged { .. }
             | EntryContent::RequestRetry { .. }
             | EntryContent::SettingsKept

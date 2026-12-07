@@ -1,5 +1,3 @@
-//! Pure provider model resolution, ordering, and custom-slug validation.
-
 use agent::{ModelSpec, OptionDescriptor, OptionRole, OptionSelection, Speed};
 use serde_json::Value;
 
@@ -40,13 +38,8 @@ fn capabilities(spec: &ModelSpec) -> Vec<ModelCapability> {
     out
 }
 
-/// A model's fast-mode switch: its [`OptionRole::Speed`] boolean, or its
-/// speed select's fast choice and above it an ultrafast one when the select
-/// offers one. `None` when the model has neither. The composer's bolt keys on
-/// it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FastMode {
-    /// The option id the switch writes.
     pub option_id: String,
     off: Value,
     fast: Value,
@@ -93,8 +86,6 @@ impl FastMode {
                 let ultra = options
                     .iter()
                     .find(|choice| choice.speed == Some(Speed::Ultrafast));
-                // Off is the default when it is not fast, else the first
-                // choice that is not.
                 let off = options.iter().find(|choice| choice.speed.is_none())?;
                 let default = default_value.as_deref();
                 let default_level = if default == Some(fast.value.as_str()) {
@@ -136,8 +127,6 @@ impl FastMode {
         }
     }
 
-    /// The level a press of the switch moves to: off, fast, then ultrafast
-    /// when the model offers it, then off again.
     pub fn next(&self, level: FastLevel) -> FastLevel {
         match level {
             FastLevel::Off => FastLevel::Fast,
@@ -146,7 +135,6 @@ impl FastMode {
         }
     }
 
-    /// The option value that selects a level.
     pub fn value(&self, level: FastLevel) -> Value {
         match level {
             FastLevel::Off => self.off.clone(),
@@ -381,11 +369,9 @@ mod tests {
         };
         assert_eq!(on.value, serde_json::json!(true));
         assert_eq!(fast.level(&[on]), FastLevel::Fast);
-        // No ultrafast tier: a second press turns fast mode off.
         assert_eq!(fast.next(FastLevel::Fast), FastLevel::Off);
         assert_eq!(fast.value(FastLevel::Off), serde_json::json!(false));
 
-        // A speed select's fast choices say which they are.
         let codex = ModelSpec {
             options: vec![OptionDescriptor::Select {
                 role: OptionRole::Speed,
@@ -441,14 +427,12 @@ mod tests {
         assert_eq!(fast.level(&[]), FastLevel::Off);
         assert_eq!(fast.value(FastLevel::Fast), serde_json::json!("priority"));
         assert_eq!(fast.level(&select("priority")), FastLevel::Fast);
-        // With an ultrafast tier the presses run off → fast → ultrafast → off.
         assert_eq!(fast.next(FastLevel::Fast), FastLevel::Ultra);
         assert_eq!(fast.value(FastLevel::Ultra), serde_json::json!("ultrafast"));
         assert_eq!(fast.level(&select("ultrafast")), FastLevel::Ultra);
         assert_eq!(fast.next(FastLevel::Ultra), FastLevel::Off);
         assert_eq!(fast.value(FastLevel::Off), serde_json::json!("default"));
 
-        // No speed role: no fast mode, whatever the effort select offers.
         let plain = ModelSpec {
             options: vec![OptionDescriptor::Select {
                 role: OptionRole::Effort,

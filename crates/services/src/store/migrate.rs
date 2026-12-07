@@ -43,9 +43,6 @@ const STAGING_FILE: &str = "tcode.db.migrating";
 const ARCHIVE_LIST: &str = "tcode.db.archive";
 const LEGACY_INDEX: &str = "sessions.json";
 const LEGACY_DIR: &str = "legacy";
-/// A thread's log is committed in transactions of about this size; one
-/// transaction for a multi-hundred-megabyte log holds every dirty page in
-/// memory and doubles the WAL.
 pub(super) use crate::fs_tree::CHUNK_BYTES;
 
 /// Where a running migration is. Importing goes through every log once;
@@ -69,14 +66,12 @@ pub enum MigrationPhase {
     /// until it ends.
     Scanning,
     Importing,
-    /// Past the last point a cancellation is honoured.
     Publishing,
     Archiving,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Migration {
-    /// The data dir is in place and `tcode.db` is complete.
     Completed,
     /// Stopped before either was: entries already moved into the data dir
     /// stay there and the rest stay in the older one, and a JSONL migration
@@ -85,7 +80,6 @@ pub enum Migration {
     Cancelled,
 }
 
-/// Whether the data dir holds an older build's files and no `tcode.db`.
 pub(super) fn needed(root: &Path) -> io::Result<bool> {
     Ok(!root.join(DB_FILE).exists() && !legacy_sources(root)?.is_empty())
 }
@@ -141,7 +135,6 @@ pub(super) fn run(
     let summary = match build_staging(root, &mut progress) {
         Ok(summary) => summary,
         Err(error) => {
-            // `build_staging` has dropped every handle on the staging files.
             if let Err(cleanup) = remove_staging(root) {
                 log::warn!("could not discard the staged database: {cleanup}");
             }
@@ -216,7 +209,6 @@ impl Progress<'_> {
         Ok(())
     }
 
-    /// Begin a cancellable phase over `threads` logs of `bytes` in all.
     pub(super) fn start(
         &mut self,
         phase: MigrationPhase,
@@ -242,7 +234,6 @@ impl Progress<'_> {
         self.check()
     }
 
-    /// Enter a phase that runs to the end whatever `cancel` says.
     fn finish(&mut self, phase: MigrationPhase) {
         self.current.phase = phase;
         self.current.threads_done = self.current.threads_total;
@@ -317,7 +308,6 @@ fn sidecar(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// `sessions.json` and every `<id>.jsonl` directly in the data dir.
 fn legacy_sources(root: &Path) -> io::Result<Vec<String>> {
     let mut names = Vec::new();
     for entry in fs::read_dir(root)? {
@@ -401,14 +391,11 @@ fn build_staging(root: &Path, progress: &mut Progress) -> io::Result<Summary> {
         )
         .map(drop)
     })?;
-    // The last point a cancellation is honoured: what follows publishes.
     progress.check()?;
     seal(db, &staging)?;
     Ok(summary)
 }
 
-/// Checkpoint the staged database into its main file, close it and sync it,
-/// so the file alone is the database.
 fn seal(db: Db, staging: &Path) -> io::Result<()> {
     db.checkpoint()?;
     drop(db);
@@ -450,8 +437,6 @@ struct Tally {
     bytes: u64,
 }
 
-/// Every raw segment of `path`: each line with its `\n`, an unterminated last
-/// line as it is.
 fn read_segments(path: &Path, mut each: impl FnMut(Vec<u8>) -> io::Result<()>) -> io::Result<()> {
     let mut reader = BufReader::with_capacity(1 << 20, File::open(path)?);
     loop {
@@ -564,7 +549,6 @@ pub(super) fn sync_file(path: &Path) -> io::Result<()> {
     fs::OpenOptions::new().write(true).open(path)?.sync_all()
 }
 
-/// Make a directory's entries (a rename, a new file) durable.
 pub(super) use crate::fs_tree::sync_dir;
 
 fn insert_segments(

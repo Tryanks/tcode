@@ -11,8 +11,6 @@ use tcode_services::store::SessionStore;
 
 use super::{WorkspaceAttachment, WorkspaceStore, history::HeldHistory};
 
-/// What a scripted host's index carries of `sessions`, and the threads it
-/// leaves to [`answer_outside_index`].
 pub(crate) fn host_index(
     sessions: Vec<SessionMeta>,
     projects: Vec<tcode_core::project::Project>,
@@ -49,9 +47,6 @@ pub(crate) fn host_index(
     )
 }
 
-/// Play a scripted host's part for the threads its index leaves out: read
-/// what the client sends on `requests` and answer its settled pages, title
-/// searches and families from `outside`. Everything else it sends is dropped.
 pub(crate) fn answer_outside_index(
     cx: &mut TestAppContext,
     requests: async_channel::Receiver<String>,
@@ -154,7 +149,6 @@ pub(crate) fn seed_full_scope_reply(
     seed_scope_reply(store, incoming, request_id, deferred, false, cx);
 }
 
-/// The whole machine, as it answers a device it lets `view_only`.
 pub(crate) fn seed_scope_reply(
     store: &gpui::Entity<WorkspaceStore>,
     incoming: &async_channel::Sender<String>,
@@ -537,8 +531,6 @@ fn unreadable_member_settings_are_reported_and_never_written_over(cx: &mut TestA
     );
 }
 
-/// A member's change to its space's settings is saved among the device's
-/// preferences, and a later change of the device's own keeps it.
 #[gpui::test]
 fn member_settings_are_saved_among_the_device_preferences(cx: &mut TestAppContext) {
     use tcode_client::host::ClientHost as _;
@@ -583,9 +575,6 @@ fn member_settings_are_saved_among_the_device_preferences(cx: &mut TestAppContex
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// Another account runs the CLI the default one does, so both pickers list
-/// that CLI's catalog; a third-party endpoint answers to its card alone.
-/// The host answers over a scripted transport.
 #[gpui::test]
 fn a_second_account_lists_the_cli_catalog_and_a_third_party_endpoint_only_its_card(
     cx: &mut TestAppContext,
@@ -1098,8 +1087,6 @@ fn scripted_host_send_waits_for_ack_and_rejection_offers_retry(cx: &mut TestAppC
         WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
     });
     crate::store::tests::seed_full_scope(&store, &replies, deferred, cx);
-    // The next command the client sends, past the subscriptions that
-    // opening and leaving threads send.
     let next_command = || loop {
         let request =
             tcode_protocol::decode_client_line(&requests.recv_blocking().unwrap()).unwrap();
@@ -1138,7 +1125,6 @@ fn scripted_host_send_waits_for_ack_and_rejection_offers_retry(cx: &mut TestAppC
             .unwrap(),
         )
         .unwrap();
-    // Drive the production pump on the test thread; no mocked HostLink.
     let mut pump = std::pin::pin!(link.pump());
     let mut task_cx = std::task::Context::from_waker(std::task::Waker::noop());
     assert!(std::future::Future::poll(pump.as_mut(), &mut task_cx).is_pending());
@@ -1444,7 +1430,6 @@ fn archived_list_coalesces_revision_changes_and_reloads_a_stale_reply(cx: &mut T
             store.archived_replica.as_ref().unwrap().sessions[0].title,
             "New host baseline"
         );
-        // Settings and the Agents view hold the list independently.
         store.hold_archived_sessions(cx);
         store.release_archived_sessions();
         assert!(
@@ -1457,9 +1442,6 @@ fn archived_list_coalesces_revision_changes_and_reloads_a_stale_reply(cx: &mut T
     link.close();
 }
 
-/// A load the host refuses is shown with the host's words, and the
-/// summary repeating the same archived revision does not ask again; a new
-/// revision does.
 #[gpui::test]
 fn archived_list_that_fails_says_why_and_waits_for_a_new_revision(cx: &mut TestAppContext) {
     let (to_host, requests) = async_channel::unbounded();
@@ -1637,7 +1619,6 @@ fn deleted_thread_keeps_its_pending_and_rejected_send_visible(cx: &mut TestAppCo
             Vec::new(),
         )
     });
-    // Another device deletes the thread while this one is away.
     elsewhere.command(
         cx,
         Command::DeleteSession {
@@ -1884,9 +1865,6 @@ fn paged_history_keeps_event_and_turn_cursors_absolute(cx: &mut TestAppContext) 
     });
 }
 
-/// The host merges records, so the cursors a client resumes from are the
-/// window it was sent, not the records it holds; visit times and index
-/// facts arrive as changes rather than replacements.
 #[gpui::test]
 fn merged_windows_visits_and_summaries_apply_as_changes(cx: &mut TestAppContext) {
     use std::collections::{HashMap, HashSet};
@@ -1983,9 +1961,6 @@ fn merged_windows_visits_and_summaries_apply_as_changes(cx: &mut TestAppContext)
     });
 }
 
-/// A device with full access to a remote machine is the owner's own: the
-/// owner's unattributed messages carry no byline there, while a space
-/// member's message is still attributed.
 #[gpui::test]
 fn a_full_remote_device_attributes_only_space_members(cx: &mut TestAppContext) {
     use tcode_core::session::{Author, StoredEvent};
@@ -2075,7 +2050,6 @@ fn a_full_remote_device_attributes_only_space_members(cx: &mut TestAppContext) {
             Some("Alex's laptop")
         );
 
-        // An orchestrator's message to its child is no member's, the owner's included.
         let mut lead = message("lead", None);
         lead.origin = Some(tcode_core::session::MessageOrigin::Agent);
         store.receive(
@@ -2162,8 +2136,6 @@ fn a_thread_is_reported_read_once_its_conversation_loads(cx: &mut TestAppContext
     });
 }
 
-/// The status a host gives a draft it starts, read as a client reads
-/// it: the draft started with `StartDraft`, its status topic's snapshot.
 pub(crate) fn draft_status() -> tcode_protocol::SessionStatus {
     let root = scratch_root("tcode-draft-status-test");
     let host = test_host(SessionStore::open_at(root.clone()).unwrap());
@@ -2448,7 +2420,6 @@ fn open_threads_each_read_their_own_replica(cx: &mut TestAppContext) {
         assert_eq!(shown(store, &b.session_id, cx), b_shows);
     });
 
-    // Each keeps receiving its events.
     workspace.update(cx, |store, cx| {
         store.receive(status(&with_running_turn(&a, None, Some(question()))), cx);
     });
@@ -2520,7 +2491,6 @@ fn test_host(store: SessionStore) -> SpawnedHost {
     spawn_host(store, HostServices::default()).expect("spawn test host")
 }
 
-/// A test host that starts providers with `launcher`.
 fn launching_host(
     store: SessionStore,
     launcher: tcode_runtime::app::ProviderLauncher,
@@ -2535,9 +2505,7 @@ fn launching_host(
     .expect("spawn test host")
 }
 
-/// What a test with no shell does in place of its one pane.
 impl WorkspaceStore {
-    /// The thread the pane shows, the one open.
     pub(crate) fn sole_thread(&self) -> Option<String> {
         let open = self.open_threads();
         assert!(open.len() < 2, "more than one thread is open: {open:?}");
@@ -2548,7 +2516,6 @@ impl WorkspaceStore {
         self.session_status_for(self.sole_thread().as_deref(), cx)
     }
 
-    /// The pane shows `session_id` in place of what it showed.
     pub(crate) fn show_alone(&mut self, session_id: String, cx: &mut gpui::Context<Self>) {
         self.creation_request_generation = self.creation_request_generation.wrapping_add(1);
         self.draft_fallback_pending = false;
@@ -2565,7 +2532,6 @@ impl WorkspaceStore {
         cx.notify();
     }
 
-    /// The pane shows nothing.
     pub(crate) fn leave_threads(&mut self, cx: &mut gpui::Context<Self>) {
         self.selection_moved_on();
         self.draft_fallback_pending = false;
@@ -2576,7 +2542,6 @@ impl WorkspaceStore {
     }
 }
 
-/// What the shell does with a thread to show, for a test without one.
 pub(crate) fn place_shown_threads(store: &gpui::Entity<WorkspaceStore>, cx: &mut TestAppContext) {
     cx.update(|cx| {
         cx.subscribe(store, |store, shown: &super::ShowThread, cx| {
@@ -2605,7 +2570,6 @@ impl std::task::Wake for Unpark {
 /// for the host as the app does: until the host sends something.
 pub(crate) struct LocalHostDriver {
     pub(crate) link: tcode_client::HostLink,
-    /// Gone once the host has closed its side of the link.
     pump: Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>>,
     waker: std::task::Waker,
 }
@@ -2675,8 +2639,6 @@ impl LocalHostDriver {
             .expect("the sender is open")
     }
 
-    /// Decodes what the host has sent, hands it to `store`, and runs what
-    /// that woke.
     pub(crate) fn step(&mut self, cx: &mut TestAppContext) {
         if let Some(pump) = &mut self.pump {
             let mut task_cx = std::task::Context::from_waker(&self.waker);
@@ -2755,7 +2717,6 @@ impl LocalHostDriver {
     }
 }
 
-/// A client of `mux`'s host, attached as another device's app is.
 pub(crate) fn attach(mux: &tcode_traverse::mux::HostMux) -> LocalHostDriver {
     let connection = mux.attach(
         tcode_protocol::Principal::Full,
@@ -2767,8 +2728,6 @@ pub(crate) fn attach(mux: &tcode_traverse::mux::HostMux) -> LocalHostDriver {
     ))
 }
 
-/// Stop a host whose clients attached through a mux: the first flushes
-/// it, every client lets go, and the host's own channels close.
 pub(crate) fn shutdown_attached(
     cx: &mut TestAppContext,
     host: &SpawnedHost,
@@ -2874,16 +2833,12 @@ fn reconnect_restores_workspace_readiness_once_the_link_answers(cx: &mut TestApp
         .unwrap();
     driver.link.close();
     drop(driver);
-    // A remote client closes its attachment; the local owner closes the host.
     host.to_host.close();
     host.from_host.close();
     host.stopped.recv_blocking().unwrap();
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// Two clients of one host show the same thread's preview: the first to
-/// show it renders it, the other says where it is, and Show here moves
-/// the page across, the first letting its page go.
 #[cfg(preview_backend)]
 #[gpui::test]
 fn show_here_moves_a_threads_preview_between_clients(
@@ -2911,7 +2866,6 @@ fn show_here_moves_a_threads_preview_between_clients(
         store.update(cx, |store, cx| store.show_alone("one".into(), cx));
         (driver, store)
     };
-    // Two devices, each its own app with its own name.
     let (mut desk_driver, desk) = client("Desk", desk_cx);
     let (mut laptop_driver, laptop) = client("Laptop", laptop_cx);
     let released = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -2935,12 +2889,10 @@ fn show_here_moves_a_threads_preview_between_clients(
                 if ready(desk_cx, laptop_cx) {
                     return;
                 }
-                // Both clients share one host, on this thread.
                 desk_driver.wait_for_host(what);
             }
         };
 
-    // The desk shows the preview first, as its panel would.
     settle(desk_cx, laptop_cx, "the desk renders", &mut |desk_cx, _| {
         desk.update(desk_cx, |store, _| store.claim_preview("one"));
         place(&desk, desk_cx) == PreviewPlace::Here
@@ -3166,9 +3118,6 @@ fn reconnect_replays_current_index_fingerprint_and_retains_replicas_until_baseli
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A conversation left with its drawer open but whose shell has exited
-/// comes back with the drawer closed, as the host has it, although this
-/// client last showed it open.
 #[gpui::test]
 fn a_conversation_whose_terminal_exited_comes_back_with_its_drawer_closed(cx: &mut TestAppContext) {
     let root = scratch_root("terminal-drawer-reload");
@@ -3321,7 +3270,6 @@ fn selected_status(
     })
 }
 
-/// Archived threads leave the index; the host still has them.
 pub(crate) fn archived(
     cx: &TestAppContext,
     workspace: &gpui::Entity<WorkspaceStore>,
@@ -3353,9 +3301,6 @@ fn a_settings_change_before_the_scope_arrives_is_queued(cx: &mut TestAppContext)
     link.close();
 }
 
-/// A client holds the settled threads a shelf read beside the host's index:
-/// the fingerprint it reconnects with is still that index's, so the host
-/// answers that nothing changed, and a new index keeps what the shelf held.
 #[gpui::test]
 fn settled_pages_are_held_beside_the_index(cx: &mut TestAppContext) {
     let (to_host, requests) = async_channel::unbounded();
@@ -3455,9 +3400,6 @@ fn settled_pages_are_held_beside_the_index(cx: &mut TestAppContext) {
     link.close();
 }
 
-/// Deleting a thread deletes every thread under it, archived ones too,
-/// though the index carries no archived thread: the confirmation counts
-/// them all.
 #[gpui::test]
 fn delete_confirmation_counts_archived_descendants(cx: &mut TestAppContext) {
     let (to_host, requests) = async_channel::unbounded();
@@ -3531,7 +3473,6 @@ fn delete_confirmation_counts_archived_descendants(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(count.take(), Some(Ok(3)));
 
-    // Without the archived threads there is no count to state.
     let result = count.clone();
     store.update(cx, |store, cx| {
         let task = store.fetch_deletion_count("parent", cx);
@@ -3567,9 +3508,6 @@ fn delete_confirmation_counts_archived_descendants(cx: &mut TestAppContext) {
     link.close();
 }
 
-/// Delete all deletes each archived thread's tree: the confirmation counts
-/// the unarchived threads under them, and a thread under another archived
-/// thread is neither counted nor deleted twice.
 #[gpui::test]
 fn delete_all_archived_counts_unarchived_descendants_once(cx: &mut TestAppContext) {
     let root = std::path::Path::new("/project");
@@ -3589,7 +3527,6 @@ fn delete_all_archived_counts_unarchived_descendants_once(cx: &mut TestAppContex
         crate::store::tests::seed_full_scope(&store, &replies, deferred, cx);
         let mut pump = std::pin::pin!(link.pump());
         let mut task_cx = std::task::Context::from_waker(std::task::Waker::noop());
-        // A thread on screen, so the empty-workspace draft does not open.
         store.update(cx, |store, cx| {
             store.show_alone("other".into(), cx);
             store.receive(
@@ -3758,8 +3695,6 @@ fn archiving_the_viewed_child_returns_to_its_parent(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A pane split beside a thread asks for a draft in the thread's project,
-/// and the thread split from stays open for the pane still showing it.
 #[gpui::test]
 fn a_draft_beside_an_open_thread_leaves_it_open(cx: &mut TestAppContext) {
     let root = scratch_root("draft-beside");
@@ -4154,8 +4089,6 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
     use crate::chat::tests::{record_thread, thread_meta};
     let root = scratch_root("tcode-native-rewind-replica-test");
     let session_store = SessionStore::open_at(root.clone()).expect("open test store");
-    // Two threads of a harness that rewinds, each with two turns it
-    // checkpointed.
     let (first, second) = (
         thread_meta(Some(ProviderKind::ClaudeCode)),
         thread_meta(Some(ProviderKind::ClaudeCode)),
@@ -4189,10 +4122,6 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
     let host = launching_host(session_store, scripts.launcher());
     let mut driver = LocalHostDriver::new(&host);
     let workspace = driver.workspace(cx);
-    // The two threads are shown side by side, so both statuses reach
-    // this client. A rewind is made from the host's own fold of a
-    // thread's log; a status carries the context its turns used once
-    // the host has folded them.
     workspace.update(cx, |store, cx| {
         store.show_alone(first.id.clone(), cx);
         store.open_thread(&second.id, cx);
@@ -4222,8 +4151,6 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
                 .unwrap_or_default()
         })
     };
-    // The harness rewinds what the host asks it to and gives the prompt
-    // back.
     let answer = |driver: &mut LocalHostDriver,
                   cx: &mut TestAppContext,
                   provider: &tcode_runtime::app::ScriptedProvider,
@@ -4252,7 +4179,6 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
             .unwrap();
     };
 
-    // This client rewinds the first thread's second message.
     let provider = scripts.script(ProviderKind::ClaudeCode);
     workspace.update(cx, |store, _| {
         store.rewind_turn_for(
@@ -4269,8 +4195,6 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
             store.composer_text_waiting_for(Some(&first.id), cx)
         })
     });
-    // Another client rewinds it further: that prompt is the other
-    // client's to put back.
     driver.command(
         cx,
         Command::RewindTurn {
@@ -4287,7 +4211,6 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
         rewound_to(&first.id, "checkpoint-0", cx)
     });
     driver.round_trip(cx);
-    // This client rewinds the second thread, shown beside the first.
     let provider = scripts.script(ProviderKind::ClaudeCode);
     workspace.update(cx, |store, _| {
         store.rewind_turn_for(
@@ -4387,10 +4310,6 @@ fn removing_a_project_closes_its_draft_and_leaves_other_threads_shown(cx: &mut T
     }
 }
 
-/// Active leads with the threads that wait on the user, then the unread,
-/// then the working, then the idle, each by the last message or run its
-/// host reports: a later change to a thread's meta alone moves nothing,
-/// and a working thread is not unread yet.
 #[gpui::test]
 fn active_threads_lead_with_those_that_want_the_user(cx: &mut TestAppContext) {
     use tcode_protocol::{HostMessage, IndexSnapshot, IndexSummary, SessionActivity, encode_line};
@@ -4398,8 +4317,6 @@ fn active_threads_lead_with_those_that_want_the_user(cx: &mut TestAppContext) {
     let (to_host, _outgoing) = async_channel::unbounded();
     let (incoming, from_host) = async_channel::unbounded();
     let project = tcode_core::project::Project::from_root("/project".into());
-    // Each thread's meta change, last activity, and whether it waits, works
-    // or is unread.
     let threads = [
         ("idle-renamed", 9_000, 100_000, false, false, false),
         ("working-unread", 3, 45_000, false, true, true),

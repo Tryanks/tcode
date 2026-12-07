@@ -45,8 +45,6 @@ pub type StaticBundle = &'static [(&'static str, &'static [u8])];
 pub type HostingHandler =
     Arc<dyn Fn(HostingAction) -> Result<HostingState, ProtocolError> + Send + Sync>;
 
-/// A new stream of the Traverse host's hosting changes, for a browser that
-/// follows them; see [`crate::host::TraverseHost::hosting_events`].
 pub type HostingEvents = Arc<dyn Fn() -> async_channel::Receiver<HostingState> + Send + Sync>;
 
 pub struct BrowserConfig {
@@ -58,9 +56,7 @@ pub struct BrowserConfig {
     pub hosting_events: Option<HostingEvents>,
 }
 
-/// Connections admitted at once, counting those still reading their request.
 const MAX_CONNECTIONS: usize = 256;
-/// How long an unauthenticated peer has to send its request or its hello.
 const UNAUTHENTICATED_DEADLINE: Duration = Duration::from_secs(5);
 /// Idle time before the listener pings a browser; two unanswered pings end
 /// the socket. Browsers answer pings below the page's JavaScript.
@@ -99,13 +95,9 @@ struct Shared {
     static_bundle: Option<StaticBundle>,
     hosting: Option<HostingHandler>,
     hosting_events: Option<HostingEvents>,
-    /// Closed to end every connection.
     shutdown: async_channel::Receiver<()>,
     connections: AtomicUsize,
-    /// Sockets open per browser device, for the hosting list.
     live: Mutex<HashMap<uuid::Uuid, usize>>,
-    /// Marked when the browser devices in the hosting list change: one
-    /// logs in, renames itself, connects, disconnects or is revoked.
     devices_changed: tokio::sync::watch::Sender<()>,
 }
 
@@ -125,7 +117,6 @@ impl BrowserServer {
         self.shared.auth.lock().unwrap().password_configured()
     }
 
-    /// Stop accepting and close every browser socket.
     pub fn shutdown(mut self) {
         self.shutdown.close();
         if let Some(accept) = self.accept.take() {
@@ -158,7 +149,6 @@ pub fn check_bind(listen: SocketAddr, data_dir: &Path) -> io::Result<()> {
     ))
 }
 
-/// Bind and serve; see [`check_bind`].
 pub fn serve(mux: HostMux, config: BrowserConfig) -> io::Result<BrowserServer> {
     check_bind(config.listen, &config.data_dir)?;
     let auth = AuthStore::open(&config.data_dir, &config.host_name)?;
@@ -214,7 +204,6 @@ pub fn serve(mux: HostMux, config: BrowserConfig) -> io::Result<BrowserServer> {
     })
 }
 
-/// Change a stopped headless host's password without changing its identity.
 pub fn set_password(data_dir: &Path, password: &str, revoke_tokens: bool) -> io::Result<()> {
     let name = std::fs::read(data_dir.join("remote.json"))
         .ok()
@@ -264,8 +253,6 @@ where
         }
     };
     if request.method == "GET" && request.path == "/ws" && is_websocket_upgrade(&request) {
-        // The WS loop sends its own close frame on shutdown; bound teardown
-        // as well when it is blocked writing to an unresponsive peer.
         return tokio::select! {
             result = websocket(stream, request, shared.clone()) => result,
             _ = async {
@@ -446,7 +433,6 @@ struct Hello {
     device: DeviceClaim,
 }
 
-/// A connected browser's slot in the hosting list, held while its socket is.
 struct Live {
     shared: Arc<Shared>,
     device: uuid::Uuid,
@@ -692,8 +678,6 @@ where
     result
 }
 
-/// The reply to a line this listener answers itself rather than the host:
-/// the hosting query, and following the hosting state.
 fn answer(
     shared: &Shared,
     line: &serde_json::Value,
@@ -738,12 +722,9 @@ fn answer(
     }
 }
 
-/// A browser's hosting subscription: the Traverse host's changes, and this
-/// listener's own browser devices'.
 struct Following {
     native: Option<async_channel::Receiver<HostingState>>,
     devices: tokio::sync::watch::Receiver<()>,
-    /// What the browser was last sent.
     last: HostingState,
 }
 
@@ -785,9 +766,6 @@ where
 }
 
 impl Shared {
-    /// Native devices from the Traverse host, then the browsers this
-    /// listener holds tokens for. Revoking a browser device is the
-    /// listener's to do; every other action is the host's.
     fn hosting(&self, action: HostingAction) -> Result<HostingState, ProtocolError> {
         let action = match action {
             HostingAction::RevokeDevice(id) => match id.parse::<uuid::Uuid>() {
@@ -837,7 +815,6 @@ impl Shared {
                 name: device.name.clone(),
                 created_unix: device.created_unix,
                 platform: device.platform.clone(),
-                // A browser reaches the listener at the machine's own address.
                 path: live.contains_key(&device.id).then_some(PathInfo {
                     direct: true,
                     relay: None,

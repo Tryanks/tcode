@@ -1,6 +1,3 @@
-//! What a pull request takes in the flow: the record of a call that linked
-//! one to the thread, and a watch's wake, which is a card.
-
 use crate::icon::{Icon, IconName};
 use crate::material::event_card::{self, CardTone};
 use crate::scroll::ScrollableElement as _;
@@ -22,28 +19,17 @@ const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const BODY_MAX_HEIGHT: f32 = 320.;
 
-/// The record's event line and link, a half step over the caption size.
 const RECORD_LINE: f32 = 12.5;
-/// The time at the event line's end, a step under the line it ends.
 const RECORD_TIME: f32 = 11.5;
 const RECORD_GLYPH: f32 = 15.;
-/// The text's inset from the rule down the record's left edge.
 const RECORD_INSET: f32 = 12.;
 
-/// What a linked pull request's record shows.
 pub(crate) struct PullRequestRecord {
-    /// What the call did.
     pub(crate) said: SharedString,
-    /// When, in the reader's local time.
     pub(crate) at: Option<SharedString>,
-    /// Its title, or `repository#number` while the thread has read none.
     pub(crate) title: SharedString,
-    /// `repository #number`, or its host while the thread has read none.
     pub(crate) place: SharedString,
-    /// Its head and base branches, once the thread has read them.
     pub(crate) branches: Option<(SharedString, SharedString)>,
-    /// Opens it in the thread's Pull requests panel, `None` once the thread
-    /// no longer shows it.
     pub(crate) on_open: Option<ClickHandler>,
 }
 
@@ -156,7 +142,6 @@ fn tone(notice: &WatchNotice) -> CardTone {
     }
 }
 
-/// The glyph and colour of what weighs most in a wake.
 fn glyph(notice: &WatchNotice, cx: &App) -> (IconName, gpui::Hsla) {
     let theme = cx.theme();
     match notice {
@@ -184,8 +169,6 @@ fn glyph(notice: &WatchNotice, cx: &App) -> (IconName, gpui::Hsla) {
     }
 }
 
-/// A watch's wake of the thread, one line naming the pull request and what
-/// changed. The message it sent the model is the card's to open, whole.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update_card(
     key: &str,

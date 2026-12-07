@@ -19,18 +19,13 @@ const MAX_BATCH_BYTES: usize = 4 << 20;
 const DELTA_WINDOW: Duration = Duration::from_millis(200);
 
 pub(super) enum StoreWrite {
-    /// One appended record, committed together with what it changes in the
-    /// session's turn boundaries and the diffs of the snapshot it supersedes.
     AppendEvent {
         id: String,
         ts: u64,
         author: Option<Author>,
         origin: Option<MessageOrigin>,
         event: Box<AgentEvent>,
-        /// What the resident log's fold found the record supersedes, when
-        /// the log is resident.
         streams: Option<Option<SupersededStream<u64>>>,
-        /// Threads whose metas change with what the record says happened.
         metas: Vec<SessionMeta>,
     },
     UpsertMeta {
@@ -38,15 +33,11 @@ pub(super) enum StoreWrite {
         initial: bool,
     },
     UpsertProject(Project),
-    /// Threads' metas and event logs, removed together and with the record of
-    /// the worktrees they leave behind.
     RemoveSessions {
         ids: Vec<String>,
         kept_worktrees: Vec<PathBuf>,
     },
     RemoveProject(String),
-    /// The source's event log copied to a new thread, up to `bound` when one
-    /// is given, committed together with the new thread's meta.
     Fork {
         src: String,
         bound: Option<CloneBound>,
@@ -76,8 +67,6 @@ pub(super) enum StoreWrite {
         completion: smol::channel::Sender<Result<(), String>>,
     },
     ClearProfileSecrets(String),
-    /// One step of the storage pass, answered with what it did and how long
-    /// it held the writer.
     Storage {
         job: StorageJob,
         completion: smol::channel::Sender<Result<(StorageJobDone, Duration), String>>,
@@ -94,7 +83,6 @@ pub(super) enum StoreWrite {
     Flush(smol::channel::Sender<Result<(), String>>),
 }
 
-/// What the writer reports back to the host.
 pub(super) enum StoreWriteFailure {
     Error(RuntimeError),
     /// The store stopped serving after a panic or a broken connection; the
@@ -102,8 +90,6 @@ pub(super) enum StoreWriteFailure {
     StoreFailed(String),
 }
 
-/// One store write inside a batch: how its failure is reported, and who waits
-/// for its commit.
 struct Member {
     failure: fn(String) -> RuntimeError,
     completion: Option<smol::channel::Sender<Result<(), String>>>,
@@ -117,8 +103,6 @@ struct Batch {
 }
 
 impl StoreWrite {
-    /// The store changes a write makes, or `None` for a write that is not a
-    /// database change.
     fn mutations(&self) -> Option<Result<Vec<Mutation>, String>> {
         Some(Ok(match self {
             StoreWrite::AppendEvent {
@@ -175,8 +159,6 @@ impl StoreWrite {
         }))
     }
 
-    /// Streamed text growth, which may wait for the next boundary or the
-    /// delta window to be committed.
     fn is_streamed_delta(&self) -> bool {
         matches!(
             self,
@@ -251,8 +233,6 @@ impl StoreWrite {
     }
 }
 
-/// The next write, `None` once `deadline` passes first, or an error once
-/// every sender is gone and the queue is empty.
 fn recv_until(
     writes: &smol::channel::Receiver<StoreWrite>,
     deadline: Instant,
@@ -282,7 +262,6 @@ pub(super) struct StoreWriter {
     pub(super) failures: smol::channel::Sender<StoreWriteFailure>,
     /// The first failed database write, until the writer stops.
     unresolved: Option<String>,
-    /// The host's time, which a waiting delta's window runs on.
     clock: crate::clock::HostClock,
 }
 
@@ -387,13 +366,11 @@ impl StoreWriter {
                     }
                 }
             }
-            // The whole batch failed together; it is reported, not replayed.
             Err(error) => {
                 let error = error.to_string();
                 self.unresolved.get_or_insert_with(|| error.clone());
                 for member in members {
                     match member.completion {
-                        // The waiter reports its own failure.
                         Some(completion) => {
                             let _ = completion.try_send(Err(error.clone()));
                         }

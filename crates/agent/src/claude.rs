@@ -77,8 +77,6 @@ fn effective_permission_mode(internal: &str, extra_args: &[String]) -> String {
     effective
 }
 
-/// The directory the CLI launched with `launch_env` keeps its settings,
-/// sign-in and transcripts in.
 pub fn config_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
     launch_env
         .child_path(ProviderKind::ClaudeCode, "CLAUDE_CONFIG_DIR")
@@ -109,8 +107,6 @@ fn account_file_in(config_dir: Option<PathBuf>, home: Option<PathBuf>) -> Option
 // nothing else of either account.
 const INHERITED_CONFIG: [&str; 4] = ["CLAUDE.md", "agents", "commands", "skills"];
 
-/// Copy the user's configuration from one config directory into another.
-/// Blocking.
 pub fn inherit_config(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut ancestors = HashSet::new();
     INHERITED_CONFIG
@@ -143,9 +139,6 @@ pub fn transfer_session(
     {
         return Ok(());
     }
-    // The project directory's name is the CLI's own encoding of the session's
-    // directory, so the one the session is found under is reused rather than
-    // derived again.
     let projects = from.join("projects");
     let transcript = format!("{session_id}.jsonl");
     let project = std::fs::read_dir(&projects)
@@ -188,8 +181,6 @@ pub fn transfer_session(
     copy_entries(&from.join("todos"), &to.join("todos"), |name| {
         name.starts_with(&agent_todos) && name.ends_with(".json")
     })?;
-    // A plan file is named for the plan's slug, which the transcript records
-    // on its entries; a subagent's plan adds its agent id.
     for slug in plan_slugs(&project.join(&transcript))? {
         let agent_plans = format!("{slug}-agent-");
         copy_entries(&from.join("plans"), &to.join("plans"), |name| {
@@ -225,8 +216,6 @@ fn plan_slugs(transcript: &Path) -> std::io::Result<Vec<String>> {
     Ok(slugs)
 }
 
-/// Copy the entries of the directory `from` whose names `wanted` accepts into
-/// `to`.
 fn copy_entries(from: &Path, to: &Path, wanted: impl Fn(&str) -> bool) -> std::io::Result<()> {
     let entries = match std::fs::read_dir(from) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -243,9 +232,6 @@ fn copy_entries(from: &Path, to: &Path, wanted: impl Fn(&str) -> bool) -> std::i
     Ok(())
 }
 
-/// Copy what `from` names, following symbolic links: a link copied as a link
-/// would resolve its relative target under the new directory. A directory
-/// that is its own ancestor is skipped.
 pub(crate) fn copy_resolved(
     from: &Path,
     to: &Path,
@@ -273,8 +259,6 @@ pub(crate) fn copy_resolved(
     Ok(())
 }
 
-/// Copy `settings.json` without what would carry the source account's
-/// credentials or endpoint into the new one.
 fn inherit_settings(from: &Path, to: &Path) -> std::io::Result<()> {
     let text = match std::fs::read(from) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -315,12 +299,9 @@ pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
         }
         Some(ForkPoint::Tail) | None => None,
     };
-    // Absolute path: a bare name would be resolved against the session cwd we
-    // set below, which breaks PATH lookup (see `resolve_binary`).
     let binary = crate::resolve_binary(opts.binary_path.as_deref(), "claude")?;
     let binary = binary.to_string_lossy().into_owned();
 
-    // Resolve model-scoped launch options from the persisted selections.
     let launch = ClaudeLaunchOptions::resolve(opts.model.as_deref(), &opts.option_selections);
     let launch_permission_mode = opts
         .option_selections
@@ -334,8 +315,6 @@ pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
         effective_permission_mode(launch_permission_mode, &opts.extra_args);
 
     let mut cmd = crate::process::async_harness_command(&binary);
-    // SDK file checkpointing is opt-in for print/stream-json hosts even
-    // though the interactive CLI enables it automatically.
     cmd.env("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "true");
     // Passed on every launch: the CLI records the rendered system prompt with the conversation
     // and renders it again from the current launch after a compaction.
@@ -402,8 +381,6 @@ pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     let (cmd_tx, cmd_rx) = smol::channel::unbounded::<SessionCommand>();
     let (event_tx, event_rx) = smol::channel::unbounded::<AgentEvent>();
 
-    // Reader task: forward each stdout line (an item = one JSON message) into an
-    // internal channel; closing the channel signals stdout EOF.
     let (line_tx, line_rx) = smol::channel::unbounded::<String>();
     smol::spawn(async move {
         // Kept until the CLI's output ends, so it reads the file whenever it likes.
@@ -513,20 +490,16 @@ fn launch_args(
         }
     }
     args.extend(resume.into_iter().map(Into::into));
-    // Tokens ride in Authorization headers inside the merged `--mcp-config` JSON.
     args.extend(mcp_args(mcp_servers).into_iter().map(Into::into));
     if let Some(path) = instructions {
         args.extend(["--append-system-prompt-file".into(), path.into()]);
     }
-    // Settings → Harnesses "Launch arguments", last so the user can override
-    // anything Tcode set.
     args.extend(extra_args.iter().map(Into::into));
     args
 }
 
 const USAGE_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// The payload of a `get_usage` control response.
 fn usage_response(response: &Value) -> Result<Value, AgentError> {
     if response.get("subtype").and_then(Value::as_str) == Some("error") {
         let error = response
@@ -652,12 +625,9 @@ fn mcp_args(registrations: &[crate::McpRegistration]) -> Vec<String> {
     }
 }
 
-/// Model-scoped launch flags resolved from the session's option selections.
 #[derive(Clone, Debug, Default)]
 struct ClaudeLaunchOptions {
-    /// The model as Tcode named it, which `model_id` launches.
     model: Option<String>,
-    /// The effort selection it resolved to, in Tcode's values.
     effort_value: Option<String>,
     /// Model id with the manifest's context-window suffix (e.g. `[1m]`) only
     /// when the selected window exceeds what the bare slug already opens.
@@ -665,14 +635,11 @@ struct ClaudeLaunchOptions {
     /// `--effort` value after the manifest's `effortMap` (`None` when the
     /// selection maps to no flag).
     effort: Option<String>,
-    /// `--settings` JSON string (fastMode / ultracode / alwaysThinkingEnabled).
     settings_json: Option<String>,
     thinking: Option<bool>,
     fast_mode: bool,
     ultracode: bool,
     auto_compact_window: Option<u64>,
-    /// The window is the bare slug's own and below its largest, so
-    /// `auto_compact_window` adds nothing.
     native_window: bool,
 }
 
@@ -775,8 +742,6 @@ impl ClaudeLaunchOptions {
         }
     }
 
-    /// `apply_flag_settings` keys that differ from `self` in `target`; `None`
-    /// clears a key.
     fn flag_changes(&self, target: &Self) -> serde_json::Map<String, Value> {
         let mut flags = serde_json::Map::new();
         if self.effort != target.effort {
@@ -802,23 +767,17 @@ impl ClaudeLaunchOptions {
     }
 }
 
-/// A live settings change the CLI has yet to answer. `set_model` validates the
-/// model against the API first, so the flags wait for its answer.
 struct PendingSettings {
     request_id: String,
     target: ClaudeLaunchOptions,
     flags: Option<Value>,
 }
 
-/// Per-session config threaded into the actor loop / mapper.
 struct SessionConfig {
-    /// The directory the process was started in.
     cwd: PathBuf,
-    /// [`SessionOptions::worktrees`].
     worktrees: Vec<PathBuf>,
     claude_dir: Option<PathBuf>,
     launch: ClaudeLaunchOptions,
-    /// The transcript already holds history this process did not write.
     resumed: bool,
 }
 
@@ -919,7 +878,6 @@ async fn actor_loop(
     let mut tailers = HashMap::new();
     let (tail_tx, tail_rx) = smol::channel::unbounded::<SubagentTailNotice>();
     let mut goal: Option<GoalTranscript> = None;
-    // (next read, last read) while goal records may still be arriving.
     let mut goal_poll: Option<(std::time::Instant, std::time::Instant)> = None;
 
     // Set when the child died on its own (stdout EOF): only then do its exit
@@ -998,7 +956,6 @@ async fn actor_loop(
                 }
             }
             Sel::Cmd(None) => {
-                // UI dropped the command sender: tear down.
                 let _ = stdin.close().await;
                 let _ = child.kill();
                 break Some("command channel closed".into());
@@ -1103,7 +1060,6 @@ pub(crate) struct SubagentTailNotice {
     pub(crate) parent_id: String,
     pub(crate) events: Vec<AgentEvent>,
     pub(crate) model: Option<(Option<String>, Option<String>)>,
-    /// Final batch: the tail acknowledged Stop (or lost its actor).
     pub(crate) stopped: bool,
 }
 
@@ -1172,8 +1128,6 @@ pub(crate) async fn run_subagent_tail(
             .chain(std::iter::from_fn(|| controls.try_recv().ok()))
         {
             match control {
-                // The notification's output file duplicates a transcript that
-                // discovery already tails; switching would replay it from byte 0.
                 TailControl::PreferPath(preferred) if reader.is_none() => {
                     reader = Some(crate::subagent_tail::TailReader::new(
                         preferred,
@@ -1231,8 +1185,6 @@ pub(crate) async fn run_subagent_tail(
     }
 }
 
-/// Run one of the CLI's slash commands the way stream-json input does: as a
-/// user message that opens a turn.
 async fn slash_command_turn(
     command: &str,
     mapper: &mut Mapper,
@@ -1295,12 +1247,7 @@ async fn handle_command(
             let _ = write_line(stdin, &msg).await;
             ControlFlow::Continue(())
         }
-        // The CLI runs its `/compact` slash command from a stream-json user
-        // message as a turn of its own: `status: compacting`, then
-        // `compact_boundary` (trigger `manual`) and a `result`.
         SessionCommand::Compact => slash_command_turn("/compact", mapper, stdin, event_tx).await,
-        // `/goal` runs as a turn of its own too; with a new goal the CLI asks
-        // the model to start on it in that turn.
         SessionCommand::SetGoal {
             objective: Some(objective),
             status: None | Some(GoalStatus::Active),
@@ -1431,7 +1378,6 @@ async fn handle_command(
                 Some(request) => write_line(stdin, &request).await.err().map(|error| {
                     RewindFailure::new(RewindFailureReason::ProcessGone, error.to_string())
                 }),
-                // Restoring the conversation alone changes no file.
                 None => {
                     let _ = event_tx
                         .send(AgentEvent::RewindPreviewed {
@@ -1489,8 +1435,6 @@ async fn handle_command(
             // may actually miss the request, but the CLI protocol exposes no
             // stronger acknowledgement, so we accept it at that checkpoint.
             let mut msg = user_message(&text, &attachments);
-            // A steer sent under its own uuid comes back in the replayed
-            // echo under it, which makes it a conversation restore point.
             let uuid = uuid::Uuid::new_v4().to_string();
             msg["uuid"] = json!(uuid);
             if write_steering_message(stdin, &msg, request_id.clone(), mapper, event_tx).await {
@@ -1558,7 +1502,6 @@ async fn resolve_response<T>(
     }
 }
 
-/// Whether `left` and `right` name one directory, however each is spelled.
 fn same_directory(left: &Path, right: &Path) -> bool {
     left == right
         || matches!(
@@ -1621,8 +1564,6 @@ async fn write_steering_message<W: AsyncWrite + Unpin>(
     }
 }
 
-/// The files a `rewind_files` answer names (`filesChanged` is withheld from
-/// some clients; the line totals are across all files).
 fn rewind_files(result: &Value) -> RewindFiles {
     RewindFiles {
         files: result
@@ -1655,7 +1596,6 @@ fn files_failure(error: Option<String>) -> RewindFailure {
     RewindFailure::new(reason, error)
 }
 
-/// `rewind_conversation`'s refusal `reason`, in the canonical terms.
 fn conversation_refusal(reason: Option<&str>) -> RewindFailureReason {
     match reason {
         Some("commands_queued" | "prompt_pending") => RewindFailureReason::Busy,
@@ -1781,8 +1721,6 @@ fn user_message(text: &str, attachments: &[Attachment]) -> Value {
     })
 }
 
-/// Remembers what kind of tool-use item a `tool_use_id` refers to, so that when
-/// the matching `tool_result` arrives we can emit the right `ItemCompleted`.
 pub(crate) enum ToolItem {
     Command {
         command: String,
@@ -1808,15 +1746,11 @@ pub(crate) enum ToolItem {
         summary: Option<String>,
         model: Option<String>,
         effort: Option<String>,
-        /// The subagent this one was spawned from, for nested spawns.
         parent_item_id: Option<String>,
     },
 }
 
 impl ToolItem {
-    /// The in-progress item for a call that is not an `Agent` spawn or a
-    /// `TodoWrite`, and the state its result completes. Calls made at the
-    /// top level and inside a subagent map alike.
     pub(crate) fn started(name: String, input: Value) -> (Self, ItemContent) {
         if name == EXIT_PLAN_MODE {
             let markdown = plan_markdown(&input);
@@ -1882,8 +1816,6 @@ impl ToolItem {
         }
     }
 
-    /// The finished item for a call from its `tool_result` block and the
-    /// message's `tool_use_result` (`toolUseResult` in transcript files).
     pub(crate) fn finished(self, block: &Value, tool_use_result: Option<&Value>) -> ItemContent {
         let is_error = block
             .get("is_error")
@@ -2000,10 +1932,6 @@ impl ToolItem {
     }
 }
 
-/// A call a transcript records, mapped as a live session maps the same call:
-/// a command as a command, an edit as a file change, a proposed plan as the
-/// plan, anything else as the tool call it is. The importer reads
-/// transcripts through this.
 pub struct TranscriptCall(ToolItem);
 
 impl TranscriptCall {
@@ -2013,8 +1941,6 @@ impl TranscriptCall {
         (Self(item), content)
     }
 
-    /// The finished item, from the `tool_result` block and the line's
-    /// `toolUseResult`.
     pub fn finish(self, block: &Value, tool_use_result: Option<&Value>) -> ItemContent {
         self.0.finished(block, tool_use_result)
     }
@@ -2048,7 +1974,6 @@ enum ChildItemStage {
     Completed,
 }
 
-/// A `background_tasks` request naming one call.
 struct PendingBackgroundMove {
     item_id: String,
     /// Claude had announced the call's task when it was asked, so a refusal
@@ -2062,7 +1987,6 @@ struct PendingRewind {
     checkpoint_id: String,
     mode: RewindMode,
     step: RewindStep,
-    /// What the files step restored, once it has.
     files: Option<RewindFiles>,
     /// Why the files step failed; the conversation is still rewound after it,
     /// as the native menu does.
@@ -2088,18 +2012,9 @@ struct AssistantMessageState {
 pub(crate) struct Mapper {
     session_id: Option<String>,
     current_message_id: Option<String>,
-    /// How many content blocks of each streamed message we have already seen in
-    /// an `assistant` line. The CLI splits one message across several `assistant`
-    /// lines — one per block, each carrying a *one-element* `content` array — so
-    /// enumerating that array gives 0 every time, while the `content_block_delta`
-    /// stream numbers the blocks 0, 1, 2… The completed item has to reuse the
-    /// stream's numbering or the timeline shows the same text twice: once from
-    /// the deltas (`msg:1`) and once from the completion (`msg:0`).
     assistant_messages: HashMap<String, AssistantMessageState>,
     turn_counter: usize,
     current_turn_id: Option<String>,
-    /// The next replayed top-level user message carries this turn's provider
-    /// checkpoint UUID. Steering messages do not arm this flag.
     awaiting_turn_checkpoint: bool,
     control_counter: usize,
     tool_items: HashMap<String, ToolItem>,
@@ -2117,11 +2032,7 @@ pub(crate) struct Mapper {
     /// reopen a completed item.
     child_items: HashMap<String, ChildItemStage>,
     pending_approvals: HashMap<String, PendingApproval>,
-    /// The questions the user has open, by control request_id.
     pending_user_input: HashMap<String, PendingUserInput>,
-    /// Set when we send an `interrupt` control_request; the next non-success
-    /// `result` is then attributed to the interrupt rather than a failure
-    /// (the CLI's result carries no reliable interrupt marker).
     interrupt_pending: bool,
     /// Permission mode currently applied on the CLI, so we only switch on change.
     applied_permission_mode: String,
@@ -2137,22 +2048,15 @@ pub(crate) struct Mapper {
     /// has run for two seconds, which its `task_started` announces; the move
     /// is asked again then, and forgotten when the call returns first.
     deferred_background_moves: HashSet<String>,
-    /// [`SessionCommand::ReadAccountUsage`] askers by control request_id.
     pending_usage_reads: HashMap<String, smol::channel::Sender<Result<Value, String>>>,
     /// The `initialize` request awaiting Claude's answer.
     pending_initialize: Option<String>,
-    /// Worktree hook callbacks awaiting the host, by control request_id.
     pending_worktrees: HashMap<String, WorktreeRequest>,
-    /// Worktrees given to `isolation: "worktree"` subagents whose
-    /// `task_started` has not come yet, by agent id: (the directory that
-    /// asked, the worktree).
     subagent_worktrees: HashMap<String, (PathBuf, PathBuf)>,
     /// The directory the process was started in, and the one the session works
     /// in now, as far as Claude has said. `None` in fixtures that start nowhere.
     launch_cwd: Option<PathBuf>,
     cwd: Option<PathBuf>,
-    /// The worktrees Tcode made for this thread: those it had when the
-    /// process started and each the host has given since.
     worktrees: Vec<PathBuf>,
     /// Where the session worked before `EnterWorktree` took it into a
     /// worktree, which `ExitWorktree` returns it to.
@@ -2163,7 +2067,6 @@ pub(crate) struct Mapper {
     usage_message_id: Option<String>,
     usage_message_ids: HashSet<String>,
     result_ids: HashSet<String>,
-    /// Successfully written steers awaiting the CLI's next input checkpoint.
     pending_steers: VecDeque<String>,
     /// Once the CLI exposes request checkpoints, never use the legacy fallback.
     saw_requesting: bool,
@@ -2174,21 +2077,15 @@ pub(crate) struct Mapper {
     /// zero is not published until that follow-up result, or until the CLI
     /// goes idle without one, as it does for a stopped task.
     background_tasks: Vec<crate::BackgroundTask>,
-    /// The list emptied and its zero has not been published.
     background_drain_withheld: bool,
-    /// What the process runs now.
     applied_settings: ClaudeLaunchOptions,
     pending_settings: Option<PendingSettings>,
-    /// The `get_settings` read awaiting its answer.
     pending_settings_read: Option<String>,
-    /// The `get_context_usage` read awaiting its answer.
     pending_window_read: Option<String>,
     /// The window Claude Code compacts against, as `get_context_usage` last
     /// said: its `auto` or `/autocompact` size, which the model's own
     /// `contextWindow` in `modelUsage` does not show.
     compact_window: Option<u64>,
-    /// The skills init named: a pushed command list does not say which of
-    /// its commands are skills.
     skills: Vec<String>,
     /// The model the session is set to as Claude last reported it.
     reported_model: Option<String>,
@@ -2199,17 +2096,10 @@ pub(crate) struct Mapper {
     /// What the latest dry run of each restore point found: Claude answers a
     /// real `rewind_files` with skipped links alone.
     rewind_previews: HashMap<String, RewindFiles>,
-    /// The uuids steers were sent under, to the steer's request id. Their
-    /// replayed echo makes them conversation restore points.
     steer_uuids: HashMap<String, String>,
-    /// Last assistant model published to the canonical event stream.
     last_served_model: Option<String>,
-    /// Reset time reported for a rejected usage window in the active turn.
     limit_resets_at: Option<u64>,
-    /// Warning-bearing stop reason already emitted for this occurrence.
     warned_stop_reason: Option<String>,
-    /// The `apply_flag_settings` turning on `bashEditDiffEnabled`, awaiting
-    /// its answer.
     pending_edit_diff: Option<String>,
 }
 
@@ -2279,7 +2169,6 @@ impl Mapper {
         }
     }
 
-    /// Drain queued control-response writes for the actor to send.
     fn take_outgoing(&mut self) -> Vec<Value> {
         std::mem::take(&mut self.outgoing)
     }
@@ -2336,7 +2225,6 @@ impl Mapper {
         events
     }
 
-    /// Map one CLI stdout message to zero or more outcomes.
     pub(crate) fn on_message(&mut self, msg: Value) -> Vec<AgentEvent> {
         if let Some(parent_id) = msg
             .get("parent_tool_use_id")
@@ -2553,7 +2441,6 @@ impl Mapper {
                     .any(|worktree| same_directory(worktree, Path::new(cwd)))
             })
             .and_then(|cwd| self.move_session(PathBuf::from(cwd)));
-        // Each turn's init names the model the turn runs and fast mode's state.
         let fast_mode = self.observe_fast_mode(msg.get("fast_mode_state"));
         if self.session_id.is_some() {
             let mut events = vec![self.permission_options()];
@@ -2588,8 +2475,6 @@ impl Mapper {
             AgentEvent::RewindAvailability { unavailable: None },
         ];
         events.extend(fast_mode);
-        // The `slash_commands` (Command) and `skills` (Skill) arrays feed the
-        // composer's `/` and `$` menus. Both are arrays of names (no descriptions).
         let commands = parse_provider_commands(msg);
         self.skills = commands
             .iter()
@@ -2672,7 +2557,6 @@ impl Mapper {
         // A turn stopped before the model wrote anything: the CLI may close
         // it as a success, with nothing in it.
         let answered = !self.assistant_messages.is_empty();
-        // No message outlives its turn, so the block counters can go.
         self.assistant_messages.clear();
         let mut status = result_status(msg);
         if std::mem::take(&mut self.interrupt_pending)
@@ -2692,7 +2576,6 @@ impl Mapper {
             .any(|key| u.get(key).and_then(Value::as_u64).is_some())
             .then(|| crate::processed_tokens(aggregate));
             let mut usage = self.latest_usage;
-            // Select capacity for the main model; a child's larger window is irrelevant.
             usage.context_window = self
                 .last_served_model
                 .as_deref()
@@ -2719,13 +2602,11 @@ impl Mapper {
                         .as_u64()
                 })
                 .or(usage.context_window);
-            // The window the CLI compacts against is at most the model's.
             usage.context_window = match (self.compact_window, usage.context_window) {
                 (Some(compact), Some(model)) => Some(compact.min(model)),
                 (compact, model) => compact.or(model),
             };
             usage.turn_processed_tokens = processed;
-            // The timeline owns lifetime accumulation, including restored history.
             usage.total_processed_tokens = None;
             usage.cost_usd = msg.get("total_cost_usd").and_then(Value::as_f64);
             usage.duration_ms = msg.get("duration_ms").and_then(Value::as_u64);
@@ -2733,8 +2614,6 @@ impl Mapper {
             usage
         });
         if status == TurnStatus::Failed {
-            // The `result` field carries the CLI's own error text (API errors,
-            // crashes); a bare "failed" turn marker would discard it.
             let detail = msg
                 .get("result")
                 .and_then(Value::as_str)
@@ -2772,8 +2651,6 @@ impl Mapper {
             status,
             usage,
         });
-        // The turn may have moved the window: its first request enrolls the
-        // session in `auto`, and a size or model chosen since takes effect.
         let read = self.window_read_request();
         self.outgoing.push(read);
         events
@@ -2906,8 +2783,6 @@ fn tool_family(
                     );
                 }
             }
-            // A subagent's transcript can leave the output object out; its
-            // tool result numbers the lines it read.
             if structured.is_none()
                 && let Some((first_line, content)) = output.as_deref().and_then(numbered_read)
             {
@@ -2926,9 +2801,6 @@ fn tool_family(
                 note: None,
             }
         }
-        // `GrepOutput`: `filenames` in `files_with_matches` mode (relative
-        // to the working directory), `content` in `content` mode, rg's
-        // `path:N:text` lines (`N:text` when it searched one file).
         "Grep" => {
             let path = text("path").map(str::to_owned);
             let hits = structured.and_then(|result| {
@@ -2949,7 +2821,6 @@ fn tool_family(
                 hits,
             }
         }
-        // `GlobOutput`: the files it found, as `filenames`.
         "Glob" => ToolFamily::Search {
             scope: SearchScope::Files,
             pattern: text("pattern").map(str::to_owned),
@@ -2966,8 +2837,6 @@ fn tool_family(
                 prompt: text("prompt").map(str::to_owned),
             }
         }
-        // `WebSearchOutput.results`: the model's own words, or a search's
-        // `{tool_use_id, content: [{title, url}]}`.
         "WebSearch" => {
             let Some(query) = text("query") else {
                 return (None, output);
@@ -3109,7 +2978,6 @@ fn chosen(answer: &str, options: &[UserInputOption]) -> Vec<String> {
     picked
 }
 
-/// A Grep or Glob output's `filenames`, each a file it found.
 fn filenames(result: &Value) -> Option<Vec<SearchHit>> {
     let names = result.get("filenames")?.as_array()?;
     Some(
@@ -3125,9 +2993,6 @@ fn filenames(result: &Value) -> Option<Vec<SearchHit>> {
     )
 }
 
-/// The matches among a content-mode Grep's lines: `path:N:text`, or `N:text`
-/// when it searched the one file `searched`. Context lines (`path-N-text`)
-/// and group separators (`--`) are not matches.
 fn grep_lines(content: &str, searched: Option<&str>) -> Vec<SearchHit> {
     fn numbered(text: &str) -> Option<(u64, &str)> {
         let (number, rest) = text.split_once(':')?;
@@ -3183,11 +3048,6 @@ fn exited(text: &str) -> Option<(i32, &str)> {
     Some((code, rest))
 }
 
-/// What a finished subagent's record leaves to show. A `handback` outcome
-/// means its text is a note to the model and the report comes beside it, the
-/// warning auto mode raised above the report's text; `withheld` has no report.
-/// With no outcome the agent did not report through `SubagentHandback`, and
-/// `text` is what it ended with.
 fn handback_summary(
     handback: Option<&Value>,
     report: Option<&Value>,

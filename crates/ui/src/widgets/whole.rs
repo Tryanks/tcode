@@ -58,11 +58,8 @@ impl Element for Whole {
         cx: &mut App,
     ) {
         let clip = window.content_mask().bounds;
-        // Layout places on fractions of a pixel that the clip rounds.
         let slack = gpui::px(0.5);
         self.cut = bounds.left() < clip.left() - slack || bounds.right() > clip.right() + slack;
-        // Prepainted under an empty clip rather than skipped, so it keeps its
-        // state, and takes no presses while it is not drawn.
         window.with_content_mask(self.cut.then(nothing), |window| {
             self.content.prepaint(window, cx)
         });

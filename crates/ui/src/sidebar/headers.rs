@@ -15,9 +15,6 @@ impl SessionsSidebar {
             cx,
         )
         .child(crate::material::brand_wordmark(cx))
-        // The collapse toggle lives in the chat header (`crate::chat`), not
-        // here: collapsing takes the sidebar to zero width, so a control that
-        // rode the sidebar would take itself off screen.
         .child(div().flex_1())
     }
 
@@ -38,13 +35,6 @@ impl SessionsSidebar {
         )
     }
 
-    /// The search control at the head of either sidebar. It opens the
-    /// palette rather than taking text, so it is a button drawn as a quiet
-    /// search field: an input's height and radius in the muted fill, with no
-    /// border to set it apart from the rows around it, and the search glyph
-    /// and label in the placeholder tone. A pointer brings the rows' hover
-    /// fill in over it; a touch layout, which has no pointer, dims it while
-    /// pressed.
     pub(super) fn search_field(
         &self,
         id: &'static str,
@@ -90,10 +80,6 @@ impl SessionsSidebar {
             )
     }
 
-    /// The control that leads to Machines: over one host, that host's
-    /// machine and how its link is; over several, whose headings say that
-    /// of each, Machines itself. Compact has none: the threads page's nav
-    /// bar leads there.
     pub(super) fn render_machine_control(
         &self,
         lead: &Entity<WorkspaceStore>,
@@ -113,8 +99,6 @@ impl SessionsSidebar {
         let connection_state = store.connection_state();
         let view_only = !self.sectioned() && store.view_only();
 
-        // Local, the control says "This machine" and the tooltip its name;
-        // remote, the control names the machine and the tooltip the link.
         let (name, detail): (SharedString, Option<SharedString>) = match title {
             None => (crate::tr!("hosts.title").into_owned().into(), None),
             Some(title) => (
@@ -143,8 +127,6 @@ impl SessionsSidebar {
             .w_full()
             .aria_label(crate::tr!("hosts.title"))
             .debug_selector(|| "sidebar-feature-hosts".into())
-            // A toggle: on Machines (or Pair over it) it closes the route,
-            // back to the workspace the window was showing.
             .on_click(cx.listener(|this, _, _, cx| {
                 this.window_state.update(cx, |state, cx| {
                     if state.route() == Route::Hosts {
@@ -178,7 +160,6 @@ impl SessionsSidebar {
                             .text_color(cx.theme().muted_foreground),
                     ),
             )
-            // `Button::tooltip` takes text; this one has two lines.
             .map(|control| {
                 control.with_tooltip(move |_, _| {
                     let (name, detail) = (tooltip_name.clone(), detail.clone());
@@ -219,7 +200,6 @@ impl SessionsSidebar {
         })
     }
 
-    /// The "add project" control, which a caller points at a host.
     pub(super) fn add_project_button(&self, cx: &mut Context<Self>) -> Button {
         Button::new("add-project")
             .ghost()
@@ -233,9 +213,6 @@ impl SessionsSidebar {
             .tooltip(crate::tr!("sidebar.add_project"))
     }
 
-    /// The project view's header. Over one host its sort, quick chat and
-    /// new project are that host's; over several, each host's heading
-    /// carries its own.
     pub(super) fn render_projects_header(
         &self,
         lead: &Entity<WorkspaceStore>,
@@ -287,7 +264,6 @@ impl SessionsSidebar {
             )
     }
 
-    /// Each host whose threads the list shows.
     pub(super) fn host_projects(&self, cx: &App) -> Rc<Vec<HostProjects>> {
         let sectioned = self.sectioned();
         Rc::new(
@@ -321,8 +297,6 @@ impl SessionsSidebar {
         )
     }
 
-    /// `trigger` opens the choice of where a new thread starts: each host's
-    /// quick thread and projects, under its name over several hosts.
     pub(crate) fn new_thread_chooser(
         &self,
         trigger: Button,
@@ -355,9 +329,6 @@ impl SessionsSidebar {
             .touch(touch)
     }
 
-    /// The threads view's header. Its filter and new thread list every
-    /// host's projects, under each host's name when there are several, as
-    /// its new project lists the hosts that hold their projects.
     pub(super) fn render_flat_header(
         &self,
         window: &mut Window,
@@ -410,8 +381,6 @@ impl SessionsSidebar {
             .flat_map(|host| &host.projects);
         let draft_project = match &active_filter {
             Some(filter) => projects.find(|(key, _)| key == filter),
-            // Over several hosts every other host's quick thread is a choice
-            // too.
             None if !sectioned => projects.next().filter(|_| projects.next().is_none()),
             None => None,
         }
@@ -545,16 +514,12 @@ impl SessionsSidebar {
             crate::tr!("sidebar.create_thread")
         }
         .into();
-        // The "+" fades in under the pointer, and as the keyboard comes onto
-        // it.
         let plus_id = gpui::ElementId::from(SharedString::from(format!("new-thread-{name_id}")));
         let (plus_focus, plus_focused) =
             crate::motion::focus_ring::focus_reveal(&plus_id, true, window, cx);
         let hover = self
             .hover_progress(&group_key, window, cx)
             .max(plus_focused);
-        // The dot shows while unread or fading out, and gives its slot to
-        // the "+" under the pointer.
         let unread_dot = crate::motion::shown(
             SharedString::from(format!("project-unread-{name_id}")),
             has_unread.then_some(()),
@@ -612,7 +577,6 @@ impl SessionsSidebar {
                 .text_color(cx.theme().sidebar_foreground),
         )
         .children(self.shared_badge(&project, window, cx))
-        // Unread dot when any child thread is unread.
         .children(unread_dot)
         .when(!view_only, |header| {
             let store = store.clone();
@@ -626,7 +590,6 @@ impl SessionsSidebar {
                     .icon(Icon::new(IconName::Plus).text_color(cx.theme().muted_foreground))
                     .aria_label(new_thread_label.clone())
                     .tooltip(new_thread_label)
-                    // Opacity keeps the button a tab stop, as the settle button does.
                     .opacity(hover)
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
@@ -647,7 +610,6 @@ impl SessionsSidebar {
             return header.into_any_element();
         }
         let full = store.read(cx).may_operate();
-        // Another machine's project is not on this client to reveal.
         let local = !store.read(cx).is_remote();
         let moving = store.read(cx).project_move(&project.project_id).cloned();
         let move_item = if moving.is_some() {
@@ -720,8 +682,6 @@ impl SessionsSidebar {
         }
     }
 
-    /// The line under a moving project: how far the move is, and its bar,
-    /// which open the move's progress.
     pub(super) fn render_project_move(
         &self,
         store: &Entity<WorkspaceStore>,
@@ -777,9 +737,6 @@ impl SessionsSidebar {
             .into_any_element()
     }
 
-    /// The parts of `host`'s heading every layout draws: its link's dot,
-    /// how the link is while it is not up, Pair again while the host refuses
-    /// this device, and the menu of its actions.
     pub(super) fn host_heading_parts(
         &self,
         host: &HostKey,
@@ -848,7 +805,6 @@ impl SessionsSidebar {
                         .xsmall()
                         .compact()
                         .label(crate::tr!("hosts.pair_again"))
-                        // A new pairing needs a new invitation from the machine.
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
                             this.window_state
@@ -872,7 +828,6 @@ impl SessionsSidebar {
             .xsmall()
             .icon(Icon::new(IconName::Ellipsis).text_color(cx.theme().muted_foreground))
             .aria_label(crate::tr!("hosts.actions", name = title.clone()))
-            // Opacity keeps the button a tab stop, as a project's "+" does.
             .opacity(reveal)
             .dropdown_menu(move |popup, _, _| menu.build(popup))
             .touch(compact);
@@ -894,8 +849,6 @@ impl SessionsSidebar {
         })
     }
 
-    /// The heading of `host`'s section of a list over several hosts.
-    /// `collapsed` is `None` where nothing under it folds.
     pub(super) fn render_host_heading(
         &self,
         host: &HostKey,

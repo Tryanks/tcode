@@ -1,8 +1,5 @@
 use super::*;
 
-/// A harness that describes its own controls takes back the ones it no
-/// longer lists: they leave the thread's controls, what it runs at, and what
-/// the user asked for.
 #[test]
 fn provider_config_options_remove_retired_wire_controls() {
     let cx = &mut TestAppContext::default();
@@ -240,7 +237,6 @@ fn queued_message_stamps_live_context_window_change() {
     });
 }
 
-/// Stopping everything stops every harness running, shown or not.
 #[test]
 fn shutdown_all_notifies_active_and_parked_live_providers() {
     let cx = &mut TestAppContext::default();
@@ -299,7 +295,6 @@ fn startup_generation_rejects_stale_same_session_attempt() {
         state.open(cx, "same-session");
         state.send(cx, "same-session", "first message");
         let stale = providers.started(cx, 0);
-        // The user gives up on the start, and sends again.
         state
             .command(
                 cx,
@@ -332,9 +327,6 @@ fn startup_generation_rejects_stale_same_session_attempt() {
     }
 }
 
-/// A message the harness had not taken when its process closed waits, and
-/// goes once to the process that resumes the thread; taking it twice records
-/// it once.
 #[test]
 fn unaccepted_send_survives_eof_and_is_delivered_once_after_resume() {
     let cx = &mut TestAppContext::default();
@@ -383,7 +375,6 @@ fn unaccepted_send_survives_eof_and_is_delivered_once_after_resume() {
             matches!(event, AgentEvent::SessionClosed { .. })
         })
     });
-    // Coming back to the thread resumes it.
     state.leave(cx, "thread");
     state.open(cx, "thread");
     let resumed = providers.started(cx, 1);
@@ -402,8 +393,6 @@ fn unaccepted_send_survives_eof_and_is_delivered_once_after_resume() {
     assert_eq!(delivered(cx), 1);
 }
 
-/// The model a harness says it started on becomes the thread's, and the
-/// next message goes to that process without restarting it for the "change".
 #[test]
 fn inferred_startup_model_updates_live_model_without_restart() {
     let cx = &mut TestAppContext::default();
@@ -447,8 +436,6 @@ fn inferred_startup_model_updates_live_model_without_restart() {
     );
 }
 
-/// Coming back to a thread whose harness waits idle takes the same process
-/// up again, and is no activity of the thread's.
 #[test]
 fn select_session_readopts_idle_resident_without_changing_recency_or_shutdown() {
     let cx = &mut TestAppContext::default();
@@ -466,7 +453,6 @@ fn select_session_readopts_idle_resident_without_changing_recency_or_shutdown() 
     provider.play([completed_turn("turn")]);
     cx.run_until_seen(|view| view.status("idle-resident").running_turn.is_none());
     let updated_at = cx.seen().session("idle-resident").unwrap().updated_at;
-    // The thread was last active a minute ago.
     cx.clock.advance(Duration::from_secs(60));
     state.leave(cx, "idle-resident");
     state.open(cx, "idle-resident");
@@ -492,9 +478,6 @@ fn select_session_readopts_idle_resident_without_changing_recency_or_shutdown() 
     );
 }
 
-/// A harness left idle in a thread nobody shows is stopped once the grace a
-/// harness is kept for has passed since its turn ended, however the thread
-/// was left and come back to meanwhile.
 #[test]
 fn idle_grace_runs_from_the_last_turn_end_whether_viewed_or_parked() {
     let cx = &mut TestAppContext::default();
@@ -510,7 +493,6 @@ fn idle_grace_runs_from_the_last_turn_end_whether_viewed_or_parked() {
     let provider = first_turn(&state, cx, &providers, "idle-resident", 0);
     provider.play([completed_turn("turn")]);
     cx.run_until_seen(|view| view.status("idle-resident").running_turn.is_none());
-    // Leaving the thread a minute later does not start the grace again.
     cx.clock.advance(Duration::from_secs(60));
     state.leave(cx, "idle-resident");
     cx.clock
@@ -521,8 +503,6 @@ fn idle_grace_runs_from_the_last_turn_end_whether_viewed_or_parked() {
     ));
 }
 
-/// A harness left idle is stopped once the grace has passed since its last
-/// turn ended, not its first.
 #[test]
 fn a_later_turn_end_starts_the_idle_grace_again() {
     let cx = &mut TestAppContext::default();
@@ -816,7 +796,6 @@ fn antigravity_full_access_restarts_while_wire_modes_switch_live() {
     while next_command(&played.commands).is_ok() {}
     assert!(!cx.seen().status("ag").options_pending_restart);
 
-    // Wire mode switch (`default` -> `auto`) goes live via `SetOption`.
     state
         .command(
             cx,
@@ -861,8 +840,6 @@ fn antigravity_full_access_restarts_while_wire_modes_switch_live() {
     );
     assert!(entering.options_pending_restart);
 
-    // Once running in `full-access`, leaving it for `auto` also requires a
-    // restart and does not send `SetOption`.
     played.play([confirmed(serde_json::json!("full-access"))]);
     played.fence(cx, "ag");
     assert!(!cx.seen().status("ag").options_pending_restart);
@@ -995,7 +972,6 @@ fn antigravity_draft_shows_per_model_thought_level_and_passes_it_on_start() {
                 && selection.value == serde_json::json!("high"))
     );
 
-    // Switching to a model without thought_level hides the effort selector.
     state
         .command(
             cx,
@@ -1009,7 +985,6 @@ fn antigravity_draft_shows_per_model_thought_level_and_passes_it_on_start() {
         .unwrap();
     assert!(!has_effort(cx.seen().status(&draft)));
 
-    // Switching back restores it, and selecting a level passes it to launch.
     state
         .command(
             cx,
@@ -1039,7 +1014,6 @@ fn antigravity_draft_shows_per_model_thought_level_and_passes_it_on_start() {
         value: serde_json::json!("xhigh"),
     }));
 
-    // Once live, wire ProviderOptions are authoritative even if they omit effort.
     played.play([AgentEvent::ProviderOptions {
         descriptors: vec![permission_control(ProviderKind::Antigravity).unwrap()],
         selections: vec![OptionSelection {
@@ -1051,10 +1025,6 @@ fn antigravity_draft_shows_per_model_thought_level_and_passes_it_on_start() {
     assert!(!has_effort(cx.seen().status(&draft)));
 }
 
-/// A harness's models are the ones its own account sees. A running session
-/// of that account reports them and the next thread's picker has them, kept
-/// for the next start, with no harness started to ask. A session of another
-/// account of the harness says nothing about them.
 #[test]
 fn the_models_a_session_reports_become_its_harnesss() {
     let cx = &mut TestAppContext::default();

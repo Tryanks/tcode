@@ -48,7 +48,6 @@ impl Blobs {
         self.root.join("sha256").join(&name[..2]).join(&name[2..])
     }
 
-    /// Make every blob durable on disk, writing the missing ones.
     pub(super) fn put(&self, blobs: &[Blob]) -> io::Result<()> {
         if blobs.is_empty() {
             return Ok(());
@@ -86,7 +85,6 @@ impl Blobs {
         Ok(())
     }
 
-    /// The blob's bytes, or `None` when it is missing.
     pub(super) fn read(&self, hash: &Hash) -> io::Result<Option<Arc<Vec<u8>>>> {
         match fs::read(self.path(hash)) {
             Ok(bytes) => Ok(Some(Arc::new(bytes))),
@@ -139,8 +137,6 @@ impl Blobs {
         Ok(found)
     }
 
-    /// Remove the candidates no row names and that are still older than
-    /// `cutoff`, returning how many files and bytes went.
     pub(super) fn sweep(
         &self,
         candidates: &[(PathBuf, Option<Hash>)],
@@ -173,7 +169,6 @@ impl Blobs {
     }
 }
 
-/// Hand a directory's entries to the drive.
 fn flush_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -188,9 +183,6 @@ fn flush_dir(dir: &Path) -> io::Result<()> {
     }
 }
 
-/// Hand a file's data or a directory's entries to the drive, as the
-/// database's own commits do: on Apple platforms `sync_all` is F_FULLFSYNC,
-/// which the database does not issue.
 fn flush(file: &File) -> io::Result<()> {
     #[cfg(target_vendor = "apple")]
     {

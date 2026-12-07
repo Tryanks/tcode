@@ -14,7 +14,6 @@ pub(super) struct ReadKey {
     pub(super) read: String,
 }
 
-/// An answer and when its reader should ask again.
 #[derive(Debug)]
 pub struct Fresh<V> {
     pub value: Arc<V>,
@@ -84,7 +83,6 @@ impl<V> ReadCache<V> {
                 }
                 _ => {}
             }
-            // Another account's answers for this host go as soon as this one reads.
             slots.retain(|other, _| {
                 other.pull_request.host != key.pull_request.host || other.account == key.account
             });
@@ -119,7 +117,6 @@ impl<V> ReadCache<V> {
         }
     }
 
-    /// Answers already held, without reading.
     pub(super) fn held(&self, pull_request: &PullRequestKey) -> Vec<Arc<V>> {
         let now = Instant::now();
         self.slots
@@ -185,7 +182,6 @@ impl<V> Landing<'_, V> {
         };
         {
             let mut slots = self.cache.slots.lock().unwrap();
-            // An invalidation during the read removed this flight; its answer is not kept.
             if matches!(slots.get(&key), Some(Slot::Loading(current)) if Arc::ptr_eq(current, &self.flight))
             {
                 match keep {

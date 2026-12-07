@@ -1,5 +1,3 @@
-//! Client-owned UI state that follows a conversation across surface switches.
-
 use tcode_core::ui::RightTab;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

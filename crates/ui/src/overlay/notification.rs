@@ -26,7 +26,6 @@ use crate::{
 };
 use gpui_base::StyledExt as _;
 
-/// How long a surface drawn here takes to appear, and to leave.
 const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
 const DEFAULT_WIDTH: gpui::Pixels = px(356.);
@@ -83,10 +82,6 @@ pub struct Notification {
     content: Option<ContentBuilder>,
     action: Option<ActionBuilder>,
     transition_status: ToastTransitionStatus,
-    /// Its coming and going, kept here: the window draws a toast under
-    /// another parent as it turns compact or wide (the pill, or a card in
-    /// the stack), where a clock kept by its element path would bring it in
-    /// again.
     motion: crate::motion::owned::Owned,
 }
 
@@ -249,8 +244,6 @@ impl Render for Notification {
         if !present && progress <= 0. {
             return div().into_any_element();
         }
-        // gpui-base has no inert subtree: the cover takes the pointer from a
-        // leaving toast, but a control already focused in it keeps focus.
         let cover = (!present).then(|| div().absolute().inset_0().occlude());
         let lift = crate::motion::lift(progress);
         if crate::window_seam::window_is_compact(window, cx) {
@@ -398,8 +391,6 @@ impl Render for Notification {
     }
 }
 
-/// A leaving toast stays mounted for its [`APPEAR`] exit. A compact toast
-/// also enters over it; a wide one keeps the stack's own sonner timing.
 fn toast_manager(compact: bool) -> ToastManager<NotificationId, Entity<Notification>> {
     let sonner = ToastMotion::sonner();
     ToastManager::new(ToastMotion {
@@ -472,10 +463,6 @@ impl NotificationList {
         .detach();
     }
 
-    /// Whether a notification is entering, leaving, or counting down to its
-    /// auto-dismiss. A countdown paused by an inactive window or an expanded
-    /// stack still needs the clock: the manager measures each step from the
-    /// previous one, so a stopped clock would charge the pause on resume.
     fn changes_with_time(&self, cx: &App) -> bool {
         self.manager.iter().any(|(_, note, status)| {
             status != ToastTransitionStatus::Present || self.compact || note.read(cx).autohide
@@ -486,8 +473,6 @@ impl NotificationList {
         let compact = crate::window_seam::window_is_compact(window, cx);
         self.sync_layout(compact, cx);
         let id = note.id.clone();
-        // A notice pushed again under its id updates the one on screen, so it
-        // neither replays its entry nor, if it was leaving, finishes leaving.
         let existing = self.manager.get(&id).cloned();
         if compact {
             // Replacement is immediate: discarded messages never reappear later.
@@ -601,12 +586,10 @@ impl NotificationList {
         }
     }
 
-    /// Whether no notification is shown, leaving ones included.
     pub(super) fn is_empty(&self) -> bool {
         self.manager.is_empty()
     }
 
-    /// Whether a notification of this type is shown and not already leaving.
     pub fn contains_type(&self, kind: TypeId) -> bool {
         self.manager.iter().any(|(id, _, status)| {
             status != ToastTransitionStatus::Ending

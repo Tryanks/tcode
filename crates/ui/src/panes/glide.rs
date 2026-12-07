@@ -1,12 +1,8 @@
-//! The chat column's layout motion: a split's slots glide to the shares an
-//! edit gave them.
-
 use std::collections::{HashMap, HashSet};
 
 use gpui::{Along as _, App, Axis, ElementId, Pixels, Size, Window};
 use gpui_base::dock::{NodeId, PaneNode, PaneRef, PaneTree, PanelId};
 
-/// How long a surface drawn here takes to appear, and to leave.
 const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// The chat column's splits gliding to the shares their last edit gave them:
@@ -44,37 +40,24 @@ struct Glide {
     generation: u64,
     from: Vec<f32>,
     to: Vec<f32>,
-    /// Each slot's widest share over the glide. The pane's content is laid
-    /// out at that and clipped, so it reflows once when the glide lands
-    /// rather than on every frame.
     widest: Vec<f32>,
     now: Vec<f32>,
 }
 
-/// The layout an edit starts from, for [`Glides::begin`].
 pub(crate) struct Before {
     panels: HashSet<PanelId>,
-    /// Each split's slots: the first panel each holds, the share it is drawn
-    /// at, and its widest share while it glides.
     splits: HashMap<NodeId, Vec<(Option<PanelId>, f32, f32)>>,
 }
 
-/// One frame of the glides.
 #[derive(Default)]
 pub(crate) struct GlideFrame {
-    /// The slot sizes of each gliding split.
     pub(crate) sizes: Vec<(NodeId, Vec<Pixels>)>,
-    /// How each gliding pane's content is drawn.
     pub(crate) holds: HashMap<PanelId, Held>,
 }
 
-/// How a pane's content is drawn while its split glides.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Held {
-    /// The size it is laid out at, along the axes that glide.
     pub(crate) size: Size<Option<Pixels>>,
-    /// Below one while its slot's share is under the dock's floor and the
-    /// slot is not its split's last.
     pub(crate) opacity: f32,
 }
 
@@ -92,9 +75,7 @@ enum Visit<'a> {
         node: NodeId,
         children: &'a [PaneNode],
         extent: Pixels,
-        /// The shares the tree's sizes give the slots.
         tree: Vec<f32>,
-        /// The shares the slots are drawn at.
         shares: Vec<f32>,
         gliding: bool,
     },
@@ -105,17 +86,14 @@ enum Visit<'a> {
 }
 
 impl Glides {
-    /// Whether nothing glides.
     pub(crate) fn is_idle(&self) -> bool {
         self.splits.is_empty()
     }
 
-    /// Whether the split `node` is gliding.
     pub(crate) fn gliding(&self, node: NodeId) -> bool {
         self.splits.contains_key(&node)
     }
 
-    /// The layout `tree`, drawn at `size`, as an edit finds it.
     pub(crate) fn before(&self, tree: &PaneTree, size: Size<Pixels>) -> Before {
         let mut splits = HashMap::new();
         self.visit(tree.root(), size, Held::default(), false, &mut |visit| {
@@ -145,9 +123,6 @@ impl Glides {
         }
     }
 
-    /// What each gliding split's slots will be once it lands, for an edit
-    /// to divide: the dock divides the sizes it last measured, which mid-glide
-    /// are the glide's.
     pub(crate) fn targets(
         &self,
         tree: &PaneTree,
@@ -226,9 +201,6 @@ impl Glides {
         }
     }
 
-    /// For each split under `node`, drawn at `was` and starting the jump at
-    /// `now`: the shares that keep its slots where they were drawn, and the
-    /// shares it lands at.
     fn seams_from(
         &self,
         node: &PaneNode,
@@ -281,10 +253,6 @@ impl Glides {
         }
     }
 
-    /// Glide the pane holding `panel` out of its split: its slot shrinks to
-    /// nothing and its neighbours share what it leaves in proportion, as the
-    /// dock divides a removed slot's space. A split whose other slots are all
-    /// closing already glides out of its own split instead.
     pub(crate) fn close(&mut self, tree: &PaneTree, size: Size<Pixels>, panel: PanelId) {
         if let Some(group) = tree.find_panel_node(panel) {
             self.close_node(tree, size, group);
@@ -387,13 +355,10 @@ impl Glides {
         self.splits.retain(|node, _| {
             !landed.contains(node) && sizes.iter().any(|(sized, _)| sized == node)
         });
-        // A landed glide holds nothing in its last frame: nothing asks for
-        // another, so content held now would stay held.
         let holds = self.frame(tree, size, false).holds;
         GlideFrame { sizes, holds }
     }
 
-    /// Land every glide at once: the sizes they were heading for.
     pub(crate) fn land(&mut self, tree: &PaneTree, size: Size<Pixels>) -> GlideFrame {
         let sizes = self.targets(tree, size);
         self.splits.clear();
@@ -403,14 +368,10 @@ impl Glides {
         }
     }
 
-    /// Stop the split `node`'s glide where it is: a drag on its handle has
-    /// taken its sizes over. Other splits glide on.
     pub(crate) fn stop(&mut self, node: NodeId) {
         self.splits.remove(&node);
     }
 
-    /// The sizes that share the split `node` evenly among its slots, in
-    /// `tree` as it is drawn at `size`.
     pub(crate) fn even(
         &self,
         tree: &PaneTree,
@@ -532,7 +493,6 @@ impl Glides {
     }
 }
 
-/// The first panel under `node` that `counts`.
 fn first_panel(node: &PaneNode, counts: &dyn Fn(PanelId) -> bool) -> Option<PanelId> {
     let mut found = None;
     node.walk(&mut |node| {
@@ -545,9 +505,6 @@ fn first_panel(node: &PaneNode, counts: &dyn Fn(PanelId) -> bool) -> Option<Pane
     found
 }
 
-/// The shares a split's tree `sizes` give its slots across `extent`. Sizes
-/// all named divide in proportion, as the dock rescales them to its
-/// container; unnamed ones share what the named ones leave.
 pub(super) fn tree_shares(sizes: &[Option<Pixels>], extent: Pixels) -> Vec<f32> {
     let count = sizes.len().max(1) as f32;
     if sizes.iter().all(Option::is_some) {
@@ -610,13 +567,7 @@ fn with_along(
     }
 }
 
-/// Whether the window went from `was` to `now` in one frame, rather than
-/// following a pointer dragging its edge: a frame of a live resize moves
-/// the edge a few pixels, while maximising, going fullscreen or turning a
-/// tablet moves it hundreds at once. `restated` is the window becoming or
-/// ceasing to be maximised or fullscreen, a jump whatever its size.
 pub(crate) fn window_jumped(was: Size<Pixels>, now: Size<Pixels>, restated: bool) -> bool {
-    /// Further than a dragged edge goes between two frames.
     const JUMP: f32 = 96.;
     was != now
         && (restated

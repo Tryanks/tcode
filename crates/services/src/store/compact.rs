@@ -23,10 +23,8 @@ use super::codec::{self, Encoder, Mode};
 use super::rows::{self, Storage, Stored, Thread};
 use super::{EventEnvelopeRef, SessionStore, decode_row, invalid_data};
 
-/// Rows a write batch of the pass changes at most.
 const BATCH_ROWS: usize = 2048;
 
-/// What the compaction pass did to one thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Compaction {
     /// `deleted` rows left the log and `rewritten` rows lost their diffs or
@@ -38,17 +36,12 @@ pub enum Compaction {
         after: u64,
     },
     Unchanged,
-    /// The row at `position` holds no record this build reads, so the fold
-    /// is unknown; no row was changed.
     Undecodable {
         position: u64,
     },
-    /// The thread still has rows to move, or changed while it was read; it
-    /// stays marked.
     Deferred,
 }
 
-/// Whether an item of this kind is the kind deltas stream into.
 pub(super) fn streamed(content: &ItemContent) -> bool {
     matches!(
         content,
@@ -59,7 +52,6 @@ pub(super) fn streamed(content: &ItemContent) -> bool {
     )
 }
 
-/// What the fold of a thread decides about its rows.
 #[derive(Debug, Default, Clone)]
 pub(super) struct Decisions {
     pub delete: BTreeSet<u64>,
@@ -68,8 +60,6 @@ pub(super) struct Decisions {
 }
 
 impl Decisions {
-    /// The canonical bytes the row at `position` is kept as, or `None` when
-    /// it leaves the log.
     pub(super) fn apply(&self, position: u64, line: Vec<u8>) -> io::Result<Option<Vec<u8>>> {
         if self.delete.contains(&position) {
             return Ok(None);
@@ -91,8 +81,6 @@ pub(super) struct Planner {
     snapshots: TurnSnapshots<u64>,
     streams: ItemStreams<u64>,
     groups: Vec<SupersededStream<u64>>,
-    /// Rows naming blobs: the bare form a decision is made on is not all
-    /// they hold, so a stream with one keeps all of its deltas.
     referencing: HashSet<u64>,
     drop_diffs: BTreeSet<u64>,
     undecodable: Option<u64>,
@@ -104,7 +92,6 @@ pub(super) enum Plan {
 }
 
 impl Planner {
-    /// Follow the row at `position`, given in its bare form.
     pub(super) fn push(&mut self, position: u64, bare: &[u8], references: bool) {
         if self.undecodable.is_some() {
             return;
@@ -166,8 +153,6 @@ fn empty_delta(event: &mut AgentEvent) -> bool {
     }
 }
 
-/// `line` with its record changed by `change`, in the form it was stored in;
-/// `None` when `change` changes nothing.
 pub(super) fn rewrite(
     line: &[u8],
     change: impl FnOnce(&mut AgentEvent) -> bool,
@@ -195,8 +180,6 @@ pub(super) fn rewrite(
     Ok(Some(rewritten))
 }
 
-/// Drop the diffs of the snapshot at `position`, which a later one
-/// supersedes. A row still in the source is replaced by its rewrite here.
 pub(super) fn drop_row_diffs(
     st: &Storage,
     connection: &Connection,
@@ -265,13 +248,10 @@ pub(super) fn remove_superseded(
     Ok(true)
 }
 
-/// A thread's compaction, decided on one read of it.
 pub struct CompactionPlan {
     key: i64,
     id: String,
     end: u64,
-    /// Each row to change: its key, stored bytes, and canonical replacement
-    /// (`None` to delete it).
     changes: Vec<(i64, Vec<u8>, Option<Vec<u8>>)>,
     next: usize,
     undecodable: Option<u64>,
@@ -280,7 +260,6 @@ pub struct CompactionPlan {
 }
 
 impl SessionStore {
-    /// Threads marked for the compaction pass.
     pub fn threads_to_compact(&self) -> io::Result<Vec<String>> {
         self.run("list threads to compact", |st| {
             st.read(|st, connection| {
@@ -294,7 +273,6 @@ impl SessionStore {
         })
     }
 
-    /// Read and fold `id` to decide its compaction, without the writer.
     pub fn plan_compaction(&self, id: &str) -> io::Result<CompactionPlan> {
         self.run("plan a compaction", |st| {
             st.read(|st, connection| {
@@ -306,9 +284,6 @@ impl SessionStore {
         })
     }
 
-    /// Commit the next batch of `plan`; the last one marks the thread done
-    /// if it has not changed since it was read. Returns the outcome once the
-    /// plan is finished.
     pub fn compact(&self, plan: &mut CompactionPlan) -> io::Result<Option<Compaction>> {
         if let Some(outcome) = plan.outcome.clone() {
             return Ok(Some(outcome));

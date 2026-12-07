@@ -34,7 +34,6 @@ struct Phone {
     host: SpawnedHost,
     scripts: tcode_runtime::app::Scripts,
     root: std::path::PathBuf,
-    /// The provider of `swipe-0`'s running turn.
     provider: Option<crate::chat::tests::ScriptedHandles>,
 }
 
@@ -148,7 +147,6 @@ impl Phone {
         }
     }
 
-    /// Everything sent so far has reached the host and come back.
     fn round_trip(&mut self, cx: &mut VisualTestContext) {
         self.driver.round_trip(cx);
     }
@@ -161,7 +159,6 @@ impl Phone {
         self.driver.step(cx);
     }
 
-    /// `swipe-0` opened, so that the host runs turns for it.
     fn open_first(&mut self, cx: &mut VisualTestContext) {
         self.store
             .update(cx, |store, cx| store.show_thread("swipe-0".into(), cx));
@@ -172,8 +169,6 @@ impl Phone {
         });
     }
 
-    /// `swipe-0`'s agent starts a turn the user sent it, or ends it, as its
-    /// provider reports it, and the list hears of it.
     fn turn(&mut self, cx: &mut VisualTestContext, running: bool) {
         if running {
             let provider = crate::chat::tests::scripted_turn(
@@ -226,7 +221,6 @@ impl Phone {
     }
 }
 
-/// A display frame, and whether the window had asked for it.
 fn frame(cx: &mut VisualTestContext) -> bool {
     pass(cx, FRAME);
     let asked = cx.update(|window, cx| window.simulate_next_frame(cx)) > 0;
@@ -286,7 +280,6 @@ fn ms(value: u64) -> Duration {
     Duration::from_millis(value)
 }
 
-/// A swipe that commits by anyone's rule: far past the action, finger still.
 fn swipe_away(cx: &mut VisualTestContext, phone: &Phone, index: usize) {
     let at = phone.row(cx, index).center();
     let mut finger = Finger::down(cx, 1, at);
@@ -295,9 +288,6 @@ fn swipe_away(cx: &mut VisualTestContext, phone: &Phone, index: usize) {
     finger.lift(cx);
 }
 
-/// The release does what the row shows as the finger lifts, and what it
-/// shows follows the thread under the finger: a turn that ends lets the row
-/// settle, and one that starts takes that away.
 #[gpui::test]
 fn a_row_does_what_its_thread_lets_it_when_the_finger_lifts(cx: &mut TestAppContext) {
     let (mut phone, cx) = phone(cx, "swipe-turns", 3);
@@ -327,8 +317,6 @@ fn a_row_does_what_its_thread_lets_it_when_the_finger_lifts(cx: &mut TestAppCont
     phone.close(cx);
 }
 
-/// A thread that began working as it was swiped is refused by the host,
-/// which stays where it was: the row is back in the list, at rest.
 #[gpui::test]
 fn a_refused_settle_returns_the_row_and_leaves_the_thread_active(cx: &mut TestAppContext) {
     let (mut phone, cx) = phone(cx, "swipe-refused", 3);
@@ -378,8 +366,6 @@ fn a_sideways_pan_no_row_takes_does_not_swallow_the_next_tap(cx: &mut TestAppCon
     phone.close(cx);
 }
 
-/// A settled row swipes the same way, out of an open shelf and back into the
-/// active threads, and the shelf it leaves keeps its folds in step.
 #[gpui::test]
 fn a_settled_row_swipes_back_to_active(cx: &mut TestAppContext) {
     let (mut phone, cx) = phone(cx, "swipe-unsettle", 4);
@@ -394,7 +380,6 @@ fn a_settled_row_swipes_back_to_active(cx: &mut TestAppContext) {
         .expect("the settled shelf");
     let tap = Finger::down(cx, 1, shelf.center());
     tap.send(cx, TouchPhase::Ended);
-    // The shelf's rows are the ones its host says it holds.
     phone.until(cx, "the shelf's rows", |phone, cx| {
         phone.try_row(cx, 3).is_some()
     });
@@ -422,8 +407,6 @@ fn a_swiped_row_settles_and_the_next_tap_still_opens(cx: &mut TestAppContext) {
     finger.lift(cx);
     phone.until(cx, "the thread to settle", |phone, cx| phone.settled(cx, 0));
 
-    // The last row's lower edge, clear of the undo notice the settle raised,
-    // which is still rising into place.
     let next = phone.row(cx, 2);
     let tap = point(next.center().x, next.bottom() - px(8.));
     let finger = Finger::down(cx, 2, tap);

@@ -1,8 +1,3 @@
-//! The card an event takes in the chat flow: one surface, a header of an
-//! icon tile, a title over a subtitle and a status at the end, and sections
-//! under it. Each card composes these parts the way [`super::card`] and
-//! [`super::card_header_row`] are composed.
-
 use crate::icon::{Icon, IconName};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
@@ -14,8 +9,6 @@ use gpui_base::{StyledExt as _, h_flex, v_flex};
 
 use super::CARD_INSET;
 
-/// The card's corner radius, which whatever lies over its whole surface
-/// (a hover fill, a ring) follows.
 pub(crate) const RADIUS: f32 = 14.;
 const TILE: f32 = 32.;
 const TILE_RADIUS: f32 = 9.;
@@ -35,7 +28,6 @@ pub(crate) enum CardTone {
 }
 
 impl CardTone {
-    /// The tone's colour, `None` for a neutral card.
     fn color(self, cx: &App) -> Option<Hsla> {
         let theme = cx.theme();
         match self {
@@ -47,9 +39,6 @@ impl CardTone {
     }
 }
 
-/// The card's surface: a hairline border over a faint wash, both in its
-/// tone. Children are its header and the sections under it, each drawing
-/// its own inset and the hairline above it.
 pub(crate) fn event_card(tone: CardTone, cx: &App) -> Div {
     let (border, fill) = surface_colors(tone, cx);
     v_flex()
@@ -61,8 +50,6 @@ pub(crate) fn event_card(tone: CardTone, cx: &App) -> Div {
         .overflow_hidden()
 }
 
-/// An [`event_card`] floating over what it lies on: its wash over an opaque
-/// fill, so nothing under it shows through, lifted by a small shadow.
 pub(crate) fn raised_event_card(tone: CardTone, cx: &App) -> super::Raised<Div> {
     let (_, fill) = surface_colors(tone, cx);
     super::raised(
@@ -72,7 +59,6 @@ pub(crate) fn raised_event_card(tone: CardTone, cx: &App) -> super::Raised<Div> 
     )
 }
 
-/// The border and the fill of a card's surface in `tone`.
 fn surface_colors(tone: CardTone, cx: &App) -> (Hsla, Hsla) {
     let theme = cx.theme();
     match tone.color(cx) {
@@ -81,9 +67,6 @@ fn surface_colors(tone: CardTone, cx: &App) -> (Hsla, Hsla) {
     }
 }
 
-/// The header row: a [`tile`], then [`header_text`], then a status. What
-/// follows the text, a status or a control, reads at the caption size.
-/// `slim` is the one-line card's, for an event that needs no subtitle.
 pub(crate) fn header(slim: bool, cx: &App) -> Div {
     h_flex()
         .w_full()
@@ -96,20 +79,14 @@ pub(crate) fn header(slim: bool, cx: &App) -> Div {
         .text_color(cx.theme().foreground)
 }
 
-/// The square the card's icon sits in. `badge` hangs a smaller icon off its
-/// bottom-right corner, on a disc of the chat's paper so it stays legible.
 pub(crate) fn tile(icon: Icon, badge: Option<Icon>, cx: &App) -> Div {
     tile_in(icon, badge, cx.theme().muted_foreground, cx)
 }
 
-/// A [`tile`] for a plain icon name, the icon drawn in `color`: an event's
-/// own colour, such as an error's.
 pub(crate) fn tinted_tile(icon: IconName, color: Hsla, cx: &App) -> Div {
     tile_in(Icon::new(icon), None, color, cx)
 }
 
-/// A [`tile`] whose icon keeps the colour it was given, as a vendor's glyph
-/// keeps its profile's.
 pub(crate) fn glyph_tile(icon: Icon, badge: Option<Icon>, cx: &App) -> Div {
     let color = icon
         .explicit_text_color()
@@ -146,7 +123,6 @@ fn tile_in(icon: Icon, badge: Option<Icon>, color: Hsla, cx: &App) -> Div {
         })
 }
 
-/// A [`tile`] for a plain icon name with no badge.
 pub(crate) fn icon_tile(icon: IconName, cx: &App) -> Div {
     tile(Icon::new(icon), None, cx)
 }
@@ -181,8 +157,6 @@ pub(crate) fn header_text(
         })
 }
 
-/// What became of the event, at the header's end in `color`: an optional
-/// glyph and a word or two.
 pub(crate) fn status(
     glyph: Option<AnyElement>,
     label: impl Into<SharedString>,
@@ -199,7 +173,6 @@ pub(crate) fn status(
         .child(label.into())
 }
 
-/// A section under the header, ruled off from what is above it.
 pub(crate) fn section(cx: &App) -> Div {
     let theme = cx.theme();
     v_flex()
@@ -213,7 +186,6 @@ pub(crate) fn section(cx: &App) -> Div {
         .text_token(&theme.tokens.typography.sm)
 }
 
-/// The card's last section: its actions, at the end of the row.
 pub(crate) fn footer(cx: &App) -> Div {
     let theme = cx.theme();
     h_flex()

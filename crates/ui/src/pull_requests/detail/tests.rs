@@ -28,7 +28,6 @@ fn files(range: std::ops::Range<usize>, next_cursor: Option<&str>) -> PullReques
     }
 }
 
-/// The pull request reads the view has asked for and the host has not answered.
 fn reads(requests: &async_channel::Receiver<String>) -> Vec<(u64, PullRequestRead)> {
     std::iter::from_fn(|| requests.try_recv().ok())
         .map(|line| decode_client_line(&line).unwrap())
@@ -164,7 +163,6 @@ fn the_phone_navigation_menu_delivers_its_link_action(cx: &mut TestAppContext) {
     assert!(commands.iter().any(|command| matches!(command, Command::LinkPullRequest { session_id, .. } if session_id == "session")), "phone menu must send a link command: {commands:?}");
 }
 
-/// A wide view showing octo/repo#7, its first reads asked for and unanswered.
 fn mount(cx: &mut TestAppContext) -> Mounted<'_> {
     cx.update(crate::test_client::init);
     cx.update(crate::markdown::init);
@@ -206,7 +204,6 @@ fn mount(cx: &mut TestAppContext) -> Mounted<'_> {
     }
 }
 
-/// An empty conversation on a host that offers everything.
 fn conversation() -> PullRequestConversation {
     PullRequestConversation {
         description: PullRequestComment {
@@ -232,7 +229,6 @@ fn conversation() -> PullRequestConversation {
     }
 }
 
-/// Answers a read other than a page of files, current for `fresh_for` seconds.
 fn answer_other(
     incoming: &async_channel::Sender<String>,
     id: u64,
@@ -270,7 +266,6 @@ fn an_expiry_reread_keeps_the_pages_read_after_page_one_and_the_scroll(cx: &mut 
     let mut reread = None;
     for (id, read) in reads(&requests) {
         match read {
-            // Page 1 lands as its expiry passes, so the view reads it again at once.
             PullRequestRead::Files { cursor: None } => answer(
                 &incoming,
                 id,
@@ -406,7 +401,6 @@ fn a_reread_with_a_new_comment_keeps_the_readers_place(cx: &mut TestAppContext) 
     let later = 3600;
     for (id, read) in reads(&requests) {
         match read {
-            // Lands as its expiry passes, so the view reads it again at once.
             PullRequestRead::Conversation => answer(&incoming, id, with_comments(40), 0),
             PullRequestRead::Files { cursor: None } => answer(
                 &incoming,

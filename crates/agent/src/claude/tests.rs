@@ -1,7 +1,5 @@
 use super::*;
 
-/// A `CLAUDE_CONFIG_DIR` the user set in the profile's environment is
-/// where the CLI keeps its transcripts, whatever `HOME` says.
 #[test]
 fn config_dir_follows_a_configured_claude_config_dir_over_home() {
     let launch_env = LaunchEnv {
@@ -465,7 +463,6 @@ fn the_session_directory_follows_claude_in_and_out_of_worktrees() {
         events.extend(mapper.on_message(frame));
     }
     assert_eq!(moved(&events), [(link.clone(), worktree.clone())]);
-    // A subagent's call reaches the session as that subagent's.
     let events = mapper.on_message(json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_child_enter","content":"done"}]},"parent_tool_use_id":"toolu_agent","session_id":"native","tool_use_result":{"worktreePath":"/data/worktrees/repo-1a2b3c4d/child"}}));
     assert_eq!(moved(&events), []);
     let mut events = Vec::new();
@@ -666,8 +663,6 @@ fn feed(mapper: &mut Mapper, line: &str) -> Vec<AgentEvent> {
     mapper.on_message(msg)
 }
 
-/// [`feed`] without the list a task change also publishes, for tests of
-/// the liveness count.
 fn feed_count(mapper: &mut Mapper, line: &str) -> Vec<AgentEvent> {
     let mut events = feed(mapper, line);
     events.retain(|event| !matches!(event, AgentEvent::BackgroundTaskList { .. }));
@@ -995,8 +990,6 @@ fn a_rewind_preview_is_a_dry_run_of_the_files() {
     );
 }
 
-/// `rewind_conversation` stops a running turn itself, so the turn it
-/// stops ends interrupted rather than failed.
 #[test]
 fn a_conversation_rewind_during_a_running_turn_ends_it_interrupted() {
     let mut mapper = Mapper::new();
@@ -1041,11 +1034,9 @@ fn effort_map_drives_the_effort_flag() {
             &[select("reasoningEffort", json!(effort))],
         )
     };
-    // Mapped to another value: ultracode → xhigh, plus the ultracode setting.
     let launch = resolve("test-wide", "ultracode");
     assert_eq!(launch.effort.as_deref(), Some("xhigh"));
     assert_eq!(settings(&launch)["ultracode"], true);
-    // Per-profile downgrade (max → high) and passthrough.
     assert_eq!(
         resolve("test-narrow", "max").effort.as_deref(),
         Some("high")
@@ -1066,7 +1057,6 @@ fn effort_map_drives_the_effort_flag() {
         Some("medium")
     );
     assert_eq!(resolve("test-plain", "low").effort, None);
-    // Unknown model: no descriptor to resolve against, so no flag.
     assert_eq!(resolve("test-unknown", "high").effort, None);
 }
 
@@ -1104,13 +1094,11 @@ fn context_window_launch_semantics() {
     assert_eq!(launch.model_id.as_deref(), Some("test-wide"));
     assert_eq!(auto_compact(&launch), json!(1_000_000));
     assert_eq!(catalog.resolved_context_window("test-wide", &[]), 1_000_000);
-    // A suffixed id still resolves to the same model.
     assert_eq!(
         catalog.resolved_context_window("test-wide[1m]", &[]),
         1_000_000
     );
 
-    // Below the largest window: bare slug plus early compaction.
     let launch = resolve("test-wide", Some(json!("200k")));
     assert_eq!(launch.model_id.as_deref(), Some("test-wide"));
     assert_eq!(auto_compact(&launch), json!(200_000));
@@ -1131,7 +1119,6 @@ fn context_window_launch_semantics() {
     assert_eq!(launch.model_id.as_deref(), Some("test-narrow[1m]"));
     assert_eq!(auto_compact(&launch), json!(500_000));
 
-    // Fixed window: no suffix, smaller values compact early.
     assert_eq!(
         catalog.resolved_context_window("test-fixed", &[]),
         1_000_000
@@ -1148,7 +1135,6 @@ fn context_window_launch_semantics() {
     assert_eq!(launch.model_id.as_deref(), Some("test-fixed"));
     assert_eq!(auto_compact(&launch), json!(500_000));
 
-    // An alias launches as the canonical slug with the same semantics.
     let launch = resolve("WIDE", Some(json!("200k")));
     assert_eq!(launch.model_id.as_deref(), Some("test-wide"));
     assert_eq!(auto_compact(&launch), json!(200_000));
@@ -1583,7 +1569,6 @@ fn split_assistant_lines_keep_the_streams_block_numbering() {
     };
     assert_eq!(streamed_id, "msg_s:1");
 
-    // First `assistant` line: the thinking block alone, with no content.
     let thinking = feed(
         &mut m,
         r#"{"type":"assistant","message":{"id":"msg_s","content":[{"type":"thinking","thinking":""}]}}"#,
@@ -1593,7 +1578,6 @@ fn split_assistant_lines_keep_the_streams_block_numbering() {
         "an empty thinking block must not blank the streamed reasoning: {thinking:?}"
     );
 
-    // Second `assistant` line: the text block, which the stream called 1.
     let completed = feed(
         &mut m,
         r#"{"type":"assistant","message":{"id":"msg_s","content":[{"type":"text","text":"Added percent_off."}]}}"#,
@@ -1664,8 +1648,6 @@ fn recorded_image_read_and_subagent_tools_map_like_top_level_calls() {
                 command: None,
             }
         );
-    // A subagent's tool result comes without the output object, so its
-    // read is told by the lines the result numbers.
     assert!(matches!(
         child("toolu_010000000000000000000017"),
         ItemContent::ToolCall { name, output: Some(output), family: Some(family), .. }
@@ -2084,7 +2066,6 @@ fn reinvocation_after_background_task_synthesizes_turn() {
         &mut m,
         r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu-bg","type":"tool_result","content":"Command running in background with ID: bg-1","is_error":false}]},"tool_use_result":{"stdout":"","stderr":"","interrupted":false,"backgroundTaskId":"bg-1"}}"#,
     );
-    // The call returned; the command goes on in the background.
     assert!(matches!(
         running.as_slice(),
         [
@@ -2206,7 +2187,6 @@ fn any_result_publishes_zero_after_background_tasks_drain() {
     );
     turn_completed_after_count(&first, 1);
 
-    // The drain event withholds its zero (parking guard)...
     assert!(
         feed_count(
             &mut m,
@@ -2875,14 +2855,12 @@ fn ask_user_question_parse_and_answer_wire_shape() {
         } => {
             assert_eq!(request_id, "ctrl-9");
             assert_eq!(questions.len(), 2);
-            // id = complete question text.
             assert_eq!(questions[0].id, "Which color?");
             assert_eq!(questions[0].header, "Color");
             assert_eq!(questions[0].options.len(), 2);
             assert_eq!(questions[0].options[0].label, "Red");
             assert_eq!(questions[0].options[1].description, "");
             assert!(!questions[0].multi_select);
-            // Missing question text → id fallback q-<index>, header kept.
             assert_eq!(questions[1].id, "q-1");
             assert_eq!(questions[1].header, "Free");
             assert!(questions[1].options.is_empty());
@@ -2890,7 +2868,6 @@ fn ask_user_question_parse_and_answer_wire_shape() {
         other => panic!("expected UserInputRequested, got {other:?}"),
     }
 
-    // Answer: allow with {questions: <original>, answers: <provided>}.
     let mut answers = serde_json::Map::new();
     answers.insert("Which color?".into(), json!("Red"));
     let resp = m
@@ -2903,12 +2880,10 @@ fn ask_user_question_parse_and_answer_wire_shape() {
         resp["response"]["response"]["updatedInput"]["answers"]["Which color?"],
         "Red"
     );
-    // Original questions echoed back verbatim.
     assert_eq!(
         resp["response"]["response"]["updatedInput"]["questions"][0]["header"],
         "Color"
     );
-    // Consumed once.
     assert!(m.build_user_input_response("ctrl-9", &answers).is_none());
 }
 
@@ -2994,8 +2969,6 @@ fn an_mcp_form_is_asked_as_questions_with_its_defaults_and_answered_in_its_types
         "dismissed without an answer"
     );
 
-    // With no `required`, every field may be left out, and a form left
-    // wholly empty is still accepted.
     let events = feed(
         &mut m,
         &form
@@ -3087,7 +3060,6 @@ fn result_maps_to_turn_completed_with_usage() {
         }
         other => panic!("expected TurnCompleted, got {other:?}"),
     }
-    // Each result is that turn's traffic, however long the process ran.
     m.start_turn();
     let evs = feed(
         &mut m,
@@ -3127,8 +3099,6 @@ fn the_window_is_the_one_claude_code_compacts_against() {
     };
     assert_eq!(window(&feed(&mut m, &answer(&read))), Some(400_000));
 
-    // The next turn reports the CLI's window from the start, and an
-    // unchanged answer adds nothing.
     m.start_turn();
     assert_eq!(window(&feed(&mut m, result)), Some(400_000));
     let [read] = m.take_outgoing().try_into().expect("one read");
@@ -3290,7 +3260,6 @@ fn full_fixture_trace_parses() {
     );
 }
 
-/// The snapshots of the Subagent item `id` in `events`.
 fn subagent_snapshots<'a>(events: &'a [AgentEvent], id: &str) -> Vec<&'a ThreadItem> {
     events
         .iter()
@@ -3410,7 +3379,6 @@ fn background_subagent_terminal_waits_for_tail_flush_and_dedupes_feeds() {
                 if *id == format!("{SPAWN}:toolu_010000000000000000000003")
         )));
 
-    // The tail maps the same child records a second time.
     let mut tail = crate::subagent_tail::TranscriptMapper::new(SPAWN);
     let child = format!("\"parent_tool_use_id\":\"{SPAWN}\"");
     let mut tail_events = Vec::new();
@@ -3604,8 +3572,6 @@ fn a_subagents_background_agent_stays_with_that_subagent() {
     });
 }
 
-/// A nested Agent that runs in the foreground settles with the child's
-/// tool_result; a coordination tool is not a spawn.
 #[test]
 fn nested_foreground_subagent_completes_on_the_childs_tool_result() {
     let mut mapper = Mapper::new();
@@ -3680,8 +3646,6 @@ fn replay_subagent_trace<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<AgentE
     events
 }
 
-/// The summary a thread shows for `id` once it has settled: a snapshot
-/// without one leaves the last one standing.
 #[track_caller]
 fn settled_summary(events: &[AgentEvent], id: &str) -> Option<String> {
     let mut shown = None;
@@ -3781,8 +3745,6 @@ fn a_nested_subagent_that_delivered_no_report_has_no_summary() {
     assert_no_handback_note(&events);
 }
 
-/// Outside auto mode a subagent has no `SubagentHandback`: it ends with
-/// text, and the task_notification's `summary` is that text.
 #[test]
 fn a_subagent_that_ends_with_text_keeps_it() {
     let trace = include_str!("../../tests/fixtures/claude/subagent_text_end_trace.jsonl");
@@ -3908,8 +3870,6 @@ fn an_undiscovered_subagent_tail_reads_the_notified_output_file() {
     let root = std::env::temp_dir().join(format!("tcode-notified-output-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
     let output_file = root.join("a0000000000000001.output");
-    // The transcript holds the child's own records, which stdout also
-    // forwards with `parent_tool_use_id`.
     let child = format!("\"parent_tool_use_id\":\"{SPAWN}\"");
     let transcript: String = trace
         .lines()

@@ -36,8 +36,6 @@ mod platform {
     }
 
     impl Listener {
-        /// Bind the endpoint that belongs to `data_dir`, replacing a stale one
-        /// left by an earlier run.
         pub(crate) fn bind(data_dir: &Path) -> io::Result<Listener> {
             let directory = data_dir.join("ssh");
             match DirBuilder::new().mode(0o700).create(&directory) {
@@ -66,8 +64,6 @@ mod platform {
             Ok(Listener { listener })
         }
 
-        /// The connection may already be closed: another Tcode starting on
-        /// the same data directory connects once to learn this one is alive.
         pub(crate) fn accept(&self) -> io::Result<LocalStream> {
             let (stream, _) = self.listener.accept()?;
             Ok(LocalStream { stream })
@@ -151,8 +147,6 @@ mod platform {
             })
         }
 
-        /// End the connection in both directions, so a thread blocked
-        /// reading or writing it on either side returns.
         pub(crate) fn shutdown(&self) {
             let _ = self.stream.shutdown(Shutdown::Both);
         }
@@ -177,10 +171,6 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
-    //! The pipe is opened for overlapped I/O even though every call here
-    //! blocks: the I/O manager serializes synchronous operations on one file
-    //! object, so a read pending in one thread would hold back a write, a
-    //! disconnect or a cancellation from another.
     use super::*;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -225,8 +215,6 @@ mod platform {
     }
 
     impl Listener {
-        /// Create the first instance of the pipe that belongs to `data_dir`;
-        /// a pipe of that name held by anyone else fails with `AddrInUse`.
         pub(crate) fn bind(data_dir: &Path) -> io::Result<Listener> {
             let name = pipe_name(data_dir)?;
             let security = SecurityDescriptor::current_user_only()?;
@@ -308,9 +296,6 @@ mod platform {
         Ok(unsafe { OwnedHandle::from_raw_handle(handle.0) })
     }
 
-    /// `\\.\pipe\tcode-ssh-<user SID>-<hash of the canonical data
-    /// directory>`, NUL-terminated. Another user can still create a pipe of
-    /// this name first; [`LocalStream::connect`] checks whose it is.
     fn pipe_name(data_dir: &Path) -> io::Result<Vec<u16>> {
         let directory = std::fs::canonicalize(data_dir)?;
         let directory = directory.to_string_lossy().to_lowercase();
@@ -338,8 +323,6 @@ mod platform {
     unsafe impl Sync for SecurityDescriptor {}
 
     impl SecurityDescriptor {
-        /// A protected DACL granting everything to this process's user and
-        /// nothing to anyone else.
         fn current_user_only() -> io::Result<SecurityDescriptor> {
             // SAFETY: the pseudo handle needs no closing.
             let sid_text = user_sid(unsafe { GetCurrentProcess() })?;
@@ -362,7 +345,6 @@ mod platform {
         }
     }
 
-    /// The SID, as text, of the user `process` runs as.
     fn user_sid(process: HANDLE) -> io::Result<String> {
         let mut token = HANDLE::default();
         // SAFETY: `process` is open for query; `token` is a valid out pointer.
@@ -396,7 +378,6 @@ mod platform {
         text.map_err(io::Error::other)
     }
 
-    /// Whether the process serving `pipe` runs as this process's user.
     fn served_by_this_user(pipe: HANDLE) -> io::Result<bool> {
         let mut pid = 0;
         // SAFETY: `pipe` is an open client end; `pid` is a valid out pointer.
@@ -493,9 +474,6 @@ mod platform {
             })
         }
 
-        /// End the connection in both directions, so a thread blocked
-        /// reading or writing it on either side returns. A client's peer sees
-        /// the end once the client's last clone is dropped.
         pub(crate) fn shutdown(&self) {
             self.pipe.shut.store(true, Ordering::SeqCst);
             // SAFETY: the handle is open.

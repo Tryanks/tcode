@@ -19,20 +19,14 @@ use gpui_base::{TooltipDefaults, TooltipPositioner};
 
 use crate::widgets::Tooltip;
 
-/// How long a surface drawn here takes to appear, and to leave.
 const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Above gpui-base's popups, the layer its `TooltipOverlay` draws on.
 const TOOLTIP_PRIORITY: usize = gpui_base::POPUP_PRIORITY + 100;
 
 pub(crate) type TooltipBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Tooltip>;
 
-/// The identity of one tooltip trigger, kept in the trigger's element state:
-/// it is released when the trigger stops being drawn, which hides its tooltip.
 #[derive(Default)]
 pub(crate) struct TooltipOwner {
-    /// Which part of the trigger the pointer is over, for a trigger with
-    /// several (the links of a paragraph); `0` for a whole element.
     pub(crate) hovered: std::cell::Cell<Option<usize>>,
 }
 
@@ -76,7 +70,6 @@ impl TooltipHost {
         }
     }
 
-    /// The host of `window`, if it has a Base root.
     pub(crate) fn of(window: &Window, cx: &App) -> Option<Entity<Self>> {
         window
             .root::<gpui_base::Root>()
@@ -123,8 +116,6 @@ impl TooltipHost {
         }));
     }
 
-    /// The pointer left `owner`: its tooltip stays for the grace period, and
-    /// a trigger entered within it shows its own at once.
     pub(crate) fn request_hide(
         &mut self,
         owner: &Entity<TooltipOwner>,
@@ -155,8 +146,6 @@ impl TooltipHost {
         }));
     }
 
-    /// Hide at once, without a grace period: a press, a scroll, or the
-    /// trigger gone.
     pub(crate) fn hide(&mut self, cx: &mut Context<Self>) {
         let changed = self.shown.is_some()
             || self.had_recent_tooltip
@@ -195,7 +184,6 @@ impl TooltipHost {
     }
 
     fn show(&mut self, request: Request, window: &mut Window, cx: &mut Context<Self>) {
-        // Back on the trigger whose tooltip is still up: it stays as it is.
         if self
             .shown
             .as_ref()

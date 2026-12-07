@@ -13,7 +13,6 @@ use gpui::{
 use gpui_base::motion::Interpolate;
 use std::rc::Rc;
 
-/// How long a button's colours, dim, spinner and glyph take to glide.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -56,8 +55,6 @@ enum ButtonRounded {
     Medium,
     Chip,
     Size(Pixels),
-    /// One radius per corner, for a button that fills the end of a bar and
-    /// takes the bar's own corners on that side.
     Corners(Corners<Pixels>),
 }
 
@@ -80,15 +77,11 @@ pub struct Button {
     rounded: ButtonRounded,
     outline: bool,
     compact: bool,
-    /// Owes a finger a [`TOUCH_TARGET`](crate::material::TOUCH_TARGET)
-    /// square whatever the button's size draws.
     touch: bool,
     /// Of that square, only the height: one of a row of actions
     /// ([`Button::touch_in_row`]).
     touch_in_row: bool,
-    /// The composer's chip control: 28 tall at the chip radius.
     chip: bool,
-    /// Its children are one glyph, drawn as an icon is: a square of its size.
     square: bool,
     loading: bool,
     size: Size,
@@ -99,15 +92,12 @@ pub struct Button {
     on_click: Option<ClickHandler>,
     on_hover: Option<super::ToggleHandler>,
     press_then: Option<super::popover::SheetToggle>,
-    /// The handle the caller tracks, when it keeps its own.
     focus: Option<gpui::FocusHandle>,
-    /// The view's store its clocks are kept in, when its view keeps them.
     motion: Option<crate::motion::owned::Owned>,
 }
 
 pub(crate) type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-/// Height of a [`Button::chip`].
 const CHIP_HEIGHT: f32 = 28.;
 
 impl Button {
@@ -144,8 +134,6 @@ impl Button {
         self.outline = true;
         self
     }
-    /// Keep a [`TOUCH_TARGET`](crate::material::TOUCH_TARGET) hit box on a
-    /// touch layout; the button's size still decides what it draws.
     pub fn touch(mut self, touch: bool) -> Self {
         self.touch = touch;
         self
@@ -159,9 +147,6 @@ impl Button {
         self.touch_in_row = true;
         self
     }
-    /// The chip form used by the composer's inline controls: 28pt tall at the
-    /// chip radius. gpui-base's `Button` carries no sizes, so this is the one
-    /// place the chip's geometry is written.
     pub fn chip(mut self) -> Self {
         self.chip = true;
         self.rounded = ButtonRounded::Chip;
@@ -319,8 +304,6 @@ impl StatefulInteractiveElement for Button {
 
 impl RenderOnce for Button {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // Hover is read at render, rather than left to a hover style, so its
-        // colour can glide. A button gives pressing no look of its own.
         let (is_hovered, hovered) = crate::motion::hovered(self.id.clone(), window, cx);
         let clocks = Clocks {
             id: self.id.clone(),
@@ -348,7 +331,6 @@ impl RenderOnce for Button {
         );
         let theme = cx.theme();
         let transparent = theme.background.opacity(0.);
-        // `None` hovers as the theme's hover tint over the rest fill.
         let (bg, fg, hover, border) = match self.variant {
             ButtonVariant::Default => (theme.background, theme.foreground, None, theme.input),
             ButtonVariant::Primary => (
@@ -392,8 +374,6 @@ impl RenderOnce for Button {
         } else {
             (bg, fg)
         };
-        // In place of a nearly opaque rest fill, the faint tint alone would
-        // paint almost what the rest fill does.
         let hover = hover.unwrap_or_else(|| tinted(bg, theme.muted));
         let corners = match self.rounded {
             ButtonRounded::Medium => Corners::all(theme.tokens.radius.md),
@@ -402,17 +382,11 @@ impl RenderOnce for Button {
             ButtonRounded::Corners(corners) => corners,
         };
         let icon_only = self.square || (self.label.is_none() && self.children.is_empty());
-        // A custom size sets the hit box, not the glyph: a 44pt touch control
-        // keeps the medium icon rather than a 33pt one.
         let icon_size = match self.size {
             Size::Size(_) => Size::Medium,
             size => size,
         };
-        // A caller that colours the button's text (a muted disclosure label)
-        // keeps that colour; the variant supplies the default.
         let fg = self.base.style().text.color.unwrap_or(fg);
-        // A caller's opacity (a control that shows on row hover) is the
-        // button's, dimmed further while disabled or loading.
         let dimmed = self.base.style().opacity.unwrap_or(1.) * dimmed;
         let (bg, border) = match (is_hovered, self.selected) {
             (true, _) => (hover, border),
@@ -453,8 +427,6 @@ impl RenderOnce for Button {
                 }
             }
         });
-        // A new glyph (Copy becoming its check) cross-fades over the one it
-        // replaces; the icon as given is the current one.
         let icon = self.icon.map(|icon| {
             let icon = icon.with_size(icon_size).opacity(1. - spinning);
             let glyph = icon.glyph().clone();
@@ -487,8 +459,6 @@ impl RenderOnce for Button {
                     _ => this.gap_2(),
                 })
                 .when_some(icon, |this, icon| {
-                    // The spinner cross-fades over the icon, which keeps its
-                    // place so the label does not move.
                     this.child(div().relative().flex_none().child(icon).when(
                         spinning > 0.,
                         |this| {
@@ -586,8 +556,6 @@ impl RenderOnce for Button {
     }
 }
 
-/// The small × at the right end of a header that closes the surface the
-/// header belongs to: a pane among several, the wide Machines page.
 pub(crate) fn close_button(id: &'static str, tooltip: impl Into<SharedString>) -> Button {
     let tooltip = tooltip.into();
     Button::new(id)
@@ -602,16 +570,12 @@ pub(crate) fn close_button(id: &'static str, tooltip: impl Into<SharedString>) -
         .tooltip(tooltip)
 }
 
-/// `tint` laid over `fill`, as the window paints the one over the other: the
-/// premultiplied mix toward the tint's own colour, as far as its alpha goes.
 pub(crate) fn tinted(fill: gpui::Hsla, tint: gpui::Hsla) -> gpui::Hsla {
     crate::motion::Colour(fill)
         .interpolate(&crate::motion::Colour(gpui::Hsla { a: 1., ..tint }), tint.a)
         .0
 }
 
-/// Where a [`Button`]'s clocks are kept, and the id its channels are
-/// named under.
 struct Clocks {
     id: ElementId,
     motion: Option<crate::motion::owned::Owned>,
@@ -626,7 +590,6 @@ impl Clocks {
         ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), channel.into())
     }
 
-    /// The value now of the button's `channel` gliding to `target`.
     fn transition<T>(
         &self,
         channel: &'static str,

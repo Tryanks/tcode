@@ -13,7 +13,6 @@
 
 use gpui::{App, Edges, Global, Pixels, Window, px};
 
-/// How long content takes to follow a change of the window's insets.
 const INSETS: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// The layout breakpoint for a mobile build: below this much usable content
@@ -63,10 +62,6 @@ pub(crate) fn content_insets_gliding(
     glide_insets(id, owner, target, window, cx)
 }
 
-/// [`content_insets_gliding`] for a surface that runs along the window's
-/// `sides`, and is inset from none of the others. A side it starts or stops
-/// running along, as a sidebar beside it collapses or comes back, glides in
-/// or out with the rest.
 pub(crate) fn insets_along(
     id: &'static str,
     sides: Edges<bool>,
@@ -129,10 +124,6 @@ fn glide_insets(
     }
 }
 
-/// The width half of the rule: compact iff the width the window can actually
-/// lay content out in — the viewport minus whatever the system occludes on its
-/// left and right — is under [`COMPACT_BREAKPOINT`]. At exactly 900 the layout
-/// is wide.
 pub(crate) fn compact_for(content_width: Pixels) -> bool {
     content_width < px(COMPACT_BREAKPOINT)
 }
@@ -165,7 +156,6 @@ pub(crate) fn is_mobile(cx: &App) -> bool {
     cx.has_global::<MobileOverride>() || gpui_base::is_mobile()
 }
 
-/// Set by [`force_mobile_layout`]: [`is_mobile`] answers yes.
 struct MobileOverride;
 
 impl Global for MobileOverride {}

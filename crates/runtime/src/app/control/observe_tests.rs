@@ -32,7 +32,6 @@ fn stored(
     }
 }
 
-/// One turn of `id` that ended at `ended_at` with the assistant saying `reply`.
 fn stored_turn(store: &TestStore, id: &str, ended_at: u64, reply: &str) {
     let reply = AgentEvent::ItemCompleted(ThreadItem {
         id: "reply".into(),
@@ -56,8 +55,6 @@ fn stored_turn(store: &TestStore, id: &str, ended_at: u64, reply: &str) {
     }
 }
 
-/// A host started over `store`, once the activity it reads from each of `active`'s logs
-/// has reached the client's index.
 fn host(cx: &mut TestAppContext, store: &TestStore, active: &[&str]) -> (TestEntity, Providers) {
     let (state, providers) = played_host(cx, store);
     state.subscribe(cx, Topic::Index);
@@ -70,7 +67,6 @@ fn host(cx: &mut TestAppContext, store: &TestStore, active: &[&str]) -> (TestEnt
     (state, providers)
 }
 
-/// One `tcode_control` call from the thread `caller`, answered the way its MCP server is.
 fn call(
     state: &TestEntity,
     cx: &mut TestAppContext,
@@ -220,7 +216,6 @@ fn get_thread_explains_why_an_unsettled_thread_was_not_auto_settled() {
         "queued",
     ];
     let (state, providers) = host(cx, &store, &threads);
-    // Another thread's message waits in `queued` for its time.
     providers.hold();
     let later = ControlOp::SendMessage(SendMessageParams {
         thread_ids: vec!["queued".into()],
@@ -274,8 +269,6 @@ fn get_thread_explains_why_an_unsettled_thread_was_not_auto_settled() {
     );
 }
 
-/// Left to itself `search` covers the caller's own project; a thread the call names is
-/// searched wherever it is.
 #[test]
 fn search_covers_the_scope_and_any_thread_it_names_and_returns_anchors() {
     let cx = &mut TestAppContext::default();
@@ -424,7 +417,6 @@ fn a_search_too_large_for_one_answer_fits_and_continues_where_it_stopped() {
     assert_eq!(answers(&second)[0], shown.len(), "no hit is skipped");
 }
 
-/// `review_candidates` changes nothing, finds old unresolved work, and states its coverage.
 #[test]
 fn review_candidates_changes_no_state_and_reports_coverage() {
     let cx = &mut TestAppContext::default();
@@ -432,7 +424,6 @@ fn review_candidates_changes_no_state_and_reports_coverage() {
     let now = cx.now_millis();
     let day = 24 * HOUR_MS;
     let old = now - 40 * day;
-    // The user settles threads by hand here, so a thread idle for forty days is still open.
     std::fs::create_dir_all(store.root()).unwrap();
     std::fs::write(
         store.root().join("settings.json"),
@@ -460,7 +451,6 @@ fn review_candidates_changes_no_state_and_reports_coverage() {
     stored(&store, "child", "a", Some(old), |meta| {
         meta.parent_session_id = Some("forgotten".into());
     });
-    // A thread nothing was ever said in.
     stored(&store, "blank", "a", None, |meta| {
         meta.created_at = (old - day) / 1000;
     });
@@ -530,7 +520,6 @@ fn get_settings_leaves_out_env_values_unknown_keys_and_tokens() {
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("tcode-control-get-settings");
     stored(&store, "caller", "p", None, |_| {});
-    // The settings file as an earlier run, of a newer build, left it.
     let mut settings = Settings::default();
     settings.profiles.insert(
         "team".into(),

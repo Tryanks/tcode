@@ -15,7 +15,6 @@ use tcode_protocol::{
 };
 use tcode_services::forge::{MergeSubmission, StackRebase};
 
-/// An unconfirmed merge is kept this long when no sync reads what became of it.
 const UNCONFIRMED_KEPT_SECS: u64 = 24 * 60 * 60;
 
 /// How long the host follows a pending merge after submitting it.
@@ -46,7 +45,6 @@ fn due_asks(elapsed: u64) -> Vec<u64> {
     if due.is_empty() { vec![elapsed] } else { due }
 }
 
-/// A native stack, by host, repository and number.
 pub(super) type StackKey = (String, String, u64);
 
 fn answer(outcome: Outcome) -> Result<CommandResponse, ProtocolError> {
@@ -67,7 +65,6 @@ fn shows_stack(meta: &SessionMeta, (host, repository, number): &StackKey) -> boo
 }
 
 impl AppState {
-    /// The stack's operation as the threads record it.
     fn stack_operation_record(&self, stack: &StackKey) -> Option<PullRequestStackOperation> {
         self.sessions.iter().find_map(|meta| {
             self.find_meta(&meta.id)?
@@ -77,8 +74,6 @@ impl AppState {
         })
     }
 
-    /// Records the stack's operation with every thread that shows the stack, or clears it from
-    /// every thread that has it.
     fn put_stack_operation(
         &mut self,
         stack: &StackKey,
@@ -107,7 +102,6 @@ impl AppState {
         }
     }
 
-    /// The thread a stack's result opens into, and the base its layers merge into.
     fn stack_context(&self, stack: &StackKey) -> Option<(String, String)> {
         self.sessions.iter().find_map(|meta| {
             let meta = self.find_meta(&meta.id)?;
@@ -295,7 +289,6 @@ impl AppState {
                         ended = Some(outcome);
                         break;
                     }
-                    // An unanswered ask is no answer; the next one may be.
                     Err(error) => log::debug!("stack merge status skipped: {error}"),
                 }
             }
@@ -434,8 +427,6 @@ impl AppState {
         self.pull_requests.workers.push(task);
     }
 
-    /// Stops the stack's running rebase on the layer it is on: the Git command running is
-    /// killed, and the rebase ends as it does when a layer fails.
     pub(crate) fn stop_stack_rebase(&mut self, key: &PullRequestKey, stack: u64) {
         self.pull_requests
             .rebase_stops
@@ -474,7 +465,6 @@ impl AppState {
         self.put_stack_operation(stack, Some(operation), cx);
     }
 
-    /// Drops every ended rebase: a full sync reads its layers as they now are.
     pub(super) fn drop_ended_rebases(&mut self, cx: &mut HostCx) {
         let ended: HashSet<StackKey> = self
             .sessions
@@ -525,9 +515,6 @@ impl AppState {
         }
     }
 
-    /// What a sync read of `key` says of an unconfirmed merge it is the target of: merged or
-    /// closed ends it, and still open lets the stack's writes go again, a later attempt
-    /// following the host's operation should it still run. Past a day it is dropped unread.
     pub(super) fn reconcile_unconfirmed_merges(
         &mut self,
         key: Option<(&PullRequestKey, PullRequestState)>,

@@ -18,8 +18,6 @@ impl Actor {
             .and_then(Value::as_str)
             .unwrap_or_default();
 
-        // Structured user-input request: map to a canonical UserInputRequested
-        // and remember the JSON-RPC id so RespondUserInput can reply.
         if method == "item/tool/requestUserInput" {
             let questions = parse_codex_user_input(params);
             self.user_inputs.insert(key.clone(), id);
@@ -95,7 +93,6 @@ impl Actor {
                 id: key,
                 parent_item_id: None,
                 turn_id,
-                // A permissions request's reason is already its detail.
                 reason: (!matches!(kind, ApprovalKind::ToolUse { .. }))
                     .then(|| params.get("reason").and_then(Value::as_str))
                     .flatten()

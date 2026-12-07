@@ -50,7 +50,6 @@ struct Host {
     /// Set once the app quits, from when the host is leaked (see [`start`]):
     /// a webview destroyed after that releases nothing.
     quitting: Cell<bool>,
-    /// GDK's cursors for the CSS names in [`CSS_CURSORS`].
     cursors: Vec<(gdk::Cursor, CursorStyle)>,
 }
 
@@ -190,7 +189,6 @@ fn css_cursors() -> Vec<(gdk::Cursor, CursorStyle)> {
         .collect()
 }
 
-/// Builds a preview webview hosted through the nest.
 pub(super) fn build(
     builder: wry::WebViewBuilder,
     window: &mut Window,
@@ -271,7 +269,6 @@ pub(super) fn build(
     Ok(view)
 }
 
-/// The `wl_surface` of a native composition surface.
 fn native_surface(surface: &WindowCompositionSurface) -> Result<NonNull<c_void>, String> {
     let handle = surface
         .platform_surface()
@@ -366,8 +363,6 @@ struct Geometry {
 }
 
 impl Geometry {
-    /// Where the nest shows the view: the visible part of the document, in
-    /// device pixels.
     fn placement(&self) -> Placement {
         let document = self.document.to_device_pixels(self.scale);
         let visible = self.visible.to_device_pixels(self.scale);
@@ -384,7 +379,6 @@ impl Geometry {
         }
     }
 
-    /// A rectangle of the view's coordinates in the window.
     fn window_bounds(&self, caret: Caret) -> Bounds<Pixels> {
         let logical = |value: i32| px(value as f32 / self.scale);
         Bounds::new(
@@ -403,24 +397,19 @@ struct Slot {
     window: AnyWindowHandle,
     cx: AsyncApp,
     geometry: Cell<Option<Geometry>>,
-    /// Where the nest was last told to show the view; `None` while its
-    /// surface is hidden.
     placement: Cell<Option<Placement>>,
     gtk_visible: Cell<bool>,
     /// The cursor WebKit's hit test suggests.
     cursor: Cell<CursorStyle>,
     /// The CSS cursor the page set, when GPUI has it (see [`CSS_CURSORS`]).
     css_cursor: Cell<Option<CursorStyle>>,
-    /// Whether the pointer is over the view's surface.
     hovered: Cell<bool>,
     focus: FocusHandle,
     focused: Cell<bool>,
     modifiers: Cell<SentModifiers>,
     /// The nest key each held GPUI key pressed, by GPUI key name.
     held: RefCell<HashMap<String, u32>>,
-    /// The input method's composition, while there is one.
     composing: RefCell<Option<String>>,
-    /// Where the page's text field draws its caret, in the view.
     caret: Cell<Option<Caret>>,
 }
 
@@ -429,7 +418,6 @@ impl Slot {
         current_host()
     }
 
-    /// Follows the element's bounds and clip for this frame.
     fn layout(&self, document: Bounds<Pixels>, clip: Bounds<Pixels>, scale: f32) {
         let geometry = Geometry {
             document,
@@ -494,7 +482,6 @@ impl Slot {
         match input {
             PlatformInput::MouseMove(_) => self.set_hovered(true),
             PlatformInput::MouseExited(_) => self.set_hovered(false),
-            // The page takes the keyboard when it is pressed.
             PlatformInput::MouseDown(_) => {
                 let (window, focus) = (self.window, self.focus.clone());
                 self.cx
@@ -598,7 +585,6 @@ impl Slot {
             .detach();
     }
 
-    /// Tears down everything but the webview, which is being destroyed.
     fn release(self: &Rc<Self>) {
         let Some(host) = current_host() else {
             return;
@@ -698,7 +684,6 @@ impl InputHandler for PageInput {
         host.nest.compose_text(text.into(), Some(cursor));
     }
 
-    /// Keeps the composition as typed text.
     fn unmark_text(&mut self, _: &mut Window, _: &mut App) {
         if let Some(text) = self.0.composing.take()
             && let Some(host) = self.0.nest()

@@ -1,6 +1,3 @@
-//! How the record of `tcode_control` writes reads in Settings → Control and in a
-//! thread: the words for each operation, and the day an entry falls on.
-
 /// Whether an operation's recorded detail is words a reader can use rather
 /// than an id only the host can resolve.
 pub(crate) fn action_detail_readable(key: &str) -> bool {
@@ -21,7 +18,6 @@ pub(crate) fn action_detail_readable(key: &str) -> bool {
     )
 }
 
-/// Which day an activity entry falls on, as the list groups them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ActivityDay {
     Today,
@@ -30,7 +26,6 @@ pub(crate) enum ActivityDay {
 }
 
 impl ActivityDay {
-    /// The day of `at_millis` seen from `now`, by the reader's calendar.
     pub(crate) fn of(at_millis: u64, now: &chrono::DateTime<chrono::Local>) -> Self {
         let Some(at) = chrono::DateTime::from_timestamp_millis(at_millis as i64) else {
             return Self::Earlier;

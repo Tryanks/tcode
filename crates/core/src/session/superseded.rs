@@ -13,7 +13,6 @@ use serde::{Deserialize, Serialize};
 /// lifetime: a rewind ends a turn's lifetime even when its index is reused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnSnapshots<K> {
-    /// The latest snapshot on each turn the fold holds.
     latest: Vec<Option<K>>,
 }
 
@@ -24,7 +23,6 @@ impl<K> Default for TurnSnapshots<K> {
 }
 
 impl<K> TurnSnapshots<K> {
-    /// Apply just the turn policy, retaining the snapshot keys on its turns.
     pub fn apply_boundaries(
         &mut self,
         boundaries: &mut TurnBoundaries,
@@ -43,8 +41,6 @@ impl<K> TurnSnapshots<K> {
         (change, superseded)
     }
 
-    /// A rewind ends the lifetimes of the turns it cut, though the divider's
-    /// turn reuses an index; the cut turn of a steer lives on.
     fn end_rewound(&mut self, cut: Option<&super::RewindCut>) {
         if let Some(cut) = cut {
             self.latest
@@ -80,8 +76,6 @@ impl<K> TurnSnapshots<K> {
     }
 }
 
-/// Drop the diffs of a turn-changes snapshot, keeping its paths, kinds and
-/// completeness. Returns whether there was any diff to drop.
 pub fn drop_turn_diffs(event: &mut AgentEvent) -> bool {
     let AgentEvent::TurnChangesUpdated { changes, .. } = event else {
         return false;
@@ -147,7 +141,6 @@ mod tests {
         }
     }
 
-    /// A snapshot of the turn's net changes: one file whose diff is `diff`.
     fn changes(turn: &str, diff: &str) -> AgentEvent {
         AgentEvent::TurnChangesUpdated {
             turn_id: turn.into(),
@@ -182,7 +175,6 @@ mod tests {
         })
     }
 
-    /// The indices of the snapshots a later one supersedes, ascending.
     fn superseded(log: &[StoredEvent]) -> Vec<usize> {
         let mut fold = Timeline::default();
         let mut snapshots = TurnSnapshots::default();
@@ -207,10 +199,7 @@ mod tests {
             at(3, message("m1", "one")),
             at(4, completed("x")),
             at(5, started("x")),
-            // A new process numbers its turns afresh: lands on the latest
-            // turn named x, leaving record 1 to the first; superseded by 6.
             at(6, changes("x", "b")),
-            // Names no turn, so lands on the current one; superseded by record 8.
             at(7, changes("", "c")),
             at(8, message("m2", "two")),
             at(9, changes("", "d")),
@@ -225,12 +214,10 @@ mod tests {
         ];
         let names_turn = vec![
             at(1, started("t")),
-            // No turn is named x yet: lands on the current turn and names it.
             at(2, changes("x", "a")),
             at(3, message("m1", "one")),
             at(4, completed("t")),
             at(5, started("u")),
-            // Finds the first turn by the name record 1 gave it.
             at(6, changes("x", "b")),
             at(7, message("m2", "two")),
             at(8, completed("u")),
@@ -246,7 +233,6 @@ mod tests {
             at(8, changes("t2", "a")),
             at(9, message("m1", "one")),
             at(10, completed("t2")),
-            // Drops the second turn; the next user message reopens index 1.
             at(11, rewind("c2")),
             at(12, user("u3")),
             at(13, started("t3")),

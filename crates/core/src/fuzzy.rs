@@ -1,7 +1,3 @@
-/// Score `text` against a fuzzy `query` (case-insensitive subsequence match).
-/// Returns `None` when `query` is not a subsequence of `text`; a higher score
-/// is a better match (consecutive and earlier hits score more). An empty query
-/// matches everything with score 0.
 pub fn fuzzy_score(query: &str, text: &str) -> Option<i32> {
     if query.is_empty() {
         return Some(0);

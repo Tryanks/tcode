@@ -1,5 +1,3 @@
-//! Pure domain types and folds shared by tcode application layers.
-
 pub mod acp;
 pub mod attachments;
 pub mod collaboration;

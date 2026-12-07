@@ -60,7 +60,6 @@ impl SettingsPage {
             "inactive-frame-throttle",
             crate::tr!("settings.inactive_frame_throttle.title"),
             crate::tr!("settings.inactive_frame_throttle.description"),
-            // Stored inverted: checked = enabled.
             !throttle_disabled,
             frame_throttle_reset,
             cx,
@@ -85,7 +84,6 @@ impl SettingsPage {
             ))
     }
 
-    /// The host moving an older build's threads into its current storage.
     pub(super) fn storage_migration_group(
         &self,
         migration: &tcode_protocol::StorageMigration,
@@ -291,7 +289,6 @@ impl SettingsPage {
             .content(move |_, _, cx| {
                 let release_url = release_url.clone();
                 v_flex()
-                    // A reading measure for the message; gpui-base has no popover width.
                     .w(px(320.))
                     .gap_2()
                     .child(

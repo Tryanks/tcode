@@ -116,8 +116,6 @@ impl HarnessDialog {
             .into_any_element()
     }
 
-    /// What a new thread may do without asking, in the harness's own terms,
-    /// where it has a choice and the thread's project names none.
     pub(super) fn default_permission_row(
         &self,
         description: &HarnessDescription,

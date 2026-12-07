@@ -17,7 +17,6 @@ use gpui_base::{h_flex, v_flex};
 
 use super::super::model::{ChangeTotals, live_edit_counts};
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -28,7 +27,6 @@ pub(crate) struct ChangedFilesHandlers {
     pub(crate) open_files: Vec<ClickHandler>,
 }
 
-/// Finished-turn file summary with diff counts and file actions.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn changed_files(
     index: usize,
@@ -100,9 +98,6 @@ pub(crate) fn changed_files(
     } else {
         changes.len().min(3)
     };
-    // Showing them all adds chips to a row that wraps: each widens in, the
-    // control glides to the row's new end, and the row's height glides to
-    // the lines it gained; showing fewer takes them back.
     let mut chips: Vec<(SharedString, Chip)> = changes
         .iter()
         .take(visible)
@@ -177,10 +172,6 @@ pub(crate) fn changed_files(
 /// How many files [`changed_file_rows`] lists before it offers the rest.
 const RAIL_SHOWN: usize = 3;
 
-/// A turn's changed files one row each, for the chat rail: the file's name
-/// then its folder, fading, and its added and removed lines at the right.
-/// A row opens the file's diff on a click; past [`RAIL_SHOWN`] a control
-/// shows the rest, or fewer.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn changed_file_rows(
     index: usize,
@@ -261,16 +252,12 @@ pub(crate) fn changed_file_rows(
         .into_any_element()
 }
 
-/// One file as [`changed_file_rows`] lists it.
 #[derive(Clone)]
 struct RailRow {
     name: String,
-    /// The folder it is in, relative to the workspace, when it is not at
-    /// its root.
     folder: Option<String>,
     display: String,
     path: String,
-    /// `None` when the provider named the file without its diff.
     counts: Option<(u32, u32)>,
     open: std::rc::Rc<ClickHandler>,
 }
@@ -288,8 +275,6 @@ fn rail_row(index: usize, cwd: &Path, key: &SharedString, row: &RailRow, cx: &Ap
         cx,
     )
     .debug_selector(move || format!("changed-file-row-{selector}"))
-    // The panel this opens replaces the rail, and the keyboard would go with
-    // the row.
     .on_mouse_down(gpui::MouseButton::Left, crate::chat::header::stop_press)
     .relative()
     .w_full()
@@ -350,17 +335,14 @@ fn rail_row(index: usize, cwd: &Path, key: &SharedString, row: &RailRow, cx: &Ap
     .into_any_element()
 }
 
-/// What one place in the files row holds.
 #[derive(Clone)]
 enum Chip {
     File {
         name: String,
         display: String,
         path: String,
-        /// `None` when the provider named the file without its diff.
         counts: Option<(u32, u32)>,
     },
-    /// The control that shows more files, or fewer.
     More(SharedString),
 }
 
@@ -436,8 +418,6 @@ pub(crate) fn quiet_control(
     on_click: ClickHandler,
     cx: &App,
 ) -> Button {
-    // The label is a child rather than `.label()`: a quiet control stays
-    // muted, and `Button` paints its label in the variant's foreground.
     Button::new(id)
         .ghost()
         .small()

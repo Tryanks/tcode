@@ -8,13 +8,9 @@ use std::ops::Range;
 /// The kind of inline trigger active at the cursor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TriggerKind {
-    /// `@` file/folder mention.
     Path,
-    /// `/` provider/built-in command.
     SlashCommand,
-    /// The special `/model` command (opens the model picker).
     SlashModel,
-    /// `$` skill.
     Skill,
 }
 
@@ -60,7 +56,6 @@ pub fn detect_composer_trigger(text: &str, cursor: usize) -> Option<ComposerTrig
                 range: 0..cursor,
             });
         }
-        // `^/model(?:\s+(.*))?$`: `/model <query>`.
         if let Some(after) = prefix.strip_prefix("/model")
             && after.starts_with(|c: char| c.is_whitespace())
         {
@@ -70,7 +65,6 @@ pub fn detect_composer_trigger(text: &str, cursor: usize) -> Option<ComposerTrig
                 range: 0..cursor,
             });
         }
-        // A `/word …` that is not a bare command and not `/model`: fall through.
     }
 
     let bytes = text.as_bytes();
@@ -96,7 +90,6 @@ pub fn detect_composer_trigger(text: &str, cursor: usize) -> Option<ComposerTrig
     None
 }
 
-/// The basename of a `/`- or `\`-separated path.
 pub fn basename(path: &str) -> &str {
     let idx = path.rfind(['/', '\\']).map(|i| i + 1).unwrap_or(0);
     &path[idx..]
@@ -135,15 +128,12 @@ fn encode_markdown_link_destination(path: &str) -> String {
         .replace('\\', "%5C")
 }
 
-/// Serialize a selected path as `[basename](encoded-path)`.
 pub fn serialize_composer_file_link(path: &str) -> String {
     let label = escape_markdown_link_label(basename(path));
     let dest = encode_markdown_link_destination(path);
     format!("[{label}]({dest})")
 }
 
-/// Serialize a selected thread as `[@title](tcode-thread://id)`. The link is all a mention
-/// is: it names the thread to the model, which reads it by that id through `tcode_control`.
 pub fn serialize_composer_thread_link(thread_id: &str, title: &str) -> String {
     let label = escape_markdown_link_label(title);
     let url = crate::markdown::OpenThreadAnchor {

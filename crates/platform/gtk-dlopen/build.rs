@@ -100,7 +100,6 @@ fn main() {
     fs::write(out.join("trampolines.s"), asm).expect("write trampolines.s");
 }
 
-/// The shared library `lib<link_name>.so` in `module`'s pkg-config `libdir`.
 fn shared_library(module: &str, link_name: &str) -> PathBuf {
     let libdir = pkg_config::get_variable(module, "libdir")
         .unwrap_or_else(|error| panic!("pkg-config has no libdir for {module}: {error}"));
@@ -113,8 +112,6 @@ fn shared_library(module: &str, link_name: &str) -> PathBuf {
     path
 }
 
-/// The functions `path` exports by a C name. Names that begin with `_` are C++
-/// or toolchain symbols no binding calls.
 fn exported_functions(path: &Path) -> Vec<String> {
     let data = fs::read(path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
     let file = object::File::parse(&*data)

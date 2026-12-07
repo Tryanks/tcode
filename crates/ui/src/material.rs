@@ -1,7 +1,3 @@
-//! Shared material surfaces, radii and layout helpers.
-//! Reading surfaces remain near-opaque over the translucent window canvas;
-//! semantic colors come from the active theme.
-
 use crate::sizing::Sizable as _;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
@@ -16,56 +12,30 @@ use gpui_base::{StyledExt as _, Toolbar, h_flex, v_flex};
 
 pub(crate) mod event_card;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Height reserved beneath chat messages for hover-revealed actions.
 pub(crate) const CHAT_ACTION_ROW_HEIGHT: f32 = 24.;
-/// Maximum width of the shared chat/composer content column.
 pub(crate) const CHAT_CONTENT_MAX_WIDTH: f32 = 680.;
-/// Minimum horizontal padding around the shared chat/composer content column.
 pub(crate) const CHAT_CONTENT_MIN_PADDING: f32 = 24.;
-/// The narrowest a side panel's content reads at: the right panel's (its
-/// icon tabs and own controls fit in it).
 pub(crate) const PANEL_CONTENT_MIN_WIDTH: f32 = 320.;
-/// The chat's side rail at its narrowest: a card header still holds its
-/// title, a few words of summary and its chevron. Kept below a panel's
-/// narrowest so the rail sits beside the centred column of a maximized
-/// 1512pt window with the sidebar open, whose chat is about 1256 wide.
 pub(crate) const CHAT_RAIL_NARROWEST: f32 = 220.;
 /// The chat's side rail at its widest: a wider gutter only widens the room
 /// between the column and the rail, since card rows gain nothing past it.
 pub(crate) const CHAT_RAIL_WIDEST: f32 = 300.;
-/// Between the chat's content column and its side rail: the timeline
-/// scrollbar's track, which stands just right of the column, is this wide,
-/// so beside a column moved clear of the rail it fills this gap.
 pub(crate) const CHAT_RAIL_GAP: f32 = 16.;
-/// Between the side rail and the chat's right edge.
 pub(crate) const CHAT_RAIL_EDGE: f32 = 16.;
-/// What an agent's card in the rail's place keeps left of it beyond
-/// [`CHAT_RAIL_GAP`]: its edge's resize band, 9 wide, which the timeline
-/// scrollbar's track stays clear of.
 pub(crate) const CHAT_SIDE_GRIP: f32 = 12.;
-/// The compact layout's page inset: content is held this far clear of both
-/// window edges. Cards inside that content inset a further [`CARD_INSET`].
 pub(crate) const COMPACT_PAGE_INSET: f32 = 16.;
 /// The touch-target height of a [`list_row`]. gpui-base carries no
 /// control-height token, so row heights are Tcode's.
 pub(crate) const LIST_ROW_MIN_HEIGHT: f32 = 56.;
-/// Padding inside a card, chip or notice that already sits within a page inset.
 pub(crate) const CARD_INSET: f32 = 12.;
 /// The smallest square a finger can reliably hit. gpui-base carries no
 /// control-height token (its `TouchHandle::HIT_SIZE` is text selection's own).
 pub(crate) const TOUCH_TARGET: f32 = 44.;
-/// The width of each of a row of icon actions on a touch layout, which keep
-/// the [`TOUCH_TARGET`] height: a touch square apiece holds their glyphs so
-/// far apart they read as unrelated controls.
 pub(crate) const TOUCH_ROW_ACTION_WIDTH: f32 = 30.;
 
-/// How long a list row's or a menu item's hover fill, or a list's hover
-/// reveal, takes to come in or go.
 pub(crate) const HOVER: std::time::Duration = std::time::Duration::from_millis(200);
-/// Width of numeric form fields, including their step controls.
 pub(crate) const NUMBER_INPUT_WIDTH: f32 = 96.;
 
 /// The height of a text field. gpui-base carries no control-height token.
@@ -103,9 +73,6 @@ pub fn opaque_canvas(cx: &App) -> Hsla {
     }
 }
 
-/// T1 paper: the near-opaque reading plane the chat workspace, right panel and
-/// full-page routes paint over the vibrancy canvas. Warm paper in light mode,
-/// blue-carbon in dark.
 pub fn content_surface(cx: &App) -> Hsla {
     paper(cx.theme())
 }
@@ -114,35 +81,27 @@ fn paper(theme: &crate::theme::Theme) -> Hsla {
     theme.by_mode(rgba(0xFD, 0xFD, 0xFB, 0xF2), rgba(0x1B, 0x1E, 0x24, 0xF0))
 }
 
-/// Popovers, menus, dialogs, toasts: the theme's large-element radius.
 pub fn radius_overlay(cx: &App) -> Pixels {
     cx.theme().tokens.radius.lg
 }
-/// Cards, event cards, diff blocks.
 pub fn radius_card(cx: &App) -> Pixels {
     cx.theme().tokens.radius.md
 }
-/// Plain inputs and button-group containers.
 pub fn radius_input(cx: &App) -> Pixels {
     cx.theme().tokens.radius.md
 }
-/// Buttons.
 pub fn radius_button(cx: &App) -> Pixels {
     cx.theme().tokens.radius.md
 }
-/// Chips and compact status badges.
 pub fn radius_chip(cx: &App) -> Pixels {
     cx.theme().tokens.radius.sm
 }
-/// Composer card corners.
 pub fn radius_composer(compact: bool) -> Pixels {
     px(if compact { 22. } else { 20. })
 }
-/// The user's message bubble.
 pub fn radius_user_bubble() -> Pixels {
     px(18.)
 }
-/// Padding inside the user's message bubble, as (vertical, horizontal).
 pub(crate) fn user_bubble_padding(compact: bool) -> (Pixels, Pixels) {
     if compact {
         (px(9.), px(14.))
@@ -150,7 +109,6 @@ pub(crate) fn user_bubble_padding(compact: bool) -> (Pixels, Pixels) {
         (px(10.), px(16.))
     }
 }
-/// The user's message bubble's fill.
 pub(crate) fn user_bubble_fill(cx: &App) -> Hsla {
     cx.theme().foreground.opacity(0.06)
 }
@@ -159,23 +117,17 @@ pub fn radius_overlay_sheet(cx: &App) -> Pixels {
     cx.theme().tokens.radius.xl
 }
 
-/// A T3 overlay popover: one panel surface at the overlay radius with the
-/// [overlay's shadow](overlay_shadow).
 pub fn overlay_popover(id: impl Into<ElementId>, cx: &App) -> Popover {
     Popover::new(id)
         .rounded(radius_overlay(cx))
         .shadow(overlay_shadow(cx))
 }
 
-/// What a lifted surface's shadows are drawn in: the ink in light mode,
-/// black in dark, where the ink is light.
 fn shadow_ink(cx: &App) -> Hsla {
     let theme = cx.theme();
     theme.by_mode(theme.foreground, gpui::black())
 }
 
-/// A T3 overlay's shadow, in two layers: a contact shadow close under its
-/// edge and a wide soft lift.
 fn overlay_shadow(cx: &App) -> Vec<BoxShadow> {
     let ink = shadow_ink(cx);
     vec![
@@ -186,9 +138,6 @@ fn overlay_shadow(cx: &App) -> Vec<BoxShadow> {
     ]
 }
 
-/// The composer card's shadows, `focus` of the way from resting on the page
-/// to lifted off it while it holds the keyboard. Its border keeps its colour
-/// throughout: the lift alone says where the keyboard is.
 pub(crate) fn composer_shadow(focus: f32, cx: &App) -> Vec<BoxShadow> {
     let theme = cx.theme();
     let lift = theme.by_mode(theme.foreground.opacity(0.24), gpui::black().opacity(0.5));
@@ -205,9 +154,6 @@ pub(crate) fn composer_shadow(focus: f32, cx: &App) -> Vec<BoxShadow> {
     ]
 }
 
-/// A text field's lift, `focus` of the way to where it is while it holds
-/// the keyboard: [`composer_shadow`]'s lift at three quarters of its depth
-/// and strength.
 pub(crate) fn field_lift(focus: f32, cx: &App) -> BoxShadow {
     let theme = cx.theme();
     let lift = theme.by_mode(theme.foreground.opacity(0.18), gpui::black().opacity(0.375));
@@ -227,8 +173,6 @@ pub(crate) fn field_border(focused: bool, cx: &App) -> Hsla {
     }
 }
 
-/// A 1px separator that fades out toward both ends, replacing full-bleed
-/// hairlines inside the paper plane.
 pub fn faded_hairline(cx: &App) -> impl IntoElement {
     let color = cx.theme().border;
     let clear = color.opacity(0.);
@@ -248,9 +192,6 @@ pub fn faded_hairline(cx: &App) -> impl IntoElement {
         )))
 }
 
-/// Applies the T3 overlay contour: fully opaque fill, hairline border and
-/// the [overlay's shadow](overlay_shadow). Radius stays the caller's choice
-/// (`radius_overlay`).
 pub fn overlay_contour<E: Styled>(el: E, cx: &App) -> Raised<E> {
     raised(
         el.bg(cx.theme().popover)
@@ -260,18 +201,13 @@ pub fn overlay_contour<E: Styled>(el: E, cx: &App) -> Raised<E> {
     )
 }
 
-/// Height of the drag handle strip above a compact sheet's title row.
 pub const SHEET_GRABBER_HEIGHT: f32 = 16.;
-/// Height of a compact sheet's title row.
 pub const SHEET_TITLE_HEIGHT: f32 = 48.;
 
-/// The compact bottom sheet's surface: top corners at the sheet radius, opaque
-/// fill, a hairline along its top edge and the large soft shadow.
 pub fn sheet_contour<E: Styled>(el: E, cx: &App) -> Raised<E> {
     raised(sheet_chrome(el, cx))
 }
 
-/// What [`sheet_contour`] draws, for a surface raised by its own host.
 pub(crate) fn sheet_chrome<E: Styled>(el: E, cx: &App) -> E {
     el.rounded_t(radius_overlay_sheet(cx))
         .bg(cx.theme().popover)
@@ -280,15 +216,12 @@ pub(crate) fn sheet_chrome<E: Styled>(el: E, cx: &App) -> E {
         .shadow_xl()
 }
 
-/// The window edge a [`floating_panel`] is docked against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     Left,
     Right,
 }
 
-/// A side panel floating over the content: opaque fill, a medium shadow and a
-/// hairline on the edge that faces the content.
 pub fn floating_panel<E: Styled>(el: E, side: Side, cx: &App) -> Raised<E> {
     let el = raised(el).bg(cx.theme().popover).shadow_lg();
     match side {
@@ -298,9 +231,6 @@ pub fn floating_panel<E: Styled>(el: E, side: Side, cx: &App) -> Raised<E> {
     .border_color(cx.theme().border)
 }
 
-/// A side panel `lift` of the way from docked to [floating](floating_panel). A
-/// docked one is a peer of the content beside it: the same paper, opaque for
-/// what runs on beneath it, the same hairline, and no shadow.
 pub fn lifting_panel<E: Styled>(el: E, side: Side, lift: f32, cx: &App) -> Raised<E> {
     let mut el = floating_panel(el, side, cx);
     let style = el.style();
@@ -333,12 +263,10 @@ pub fn card(cx: &App) -> Div {
         .bg(cx.theme().muted)
 }
 
-/// A [`card`] on the secondary wash.
 pub fn card_secondary(cx: &App) -> Div {
     card(cx).bg(cx.theme().secondary)
 }
 
-/// A [`card`] lifted off the page: opaque fill, hairline border, small shadow.
 pub fn card_raised(cx: &App) -> Raised<Div> {
     raised(
         card(cx)
@@ -369,10 +297,8 @@ pub fn raised<E: Styled>(surface: E) -> Raised<E> {
     }
 }
 
-/// See [`raised`].
 pub struct Raised<E> {
     inner: Option<E>,
-    /// The surface's fill lets what is under it show at rest too.
     see_through: bool,
 }
 
@@ -391,12 +317,10 @@ impl<E> Raised<E> {
     }
 }
 
-/// What a [`Raised`] keeps from its layout to its paint.
 pub struct RaisedLayout {
     surface: gpui::AnyElement,
     shadows: Vec<BoxShadow>,
     corners: gpui::CornersRefinement<gpui::AbsoluteLength>,
-    /// The surface's own opacity.
     opacity: f32,
 }
 
@@ -428,9 +352,6 @@ fn around(
     if right <= left || bottom <= top {
         return None;
     }
-    // How far inside the surface the blurred rectangle's edge lies on each
-    // side, and so how far that side's region reaches in: past the edge by a
-    // device pixel, or not at all where the rectangle reaches out.
     let pixel = px(1. / scale);
     let inward = |inset: Pixels| {
         if inset < px(0.) {
@@ -591,7 +512,6 @@ impl<E: IntoElement + Styled + 'static> gpui::Element for Raised<E> {
                 }
             }
         }
-        // What the surface holds is drawn as faint as it is.
         crate::motion::faded::within(layout.opacity, || layout.surface.paint(window, cx));
     }
 }
@@ -616,8 +536,6 @@ impl<E: gpui::ParentElement> gpui::ParentElement for Raised<E> {
     }
 }
 
-/// A dense header strip across the top of a [`card`]: a desktop section bar's
-/// height at the card inset. Callers add the content.
 pub fn card_header_row(cx: &App) -> Div {
     h_flex()
         .w_full()
@@ -641,8 +559,6 @@ pub fn notice(tone: Hsla, cx: &App) -> Div {
         .border_color(tone.opacity(0.22))
 }
 
-/// The one-line "nothing here" text inside a list or card; a whole empty page
-/// uses [`empty_state`].
 pub fn empty_row(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .w_full()
@@ -652,12 +568,10 @@ pub fn empty_row(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-/// The vertical space between two sections of a page or a dialog.
 pub fn section_gap(cx: &App) -> Pixels {
     cx.theme().tokens.spacing.xl
 }
 
-/// One section of a form: an optional caption over its content.
 pub fn section(label: Option<SharedString>, cx: &App) -> Div {
     v_flex()
         .w_full()
@@ -671,8 +585,6 @@ pub fn section(label: Option<SharedString>, cx: &App) -> Div {
         })
 }
 
-/// The hairline between two rows of a list or group, `indent` in from its
-/// leading edge so it starts under the row's text.
 pub fn row_hairline(indent: Pixels, cx: &App) -> Div {
     div()
         .w_full()
@@ -680,7 +592,6 @@ pub fn row_hairline(indent: Pixels, cx: &App) -> Div {
         .child(div().w_full().h(px(1.)).bg(cx.theme().border.opacity(0.6)))
 }
 
-/// One grouped-list container shared by settings surfaces.
 pub fn group(cx: &App) -> Raised<Div> {
     raised(v_flex())
         .w_full()
@@ -692,8 +603,6 @@ pub fn group(cx: &App) -> Raised<Div> {
         .overflow_hidden()
 }
 
-/// Assemble rows into a floating group with inset hairlines between them.
-/// Rows carry their own inset ([`group_row`] for the common one).
 pub fn grouped(rows: Vec<gpui::AnyElement>, cx: &App) -> Raised<Div> {
     let mut group = group(cx);
     let last = rows.len().saturating_sub(1);
@@ -719,8 +628,6 @@ pub fn group_row(cx: &App) -> Div {
         .items_center()
 }
 
-/// A [`group_row`] for a compact window, where a label column beside a control
-/// has no room: the label sits above a full-width control.
 pub fn group_row_stacked(cx: &App) -> Div {
     v_flex()
         .w_full()
@@ -731,7 +638,6 @@ pub fn group_row_stacked(cx: &App) -> Div {
         .items_start()
 }
 
-/// The caption above a [`group`], aligned with its rows' text.
 pub fn group_caption(label: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .pl(px(CARD_INSET))
@@ -740,12 +646,6 @@ pub fn group_caption(label: impl Into<SharedString>, cx: &App) -> Div {
         .child(crate::widgets::fade_text(label.into()))
 }
 
-/// One row of a navigable content list — a thread, a machine, a project. Plain
-/// rows on the page, not a card: 56pt of touch target at the page inset, with
-/// a hover fill on a pointer and a pressed tint everywhere.
-///
-/// Settings-like forms use [`grouped`] instead: plain rows for navigable
-/// content, grouped cards for settings-like forms.
 pub fn list_row(id: impl Into<ElementId>, label: SharedString, cx: &App) -> Clickable<Div> {
     accessible_clickable(gpui_base::h_flex(), id, Role::Button, label, cx)
         .w_full()
@@ -760,9 +660,6 @@ pub fn list_row(id: impl Into<ElementId>, label: SharedString, cx: &App) -> Clic
         .active(|style| style.bg(cx.theme().list_active))
 }
 
-/// One row of a side panel's list: on a compact layout a [`list_row`]; wide, a
-/// two-line 52pt row at the card inset with a rounded hover fill. Callers add
-/// the content and the click.
 pub fn panel_row(
     id: impl Into<ElementId>,
     label: SharedString,
@@ -785,15 +682,11 @@ pub fn panel_row(
         .child(row_hover(radius_card(cx), cx))
 }
 
-/// What fills a [`menu_item_frame`] beneath its content.
 #[derive(Clone, Copy, PartialEq)]
 pub enum ItemFill {
     /// Nothing: an item that cannot be chosen.
     Inert,
-    /// `muted` under the pointer.
     Hover,
-    /// The fill of the item the keyboard is on, and `muted` under the
-    /// pointer.
     Highlight(Hsla),
 }
 
@@ -850,19 +743,10 @@ pub fn menu_item_frame(touch: bool, fill: ItemFill, cx: &App) -> Div {
         })
 }
 
-/// The three heights a horizontal bar of controls takes. gpui-base's `Toolbar`
-/// is a behaviour primitive (role, roving arrow focus) with no geometry, and
-/// its tokens carry no bar or control height, so the heights live here, once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bar {
-    /// A window's top strip: the height of the caption cluster
-    /// ([`CAPTION_STRIP_HEIGHT`](crate::window_caption::CAPTION_STRIP_HEIGHT)).
     Strip,
-    /// A panel or page toolbar: 40 on the desktop, the `TabBar` underline
-    /// height; a [`TOUCH_TARGET`] on a touch layout.
     Toolbar,
-    /// A section header inside a rail or list: a small control's height on the
-    /// desktop; a [`TOUCH_TARGET`] on a touch layout.
     Section,
 }
 
@@ -875,10 +759,6 @@ pub fn bar_height(kind: Bar, compact: bool) -> f32 {
     }
 }
 
-/// One horizontal bar of controls — a page header, a panel toolbar, a section
-/// header — on gpui-base's [`Toolbar`], which gives it the toolbar role and
-/// roving arrow-key focus. The bar owns its height, inset (`spacing.sm`, the
-/// page inset on a touch layout) and gap; callers add content.
 pub fn bar(id: impl Into<ElementId>, kind: Bar, compact: bool, cx: &App) -> Toolbar {
     let spacing = &cx.theme().tokens.spacing;
     let inset = if compact {
@@ -895,12 +775,10 @@ pub fn bar(id: impl Into<ElementId>, kind: Bar, compact: bool, cx: &App) -> Tool
         .gap(spacing.xs)
 }
 
-/// A [`bar`] separated from the content below it by a hairline.
 pub fn bar_divider_below(bar: Toolbar, cx: &App) -> Toolbar {
     bar.border_b_1().border_color(cx.theme().border)
 }
 
-/// The title inside a [`bar`]: takes the remaining width and truncates.
 pub fn bar_title(title: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .flex_1()
@@ -916,10 +794,6 @@ pub(crate) fn selectable_row_height(compact: bool) -> f32 {
     if compact { TOUCH_TARGET } else { 32. }
 }
 
-/// The surface of a selectable navigation row, the rail form of
-/// [`TabBar`](crate::widgets::tabs::TabBar): the selected row takes the active
-/// list fill, the rest a hover fill. Callers add the row's content, click and
-/// accessibility.
 pub(crate) fn selectable_row<E>(el: E, selected: bool, compact: bool, cx: &App) -> E
 where
     E: Styled + InteractiveElement + gpui::ParentElement + gpui::prelude::FluentBuilder,
@@ -928,9 +802,6 @@ where
         .when(selected, |row| row.bg(cx.theme().list_active))
 }
 
-/// A [`selectable_row`] whose selected fill is a mark its list draws under
-/// it and glides between rows (a [`TabBar`](crate::widgets::tabs::TabBar)
-/// rail).
 pub(crate) fn selectable_row_under_mark<E>(el: E, selected: bool, compact: bool, cx: &App) -> E
 where
     E: Styled + InteractiveElement + gpui::ParentElement + gpui::prelude::FluentBuilder,
@@ -938,11 +809,6 @@ where
     selectable_surface(el, selectable_row_height(compact), selected, compact, cx)
 }
 
-/// A [`selectable_row`] whose selected fill glides in and out as the
-/// selection moves (a selection that follows the scroll), the row holding
-/// it as a layer under its content. Its fills' clocks are kept by `motion`
-/// under `key`, so they carry on when the view is drawn under another
-/// parent.
 pub(crate) fn selectable_row_gliding<E>(
     el: E,
     motion: &crate::motion::owned::Owned,
@@ -984,17 +850,14 @@ where
     }))
 }
 
-/// The height of a [`selectable_row_two_line`].
 pub const fn selectable_row_two_line_height(compact: bool) -> f32 {
     if compact { 56. } else { 48. }
 }
 
-/// The desktop inset of a [`selectable_row`].
 pub fn selectable_row_inset(compact: bool) -> Pixels {
     if compact { px(12.) } else { px(10.) }
 }
 
-/// A [`selectable_row`] holding two lines of text.
 pub fn selectable_row_two_line<E>(el: E, selected: bool, compact: bool, cx: &App) -> E
 where
     E: Styled + InteractiveElement + gpui::ParentElement + gpui::prelude::FluentBuilder,
@@ -1009,8 +872,6 @@ where
     .when(selected, |row| row.bg(cx.theme().list_active))
 }
 
-/// The desktop rail's 10pt inset and 6pt gap sit between gpui-base's spacing
-/// tokens; the denser rail is Tcode's.
 fn selectable_surface<E>(el: E, height: f32, selected: bool, compact: bool, cx: &App) -> E
 where
     E: Styled + InteractiveElement + gpui::ParentElement + gpui::prelude::FluentBuilder,
@@ -1026,9 +887,6 @@ where
     )
 }
 
-/// A desktop [`selectable_row`] of its list's own `height` and corner
-/// `radius`, which no shared row size fits. It draws no selected fill: its
-/// list glides that itself.
 pub(crate) fn selectable_row_shaped<E>(
     el: E,
     height: f32,
@@ -1042,8 +900,6 @@ where
     selectable_surface_with(el, height, radius, selected, false, None, cx)
 }
 
-/// [`selectable_surface`] whose hover fill's clock is kept by the owner and
-/// key `owned` names, when one does.
 #[allow(clippy::too_many_arguments)]
 fn selectable_surface_with<E>(
     el: E,
@@ -1072,7 +928,6 @@ where
         .gap(gap)
         .px(inset)
         .rounded(radius)
-        // A row the pointer selects lets its hover fill go as it is selected.
         .child({
             let (rest, hover) = (
                 hover.opacity(0.),
@@ -1102,7 +957,6 @@ pub fn list_caption(label: SharedString, compact: bool, cx: &App) -> Div {
     .child(crate::widgets::fade_text(label))
 }
 
-/// Shared wordmark.
 pub fn brand_wordmark(cx: &App) -> impl IntoElement {
     gpui_base::h_flex().items_center().gap_2().child(
         div()
@@ -1123,7 +977,6 @@ pub fn scrim(progress: f32, cx: &App) -> Hsla {
     )
 }
 
-/// Drag handle above a compact sheet's title row.
 pub fn sheet_grabber(cx: &App) -> impl IntoElement {
     div()
         .flex_none()
@@ -1141,7 +994,6 @@ pub fn sheet_grabber(cx: &App) -> impl IntoElement {
         )
 }
 
-/// Compact empty state; callers append their primary action.
 pub fn empty_state(
     icon: crate::icon::Icon,
     title: impl Into<SharedString>,
@@ -1182,8 +1034,6 @@ pub fn empty_state(
         })
 }
 
-/// A panel toolbar's icon control: a dense ghost button on the desktop, a
-/// [`TOUCH_TARGET`] square on a touch layout.
 pub fn toolbar_icon_button(
     id: impl Into<ElementId>,
     icon: impl Into<crate::icon::Icon>,
@@ -1228,12 +1078,10 @@ pub fn status_dot(color: Hsla) -> Div {
     div().flex_none().size(px(8.)).rounded_full().bg(color)
 }
 
-/// A status badge in one semantic fill.
 pub fn semantic_chip(label: impl Into<SharedString>, bg: Hsla, fg: Hsla, cx: &App) -> Div {
     chip_surface(bg, fg, cx).child(crate::widgets::fade_text(label.into()))
 }
 
-/// A [`semantic_chip`]'s surface, for a label that is not plain text.
 pub fn chip_surface(bg: Hsla, fg: Hsla, cx: &App) -> Div {
     let theme = cx.theme();
     gpui_base::h_flex()
@@ -1248,7 +1096,6 @@ pub fn chip_surface(bg: Hsla, fg: Hsla, cx: &App) -> Div {
         .text_color(fg)
 }
 
-/// A [`semantic_chip`] with no semantic tone.
 pub fn chip(label: impl Into<SharedString>, cx: &App) -> Div {
     semantic_chip(label, cx.theme().secondary, cx.theme().foreground, cx)
 }
@@ -1294,7 +1141,6 @@ pub fn accessible_clickable<E: gpui::Element + gpui::InteractiveElement + Styled
 pub struct Clickable<E: gpui::Element + gpui::InteractiveElement> {
     inner: Option<Stateful<E>>,
     id: ElementId,
-    /// The handle the caller tracks, when it keeps its own.
     focus: Option<gpui::FocusHandle>,
     ring: BoxShadow,
 }
@@ -1305,8 +1151,6 @@ impl<E: gpui::Element + gpui::InteractiveElement> Clickable<E> {
     }
 }
 
-/// What a [`Clickable`] keeps from its layout to its paint: the surface, its
-/// focus handle and its corners.
 pub struct ClickableLayout {
     surface: gpui::AnyElement,
     focus: gpui::FocusHandle,
@@ -1397,8 +1241,6 @@ impl<E: gpui::Element + gpui::InteractiveElement> InteractiveElement for Clickab
         self.inner().interactivity()
     }
 
-    /// A caller that keeps its own focus handle keeps it, and the ring
-    /// follows that handle.
     fn track_focus(mut self, focus_handle: &gpui::FocusHandle) -> Self {
         self.focus = Some(focus_handle.clone());
         self
@@ -1435,7 +1277,6 @@ pub(crate) fn focus_ring(cx: &App) -> BoxShadow {
         .inset()
 }
 
-/// Neutral rows shared by unhydrated workspace and conversation views.
 pub fn loading_skeleton(cx: &gpui::App) -> gpui::AnyElement {
     v_flex()
         .id("baseline-loading")

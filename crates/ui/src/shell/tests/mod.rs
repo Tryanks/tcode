@@ -17,9 +17,6 @@ mod docked_panel;
 
 mod scenes;
 
-/// One shell over a transport the test holds both ends of, so what the
-/// client says to its host is observable and what the transport says
-/// about the link can be dictated.
 struct MountedShell {
     outgoing: async_channel::Receiver<String>,
     observed: RefCell<Vec<tcode_protocol::ClientMessage>>,
@@ -110,8 +107,6 @@ impl ClientHost for ReturningClient {
     }
 }
 
-/// A returning phone: a mobile build at phone width, so the restored
-/// destination is a page of the compact stack.
 fn mount_restored<'a>(
     cx: &'a mut TestAppContext,
     history: &[&str],
@@ -141,8 +136,6 @@ fn mount_restored_at_width<'a>(
     mount_restored_with_outbox(cx, history, machine_exists, width, panel, None)
 }
 
-/// [`mount_restored_at_width`] on a device whose outbox for the host
-/// holds what `outbox` saved.
 fn mount_restored_with_outbox<'a>(
     cx: &'a mut TestAppContext,
     history: &[&str],
@@ -243,18 +236,13 @@ fn mount_restored_with_outbox<'a>(
     )
 }
 
-/// A device that has added `saved` and offers a link to each machine
-/// the test holds both ends of: a window over several hosts, none of
-/// them in this process.
 struct WorkspaceClient {
     saved: RefCell<Vec<tcode_client::pairing::PairedHost>>,
     /// The links to dial, by machine, in order.
     transports: RefCell<HashMap<String, Vec<Transport>>>,
     preferences: RefCell<tcode_client::host::ClientPreferences>,
     last_host_id: RefCell<Option<String>>,
-    /// What the next pairing admits this device to.
     pairs: RefCell<Option<tcode_client::pairing::PairedHost>>,
-    /// Who hears of a change to `saved`.
     watchers: RefCell<Vec<async_channel::Sender<()>>>,
 }
 
@@ -344,21 +332,18 @@ impl ClientHost for WorkspaceClient {
     }
 }
 
-/// The machine's end of one link of a [`WorkspaceClient`].
 struct WorkspaceHost {
     host: MountedShell,
     wakes: async_channel::Receiver<tcode_client::recovery::Wake>,
 }
 
 impl WorkspaceHost {
-    /// Offer `client` a link to `host_id`, the next it dials there.
     fn offer(client: &WorkspaceClient, host_id: &str, cx: &mut TestAppContext) -> Self {
         let (to_host, requests) = tcode_client::outgoing::channel();
         let (forward, outgoing) = async_channel::unbounded();
         let (incoming, from_host) = async_channel::unbounded();
         let (states, state) = async_channel::unbounded();
         let wakes = requests.wake.clone();
-        // The machine reads every line the window sends it.
         cx.executor()
             .spawn(async move {
                 while let Ok(line) = requests.recv().await {
@@ -394,8 +379,6 @@ impl WorkspaceHost {
         }
     }
 
-    /// The machine admits the window to all of it, holds `projects` and
-    /// no thread, and its link is up.
     fn come_up(
         &self,
         store: &Entity<WorkspaceStore>,
@@ -406,7 +389,6 @@ impl WorkspaceHost {
         self.come_up_as(store, projects, last_project_id, false, cx);
     }
 
-    /// [`Self::come_up`] for a machine that lets this device `view_only`.
     fn come_up_as(
         &self,
         store: &Entity<WorkspaceStore>,
@@ -469,8 +451,6 @@ fn saved_machine(host_id: &str, group: bool) -> tcode_client::pairing::PairedHos
     }
 }
 
-/// A tablet `width` wide that has added `saved` and holds
-/// `preferences`, with a link offered to each machine saved.
 fn mount_workspace(
     cx: &mut TestAppContext,
     saved: Vec<tcode_client::pairing::PairedHost>,
@@ -517,7 +497,6 @@ fn mount_workspace(
             AppShell::new(
                 window_state,
                 ShellSetup {
-                    // As every mobile build does.
                     restore_navigation: true,
                     ..Default::default()
                 },
@@ -537,7 +516,6 @@ fn mount_workspace(
     (shell, hosts, client, cx)
 }
 
-/// The store of `host`, which the window is linked to.
 fn store_on(
     shell: &Entity<AppShell>,
     host: &str,
@@ -554,12 +532,8 @@ fn linked(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<HostKey> {
     shell.read_with(cx, |shell, _| shell.links.iter().map(Link::key).collect())
 }
 
-/// An invitation the pairing form takes; the device's `pair` decides
-/// which machine it admits it to.
 const INVITATION: &str = "tcode://pair?v=3&id=a5f3c6ea6ba6c5c5d0c4e2b7a5f3c6ea6ba6c5c5d0c4e2b7a5f3c6ea6ba6c5c5&secret=AAECAwQFBgcICQoLDA0ODw&traverse=off&port=47420";
 
-/// Paste `INVITATION` on the pairing page as the user would, the
-/// device answering with `admitted`.
 fn pair_with(
     shell: &Entity<AppShell>,
     client: &WorkspaceClient,
@@ -580,8 +554,6 @@ fn two_hosts() -> Vec<tcode_client::pairing::PairedHost> {
     vec![saved_machine("host-a", true), saved_machine("host-b", true)]
 }
 
-/// Two hosts up at `width`, each listing `thread-1` and `thread-2`, with
-/// A's `thread-1` shown in the window's one pane.
 fn a_thread_of_a_beside_b(
     cx: &mut TestAppContext,
     width: f32,
@@ -644,9 +616,6 @@ fn named_hosts(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<Option<S
     })
 }
 
-/// Give the keyboard to `pane`'s composer with a tap on it. Each pane of
-/// a row has its composer at the same height, the one card the frame
-/// names.
 fn type_into(pane: &Entity<ThreadPanel>, cx: &mut VisualTestContext) {
     let bounds = pane.read_with(cx, |pane, _| pane.bounds());
     let card = cx.debug_bounds("composer-card").expect("a composer");
@@ -657,7 +626,6 @@ fn type_into(pane: &Entity<ThreadPanel>, cx: &mut VisualTestContext) {
     draw(cx);
 }
 
-/// The turns `host` was asked to send, by thread.
 fn turns_sent(host: &MountedShell) -> Vec<(String, String)> {
     sent(host)
         .into_iter()
@@ -670,8 +638,6 @@ fn turns_sent(host: &MountedShell) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The threads a line typed now and sent with Enter goes to through
-/// `host`: none when no composer holds the keyboard.
 fn typed_reaches(host: &MountedShell, cx: &mut VisualTestContext) -> Vec<String> {
     const TYPED: &str = "typed line";
     let _ = sent(host);
@@ -687,8 +653,6 @@ fn typed_reaches(host: &MountedShell, cx: &mut VisualTestContext) -> Vec<String>
         .collect()
 }
 
-/// Both hosts of [`a_thread_of_a_beside_b`] keep its two threads in a
-/// project, as the palette lists a host's threads by project.
 fn threads_in_a_project(hosts: &HashMap<HostKey, WorkspaceHost>, cx: &mut VisualTestContext) {
     let project = tcode_core::project::Project::from_root(PANES_CWD.into());
     let (topic, ServerEvent::IndexSnapshot(mut index)) = panes_index(&[]) else {
@@ -708,7 +672,6 @@ fn threads_in_a_project(hosts: &HashMap<HostKey, WorkspaceHost>, cx: &mut Visual
     }
 }
 
-/// Open the palette and type `query` into it.
 fn search_palette(shell: &Entity<AppShell>, query: &str, cx: &mut VisualTestContext) {
     shell
         .read_with(cx, |shell, _| shell.window_state())
@@ -724,16 +687,12 @@ fn click(selector: &'static str, cx: &mut VisualTestContext) {
     draw(cx);
 }
 
-/// `store` takes in what `host` sent it, and what it sent `host` so far
-/// is set aside.
 fn heard(host: &WorkspaceHost, cx: &mut VisualTestContext) {
     cx.run_until_parked();
     draw(cx);
     let _ = sent(&host.host);
 }
 
-/// The new threads `host` is asked for: each project's draft, by
-/// project, and a quick thread as `None`.
 fn drafts_asked(host: &WorkspaceHost) -> Vec<Option<String>> {
     sent(&host.host)
         .into_iter()
@@ -747,7 +706,6 @@ fn drafts_asked(host: &WorkspaceHost) -> Vec<Option<String>> {
         .collect()
 }
 
-/// The host names `draft` as the draft of `project` the client asked for.
 fn ack_project_draft(host: &MountedShell, project: &str, draft: &str) {
     let request = std::iter::from_fn(|| host.outgoing.try_recv().ok())
         .map(|line| decode_client_line(&line).expect("client line"))
@@ -872,8 +830,6 @@ fn restore_settings_and_events(
     host: &MountedShell,
     cx: &mut VisualTestContext,
 ) {
-    // The host's language is applied with its settings; the assertions
-    // read English.
     let settings = tcode_core::settings::Settings {
         language: Some(crate::LANGUAGE_ENGLISH.into()),
         ..Default::default()
@@ -1074,8 +1030,6 @@ fn send_events(host: &MountedShell, events: Vec<(Topic, ServerEvent)>) {
     }
 }
 
-/// The index of [`mount_panes`]' two threads, `thread-1` listed first,
-/// with `archived` archived.
 fn panes_index(archived: &[&str]) -> (Topic, ServerEvent) {
     let sessions = [("thread-1", 2), ("thread-2", 1)].map(|(id, updated_at)| {
         let mut meta = tcode_core::project::SessionMeta::new(
@@ -1113,8 +1067,6 @@ fn serve_status(host: &MountedShell, id: &str, draft: bool) {
     );
 }
 
-/// What the host answers a client showing `id`'s preview while no other
-/// client renders it: its pages are this client's.
 #[cfg(preview_backend)]
 fn render_preview_here(host: &MountedShell, id: &str, cx: &mut VisualTestContext) {
     while let Ok(line) = host.outgoing.try_recv() {
@@ -1159,8 +1111,6 @@ fn render_preview_here(host: &MountedShell, id: &str, cx: &mut VisualTestContext
     cx.run_until_parked();
 }
 
-/// What the host answers a thread's subscriptions with: its status and an
-/// empty log.
 fn serve_thread(host: &MountedShell, id: &str) {
     serve_status(host, id, false);
     send_events(
@@ -1196,7 +1146,6 @@ fn pane_threads(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<Option<
     })
 }
 
-/// Which pane holds the keyboard.
 fn keyboard_pane(shell: &Entity<AppShell>, cx: &mut VisualTestContext) -> Option<usize> {
     cx.update(|window, cx| {
         shell
@@ -1222,8 +1171,6 @@ fn pane_bounds(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<gpui::Bo
     })
 }
 
-/// Answer the scratch draft the client asked for with `draft`, and serve
-/// it.
 fn answer_draft(
     shell: &Entity<AppShell>,
     host: &MountedShell,
@@ -1239,7 +1186,6 @@ fn answer_draft(
     draw(cx);
 }
 
-/// The host names `draft` as the scratch draft the client asked for.
 fn ack_draft(host: &MountedShell, draft: &str) {
     let request = std::iter::from_fn(|| host.outgoing.try_recv().ok())
         .map(|line| decode_client_line(&line).expect("client line"))
@@ -1263,8 +1209,6 @@ fn ack_draft(host: &MountedShell, draft: &str) {
         .unwrap();
 }
 
-/// Alt-click the threads list's `row`, showing `id`, which opens it in a
-/// new pane, and serve it.
 fn open_beside_from_list(
     shell: &Entity<AppShell>,
     host: &MountedShell,
@@ -1287,8 +1231,6 @@ fn open_beside_from_list(
     crate::test_frames::draw_settled(cx);
 }
 
-/// Press on the threads list's `row` and carry it to `to`, drawing as the
-/// pointer moves; the caller releases it.
 fn drag_row(row: &'static str, to: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
     let from = cx.debug_bounds(row).expect("the thread's row").center();
     let none = gpui::Modifiers::default();
@@ -1300,7 +1242,6 @@ fn drag_row(row: &'static str, to: gpui::Point<Pixels>, cx: &mut VisualTestConte
         cx.simulate_mouse_move(step, Some(MouseButton::Left), none);
         draw(cx);
     }
-    // The drop's placeholder settles where the pointer rests.
     crate::test_frames::draw_settled(cx);
 }
 
@@ -1313,8 +1254,6 @@ fn only_pane(shell: &Entity<AppShell>, cx: &VisualTestContext) -> gpui::Bounds<P
     })
 }
 
-/// `id`'s log as the host answers it: a turn still running, in which it
-/// asked for each of `spawns`' native subagents.
 #[cfg(not(target_os = "windows"))]
 fn serve_spawning(host: &MountedShell, id: &str, spawns: &[&str]) {
     let records: Vec<tcode_core::session::StoredEvent> = [
@@ -1366,7 +1305,6 @@ fn serve_spawning(host: &MountedShell, id: &str, spawns: &[&str]) {
     );
 }
 
-/// [`mount_panes`] with `agent-1` dispatched by `thread-1`.
 fn mount_lead_with_agent(
     cx: &mut TestAppContext,
 ) -> (Entity<AppShell>, MountedShell, &mut VisualTestContext) {
@@ -1379,8 +1317,6 @@ fn mount_lead_with_agent(
     (shell, host, cx)
 }
 
-/// The panes' index with `agent-1` dispatched by `thread-1`, which is
-/// titled `lead_title`.
 fn lead_with_agent_index(lead_title: &str) -> (Topic, ServerEvent) {
     let (topic, ServerEvent::IndexSnapshot(mut index)) = panes_index(&[]) else {
         unreachable!("panes_index sends a snapshot");
@@ -1395,7 +1331,6 @@ fn lead_with_agent_index(lead_title: &str) -> (Topic, ServerEvent) {
     (topic, ServerEvent::IndexSnapshot(index))
 }
 
-/// `id` finishes a turn that changed `file`.
 fn serve_changed_turn(host: &MountedShell, id: &str, file: &str) {
     let turn_id = format!("turn-{file}");
     let events = [
@@ -1433,8 +1368,6 @@ fn serve_changed_turn(host: &MountedShell, id: &str, file: &str) {
     );
 }
 
-/// Open `agent-1` from its lead's Agents panel, and serve it with an
-/// empty log.
 fn open_agent_from_panel(
     shell: &Entity<AppShell>,
     host: &MountedShell,
@@ -1456,7 +1389,6 @@ fn open_agent_from_panel(
     crate::test_frames::draw_settled(cx);
 }
 
-/// Press the control `selector` names, and let what it moves land.
 fn press_control(selector: &'static str, cx: &mut VisualTestContext) {
     let control = cx
         .debug_bounds(selector)
@@ -1467,8 +1399,6 @@ fn press_control(selector: &'static str, cx: &mut VisualTestContext) {
     crate::test_frames::draw_settled(cx);
 }
 
-/// Choose the palette's action `label`, in whatever language the host's
-/// settings left the window in.
 fn choose_from_palette(shell: &Entity<AppShell>, label: &str, cx: &mut VisualTestContext) {
     shell
         .read_with(cx, |shell, _| shell.window_state())
@@ -1480,8 +1410,6 @@ fn choose_from_palette(shell: &Entity<AppShell>, label: &str, cx: &mut VisualTes
     draw(cx);
 }
 
-/// [`mount_panes`]' `thread-1` on the left and `thread-2`, answered by
-/// `serve`, on the right, the keyboard on the left.
 fn side_by_side(shell: &Entity<AppShell>, serve: impl FnOnce(), cx: &mut VisualTestContext) {
     let row = cx
         .debug_bounds("sidebar-thread-thread-2")
@@ -1508,7 +1436,6 @@ fn side_by_side(shell: &Entity<AppShell>, serve: impl FnOnce(), cx: &mut VisualT
     assert_eq!(keyboard_pane(shell, cx), Some(0));
 }
 
-/// Press and release at `at`, a frame between the two as on screen.
 fn press_with_a_frame_between(at: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
     cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
     draw(cx);
@@ -1530,8 +1457,6 @@ fn panel_of(
     })
 }
 
-/// Press `at` and let go elsewhere, as a pointer that changes its mind:
-/// a press with no click.
 fn press_only(at: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
     let none = gpui::Modifiers::default();
     cx.simulate_mouse_down(at, MouseButton::Left, none);
@@ -1540,7 +1465,6 @@ fn press_only(at: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
     draw(cx);
 }
 
-/// How far the selected fill has come on `row`.
 fn row_fill(row: &'static str, cx: &mut VisualTestContext) -> f32 {
     let row = cx.debug_bounds(row).expect("the thread's row");
     cx.update(|window, cx| {
@@ -1557,7 +1481,6 @@ fn row_fill(row: &'static str, cx: &mut VisualTestContext) -> f32 {
     })
 }
 
-/// The first log of `id`: a line of text, in `markdown-block-0`.
 fn serve_answer(host: &MountedShell, id: &str) {
     let records: Vec<agent::AgentEvent> = vec![
         agent::AgentEvent::TurnStarted {
@@ -1668,7 +1591,6 @@ fn new_thread_from_projects(
             )
             .unwrap();
     };
-    // The empty workspace's own draft, which nobody asked for.
     ack_start_draft(None, "fallback");
     await_restore_update(&shell, cx, |store, _| store.is_thread_open("fallback"));
     crate::test_frames::draw_settled(cx);
@@ -1694,8 +1616,6 @@ fn new_thread_from_projects(
         if project_count > 1 {
             cx.update(|window, cx| {
                 let palette = &shell.read(cx).palette;
-                // Its query holds the keyboard where the palette
-                // itself does not.
                 assert_eq!(
                     !palette.read(cx).focus_handle(cx).is_focused(window),
                     !(compact && mobile),
@@ -1786,7 +1706,6 @@ fn new_thread_from_projects(
     }
 }
 
-/// A shell of `client` on a real host over `disk`, showing nothing yet.
 fn mount_on_host(
     cx: &mut TestAppContext,
     disk: tcode_services::store::SessionStore,
@@ -1815,15 +1734,12 @@ fn mount_on_host(
     (shell, store, host, driver, cx)
 }
 
-/// A real shell behind a threads list tested on its own: what `store`
-/// shows lands in the pane the list reads the current pane from.
 pub(crate) fn shell_behind(store: &Entity<WorkspaceStore>, cx: &mut TestAppContext) {
     let (shell, host, cx) = mount(cx);
     cx.update(|window, cx| set_back_target(window.window_handle(), &shell, cx));
     let own = store_of(&shell, cx);
     cx.update(|_, cx| {
         cx.subscribe(store, move |_, shown: &ShowThread, cx| {
-            // Held here, the shell's link stays open as long as the store.
             let _ = &host;
             own.update(cx, |own, cx| own.show_thread(shown.session_id.clone(), cx));
         })
@@ -1835,8 +1751,6 @@ fn mount(cx: &mut TestAppContext) -> (Entity<AppShell>, MountedShell, &mut Visua
     mount_with(cx, None)
 }
 
-/// A desktop window launched with no host named, over a host in its own
-/// process the test holds the other end of.
 fn mount_with(
     cx: &mut TestAppContext,
     client_host: Option<Rc<dyn ClientHost>>,
@@ -1903,8 +1817,6 @@ fn draw(cx: &mut VisualTestContext) {
 fn frame<R>(cx: &mut VisualTestContext, read: impl FnOnce(&mut Window, &mut App) -> R) -> R {
     cx.run_until_parked();
     cx.update(|window, cx| {
-        // A frame that reuses any view keeps every debug bound of the
-        // previous one, so an element no longer painted would still be found.
         window.refresh();
         _ = window.draw(cx);
         read(window, cx)
@@ -1941,7 +1853,6 @@ fn touch_drag(cx: &mut VisualTestContext, id: u64, steps: &[(gpui::TouchPhase, f
     }
 }
 
-/// Every line the client has sent since the last drain.
 fn sent(host: &MountedShell) -> Vec<ClientPayload> {
     let mut payloads: Vec<_> = host
         .observed
@@ -1959,8 +1870,6 @@ fn store_of(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Entity<Workspac
     shell.read_with(cx, |shell, cx| shell.store(cx).expect("attached"))
 }
 
-/// A session the diff panel can address: the host replaces this value
-/// wholesale, so the fields the panel does not read stay at their zero.
 fn session_status(session: &str, cwd: &std::path::Path) -> tcode_protocol::SessionStatus {
     tcode_protocol::SessionStatus {
         session_id: session.into(),
@@ -2024,7 +1933,6 @@ fn session_status(session: &str, cwd: &std::path::Path) -> tcode_protocol::Sessi
         pending_user_input: None,
         child_requests: Vec::new(),
         steering_supported: false,
-        // As the host describes every thread of a harness with one.
         provider_option_descriptors: agent::permission_control(agent::ProviderKind::ClaudeCode)
             .into_iter()
             .collect(),
@@ -2172,11 +2080,6 @@ fn draw_until(
     panic!("{selector} never laid out");
 }
 
-/// An agent's thread with every right-panel tab, ten running agents of its
-/// own, a two-digit count on Pull requests, the longest git label, all five
-/// header toggles and a link back to a parent whose title is longer than
-/// the link shows. Its agents' cards spin for as long as they run, so motion
-/// is reduced, under which a spinner rests.
 fn mount_crowded_thread(
     cx: &mut TestAppContext,
 ) -> (Entity<AppShell>, MountedShell, &mut VisualTestContext) {
@@ -2184,7 +2087,6 @@ fn mount_crowded_thread(
     mount_thread_with(cx, ten_agents(agent::ItemStatus::InProgress))
 }
 
-/// Ten agents of the thread's own, each at `status`.
 fn ten_agents(status: agent::ItemStatus) -> Vec<agent::AgentEvent> {
     (0..10)
         .map(|index| {
@@ -2204,8 +2106,6 @@ fn ten_agents(status: agent::ItemStatus) -> Vec<agent::AgentEvent> {
         .collect()
 }
 
-/// [`mount_crowded_thread`]'s thread with `events` in its log in place of
-/// its running agents, which show they run for as long as they do.
 fn mount_thread_with(
     cx: &mut TestAppContext,
     events: Vec<agent::AgentEvent>,
@@ -2287,8 +2187,6 @@ fn mount_thread_with(
     (shell, host, cx)
 }
 
-/// The row of the conversation at the top of the timeline: the first
-/// one drawn that reaches into it.
 fn top_row(cx: &mut VisualTestContext) -> Option<usize> {
     let top = cx.debug_bounds("chat-timeline")?.top();
     (0..1_000).find(|row| {
@@ -2297,7 +2195,6 @@ fn top_row(cx: &mut VisualTestContext) -> Option<usize> {
     })
 }
 
-/// A thread whose turn is running, with the diff panel open on its working tree.
 fn open_working_tree_panel(
     shell: &Entity<AppShell>,
     host: &MountedShell,
@@ -2403,7 +2300,6 @@ fn answer_git_diff(host: &MountedShell, id: u64, diff: &tcode_protocol::GitDiffR
     );
 }
 
-/// A working tree in which each of `files` was created with `lines` lines.
 fn created_files(files: &[(&str, u32)]) -> tcode_protocol::GitDiffResult {
     let (changes, texts) = files
         .iter()
@@ -2435,7 +2331,6 @@ fn created_files(files: &[(&str, u32)]) -> tcode_protocol::GitDiffResult {
     }
 }
 
-/// The agent ends a turn, so the working tree is read again.
 fn complete_turn(host: &MountedShell) {
     host.incoming
         .try_send(

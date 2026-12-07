@@ -134,8 +134,6 @@ pub(super) fn map_item(item: &Value) -> Option<ThreadItem> {
                 family: Some(Box::new(ToolFamily::WebSearch { query, links: None })),
             }
         }
-        // The display item of the `clock.sleep` call, which a rollout records
-        // as that call with its arguments.
         "sleep" => ItemContent::ToolCall {
             image_reads: Vec::new(),
             name: "sleep".into(),
@@ -160,8 +158,6 @@ pub(super) fn map_item(item: &Value) -> Option<ThreadItem> {
     })
 }
 
-/// [`map_item`] for an `item/*` notification. A sleep carries no status of
-/// its own, so it has finished when it completes.
 pub(super) fn lifecycle_item(method: &str, value: &Value) -> Option<ThreadItem> {
     let mut item = map_item(value)?;
     if method == "item/completed"
@@ -207,7 +203,6 @@ pub fn image_generation(item: &Value) -> ItemContent {
     let failure = item.get("failure").filter(|failure| !failure.is_null());
     let status = match map_status(item.get("status").and_then(Value::as_str)) {
         _ if failure.is_some() => ItemStatus::Failed,
-        // A rollout keeps `generating` on a generation whose picture arrived.
         ItemStatus::InProgress if picture.is_some() => ItemStatus::Completed,
         status => status,
     };
@@ -388,7 +383,6 @@ pub fn rollout_patch_output(record: &Value) -> Option<String> {
     (!printed.is_empty()).then(|| printed.join("\n"))
 }
 
-/// A rollout's snake_case status of a turn item, as its live item's.
 pub fn rollout_status(status: Option<&str>) -> ItemStatus {
     map_status(status)
 }
@@ -491,7 +485,6 @@ pub(super) fn notification_turn_id(params: &Value, active_turn: &Option<String>)
         .or_else(|| active_turn.clone())
 }
 
-/// A `ThreadGoal`; `null` (no goal) maps to `None`.
 pub(super) fn map_goal(goal: &Value) -> Option<Goal> {
     let status = match goal.get("status")?.as_str()? {
         "active" => GoalStatus::Active,
@@ -644,7 +637,6 @@ pub(super) fn notice_text(summary: &str, params: &Value) -> String {
 
 pub(super) fn map_usage(value: &Value) -> Option<TokenUsage> {
     let last = value.get("last")?;
-    // The session-cumulative running total lives in a sibling `total` object.
     let total_processed_tokens = value.pointer("/total/totalTokens").and_then(Value::as_u64);
     Some(TokenUsage {
         freshness: crate::ContextFreshness::Current,

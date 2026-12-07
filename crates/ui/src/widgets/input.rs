@@ -18,12 +18,8 @@ use gpui_base::InputBase;
 use gpui_base::StyledExt as _;
 use serde::Deserialize;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// A right-click menu item of a field. The menu takes focus while it is open,
-/// so its choice is forwarded to the field's own focus handle, where the
-/// editor's Cut, Copy, Paste and Select All handlers live.
 #[derive(Action, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_input, no_json)]
 enum InputMenu {
@@ -49,7 +45,6 @@ pub(crate) fn commit_marked_text<M: gpui_base::input::InputModeKind>(
     cx: &mut gpui::Context<gpui_base::input::InputBaseState<M>>,
 ) {
     use gpui::EntityInputHandler as _;
-    // gpui-base leaves the mark and undo transaction open on blur.
     if state.marked_text_range(window, cx).is_some() {
         state.unmark_text(window, cx);
     }
@@ -136,8 +131,6 @@ fn render_touch_selection(state: &State, window: &Window, cx: &App) -> Vec<AnyEl
         let base = base.read(cx);
         (
             base.context_menu_capabilities(),
-            // Select All has nothing left to offer once every character is
-            // selected.
             base.text().len() > 0 && base.selected_range() != (0..base.text().len()),
             base.presentation().focus_handle().clone(),
         )
@@ -274,10 +267,6 @@ impl RenderOnce for Input {
             window,
             cx,
         );
-        // gpui-base halves a disabled editor's text and placeholder inside its
-        // element, at once and with no state between; the field's own ink
-        // glides from one look to the other, and while gpui-base dims it is
-        // given twice the ink it shows, so the halving lands where the glide is.
         let ink = gpui_base::motion::transition(
             (motion_id, "ink"),
             if self.disabled { 0.5 } else { 1. },
@@ -323,9 +312,6 @@ impl RenderOnce for Input {
         let aria_label = self
             .aria_label
             .or_else(|| (!placeholder.is_empty()).then_some(placeholder));
-        // The selection's controls belong to the field the finger is in:
-        // a field that lost focus to another keeps its selection, as any
-        // input does, but not the handles and the menu over it.
         let touch_selection = if focused {
             render_touch_selection(&self.state, window, cx)
         } else {
@@ -393,8 +379,6 @@ impl RenderOnce for Input {
                 .when(!multi_line, |this| {
                     this.h(px(material::input_height(compact))).px(px(10.))
                 })
-                // Multi-line insets come from the editor paddings above; padding
-                // the container as well doubles them.
                 .when(multi_line, |this| {
                     this.h_auto()
                         .when_some(self.height, |this, height| this.h(height))
@@ -463,13 +447,7 @@ impl RenderOnce for Input {
                     .absolute()
                     .size_full(),
                 )
-                // The handles float above the field and the menu above the
-                // window; both are deferred, so they draw over the editor.
                 .children(touch_selection)
-                // The editor already moved the caret to the press; what the
-                // menu offers follows what the field can do right now, as the
-                // touch edit menu does, with items disabled rather than left
-                // out so the menu keeps one shape.
                 .context_menu(move |menu, _, cx| {
                     if disabled {
                         return menu;
@@ -556,7 +534,6 @@ impl RenderOnce for Textarea {
     }
 }
 
-/// The numeric form field; gpui-base owns stepping and keyboard handling.
 #[derive(IntoElement)]
 pub struct NumberInput {
     state: Entity<InputState>,

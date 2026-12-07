@@ -94,7 +94,6 @@ pub async fn list_models(
     .await
 }
 
-/// `initialize`'s `_meta.modelState`.
 fn catalog(init: &acp::InitializeResponse) -> Vec<ModelSpec> {
     let Some(state) = model_state(init) else {
         return Vec::new();
@@ -159,7 +158,6 @@ struct Prompts {
 struct Activity {
     /// Prompts the client queued, until they run.
     queued: HashSet<String>,
-    /// The running prompt the client sent.
     client: Option<String>,
     /// The running prompt Grok started itself; its turn has its id.
     agent: Option<String>,
@@ -168,7 +166,6 @@ struct Activity {
     /// later output as running updates and reports its end as the task's.
     backgrounded: HashMap<String, String>,
     background_tasks: usize,
-    /// The running background tasks as last listed.
     background_list: Vec<crate::BackgroundTask>,
     /// A drop to no background tasks, withheld while a sent turn is open:
     /// Grok follows that turn with one reporting the finished task, and the
@@ -182,14 +179,10 @@ impl Activity {
     }
 }
 
-/// What usage reporting needs to know about the session's models.
 #[derive(Default)]
 struct Models {
-    /// `totalContextTokens` by model id.
     windows: HashMap<String, u64>,
-    /// The model serving the session.
     current: Option<String>,
-    /// The latest model call's usage.
     last_call: Option<TokenUsage>,
 }
 
@@ -236,8 +229,6 @@ impl Grok {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// A background task ended: the call that started it settles with the
-    /// task's output and exit code.
     fn task_completed(&self, state: &mut State, params: &Value) -> Vec<AgentEvent> {
         let Some(task) = params.pointer("/update/task_snapshot") else {
             return Vec::new();
@@ -280,8 +271,6 @@ impl Grok {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// One model call's `response_completed` usage, whose `input_tokens`
-    /// excludes the cached prompt.
     fn call_usage(&self, usage: &Value) -> TokenUsage {
         let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
         let prompt = count("input_tokens")
@@ -301,8 +290,6 @@ impl Grok {
         usage
     }
 
-    /// A turn's end as `turn_completed` reports it: its stop reason, and the
-    /// turn's usage on top of its last model call's.
     fn reported_turn_end(&self, update: &Value) -> TurnEnd {
         let (status, message) = match update.get("stop_reason").and_then(Value::as_str) {
             Some("error") => (
@@ -339,7 +326,6 @@ impl Grok {
         }
     }
 
-    /// A running prompt the client did not queue opens a turn of its own.
     fn queue_changed(&self, state: &mut State, params: &Value) -> Vec<AgentEvent> {
         let mut activity = self.activity();
         for entry in params
@@ -394,7 +380,6 @@ impl Grok {
         Some(index)
     }
 
-    /// What rewinding to prompt `checkpoint_id` in `mode` would restore.
     async fn preview(
         &self,
         session: &Session,
@@ -455,8 +440,6 @@ impl Grok {
         };
         let recorded = self.prompts().texts.get(&index).cloned();
         if let (Some(preview), Some(text)) = (preview, recorded) {
-            // The picker's preview: the prompt's first line, cut at 60
-            // characters with "...".
             let stem = preview.strip_suffix("...").unwrap_or(preview).trim();
             if !text.contains(stem) {
                 return Err(RewindFailure::new(
@@ -498,8 +481,6 @@ impl Grok {
         Vec::new()
     }
 
-    /// The `session/prompt` result's `_meta`: the last model call's figures
-    /// (whose `totalTokens` is the context in use) and the turn's `usage`.
     fn turn_usage(&self, meta: &acp::Meta) -> TokenUsage {
         let count = |value: Option<&Value>| value.and_then(Value::as_u64);
         let mut models = self.models();
@@ -514,14 +495,12 @@ impl Grok {
             input_tokens: count(meta.get("inputTokens")),
             cached_input_tokens: count(meta.get("cachedReadTokens")),
             output_tokens: count(meta.get("outputTokens")),
-            // `/compact` reports 0: nothing has been measured since.
             used_tokens: count(meta.get("totalTokens")).filter(|tokens| *tokens > 0),
             context_window: models.window(),
             ..TokenUsage::default()
         }
     }
 
-    /// One `_x.ai/session_notification` update.
     fn session_notification(&self, state: &mut State, update: &Value) -> Vec<AgentEvent> {
         let count = |key: &str| update.get(key).and_then(Value::as_u64);
         match update.get("sessionUpdate").and_then(Value::as_str) {
@@ -529,7 +508,6 @@ impl Grok {
                 .get("usage")
                 .map(|usage| vec![AgentEvent::TokenUsage(self.call_usage(usage))])
                 .unwrap_or_default(),
-            // A request that failed for good ends the turn, which reports it.
             Some("retry_state")
                 if update.get("type").and_then(Value::as_str) == Some("retrying") =>
             {
@@ -622,7 +600,6 @@ impl Dialect for Grok {
 
     fn launch(&self, opts: &SessionOptions) -> Result<Launch, AgentError> {
         let program = crate::resolve_binary(opts.binary_path.as_deref(), "grok")?;
-        // Live switching through x.ai/yolo_mode_changed is unverified.
         let permission_mode = opts
             .option_selections
             .iter()
@@ -781,8 +758,6 @@ impl Dialect for Grok {
         state: &mut State,
         notification: acp::SessionNotification,
     ) -> Vec<AgentEvent> {
-        // `session/load` replays history flagged as such; tcode's own log is
-        // the conversation of record.
         let replayed = notification
             .meta
             .as_ref()
@@ -1090,7 +1065,6 @@ fn prepare_tool_update(update: &mut acp::ToolCallUpdate) -> Option<ShellResult> 
                 fields.status,
                 Some(acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed)
             );
-            // Running updates carry a placeholder exit code.
             let exit_code = fields
                 .raw_output
                 .as_ref()
@@ -1172,8 +1146,6 @@ async fn fork(
         .ok_or_else(|| AgentError::Protocol(format!("Grok's fork returned no session: {forked}")))
 }
 
-/// `_x.ai/session/fork`'s params: `source` copied into the same directory,
-/// up to the prompt `point` names.
 fn fork_params(
     source: &str,
     point: &ForkPoint,
@@ -1243,7 +1215,6 @@ async fn execute_rewind(
         .map_err(|err| RewindFailure::new(RewindFailureReason::Other, describe(&err)))
 }
 
-/// What a dry `_x.ai/rewind/execute` says a rewind would restore.
 fn dry_run(response: &Value) -> Result<RewindPreview, RewindFailure> {
     let conflicts: Vec<RewindConflict> = list(response, "conflicts")
         .filter_map(|conflict| {
@@ -1281,7 +1252,6 @@ fn dry_run(response: &Value) -> Result<RewindPreview, RewindFailure> {
     })
 }
 
-/// What a forced `_x.ai/rewind/execute` to `checkpoint_id` restored.
 fn rewound(
     response: &Value,
     checkpoint_id: &str,
@@ -1416,7 +1386,6 @@ mod tests {
 
     // Grok 1.0.46 sessions recorded on the wire in both directions
     // (provenance: `tests/fixtures/grok/README.md`).
-    /// A resumed session under AutoAcceptEdits.
     const RESUMED_TURN: &str = include_str!("../tests/fixtures/grok/resumed_turn.jsonl");
     /// A background task finishing during a sent turn, the turn Grok starts
     /// to report it, then another sent turn.
@@ -1478,7 +1447,6 @@ mod tests {
         events
     }
 
-    /// The client's answer to the agent's request `method` in a recording.
     fn exchange(fixture: &str, method: &str) -> (Value, Value) {
         let mut records = records(fixture);
         let (_, request) = records

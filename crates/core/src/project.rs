@@ -1,5 +1,3 @@
-//! Projects and session-index domain data.
-
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
@@ -11,16 +9,13 @@ use serde::{Deserialize, Serialize};
 use crate::settings::{ProjectSort, Settings, acp_color_key};
 use crate::settlement::AgentReport;
 
-/// A project groups sessions (threads) that share a working-directory root.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Project {
     pub id: String,
     pub name: String,
     pub root: PathBuf,
-    /// Host-owned scratch group, independent of the client filesystem.
     #[serde(default)]
     pub quick_chat: bool,
-    /// Host-owned image selected by the user; absent uses the project config's iconPath.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon_path: Option<PathBuf>,
     #[serde(default)]
@@ -29,8 +24,6 @@ pub struct Project {
 }
 
 impl Project {
-    /// Create a project rooted at `root`, deriving a display name from its
-    /// last path component (falling back to the full path).
     #[cfg(feature = "process")]
     pub fn from_root(root: PathBuf) -> Self {
         let name = project_name_from_root(&root);
@@ -46,7 +39,6 @@ impl Project {
     }
 }
 
-/// Derive a project display name from a directory path.
 pub fn project_name_from_root(root: &Path) -> String {
     root.file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -54,8 +46,6 @@ pub fn project_name_from_root(root: &Path) -> String {
         .unwrap_or_else(|| root.display().to_string())
 }
 
-/// `path` with its `old_root` prefix replaced by `new_root`; `None` when
-/// `path` is not under `old_root`.
 pub fn rebase_path(path: &Path, old_root: &Path, new_root: &Path) -> Option<PathBuf> {
     let rest = path.strip_prefix(old_root).ok()?;
     Some(if rest.as_os_str().is_empty() {
@@ -65,19 +55,13 @@ pub fn rebase_path(path: &Path, old_root: &Path, new_root: &Path) -> Option<Path
     })
 }
 
-/// Source checkout and branch of a session-owned worktree, used for cleanup.
-/// The session's `cwd` holds the worktree path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorktreeInfo {
-    /// The main project checkout the worktree was created from (its git root).
     pub root_project_path: PathBuf,
-    /// The base branch/ref the worktree was branched from.
     pub base: String,
-    /// The branch created for this worktree (`tcode/<session-id>`).
     pub branch: String,
 }
 
-/// A worktree a thread owns away from its `cwd` ([`SessionMeta::other_worktrees`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnedWorktree {
     pub path: PathBuf,
@@ -92,11 +76,9 @@ pub enum SettledOverride {
     Active,
 }
 
-/// The thread a fork or a branch was made from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForkOrigin {
     pub thread_id: String,
-    /// Its title then, which stands in once that thread is gone.
     pub title: String,
     /// The branch this thread went on in, by the token of the rewind that left
     /// it ([`agent::ForkPoint::Branch`]); no other thread may take it up.
@@ -104,7 +86,6 @@ pub struct ForkOrigin {
     pub branch: Option<String>,
 }
 
-/// `pending_fork` was a bool: a fork of the whole session.
 fn stored_pending_fork<'de, D>(deserializer: D) -> Result<Option<agent::ForkPoint>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -122,7 +103,6 @@ where
     })
 }
 
-/// Index entry describing one persisted session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionMeta {
     #[serde(
@@ -130,14 +110,10 @@ pub struct SessionMeta {
         deserialize_with = "crate::pull_request::drop_discovered_links"
     )]
     pub pull_requests: Vec<crate::pull_request::ThreadPullRequestLink>,
-    /// Interrupt pauses monitoring for the thread, including watches registered afterwards.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pull_request_watches_paused: bool,
-    /// Reviews being written in this thread, one per pull request it shows.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pull_request_reviews: Vec<crate::pull_request::PullRequestReviewDraft>,
-    /// Writes to the native stacks this thread shows that the host is running or could not
-    /// confirm.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pull_request_operations: Vec<crate::pull_request::PullRequestStackOperation>,
     pub id: String,
@@ -160,7 +136,6 @@ pub struct SessionMeta {
     /// legacy files (defaults to "not archived").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archived_at: Option<u64>,
-    /// Lifecycle timestamps are Unix seconds; activity in the event stream is Unix milliseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settled_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -169,7 +144,6 @@ pub struct SessionMeta {
     pub unsettled_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_settle_disabled_at: Option<u64>,
-    /// A pinned thread is exempt from automatic settlement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_at: Option<u64>,
     /// A fractional order key ([`crate::thread_sort::order_key_between`]); a
@@ -185,10 +159,6 @@ pub struct SessionMeta {
     /// worktree instead of the project checkout. Absent = local checkout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<WorktreeInfo>,
-    /// The other worktrees this thread owns: those Tcode created at the native
-    /// harness's request that `cwd` is not in now, and its own `worktree` while the
-    /// native session works elsewhere. Whichever of them `cwd` moves to becomes
-    /// `worktree`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub other_worktrees: Vec<OwnedWorktree>,
     #[serde(default)]
@@ -201,17 +171,12 @@ pub struct SessionMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub pending_fork: Option<agent::ForkPoint>,
-    /// The thread this one was made from, when it is a fork or a branch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fork_origin: Option<ForkOrigin>,
     /// The directory a move to another project took this thread from, until the next turn
     /// hands the conversation to a fresh provider session in `cwd`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_from: Option<PathBuf>,
-    /// The thread's conversation is in no session of its harness: Tcode rewound or forked
-    /// it for a harness that does neither ([`agent::Caps::relayed_history`]), or its session
-    /// could not be gone on in. The next message starts a session anew and hands it the
-    /// conversation so far.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub handoff_due: bool,
     /// The provider profile (a built-in one by its id) whose home holds this thread's native
@@ -225,7 +190,6 @@ pub struct SessionMeta {
     /// ("claude:<id>" / "codex:<id>"). Used to keep re-imports idempotent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imported_from: Option<String>,
-    /// Requested provider option values; absent choices use the descriptor default.
     #[serde(default)]
     pub option_selections: Vec<OptionSelection>,
     /// Which ACP agent this session runs (its registry id), when
@@ -233,16 +197,10 @@ pub struct SessionMeta {
     /// absent in every index file written before ACP existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acp_agent_id: Option<String>,
-    /// The collaboration the thread runs under, by its id in settings: its model is the collaboration's
-    /// decision model, told the collaboration through the provider's instruction channel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collaboration_id: Option<String>,
-    /// The model whose guide the user opened this thread to research: the thread alone is
-    /// given the tool that writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guide_for: Option<crate::collaboration::ModelRef>,
-    /// The thread that started this one as its subagent, or whose provider-native subagent
-    /// this mirrors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_session_id: Option<String>,
     /// Set when this session mirrors a provider-native subagent transcript.
@@ -250,8 +208,6 @@ pub struct SessionMeta {
     /// sessions are read-only: disabled composer, no provider process.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_subagent: Option<String>,
-    /// Set (unix secs) when this subagent was cancelled or archived unsettled: its result is
-    /// not delivered. A message admitted to it clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancelled_at: Option<u64>,
     /// The report this subagent owes its lead, opened by the lead's latest message. Absent
@@ -260,7 +216,6 @@ pub struct SessionMeta {
     pub expectation: Option<ChildExpectation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow_up: Option<crate::control::FollowUp>,
-    /// Parked (unix secs): set aside on purpose, exempt from automatic settlement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parked_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -271,28 +226,20 @@ pub struct SessionMeta {
     pub started_by: Option<crate::control::StartedBy>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub control_watches: Vec<crate::control::ControlWatch>,
-    /// The thread on another machine that started this one as its subagent. Unlike
-    /// `parent_session_id`, this thread is a root thread here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_parent: Option<crate::control::RemoteParent>,
-    /// The threads this one started on other machines of the group.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remote_children: Vec<crate::control::RemoteChild>,
-    /// What threads on other machines of the group asked to hear of this thread.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remote_watches: Vec<crate::control::RemoteWatch>,
     pub created_at: u64,
     pub updated_at: u64,
 }
 
-/// One report a dispatched child owes its lead (see [`AgentReport`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChildExpectation {
     pub state: AgentReport,
-    /// Unix seconds when the lead's message opened it.
     pub opened_at: u64,
-    /// The `report_result` tool-call item whose text was delivered for it, so
-    /// a later report in the same thread is recognised as an update.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered_item: Option<String>,
     /// Whether the child was already asked once to report after going quiet.
@@ -303,8 +250,6 @@ pub struct ChildExpectation {
     /// outlive the host, and the next start sends it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undelivered: Option<String>,
-    /// The id a lead on another machine of the group names `undelivered` by when its
-    /// harness has taken it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undelivered_id: Option<String>,
 }
@@ -323,8 +268,6 @@ impl ChildExpectation {
 }
 
 impl SessionMeta {
-    /// What this thread owes its lead; `None` for threads that are not
-    /// dispatched children and for children without an open expectation.
     pub fn report(&self) -> AgentReport {
         self.expectation
             .as_ref()
@@ -332,8 +275,6 @@ impl SessionMeta {
     }
 }
 
-/// An ephemeral index of the stored and live sessions using each path or branch.
-/// Two distinct owners suffice to answer sharing queries excluding the owner itself.
 pub struct WorktreeSharing<'a> {
     paths: HashMap<PathBuf, Vec<&'a SessionMeta>>,
     branches: HashMap<&'a str, Vec<&'a SessionMeta>>,
@@ -375,8 +316,6 @@ impl<'a> WorktreeSharing<'a> {
             .is_some_and(|worktree| self.is_used_elsewhere(meta, &meta.cwd, &worktree.branch))
     }
 
-    /// Whether a thread other than `owner` works in or owns the worktree at `path`
-    /// on `branch`.
     pub fn is_used_elsewhere(&self, owner: &SessionMeta, path: &Path, branch: &str) -> bool {
         self.paths
             .get(path)
@@ -410,13 +349,10 @@ impl SessionMeta {
         self.parent_session_id.is_some() || self.native_subagent.is_some()
     }
 
-    /// A subagent its lead started, as opposed to a provider-native subagent mirror.
     pub fn is_dispatched(&self) -> bool {
         self.parent_session_id.is_some() && self.native_subagent.is_none()
     }
 
-    /// A subagent its lead started, here or on another machine of the group: it owes that
-    /// lead its report.
     pub fn has_lead(&self) -> bool {
         self.is_dispatched() || self.remote_parent.is_some()
     }
@@ -427,9 +363,6 @@ impl SessionMeta {
         }
     }
 
-    /// Whether `other` works in the worktree this session owns. A fork keeps
-    /// the source's cwd without the `worktree` ownership marker, so the cwd
-    /// decides as well as the branch.
     pub fn shares_worktree_with(&self, other: &SessionMeta) -> bool {
         let Some(worktree) = &self.worktree else {
             return false;
@@ -549,7 +482,6 @@ pub fn descendant_session_ids<'a>(
     output
 }
 
-/// A project and its sessions, ready for the sidebar (newest activity first).
 #[derive(Debug, Clone)]
 pub struct ProjectGroup {
     pub project: Project,
@@ -583,7 +515,6 @@ pub fn group_sessions<'a>(
         .collect();
 
     match sort {
-        // Groups ordered by newest activity (falling back to project creation).
         ProjectSort::RecentActivity => groups.sort_by(|a, b| {
             let activity = |g: &ProjectGroup| {
                 g.sessions
@@ -595,7 +526,6 @@ pub fn group_sessions<'a>(
             };
             activity(b).cmp(&activity(a))
         }),
-        // Groups ordered by project name, case-insensitive A-Z.
         ProjectSort::NameAsc => {
             groups.sort_by(|a, b| {
                 a.project
@@ -623,7 +553,6 @@ pub struct IndexFile {
 /// each orphan session's cwd (deduped by root). Idempotent.
 #[cfg(feature = "process")]
 pub fn migrate_index(mut file: IndexFile) -> IndexFile {
-    // Map existing project roots to their ids so derived projects dedupe.
     let mut root_to_id: std::collections::HashMap<PathBuf, String> = file
         .projects
         .iter()
@@ -675,10 +604,8 @@ mod tests {
     fn provider_color_key_prefers_user_profile_then_acp_agent_then_builtin() {
         let mut meta = SessionMeta::new(ProviderKind::ClaudeCode, PathBuf::from("/x"), None);
         assert_eq!(meta.provider_color_key(), "claude");
-        // The built-in profile spelled out explicitly is still the built-in.
         meta.profile_id = Some("claude".into());
         assert_eq!(meta.provider_color_key(), "claude");
-        // A third-party endpoint is a different provider to the user.
         meta.profile_id = Some("work-claude".into());
         assert_eq!(meta.provider_color_key(), "work-claude");
 
@@ -753,13 +680,11 @@ mod tests {
         ];
 
         let groups = group_sessions(&projects, &sessions, ProjectSort::RecentActivity, |_| None);
-        // p-new (activity 100), p-old (activity 20), p-empty (created_at 15, no sessions).
         assert_eq!(groups[0].project.id, "p-new");
         assert_eq!(groups[1].project.id, "p-old");
         assert_eq!(groups[2].project.id, "p-empty");
         assert!(groups[2].sessions.is_empty());
 
-        // Name A-Z ordering ignores activity: Empty, New, Old (case-insensitive).
         let by_name = group_sessions(&projects, &sessions, ProjectSort::NameAsc, |_| None);
         assert_eq!(by_name[0].project.name, "Empty");
         assert_eq!(by_name[1].project.name, "New");

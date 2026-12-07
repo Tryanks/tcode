@@ -7,8 +7,6 @@ use tcode_protocol::{
     ProvidersStatus, ServerEvent, Topic, decode_client_line, encode_line,
 };
 
-/// A client attached to a host that holds `settings` and reports
-/// `providers` and `sessions`, as the host's messages would.
 struct Host {
     store: Entity<WorkspaceStore>,
     outgoing: async_channel::Receiver<String>,
@@ -437,8 +435,6 @@ fn states_show_as_banners_and_a_missing_cli_as_its_install(cx: &mut TestAppConte
     }
 }
 
-/// A field is saved the moment it is left, with no Save to press: the
-/// harness's binary as its own, an account's name as that account's.
 #[gpui::test]
 fn fields_are_saved_as_they_are_left(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -464,7 +460,6 @@ fn fields_are_saved_as_they_are_left(cx: &mut TestAppContext) {
         "ctrl-a"
     });
     cx.simulate_input("Office");
-    // Leaving the field by clicking elsewhere saves it too.
     let back = cx.debug_bounds("harness-back").unwrap();
     cx.simulate_click(back.center(), Modifiers::default());
     draw(cx);
@@ -484,8 +479,6 @@ fn fields_are_saved_as_they_are_left(cx: &mut TestAppContext) {
     );
 }
 
-/// Deleting an account says how many threads still run on it and which
-/// account they move to.
 #[gpui::test]
 fn deleting_an_account_counts_the_threads_that_move(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();

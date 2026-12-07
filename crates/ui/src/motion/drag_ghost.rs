@@ -34,11 +34,8 @@ use super::{
     keyed::{FlipBounds, flip_offset, gliding},
 };
 
-/// How long a ghost takes to lift off its row as a drag picks it up, and to
-/// settle into its slot as the drag drops it.
 const LIFTING: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a row drawn here takes to spring to a new place.
 const FLIP: std::time::Duration = std::time::Duration::from_millis(200);
 
 type Content = Rc<dyn Fn(f32, &mut Window, &mut App) -> AnyElement>;
@@ -123,9 +120,6 @@ pub(crate) fn land_in(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App)
     });
 }
 
-/// Where the row `key` is laid out, for the ghost to lift from and settle
-/// into: `element` is measured each frame it is drawn, and is hidden while
-/// its ghost is carried and fades in as the ghost settles into it.
 pub(crate) fn slot(
     key: impl Into<SharedString>,
     element: impl IntoElement,
@@ -155,8 +149,6 @@ pub(crate) fn slot(
     .into_any_element()
 }
 
-/// `el` with the shadow of a lifted surface, as far as `lift` has it off the
-/// page.
 pub(crate) fn lifted<E: Styled>(el: E, lift: f32) -> E {
     let mut el = el.shadow_lg();
     for shadow in el.style().box_shadow.iter_mut().flatten() {
@@ -172,29 +164,20 @@ fn host(window: &Window, cx: &App) -> Option<Entity<Layer>> {
         .upgrade()
 }
 
-/// Each window's ghosts, found without reading gpui-base's `Root` or the
-/// plugin that draws them. Root updates every plugin each time it renders,
-/// and is updated itself whenever one of them notifies; gpui-fast counts
-/// either as a change to what a view read, so a row that read them to find
-/// its slot would be drawn again with every frame of a tooltip or a toast.
 #[derive(Default)]
 struct Layers(HashMap<WindowId, WeakEntity<Layer>>);
 
 impl gpui::Global for Layers {}
 
-/// The overlay drawing a window's ghosts, over the window's other layers.
 pub(crate) struct DragGhosts {
     layer: Entity<Layer>,
     _layer_changed: Subscription,
 }
 
-/// The window's ghosts: the one being carried, and any still settling.
 struct Layer {
     ghosts: Vec<Ghost>,
     next: u64,
-    /// Every slot drawn last frame, in window coordinates.
     slots: FlipBounds,
-    /// The slots measured since the layer last rendered.
     seen: Rc<RefCell<HashSet<SharedString>>>,
 }
 
@@ -202,22 +185,17 @@ struct Ghost {
     id: u64,
     key: SharedString,
     content: Content,
-    /// Where the pointer holds the ghost, from its top left.
     grab: Point<Pixels>,
     width: Option<Pixels>,
     /// Where it was last drawn, before it rose.
     at: Point<Pixels>,
     flight: Flight,
-    /// Whether it has not been drawn yet, so it lifts from the page.
     fresh: bool,
-    /// The opacity it was last drawn at.
     shown: f32,
 }
 
 enum Flight {
     Carried,
-    /// Let go: on its way into `into`, or its row's slot when that is
-    /// `None`; `toward` is what it was headed for last frame, and where.
     Landing {
         into: Option<Bounds<Pixels>>,
         toward: Option<(Toward, Point<Pixels>)>,
@@ -228,7 +206,6 @@ enum Flight {
 enum Toward {
     Rect,
     Slot,
-    /// Its slot is not drawn, so it fades where it is.
     Here,
 }
 
@@ -242,8 +219,6 @@ impl Ghost {
         }
     }
 
-    /// How opaque its slot is drawn: hidden while it is carried, and taking
-    /// over from the ghost as it settles.
     fn cover(&self) -> f32 {
         match self.flight {
             Flight::Carried => 0.,
@@ -321,8 +296,6 @@ impl Layer {
             }
             let (at, shown, rest) = match &mut ghost.flight {
                 Flight::Carried => {
-                    // At rest from the start, so the jump on release is
-                    // travelled rather than adopted.
                     flip_offset(
                         super::Clock::Element,
                         child_id(&id, "flight"),
@@ -339,8 +312,6 @@ impl Layer {
                         (None, Some(slot)) => (Toward::Slot, slot.origin),
                         (None, None) => (Toward::Here, toward.map_or(ghost.at, |(_, last)| last)),
                     };
-                    // Wherever its target moves to, it travels there from
-                    // where it is.
                     let jump = toward.map_or(ghost.at, |(_, last)| last) - target;
                     *toward = Some((heading, target));
                     let offset = flip_offset(
@@ -351,9 +322,6 @@ impl Layer {
                         window,
                         cx,
                     );
-                    // Over its slot it hands over to the row in the second
-                    // half of its descent, by when it is nearly there;
-                    // elsewhere it fades as it goes.
                     let shown = match heading {
                         Toward::Slot => (lift.value * 2.).min(1.),
                         Toward::Rect | Toward::Here => lift.value,
@@ -397,8 +365,6 @@ impl Layer {
     }
 }
 
-/// A row's place, measured into the ghost layer's slots each frame it is
-/// laid out; the row itself is laid out as it would be without it.
 struct Slot {
     key: SharedString,
     slots: FlipBounds,

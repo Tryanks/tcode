@@ -1,8 +1,3 @@
-//! The preview windows: Tcode's embedded browser (`tcode_preview`) as the
-//! agent drove it — the page it opened, what it clicked, typed and pressed,
-//! the screenshot it took, the page's outline as a snapshot read it, and the
-//! script it evaluated beside the value it returned.
-
 use std::path::Path;
 
 use agent::ItemStatus;
@@ -24,7 +19,6 @@ struct Url<'a> {
     url: Option<&'a str>,
 }
 
-/// The element a call acts on: a snapshot's ref, or a CSS selector.
 #[derive(Deserialize)]
 struct Target<'a> {
     #[serde(default, borrow, rename = "ref")]
@@ -146,7 +140,6 @@ struct Preview<'a> {
     tool: Tool<'a>,
 }
 
-/// The page a status or snapshot reports, as JSON.
 fn page(output: &str) -> Option<Value> {
     serde_json::from_str::<Value>(output.trim())
         .ok()
@@ -160,7 +153,6 @@ fn text_of<'v>(value: &'v Value, key: &str) -> Option<&'v str> {
         .filter(|text| !text.trim().is_empty())
 }
 
-/// The page's title, else its URL.
 fn page_name(value: &Value) -> Option<String> {
     text_of(value, "title")
         .or_else(|| text_of(value, "url"))

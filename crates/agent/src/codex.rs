@@ -42,7 +42,6 @@ mod model_windows;
 pub(crate) mod plugins;
 pub use developer_instructions::PREVIEW_BROWSER_INSTRUCTIONS;
 
-/// The `additionalContext` key [`SessionOptions::instructions`] ride under.
 const INSTRUCTIONS_CONTEXT_KEY: &str = "tcode";
 
 /// The id of Codex's permission control ([`permission_control`]).
@@ -292,8 +291,6 @@ async fn request_rate_limits(
     wait_for_response(lines, id).await
 }
 
-/// Stop a server started for one request, and fold its death into the
-/// request's error.
 async fn finish_one_shot<T>(
     child: ProcessTree<Child>,
     stdin: BufWriter<ChildStdin>,
@@ -339,7 +336,6 @@ async fn initialize(
 // sessions or the history, which belong to the account they were made in.
 const INHERITED_CONFIG: [&str; 4] = ["config.toml", "AGENTS.md", "prompts", "skills"];
 
-/// Copy the user's configuration from one `CODEX_HOME` into another. Blocking.
 pub fn inherit_config(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut ancestors = std::collections::HashSet::new();
     INHERITED_CONFIG.iter().try_for_each(|name| {
@@ -413,7 +409,6 @@ async fn list_models_raw(
     }
 }
 
-/// Map one `model/list` entry to a [`ModelSpec`]; `None` for hidden models.
 fn map_model(model: &Value, windows: Option<&model_windows::ModelWindows>) -> Option<ModelSpec> {
     if model
         .get("hidden")
@@ -651,17 +646,13 @@ fn reasoning_effort_label(effort: &str) -> String {
     .to_owned()
 }
 
-/// Selected reasoning effort (option id `reasoningEffort`).
 fn codex_effort(selections: &[OptionSelection]) -> Option<String> {
     selection_str(selections, crate::EFFORT_OPTION_ID)
 }
 
-/// What `model/list` says of each model's reasoning effort (`v2/Model.ts`).
 #[derive(Default)]
 struct ModelEfforts {
-    /// Slug → its supported efforts and its default one.
     models: HashMap<String, (Vec<String>, String)>,
-    /// The slug the list marks `isDefault`.
     default_model: Option<String>,
 }
 
@@ -714,7 +705,6 @@ impl ModelEfforts {
     }
 }
 
-/// Selected service tier (option id `serviceTier`).
 fn codex_service_tier(selections: &[OptionSelection]) -> Option<String> {
     selection_str(selections, "serviceTier")
 }
@@ -732,7 +722,6 @@ fn thread_config(selections: &[OptionSelection]) -> Option<Value> {
 /// is not listed.
 const BACKGROUND_TERMINAL_TURN_END_READ: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// How often a thread with a running background terminal reads the list again.
 const BACKGROUND_TERMINAL_READ_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
 enum PendingRequest {
@@ -744,7 +733,6 @@ enum PendingRequest {
     TurnStart {
         permission: String,
         settings: Option<Value>,
-        /// The `cwd` the request carried.
         moved_to: Option<PathBuf>,
     },
     Interrupt,
@@ -761,17 +749,10 @@ enum PendingRequest {
     },
     InjectItems,
     Compact,
-    /// `thread/goal/set` or `thread/goal/clear`; the result arrives again as
-    /// `thread/goal/updated` / `thread/goal/cleared`.
     GoalChange,
-    /// `thread/goal/get` at startup: the snapshot a resumed thread pushes may
-    /// arrive while startup still waits for its own responses.
     GoalSnapshot,
-    /// [`SessionCommand::ReadAccountUsage`]: the result goes to its asker.
     AccountUsage(Sender<Result<Value, String>>),
     BackgroundTerminalList,
-    /// `thread/backgroundTerminals/terminate` or `clean`; either way the list
-    /// is read again.
     BackgroundTerminalStop {
         method: &'static str,
     },
@@ -782,7 +763,6 @@ struct PendingApproval {
     replies: HashMap<String, Value>,
     cancel_reply: Value,
     cancel_interrupt: Option<Value>,
-    /// The command or file change the approval would let run.
     item_id: Option<String>,
 }
 
@@ -797,7 +777,6 @@ struct ElicitField {
     kind: ElicitFieldKind,
     /// Listed in the schema's `required`.
     required: bool,
-    /// Display label → wire value for titled enums.
     values: HashMap<String, String>,
 }
 
@@ -821,17 +800,13 @@ struct Actor {
     events: Sender<AgentEvent>,
     thread_id: String,
     cwd: PathBuf,
-    /// The model turns run on, for `collaborationMode.settings.model`.
     model: String,
-    /// The model a session without a chosen one runs on.
     default_model: String,
-    /// Session reasoning effort (`reasoningEffort` selection), if any.
     effort: Option<String>,
     /// The effort Codex's configuration sets, if any: the thread's
     /// `reasoningEffort` as `thread/start`, `resume` or `fork` reported it.
     config_effort: Option<String>,
     model_efforts: ModelEfforts,
-    /// Session service tier (`serviceTier` selection), if any.
     service_tier: Option<String>,
     /// What the thread started with that only a new thread changes.
     thread_config: Option<Value>,
@@ -845,8 +820,6 @@ struct Actor {
     /// Pending `item/tool/requestUserInput` requests: canonical request_id → the
     /// server-to-client JSON-RPC id we must reply to.
     user_inputs: HashMap<String, Value>,
-    /// Pending `mcpServer/elicitation/request`s: canonical request_id → the
-    /// JSON-RPC id and field typing needed to rebuild a typed response.
     elicitations: HashMap<String, PendingElicitation>,
     /// Open `request_user_input_async` questions of the running turn, under
     /// the request id of the latest asking message. The model keeps working;
@@ -855,22 +828,15 @@ struct Actor {
     async_questions: Option<(String, Vec<UserInputQuestion>)>,
     items: HashMap<String, ThreadItem>,
     subagents: HashMap<String, CodexSubagent>,
-    /// Subagents a completed turn left running, reported as backgrounded.
     backgrounded_subagents: HashSet<String>,
     background_terminals: Vec<crate::BackgroundTask>,
-    /// The commands whose background terminals the user stopped.
     stopped_commands: HashSet<String>,
-    /// What was written to each running command's stdin since its last
-    /// finished line ([`typed_lines`]).
     terminal_input: HashMap<String, String>,
-    /// When to read the list again, while any terminal runs.
     background_terminal_read: Option<std::time::Instant>,
     /// Stable parent capsule for each provider-native child thread. Codex 0.150
     /// gives completion activities a fresh item id, so the activity id cannot
     /// be the lifecycle identity after spawn.
     subagent_parent_by_thread: HashMap<String, String>,
-    /// An activity item may come with both `item/started` and `item/completed`;
-    /// its provider identity keeps it to one canonical transition.
     seen_subagent_activities: HashSet<String>,
     usage_by_turn: HashMap<String, TokenUsage>,
     active_turn: Option<String>,
@@ -885,12 +851,10 @@ struct Actor {
     /// The directory [`SessionCommand::MoveTo`] named, sent as `turn/start.cwd`
     /// until Codex takes a turn there: the thread runs there from then on.
     moved_to: Option<PathBuf>,
-    /// [`SessionOptions::instructions`], sent as `turn/start.additionalContext`.
     instructions: Option<String>,
     /// A retry's `turn/start` with empty input is on its way: the turn it
     /// starts has no prompt to rewind to.
     continuing: bool,
-    /// Turns that continue a failed one rather than answer a prompt.
     continuations: HashSet<String>,
     /// The `summary` of each `configWarning`. Codex says each again to the
     /// thread as a `warning` with the same text (0.169.0), shown once.
@@ -1020,8 +984,6 @@ async fn run_actor(
     actor
         .emit_model_settings(&model, effort.as_deref(), reported_tier.as_deref())
         .await;
-    // Replace the composer's cached `/` + `$` menu data even when discovery is
-    // empty, so removed prompts/skills do not linger from a prior session.
     actor
         .events
         .emit(AgentEvent::ProviderCommands {
@@ -1229,8 +1191,6 @@ impl SessionActor for Actor {
                 answers,
             } => {
                 if let Some(json_rpc_id) = self.user_inputs.remove(&request_id) {
-                    // Native result shape: `{answers: {<qid>: {answers: [<strings>]}}}`
-                    // — a single string is wrapped into a 1-element array.
                     let mut wire_answers = serde_json::Map::new();
                     for (qid, value) in &answers {
                         wire_answers
@@ -1400,8 +1360,6 @@ impl SessionActor for Actor {
                 checkpoint_id,
                 mode: RewindMode::Conversation,
             } => {
-                // The server shuts the thread's runtime down first, which
-                // interrupts a running turn, and reloads it under the same id.
                 let params = json!({
                     "threadId": self.thread_id,
                     "beforeTurnId": checkpoint_id,
@@ -1422,7 +1380,6 @@ impl SessionActor for Actor {
                 }
                 Ok(())
             }
-            // Progress arrives as the `contextCompaction` item, mid-turn or on its own.
             SessionCommand::Compact => self.request(
                 "thread/compact/start",
                 json!({ "threadId": self.thread_id }),
@@ -1484,7 +1441,6 @@ impl SessionActor for Actor {
         self.background_terminal_read
     }
 
-    /// The actor loop calls this once [`Self::wake_at`] has come.
     async fn wake(&mut self) -> Result<(), String> {
         if self.background_terminal_read.take().is_some() {
             return self.read_background_terminals();
@@ -1524,10 +1480,6 @@ fn describe_child_failure(
     stderr_tail.append_to(message, "\nstderr:\n")
 }
 
-/// Fold the child's death into a startup error. Protocol errors and I/O
-/// errors (an EPIPE means the child died mid-handshake) both make the process
-/// itself the story; Spawn/Provider errors already carry their own
-/// explanation and pass through untouched.
 fn enrich_startup_error(
     err: AgentError,
     status: Option<std::process::ExitStatus>,
@@ -1558,7 +1510,6 @@ fn spawn_server(
     extra_args: &[String],
     launch_env: &LaunchEnv,
 ) -> Result<Spawned, AgentError> {
-    // Absolute path: bare names break once a child sets its own cwd.
     let binary = crate::resolve_binary(binary_path, "codex")?;
     let mut cmd = crate::process::harness_command(&binary);
     cmd.arg("app-server")
@@ -1566,8 +1517,6 @@ fn spawn_server(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // Per-provider environment (Settings → Harnesses): custom variables and the
-    // `CODEX_HOME` override (the account-scoped "shadow home", when set).
     for (key, value) in launch_env.pairs(ProviderKind::Codex) {
         cmd.env(key, value);
     }
@@ -1618,10 +1567,8 @@ struct OpenedThread {
     model: String,
     default_model: String,
     config_effort: Option<String>,
-    /// `serviceTier` as the answer gave it: the tier in effect, `None` for none.
     service_tier: Option<String>,
     model_efforts: ModelEfforts,
-    /// The models `model/list` offers the picker; `None` when it failed.
     models: Option<Vec<ModelSpec>>,
     next_id: i64,
     provider_commands: Vec<ProviderCommand>,
@@ -1765,7 +1712,6 @@ fn resume_thread_id(resume: &ResumeCursor) -> Result<&str, AgentError> {
     })
 }
 
-/// `thread/resume`, or `thread/fork` when the session forks the thread.
 fn resume_request(
     resume: &ResumeCursor,
     fork: Option<&ForkPoint>,
@@ -1837,8 +1783,6 @@ async fn request_codex_skills(
     Ok(parse_codex_skills(&result))
 }
 
-/// Flatten a `skills/list` response into `Skill`-kind [`ProviderCommand`]s
-/// (deduped by name, empty names dropped).
 fn parse_codex_skills(result: &Value) -> Vec<ProviderCommand> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
@@ -1960,11 +1904,6 @@ const STDOUT_CLOSED: &str = "codex stdout closed during startup";
 const EXITED: &str = "codex exited during startup";
 const EXITED_BEFORE_ANSWERING: &str = "codex exited before answering";
 
-/// The exit status of a child that `err` shows has closed its pipes: its
-/// stdout reached EOF, or writing to its stdin broke. It is exiting, and
-/// becomes waitable a moment later; waiting keeps `stop_child`'s kill from
-/// standing in for the status it exits with. A child any other failure
-/// leaves is still running, and `stop_child` stops it.
 async fn exit_status_once_gone(
     mut child: ProcessTree<Child>,
     err: &AgentError,
@@ -2052,7 +1991,6 @@ impl Actor {
         };
         let item = ThreadItem {
             id: id.into(),
-            // parent_item_id routes items to subagent mirrors; the reviewed action stays in this chat.
             parent_item_id: None,
             content: ItemContent::ToolCall {
                 image_reads: Vec::new(),
@@ -2134,9 +2072,6 @@ impl Actor {
             .await;
     }
 
-    /// A `thread/settings/updated` the thread's settings changed by: its
-    /// model, effort and tier here, its permissions by
-    /// [`Self::emit_permissions`].
     async fn emit_thread_settings(&mut self, settings: &Value) {
         let model = settings
             .get("model")
@@ -2426,7 +2361,6 @@ impl Actor {
                 self.finish_revert(checkpoint_id, &value).await;
                 return;
             }
-            // An experimental API: a build without it simply lists nothing.
             if let Some(PendingRequest::BackgroundTerminalList) = &pending {
                 match value.get("result") {
                     Some(result) => self.on_background_terminals(result).await,
@@ -2435,8 +2369,6 @@ impl Actor {
                 return;
             }
             if let Some(PendingRequest::GoalSnapshot) = &pending {
-                // A build without goals, or with the feature off, rejects the
-                // request; that is simply a thread without a goal.
                 match value.pointer("/result/goal") {
                     Some(goal) => {
                         self.events
@@ -2538,9 +2470,6 @@ impl Actor {
         }
     }
 
-    /// `thread/revert` answered. The reverted thread's runtime was shut down
-    /// and reloaded: a turn it interrupted is over even when its end was not
-    /// relayed, and the server cancelled the requests it had open.
     async fn finish_revert(&mut self, checkpoint_id: String, response: &Value) {
         let event = if let Some(error) = response.get("error") {
             AgentEvent::RewindFailed {
@@ -2672,9 +2601,6 @@ impl Actor {
         self.events.emit(event).await;
     }
 
-    /// `item/commandExecution/terminalInteraction`: what was written to a
-    /// running command's stdin. Each line it finishes joins the command's
-    /// `input`.
     async fn on_terminal_interaction(&mut self, params: &Value) {
         let (Some(item_id), Some(stdin)) = (
             params.get("itemId").and_then(Value::as_str),

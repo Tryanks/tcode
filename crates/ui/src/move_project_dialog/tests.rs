@@ -19,7 +19,6 @@ impl Render for Body {
     }
 }
 
-/// The machine that holds the project, answered by hand.
 struct Holder {
     link: tcode_client::HostLink,
     incoming: async_channel::Sender<String>,
@@ -132,8 +131,6 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
     crate::test_frames::draw_settled(cx);
 }
 
-/// A window over a store attached to the machine that holds the project
-/// "app".
 fn holder_window(
     cx: &mut TestAppContext,
 ) -> (Entity<WorkspaceStore>, Holder, &mut VisualTestContext) {
@@ -184,8 +181,6 @@ fn holder_window(
     (store, holder, cx)
 }
 
-/// Move goes to the machine that holds the project with the place typed and
-/// the ignored files as the box was left, to the machine chosen last.
 #[gpui::test]
 fn a_move_is_sent_to_the_holder_with_the_place_typed_and_the_box_as_left(cx: &mut TestAppContext) {
     let (store, holder, cx) = holder_window(cx);

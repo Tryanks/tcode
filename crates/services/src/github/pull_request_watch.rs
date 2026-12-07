@@ -1,5 +1,3 @@
-//! The reads a pull request watch makes: a batched fingerprint, the detail and the activity.
-
 use super::{
     GitHubApi, GitHubError, RequestOptions,
     api::{Authentication, RestRequest},
@@ -17,7 +15,6 @@ use tcode_core::{
     },
 };
 
-/// Past this many requests a list is reported incomplete rather than read on.
 const MAX_PAGES: usize = 10;
 const FINGERPRINT_BATCH: usize = 25;
 
@@ -57,8 +54,6 @@ fn repository_variables(key: &PullRequestKey) -> Result<BTreeMap<String, Value>,
     ]))
 }
 
-/// One fingerprint per key, read in batches of twenty-five per host. `Ok(None)` is a pull
-/// request the host gave no fingerprint for; it takes the reads gated by its sync snapshot.
 pub fn fingerprints(
     api: &GitHubApi,
     keys: &[PullRequestKey],
@@ -89,7 +84,6 @@ pub fn fingerprints(
     results
 }
 
-/// One answer per key: a pull request the batch could not read fails alone.
 fn read_fingerprints<'a>(
     api: &GitHubApi,
     host: &str,
@@ -202,11 +196,8 @@ fn decode_fingerprint(pr: &Value) -> Option<Fingerprint> {
     })
 }
 
-/// State, head, checks, mergeability and the authenticated account, in one point.
 pub fn detail(api: &GitHubApi, key: &PullRequestKey) -> Result<PullRequestWatchRead, GitHubError> {
     let options = options(api, &key.host, "PullRequestWatchDetail")?;
-    // GitHub Enterprise Server has no per-pull-request required flag, so nothing there is known
-    // to be required.
     let github_com = key.host == "github.com";
     let (required, rules) = if github_com {
         (
@@ -229,7 +220,6 @@ pub fn detail(api: &GitHubApi, key: &PullRequestKey) -> Result<PullRequestWatchR
         if pr.is_null() {
             return Err(GitHubError::NotFound);
         }
-        // A page of a newer head would mix two commits' checks.
         if let Some(first) = &first
             && first["repository"]["pullRequest"]["headRefOid"] != pr["headRefOid"]
         {
@@ -261,8 +251,6 @@ pub fn detail(api: &GitHubApi, key: &PullRequestKey) -> Result<PullRequestWatchR
         }
     };
     let base_branch = pr["baseRefName"].as_str().unwrap_or_default().to_owned();
-    // A list cut short could hide a pending check behind a passing gate; an empty one keeps
-    // what the agent was told.
     let mut checks = if complete {
         checks(&contexts)
     } else {
@@ -286,7 +274,6 @@ pub fn detail(api: &GitHubApi, key: &PullRequestKey) -> Result<PullRequestWatchR
         mergeability: match pr["mergeable"].as_str() {
             Some("MERGEABLE") => Mergeability::Clean,
             Some("CONFLICTING") => Mergeability::Conflicting,
-            // GitHub's word for a computation it has not finished.
             Some("UNKNOWN") => Mergeability::Pending,
             _ => Mergeability::Unknown,
         },
@@ -397,10 +384,6 @@ fn check_status(raw: &Value) -> CheckStatus {
     }
 }
 
-/// The contexts that speak for the head now. A check run from a workflow run that a newer run of
-/// the same workflow on the head superseded is dropped: the newer run's jobs that wait on others
-/// do not exist yet, and the older run's verdict on them (skipped on a draft, say) is not the
-/// workflow's current one.
 fn current(contexts: &[Value]) -> impl Iterator<Item = &Value> {
     let run = |raw: &Value| {
         let run = &raw["checkSuite"]["workflowRun"];
@@ -709,10 +692,6 @@ fn read_tail(
 mod tests {
     use super::*;
 
-    /// Status check rollup contexts as GitHub's GraphQL API returns them for the detail
-    /// selection. Shape: the `CheckRun` and `StatusContext` objects and the `CheckStatusState`,
-    /// `CheckConclusionState` and `StatusState` enums of docs.github.com/en/graphql/reference
-    /// (/checks and /commits). Content is invented.
     fn run(name: &str, run_number: i64, status: &str, conclusion: Option<&str>) -> Value {
         json!({
             "__typename": "CheckRun",
@@ -733,7 +712,6 @@ mod tests {
     #[test]
     fn checks_read_each_runs_status_and_a_rerun_speaks_for_its_workflow() {
         let contexts = [
-            // The first run of the workflow, superseded by the second.
             run("test", 1, "COMPLETED", Some("FAILURE")),
             run("lint", 1, "COMPLETED", Some("SUCCESS")),
             run("test", 2, "IN_PROGRESS", None),

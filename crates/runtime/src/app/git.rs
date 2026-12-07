@@ -49,7 +49,6 @@ impl AppState {
         });
     }
 
-    /// The active session's current branch (for the commit dialog header).
     pub(crate) fn git_branch_name(&self, target_id: &str) -> Option<String> {
         self.git_status
             .get(target_id)
@@ -82,14 +81,6 @@ impl AppState {
         })
     }
 
-    /// Run a resolved git quick-action in the background, tracking progress in a
-    /// single toast (running → success/error with the command output as the
-    /// error detail). Refreshes the git status + branch label on completion.
-    ///
-    /// `message` is the commit message (commit actions); `included` the checked
-    /// file subset (`None` = all); `feature_branch` the safeguard's new branch.
-    /// The returned channel carries the same outcome as the toast: git's output
-    /// or the failure detail.
     pub fn run_git_action(
         &mut self,
         target_id: &str,

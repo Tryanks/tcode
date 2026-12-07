@@ -1,8 +1,3 @@
-//! The window-level image viewer: one image on a host-filling dialog, zoomed
-//! and panned by wheel, trackpad, pinch, drag, touch, keyboard and a toolbar.
-//! Shared by the composer's pending strip, sent-message thumbnails, Markdown
-//! images and image-link badges.
-
 use std::time::Duration;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
@@ -26,39 +21,29 @@ use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 actions!(image_viewer, [ZoomIn, ZoomOut, ZoomToFit, ActualSize]);
 
 const CONTEXT: &str = "ImageViewer";
 
-/// Zoom gained by one wheel notch, one key press or one toolbar press.
 const ZOOM_STEP: f32 = 1.25;
-/// What one wheel notch reports when a wheel reports pixels, as browsers do.
 const WHEEL_NOTCH: Pixels = px(100.);
-/// The pixel delta that zooms by a factor of e when a pinch arrives as a
-/// Control-wheel, the encoding browsers give trackpad pinches.
 const PINCH_PIXELS: Pixels = px(100.);
 /// A pan's momentum carries no touch phase; scrolls arriving closer together
 /// than this after the pan's fingers lifted still belong to it.
 const MOMENTUM_GAP: Duration = Duration::from_millis(100);
-/// Zoom relative to the fitted size past which zooming stops. The image's
-/// own size stays reachable even when that lies further out.
 const MAX_ZOOM: f32 = 8.;
-/// What one wheel line is worth when a line delta pans.
 const WHEEL_LINE: Pixels = px(20.);
 /// Pointer travel before a press is a drag rather than the click it began as.
 const DRAG_SLOP: Pixels = px(4.);
 const STAGE_MARGIN: Pixels = px(16.);
 
-/// What the stage shows while it has no image to show.
 #[derive(Clone, PartialEq)]
 enum Placeholder {
     Message(SharedString),
@@ -159,9 +144,6 @@ pub(crate) fn open(
     focus.focus(window, cx);
 }
 
-/// What an image draws when it has no preview to show; the viewer it still opens reads the
-/// original. `caption` names the action on tiles large enough for text, and `framed` gives
-/// the placeholder its own surface where nothing behind the image draws one.
 pub(crate) fn unpreviewed(
     caption: bool,
     framed: bool,
@@ -195,8 +177,6 @@ pub(crate) fn unpreviewed(
     }
 }
 
-/// Where the image sits: its zoom relative to the fitted size, where 1 fits
-/// the stage, and the pan of its centre from the stage centre.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Placement {
     zoom: f32,
@@ -222,8 +202,6 @@ impl Interpolate for Placement {
     }
 }
 
-/// A scroll gesture delimited by touch phases: a trackpad, or fingers on a
-/// touch screen.
 #[derive(Clone, Copy)]
 enum Pan {
     Touching,
@@ -246,13 +224,7 @@ pub(crate) struct ImageViewer {
     placement: Placement,
     drag: Option<Drag>,
     pan: Option<Pan>,
-    /// Keys, buttons and double-clicks glide to their placement; wheel,
-    /// pinch and drag track the pointer.
     animate: bool,
-    /// The last frame's geometry, so pointer input resolves against what was
-    /// drawn: the stage is the whole dialog host, the frame is the area a
-    /// fitted image fills, and `natural` is the decoded image's own size, or
-    /// the original's while a preview stands in for it.
     stage: Bounds<Pixels>,
     frame: Size<Pixels>,
     natural: Option<Size<Pixels>>,
@@ -261,8 +233,6 @@ pub(crate) struct ImageViewer {
     failed: bool,
     target: Option<(ImageHost, tcode_protocol::OriginalTarget)>,
     remote_progress: bool,
-    /// The preview the original replaced, and when: it stays under the
-    /// original while the original fades in over it.
     replaced: Option<(ImageSource, Instant)>,
     original_state: Option<OriginalState>,
     transfer: Option<gpui::Task<()>>,
@@ -388,9 +358,6 @@ impl ImageViewer {
         }));
     }
 
-    /// The scale at which the image fits the frame. A smaller image is shown
-    /// at its own size rather than enlarged, except a preview of an original
-    /// whose size is not known yet, which stands in at the frame's size.
     fn fit_scale(&self) -> Option<f32> {
         let natural = self.natural?;
         if natural.width <= Pixels::ZERO
@@ -412,7 +379,6 @@ impl ImageViewer {
         )
     }
 
-    /// The zoom that shows the image at its own size.
     fn actual_zoom(&self) -> f32 {
         self.fit_scale().map_or(1., |fit| 1. / fit)
     }
@@ -432,8 +398,6 @@ impl ImageViewer {
         })
     }
 
-    /// The zoom kept in range, and the image kept covering the stage on each
-    /// axis where it is larger and centred on each where it is not.
     fn clamped(&self, placement: Placement) -> Placement {
         let zoom = placement.zoom.clamp(1., self.max_zoom());
         let centred = Placement {
@@ -467,8 +431,6 @@ impl ImageViewer {
         cx.notify();
     }
 
-    /// Zoom to `zoom` keeping the image point under `anchor` where it is,
-    /// as far as the clamp allows.
     fn zoom_to(&mut self, zoom: f32, anchor: Point<Pixels>, animate: bool, cx: &mut Context<Self>) {
         let zoom = zoom.clamp(1., self.max_zoom());
         let ratio = zoom / self.placement.zoom;
@@ -549,9 +511,6 @@ impl ImageViewer {
         }
     }
 
-    /// A trackpad or touch pan moves the image; any other scroll is a wheel,
-    /// and zooms about the pointer, as does a scroll with Control or the
-    /// platform modifier held, as browsers do.
     fn scrolled(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         self.pan = match (event.touch_phase, self.pan) {
@@ -607,8 +566,6 @@ impl Render for ImageViewer {
             origin: Point::default(),
             size: viewport,
         };
-        // The frame is centred on the stage, so the band the toolbar takes
-        // above it is mirrored below.
         let band = insets.top.max(insets.bottom)
             + px(crate::material::bar_height(
                 crate::material::Bar::Strip,
@@ -635,7 +592,6 @@ impl Render for ImageViewer {
         let pannable = self.pannable();
         let muted = cx.theme().muted_foreground;
 
-        // The image fades in once it has decoded, over what stood in for it.
         let arrived = transition(
             "image-viewer-arrived",
             if image.is_some() { 1. } else { 0. },
@@ -643,7 +599,6 @@ impl Render for ImageViewer {
             window,
             cx,
         );
-        // The original fades in over the preview it replaces, in its place.
         let now = cx.background_executor().now();
         let swapped = match &self.replaced {
             Some((_, at)) if !cx.reduce_motion() => {
@@ -858,7 +813,6 @@ impl Render for ImageViewer {
             .on_click(cx.listener(|this, _, _, cx| this.step(1. / ZOOM_STEP, cx))),
         )
         .child(
-            // Fixed so the zoom controls hold still as the percentage changes.
             div()
                 .w(px(48.))
                 .text_center()
@@ -962,9 +916,6 @@ mod tests {
             .expect("the viewer shows its image")
     }
 
-    /// An original's bytes replace its preview: the decoded original, smaller
-    /// than the frame, is shown at its own size, which neither the preview at
-    /// its own size nor the preview standing in at the frame's size has.
     #[gpui::test]
     fn a_delivered_original_replaces_its_preview(cx: &mut TestAppContext) {
         use tcode_client::original::{

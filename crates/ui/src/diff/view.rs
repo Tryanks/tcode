@@ -1,6 +1,3 @@
-//! The right-side diff panel view: scope controls, virtualized unified/split
-//! lists, expandable gaps, and line-anchored review comments.
-
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -50,16 +47,13 @@ use tcode_core::{
 };
 use tcode_protocol::{GitDiffResult, GitDiffScope, GitFileText};
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// The widest the chip naming an agent whose panel is shown grows.
 const SUBJECT_WIDEST: f32 = 180.;
 
 /// A diff view toggle. The compact toolbar reaches these through its overflow
@@ -98,11 +92,8 @@ struct RenderFileContext<'a> {
 /// now was read to rebuild both sides of the diff, and that did not work.
 #[derive(Debug, Clone)]
 enum NoContext {
-    /// The host could not read the file, in its words.
     Unreadable(String),
-    /// The file is not UTF-8 text.
     NotText,
-    /// The file as it is now does not match the diff.
     Changed,
 }
 
@@ -173,8 +164,6 @@ fn render_file(
     (file, no_context)
 }
 
-/// Cache of rendered files, invalidated when the session, selected turn, or
-/// theme brightness changes (highlight colors are theme-resolved).
 struct DiffCache {
     session: String,
     scope: DiffScope,
@@ -183,7 +172,6 @@ struct DiffCache {
     ignore_ws: bool,
     show_invisibles: bool,
     list: DiffList,
-    /// Each changed file as it was read now, by path.
     fallback_texts: HashMap<String, Result<String, NoContext>>,
     /// Why each file of `list`, by position, shows no lines around its hunks.
     no_context: Vec<Option<NoContext>>,
@@ -243,13 +231,9 @@ struct GitPreviewOptions {
 pub struct DiffPanel {
     workspace_store: Entity<WorkspaceStore>,
     window_state: Entity<WindowState>,
-    /// The thread the drawer shows, which the pane tells it.
     session_id: Option<String>,
-    /// The thread the pane shows, where the panel shows an agent beside it.
     lead: Option<String>,
-    /// Whether the panel's pane reaches the window's top right corner.
     at_window_corner: bool,
-    /// The Plan/Tasks tab content (the other tab in this right panel).
     plan: Entity<PlanPanel>,
     pull_requests: Entity<crate::pull_requests::PullRequestsPanel>,
     agents: Entity<AgentsPanel>,
@@ -263,8 +247,6 @@ pub struct DiffPanel {
     render_loading_key: Option<RenderKey>,
     comment_input: Option<Entity<InputState>>,
     observed_review_comments: Vec<ReviewComment>,
-    /// The panel's size-class motion: the window draws the panel as a wide
-    /// tab or a compact page, under different parents.
     motion: crate::motion::owned::Owned,
     /// Whether the tab strip last measured too narrow for its labels; only
     /// its layout knows, and its prepaint writes it here.
@@ -331,8 +313,6 @@ impl DiffPanel {
         panel
     }
 
-    /// Hold the thread's review comments, which every row the panel draws
-    /// reads, and lay the rows out again when they change.
     fn sync_review_comments(&mut self, cx: &App) {
         let comments = self
             .workspace_store
@@ -345,7 +325,6 @@ impl DiffPanel {
         }
     }
 
-    /// Show the tabs of `session_id`'s thread, or none.
     pub(crate) fn set_session(this: &Entity<Self>, session_id: Option<String>, cx: &mut App) {
         if this.read(cx).session_id == session_id {
             return;
@@ -398,8 +377,6 @@ impl DiffPanel {
         });
     }
 
-    /// Keep the panel's motion in `scene`, the right panel's: what it shows
-    /// is what the tabs show.
     pub(crate) fn share_scene(&mut self, scene: &crate::motion::Epoch, cx: &mut Context<Self>) {
         self.motion = crate::motion::owned::Owned::in_scene(scene);
         self.pull_requests
@@ -415,12 +392,6 @@ impl DiffPanel {
             + 1
     }
 
-    /// Let go of what was built to draw the diffs — the host's answer, the
-    /// rendered and highlighted files — and of the pull requests' rendered
-    /// pages, once the right panel has taken the panel down. The scope, base
-    /// and options chosen, and a comment being written, stay; the next draw
-    /// reads and renders again. A read or render under way lands nowhere:
-    /// its key is no longer the one awaited.
     pub(crate) fn release(&mut self, cx: &mut Context<Self>) {
         self.cache = None;
         self.git_preview = None;
@@ -692,8 +663,6 @@ impl DiffPanel {
         .detach();
     }
 
-    /// Rebuild the rendered-file cache when its key (session / turn / theme)
-    /// changed. Returns whether there is anything to show.
     fn ensure_cache(&mut self, cx: &mut Context<Self>) -> bool {
         let pending_focus = self
             .workspace_store
@@ -937,7 +906,6 @@ impl DiffPanel {
         });
         let tab_icons = self.tab_icons.clone();
         let panel = cx.entity_id();
-        // Whose panel it is, where it shows an agent's.
         let subject = {
             let store = self.workspace_store.read(cx);
             self.lead
@@ -979,8 +947,6 @@ impl DiffPanel {
                     window.on_next_frame(move |_, cx| cx.notify(panel));
                 }
                 let shown = measured.unwrap_or(narrow);
-                // The bar leaving is drawn first, under the one coming in,
-                // and takes no clicks.
                 let layers = match icons {
                     Some(icons) if shown => vec![(false, 1. - icons), (true, icons)],
                     Some(icons) => vec![(true, icons), (false, 1. - icons)],
@@ -1048,7 +1014,6 @@ impl DiffPanel {
                 window,
                 cx,
             )))
-            // Right icon cluster: expand toggle, a layout no-op, close.
             .child(
                 material::toolbar_icon_button(
                     "diff-expand",
@@ -1087,13 +1052,10 @@ impl DiffPanel {
                     });
                 }),
             )
-            // Last child: the panel's own actions keep their places to its left.
             .children(hosts_caption.then(|| window_caption::caption_controls(window, cx)))
             .into_any_element()
     }
 
-    /// Whether this panel is drawn as a compact page rather than the wide
-    /// layout's right column.
     fn compact(&self, cx: &App) -> bool {
         self.window_state.read(cx).compact
     }
@@ -1133,8 +1095,6 @@ impl DiffPanel {
         cx.notify();
     }
 
-    /// The file's absolute path: the rendered path is relative to the
-    /// workspace for display.
     fn absolute_file_path(&self, file: &RenderedFile, cx: &App) -> String {
         let path = Path::new(&file.path);
         if path.is_absolute() {
@@ -1293,13 +1253,10 @@ impl DiffPanel {
                         .id("diff-turn-list")
                         .role(Role::Menu)
                         .aria_label(crate::tr!("diff.scope_menu"))
-                        // A popover sizes to its content; the turn list is virtual,
-                        // so the menu's extent is fixed here and it scrolls past it.
                         .min_w(px(190.))
                         .max_h(px(320.))
                         .pt_1()
                         .px_1()
-                        // The last turn row carries its gap.
                         .pb(if turn_rows.is_some() {
                             cx.theme().tokens.spacing.xxs
                         } else {
@@ -1415,13 +1372,10 @@ impl DiffPanel {
                                 },
                             )
                             .width_from_row(widest)
-                            // A popover sizes to its content; the branch list
-                            // is virtual, so its extent is fixed here.
                             .min_w(px(180.))
                             .max_h(px(280.))
                             .pt_1()
                             .px_1()
-                            // The last row carries its gap.
                             .pb(if branch_count == 0 {
                                 cx.theme().tokens.spacing.xs
                             } else {
@@ -1431,20 +1385,19 @@ impl DiffPanel {
                 })
                 .into_any_element()
         };
-        // The base picker fades in beside the scope picker when Branch is chosen, and out.
-        let base_selector = crate::motion::Sampled::new(move |window, cx| {
-            match crate::motion::shown(
-                "diff-base-selector",
-                branch_scope.then_some(()),
-                SHOW,
-                window,
-                cx,
-            ) {
-                Some(shown) => shown.fade(base_selector),
-                // Out of flow, so an absent picker takes no gap in the toolbar.
-                None => div().absolute().into_any_element(),
-            }
-        });
+        let base_selector =
+            crate::motion::Sampled::new(move |window, cx| {
+                match crate::motion::shown(
+                    "diff-base-selector",
+                    branch_scope.then_some(()),
+                    SHOW,
+                    window,
+                    cx,
+                ) {
+                    Some(shown) => shown.fade(base_selector),
+                    None => div().absolute().into_any_element(),
+                }
+            });
 
         let store = self.workspace_store.read(cx);
         let wrap_on = store.diff_word_wrap_for(self.session_id.as_deref());
@@ -1618,7 +1571,6 @@ impl DiffPanel {
         cx.notify();
     }
 
-    /// The diff, cross-fading over the Loading line it replaces.
     fn render_body(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let loading = self.cache.is_none()
             && (self.loading_key.is_some() || self.render_loading_key.is_some());
@@ -1671,9 +1623,6 @@ impl DiffPanel {
             let wrap = store.diff_word_wrap_for(self.session_id.as_deref());
             render_list(self, "diff-body", split, wrap, window, cx)
         };
-        // A compact page holds its content clear of the window edges; the code
-        // itself still scrolls sideways *inside* that inset rather than running
-        // off the page.
         let mut content = v_flex()
             .size_full()
             .min_h_0()
@@ -1694,12 +1643,10 @@ impl DiffPanel {
             .git_preview
             .as_ref()
             .filter(|preview| preview.session == cache.session && preview.scope == cache.scope);
-        // The truncated and error notices fold in under the diff and out when they clear.
         let truncated = preview
             .is_some_and(|preview| preview.result.truncated)
             .then(|| crate::tr!("diff.truncated").into_owned());
         let error = preview.and_then(|preview| preview.result.error.clone());
-        // A turn's changes as the provider attributed them; commands may have written others.
         let partial = match cache.scope {
             DiffScope::Turn(turn) => self
                 .workspace_store
@@ -1762,8 +1709,6 @@ impl DiffPanel {
                     .relative()
                     .font_family(cx.theme().font_family.clone())
                     .text_token(&cx.theme().tokens.typography.xs)
-                    // The comment's accent rail; no owner draws an accent edge
-                    // on a card.
                     .child(
                         div()
                             .absolute()
@@ -1843,9 +1788,6 @@ impl DiffPanel {
     }
 }
 
-/// One item of the scope and base pickers: a menu item that marks the chosen
-/// scope. These pickers are virtual lists inside a `Popover`, which
-/// `PopupMenu` does not host, so the item is drawn on the menu's frame.
 fn menu_row(
     id: gpui::ElementId,
     label: gpui::SharedString,
@@ -2032,8 +1974,6 @@ impl Render for DiffPanel {
         // expand / split / close cluster are wide-layout affordances, so the
         // whole strip stays unbuilt rather than being drawn and ignored.
         let compact = self.compact(cx);
-        // The strip folds away as the window turns compact and back as it
-        // turns wide.
         let strip = self
             .motion
             .swap("tab-strip", usize::from(!compact), 2, CHANGE, window, cx);

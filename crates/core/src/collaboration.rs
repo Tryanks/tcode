@@ -1,31 +1,23 @@
-//! Collaborations: a decision model and the collaborator models it starts as subagents, each
-//! under a mandate the user wrote. A thread that runs under a collaboration is told it
-//! through its provider's instruction channel ([`brief`]).
-
 use agent::{EFFORT_OPTION_ID, ProviderKind};
 use serde::{Deserialize, Serialize};
 
 use crate::settings::{Settings, provider_key};
 
-/// One model on one account.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ModelRef {
     pub provider: ProviderKind,
-    /// `None` on the provider's built-in profile, as on a thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
     pub model: String,
 }
 
 impl ModelRef {
-    /// The profile the model runs on, a built-in one by its id.
     pub fn profile(&self) -> &str {
         self.profile_id
             .as_deref()
             .unwrap_or_else(|| Settings::builtin_profile_id(self.provider))
     }
 
-    /// Whether a thread set up as `provider`, `profile_id` and `model` runs this model.
     pub fn is(&self, provider: ProviderKind, profile_id: Option<&str>, model: &str) -> bool {
         self.provider == provider
             && self.profile()
@@ -34,26 +26,18 @@ impl ModelRef {
     }
 }
 
-/// A collaborator: a model the decision model starts as a subagent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CollaborationMember {
     pub id: String,
     #[serde(flatten)]
     pub model: ModelRef,
-    /// The work it is given in this collaboration.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub mandate: String,
-    /// The reasoning efforts it may be started at, of those its model takes: one fixes
-    /// the effort, several leave the choice among them to the decision model, and none
-    /// leaves the effort to the model.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub efforts: Vec<String>,
 }
 
 impl CollaborationMember {
-    /// The effort a start naming `asked` runs at: `asked` where the collaboration
-    /// allows it, the one effort it allows when none was asked for, and nothing where
-    /// it leaves the effort to the model. `Err` holds the efforts to choose from.
     pub fn effort<'a>(&'a self, asked: Option<&'a str>) -> Result<Option<&'a str>, &'a [String]> {
         match (self.efforts.as_slice(), asked) {
             ([], asked) => Ok(asked),
@@ -70,43 +54,31 @@ impl CollaborationMember {
 pub struct Collaboration {
     pub id: String,
     pub name: String,
-    /// The decision model: the one a thread under the collaboration runs on.
     pub lead: ModelRef,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub lead_mandate: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub members: Vec<CollaborationMember>,
-    /// The model picker lists it among the favorites too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub favorite: bool,
 }
 
-/// How a model is best used, whatever collaboration it works in: what it is good and bad
-/// at, how to brief it, which options to start it with. One per model; a decision model is
-/// given the guide of each of its collaborators.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelGuide {
     #[serde(flatten)]
     pub model: ModelRef,
-    /// Empty while the thread that was asked for it has not written it yet.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
-    /// The thread that researched it, or was asked to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<String>,
-    /// When that thread wrote it (unix seconds).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub researched_at: Option<u64>,
 }
 
-/// The mandates a collaboration is written from: the decision model's, which a new
-/// collaboration starts with, and those a collaborator can be given. They ship with the
-/// app and can be fetched anew from the repository; a newer file by `updated_at` wins.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Templates {
     pub version: u64,
-    /// An ISO date, compared as text.
     pub updated_at: String,
     pub lead: String,
     pub roles: Vec<RoleTemplate>,
@@ -120,7 +92,6 @@ pub struct RoleTemplate {
 
 const BUNDLED_TEMPLATES: &str = include_str!("../../../assets/collaborations/templates.json");
 
-/// Where the newest templates are published.
 pub const TEMPLATES_URL: &str =
     "https://raw.githubusercontent.com/Tryanks/tcode/main/assets/collaborations/templates.json";
 
@@ -150,10 +121,6 @@ impl Templates {
 
 const BRIEF: &str = include_str!("../../../assets/collaborations/brief.md");
 
-/// What a thread under `collaboration` is told, through its provider's instruction
-/// channel. `names` gives a model's display name and its account's, `guide` what is known
-/// of how the model is best used, and `default_mandate` is the decision model's where the
-/// user wrote none.
 pub fn brief(
     collaboration: &Collaboration,
     default_mandate: &str,
@@ -218,9 +185,6 @@ pub fn brief(
         .replacen("{members}", &members, 1)
 }
 
-/// What a thread is asked so that it researches `model` and writes its guide: a message
-/// the user reads, may change, and sends. `model_name` and `account` are the model's and
-/// its account's names as the user sees them.
 pub fn research_prompt(model: &ModelRef, model_name: &str, account: &str) -> String {
     format!(
         "Research how the model {model_name} (id `{model_id}`, run through {harness} on the account {account}) is best used, and write its guide for Tcode.\n\n\
@@ -238,7 +202,6 @@ pub fn research_prompt(model: &ModelRef, model_name: &str, account: &str) -> Str
 mod tests {
     use super::*;
 
-    /// The collaborations a settings file holds are read as written.
     #[test]
     fn a_stored_collaboration_reads_back() {
         let stored = serde_json::json!([{
@@ -258,7 +221,6 @@ mod tests {
         assert_eq!(serde_json::to_value(&collaborations).unwrap(), stored);
     }
 
-    /// The templates that ship with the app are a file this build reads.
     #[test]
     fn the_bundled_templates_are_read() {
         let templates = Templates::bundled();

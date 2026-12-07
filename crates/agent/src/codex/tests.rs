@@ -36,8 +36,6 @@ fn a_question_is_what_it_asked_and_the_answers_by_its_id() {
     assert!(questions[0].answers.is_empty());
 }
 
-/// A `CODEX_HOME` the user set in the profile's environment is where the
-/// CLI keeps its sign-in and sessions, so it is where Tcode reads them.
 #[test]
 fn home_dir_follows_a_configured_codex_home() {
     let launch_env = LaunchEnv {
@@ -261,7 +259,6 @@ fn permission_profile_list_uses_cwd_and_preserves_availability() {
                 })
             );
             assert!(selected.unavailable.is_some());
-            // The model, effort and tier the notification also carries.
             while events.try_recv().is_ok() {}
         }
         let _ = actor.child.kill();
@@ -769,7 +766,6 @@ fn a_move_rides_turn_start_until_codex_starts_a_turn_there() {
                 })
                 .await
                 .unwrap();
-            // A refused request's failure reports come first.
             while !matches!(events.try_recv().unwrap(), AgentEvent::TurnAccepted { .. }) {}
             sent(actor).await
         };
@@ -953,7 +949,6 @@ fn child_thread_items_route_to_known_or_synthetic_parent() {
                 "codex-subagent:thread_child"
             };
             for method in ["item/started", "item/updated", "item/completed"] {
-                // An id that collides with its parent's does not take the parent's content.
                 actor.handle_line(&json!({"method":method, "params":{
                         "threadId":"thread_child", "item":{"type":"agentMessage", "id":"spawn", "text":"child reply"}
                     }}).to_string()).await;
@@ -1087,7 +1082,6 @@ fn async_question_answers_steer_the_running_turn_with_codex_reply_envelope() {
                     .to_string(),
                 )
                 .await;
-        // The listing text is not an answer; the transcript keeps the call.
         assert!(matches!(
             events.try_recv().unwrap(),
             AgentEvent::ItemCompleted(ThreadItem {
@@ -1167,7 +1161,6 @@ fn async_question_answers_steer_the_running_turn_with_codex_reply_envelope() {
             AgentEvent::SteerAccepted { ref request_id } if request_id == "codex-question-reply-call_q"
         ));
 
-        // Questions still open when the turn ends can no longer be answered.
         actor
                 .handle_line(&json!({"method":"item/completed","params":{"threadId":"thread-1","item":{
                     "type":"agentMessage","id":"call_r","text":"Later?","questions":[{"title":"Later?"}]
@@ -1359,10 +1352,6 @@ fn steer_after_turn_completed_is_rejected_by_request_id() {
     });
 }
 
-/// A `turn/start` the runtime already accepted but the server rejects gets
-/// a synthesized failed completion: no `turn/started` will ever follow, so
-/// without it the runtime's turn flag (and the sidebar's "Working" state)
-/// would stay set forever.
 #[test]
 fn rejected_turn_start_synthesizes_failed_completion() {
     smol::block_on(async {
@@ -1546,8 +1535,6 @@ fn hidden_model_is_skipped_and_fast_tiers_say_so() {
         None,
     )
     .unwrap();
-    // Empty reasoning efforts → no reasoning descriptor: serviceTier, then
-    // a contextWindow selector without presets (no cached windows).
     assert_eq!(spec.options.len(), 2);
     match &spec.options[0] {
         OptionDescriptor::Select {
@@ -1643,7 +1630,6 @@ fn startup_failure_reports_exit_status_and_stderr_tail() {
     let message = smol::block_on(list_models(
         Some(PathBuf::from("/bin/cat")),
         LaunchEnv {
-            // `cat` words its error in the user's language.
             env: vec![("LC_ALL".into(), "C".into())],
             home: None,
         },
@@ -1659,9 +1645,6 @@ fn startup_failure_reports_exit_status_and_stderr_tail() {
     assert!(message.contains("exit status: 1"), "{message}");
 }
 
-/// A running app-server answers a usage read itself:
-/// `account/rateLimits/read` goes out on the live connection and its
-/// result reaches the asker, so no second server is started for it.
 #[test]
 fn a_usage_read_asks_the_running_app_server() {
     smol::block_on(async {
@@ -1869,7 +1852,6 @@ fn a_new_model_and_effort_go_out_with_the_next_turn() {
         assert_eq!(params["effort"], "high");
         assert_eq!(params["serviceTier"], "fast");
 
-        // A context window is thread config, fixed when the thread starts.
         actor
             .handle_command(SessionCommand::ApplySettings {
                 model: Some("gpt-5.4".into()),
@@ -2379,10 +2361,6 @@ fn root_thread_activity_is_not_a_subagent() {
     });
 }
 
-/// MCP results in the shape the app-server sends them (each `result` as
-/// Tcode stores it, the image a 1x1 JPEG): the timeline keeps the text
-/// the model read and moves image parts into `image_reads`, typed by their
-/// bytes, whatever the tool.
 #[test]
 fn mcp_results_keep_their_text_and_move_images_into_image_reads() {
     smol::block_on(async {
@@ -2652,9 +2630,6 @@ fn maps_reasoning_and_user_text() {
     assert!(
         matches!(reasoning.content, ItemContent::Reasoning { ref text } if text == "summary\ndetail")
     );
-    // Provider-echoed user messages are suppressed: the app synthesizes the
-    // canonical UserMessage at send time, so mapping one here yields None
-    // (no duplicate user bubble on replay/live).
     assert!(
             map_item(&json!({"type":"userMessage","id":"u1","content":[{"type":"text","text":"hello"},{"type":"image","url":"x"}]}))
                 .is_none()
@@ -2665,7 +2640,6 @@ fn maps_reasoning_and_user_text() {
 fn request_user_input_maps_questions_and_answer_wire_shape() {
     smol::block_on(async {
         let (mut actor, events) = test_actor();
-        // A question without options or a header is kept (options: []).
         actor
             .handle_line(
                 &json!({
@@ -2716,7 +2690,6 @@ fn request_user_input_maps_questions_and_answer_wire_shape() {
             other => panic!("expected UserInputRequested, got {other:?}"),
         }
 
-        // Answer: single string wraps into a 1-element array under {answers}.
         let mut answers = serde_json::Map::new();
         answers.insert("os".into(), json!("macOS"));
         answers.insert("free".into(), json!(["a", "b"]));

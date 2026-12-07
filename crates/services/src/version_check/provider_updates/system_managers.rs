@@ -110,8 +110,6 @@ async fn linux(ctx: &Context<'_>) -> Option<Installation> {
             && let Some(output) = ctx.probe.output(&query).await
             && let Some(package) = debian_owner(&output, path)
         {
-            // APT's policy candidate does not account for dpkg selections. An
-            // explicit install can override a hold, so require an unheld install.
             let selection = ctx.command(
                 "dpkg-query",
                 &[
@@ -160,7 +158,6 @@ async fn linux(ctx: &Context<'_>) -> Option<Installation> {
             && let Some(output) = ctx.probe.output(&query).await
             && single_package(&output).is_some()
         {
-            // Pacman upgrades may require a full system upgrade or an AUR helper.
             return Some(ctx.managed(InstallSource::System, None));
         }
         if let Some(query) = ctx.command("apk", &["info", "--who-owns", "--quiet", "--", path])
@@ -367,8 +364,6 @@ async fn winget(ctx: &Context<'_>) -> Option<Installation> {
         {
             continue;
         }
-        // Portable installs keep an installation database beside their files.
-        // Also require the exact registered ID; a matching app name is insufficient.
         let query = ctx.command(
             "winget",
             &[

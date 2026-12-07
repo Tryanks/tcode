@@ -17,7 +17,6 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
     let mut pending: HashMap<String, (usize, TranscriptCall)> = HashMap::new();
     let mut first_ts = None;
     let mut last_ts = None;
-    // The last record of each kind wins; an empty one clears it.
     let mut titles = HashMap::<&str, Option<String>>::new();
     let mut next_id = 0_u64;
 
@@ -205,7 +204,6 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
     })
 }
 
-/// A conversation row: what the transcript chains by `uuid` and `parentUuid`.
 fn is_row(value: &Value) -> bool {
     matches!(
         value.get("type").and_then(Value::as_str),
@@ -330,7 +328,6 @@ fn user_text(text: String) -> Vec<ItemContent> {
         .collect()
 }
 
-/// The trimmed text between `<tag>` and `</tag>`.
 fn tagged<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
     let open = format!("<{tag}>");
     let start = text.find(&open)? + open.len();
@@ -347,11 +344,7 @@ fn user_message(text: String) -> ItemContent {
 
 enum UserBlock<'a> {
     Text(String),
-    /// A `tool_result` block, answering the call its `tool_use_id` names.
-    ToolResult {
-        id: &'a str,
-        block: &'a Value,
-    },
+    ToolResult { id: &'a str, block: &'a Value },
 }
 
 fn content_blocks(content: &Value) -> Vec<UserBlock<'_>> {

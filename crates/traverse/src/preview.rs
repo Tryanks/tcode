@@ -1,9 +1,3 @@
-//! Browser-owned local endpoints that stand in for services on the paired
-//! machine. Each accepted loopback connection becomes one Preview tunnel on
-//! the attachment's Traverse connection: the machine dials the requested
-//! `host:port` itself, so a dev server bound to its loopback is reachable and
-//! nothing here rewrites page URLs. Listeners and their connections run on
-//! the Traverse runtime and end when their owner is dropped.
 use std::{
     collections::HashMap,
     io,
@@ -29,9 +23,6 @@ use crate::{
     runtime::runtime,
 };
 
-/// One attachment's paired machine and the tunnels to it. Updating it
-/// retains browser loopback addresses and history and retires connections
-/// made for the old address.
 #[derive(Clone)]
 pub struct PreviewEndpoint {
     current: Arc<Mutex<PreviewConnection>>,
@@ -56,7 +47,6 @@ impl PreviewConnection {
         }
     }
 
-    /// Open a tunnel to `host:port`, wording a failure for the panel.
     async fn tunnel(&self, host: &str, port: u16) -> io::Result<Tunnel> {
         let target = StreamTarget::Tcp {
             host: host.to_owned(),
@@ -82,9 +72,6 @@ impl PreviewConnection {
     }
 }
 
-/// The loopback bridge address a native browser engine is configured with.
-/// The paired connection itself is the authority; the bridge asks for no
-/// proxy credentials.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProxyEntry {
     pub origin: String,
@@ -118,8 +105,6 @@ impl PreviewEndpoint {
     }
 }
 
-/// A runtime task that ends with its handle, as do the tasks it spawned
-/// into its own [`JoinSet`].
 struct Task(tokio::task::JoinHandle<()>);
 
 impl Task {
@@ -170,8 +155,6 @@ struct Route {
     _listeners: Vec<Task>,
 }
 
-/// One browser's mapping identity and local socket lifetime. Public/LAN URLs
-/// remain direct on the viewer. This is not a general browser-network proxy.
 pub struct PreviewRoutes {
     host: PreviewEndpoint,
     routes: HashMap<String, Route>,
@@ -194,8 +177,6 @@ impl PreviewRoutes {
         }
     }
 
-    /// Explicit user/tool intent always names a remote endpoint, even when its
-    /// port happens to equal an already allocated viewing port.
     pub fn navigate(&mut self, intent: &str) -> Result<String, String> {
         *self.error.lock().unwrap() = None;
         self.current = Some(intent.into());
@@ -229,8 +210,6 @@ impl PreviewRoutes {
             return actual.into();
         };
         let mut url = Url::parse(actual).unwrap();
-        // A TCP route can be reused under another scheme, whose default port
-        // need not match the scheme that first allocated it.
         let _ = url.set_port(route.remote.port_or_known_default());
         url.into()
     }
@@ -320,7 +299,6 @@ impl PreviewRoutes {
         .then(|| message.clone())
     }
 
-    /// The owning UI consumes wakeups; error details remain in this owner.
     pub fn changes(&self) -> async_channel::Receiver<()> {
         self.changes.clone()
     }
@@ -416,7 +394,6 @@ where
     .map(|_| ())
 }
 
-/// Copy up to `limit` bytes from a runtime socket into a tunnel's write half.
 async fn copy_to_tunnel<R, W>(reader: &mut R, writer: &mut W, limit: u64) -> io::Result<()>
 where
     R: AsyncRead + Unpin,
@@ -487,7 +464,6 @@ impl NativeProxy {
         &self.origin
     }
 
-    /// What the browser engine is configured with.
     pub fn entry(&self) -> ProxyEntry {
         ProxyEntry {
             origin: self.origin.clone(),
@@ -495,7 +471,6 @@ impl NativeProxy {
     }
 }
 
-/// Hop-by-hop headers the proxy consumes rather than forwards.
 fn hop_by_hop(name: &str, nominated: &str) -> bool {
     matches!(
         name,

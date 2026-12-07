@@ -66,8 +66,6 @@ fn wire(events: &[AgentEvent]) -> Vec<Value> {
         .collect()
 }
 
-/// The events a turn's bookkeeping adds around its items, and the
-/// actor's side effects, left out.
 fn items_only(out: Vec<Value>) -> Vec<Value> {
     out.into_iter()
         .filter(|out| {
@@ -120,7 +118,6 @@ fn a_read_is_the_lines_it_read_from_where_it_began() {
             Some("fn main() {\n}".into()),
         )
     );
-    // A page laid out any other way is the call's output as written.
     let past_the_end = "Read file src/lib.rs, lines 90-90 (offset 95 is past the end; the file has 90 lines)\n90: }";
     assert_eq!(
         tool_family(
@@ -555,7 +552,6 @@ fn an_mcp_call_names_its_server_and_tool_and_carries_its_text_and_images() {
     );
 }
 
-/// The approval card shows the command of the call that asks.
 #[test]
 fn a_permission_request_shows_the_command_it_would_run() {
     let mut mapper = Mapper::new("ses_root".into(), Vec::new(), HashMap::new());

@@ -77,8 +77,6 @@ impl<M: InputModeKind> InputHandler for ConfiguredInput<M> {
     fn paste(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut App) {
         #[cfg(target_os = "ios")]
         {
-            // gpui-base's InputHandler uses ordinary typing replacement for
-            // paste. Its Paste action owns atomic undo and selection semantics.
             let focus = self.entity.read(cx).focus_handle(cx);
             if !focus.is_focused(window) {
                 return;

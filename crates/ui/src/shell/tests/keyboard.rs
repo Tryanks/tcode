@@ -19,7 +19,6 @@ fn navigation_dismisses_mobile_keyboards_but_preserves_explicit_editing_focus(
         cx.simulate_click(card.center(), gpui::Modifiers::default());
         draw(cx);
     };
-    // The host answers the thread shown, so its composer is drawn.
     let show = |id: &str, cx: &mut VisualTestContext| {
         store.update(cx, |store, cx| store.show_thread(id.into(), cx));
         serve_thread(&host, id);
@@ -129,7 +128,6 @@ fn keyboard_cover_changes_keep_editor_focus_until_explicit_dismissal(cx: &mut Te
     draw(cx);
     crate::test_frames::occlude(cx, gpui::Edges::default());
     draw(cx);
-    // Hardware input hides the software keyboard without ending editing.
     cx.simulate_input("keyboard draft");
     let card = cx
         .debug_bounds("composer-card")
@@ -139,7 +137,6 @@ fn keyboard_cover_changes_keep_editor_focus_until_explicit_dismissal(cx: &mut Te
         gpui::Modifiers::default(),
     );
     draw(cx);
-    // A tap on the blank timeline dismisses editing.
     cx.simulate_input(" and more");
     let _ = sent(&host);
     cx.simulate_click(card.center(), gpui::Modifiers::default());
@@ -171,7 +168,6 @@ fn a_subagent_thread_composer_is_its_settings_read_only(cx: &mut TestAppContext)
         shell.update(cx, |shell, cx| shell.go(Destination::Thread, cx));
         crate::test_frames::draw_settled(cx);
     };
-    // A software keyboard waits for an explicit tap on the composer.
     let tap_field = |cx: &mut VisualTestContext| {
         let card = cx.debug_bounds("composer-card").expect("parent composer");
         cx.simulate_click(
@@ -249,10 +245,6 @@ fn a_subagent_thread_composer_is_its_settings_read_only(cx: &mut TestAppContext)
     );
 }
 
-/// A desktop pane whose field has the keyboard turning to a subagent's
-/// thread: the keyboard stays in the pane, on the settings row, where a
-/// key types nothing and sends nothing; back on the lead, the field has
-/// it again and types.
 #[gpui::test]
 fn a_subagent_thread_keeps_the_keyboard_in_its_pane(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -493,17 +485,12 @@ fn timeline_selection_copies_without_focusing_the_composer(cx: &mut TestAppConte
     );
 }
 
-/// Text being selected holds still under the pointer while a reply
-/// streams in below it: the transcript stops following the tail for as
-/// long as the button is held, so what the drag ends on is what the
-/// pointer is over, not what has scrolled under it since the press.
 #[gpui::test]
 fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams(
     cx: &mut TestAppContext,
 ) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, host, cx) = mount(cx);
-    // The streamed text lands at once, and the tail follows it there.
     cx.update(|window, cx| {
         window.activate_window();
         cx.set_reduce_motion(true);
@@ -599,7 +586,6 @@ fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams(
     });
     cx.simulate_resize(size(px(1200.), px(680.)));
     draw(cx);
-    // The finished answer's second paragraph, its first line.
     let text = cx
         .debug_bounds("markdown-block-1")
         .expect("the finished answer's paragraph");
@@ -609,7 +595,6 @@ fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams(
         gpui::point(text.left() + px(2.), line),
         gpui::point(text.left() + px(70.), line),
     );
-    // What a copy takes, or None when it takes nothing.
     let copy = |cx: &mut VisualTestContext| {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
         cx.simulate_keystrokes(if cfg!(target_os = "macos") {
@@ -622,7 +607,6 @@ fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams(
             .and_then(|item| item.text())
             .filter(|text| !text.is_empty())
     };
-    // The same drag with nothing arriving: what the pointer passes over.
     cx.simulate_mouse_down(from, MouseButton::Left, none);
     draw(cx);
     cx.simulate_mouse_move(to, Some(MouseButton::Left), none);
@@ -635,7 +619,6 @@ fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams(
     cx.simulate_mouse_down(from, MouseButton::Left, none);
     draw(cx);
     for step in 1..=8 {
-        // Lines of the streaming answer arrive with each frame.
         send_events(
             &host,
             vec![(
@@ -684,11 +667,6 @@ fn a_click_in_the_thread_pane_focuses_the_composer_only_on_desktop(cx: &mut Test
     }
 }
 
-/// A control the keyboard is on keeps it when its view is drawn under a
-/// new parent: a command's header in the left of two panes, as the pane
-/// is zoomed over the column, back, and as the tablet window turns
-/// compact. The turn runs, so its working indicator would keep the
-/// window drawing; with motion reduced it rests.
 #[gpui::test]
 fn a_focused_control_keeps_the_keyboard_through_a_zoom_and_a_compact_flip(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -696,14 +674,12 @@ fn a_focused_control_keeps_the_keyboard_through_a_zoom_and_a_compact_flip(cx: &m
     cx.update(|_, cx| cx.set_reduce_motion(true));
     serve_running_command(&host);
     crate::test_frames::draw_settled(cx);
-    // Shut, the command's header is the timeline's last control.
     click_command(cx);
     cx.simulate_keystrokes("secondary-d");
     crate::test_frames::draw_settled(cx);
     cx.simulate_keystrokes("secondary-alt-left");
     crate::test_frames::draw_settled(cx);
     let _ = sent(&host);
-    // Back from the composer to the header, as Shift-Tab takes it.
     cx.update(|window, cx| window.focus_prev(cx));
     cx.simulate_keystrokes("shift");
     crate::test_frames::draw_settled(cx);
@@ -728,7 +704,6 @@ fn a_focused_control_keeps_the_keyboard_through_a_zoom_and_a_compact_flip(cx: &m
     assert!(cx.debug_bounds("zoomed-pane").is_none());
     still("back in its slot", cx);
 
-    // A tablet's window, at a width that turns compact.
     as_mobile(cx);
     cx.simulate_resize(size(px(899.), px(800.)));
     crate::test_frames::draw_settled(cx);
@@ -736,11 +711,6 @@ fn a_focused_control_keeps_the_keyboard_through_a_zoom_and_a_compact_flip(cx: &m
     still("compact", cx);
 }
 
-/// A question taller than what a software keyboard leaves of a phone's
-/// thread page: the answer field being typed in is brought into view above
-/// the keyboard, in the panels over the card, and the card stays on screen
-/// under it. An answer of several lines is shown whole, and stays in view
-/// as it grows. The turn runs, so motion is reduced and the window rests.
 #[gpui::test]
 fn a_question_answer_field_stays_above_the_keyboard(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -782,7 +752,6 @@ fn a_question_answer_field_stays_above_the_keyboard(cx: &mut TestAppContext) {
     let field = bounds("ui-custom-answer", cx);
     cx.simulate_click(field.center(), gpui::Modifiers::default());
     draw(cx);
-    // The status bar and the keyboard cover the window.
     crate::test_frames::occlude(
         cx,
         gpui::Edges {

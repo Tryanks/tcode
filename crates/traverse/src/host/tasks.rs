@@ -31,7 +31,6 @@ struct Inner {
     next: AtomicU64,
     /// Every task holds a clone, dropped after the task's own future.
     alive: Mutex<Option<async_channel::Sender<()>>>,
-    /// Closed once the last clone of `alive` is gone.
     gone: async_channel::Receiver<()>,
 }
 
@@ -71,7 +70,6 @@ impl Tasks {
                 running.insert(key, handle.clone());
             }
             Some(_) => {}
-            // Shutdown began meanwhile; it waits for this one all the same.
             None => handle.abort(),
         }
         Some(handle)

@@ -81,9 +81,6 @@ fn only_a_new_item_publishes_a_threads_latest_activity() {
     );
 }
 
-/// A native subagent's work lands in its mirror, so that is the thread whose
-/// activity tells it; the lead's own entry stays with the spawn it started.
-/// When the subagent ends so does what it was doing.
 #[test]
 fn a_native_subagents_activity_is_published_on_its_mirror() {
     use tcode_core::session::LatestActivity;
@@ -254,8 +251,6 @@ fn a_native_subagents_request_is_named_on_its_lead_until_answered() {
     cx.run_until_seen(|view| view.activity("lead").unwrap().asking.is_empty());
 }
 
-/// A log whose turn a dead host left open still folds to a running timeline,
-/// but nothing is running it, so the thread reports no activity.
 #[test]
 fn a_turn_left_open_in_the_log_reports_no_activity() {
     let cx = &mut TestAppContext::default();
@@ -410,8 +405,6 @@ fn provider_native_subagent_events_create_and_feed_read_only_mirror_session() {
         }) if summary == "routing verified"
     )));
 
-    // The completion named no model or effort; the mirror keeps the ones it
-    // last named, and its transcript is its own.
     let cx = &mut TestAppContext::default();
     let (state, _providers) = played_host(cx, &test_store);
     state.subscribe(cx, Topic::Index);
@@ -652,7 +645,6 @@ fn nested_subagent_items_open_a_titled_mirror_under_the_child_mirror_and_close_i
             )
     }));
 
-    // Launched in the background, it is the child's background work.
     provider.play([AgentEvent::ItemBackgrounded {
         item_id: "toolu_grandchild".into(),
         parent_item_id: Some("toolu_child".into()),
@@ -701,7 +693,6 @@ fn nested_subagent_items_open_a_titled_mirror_under_the_child_mirror_and_close_i
         "the root session owns only the child it spawned"
     );
 
-    // The grandchild's terminal snapshot travels as child content too.
     provider.play([
         AgentEvent::ItemUpdated(subagent_item(
             "toolu_grandchild",
@@ -740,8 +731,6 @@ fn nested_subagent_items_open_a_titled_mirror_under_the_child_mirror_and_close_i
         .collect::<Vec<_>>();
     assert_eq!(parent_items, ["toolu_child"]);
 
-    // A second nested spawn is still running when the root process closes:
-    // it belongs to that process, so it ends with it.
     provider.play([
         AgentEvent::ItemStarted(subagent_item(
             "toolu_grandchild_2",
@@ -894,9 +883,6 @@ fn loading_a_mirror_with_an_open_turn_and_no_live_parent_ends_it() {
     assert!(!cx.seen().status("mirror").activity.turn_running);
 }
 
-/// A live parent whose turn has ended keeps its provider process while a
-/// provider-native subagent mirror is still running, and reaps normally once
-/// that subagent finishes.
 #[test]
 fn running_native_subagent_holds_idle_reap_until_done() {
     let cx = &mut TestAppContext::default();
@@ -936,7 +922,6 @@ fn running_native_subagent_holds_idle_reap_until_done() {
         "parent provider must stay alive while its native subagent runs"
     );
 
-    // Once the subagent completes, the idle grace starts and reaps the process.
     provider.play([AgentEvent::ItemCompleted(subagent_item(
         "call_sub",
         None,

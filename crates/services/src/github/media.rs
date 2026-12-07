@@ -1,7 +1,3 @@
-//! Media a pull request's conversation points at on GitHub's own hosts. In a private repository
-//! GitHub answers an unauthenticated request for one with 404, so the host reads it with the
-//! github.com credential and hands back bounded bytes.
-
 use super::{GitHubApi, GitHubError};
 use crate::forge::http::text;
 use std::{
@@ -24,7 +20,6 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a client may reuse the bytes before asking again.
 const EXPIRY: Duration = Duration::from_secs(3600);
 
-/// How the host reads a URL a pull request names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MediaSource {
     /// An upload, a legacy upload or a repository file, which a private repository serves only
@@ -45,8 +40,6 @@ impl MediaSource {
     }
 }
 
-/// The URL to read for `source`, or `None` when it is not media on GitHub's own hosts. Port,
-/// userinfo and fragment say nothing about which bytes GitHub serves.
 pub fn classify(source: &str) -> Option<MediaSource> {
     let url = Url::parse(source).ok()?;
     if url.scheme() != "https" {
@@ -118,8 +111,6 @@ pub(crate) fn media_type(value: &str) -> Option<String> {
     .then_some(value)
 }
 
-/// The raw host labels every committed binary `application/octet-stream`, so the name decides
-/// those.
 pub(crate) fn type_from_name(url: &Url) -> Option<&'static str> {
     let name = url.path_segments()?.next_back()?.to_ascii_lowercase();
     Some(match name.rsplit_once('.')?.1 {
@@ -161,8 +152,6 @@ pub(super) fn fetch(
     validator: Option<&str>,
 ) -> Result<PullRequestMedia, GitHubError> {
     let mut target = source.url().clone();
-    // Without a github.com credential a public asset still loads, and a private one fails as
-    // it does in a browser that is not signed in.
     let token = matches!(source, MediaSource::Credentialed(_))
         .then(|| api.credentials().get("github.com").ok())
         .flatten()
@@ -184,7 +173,6 @@ pub(super) fn fetch(
             if let (true, Some(token)) = (credentialed, &token) {
                 request = request.header("Authorization", format!("Bearer {token}"));
             }
-            // An entity tag is quoted; anything else is the Last-Modified date it came from.
             if let Some(validator) = validator {
                 let header = if validator.starts_with('"') || validator.starts_with("W/") {
                     "If-None-Match"
@@ -212,7 +200,6 @@ pub(super) fn fetch(
                 300..=303 | 305..=399 => {}
                 _ => break 'hops response,
             }
-            // A chain this long is not GitHub answering with bytes.
             let next = text(&response, "location")
                 .and_then(|location| target.join(location).ok())
                 .filter(|next| next.scheme() == "https" && hop < MAX_REDIRECTS)

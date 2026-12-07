@@ -57,8 +57,6 @@ impl Mapper {
                             .and_then(Value::as_str)
                             .or_else(|| delta.get("text").and_then(Value::as_str)),
                     ),
-                    // input_json_delta and friends: tool input is reconstructed
-                    // from the (complete) `assistant` message instead.
                     _ => return Vec::new(),
                 };
                 let text = match text {
@@ -241,9 +239,6 @@ impl Mapper {
                         .and_then(Value::as_str)
                         .or_else(|| block.get("text").and_then(Value::as_str))
                         .unwrap_or("");
-                    // The CLI redacts thinking content in this line even when it
-                    // streamed the deltas; completing with "" would blank the
-                    // reasoning the user just watched arrive.
                     let content = if text.trim().is_empty() {
                         None
                     } else if narration.contains(&(offset as u64)) {
@@ -306,7 +301,6 @@ impl Mapper {
             .to_string();
         let input = block.get("input").cloned().unwrap_or_else(|| json!({}));
 
-        // TodoWrite drives the structured plan/task sidebar, not the timeline.
         if is_todo_tool(&name) {
             if let Some(steps) = todo_plan(&name, &input) {
                 return vec![AgentEvent::PlanUpdated {

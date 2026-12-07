@@ -30,24 +30,14 @@ use gpui::{
     InspectorElementId, LayoutId, Pixels, SharedString, Window, point, px, size,
 };
 
-/// How tall a body that scrolls stays, at least, while the cards share a
-/// rail too short for them all: about three rows.
 pub(super) const MIN_BODY: Pixels = px(72.);
 
-/// One card of the stack.
 pub(super) struct StackCard {
-    /// The card's surface, laid out at the card's height.
     pub(super) chrome: AnyElement,
     pub(super) header: AnyElement,
-    /// The body's scroll region, laid out at the height the card is given.
     pub(super) body: Option<AnyElement>,
-    /// Whether the body holds content of its own height rather than rows
-    /// to scroll through: it gives up none of it to the other cards.
     pub(super) rigid: bool,
-    /// Rows the body shows as many of as fit, counting the rest, rather
-    /// than scrolling through them.
     pub(super) fit: Option<Fit>,
-    /// How far in the card is, from absent to at rest.
     pub(super) presence: f32,
     /// A part of the body that scales down before the bodies are cut below
     /// their least.
@@ -66,7 +56,6 @@ pub(super) struct Scale {
 }
 
 impl Scale {
-    /// The height the part is drawn at now.
     pub(super) fn now(&self) -> f32 {
         self.height.get().unwrap_or(self.full)
     }
@@ -79,26 +68,19 @@ impl Scale {
 pub(super) struct Fit {
     /// The body's rows in order, each by the key its height is noted under.
     pub(super) rows: Vec<SharedString>,
-    /// How much of the body's height is not rows or the count (its inset).
     pub(super) edge: f32,
     pub(super) fitted: Rc<RefCell<Fitted>>,
 }
 
-/// What a [`Fit`] body and the stack tell each other.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Fitted {
-    /// How tall the body lays each row out, by its key, once it has: rows
-    /// differ (one with a button stands taller than one of text).
     pub(super) rows: HashMap<SharedString, f32>,
-    /// How tall it lays the count out, once it has.
     pub(super) more: Option<f32>,
     /// How many rows it shows: all of them until the stack says.
     pub(super) shown: Option<usize>,
 }
 
 impl Fit {
-    /// How far a row may run past the height it is given and still be
-    /// in it: under half a pixel, which laying it out on whole pixels takes.
     const SLACK: f32 = 0.5;
 
     /// How tall each row is: as it was laid out, and one not laid out yet
@@ -134,8 +116,6 @@ impl Fit {
         }
     }
 
-    /// How many rows fit `height`: every one when they all do, else as
-    /// many as fit whole above the count.
     fn fitting(&self, fitted: &Fitted, height: f32) -> usize {
         let Some(heights) = self.heights(fitted) else {
             return self.rows.len();
@@ -156,15 +136,12 @@ impl Fit {
     }
 }
 
-/// The cards, top to bottom, `gap` apart.
 pub(super) struct RailStack {
     pub(super) id: ElementId,
     pub(super) cards: Vec<StackCard>,
     pub(super) gap: Pixels,
 }
 
-/// What one body asks of the rail's height: as tall as its content, and no
-/// shorter than its minimum while the rail has room for that.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Demand {
     natural: f32,
@@ -172,14 +149,11 @@ struct Demand {
 }
 
 impl Demand {
-    /// How tall the body is with every body at most `level` tall.
     fn at(&self, level: f32) -> f32 {
         level.min(self.natural).max(self.min)
     }
 }
 
-/// The least a body `natural` tall is given while the rail has room for
-/// every body's least: all of it when it is rigid, else a few rows of it.
 fn least(natural: f32, rigid: bool) -> f32 {
     if rigid {
         natural
@@ -188,12 +162,6 @@ fn least(natural: f32, rigid: bool) -> f32 {
     }
 }
 
-/// The height each body gets out of `room`, each `presence` of the way
-/// in: each its natural height when they all fit; else one height for
-/// every body, which a body of less content than that keeps all of and a
-/// body whose minimum is more than that is held at, as tall as the room
-/// lets it be; else the minimums scaled down to fit. A body on its way in
-/// or out takes as much of its height as it is in.
 fn allot(demands: &[Demand], presences: &[f32], room: f32) -> Vec<f32> {
     let room = room.max(0.);
     let taken = |height: &dyn Fn(&Demand) -> f32| -> f32 {
@@ -212,9 +180,6 @@ fn allot(demands: &[Demand], presences: &[f32], room: f32) -> Vec<f32> {
         let scale = if floor > 0. { room / floor } else { 0. };
         return demands.iter().map(|demand| demand.min * scale).collect();
     }
-    // What the bodies take with every one at most `level` tall grows with
-    // `level` in a line between the heights a body stops at, so the level
-    // that fills the room lies on the line between two of them.
     let at = |level: f32| taken(&|demand| demand.at(level));
     let mut stops: Vec<f32> = demands
         .iter()
@@ -238,17 +203,13 @@ fn allot(demands: &[Demand], presences: &[f32], room: f32) -> Vec<f32> {
     demands.iter().map(|demand| demand.at(level)).collect()
 }
 
-/// Where each card's parts were laid out, for painting.
 pub(super) struct Placed {
     cards: Vec<PlacedCard>,
 }
 
 struct PlacedCard {
-    /// Whether its surface is drawn.
     surface: bool,
-    /// The card's place in the rail.
     bounds: Bounds<Pixels>,
-    /// The part of the card its body shows in.
     body: Bounds<Pixels>,
 }
 
@@ -292,7 +253,6 @@ impl gpui::Element for RailStack {
         let mut room = f32::from(bounds.size.height);
         let mut headers = Vec::with_capacity(self.cards.len());
         let mut demands = Vec::with_capacity(self.cards.len());
-        // What each fitting body had noted as this frame began.
         let fitted: Vec<Option<Fitted>> = self
             .cards
             .iter()
@@ -319,10 +279,6 @@ impl gpui::Element for RailStack {
             .iter()
             .map(|card| card.presence.clamp(0., 1.))
             .collect();
-        // A part that scales gives up its height once the bodies at their
-        // least do not fit: each body is measured as it would be with the
-        // part at full height, and the part takes as much less as the rail
-        // lacks, down to its minimum.
         let mut lacking = demands
             .iter()
             .zip(&self.cards)
@@ -354,8 +310,6 @@ impl gpui::Element for RailStack {
                 window.request_animation_frame();
             }
         }
-        // How tall each body is drawn; its card takes of the rail as much
-        // of that as it is in.
         let shares = allot(&demands, &presences, room);
 
         let mut placed = Vec::with_capacity(self.cards.len());
@@ -363,18 +317,11 @@ impl gpui::Element for RailStack {
         for (index, card) in self.cards.iter_mut().enumerate() {
             let presence = presences[index];
             let header = headers[index];
-            // A card on its way in or out is drawn at its height in, clipped
-            // to the part of it that is in.
             let shown = if presence > 0. { shares[index] } else { 0. };
             let full = header + shown;
             let height = px(full * presence);
             let origin = point(bounds.origin.x, top);
             let card_bounds = Bounds::new(origin, size(width, height));
-            // A card just in or almost out is shorter than its surface's
-            // border, which would then reach below it: it shows no surface.
-            // The layout puts the surface's bottom on the nearest device
-            // pixel, up to half of one below a card whose height falls
-            // between them, which is not the border reaching below it.
             let snap = px(0.5 / window.scale_factor());
             let surface = card
                 .chrome
@@ -404,7 +351,6 @@ impl gpui::Element for RailStack {
                 }),
                 |window| {
                     card.header.prepaint_at(origin, window, cx);
-                    // A body none of which is in yet is not drawn.
                     if let Some(body) = card.body.as_mut().filter(|_| shows_body) {
                         body.layout_as_root(
                             size(
@@ -423,9 +369,6 @@ impl gpui::Element for RailStack {
                     }
                 },
             );
-            // A body that fits its rows shows from the next frame as many as
-            // fit what it is given, and is measured again once it has noted
-            // new heights.
             if let (Some(fit), Some(began)) = (&card.fit, &fitted[index])
                 && presence > 0.
             {

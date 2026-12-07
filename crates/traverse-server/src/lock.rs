@@ -136,7 +136,6 @@ mod tests {
                 .await,
             Access::Deny { .. }
         ));
-        // No proxy headers at all: the client counts as far.
         assert!(matches!(
             lock.on_connect(&request(&[])).await,
             Access::Deny { .. }

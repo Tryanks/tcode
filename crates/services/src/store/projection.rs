@@ -31,7 +31,6 @@ pub(super) fn create_cache(db: &Db, connection: &Connection) -> io::Result<()> {
 
 pub(super) struct Preview {
     pub key: i64,
-    /// The row's stored bytes the preview was made from.
     pub canonical: Vec<u8>,
     pub version: String,
     pub body: Vec<u8>,

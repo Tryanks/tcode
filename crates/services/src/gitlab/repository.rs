@@ -1,6 +1,3 @@
-//! Where a GitLab project lives: its server's authority, which may carry a port, and the
-//! project's full path below it, subgroups included.
-
 use crate::forge::Repository;
 use tcode_core::pull_request::{HostKind, PullRequestKey, dns_name, host_name};
 
@@ -14,8 +11,6 @@ fn component(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 
-/// A project's full path below `authority`, lowercased as keys hold it: a group, any
-/// subgroups, then the project.
 pub(super) fn repository(authority: &str, path: &[&str]) -> Option<Repository> {
     let (name, groups) = path.split_last()?;
     let name = name.strip_suffix(".git").unwrap_or(name);
@@ -43,13 +38,10 @@ pub(super) fn file_url(key: &PullRequestKey, revision: &str, path: &str) -> Stri
     )
 }
 
-/// The project's path as the API names a project: URL-encoded whole.
 pub(super) fn project_id(locator: &str) -> String {
     locator.replace('/', "%2F")
 }
 
-/// `host_port` when it is a GitLab server: one in `known`, or one whose name says GitLab. A
-/// host and port that is not one, such as one with userinfo, names no server.
 fn authority_of(known: &[String], host_port: &str) -> Option<String> {
     if HostKind::Gitlab.authority(host_port).ok().as_deref() != Some(host_port) {
         return None;
@@ -86,7 +78,6 @@ pub(super) fn pull_request_url(known: &[String], value: &str) -> Option<(PullReq
     Some((key, url))
 }
 
-/// A project named by its full path on `host`, `authority/full/path`, or its web URL.
 pub(super) fn selector(known: &[String], value: &str, host: &str) -> Option<Repository> {
     let value = value.trim().trim_end_matches('/');
     let value = value
@@ -105,8 +96,6 @@ pub(super) fn selector(known: &[String], value: &str, host: &str) -> Option<Repo
     repository(&HostKind::Gitlab.authority(host).ok()?, &parts)
 }
 
-/// The project a remote URL names: HTTP(S) with any port, or SSH, whose port is the SSH
-/// server's and so says nothing of the web authority.
 pub(super) fn remote(known: &[String], value: &str) -> Option<Repository> {
     let value = value.trim();
     if let Some(rest) = value

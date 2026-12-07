@@ -1,6 +1,3 @@
-//! Tcode's single-choice form control: a styled composition of
-//! `gpui_base::RadioGroup`/`Radio`, drawn as a
-//! [`TabBar::segmented`](super::tabs::TabBar::segmented) track.
 use crate::widgets::TooltipTrigger as _;
 use crate::{
     icon::{Icon, IconName},
@@ -19,12 +16,10 @@ use gpui::{
 use gpui_base::{Radio, RadioGroup, StyledExt as _};
 use std::rc::Rc;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 type SelectHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// One option of a [`ChoiceGroup`].
 pub struct Choice {
     id: ElementId,
     label: SharedString,
@@ -53,23 +48,16 @@ impl Choice {
         self.disabled = disabled;
         self
     }
-    /// Marks the option the provider or host recommends.
     pub fn recommended(mut self, recommended: bool) -> Self {
         self.recommended = recommended;
         self
     }
-    /// Called when the user picks this option while another is selected.
     pub fn on_select(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(handler));
         self
     }
 }
 
-/// A row of mutually exclusive options. It carries no label of its own; the
-/// form places one above it.
-///
-/// Its own styles place the group (width, flex, margins); the track owns
-/// everything inside it.
 #[derive(IntoElement)]
 pub struct ChoiceGroup {
     id: ElementId,
@@ -89,7 +77,6 @@ impl ChoiceGroup {
             style: StyleRefinement::default(),
         }
     }
-    /// Touch geometry, as [`TabBar::compact`](super::tabs::TabBar::compact).
     pub fn compact(mut self, compact: bool) -> Self {
         self.compact = compact;
         self

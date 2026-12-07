@@ -6,35 +6,27 @@ use web_time::UNIX_EPOCH;
 
 use gpui::{App, BackgroundExecutor};
 
-/// Now, since the unix epoch, by the clock the executor's timers run on:
-/// the system's in the app, the one a test advances in a test.
 fn since_epoch(executor: &BackgroundExecutor) -> Duration {
     let now = executor.scheduler_executor().scheduler().clock().utc_now();
     now.duration_since(UNIX_EPOCH).unwrap_or_default()
 }
 
-/// Now, in unix milliseconds, by the executor's clock.
 pub(crate) fn executor_millis(executor: &BackgroundExecutor) -> u64 {
     since_epoch(executor).as_millis() as u64
 }
 
-/// Now, on the local time zone's wall clock, by the executor's clock.
 pub(crate) fn now_local(cx: &App) -> chrono::DateTime<chrono::Local> {
     (std::time::UNIX_EPOCH + since_epoch(cx.background_executor())).into()
 }
 
-/// Now, in unix milliseconds, by the executor's clock.
 pub(crate) fn now_millis(cx: &App) -> u64 {
     executor_millis(cx.background_executor())
 }
 
-/// Now, in unix seconds, by the executor's clock.
 pub(crate) fn now_secs(cx: &App) -> u64 {
     now_millis(cx) / 1000
 }
 
-/// Compact countdown: hours retain an hour column, shorter waits use minutes
-/// and seconds.
 pub(crate) fn format_countdown(secs: u64) -> String {
     let hours = secs / 3_600;
     let minutes = (secs % 3_600) / 60;
@@ -67,7 +59,6 @@ pub(crate) fn format_span(secs: u64) -> String {
     }
 }
 
-/// Compact relative-time label (e.g. "5m ago") from an elapsed-seconds count.
 pub fn humanize_ago(secs: u64) -> String {
     if secs < 60 {
         crate::tr!("time.just_now").into_owned()

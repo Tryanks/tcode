@@ -1,13 +1,3 @@
-//! A project and its threads moving to another machine of the group, on disk.
-//!
-//! The machine a project leaves builds its parts in `<data>/moves/out/<move>`
-//! ([`prepare`]): a manifest, the code (one Git bundle, or the directory as a
-//! tar), the files `.worktreeinclude` selects when they go along, and the
-//! threads (their metas, event logs in canonical stored form with their
-//! images inline, attachments and write journals) as a tar. The machine it
-//! goes to stages them in `<data>/moves/in/<move>` ([`stage_begin`],
-//! [`stage_chunk`]) and makes the project and its threads from them in one
-//! step ([`arrive`]).
 pub mod git;
 #[cfg(test)]
 mod tests;
@@ -30,21 +20,15 @@ pub const CODE_BUNDLE: &str = "code.bundle";
 pub const CODE_TAR: &str = "code.tar";
 pub const IGNORED_TAR: &str = "ignored.tar";
 pub const THREADS_TAR: &str = "threads.tar";
-/// What one `MoveChunk` carries at most: as base64 in one line, well inside
-/// [`tcode_protocol::MAX_LINE_BYTES`].
 pub const CHUNK_BYTES: usize = 1 << 20;
 
-/// Which parts belong to the code, for the phase a move reports while it
-/// sends them; the rest are the threads.
 pub fn is_code_part(name: &str) -> bool {
     name != THREADS_TAR
 }
 
-/// What a move says of the project, read by the machine it goes to.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
     pub project_name: String,
-    /// The project's root on the machine it leaves.
     pub source_root: PathBuf,
     pub git: Option<GitManifest>,
     pub threads: Vec<String>,
@@ -52,16 +36,12 @@ pub struct Manifest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GitManifest {
-    /// Where the repository's remotes are and which branch each local one
-    /// follows ([`git::carried_config`]).
     pub config: Vec<(String, String)>,
-    /// The root checkout first.
     pub checkouts: Vec<Checkout>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Checkout {
-    /// Its name inside the move: its snapshot refs' and its ignored files'.
     pub label: String,
     pub kind: CheckoutKind,
     pub source_path: PathBuf,
@@ -72,11 +52,7 @@ pub struct Checkout {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum CheckoutKind {
     Root,
-    /// A Tcode worktree of `thread_id`'s, called `name` where it is.
-    Worktree {
-        thread_id: String,
-        name: String,
-    },
+    Worktree { thread_id: String, name: String },
 }
 
 /// A name another machine gives for a file or directory here: one plain path
@@ -99,12 +75,10 @@ fn moves_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("moves")
 }
 
-/// Where the machine a project leaves keeps the parts of move `move_id`.
 pub fn outgoing_dir(data_dir: &Path, move_id: &str) -> PathBuf {
     moves_dir(data_dir).join("out").join(move_id)
 }
 
-/// Where the machine a project goes to stages move `move_id`.
 pub fn staging_dir(data_dir: &Path, move_id: &str) -> PathBuf {
     moves_dir(data_dir).join("in").join(move_id)
 }
@@ -151,19 +125,14 @@ fn remove_dir(path: &Path) -> io::Result<()> {
     }
 }
 
-/// What the machine a project leaves sends of it.
 pub struct Outgoing<'a> {
     pub move_id: &'a str,
     pub project_name: &'a str,
     pub root: &'a Path,
     pub include_ignored: bool,
-    /// Every thread that goes, settled and archived ones included.
     pub threads: &'a [SessionMeta],
 }
 
-/// The checkouts a move snapshots: the root, then each Tcode worktree of a
-/// thread that is a checkout of the root's repository, once however many
-/// threads work in it.
 pub fn checkouts(root: &Path, threads: &[SessionMeta]) -> Vec<(CheckoutKind, PathBuf)> {
     let mut checkouts = vec![(CheckoutKind::Root, root.to_path_buf())];
     let common = |dir: &Path| {
@@ -207,10 +176,6 @@ pub fn checkouts(root: &Path, threads: &[SessionMeta]) -> Vec<(CheckoutKind, Pat
     checkouts
 }
 
-/// Where `threads` work that a move would not carry, as the thread's title and
-/// the path: a worktree that is gone or no longer a checkout of the project's
-/// repository, or any other place outside the project. Such a thread has
-/// nowhere to continue on the other machine.
 pub fn uncarried_paths(root: &Path, threads: &[SessionMeta]) -> Vec<(String, PathBuf)> {
     let carried: Vec<PathBuf> = checkouts(root, threads)
         .into_iter()
@@ -234,19 +199,14 @@ pub fn uncarried_paths(root: &Path, threads: &[SessionMeta]) -> Vec<(String, Pat
     lost
 }
 
-/// Whether `root` goes as a Git repository: it is the top level of one.
 pub fn is_git_project(root: &Path) -> bool {
     git::is_checkout_root(root)
 }
 
-/// Whether `root` lies inside a Git work tree without being its top level:
-/// its history and its threads' worktrees belong to a repository larger than
-/// the project, which a move does not take.
 pub fn inside_larger_repository(root: &Path) -> Result<bool, String> {
     Ok(crate::git::is_git_repo(root)? && !git::is_checkout_root(root))
 }
 
-/// The files `.worktreeinclude` selects in each checkout, by checkout.
 pub fn ignored_files(
     checkouts: &[(CheckoutKind, PathBuf)],
 ) -> Result<Vec<(PathBuf, Vec<String>)>, String> {
@@ -273,8 +233,6 @@ pub fn built_parts(out: &Path) -> Option<Vec<MovePart>> {
         .then_some(parts)
 }
 
-/// Build every part of a move in `out`, off the host. The snapshot refs it
-/// leaves in the repository are removed by [`end_outgoing`].
 pub fn prepare(
     store: &SessionStore,
     out: &Path,
@@ -334,7 +292,6 @@ fn prepare_parts(
                 for ((path, files), checkout) in ignored.iter().zip(&checkouts) {
                     for file in files {
                         let source = path.join(file);
-                        // A link is not copied, as `.worktreeinclude` seeding does not.
                         if fs::symlink_metadata(&source).is_ok_and(|meta| meta.is_file()) {
                             tar.append_path_with_name(
                                 &source,
@@ -388,8 +345,6 @@ fn prepare_parts(
     Ok(parts)
 }
 
-/// Every thread as `<id>/meta.json`, `<id>/events.jsonl`, and its
-/// `attachments/` and `write-journal/` where it has them.
 fn write_threads(
     store: &SessionStore,
     out: &Path,
@@ -428,10 +383,6 @@ fn write_threads(
     tar.into_inner()?.flush()
 }
 
-/// Remove what a move left on the machine it leaves, whichever way it ended:
-/// its parts and the snapshot refs in the project's repository. What could not
-/// be removed is said as what is left where, each in the words of the system
-/// or of git.
 pub fn end_outgoing(data_dir: &Path, move_id: &str, root: &Path) -> Result<(), String> {
     let mut left = Vec::new();
     if is_git_project(root)
@@ -454,7 +405,6 @@ pub fn end_outgoing(data_dir: &Path, move_id: &str, root: &Path) -> Result<(), S
     }
 }
 
-/// What `MoveBegin` asked the machine a project goes to to stage.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Staged {
     pub project_name: String,
@@ -464,9 +414,6 @@ pub struct Staged {
     pub parts: Vec<MovePart>,
 }
 
-/// Stage move `move_id` as `staged` says, keeping each part already held
-/// whose name, size and SHA-256 are unchanged and starting the others over;
-/// answers the bytes held of each.
 pub fn stage_begin(
     data_dir: &Path,
     move_id: &str,
@@ -516,9 +463,6 @@ pub fn staged(data_dir: &Path, move_id: &str) -> io::Result<Option<Staged>> {
     }
 }
 
-/// Append `bytes` to the staged `part` when they start at the bytes it holds,
-/// answering what it holds afterwards; bytes from anywhere else are not taken,
-/// and what it holds is the answer.
 pub fn stage_chunk(
     data_dir: &Path,
     move_id: &str,
@@ -548,7 +492,6 @@ pub fn stage_chunk(
     crate::user_files::append_upload(&path, offset, bytes)
 }
 
-/// Forget move `move_id`'s staging and everything it held.
 pub fn discard_staging(data_dir: &Path, move_id: &str) -> io::Result<()> {
     if !safe_name(move_id) {
         return Err(invalid("a move name cannot name a file"));
@@ -556,28 +499,21 @@ pub fn discard_staging(data_dir: &Path, move_id: &str) -> io::Result<()> {
     remove_dir(&staging_dir(data_dir, move_id))
 }
 
-/// What the project and its threads are once they arrive.
 pub struct Arrival<'a> {
     pub move_id: &'a str,
-    /// The project's root here: absent or an empty directory.
     pub root: &'a Path,
     pub project: Project,
     pub from_machine_name: &'a str,
-    /// The profile a thread arriving with `meta` takes here.
     pub profile: &'a (dyn Fn(&SessionMeta) -> Option<String> + Sync),
     pub now_ms: u64,
 }
 
-/// The threads an arrival made, as they are here, and what it could not clear
-/// of the staging once they were made.
 pub struct Arrived {
     pub threads: Vec<SessionMeta>,
     /// The staging that is left, and why it could not be removed.
     pub staging_left: Option<String>,
 }
 
-/// Paths of the machine a project leaves and where they are here, the most
-/// specific first.
 struct PathMap(Vec<(PathBuf, PathBuf)>);
 
 impl PathMap {
@@ -588,7 +524,6 @@ impl PathMap {
     }
 }
 
-/// What was made on disk for an arrival, taken back if it does not commit.
 #[derive(Default)]
 struct Made {
     root: Option<(PathBuf, bool)>,
@@ -596,7 +531,6 @@ struct Made {
 }
 
 impl Made {
-    /// Take back what was made; what could not be, each as a sentence.
     fn undo(self) -> Vec<String> {
         let mut left = Vec::new();
         let mut remove = |result: io::Result<()>, path: &Path| {
@@ -866,8 +800,6 @@ fn arrived_meta(
         owned.info.root_project_path = place(&owned.info.root_project_path)?;
     }
     meta.project_id = Some(arrival.project.id.clone());
-    // The transcript the next turn relays names paths where the thread last
-    // had a native session, on the machine it left.
     meta.moved_from = Some(meta.moved_from.take().unwrap_or(source_cwd));
     meta.resume_cursor = None;
     meta.pending_fork = None;

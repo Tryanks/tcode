@@ -3,8 +3,6 @@ use std::{
     hash::Hash,
 };
 
-/// The most recent results of a render step keyed by its inputs, so a repaint
-/// reuses the work and a long conversation does not keep every result.
 pub(crate) struct RecentCache<K, V> {
     capacity: usize,
     entries: HashMap<K, V>,

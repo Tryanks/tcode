@@ -16,9 +16,6 @@ use tcode_protocol::{
     PullRequestRejection as Rejection, PullRequestReviewVerdict,
 };
 
-/// A note id. A note write names the merge request in its path as well, and GitLab looks the
-/// note up among that merge request's (`noteable.notes.find` in `lib/api/helpers/notes_helpers.rb`
-/// and `awardable.notes.find` in `lib/api/helpers/award_emoji.rb`), so another's is not found.
 fn note_id(id: &str) -> Result<u64, Rejection> {
     id.parse().map_err(|_| Rejection::Invalid)
 }
@@ -37,7 +34,6 @@ impl Mr<'_> {
         )
     }
 
-    /// The merge request at `head`, or the head it moved to.
     pub(super) fn at_head(&self, head: &str) -> Result<Value, Rejection> {
         let mr = self.mr().map_err(ForgeError::rejection)?;
         let current = text(&mr, "sha").ok_or(Rejection::Failed)?;
@@ -80,12 +76,10 @@ impl Mr<'_> {
         });
         Ok(match own {
             Some(id) => answered(self.write("DELETE", format!("{awards}/{id}"), None, "Unreact")),
-            // Already taken back.
             None => Outcome::Applied,
         })
     }
 
-    /// The title with or without GitLab's draft prefix.
     fn set_draft(&self, draft: bool) -> Result<Outcome, Rejection> {
         let mr = self.mr().map_err(ForgeError::rejection)?;
         let title = text(&mr, "title").ok_or(Rejection::Failed)?;
@@ -111,7 +105,6 @@ impl Mr<'_> {
         if mr["diverged_commits_count"].as_u64() == Some(0) {
             return Ok(Outcome::UpToDate);
         }
-        // GitLab rebases in the background and answers once it has the request.
         Ok(
             match answered(self.write("PUT", self.path("/rebase"), None, "Rebase")) {
                 Outcome::Applied => Outcome::RebaseStarted,
@@ -141,7 +134,6 @@ impl Mr<'_> {
             "squash": squash,
             "auto_merge": auto,
         });
-        // Rebasing keeps each commit's own message.
         if remove_credits && method != PullRequestMergeMethod::Rebase {
             let (at, message) = self.merge_message(squash).map_err(ForgeError::rejection)?;
             if at.as_deref() != Some(head) {
@@ -176,8 +168,6 @@ impl Mr<'_> {
     }
 }
 
-/// Adds or removes reviewers by username against the set GitLab holds when it applies the
-/// change, so a reviewer someone else added meanwhile stays.
 const SET_REVIEWERS: &str = "mutation($input: MergeRequestSetReviewersInput!) {
   mergeRequestSetReviewers(input: $input) { errors mergeRequest { reviewers { nodes { username } } } }
 }";
@@ -212,8 +202,6 @@ pub(super) fn reviewer_change(
     (took, (!missed.is_empty()).then(refused))
 }
 
-/// A title without the prefixes GitLab reads as a draft: `Draft:`, `[Draft]`, `(Draft)` and
-/// `Draft -`, in any case, however many lead it.
 pub(super) fn undrafted(title: &str) -> &str {
     let mut rest = title.trim_start();
     loop {
@@ -232,7 +220,6 @@ fn blank(text: &str) -> bool {
     text.trim().is_empty()
 }
 
-/// A discussion id as GitLab writes it: hex.
 fn discussion(id: &str) -> Result<&str, Rejection> {
     (!id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit()))
         .then_some(id)
@@ -326,7 +313,6 @@ pub(super) fn act(mr: &Mr<'_>, action: &PullRequestAction) -> Outcome {
                 }
                 answered(mr.write("PUT", mr.path(""), Some(Value::Object(fields)), "SetLabels"))
             }
-            // The additions in one change, then the removals, each by username.
             PullRequestAction::SetReviewers { add, remove } => {
                 if add.is_empty() && remove.is_empty() {
                     return Err(Rejection::Invalid);

@@ -1,12 +1,8 @@
-//! The rewind dialog a message opens, and the undo its divider offers.
 use super::*;
 use crate::chat::components::rewind::{Panel, PanelActions, PreviewState};
 use agent::{RewindMode, RewindPreviewKind, RewindPreviewResult};
 
-/// The open panel: the message it rewinds to, the scope chosen, and what the
-/// Harness said each file scope would restore.
 pub(in crate::chat) struct RewindPanelState {
-    /// The message's entry id.
     pub(in crate::chat) key: String,
     turn: usize,
     steer: Option<String>,
@@ -105,8 +101,6 @@ impl TimelineView {
         }
     }
 
-    /// What the open panel for `key` shows, while it is open and its message
-    /// is still a target.
     pub(in crate::chat) fn rewind_panel_for(&self, key: &str, cx: &App) -> Option<Panel> {
         let state = self
             .rewind_panel
@@ -135,7 +129,6 @@ impl TimelineView {
         }
     }
 
-    /// Ask the host to make the rewind the panel shows, and close it.
     fn confirm_rewind(&mut self, cx: &mut Context<Self>) {
         let Some(state) = self.rewind_panel.take() else {
             return;
@@ -170,7 +163,6 @@ impl TimelineView {
     }
 }
 
-/// The dialog's handlers, which reach `this` timeline from it.
 fn panel_actions(this: WeakEntity<TimelineView>) -> PanelActions {
     PanelActions {
         select: Rc::new({

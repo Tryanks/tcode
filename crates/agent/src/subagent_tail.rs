@@ -12,8 +12,6 @@ use crate::{AgentEvent, ItemContent, ItemStatus, ThreadItem};
 
 enum ChildTool {
     Call(ToolItem),
-    /// An `Agent` call inside the subagent: a nested subagent whose own
-    /// transcript arrives keyed by this tool_use id.
     Subagent {
         content: ItemContent,
         background: bool,
@@ -232,8 +230,6 @@ impl TranscriptMapper {
         }
     }
 
-    /// A nested spawn keeps its bare tool_use id: the grandchild's transcript
-    /// lines name it as their `parent_tool_use_id`.
     fn nested_subagent(&self, tool_use_id: &str, content: ItemContent) -> ThreadItem {
         ThreadItem {
             id: tool_use_id.to_owned(),
@@ -253,7 +249,6 @@ fn launch_acknowledged(value: &Value, output: &str) -> bool {
         || output.starts_with("Async agent launched successfully")
 }
 
-/// Incremental reader used both by the polling task and deterministic tests.
 pub(crate) struct TailReader {
     path: PathBuf,
     offset: u64,
@@ -269,7 +264,6 @@ impl TailReader {
         }
     }
 
-    /// Model/effort observed since the last call, if any record carried them.
     pub(crate) fn take_model(&mut self) -> Option<(Option<String>, Option<String>)> {
         self.mapper.model.take()
     }

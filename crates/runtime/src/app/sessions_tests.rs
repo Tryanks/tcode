@@ -45,7 +45,6 @@ fn set_project_icon_saves_replaces_and_resets_the_managed_override() {
     );
     cx.run_until_parked();
     cx.drain_outgoing();
-    // The picker sends the host's own thumbnail of the chosen image.
     let source = project.root.join("logo.png");
     std::fs::write(
         &source,
@@ -72,7 +71,6 @@ fn set_project_icon_saves_replaces_and_resets_the_managed_override() {
         png,
     };
 
-    // A reset that changes nothing still tells clients to reload the default.
     let (result, sent) = acked(&state, cx, 1, set(None));
     assert_eq!(result, Ok(CommandResponse::Unit));
     assert_eq!(upserts(&sent), [None]);
@@ -123,8 +121,6 @@ fn set_project_icon_saves_replaces_and_resets_the_managed_override() {
     assert_eq!(std::fs::read_dir(&icons).unwrap().count(), 0);
 }
 
-/// A scripted provider launched the way `agent::start_session` launches: a
-/// missing working directory refuses the spawn. Yields every launch's options.
 fn provider_in_real_directories() -> (
     ProviderLauncher,
     ScriptedProvider,
@@ -146,8 +142,6 @@ fn provider_in_real_directories() -> (
     (launcher, scripted, launched)
 }
 
-/// A project whose directory is gone, holding one thread that has already
-/// talked to its provider, opened on a host with `launcher`.
 fn thread_in_moved_project(
     store: &TestStore,
     cx: &mut TestAppContext,
@@ -197,8 +191,6 @@ fn thread_in_moved_project(
         state
     });
     state.update(cx, |state, cx| state.select_session("thread", cx));
-    // Opened as a reader opens it, who writes once its history is on screen;
-    // the log is read and folded off the host.
     cx.run_until(|state| {
         state
             .resident("thread")
@@ -404,8 +396,6 @@ fn an_import_that_fails_names_the_thread_and_why() {
     assert!(!failed[0].error.is_empty());
 }
 
-/// A host whose MCP servers did not start says so once, when the first thread that would have
-/// had Tcode's tools starts, with the reason.
 #[test]
 fn a_host_without_its_mcp_servers_says_so_when_the_first_thread_starts() {
     let cx = &mut TestAppContext::default();

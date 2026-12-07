@@ -1,7 +1,6 @@
 use super::*;
 
 impl SessionsSidebar {
-    /// What the chat column shows now, drawn from the next frame.
     pub(crate) fn set_shown(this: &Entity<Self>, shown: ShownThreads, cx: &mut App) {
         if this.read(cx).shown != shown {
             this.update(cx, |sidebar, cx| {
@@ -11,7 +10,6 @@ impl SessionsSidebar {
         }
     }
 
-    /// The thread whose row the pointer is over.
     pub(crate) fn hovered_thread(&self) -> Option<ThreadKey> {
         let row = self.hover.hovered()?;
         let thread = row
@@ -20,10 +18,6 @@ impl SessionsSidebar {
         self.thread_named(thread)
     }
 
-    /// The map of the panes, on a row whose thread one shows: the column's
-    /// panes in a tiny grid, each laid out as it lies, those showing this
-    /// thread filled. It widens into the row as it comes, the title giving it
-    /// room gradually, and narrows away as it goes.
     pub(super) fn pane_glyph(
         &self,
         state: &ThreadRowState,
@@ -58,8 +52,6 @@ impl SessionsSidebar {
                 window,
                 cx,
             );
-            // Each edge on a half point, a half point in from the grid
-            // line, so neighbours stay apart at any share of the column.
             let edge = |share: f32, length: f32| (share * length * 2.).round() / 2.;
             let rect = cell.rect;
             let left = edge(rect.origin.x, GLYPH_WIDTH) + 0.5;
@@ -80,7 +72,6 @@ impl SessionsSidebar {
         Some(shown.fold_across_gap(ROW_GAP, glyph))
     }
 
-    /// The row of the current pane's thread.
     pub(super) fn current_row(&self, cx: &App) -> Option<ThreadKey> {
         let thread = crate::shell::current_thread(cx)?;
         let store = self.store_of(&thread.host)?;
@@ -108,7 +99,6 @@ impl SessionsSidebar {
     ) -> crate::material::Clickable<gpui::Div> {
         let thread = state.thread.clone();
         let row_id = SharedString::from(format!("{}-row", state.row_key));
-        // The selected fill glides from the row left to the row chosen.
         let fill = transition(
             (row_id.clone(), "selected-fill"),
             row::row_fill(light, pinned, cx),
@@ -210,7 +200,6 @@ impl SessionsSidebar {
             self.rename_input(input, cx).into_any_element()
         } else {
             sidebar_label(meta.title.clone())
-                // As wide as the title, so the row knows what it cuts.
                 .flex_auto()
                 .text_body(false, cx)
                 .text_color(if meta.is_settled() {
@@ -236,7 +225,6 @@ impl SessionsSidebar {
             )
     }
 
-    /// The spinner beside a title while it generates, faded in and out.
     pub(super) fn fading_spinner(
         id: String,
         spinning: bool,
@@ -247,10 +235,6 @@ impl SessionsSidebar {
         Some(shown.fade(Spinner::new().color(cx.theme().muted_foreground)))
     }
 
-    /// A pinned row's pin; on row hover it becomes the Unpin button.
-    /// A thread on Follow-up: attention the user asked for, not activity.
-    /// It widens into the row as it is set, and narrows away as it is
-    /// cleared, so the title beside it gives way gradually.
     pub(super) fn follow_up_glyph(
         meta: &SessionMeta,
         name: &str,
@@ -276,10 +260,6 @@ impl SessionsSidebar {
         )
     }
 
-    /// A thread's PR badge, widening in beside what precedes it (across
-    /// `gap`) when a PR is linked and narrowing away when the last goes or
-    /// the title is renamed over it; `quiet`, the number alone in its line's
-    /// muted text.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn pr_badge(
         store: &Entity<WorkspaceStore>,
@@ -345,12 +325,10 @@ impl SessionsSidebar {
                         .icon(Icon::new(IconName::PinOff).text_color(cx.theme().muted_foreground))
                         .aria_label(label.clone())
                         .tooltip(label)
-                        // As the settle button does, over the row's pointer.
                         .cursor_default()
                         .absolute()
                         .top_0()
                         .left_0()
-                        // Opacity keeps the button a tab stop, as the settle button does.
                         .opacity(hover)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
@@ -506,7 +484,6 @@ impl SessionsSidebar {
                             Box::new(ThreadExportMarkdown(id)),
                         );
                 }
-                // Move up / Move down stay within the section the list shows.
                 let moves = sidebar
                     .upgrade()
                     .filter(|_| !settled && full)
@@ -680,7 +657,6 @@ impl SessionsSidebar {
                 })
             })
             .touch(compact);
-        // A compact row reveals nothing.
         if compact {
             menu.into_any_element()
         } else {
@@ -808,9 +784,6 @@ impl SessionsSidebar {
         self.thread_context_menu(row, meta, &state, working, false, cx)
     }
 
-    /// `timestamp` is the time the row shows: the one its list sorts it by.
-    /// A settled row offers to make it active under the pointer, an active
-    /// one to settle it while it `offers_settle`, and a draft to delete it.
     pub(super) fn render_flat_thread_right_slot(
         &self,
         meta: &SessionMeta,

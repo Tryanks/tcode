@@ -16,11 +16,8 @@ use tcode_protocol::{
     PullRequestRejection as Rejection, PullRequestReviewVerdict,
 };
 
-/// The identity Azure takes as nobody, which cancels auto-complete.
 const NOBODY: &str = "00000000-0000-0000-0000-000000000000";
 
-/// The votes a review casts: approve, and wait for the author, which is what asking for
-/// changes is on Azure; rejecting (-10) is a stronger refusal no Tcode verdict means.
 fn vote(verdict: PullRequestReviewVerdict) -> Option<i64> {
     match verdict {
         PullRequestReviewVerdict::Approve => Some(10),
@@ -47,7 +44,6 @@ impl Pr<'_> {
         self.write("PATCH", self.path(""), Some(body), operation)
     }
 
-    /// The pull request at `head`, or the head it moved to.
     fn at_head(&self, at: &str) -> Result<Value, Rejection> {
         let pr = self.pr().map_err(ForgeError::rejection)?;
         let current = head(&pr).ok_or(Rejection::Failed)?;
@@ -57,7 +53,6 @@ impl Pr<'_> {
         Ok(pr)
     }
 
-    /// The reading account's identity id, which votes and auto-complete name.
     fn viewer_id(&self) -> Result<String, Rejection> {
         self.viewer()
             .map_err(ForgeError::rejection)?
@@ -77,8 +72,6 @@ impl Pr<'_> {
         remove_credits: bool,
     ) -> Result<Outcome, Rejection> {
         let pr = self.at_head(at)?;
-        // Rebasing keeps each commit's own message. Azure's page offers the title and the
-        // description as the message, which is sent without agents' credits.
         let message = (remove_credits && method != PullRequestMergeMethod::Rebase).then(|| {
             let mut message = format!(
                 "Merged PR {}: {}",
@@ -115,15 +108,12 @@ impl Pr<'_> {
         Ok(match self.update(body, "Complete") {
             Ok(response) => match response.json::<Value>() {
                 Ok(answer) if answer["status"].as_str() == Some("completed") => Outcome::Applied,
-                // Taken, and merged once Azure's merge of it finishes.
                 _ => Outcome::Uncertain,
             },
             Err(error) => answered::<()>(Err(error)),
         })
     }
 
-    /// Adds the reviewers not on the pull request yet, as optional, and removes the others, one
-    /// request each; a reviewer already there keeps their vote.
     fn set_reviewers(
         &self,
         add: &[tcode_protocol::PullRequestReviewer],
@@ -218,7 +208,6 @@ fn completion_options(
     Value::Object(options)
 }
 
-/// A thread opening with `body`, on no file's lines.
 fn thread(body: &str) -> Value {
     json!({
         "comments": [{ "parentCommentId": 0, "content": body, "commentType": 1 }],
@@ -260,7 +249,6 @@ fn line_thread(
     opened
 }
 
-/// An identity id as a path segment: Azure's are GUIDs.
 fn identity(id: &str) -> Result<&str, Rejection> {
     (!id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
         .then_some(id)
@@ -271,7 +259,6 @@ fn blank(text: &str) -> bool {
     text.trim().is_empty()
 }
 
-/// A comment id, `{thread}:{comment}`.
 fn comment_id(id: &str) -> Result<(u64, u64), Rejection> {
     let (thread, comment) = id.split_once(':').ok_or(Rejection::Invalid)?;
     Ok((
@@ -289,7 +276,6 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
                 }
                 pr.new_thread(thread(body), "Comment")
             }
-            // The path names the pull request, so Azure answers not found for another's thread.
             PullRequestAction::ReplyToThread { thread_id, body } => {
                 let thread: u64 = thread_id.parse().map_err(|_| Rejection::Invalid)?;
                 if blank(body) {
@@ -388,7 +374,6 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
     result().unwrap_or_else(Outcome::Rejected)
 }
 
-/// The length of a line on one side of a file's hunks, `None` outside them.
 fn line_length(
     files: &[PullRequestFile],
     path: &str,

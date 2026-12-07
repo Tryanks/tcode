@@ -1,5 +1,3 @@
-//! Frame demand shared by Tcode's mobile platform backends.
-
 use std::time::{Duration, Instant};
 
 const ACTIVITY_GRACE: Duration = Duration::from_millis(100);
@@ -46,7 +44,6 @@ impl FramePacer {
     pub fn suspend(&mut self) {
         self.touching = false;
         self.active_until = None;
-        // Keep invalidation pending across surface loss and backgrounding.
     }
 }
 

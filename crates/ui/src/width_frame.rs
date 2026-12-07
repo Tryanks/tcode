@@ -16,13 +16,11 @@ use gpui::{
 
 pub(crate) struct WidthFrame<V> {
     view: WeakEntity<V>,
-    /// The width last handed to the view.
     width: Option<Pixels>,
     hand: fn(&mut V, Pixels),
 }
 
 impl<V: Render> WidthFrame<V> {
-    /// A frame for `view`, which `hand` tells the width it is laid out at.
     pub(crate) fn new(
         view: WeakEntity<V>,
         hand: fn(&mut V, Pixels),

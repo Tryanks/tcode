@@ -9,13 +9,9 @@ use super::*;
 /// steering records its own request and acceptance events.
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueuedMessage {
-    /// Stable per-session id, so the UI can address a row for steer/drop even
-    /// as earlier entries are dispatched out from under it.
     pub id: u64,
     pub(super) delivery_key: Option<String>,
     pub author: Option<Author>,
-    /// The space a member sent it from, or whose turn a `tcode_control` call
-    /// sent it during.
     pub(super) space: Option<String>,
     /// Held because its space's policy refuses the thread's setup as it
     /// stands ([`AppState::refresh_policy_holds`]).
@@ -26,18 +22,12 @@ pub struct QueuedMessage {
     /// user event continues to record only `text`.
     pub(super) relay_transcript: Option<String>,
     pub attachments: Vec<Attachment>,
-    /// Earliest wall-clock time at which this turn may dispatch. Scheduled
-    /// messages share the in-memory queue and keep a parked provider resident
-    /// while pending.
     pub not_before: Option<SystemTime>,
     /// Per-turn settings captured with the user's send gesture. A later mode
     /// toggle must affect later messages, not rewrite work already in the FIFO.
     pub(super) options: TurnOptions,
-    /// Context-window selection changed while the provider was live.
     pub(super) context_window_changed: Option<u64>,
-    /// Sent on a process that still runs settings the thread has left.
     pub(super) kept_settings: bool,
-    /// The children's reports this message carries to the lead.
     pub(super) reports: Vec<ReportHandover>,
     /// Orchestration callbacks arriving during the same provider-start window
     /// are folded into one wake-up turn. Once that turn is live, later callbacks
@@ -45,14 +35,10 @@ pub struct QueuedMessage {
     pub(super) kind: QueuedMessageKind,
 }
 
-/// A child's report callback on its way to the lead: the child's
-/// [`tcode_core::project::ChildExpectation::undelivered`] clears once the lead's
-/// provider takes this text. A child on another machine of the group hears of it there.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReportHandover {
     pub(super) child: String,
     pub(super) text: String,
-    /// The child's machine and the report's id, for a child on another machine.
     pub(super) remote: Option<(String, String)>,
 }
 
@@ -60,7 +46,6 @@ pub(super) struct ReportHandover {
 pub(super) enum QueuedMessageKind {
     User,
     OrchestrateCallback,
-    /// A watched pull request's news, acknowledged on its watch once the provider accepts it.
     PullRequestWake {
         key: tcode_core::pull_request::PullRequestKey,
         id: String,
@@ -117,13 +102,8 @@ pub(super) fn attachment_paths(attachments: &[Attachment]) -> Vec<String> {
         .collect()
 }
 
-/// What a send gesture resolves to. Enter always means [`Self::Send`] or
-/// [`Self::Queue`]; ⌘/Ctrl+Enter additionally reaches [`Self::Steer`] — or
-/// [`Self::QueueUnsupported`] when the provider has no steering mechanism, in
-/// which case the message is still delivered (queued), just not mid-turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SendRouting {
-    /// No turn is running: dispatch immediately as an ordinary turn.
     Send,
     /// A turn is running: hold this message until it completes.
     Queue,
@@ -134,13 +114,12 @@ pub(super) enum SendRouting {
     QueueUnsupported,
 }
 
-/// Provider process state for the active session.
 pub(super) enum Runtime {
     /// Not started yet — stored session opened (replay only) or brand new.
     Idle,
-    /// `start_session` is in flight; queued turns flush when it completes.
-    Starting { generation: u64 },
-    /// Live child process.
+    Starting {
+        generation: u64,
+    },
     Live(ProviderCommands),
 }
 
@@ -152,16 +131,12 @@ pub struct ActiveSession {
     /// Local branches for the checkout-row picker, loaded lazily when the
     /// popover opens (empty until then / when not a git repo).
     pub branches: Vec<String>,
-    /// A draft thread: set up (provider/model/cwd) but not yet persisted or
-    /// started. Materialized into a real session on the first send.
     pub draft: bool,
     pub(super) draft_device_id: Option<String>,
     /// The provider/model that owns the current native history while the picker
     /// previews a different provider. Consumed only by a confirmed send.
     pub(super) pending_relay: Option<PendingRelay>,
     pub(super) runtime: Runtime,
-    /// The processes of the provider [`Self::runtime`] starts or runs, which
-    /// stopping it kills whatever the provider is waiting on.
     pub(super) provider_processes: agent::SessionProcesses,
     /// A rewind holds the queue until the user next sends a message, which
     /// goes ahead of it.
@@ -177,14 +152,10 @@ pub struct ActiveSession {
     /// another account restarts it before the next turn.
     pub(super) live_profile_id: Option<String>,
     pub(super) live_option_selections: Vec<OptionSelection>,
-    /// The brief of the collaboration the thread runs under, as its collaboration and the settings give
-    /// it now ([`AppState::collaboration_brief`]).
     pub(super) collaboration_brief: Option<String>,
     /// The brief the live provider process was started with; another one restarts it
     /// before the next turn.
     pub(super) live_collaboration_brief: Option<String>,
-    /// What the live process reported of the option values in effect, by
-    /// [`AgentEvent::ProviderOptions`].
     pub(super) confirmed_option_selections: Vec<OptionSelection>,
     /// The model the live process is set to as its harness reported it: `None`
     /// until it reports, `Some(None)` when it reports none.
@@ -198,13 +169,10 @@ pub struct ActiveSession {
     /// Draft-only: run in the current checkout or a new dedicated
     /// worktree. Chosen in the checkout row before the first send; locked after.
     pub draft_workspace: WorkspaceMode,
-    /// Set while the first send is creating a worktree in the
-    /// background (drives the composer's "Preparing worktree…" action).
     pub(super) preparing_worktree: bool,
     /// Messages typed while a turn was running (Enter → queue). In-memory only,
     /// per session — see [`QueuedMessage`].
     pub(super) queue: Vec<QueuedMessage>,
-    /// Source of [`QueuedMessage::id`]s.
     pub(super) next_queue_id: u64,
     /// Id of the submitted queue entry awaiting adapter delivery confirmation.
     /// The entry remains in `queue` until acceptance; scheduled rows may precede it.
@@ -215,27 +183,19 @@ pub struct ActiveSession {
     /// turn before had for one the host or an agent wrote. A member steering
     /// a turn puts it under their space too.
     pub(super) turn_space: Option<String>,
-    /// `turn_space`'s policy as it stood when the turn started, which the
-    /// turn keeps however the space changes meanwhile.
     pub(super) turn_policy: Option<tcode_protocol::SpacePolicy>,
     pub(super) turn_in_flight: bool,
     /// The running turn's only input so far is a `tcode_control` watch callback. Such a turn
     /// fires no `turn_completed` or `idle` watch, so two threads watching each other cannot
     /// wake each other forever.
     pub(super) turn_woken_by_control: bool,
-    /// Set once an interrupt reached the provider; cleared when the turn ends.
     pub(super) interrupt_requested: bool,
-    /// When the first interrupt of that wait went out (unix ms).
     pub(super) interrupt_requested_at: Option<u64>,
-    /// A provider command (compaction, a goal change) asked for while the
-    /// provider was starting; sent once it is live.
     pub(super) requested_command: Option<SessionCommand>,
     /// Provider-owned background tasks which outlive a completed model turn.
     /// Claude currently supplies this transient liveness signal.
     pub(super) background_task_count: usize,
-    /// The work behind that count, for a harness that lists it.
     pub(super) background: super::background::BackgroundWork,
-    /// Cleared when the live provider took none of Tcode's MCP servers.
     pub(super) mcp_servers_attached: bool,
     /// When this resident last went fully idle: the end of its live provider's
     /// last turn or background task, otherwise when it was parked. The idle
@@ -247,19 +207,14 @@ pub struct ActiveSession {
     /// Seeded from the per-provider cache, then replaced by live updates.
     pub(super) provider_commands: Vec<ProviderCommand>,
     pub(super) provider_options: Vec<OptionDescriptor>,
-    /// Lazily-spawned per-session PTYs and provider-bound terminal context.
     pub terminal_workspace: TerminalWorkspace,
     pub(super) _pump: Option<HostTask<()>>,
 }
 
-/// A `tcode_control` watch callback, as `fire_control_watches` words it.
 fn is_control_callback(text: &str) -> bool {
     text.starts_with(tcode_core::notice::CONTROL_CALLBACK_PREFIX)
 }
 
-/// A steer handed to the provider whose consumption it has not yet reported.
-/// Kept so a rejected steer can be re-sent as an ordinary turn with the text
-/// and admission the user gave it.
 #[derive(Debug, Clone)]
 pub(super) struct PendingSteer {
     pub(super) request_id: String,
@@ -271,7 +226,6 @@ pub(super) struct PendingSteer {
     pub(super) reports: Vec<ReportHandover>,
 }
 
-/// The settings a live process can be asked to take without a restart.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct LiveSettings {
     pub(super) model: Option<String>,
@@ -353,8 +307,6 @@ impl ActiveSession {
         self.pending_relay = None;
     }
 
-    /// Whether the live provider is running a different model than the one now
-    /// selected in `meta.model`.
     pub(super) fn model_changed_while_live(&self) -> bool {
         matches!(self.runtime, Runtime::Live(_)) && self.meta.model != self.live_model
     }
@@ -449,7 +401,6 @@ impl ActiveSession {
                 != model_selections(&self.live_option_selections)
     }
 
-    /// No turn, delivery, queued message or provider background task is pending.
     pub(super) fn fully_idle(&self) -> bool {
         !self.turn_in_flight
             && self.delivery_in_flight.is_none()
@@ -466,8 +417,6 @@ impl ActiveSession {
             || self.collaboration_changed_while_live()
     }
 
-    /// Whether the live provider was told another collaboration brief than the thread's now: a
-    /// provider takes its instructions when it starts.
     fn collaboration_changed_while_live(&self) -> bool {
         matches!(self.runtime, Runtime::Live(_))
             && self.collaboration_brief != self.live_collaboration_brief
@@ -498,7 +447,6 @@ impl ActiveSession {
         self.launch_settings_changed_while_live() && !self.settings_apply_due()
     }
 
-    /// The live process's answer to [`Self::settings_apply_in_flight`].
     pub(super) fn settle_settings_apply(&mut self, applied: bool) {
         let Some(settings) = self.settings_apply_in_flight.take() else {
             return;
@@ -519,8 +467,6 @@ impl ActiveSession {
         self.meta.pending_fork = None;
     }
 
-    /// Whether the thread's native session stays behind in the profile
-    /// `session_transfer_from` names ([`Self::fail_session_transfer`]).
     pub(super) fn session_transfer_failed(&self) -> bool {
         self.meta.session_transfer_from.is_some() && self.meta.resume_cursor.is_none()
     }
@@ -534,9 +480,6 @@ impl ActiveSession {
             && self.live_profile_id != self.meta.profile_id
     }
 
-    /// Whether the live provider runs in another directory than `meta.cwd` and has to
-    /// restart to leave it: the thread moved while it was live, and its native session
-    /// stays behind.
     pub(super) fn cwd_changed_while_live(&self) -> bool {
         matches!(self.runtime, Runtime::Live(_))
             && self.live_cwd != self.meta.cwd
@@ -564,8 +507,6 @@ impl ActiveSession {
                 || self.delivery_in_flight.is_some())
     }
 
-    /// The queued message the next dispatch would send, if one could go at
-    /// `now`, the host's wall time.
     fn next_dispatchable(&self, now: SystemTime) -> Option<&QueuedMessage> {
         if self.queue_held
             || self.turn_in_flight
@@ -627,9 +568,6 @@ impl ActiveSession {
         self._pump = None;
     }
 
-    /// The thread's next turn waits on its provider, which has no turn running
-    /// yet: it is starting, still to answer a live settings change, or still to
-    /// take the message.
     pub(super) fn preparing_turn(&self) -> bool {
         !self.turn_in_flight
             && !self.timeline.turn_running
@@ -638,8 +576,6 @@ impl ActiveSession {
                 || self.delivery_in_flight.is_some())
     }
 
-    /// Stop the provider this session starts or runs: its actor is asked, and
-    /// its processes are killed, which ends whatever it waits on.
     pub(super) fn stop_provider(&self) {
         if let Runtime::Live(commands) = &self.runtime {
             let _ = commands.try_send(SessionCommand::Shutdown);
@@ -647,7 +583,6 @@ impl ActiveSession {
         self.provider_processes.stop();
     }
 
-    /// Forget a provider process that has already closed on its own.
     pub(super) fn mark_dead(&mut self) {
         self.runtime = Runtime::Idle;
         self.delivery_in_flight = None;
@@ -679,24 +614,16 @@ impl ActiveSession {
             || self.background_task_count > 0
     }
 
-    /// Whether the queue is all this thread has left: its start failed or its
-    /// provider died, so nothing is working on the unsent text, which waits for
-    /// the next start. A draft's scheduled send has yet to start at all.
     pub(super) fn queue_stranded(&self) -> bool {
         !self.draft && matches!(self.runtime, Runtime::Idle) && !self.queue.is_empty()
     }
 
-    /// Whether a parent still has to wait for this thread: it has work, or its
-    /// provider is still starting up.
     pub(super) fn is_unfinished(&self) -> bool {
         self.has_work() || matches!(self.runtime, Runtime::Starting { .. })
     }
 
-    /// Where a send gesture should go, given what the session is doing right
-    /// now. This is the whole steering-vs-queueing policy in one place.
     pub(super) fn route(&self, steer: bool) -> SendRouting {
         if !self.turn_in_flight {
-            // Nothing to steer into: ⌘Enter and Enter are the same thing.
             SendRouting::Send
         } else if !steer {
             SendRouting::Queue
@@ -722,7 +649,6 @@ impl ActiveSession {
         unsent
     }
 
-    /// Pull a message out of the queue by id (the strip's steer/✕ buttons).
     pub(super) fn take_queued(&mut self, id: u64) -> Option<QueuedMessage> {
         if self.delivery_in_flight == Some(id) {
             return None;
@@ -774,7 +700,6 @@ impl ActiveSession {
             .map_err(|_| ())
     }
 
-    /// Append a message to the queue.
     pub(super) fn push_queued(&mut self, text: String, attachments: Vec<Attachment>) -> u64 {
         self.idle_since = None;
         let id = self.next_queue_id;
@@ -812,8 +737,6 @@ impl ActiveSession {
         }
     }
 
-    /// Append a delayed user turn while capturing the same per-send settings
-    /// and annotations as an ordinary queued message.
     pub(super) fn push_scheduled(
         &mut self,
         text: String,
@@ -866,7 +789,6 @@ impl ActiveSession {
         id
     }
 
-    /// Queue a host-authored turn behind any running turn.
     pub(super) fn push_server_message(&mut self, text: String, kind: QueuedMessageKind) -> u64 {
         self.idle_since = None;
         let id = self.next_queue_id;
@@ -892,9 +814,6 @@ impl ActiveSession {
         id
     }
 
-    /// Stamp the last queued message with the context window it will run at
-    /// when that differs from the live provider's; `default_window` is the
-    /// model's default preset, which an unselected side runs at.
     pub(super) fn stamp_context_window_change(&mut self, default_window: Option<u64>) {
         if !matches!(self.runtime, Runtime::Live(_)) {
             return;
@@ -986,7 +905,6 @@ impl ActiveSession {
         Some(message)
     }
 
-    /// A draft whose composer holds text, which outlives its page.
     pub(super) fn holds_draft_text(&self) -> bool {
         self.draft
             && self

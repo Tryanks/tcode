@@ -1,23 +1,15 @@
-//! Attachment presentation with core-owned validation semantics and localized errors.
-
 use tcode_core::attachments::AttachError;
 
-/// How this client reaches the machine that stores the attachment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransferLink {
-    /// The host runs in this process; nothing crosses a network.
     Local,
     Lan,
-    /// A direct path punched across the internet.
     Tunnel,
-    /// Carried by a Traverse relay, which is shared and rate-limited.
     Relay,
     /// Remote, but the transport cannot say how (the browser client).
     Unknown,
 }
 
-/// What the composer does with an attachment of `size` bytes over `link`,
-/// given the device's own ceiling for internet transfers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransferVerdict {
     Send,

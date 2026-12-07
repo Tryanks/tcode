@@ -29,7 +29,6 @@ impl Host {
         draw(cx);
     }
 
-    /// Play the host: acknowledge every command and return them.
     fn commands(&self, cx: &mut VisualTestContext) -> Vec<Command> {
         let mut commands = Vec::new();
         loop {
@@ -60,7 +59,6 @@ impl Host {
 fn providers(plugins: Vec<ProviderPluginCatalog>) -> ServerEvent {
     ServerEvent::ProvidersReplaced(ProvidersStatus {
         plugins,
-        // Every native harness, as a host describes it.
         harnesses: ProviderKind::NATIVE
             .into_iter()
             .map(tcode_protocol::HarnessDescription::native)
@@ -239,9 +237,6 @@ fn catalogs() -> Vec<ProviderPluginCatalog> {
     ]
 }
 
-/// Open Settings → Plugins the way navigation does, on a client attached
-/// to a remote host whose replicated state holds `settings`, one project
-/// and `catalogs`.
 fn open_plugins(
     settings: Settings,
     catalogs: Vec<ProviderPluginCatalog>,
@@ -324,11 +319,6 @@ fn click(selector: &'static str, cx: &mut VisualTestContext) {
     draw(cx);
 }
 
-/// Accounts are columns: each account's switch shows and changes that
-/// account's own scope; a cell an account's listing has nothing for draws
-/// no control. The project's plugin has one switch, run through an
-/// account that offers it, and the account without its files can install
-/// them. Every listing and change names the host's project path.
 #[gpui::test]
 fn each_account_has_its_column_and_the_project_one_switch(cx: &mut TestAppContext) {
     let (host, cx) = open_plugins(settings(), catalogs(), cx);
@@ -364,7 +354,6 @@ fn each_account_has_its_column_and_the_project_one_switch(cx: &mut TestAppContex
     for absent in [
         "plugin-switch-user-delta@other",
         "plugin-install-user-delta@other",
-        // Offered but installed nowhere: it is browsed, not listed.
         "plugin-row-user-gamma@mkt",
     ] {
         assert!(cx.debug_bounds(absent).is_none(), "{absent}");
@@ -405,8 +394,6 @@ fn each_account_has_its_column_and_the_project_one_switch(cx: &mut TestAppContex
     );
 }
 
-/// Installing ticks one account and shows the command it runs there;
-/// confirming installs where ticked and nowhere else.
 #[gpui::test]
 fn an_install_runs_only_for_the_accounts_ticked(cx: &mut TestAppContext) {
     let (host, cx) = open_plugins(settings(), catalogs(), cx);
@@ -442,8 +429,6 @@ fn an_install_runs_only_for_the_accounts_ticked(cx: &mut TestAppContext) {
     assert_eq!(installs(&host, cx), ["claude", "user"]);
 }
 
-/// A marketplace removal waits on the person: the dialog lists what it
-/// uninstalls, and Remove answers exactly that challenge, once.
 #[gpui::test]
 fn destructive_challenge_lists_uninstalls_and_accept_answers_it(cx: &mut TestAppContext) {
     let mut pending = catalogs();

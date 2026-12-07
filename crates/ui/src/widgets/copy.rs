@@ -64,7 +64,6 @@ impl CopiedMark {
         self.key.as_deref() == Some(key)
     }
 
-    /// `slot` reaches this mark inside `T` again when the reset fires.
     pub(crate) fn mark<T: 'static>(
         &mut self,
         key: String,

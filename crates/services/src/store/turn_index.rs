@@ -45,7 +45,6 @@ pub(super) struct Pending {
     dirty: bool,
 }
 
-/// Where a partial copy of a log ends, by the row that opened a turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloneBound {
     /// Before that row.
@@ -251,7 +250,6 @@ pub(super) fn copy(
     Ok(())
 }
 
-/// The position `bound` names in `thread`'s log.
 pub(super) fn bound_row(
     st: &Storage,
     connection: &Connection,

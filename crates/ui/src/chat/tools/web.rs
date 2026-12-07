@@ -1,6 +1,3 @@
-//! The web windows: a fetch reads as the URL and what came back; a search
-//! as its query and the links it found.
-
 use std::path::Path;
 
 use agent::{ToolFamily, WebLink};
@@ -32,7 +29,6 @@ pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView
     }
 }
 
-/// A web search item: its query, when the harness said it.
 pub(in crate::chat) fn search_item_header(query: &str) -> Header {
     Header::new(IconName::Globe, Verb("search_web")).argument(Argument::plain(one_line(query)))
 }
@@ -150,7 +146,6 @@ impl ToolView for Search<'_> {
             })
             .children(rows)
             .into_any_element();
-        // The harness's own words around the links.
         let raw = call
             .output
             .filter(|output| !output.trim().is_empty())

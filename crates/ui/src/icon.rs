@@ -4,7 +4,6 @@ use gpui::{
     Svg, Transformation, Window, prelude::FluentBuilder as _, svg,
 };
 
-/// Types implementing this trait can automatically be converted to [`Icon`].
 pub trait IconNamed {
     fn path(self) -> SharedString;
 }
@@ -77,7 +76,6 @@ impl Icon {
         Self::default().path(name.path())
     }
 
-    /// The SVG this icon draws.
     pub(crate) fn glyph(&self) -> &SharedString {
         &self.path
     }

@@ -1,14 +1,7 @@
-//! Workspace-entry filtering for the `@`-mention popover.
-
 use std::path::Path;
 
 use tcode_protocol::PathEntry;
 
-/// Shorten a workspace path for display.
-///
-/// Both `path` and `cwd` belong to the *host*, so this is pure `std::path`
-/// string work: canonicalizing here would resolve a remote host's path against
-/// the client's own filesystem and produce a path that exists on neither.
 pub fn relativize_to_workspace(path: &str, cwd: &Path) -> String {
     Path::new(path)
         .strip_prefix(cwd)

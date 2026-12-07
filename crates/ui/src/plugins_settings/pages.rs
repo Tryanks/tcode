@@ -1,8 +1,6 @@
 use super::*;
 
 impl PluginsSettingsPanel {
-    /// The list of Harnesses: the first page on a compact window, and what
-    /// shows when none is managed.
     pub(super) fn overview(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let harnesses = self.harnesses(cx);
         let rows: Vec<AnyElement> = harnesses
@@ -68,8 +66,6 @@ impl PluginsSettingsPanel {
             .into_any_element()
     }
 
-    /// One honest line for each Harness with an account whose plugins Tcode
-    /// does not manage.
     pub(super) fn other_harnesses(&self, cx: &App) -> Option<AnyElement> {
         let profiles = self.store.read(cx).enabled_profiles();
         let rows: Vec<AnyElement> = ProviderKind::NATIVE
@@ -199,7 +195,6 @@ impl PluginsSettingsPanel {
         }
         page = page.children(self.failures(&accounts, kind, cx));
 
-        // User scope: one switch per account.
         let caption = crate::tr!("providers.plugins.user_scope").into_owned();
         let note = (!management.supports(PluginActionKind::Enable)).then(|| {
             crate::tr!(

@@ -14,8 +14,6 @@ use crate::overlay::{Notification, OverlayExt as _};
 use crate::remote::ClientAttachment;
 use crate::store::{ImageHost, images::HostImages};
 
-/// Open `path`, a file of `host`. A client that is elsewhere and has no
-/// delivery has nowhere to open it.
 pub(crate) fn open(host: ImageHost, path: &Path, window: &mut Window, cx: &mut App) {
     let Some(link) = HostImages::link(host, cx).filter(|link| link.is_remote()) else {
         cx.open_with_system(path);

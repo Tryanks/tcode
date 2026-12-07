@@ -13,7 +13,6 @@ use gpui_base::StyledExt as _;
 use gpui_base::motion::{Transition, transition};
 use std::rc::Rc;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(IntoElement)]
@@ -22,7 +21,6 @@ pub struct Checkbox {
     base: gpui_base::Checkbox,
     style: StyleRefinement,
     label: Option<SharedString>,
-    /// The name assistive technology reads when the visible text is in the children.
     aria_label: Option<SharedString>,
     children: Vec<AnyElement>,
     checked: bool,
@@ -119,7 +117,6 @@ impl RenderOnce for Checkbox {
             window,
             cx,
         );
-        // The check stays drawn while it fades and shrinks away.
         let check = transition(
             (self.id.clone(), "check"),
             if checked { 1. } else { 0. },

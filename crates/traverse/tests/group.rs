@@ -1,6 +1,3 @@
-//! Machine groups over real loopback endpoints: two machines with Traverse
-//! off, a desktop that hosts beside its own window, and phones that pair
-//! with one member and reach the others.
 use std::path::PathBuf;
 
 use tcode_client::ConnectionState;
@@ -86,13 +83,10 @@ fn state(machine: &Machine) -> HostingState {
     machine.host.hosting(HostingAction::State).unwrap()
 }
 
-/// A fresh one-time invitation, as Settings → Remote shows it.
 fn invitation(machine: &Machine) -> String {
     machine.host.new_invitation().url()
 }
 
-/// Pair with an invitation at the address typed for it, and save the
-/// machine as the pairing screen does.
 fn pair(link: &str, device: &DeviceIdentity) -> PairedHost {
     let invite: PairInvite = parse_pair_url(link).unwrap();
     let paired =

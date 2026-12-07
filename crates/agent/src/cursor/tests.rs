@@ -92,7 +92,6 @@ fn items(events: &[AgentEvent]) -> Vec<&ThreadItem> {
         .collect()
 }
 
-/// The last state of each item, by id.
 fn last_item<'a>(events: &'a [AgentEvent], id: &str) -> &'a ThreadItem {
     items(events)
         .into_iter()
@@ -187,7 +186,6 @@ fn tool_results_are_judged_by_their_raw_output_and_cursors_failure_text_fails_th
         }
         other => panic!("{other:?}"),
     }
-    // An MCP call is the server's tool, its input the tool's arguments.
     match &last_item(&events, "call_mcp_1").content {
         ItemContent::ToolCall {
             name,
@@ -205,7 +203,6 @@ fn tool_results_are_judged_by_their_raw_output_and_cursors_failure_text_fails_th
         ItemContent::ToolCall { status, .. } => assert_eq!(*status, ItemStatus::Completed),
         other => panic!("{other:?}"),
     }
-    // Prose that mentions an error is the model's, not a failed run.
     assert_eq!(turn_status(&events), TurnStatus::Completed);
 
     let events = turn(
@@ -296,7 +293,6 @@ fn questions_and_todos_are_answered_in_cursors_nested_shapes() {
             Vec::new()
         )
     );
-    // An interrupt or a shutdown answers a pending question cancelled.
     assert_eq!(
         questions.reply(None),
         (json!({ "outcome": { "outcome": "cancelled" } }), Vec::new())

@@ -23,7 +23,6 @@ enum Kind<'a> {
         tools: &'a [String],
     },
     Skill(&'a str),
-    /// A reviewer's verdict on an action. Its rationale is the call's output.
     Review {
         action: &'a str,
         risk: Option<&'a str>,

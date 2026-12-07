@@ -11,22 +11,14 @@ use smol::process::{Child, ChildStderr, ChildStdin, ChildStdout, Stdio};
 
 use crate::provider_probe::provider_command;
 
-/// What a running sign-in has reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoginEvent {
-    /// The sign-in page the CLI printed; reported once.
     Url(String),
-    /// The one-time code the CLI printed for the user to enter on the
-    /// sign-in page; reported once.
     DeviceCode(String),
-    /// The CLI prompts for the code the sign-in page shows.
     AwaitingCode,
-    /// The CLI exited; an error carries its last words or exit status.
     Finished(Result<(), String>),
 }
 
-/// Controls a running login. Dropping it, like [`LoginHandle::cancel`], kills
-/// the CLI.
 pub struct LoginHandle {
     codes: smol::channel::Sender<String>,
 }
@@ -41,7 +33,6 @@ impl LoginHandle {
     }
 }
 
-/// The CLI's side of a login; [`LoginRun::next`] drives it.
 pub struct LoginRun {
     child: Child,
     exit: future::Boxed<std::io::Result<ExitStatus>>,
@@ -56,7 +47,6 @@ pub struct LoginRun {
     finished: bool,
 }
 
-/// Spawn the harness's sign-in with the profile's environment.
 pub fn start_login(
     provider: ProviderKind,
     binary: &Path,
@@ -218,12 +208,8 @@ async fn read_chunk(stream: &mut Option<impl futures_lite::AsyncRead + Unpin>) -
     }
 }
 
-/// The sign-in's stdout, read as it arrives.
 #[derive(Default)]
 struct LoginOutput {
-    /// [`agent::HarnessFacts::login_code_prompt`]. It may have no trailing
-    /// newline, so it is matched in the accumulated output rather than per
-    /// line.
     code_prompt: Option<&'static str>,
     text: Vec<u8>,
     url_seen: bool,
@@ -268,8 +254,6 @@ impl LoginOutput {
     }
 }
 
-/// A device-authorization code on a line of its own: groups of uppercase
-/// letters and digits joined by hyphens, as `3JP6-MXLMX`.
 fn is_device_code(line: &str) -> bool {
     let groups: Vec<&str> = line.split('-').collect();
     groups.len() >= 2
@@ -281,8 +265,6 @@ fn is_device_code(line: &str) -> bool {
         })
 }
 
-/// The last non-empty line, without the code prompt that precedes it on the
-/// same line.
 fn last_line(output: &[u8], code_prompt: Option<&str>) -> Option<String> {
     let text = agent::strip_ansi(&String::from_utf8_lossy(output));
     text.lines()
@@ -297,7 +279,6 @@ fn last_line(output: &[u8], code_prompt: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Sign the profile out through the harness's CLI.
 pub async fn logout(
     provider: ProviderKind,
     binary: &Path,

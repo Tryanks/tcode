@@ -1,5 +1,3 @@
-//! Live terminal workspace state.
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -38,9 +36,6 @@ pub struct TerminalWorkspace {
     next_context_id: u64,
 }
 
-/// Host-private index from terminal id to its live PTY, so command dispatch and
-/// the grid projection can reach a terminal without walking every workspace.
-/// No client ever sees this: the grid itself is replicated over the pipe.
 #[derive(Clone, Default)]
 pub(crate) struct TerminalRegistry {
     handles: Arc<RwLock<HashMap<u64, Arc<term::Terminal>>>>,
@@ -95,7 +90,6 @@ impl TerminalWorkspace {
         self.terminals.iter().any(|entry| !entry.terminal.exited())
     }
 
-    /// Add and activate a terminal with a process-wide unique tab id.
     pub fn push(&mut self, terminal: term::Terminal) -> u64 {
         let id = NEXT_TERMINAL_ID.fetch_add(1, Ordering::Relaxed);
         self.terminals.push(TerminalEntry {

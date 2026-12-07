@@ -1,5 +1,3 @@
-//! The Add Harness dialog: the ACP agent registry and a custom ACP agent.
-
 use crate::overlay::{DialogActions, OverlayExt as _};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
@@ -26,19 +24,14 @@ use crate::store::{TopicKind, WorkspaceStore, observe_store_topics};
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Which screen the Add Harness dialog is showing.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PanelView {
-    /// The ACP agent marketplace.
     Home,
-    /// The custom ACP agent form.
     CustomAcp,
 }
 
-/// Long-lived state for the Add agent dialog.
 pub struct AcpPanel {
     store: Entity<WorkspaceStore>,
     view: PanelView,
@@ -48,13 +41,8 @@ pub struct AcpPanel {
     custom_args: Entity<InputState>,
     /// Why the custom agent's arguments could not be split, when they could not.
     custom_args_error: Option<String>,
-    /// Measured rows stay valid while the filtered agents keep their ids. The
-    /// registry is small enough to measure whole, so the scrollbar and the
-    /// touch edge bounce see its full extent.
     market_list: ListState,
     market_ids: Vec<String>,
-    /// Agents a search keystroke brings in and takes away, by id, drawn from
-    /// what they were as they fold.
     market_rows: crate::motion::list_rows::ListRows<(), AcpMarketplaceItem>,
     market_flip: crate::motion::ListFlip,
     focus_handle: FocusHandle,
@@ -99,8 +87,6 @@ impl AcpPanel {
         cx.notify();
     }
 
-    /// Shows `view`. The page being left stays drawn while it fades, so focus
-    /// leaves it for the panel.
     fn navigate(&mut self, view: PanelView, window: &mut Window, cx: &mut Context<Self>) {
         if self.view != view {
             self.view = view;
@@ -274,7 +260,6 @@ impl AcpPanel {
             .settle_list(&self.market_list, &keys, window, cx);
         let store = self.store.read(cx);
         let error = store.acp_registry_error();
-        // What stands in the list's place, and whether it is a failure.
         let notice = if !store.may_operate() {
             Some((crate::tr!("providers.acp.owner_only").into_owned(), false))
         } else if !store.acp_registry_loaded() {
@@ -286,7 +271,6 @@ impl AcpPanel {
         } else {
             Some((crate::tr!("providers.acp.no_matches").into_owned(), false))
         };
-        // A failed refresh over a registry the host still holds.
         let stale = error.filter(|_| notice.is_none());
         let state = crate::motion::CrossFade::new(
             "acp-market-state",
@@ -537,8 +521,6 @@ mod tests {
     use super::*;
     use gpui::TestAppContext;
 
-    /// A store holding one installed agent, built while Simplified Chinese is
-    /// current.
     fn store_with_agent(cx: &mut TestAppContext) -> (Entity<WorkspaceStore>, gpui::Task<()>) {
         use tcode_protocol::{EventEnvelope, HostMessage, ServerEvent, Topic, encode_line};
 

@@ -1,5 +1,3 @@
-//! Event-derived activity and thread lifecycle policy. All activity clocks use Unix milliseconds.
-
 use agent::{AgentEvent, ItemContent, ThreadItem, TurnStatus};
 
 use serde::{Deserialize, Serialize};
@@ -18,13 +16,10 @@ pub struct ThreadActivity {
     pub last_human_message_at: Option<u64>,
     pub last_run_started_at: Option<u64>,
     pub last_run_completed_at: Option<u64>,
-    /// The latest run ended in an error and nothing has run since.
     pub failed: bool,
-    /// The latest run was interrupted and nothing has run since.
     pub interrupted: bool,
 }
 
-/// Bump when the persisted activity fold semantics change.
 pub const THREAD_ACTIVITY_FOLD_VERSION: u32 = 2;
 
 impl ThreadActivity {
@@ -39,7 +34,6 @@ impl ThreadActivity {
         activity
     }
 
-    /// Whether the record can move a clock; the fold passes over every other.
     pub fn moves_clock(event: &AgentEvent) -> bool {
         matches!(
             event,
@@ -113,14 +107,11 @@ impl ThreadActivity {
     }
 }
 
-/// What a dispatched orchestrate child is doing, as its lead's Agents view shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentExecution {
     Working,
-    /// Waiting on a request inside the child.
     Waiting,
-    /// No turn runs, while its background work or its own agents do.
     Background,
     Finished,
     Failed,
@@ -144,12 +135,8 @@ pub enum AgentReport {
     /// Nothing is owed: never dispatched a message, or cancelled.
     #[default]
     None,
-    /// The lead's message is out and no report has come back.
     Expected,
-    /// The child's report reached the lead.
     Reported,
-    /// The child went quiet twice without reporting; its final message was
-    /// delivered in its place.
     Unreported,
     /// The child cannot deliver: its provider failed to start, closed, or
     /// ended the turn in error.
@@ -157,7 +144,6 @@ pub enum AgentReport {
 }
 
 impl AgentReport {
-    /// The lead is still waiting for this child's report.
     pub fn pending(self) -> bool {
         self == Self::Expected
     }
@@ -196,26 +182,21 @@ impl AgentDelivery {
         }
     }
 
-    /// Outstanding child work keeps its lead waiting and out of settlement.
     pub fn holds_parent(self) -> bool {
         matches!(self, Self::Running | Self::AwaitingSettle)
     }
 }
 
-/// Host facts that keep a thread out of automatic settlement.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SettlementBlockers {
     pub pending_approval: bool,
     pub pending_input: bool,
     pub live_run: bool,
-    /// Background tasks the provider still runs.
     pub background_work: bool,
-    /// Orchestrate children not yet settled.
     pub unsettled_children: bool,
     pub pull_request_watches: bool,
     pub pending_human_message: bool,
     pub scheduled_wake: bool,
-    /// An agent or server message waits in the queue.
     pub pending_agent_message: bool,
 }
 
@@ -233,7 +214,6 @@ impl SettlementBlockers {
     }
 }
 
-/// When to evaluate automatic settlement and the activity stamp it records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettlementDue {
     pub due_at: u64,
@@ -529,14 +509,12 @@ mod tests {
         ]
     }
 
-    /// A human request at -5h whose run ended at -4h.
     fn worked() -> Vec<StoredEvent> {
         let mut records = vec![message(MessageOrigin::Human, NOW - 5 * HOUR)];
         records.extend(run(NOW - 5 * HOUR + 1, NOW - 4 * HOUR));
         records
     }
 
-    /// A thread created at -10h with one link per entry: `None` is unsynced.
     fn thread(links: &[Option<(PullRequestState, Option<u64>)>]) -> SessionMeta {
         use crate::pull_request::{
             Mergeability, PullRequestKey, PullRequestSnapshot, PullRequestSource, link_pull_request,

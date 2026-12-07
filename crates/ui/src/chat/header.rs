@@ -2,13 +2,11 @@ use super::*;
 use crate::widgets::TooltipTrigger as _;
 use tcode_core::project::SessionMeta;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// Show or hide one of the panels a thread's header toggles, as its button
@@ -24,8 +22,6 @@ pub(super) enum TogglePanel {
     PullRequests,
 }
 
-/// Whether each panel the header toggles is showing; `None` for one this
-/// thread does not offer.
 #[derive(Clone, Copy)]
 struct HeaderPanels {
     terminal: Option<bool>,
@@ -56,15 +52,10 @@ pub(crate) const HEADER_OVERFLOW_MIN_WIDTH: f32 = 300.;
 /// right end: a 24pt button and the 4pt gap before it.
 pub(crate) const PANE_CLOSE_WIDTH: f32 = 28.;
 
-/// The way back to the parent thread, each with the 8pt gap that follows it.
-/// Its arrow alone measures 20pt. With the parent's title cut to its
-/// 24-character maximum it measured 215pt for an ordinary title; 265pt leaves
-/// room for a title of wide letters.
 const PARENT_LINK_COMPACT_WIDTH: f32 = 28.;
 
 const PARENT_LINK_LABELLED_WIDTH: f32 = 273.;
 
-/// The thread `session_id`'s was reached from.
 fn parent_session<'a>(
     store: &'a WorkspaceStore,
     session_id: Option<&str>,
@@ -76,8 +67,6 @@ fn parent_session<'a>(
     store.thread_meta(parent_id)
 }
 
-/// The thread on another machine of the group that started `session_id`'s
-/// as its subagent.
 fn remote_parent<'a>(
     store: &'a WorkspaceStore,
     session_id: Option<&str>,
@@ -85,12 +74,6 @@ fn remote_parent<'a>(
     store.thread_meta(session_id?)?.remote_parent.as_ref()
 }
 
-/// The header's left inset in place of the bar's own, for a header that is
-/// `under_traffic_lights`: collapsed, the sidebar has zero width and the
-/// header starts at the window's left edge, where the window draws them when
-/// it has any ([`crate::window_caption::has_traffic_lights`]) and is not in
-/// fullscreen. The budget counts the whole inset, not its excess over the
-/// bar's, which leaves the widths a little slack.
 fn traffic_light_clearance(under_traffic_lights: bool) -> f32 {
     if under_traffic_lights {
         crate::window_caption::TRAFFIC_LIGHT_INSET
@@ -118,7 +101,6 @@ pub(crate) fn header_extra_width_for(
     traffic_light_clearance(under_traffic_lights) + parent_link
 }
 
-/// The header's pane commands, for the pane it heads.
 fn pane_menu(
     panes: crate::shell::PaneControls,
     motion: &crate::motion::owned::Owned,
@@ -136,9 +118,6 @@ fn pane_menu(
         })
 }
 
-/// The agents' cue on the button that shows the Agents panel: it fades in
-/// while an agent runs or waits to be settled, and changes colour between the
-/// two, on the header's clock `motion`.
 fn agents_cue_dot(
     cue: Option<gpui::Hsla>,
     motion: &crate::motion::owned::Owned,
@@ -161,9 +140,6 @@ fn agents_cue_dot(
     )
 }
 
-/// The agents' cue inside the phone's Agents pill, widening it as it comes
-/// and narrowing it as it goes; its colour glides between running and
-/// waiting.
 fn cue_in_pill(
     cue: Option<gpui::Hsla>,
     motion: &crate::motion::owned::Owned,
@@ -176,7 +152,6 @@ fn cue_in_pill(
     Some(shown.fold_across_gap(gap, div().size(px(6.)).rounded_full().bg(color)))
 }
 
-/// The pane commands `panes` allows, as menu rows.
 fn pane_items(menu: PopupMenu, panes: crate::shell::PaneControls) -> PopupMenu {
     use crate::panes::{
         CloseOtherPanes, ClosePane, MoveThreadToPane, SplitDown, SplitRight, SwapPane, ZoomPane,
@@ -229,8 +204,6 @@ fn pane_items(menu: PopupMenu, panes: crate::shell::PaneControls) -> PopupMenu {
     })
 }
 
-/// A press on a control ends here: it does not arm the header's window drag,
-/// and neither the control nor what holds it takes the keyboard.
 pub(super) fn stop_press(_: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App) {
     cx.stop_propagation();
 }
@@ -260,8 +233,6 @@ impl ChatView {
         // only what the rail would have shown, and what is managed in the
         // panel beside the thread opens there.
         let shows = |card: RailCard| compact || (!self.body.rail() && rail_cards.contains(&card));
-        // Background work is in the rail's Commands and Agents cards where
-        // the rail shows; elsewhere the pill lists it all.
         let background = self
             .background(cx)
             .filter(|_| compact || !self.body.rail())
@@ -270,9 +241,6 @@ impl ChatView {
             .active_pull_requests(cx)
             .filter(|links| shows(RailCard::PullRequests) && !links.is_empty());
         let fork = shows(RailCard::Thread) && self.fork_source(cx).is_some();
-        // A subagent's thread, which takes no message, has the agents it
-        // started stand here one by one, wherever it is drawn, each opening
-        // its own thread.
         let subagent = self
             .workspace_store
             .read(cx)
@@ -296,9 +264,6 @@ impl ChatView {
             window,
             cx,
         )?;
-        // Coming or going, the strip moves as a whole; while it stays, a
-        // pill that comes or goes widens into it or narrows out of it, and
-        // the other moves aside.
         let whole = strip.progress() < 1.;
         let gap = cx.theme().tokens.spacing.xs;
         let radius = crate::material::radius_chip(cx);
@@ -441,8 +406,6 @@ impl ChatView {
                         .size_full()
                         .items_center()
                         .gap(gap)
-                        // Each pill keeps the width its label needs; a strip
-                        // too narrow for them all scrolls instead.
                         .children(
                             [background, agents, started, pull_requests, fork]
                                 .into_iter()
@@ -455,7 +418,6 @@ impl ChatView {
                             .px(px(crate::material::COMPACT_PAGE_INSET))
                             .into_any_element()
                     } else {
-                        // In line with the content column, wherever it sits.
                         let inset = px(crate::material::CHAT_CONTENT_MIN_PADDING);
                         h_flex()
                             .size_full()
@@ -479,9 +441,6 @@ impl ChatView {
         ))
     }
 
-    /// The entry to the thread's background work, where the rail does not
-    /// show it: a pill counting its pieces, which opens them as one list
-    /// anchored over it, or in a sheet on a phone.
     fn render_background_pill(
         &self,
         count: usize,
@@ -501,8 +460,6 @@ impl ChatView {
             .chip()
             .text_body(false, cx)
             .aria_label(label.clone())
-            // The dot leads, as the status of a call running in the
-            // background does.
             .child(
                 h_flex()
                     .gap_1p5()
@@ -568,8 +525,6 @@ impl ChatView {
         Some(popover.into_any_element())
     }
 
-    /// A desktop pill for what the panel beside the thread manages, which
-    /// shows that panel's tab, or closes the panel while it shows it.
     fn render_panel_pill(
         &self,
         tab: RightTab,
@@ -633,15 +588,12 @@ impl ChatView {
             .text_body(false, cx)
             .icon(IconName::Bot)
             .label(label)
-            // The cue widens the pill as it comes, and its label moves aside.
             .children(cue_in_pill(cue, &self.motion, window, cx));
         let view = cx.entity().downgrade();
         crate::widgets::Popover::new("agents-sheet")
             .bottom_sheet(crate::tr!("agents.title"))
             .open(self.agents_sheet_open)
             .on_open_change(move |open, _, cx| {
-                // Opening an agent dismisses the sheet from inside
-                // the panel's own update.
                 let (shown, view, open) = (shown.clone(), view.clone(), *open);
                 cx.defer(move |cx| {
                     let _ = shown.update(cx, |panel, cx| panel.set_shown(open, cx));
@@ -662,8 +614,6 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// The way back from an agent to the thread it was reached from. Unlabelled,
-    /// it is its arrow, named by its tooltip and its accessibility label.
     fn parent_link(&self, labelled: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let store = self.workspace_store.read(cx);
         let Some((parent_id, title)) = parent_session(store, self.session_id.as_deref())
@@ -683,8 +633,6 @@ impl ChatView {
                 .ghost()
                 .xsmall()
                 .icon(IconName::ArrowLeft)
-                // The parent's title fades rather than pushing this thread's
-                // title out of the header.
                 .when(labelled, |link| {
                     link.max_w(px(160.)).child(
                         div()
@@ -711,10 +659,6 @@ impl ChatView {
         )
     }
 
-    /// The way back from a thread a thread on another machine of the group
-    /// started as its subagent: to that thread, on its machine, where that
-    /// machine's store places it; with that machine not open in this window,
-    /// there is nowhere to go, which its tooltip says.
     fn remote_parent_link(
         &self,
         parent: tcode_core::control::RemoteParent,
@@ -756,8 +700,6 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// The thread this one was forked from, where the rail's Thread card does
-    /// not show it: a chip naming it, which opens it while it exists.
     fn render_fork_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (title, thread_id) = self.fork_source(cx)?;
         let label = crate::tr!("fork.forked_from", title = title).into_owned();
@@ -802,14 +744,10 @@ impl ChatView {
         Some(self.workspace_store.read(cx).pull_requests(id).to_vec())
     }
 
-    /// The pull request page a phone pushes over the thread.
     pub fn pull_request_view(&self, cx: &App) -> Entity<crate::pull_requests::PullRequestView> {
         self.pull_requests.read(cx).detail()
     }
 
-    /// The entry to the linked pull requests: one chip naming up to two of
-    /// them and counting more, which opens the list (a bottom sheet on a
-    /// phone).
     fn render_pull_request_pill(
         &self,
         links: &[tcode_core::pull_request::ThreadPullRequestLink],
@@ -818,7 +756,6 @@ impl ChatView {
     ) -> Option<AnyElement> {
         let numbers = crate::pull_requests::numbers(links, cx)?;
         let label = crate::pull_requests::badge_label(links, cx)?;
-        // A watch on one of them wakes the thread: the pill ends in an eye.
         let watched = self
             .session_id
             .as_deref()
@@ -930,8 +867,6 @@ impl ChatView {
         );
     }
 
-    /// The header, laid out for the width it is given in this frame: whether
-    /// its split buttons are labelled depends on that width.
     pub(super) fn render_header(
         &self,
         title: Option<String>,
@@ -989,14 +924,11 @@ impl ChatView {
             );
         let traffic_lights = window_caption::traffic_light_inset(window, cx);
         let under_traffic_lights = collapsed && self.edges.left && traffic_lights > px(0.);
-        // The pane's close button holds the right end in every tier, so each
-        // tier makes room for it while it is drawn.
         let close_width = if self.pane_close.is_some() {
             PANE_CLOSE_WIDTH
         } else {
             0.
         };
-        // The caption buttons, like the close button, are drawn in every tier.
         let caption_width = if hosts_caption {
             window_caption::RIGHT_PANEL_CAPTION_WIDTH
         } else {
@@ -1025,11 +957,6 @@ impl ChatView {
             + caption_width;
         let overflow = width - compact_extra < HEADER_COMPACT_MIN_WIDTH;
         let motion = self.motion.clone();
-        // Controls that come and go with what the thread has widen into
-        // their rows, so the title and their neighbours move aside. The
-        // toggles are sampled in every tier and fade with the tier that
-        // draws them. Their clocks are the view's, so a pane re-parented by
-        // the dock carries them on.
         let toggle_gap = gpui::rems(0.25).to_pixels(window.rem_size());
         let agents_toggle = motion.shown(
             "agents-toggle-fold",
@@ -1045,8 +972,6 @@ impl ChatView {
             window,
             cx,
         );
-        // The clearance for the traffic lights glides in and out as the
-        // sidebar collapses or a pane moves to or off the window's left edge.
         let left_inset = self.motion.transition(
             "traffic-light-inset",
             if under_traffic_lights {
@@ -1065,7 +990,6 @@ impl ChatView {
 
         let sidebar_toggle = self.sidebar_toggle(collapsed);
 
-        // An agent's header leads back to the thread it was reached from.
         let parent_link = self.labelled_swap(
             "parent-link-labels",
             labelled,
@@ -1074,8 +998,6 @@ impl ChatView {
             |this, labelled, cx| this.parent_link(labelled, cx),
         );
 
-        // Beside the current pane the title recedes; the pane's content stays
-        // as it is.
         let muted = cx.theme().muted_foreground;
         let foreground = motion.transition(
             "title-colour",
@@ -1090,8 +1012,6 @@ impl ChatView {
         );
         let title_el = Self::title_element(is_draft, title.as_ref(), foreground, muted, cx);
 
-        // The right-side cluster (Open split-button + panel toggles) shows for
-        // any active thread, including a draft.
         let show_actions = is_draft || title.is_some();
         let crumb = show_actions
             .then(|| self.location(cx))
@@ -1124,21 +1044,15 @@ impl ChatView {
                     .flex_1()
                     .min_w(px(168.))
                     .h_full()
-                    // The title keeps its floor; past the stretch's end it
-                    // clips here rather than run under the git button.
                     .overflow_hidden()
                     .gap_2()
                     .items_center()
                     .relative()
                     .children(crumb)
                     .child(
-                        // Sized by its text, not `bar_title`'s zero basis, so the title
-                        // runs its full length and the host follows it.
                         window_caption::drag_region(title_el.flex_initial())
                             .context_menu(title_menu),
                     )
-                    // Inside the title's stretch, so naming the host changes
-                    // none of the header's widths.
                     .when_some(self.named_host.clone(), |header, host| {
                         header.child(
                             div()
@@ -1306,8 +1220,6 @@ impl ChatView {
                         .motion(&self.motion),
                 )
             }))
-            // Last child, so the header's own actions keep their places to the
-            // left of it.
             .children(hosts_caption.then(|| window_caption::caption_controls(window, cx)))
             .children(label_width);
         div()
@@ -1350,10 +1262,6 @@ impl ChatView {
             .on_click(|_, _, cx| crate::device::DevicePreferences::toggle_sidebar_collapsed(cx))
     }
 
-    /// A draft shows a muted "New thread" label; an open thread its title;
-    /// nothing active shows "No active thread". The title stretch carries no
-    /// controls, so it doubles as the window's native drag handle where the
-    /// platform needs one.
     fn title_element(
         is_draft: bool,
         title: Option<&String>,
@@ -1368,9 +1276,6 @@ impl ChatView {
                 Some(title) => crate::material::bar_title(title.clone(), cx)
                     .debug_selector(|| "chat-title".into())
                     .text_color(foreground)
-                    // Keep a few words of the title even when the diff panel and
-                    // the git/Open buttons squeeze the header; without a floor it
-                    // collapses to a lone "I…".
                     .min_w(px(120.)),
                 None => crate::material::bar_title(crate::tr!("chat.no_active_thread"), cx)
                     .text_color(muted),
@@ -1378,8 +1283,6 @@ impl ChatView {
         }
     }
 
-    /// The title follows where the thread is: its project, or the host's
-    /// quick threads, with the project's icon.
     fn crumb(
         &self,
         project: &tcode_core::project::Project,
@@ -1479,7 +1382,6 @@ impl ChatView {
                 Some(cwd) => menu.separator().path_items(&cwd.to_string_lossy(), None),
                 None => menu,
             };
-            // The host takes no work in a thread whose project is moving.
             menu.when(moving, |menu| {
                 menu.disable_items_except(|action| {
                     let action = action.as_any();
@@ -1546,9 +1448,6 @@ impl ChatView {
             .children(cue)
     }
 
-    /// What draws nothing and measures, as the header is laid out, how much
-    /// wider the git and Open buttons are with their labels than without,
-    /// for the next frame to decide whether the labels fit.
     fn measure_labels(
         &self,
         cwd: Option<PathBuf>,
@@ -1556,8 +1455,6 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let host = self.workspace_store.read(cx).host_key();
-        // Clocks of their own: on the header's, these buttons, which no
-        // pointer is ever over, would glide the drawn ones' hover back to rest.
         let motion = self.motion.scope("measure-labels");
         let mut pairs: Vec<[Option<AnyElement>; 2]> =
             vec![[true, false].map(|labelled| self.render_git_button(labelled, &motion, cx))];
@@ -1594,11 +1491,6 @@ impl ChatView {
         .into_any_element()
     }
 
-    /// A header control that drops its label when the header has no room
-    /// for it, built by `build` with or without it:
-    /// the one cross-fades into the other on the view's clock while its
-    /// width glides, so the title and its neighbours move aside rather than
-    /// jump.
     fn labelled_swap(
         &self,
         key: &'static str,
@@ -1657,8 +1549,6 @@ impl ChatView {
     ) -> AnyElement {
         let panes = self.pane_controls;
         let cwd = cwd.map(|cwd| cwd.to_string_lossy().into_owned());
-        // The panels every thread has come first, so their rows keep their
-        // places.
         let rows = [
             (
                 "chat.toggle_terminal",
@@ -1713,10 +1603,6 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// Git quick-action split button whose primary action and dropdown choices
-    /// follow the current git status.
-    /// Unlabelled, the main part is its icon, named by its tooltip (or the
-    /// disabled hint) and its accessibility label.
     fn render_git_button(
         &self,
         labelled: bool,
@@ -1760,9 +1646,6 @@ impl ChatView {
                 }));
         }
 
-        // Dropdown listing the applicable subset. Menu rows dispatch through the
-        // ChatView entity (the popover content runs at App level, not in a view
-        // context, so `cx.listener` is unavailable here).
         let chat = cx.entity();
         let chevron = crate::material::overlay_popover("git-menu", cx)
             .anchor(Anchor::TopRight)
@@ -1851,8 +1734,6 @@ impl ChatView {
         )
     }
 
-    /// The git button when git could not read the status: disabled, named by
-    /// git's own error.
     fn render_git_error(
         &self,
         error: String,
@@ -1881,8 +1762,6 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// Dispatch a git quick-action: commit-style actions open the commit dialog;
-    /// everything else runs in the background with a progress toast.
     fn trigger_git_action(
         &mut self,
         action: GitAction,
@@ -1902,7 +1781,6 @@ impl ChatView {
         }
     }
 
-    /// Open the commit dialog for `action` (Commit or Commit & push).
     fn open_commit_dialog(
         &mut self,
         session_id: String,
@@ -1924,9 +1802,6 @@ impl ChatView {
         });
     }
 
-    /// Open the session cwd in Zed, or choose a directory action from the menu.
-    /// Unlabelled, the main part is its icon, named by its tooltip and its
-    /// accessibility label.
     fn render_open_button(
         &self,
         cwd: PathBuf,
@@ -2023,8 +1898,6 @@ fn git_action_icon(action: GitAction) -> Icon {
     }
 }
 
-/// The commit dialog's footer action row (Cancel / Commit[& push]). Built inside
-/// the `open_dialog` builder so the buttons can close the dialog on click.
 fn render_commit_footer(
     dialog: &Entity<CommitDialog>,
     _window: &mut Window,

@@ -37,12 +37,10 @@ pub enum GitHubError {
     InvalidResponse,
     /// A read Tcode refuses before any request: an invalid revision, path or media URL.
     InvalidInput,
-    /// Media whose type is not an image, video or audio, or an image that does not decode.
     UnsupportedMedia,
 }
 impl std::fmt::Display for GitHubError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Server messages may echo request values; keep the display safe for generic logging.
         let reason = match self {
             Self::Credential(error) => return error.fmt(f),
             Self::Response { status, .. } => return write!(f, "GitHub response failed ({status})"),
@@ -82,7 +80,6 @@ pub struct RequestOptions {
     pub interactive: bool,
     pub operation: &'static str,
     pub timeout: Duration,
-    /// The most of a body read; a longer one is cut and marked truncated. `None` reads it whole.
     pub body_limit: Option<usize>,
 }
 impl Default for RequestOptions {
@@ -102,10 +99,7 @@ pub struct RestRequest<'a> {
     pub path: &'a str,
     pub body: Option<&'a serde_json::Value>,
     pub if_none_match: Option<&'a str>,
-    /// Replaces the JSON media type, for representations such as a raw diff or file.
     pub accept: Option<&'a str>,
-    /// Error statuses whose body the caller reads as an answer, such as a conflict naming what it
-    /// conflicts with.
     pub answers: &'a [u16],
 }
 impl<'a> RestRequest<'a> {
@@ -200,10 +194,6 @@ impl GitHubApi {
         self.graphql_answer(host, document, false, options)
     }
 
-    /// A GraphQL answer whose `data` stands beside its `errors`, for the caller to read field by
-    /// field: the GraphQL specification ("Response", "Errors") lets a field fail on its own,
-    /// with an error naming its `path` and the rest of `data` still answered. An answer
-    /// without `data` fails as [`Self::graphql`] does.
     pub fn graphql_partial(
         &self,
         host: &str,
@@ -378,9 +368,6 @@ impl GitHubApi {
             graphql.map(super::digest).unwrap_or_default()
         );
         let mut body = Vec::new();
-        // A 304 has no message body, even when GitHub includes the cached
-        // representation's Content-Encoding. Reading it asks ureq to decode an empty gzip
-        // stream, which fails.
         if status != 304 {
             response
                 .into_body()

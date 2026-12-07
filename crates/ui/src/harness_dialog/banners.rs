@@ -261,7 +261,6 @@ impl HarnessDialog {
         set_harness_enabled(&self.store, &self.harness, enabled, cx);
     }
 
-    /// A command to run in a terminal, with its copy button.
     pub(super) fn command_line(
         &self,
         id: &'static str,

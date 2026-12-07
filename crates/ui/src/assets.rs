@@ -1,8 +1,6 @@
 use std::borrow::Cow;
 
 use gpui::{AssetSource, Result, SharedString};
-/// The interface's font where the platform has no system font to draw it in;
-/// see `theme::interface_font`.
 #[cfg(not(any(target_vendor = "apple", target_os = "windows")))]
 pub const DM_SANS: &[u8] = include_bytes!("../../../assets/fonts/DMSans[wght].ttf");
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -18,7 +16,6 @@ pub const LILEX_BOLD_ITALIC: &[u8] =
 pub const TERMINAL_SYMBOLS: &[u8] =
     include_bytes!("../../../assets/fonts/nerd-symbols/TcodeTerminalSymbols.ttf");
 
-/// Additional Tcode icons.
 const EXTRA_ICONS: &[(&str, &[u8])] = &[
     (
         "icons/image.svg",
@@ -32,7 +29,6 @@ const EXTRA_ICONS: &[(&str, &[u8])] = &[
         "icons/box.svg",
         include_bytes!("../../../assets/icons/box.svg"),
     ),
-    // Forgejo's mark is shared by Gitea hosts.
     (
         "icons/forgejo.svg",
         include_bytes!("../../../assets/icons/forgejo.svg"),
@@ -113,13 +109,11 @@ const EXTRA_ICONS: &[(&str, &[u8])] = &[
         "icons/zaps-filled.svg",
         include_bytes!("../../../assets/icons/zaps-filled.svg"),
     ),
-    // Register compact-shell icons for native and browser clients.
     ("icons/message-square.svg", MESSAGE_SQUARE_SVG.as_bytes()),
 ];
 
 const MESSAGE_SQUARE_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 17a2 2 0 0 1-2 2H6l-4 4V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></svg>"#;
 
-/// Synchronously bundled app fonts and icons.
 pub struct Assets;
 
 impl AssetSource for Assets {

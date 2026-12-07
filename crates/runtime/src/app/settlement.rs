@@ -245,7 +245,6 @@ impl AppState {
         )
     }
 
-    /// The host facts that hold a thread out of automatic settlement, one by one.
     pub(super) fn settlement_blockers(
         &self,
         meta: &SessionMeta,
@@ -294,8 +293,6 @@ impl AppState {
         }
     }
 
-    /// The time and merge rules in force for a thread: its project's overrides, else the
-    /// settings.
     pub(super) fn settlement_rule(&self, meta: &SessionMeta) -> SettlementRule {
         let project = meta
             .project_id

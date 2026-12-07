@@ -2,7 +2,6 @@ mod acp_panel;
 mod add_project_dialog;
 mod agents_panel;
 pub mod assets;
-/// The window's link to a host: its transport tasks and workspace store.
 pub mod attachment;
 mod attachments;
 mod attention;
@@ -35,10 +34,9 @@ mod image_viewer;
 #[cfg(all(feature = "local-permissions", target_os = "macos"))]
 mod local_permissions;
 mod machines;
-pub mod markdown;
-// Shared material helpers are also used by the phone shell.
 #[cfg(target_os = "macos")]
 mod macos_backdrop;
+pub mod markdown;
 pub mod material;
 mod motion;
 mod move_project_dialog;
@@ -112,10 +110,6 @@ pub use thread_export::format_size;
 pub use window_seam::force_mobile_layout;
 pub use window_state::WindowState;
 
-/// Keep how the desktop window closed for the next time it opens: whether it
-/// was maximized, and the size it has, or returns to, when it is not. With no
-/// `size` the one already kept stays. Both are read back from
-/// [`tcode_client::host::ClientPreferences`].
 pub fn remember_window(
     size: Option<gpui::Size<gpui::Pixels>>,
     maximized: bool,

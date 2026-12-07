@@ -1,4 +1,3 @@
-//! Project defaults and image decoding for the host-owned icon picker.
 use image::{ImageFormat, ImageReader, Limits};
 use std::{
     fs,

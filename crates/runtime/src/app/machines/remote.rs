@@ -1,5 +1,3 @@
-//! A thread here working on another machine of the group: its `tcode_control` calls that
-//! name that machine, the threads it starts there, and what comes back from them.
 use control_mcp::params::RunOp;
 use control_mcp::{
     BatchResponse, ControlOp, ControlThreadParams, ControlThreadResponse, ListMachinesParams,
@@ -15,7 +13,6 @@ use super::MachinePeer;
 use crate::app::control::{Answer, Caller, finish_on_host};
 use crate::app::*;
 
-/// A [`MachineRequest::Callback`] as it arrives.
 pub(super) struct Callback {
     pub(super) thread_id: String,
     pub(super) from_thread_id: String,
@@ -26,10 +23,8 @@ pub(super) struct Callback {
     pub(super) watch: Option<String>,
 }
 
-/// What a call answered from another machine, and the machine.
 type Forwarded = Result<serde_json::Value, ProtocolError>;
 
-/// The other machine's refusal or failure, as the calling thread reads it.
 fn from_machine(info: &MachineInfo, error: ProtocolError) -> String {
     format!(
         "machine \"{}\" ({}): {} ({})",
@@ -40,7 +35,6 @@ fn from_machine(info: &MachineInfo, error: ProtocolError) -> String {
     )
 }
 
-/// `answer` with the machine that gave it named in it.
 fn naming_machine(answer: serde_json::Value, info: &MachineInfo) -> serde_json::Value {
     let machine = serde_json::json!({ "id": info.id, "name": info.title() });
     match answer {
@@ -52,7 +46,6 @@ fn naming_machine(answer: serde_json::Value, info: &MachineInfo) -> serde_json::
     }
 }
 
-/// The action key a write records, by what it did.
 fn run_action(op: &RunOp) -> &'static str {
     match op {
         RunOp::Interrupt => action::INTERRUPT,
@@ -151,7 +144,6 @@ impl AppState {
         }))
     }
 
-    /// One of the tools that take `machine`, run on that machine.
     pub(in crate::app) fn forward_control_op(
         &mut self,
         caller: &Caller,
@@ -194,7 +186,6 @@ impl AppState {
                                 .filter(|result| result.outcome == Outcome::Applied)
                             {
                                 state.audit_elsewhere(&thread, info, &result.target, key, None, cx);
-                                // A message to one's own subagent opens a new report it owes.
                                 if queues {
                                     state.remote_child_heard(&thread, &info.id, &result.target, cx);
                                 }
@@ -371,7 +362,6 @@ impl AppState {
         )
     }
 
-    /// One change of a `control_thread` call that could not reach `info`'s machine.
     fn keep_for_later(
         &mut self,
         lead: &str,
@@ -403,13 +393,12 @@ impl AppState {
             Some(op) if own => {
                 self.change_meta(lead, cx, |meta| {
                     for child in &mut meta.remote_children {
-                        if child.machine == info.id && child.thread_id == change.thread_id {
-                            // A cancel stops it anyway: an interrupt asked later adds nothing.
-                            if !(child.pending == Some(RemoteChildOp::Cancel)
+                        if child.machine == info.id
+                            && child.thread_id == change.thread_id
+                            && !(child.pending == Some(RemoteChildOp::Cancel)
                                 && op == RemoteChildOp::Interrupt)
-                            {
-                                child.pending = Some(op);
-                            }
+                        {
+                            child.pending = Some(op);
                         }
                     }
                 });
@@ -516,7 +505,6 @@ impl AppState {
         )
     }
 
-    /// Keep on `lead` the subagent it started on `info`'s machine; once per request.
     fn remember_remote_child(
         &mut self,
         lead: &str,
@@ -548,8 +536,6 @@ impl AppState {
         });
     }
 
-    /// Record in `lead`'s own log a write its call made on `info`'s machine, which records
-    /// it in the target thread there.
     fn audit_elsewhere(
         &mut self,
         lead: &str,
@@ -586,7 +572,6 @@ impl AppState {
         self.record_event(lead, &AgentEvent::ControlAction(action), cx);
     }
 
-    /// `lead`'s subagent on `machine` was sent a message: it runs again, and owes a report.
     fn remote_child_heard(&mut self, lead: &str, machine: &str, thread: &str, cx: &mut HostCx) {
         let now = cx.clock().unix_secs();
         self.change_meta(lead, cx, |meta| {
@@ -603,7 +588,6 @@ impl AppState {
         });
     }
 
-    /// `op` on `lead`'s subagent on `machine` was carried out there.
     fn remote_child_done(
         &mut self,
         lead: &str,
@@ -633,8 +617,6 @@ impl AppState {
         });
     }
 
-    /// The lead settles its children: those on other machines that reported are settled
-    /// there, now or when their machine can be reached.
     pub(in crate::app) fn settle_remote_children(&mut self, lead: &str, cx: &mut HostCx) {
         self.change_meta(lead, cx, |meta| {
             for child in &mut meta.remote_children {
@@ -661,9 +643,6 @@ impl AppState {
         }
     }
 
-    /// A client asks for `op` on `lead`'s subagent `thread` on `machine`: it is kept as
-    /// owed and sent now, and answered once it was carried out there, refused there, or
-    /// kept for when that machine can be reached.
     pub(crate) fn control_remote_child(
         &mut self,
         lead: &str,
@@ -722,14 +701,9 @@ impl AppState {
         self.send_remote_child_op(lead, &child, op, cx, move |result| {
             let _ = sent.try_send(result);
         });
-        // No answer is a send already under way for this child, which sends what is owed
-        // again once it is answered.
         cx.spawn_background(async move { answer.recv().await.unwrap_or(Ok(())) })
     }
 
-    /// What this machine's leads still owe their subagents on `machine`, or on every
-    /// machine: a cancel, interrupt or settle that could not reach it, and the word that a
-    /// report was taken.
     pub(super) fn send_remote_child_work(&mut self, machine: Option<&str>, cx: &mut HostCx) {
         let due: Vec<(String, RemoteChild)> = self
             .sessions
@@ -775,7 +749,6 @@ impl AppState {
             false,
             cx,
             move |state, answer, cx| {
-                // Answered either way, the other machine has nothing more to keep for it.
                 let heard = match &answer {
                     Ok(_) => true,
                     Err(error) => error.code == "out_of_scope",
@@ -796,8 +769,6 @@ impl AppState {
         );
     }
 
-    /// Send `op` for `child` to its machine, and tell `answered` how it went: carried out
-    /// or kept for when that machine can be reached, or refused.
     fn send_remote_child_op(
         &mut self,
         lead: &str,
@@ -846,7 +817,6 @@ impl AppState {
                         state.remote_child_done(&lead, &machine, &thread, op, cx);
                         None
                     }
-                    // The other machine will not do it, now or later: nothing is kept.
                     (Some(result), _) => Some(ProtocolError {
                         code: "refused".into(),
                         message: result["reason"].as_str().unwrap_or_default().to_owned(),
@@ -856,7 +826,6 @@ impl AppState {
                         code: "unexpected_reply".into(),
                         message: format!("the machine answered {other:?}"),
                     }),
-                    // Kept, and sent again on the next contact with that machine.
                     (None, Err(_)) => None,
                 };
                 if refused.is_some() {
@@ -876,7 +845,6 @@ impl AppState {
         );
     }
 
-    /// Record on `lead` the watch `answer` says `info`'s machine keeps for it.
     fn watching_elsewhere(
         &mut self,
         lead: &str,
@@ -945,7 +913,6 @@ impl AppState {
         self.call_machine(&machine, None, request, true, cx, |_, _, _| {});
     }
 
-    /// Thread `thread` here as the other machine is told of it.
     fn machine_caller(&self, thread: &str, request_id: Option<String>) -> MachineCaller {
         let meta = self.current_meta(thread);
         MachineCaller {
@@ -955,9 +922,6 @@ impl AppState {
         }
     }
 
-    /// The text a thread on `peer` sends a thread here: a report, approval request or
-    /// question of the subagent it started for that thread, or the firing of a watch that
-    /// thread put on it.
     pub(super) fn receive_callback(
         &mut self,
         peer: &MachinePeer,
@@ -980,7 +944,6 @@ impl AppState {
             .iter()
             .find(|child| child.machine == peer.id && child.thread_id == callback.from_thread_id)
             .cloned();
-        // Its message names the thread as this machine names a thread there.
         let text =
             tcode_core::notice::on_machine(&callback.text, &callback.from_thread_id, &peer.id);
         if let Some(id) = &callback.watch {
@@ -1090,8 +1053,6 @@ impl AppState {
         Ok(MachineResponse::Done)
     }
 
-    /// The lead's harness took `reports`, or the user dropped them: the machines of those
-    /// that came from another machine hear so.
     pub(in crate::app) fn reports_taken(&mut self, reports: &[ReportHandover], cx: &mut HostCx) {
         let machines: BTreeSet<String> = reports
             .iter()
@@ -1103,7 +1064,6 @@ impl AppState {
     }
 }
 
-/// `machine` as a member of this machine's group, other than this machine.
 async fn member(link: &MachineLink, machine: &str) -> Result<MachineInfo, String> {
     let machines = link.machines(false).await.map_err(no_group)?;
     let info = machines

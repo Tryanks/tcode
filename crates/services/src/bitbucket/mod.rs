@@ -1,6 +1,3 @@
-//! Bitbucket Cloud behind the pull request host boundary: bitbucket.org alone, over REST 2.0.
-//! Bitbucket Data Center is not read. Call blocking entries via HostCx::unblock.
-
 mod actions;
 mod api;
 mod reads;
@@ -39,18 +36,13 @@ use tcode_protocol::{
 };
 
 const READ_TTL: Duration = Duration::from_secs(60);
-/// How long a summary is kept while reading anonymously: Bitbucket allows 60 anonymous
-/// requests an hour, and a summary each minute (two requests) for one open pull request spends
-/// them in thirty minutes.
 const ANONYMOUS_TTL: Duration = Duration::from_secs(600);
 /// Text at a commit never changes; the bound is only on how long it holds memory.
 const TEXT_TTL: Duration = Duration::from_secs(600);
 const FILE_BYTES: usize = 1024 * 1024;
 const ANONYMOUS: &str = "anonymous";
 
-/// Each pull request's whole diff, by when and at which head it was read.
 type Diffs = HashMap<PullRequestKey, (Instant, String, String)>;
-/// Each changed path's blob at the head, with the files read beside it.
 type Revisions = (PullRequestFiles, BTreeMap<String, String>);
 
 pub struct Bitbucket {
@@ -58,9 +50,7 @@ pub struct Bitbucket {
     viewed: Arc<ViewedMarks>,
     reads: Held<(PullRequestKey, String), PullRequestReadResponse>,
     conversations: Held<PullRequestKey, PullRequestConversation>,
-    /// The whole diff, which the files, viewed marks and anchoring reads all page from.
     diffs: Mutex<Diffs>,
-    /// Each pull request's last summary, kept for [`Bitbucket::sync_ttl`].
     summaries: Mutex<HashMap<PullRequestKey, (Instant, Summary)>>,
 }
 
@@ -87,7 +77,6 @@ impl Bitbucket {
         }
     }
 
-    /// How long the reads a sync repeats are kept: longer while no credential reads.
     fn sync_ttl(&self) -> Duration {
         match self.api.credential(HOST) {
             Ok(None) => ANONYMOUS_TTL,
@@ -102,7 +91,6 @@ impl Bitbucket {
             .as_secs()
     }
 
-    /// A read kept for `ttl`; a write drops every read of its pull request.
     fn cached(
         &self,
         key: &PullRequestKey,
@@ -122,8 +110,6 @@ impl Bitbucket {
             .and_then(|user| Some((text(&user, "uuid")?, reads::login(&user)))))
     }
 
-    /// Opaque, and different for each account: the viewer's uuid, else the credential's own
-    /// fingerprint.
     fn account_of(&self, viewer: Option<&str>) -> Result<String, ForgeError> {
         Ok(match (viewer, self.api.credential(HOST)?) {
             (Some(uuid), _) => format!("{HOST}:{uuid}"),
@@ -132,7 +118,6 @@ impl Bitbucket {
         })
     }
 
-    /// `/conflicts` while open; Bitbucket has no other word on mergeability.
     fn mergeability(&self, key: &PullRequestKey, pr: &Value) -> Result<Mergeability, ForgeError> {
         if reads::state(pr) != Some(tcode_core::pull_request::PullRequestState::Open) {
             return Ok(Mergeability::Unknown);
@@ -140,7 +125,6 @@ impl Bitbucket {
         self.pr(key).conflicts()
     }
 
-    /// The whole diff at the pull request's head.
     fn diff(&self, key: &PullRequestKey, head: &str) -> Result<String, ForgeError> {
         if let Some((at, held, diff)) = self.diffs.lock().unwrap().get(key)
             && held == head
@@ -159,7 +143,6 @@ impl Bitbucket {
         Ok(diff)
     }
 
-    /// The commit the diff's old side reads at: where the source left the destination.
     fn merge_base(&self, key: &PullRequestKey, pr: &Value) -> Result<String, ForgeError> {
         let (Some(head), Some(destination)) =
             (reads::head(pr), text(&pr["destination"]["commit"], "hash"))
@@ -169,8 +152,6 @@ impl Bitbucket {
                 "Bitbucket pull request names no commits",
             ));
         };
-        // A fork's head is not in the destination repository, so it is named in its own, as
-        // Bitbucket's comment links name a comparison.
         let source = text(&pr["source"]["repository"], "full_name")
             .filter(|source| !source.eq_ignore_ascii_case(&key.repository))
             .map(|source| format!("{source}:"))
@@ -185,7 +166,6 @@ impl Bitbucket {
             .ok_or_else(|| error(ForgeErrorKind::Uncertain, "Bitbucket merge base unreadable"))
     }
 
-    /// The whole diff's files.
     fn files(&self, key: &PullRequestKey) -> Result<PullRequestFiles, ForgeError> {
         let pr = self.pr(key).pr()?;
         let head = reads::head(&pr).unwrap_or_default();
@@ -265,7 +245,6 @@ impl Bitbucket {
         })
     }
 
-    /// Each changed path's blob at the head, from the whole diff's index lines.
     fn revisions(&self, key: &PullRequestKey) -> Result<Revisions, ForgeError> {
         let files = self.files(key)?;
         let diff = self.diff(key, &files.head)?;
@@ -281,9 +260,6 @@ impl Bitbucket {
         })
     }
 
-    /// The pull request's reviewers, then the repository's default reviewers and the
-    /// workspace's members, one page of each. A workspace that hides its members from the
-    /// account leaves the list incomplete.
     fn reviewer_candidates(
         &self,
         key: &PullRequestKey,
@@ -355,7 +331,6 @@ impl Bitbucket {
         Ok(PullRequestActionState {
             merge_state: reads::merge_state(&read, mergeability, &checks),
             head,
-            // Bitbucket says nothing of how far the destination has moved on.
             behind_by: None,
             merge_queue: false,
             merge_methods: reads::merge_methods(&read),
@@ -381,8 +356,6 @@ impl Bitbucket {
         })
     }
 
-    /// Attachments on bitbucket.org that the conversation names, read with the credential;
-    /// anything else, avatars included, the client draws by its URL.
     fn media(
         &self,
         key: &PullRequestKey,
@@ -460,7 +433,6 @@ impl Forge for Bitbucket {
         );
     }
 
-    /// bitbucket.org, once settings or `BITBUCKET_TOKEN` name it.
     fn credential_status(&self) -> BTreeMap<String, HostStatus> {
         let configured = self.api.configured();
         if !configured.contains_key(HOST) && !self.api.environment_names_host() {
@@ -545,7 +517,6 @@ impl Forge for Bitbucket {
         Some(repository::file_url(key, revision, path))
     }
 
-    /// The pull request and its head's build statuses.
     fn summary(&self, key: &PullRequestKey) -> Result<Summary, ForgeError> {
         let ttl = self.sync_ttl();
         if let Some((at, summary)) = self.summaries.lock().unwrap().get(key)
@@ -610,7 +581,6 @@ impl Forge for Bitbucket {
                     )
                 })
             }
-            // A thread here carries all of its comments.
             PullRequestRead::ThreadReplies { .. } => Ok((
                 PullRequestReadResponse::ThreadReplies(PullRequestThreadReplies {
                     comments: Vec::new(),
@@ -631,7 +601,6 @@ impl Forge for Bitbucket {
                         .map(PullRequestReadResponse::ReviewerCandidates)
                 })
             }
-            // Read fresh: a merge decides on it.
             PullRequestRead::ActionState => Ok((
                 PullRequestReadResponse::ActionState(self.action_state(key)?),
                 SystemTime::now(),
@@ -732,7 +701,6 @@ impl Forge for Bitbucket {
         })
     }
 
-    /// The pull request, its head's statuses and, while open, its conflicts.
     fn watch_detail(&self, key: &PullRequestKey) -> Result<PullRequestWatchRead, ForgeError> {
         let pr = self.pr(key);
         let read = pr.pr()?;

@@ -49,19 +49,15 @@ use crate::{
     },
 };
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a surface drawn here takes to appear, and to leave.
 const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// Whether a stack write is offered, and why not when it is shown disabled.
@@ -72,7 +68,6 @@ pub(super) enum Avail {
     Enabled,
 }
 
-/// The native stack a pull request the thread shows is a layer of, with the stack's operation.
 #[derive(Clone)]
 pub(super) struct StackOffer {
     pub(super) key: PullRequestKey,
@@ -119,7 +114,6 @@ impl StackOffer {
         })
     }
 
-    /// Merge stack: the selected layer and every unmerged layer below it, together.
     pub(super) fn merge(&self, action: Option<&PullRequestActionState>) -> Avail {
         let map = self.map();
         let selected = map.selected();
@@ -147,7 +141,6 @@ impl StackOffer {
         }
     }
 
-    /// Rebase stack: every unmerged layer, whichever one is selected.
     pub(super) fn rebase(&self, action: Option<&PullRequestActionState>) -> Avail {
         let map = self.map();
         if map.unmerged().is_empty() || action.is_some_and(|action| !action.can_merge) {
@@ -184,7 +177,6 @@ impl StackOffer {
         }
     }
 
-    /// The stack's operation, while it is moving the selected layer.
     pub(super) fn operation_here(&self) -> Option<&PullRequestStackOperation> {
         self.operation
             .as_ref()
@@ -192,7 +184,6 @@ impl StackOffer {
     }
 }
 
-/// A `pull_requests.stack` string.
 fn tr(key: &str) -> String {
     crate::translate(format!("pull_requests.stack.{key}")).into_owned()
 }
@@ -252,7 +243,6 @@ fn state_lower(state: PullRequestState, draft: bool) -> String {
     .into_owned()
 }
 
-/// The map's one-line reading of what merging the selected layer would do.
 fn summary(map: &StackMap<'_>) -> String {
     let selected = map.selected();
     let number = selected.layer.number.to_string();
@@ -296,7 +286,6 @@ fn summary(map: &StackMap<'_>) -> String {
     )
 }
 
-/// The label and tooltip of the Merge stack primary.
 pub(super) fn merge_tooltip(offer: &StackOffer) -> String {
     let map = offer.map();
     let scope = map.scope();
@@ -347,9 +336,6 @@ pub(super) fn merge_primary_accessible(number: u64) -> String {
     tr_with("merge_label", &[("number", number.to_string())])
 }
 
-/// The operation's chip: the header's primary slot, the map and the linked rows' caption. A
-/// merge's chip opens a popover with its scope and GitHub's operation id; a rebase's opens its
-/// progress where this device may act on the stack, and is its tooltip alone elsewhere.
 pub(super) fn operation_chip(
     target: Option<Target>,
     operation: &PullRequestStackOperation,
@@ -359,8 +345,6 @@ pub(super) fn operation_chip(
     cx: &App,
 ) -> AnyElement {
     let (icon, color, label, tooltip) = chip_words(operation, host_now, cx);
-    // A stack write's chip recolours, and its glyph and words cross-fade, as the write moves
-    // from step to step; the chip stays where it is.
     let glyph = match operation.kind {
         StackOperationKind::Rebasing { .. } => None,
         _ => Some(crate::icon::IconNamed::path(icon)),
@@ -481,7 +465,6 @@ pub(super) fn operation_chip(
             let muted = cx.theme().muted_foreground;
             let mono = cx.theme().mono_font_family.clone();
             v_flex()
-                // Popover sizes to its content; the titles truncate, so the width is fixed here.
                 .when(!compact, |content| content.w(px(340.)))
                 .p_3()
                 .gap_2()
@@ -538,8 +521,6 @@ pub(super) fn operation_chip(
         .into_any_element()
 }
 
-/// The chip's glyph, colour, label and long form, at `host_now` (unix seconds)
-/// by the clock of the host that started the write.
 pub(super) fn chip_words(
     operation: &PullRequestStackOperation,
     host_now: u64,
@@ -614,9 +595,6 @@ pub(super) fn chip_words(
     }
 }
 
-/// The page's stack map: the layer selector's trigger, and the popover (a sheet on a phone)
-/// with every layer, the merge scope and its blockers, the base, the note on GitHub stacks and
-/// the stack's writes.
 pub(super) fn map_selector(
     view: Entity<super::detail::PullRequestView>,
     offer: StackOffer,
@@ -678,7 +656,6 @@ pub(super) fn map_selector(
                     )
                     .into_owned(),
                 ))
-                // The running write's glyph fades in and out beside the position.
                 .child({
                     let status =
                         status.map(|(icon, color, _)| (crate::icon::IconNamed::path(icon), color));
@@ -688,7 +665,6 @@ pub(super) fn map_selector(
                                 let (path, color) = shown.value.clone();
                                 shown.fade(Icon::empty().path(path).text_color(color))
                             }
-                            // Out of flow, so an absent glyph takes no gap.
                             None => div().absolute().into_any_element(),
                         }
                     })
@@ -783,7 +759,6 @@ fn map_content(
                     .on_click(|_, _, cx| cx.open_url(core_pr::STACKS_DOCS_URL)),
             ),
     );
-    // The running write's row folds in when it starts and out when it is done.
     let operation = crate::motion::shown(
         "pr-map-operation",
         offer.operation.clone(),
@@ -916,8 +891,6 @@ fn map_content(
         .text_secondary(compact, cx)
         .text_color(theme.foreground)
         .cursor_pointer()
-        // The merge scope reads as one bar down the rows that land together; 2pt is the bar,
-        // not a spacing step.
         .child(
             div()
                 .w(px(2.))
@@ -1036,7 +1009,6 @@ fn map_content(
         .id("pr-layer-list")
         .role(gpui::Role::Menu)
         .when(compact, |list| list.w_full())
-        // Popover sizes to its content; the rows truncate, so the menu's extent is fixed here.
         .when(!compact, |list| list.w(px(380.)).max_h(px(480.)))
         .gap_0p5()
         .overflow_y_scroll()
@@ -1051,8 +1023,6 @@ fn map_content(
         .into_any_element()
 }
 
-/// The linked rows' stack caption: what the stack is, the operation running on it, and the
-/// short note with GitHub's docs.
 pub(super) fn caption(
     stack: &core_pr::PullRequestStack,
     operation: Option<&PullRequestStackOperation>,
@@ -1104,7 +1074,6 @@ pub(super) fn caption(
                                 compact,
                                 cx,
                             )),
-                            // Out of flow, so an absent chip takes no gap.
                             None => div().absolute().into_any_element(),
                         }
                     })
@@ -1129,7 +1098,6 @@ pub(super) fn caption(
         .into_any_element()
 }
 
-/// A linked layer's blocked signal: a draft or closed layer below it that it would merge with.
 pub(super) fn row_blocker(links: &[ThreadPullRequestLink], key: &PullRequestKey) -> Option<String> {
     let map = core_pr::stack_map(links, key)?;
     let selected = map.selected();
@@ -1143,22 +1111,18 @@ pub(super) fn row_blocker(links: &[ThreadPullRequestLink], key: &PullRequestKey)
     Some(blocked(blocker, kind))
 }
 
-/// One toast slot per stack: a newer answer replaces the older one on every layer's page.
 struct StackWrite;
 
 fn slot(stack: &StackId) -> SharedString {
     SharedString::from(format!("{}/{}/{}", stack.0, stack.1, stack.2))
 }
 
-/// Where a stack's answer was asked from and what it covered, for its words.
 pub(super) struct Answer<'a> {
     pub(super) stack: StackId,
     pub(super) target: u64,
     pub(super) layers: &'a [u64],
     pub(super) base: &'a str,
-    /// Each layer's head branch, for the words that name one.
     pub(super) branches: Vec<(u64, String)>,
-    /// The stack's host as a person reads it.
     pub(super) host_name: String,
     pub(super) url: Option<String>,
     pub(super) rebase: bool,
@@ -1468,7 +1432,6 @@ fn git_step(step: StackRebaseGitStep) -> String {
     })
 }
 
-/// The host's report of how a stack write ended, for this client's toast and its rebase view.
 #[allow(clippy::too_many_arguments)]
 pub fn present_result(
     store: &Entity<WorkspaceStore>,
@@ -1528,7 +1491,6 @@ fn send(
     })
 }
 
-/// A rejection that is about the stack the dialog shows: the dialog stays with it.
 fn stays(result: &PullRequestActionResult) -> bool {
     matches!(
         result,
@@ -1592,7 +1554,6 @@ fn fact(label: String, value: impl IntoElement, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// One note line; the list holding it sets the text role the glyph takes its size from.
 fn line(icon: IconName, color: Hsla, text: String) -> AnyElement {
     h_flex()
         .gap_1p5()
@@ -1602,10 +1563,8 @@ fn line(icon: IconName, color: Hsla, text: String) -> AnyElement {
         .into_any_element()
 }
 
-/// A note of the merge confirmation: its glyph, its colour and its words.
 type MergeNote = (IconName, Hsla, String);
 
-/// The text role of a confirmation's notes.
 fn notes(cx: &App) -> gpui::Div {
     v_flex()
         .gap_1()
@@ -1619,7 +1578,6 @@ fn warning_wash(cx: &App) -> gpui::Div {
         .text_token(&cx.theme().tokens.typography.xs)
 }
 
-/// One fresh layer of a confirmation, with its tag.
 fn layer_row(
     index: Option<usize>,
     layer: &tcode_protocol::PullRequestStackLayerState,
@@ -1701,7 +1659,6 @@ fn step_number(index: usize, cx: &App) -> gpui::Div {
         .child((index + 1).to_string())
 }
 
-/// The layers a confirmation covers, in one grouped list that scrolls past six rows or so.
 fn scope_box(rows: Vec<AnyElement>, cx: &App) -> AnyElement {
     material::grouped(rows, cx)
         .id("pr-stack-scope")
@@ -1711,8 +1668,6 @@ fn scope_box(rows: Vec<AnyElement>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The Merge stack confirmation: the scope GitHub holds now, each layer at the head that will be
-/// sent, what stays above, and what the merge would meet.
 struct MergeStackDialog {
     target: Target,
     state: Option<Result<PullRequestStackActionState, String>>,
@@ -1721,7 +1676,6 @@ struct MergeStackDialog {
     project_default: Option<PullRequestMergeMethod>,
     make_default: bool,
     sending: bool,
-    /// A host answer about the stack this dialog showed; confirm waits for a new read.
     notice: Option<String>,
     _observe: gpui::Subscription,
 }
@@ -1759,7 +1713,6 @@ impl MergeStackDialog {
         .detach();
     }
 
-    /// The fresh scope: the unmerged layers from the bottom through the selected one.
     fn scope(
         state: &PullRequestStackActionState,
         number: u64,
@@ -2146,8 +2099,6 @@ impl Render for MergeStackDialog {
                             })),
                     );
                 }
-                // Keyed by what each note is about, so a note the store or a read adds or takes
-                // away folds in or out and the others move over.
                 let mut notes: Vec<(SharedString, MergeNote)> = vec![(
                     "merge".into(),
                     (
@@ -2247,7 +2198,6 @@ impl Render for MergeStackDialog {
                         ),
                     ));
                 }
-                // Each note carries the gap above it, so the gap goes with it.
                 let notes = crate::motion::keyed(
                     "pr-stack-merge-notes",
                     notes,
@@ -2299,7 +2249,6 @@ impl Render for MergeStackDialog {
         } else {
             tr_with("merge_confirm", &[("count", count.to_string())])
         };
-        // The dialog's height glides as what it read takes the place of what it showed meanwhile.
         let glide = crate::motion::GlideState::keyed("pr-stack-merge-height", window, cx);
         let content = outer.child(body).child(
             h_flex()
@@ -2384,15 +2333,12 @@ pub(super) fn open_merge_dialog(target: Target, window: &mut Window, cx: &mut Ap
     });
 }
 
-/// The Rebase stack confirmation, which turns into the rebase's progress once the host started
-/// it, and its end once the host reported it.
 struct RebaseStackDialog {
     target: Target,
     state: Option<Result<PullRequestStackActionState, String>>,
     sending: bool,
     started: bool,
     notice: Option<String>,
-    /// The host's record of the rebase as last read.
     last: Option<StackOperationKind>,
     _observe: gpui::Subscription,
 }
@@ -2537,7 +2483,6 @@ impl RebaseStackDialog {
     }
 
     fn confirm_view(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // What the dialog read fades in in place of what it showed while it read.
         let phase = match &self.state {
             None => 0,
             Some(Ok(_)) => 1,
@@ -2762,7 +2707,6 @@ impl RebaseStackDialog {
 
 impl Render for RebaseStackDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Starting the rebase turns the dialog to its progress, which fades in in its place.
         let shown = crate::motion::appear(
             SharedString::from(format!("pr-stack-rebase-view-{}", self.started)),
             true,
@@ -2887,7 +2831,6 @@ fn progress_view(
             *last = Some(operation.kind);
         }
     }
-    // Once the sync drops the record, the view keeps the rows it last read.
     let (last, ended): (&[core_pr::StackRebaseLayer], bool) = match last.as_ref() {
         Some(StackOperationKind::Rebasing { layers }) => (layers, false),
         Some(StackOperationKind::RebaseEnded { layers }) => (layers, true),
@@ -2901,7 +2844,6 @@ fn progress_view(
                 .checked_sub(1)
                 .and_then(|below| last.get(below))
                 .map(|below| below.number);
-            // Each layer's step cross-fades into the next: its glyph and its words.
             let row_id = gpui::ElementId::from(SharedString::from(format!(
                 "pr-stack-progress-step-{}",
                 layer.number
@@ -2968,7 +2910,6 @@ fn progress_view(
         StackRebaseStep::Failed { reason } => Some((layer.number, reason)),
         _ => None,
     });
-    // The recovery folds in when the rebase stops on a layer.
     let shown = crate::motion::shown(
         "pr-stack-recovery",
         (stopped.is_some() && ended).then_some(()),
@@ -3154,7 +3095,6 @@ pub(super) fn open_rebase_dialog(target: Target, window: &mut Window, cx: &mut A
     });
 }
 
-/// The running rebase's progress, opened from its chip.
 fn open_progress(target: Target, window: &mut Window, cx: &mut App) {
     let stack = target
         .offer

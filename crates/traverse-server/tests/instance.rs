@@ -108,12 +108,10 @@ async fn manifest_and_pkarr_store_over_http() {
         .await
         .unwrap();
     assert_eq!(equal.status(), 409);
-    // Neither rejected write changes the accepted record.
     let got = http.get(pkarr.clone()).send().await.unwrap();
     assert_eq!(got.status(), 200);
     assert_eq!(got.headers()["cache-control"], "public, max-age=300");
     assert_eq!(got.bytes().await.unwrap(), newer.to_relay_payload());
-    // The root form of the pkarr relay specification serves the same record.
     let root = http.get(base.join(&key).unwrap()).send().await.unwrap();
     assert_eq!(root.status(), 200);
 
@@ -181,7 +179,6 @@ async fn endpoints_meet_through_the_relay_and_the_pkarr_store() {
         Some(relay_url.clone())
     );
 
-    // The host's record reaches the store (the publisher runs in the background).
     let http = reqwest::Client::new();
     let record = base.join(&format!("pkarr/{}", host.id().to_z32())).unwrap();
     let payload = tokio::time::timeout(Duration::from_secs(20), async {

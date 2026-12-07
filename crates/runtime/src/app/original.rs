@@ -233,7 +233,6 @@ enum Source {
         dimensions: Option<(u32, u32)>,
     },
     Item(ItemImage),
-    /// A record of the log, serialized as a client receives it.
     Record(Vec<u8>),
 }
 

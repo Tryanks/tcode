@@ -71,8 +71,6 @@ impl SettingsPage {
                 })),
         );
 
-        // Each card and the note carry the gap above them, so it comes and
-        // goes with them.
         let mut section = v_flex().w_full().child(header);
         if let Some(none) = crate::motion::shown(
             "usage-no-profiles",
@@ -165,8 +163,6 @@ impl SettingsPage {
             cx,
             |slot, window, cx| match *slot {
                 "windows" => {
-                    // The error fold draws its own hairline, and each window
-                    // the one above it, so each line folds away with its row.
                     let error = match error.as_ref() {
                         Some(error) => {
                             error.fold(div().child(hairline(cx)).child(self.usage_note_row(

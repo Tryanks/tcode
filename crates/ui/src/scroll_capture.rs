@@ -27,8 +27,6 @@ fn with_chat<R>(
         .flatten()
 }
 
-/// The rectangle a capture may scroll, when the timeline is the page on
-/// screen and has content.
 pub fn viewport(cx: &mut App) -> Option<Bounds<Pixels>> {
     with_chat(cx, |chat, _| chat.capture_viewport()).flatten()
 }
@@ -39,8 +37,6 @@ pub fn scale_factor(cx: &mut App) -> Option<f32> {
     window.update(cx, |_, window, _| window.scale_factor()).ok()
 }
 
-/// Freeze the timeline for a capture. `false` when there is nothing to
-/// capture; then no other call is made.
 pub fn begin(cx: &mut App) -> bool {
     with_chat(cx, |chat, cx| chat.capture_begin(cx)).unwrap_or(false)
 }
@@ -52,13 +48,10 @@ pub fn scroll(cx: &mut App, offset: Pixels) -> Option<CaptureScroll> {
     with_chat(cx, |chat, cx| chat.capture_scroll(offset, cx)).flatten()
 }
 
-/// Whether the next painted frame shows finished content for the rows on
-/// screen rather than placeholders still being built.
 pub fn settled(cx: &mut App) -> bool {
     with_chat(cx, |chat, _| chat.capture_settled()).unwrap_or(true)
 }
 
-/// Put the timeline back where the capture found it.
 pub fn end(cx: &mut App) {
     with_chat(cx, |chat, cx| chat.capture_end(cx));
 }

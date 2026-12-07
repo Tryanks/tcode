@@ -236,7 +236,6 @@ fn decode_summary(raw: &Value) -> Option<Summary> {
             mergeability: match raw["mergeable"].as_str() {
                 Some("MERGEABLE") => Mergeability::Clean,
                 Some("CONFLICTING") => Mergeability::Conflicting,
-                // GitHub's word for a computation it has not finished.
                 Some("UNKNOWN") => Mergeability::Pending,
                 _ => Mergeability::Unknown,
             },
@@ -244,7 +243,6 @@ fn decode_summary(raw: &Value) -> Option<Summary> {
         stack_number: raw.get("stack").map(|stack| stack["number"].as_u64()),
     })
 }
-/// Each of `count` summaries a batched answer holds, alias `s{index}` for the index-th.
 fn summaries(response: &Value, count: usize) -> Vec<Result<Summary, GitHubError>> {
     graphql::aliased(response, "s", count)
         .into_iter()
@@ -299,10 +297,6 @@ fn review_decision(raw: &Value) -> Option<ReviewDecision> {
 mod tests {
     use super::*;
 
-    /// A `PullRequest` node as GitHub's GraphQL API returns it for the summary selection. Shape:
-    /// the `PullRequest` object and the `PullRequestState`, `MergeableState`,
-    /// `PullRequestReviewDecision` and `StatusState` enums of GitHub's GraphQL reference
-    /// (docs.github.com/en/graphql/reference/pulls and /commits). Content is invented.
     fn node() -> Value {
         json!({
             "title": "Teach the parser tabs",
@@ -385,12 +379,9 @@ mod tests {
             snapshot.author.map(|author| author.login).as_deref(),
             Some("octo-writer")
         );
-        // Read without the stack fields, the node names no stack.
         assert_eq!(summary.stack_number, None);
     }
 
-    /// `reviewDecision` is the pull request's status "with respect to code review"; an
-    /// approval from someone whose review does not count leaves it `REVIEW_REQUIRED`.
     #[test]
     fn githubs_review_decision_stands_over_the_latest_reviews() {
         let decision = |decision: Value, reviews: &[&str]| {
@@ -410,7 +401,6 @@ mod tests {
             decision(json!("APPROVED"), &["COMMENTED"]),
             Some(ReviewDecision::Approved)
         );
-        // A repository that requires no review gets no decision from GitHub.
         assert_eq!(
             decision(Value::Null, &["APPROVED", "COMMENTED"]),
             Some(ReviewDecision::Approved)

@@ -43,19 +43,16 @@ use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::switch::Switch;
 use crate::widgets::tabs::{TabBar, TabItem};
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long one page of the dialog takes to cross-fade to another.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How many of an account's models show before the rest fold away.
 const MODELS_SHOWN: usize = 5;
 
-/// Which harness a dialog or row is about.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum HarnessId {
     Native(ProviderKind),
@@ -85,7 +82,6 @@ impl HarnessId {
     }
 }
 
-/// The host's description of `harness`, once the host has sent one.
 pub(crate) fn describe(store: &WorkspaceStore, harness: &HarnessId) -> Option<HarnessDescription> {
     store
         .harness_descriptions()
@@ -94,7 +90,6 @@ pub(crate) fn describe(store: &WorkspaceStore, harness: &HarnessId) -> Option<Ha
         .cloned()
 }
 
-/// A harness's profiles, its built-in one first.
 pub(crate) fn harness_profiles(
     store: &WorkspaceStore,
     harness: &HarnessId,
@@ -109,14 +104,11 @@ pub(crate) fn harness_profiles(
     }
 }
 
-/// Whether the harness lists its accounts and endpoint profiles, each with a
-/// page of its own, rather than showing its one account on its own page.
 pub(crate) fn lists_accounts(description: &HarnessDescription, profiles: usize) -> bool {
     description.acp_agent_id.is_none()
         && (profiles > 1 || description.account_login || description.offers_endpoint_profiles())
 }
 
-/// The harness's name, as rows and titles show it.
 pub(crate) fn harness_name(store: &WorkspaceStore, harness: &HarnessId) -> String {
     match harness {
         HarnessId::Native(kind) => provider_label(*kind).to_owned(),
@@ -127,7 +119,6 @@ pub(crate) fn harness_name(store: &WorkspaceStore, harness: &HarnessId) -> Strin
     }
 }
 
-/// Settings → Plugins was asked for, on this profile's tab.
 pub(crate) struct ManagePlugins(pub String);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,7 +140,6 @@ impl Page {
     }
 }
 
-/// The fields this dialog holds, each committed on blur or Enter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Field {
     Binary,
@@ -169,7 +159,6 @@ enum Field {
 }
 
 impl Field {
-    /// A field of one profile's page, which goes with it.
     fn on_profile_page(self) -> bool {
         matches!(
             self,
@@ -184,7 +173,6 @@ impl Field {
         )
     }
 
-    /// A field that shows what the host holds, rather than a draft.
     fn follows_host(self) -> bool {
         !matches!(
             self,
@@ -202,10 +190,7 @@ pub(crate) struct HarnessDialog {
     store: Entity<WorkspaceStore>,
     harness: HarnessId,
     page: Page,
-    /// Drawn as a page of the settings stack rather than in a dialog.
     embedded: bool,
-    /// Rows stack their labels over their fields: on a page of the compact
-    /// stack, or in a dialog on a window too narrow for both side by side.
     narrow: bool,
     fields: HashMap<Field, (Entity<InputState>, Subscription)>,
     /// What each field last sent, so leaving it again before the host's
@@ -222,7 +207,6 @@ pub(crate) struct HarnessDialog {
     add_error: Option<String>,
     copied: crate::widgets::copy::CopiedMark,
     motion: crate::motion::owned::Owned,
-    /// What the harness's own configuration lists, once the host has read it.
     native_mcp: Option<Result<Vec<agent::NativeMcpServer>, String>>,
     native_mcp_read: Option<gpui::Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -275,8 +259,6 @@ impl HarnessDialog {
         dialog
     }
 
-    /// Asks the host what the harness's own configuration lists, each time
-    /// the dialog opens: the CLI changes that file on its own.
     fn read_native_mcp(&mut self, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
         if describe(store, &self.harness).is_none_or(|description| !description.native_mcp_config)
@@ -309,8 +291,6 @@ impl HarnessDialog {
         Settings::builtin_profile_id(self.kind())
     }
 
-    /// The profile whose account fields the current page shows: the page's
-    /// own, or on a harness with one account, that account.
     fn shown_profile(&self) -> String {
         match &self.page {
             Page::Profile(id) => id.clone(),
@@ -377,7 +357,6 @@ impl HarnessDialog {
             .unwrap_or_default()
     }
 
-    /// Show what the host now holds in every field not being edited.
     fn follow_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Page::Profile(id) = &self.page
             && self.store.read(cx).provider_profile_settings(id) == Default::default()
@@ -385,10 +364,8 @@ impl HarnessDialog {
                 .iter()
                 .any(|profile| &profile.id == id)
         {
-            // The profile was deleted, here or elsewhere.
             self.navigate(Page::Overview, window, cx);
         }
-        // What the host now holds is no longer waiting for its answer.
         let answered: Vec<Field> = self
             .sent
             .iter()
@@ -495,7 +472,6 @@ impl HarnessDialog {
         }
     }
 
-    /// The input for `field`, made the first time it is drawn.
     fn input(
         &mut self,
         field: Field,
@@ -610,7 +586,6 @@ impl HarnessDialog {
                 set_env_value(&mut env, &name, text.clone());
                 self.update_profile(profile.clone(), ProfileSettingsPatch::SetEnv(env), cx);
                 if field == Field::Model {
-                    // The endpoint's model is offered in the picker as a custom one.
                     let mut models = settings.custom_models;
                     models.retain(|model| Some(model) != previous.as_ref());
                     if let Some(model) = text.filter(|model| !models.contains(model)) {
@@ -683,8 +658,6 @@ impl HarnessDialog {
         )
     }
 
-    /// The variables the overview edits: on a harness with one account, that
-    /// account's own; else the ones every account shares.
     fn harness_env_value(&self, cx: &App) -> Vec<EnvVar> {
         let store = self.store.read(cx);
         match &self.harness {
@@ -713,8 +686,6 @@ impl HarnessDialog {
         }
     }
 
-    /// The page's own variables, without the endpoint's, which have fields
-    /// of their own.
     fn profile_env_value(&self, cx: &App) -> Vec<EnvVar> {
         let store = self.store.read(cx);
         let endpoint_names = describe(store, &self.harness)
@@ -796,7 +767,6 @@ impl HarnessDialog {
         let id = profile.clone();
         let commit: CommitEnv = std::rc::Rc::new(move |env, secrets, cx| {
             store.update(cx, |store, _| {
-                // The endpoint's own variables stay as their fields left them.
                 let mut saved: Vec<EnvVar> = if keeps_endpoint {
                     store
                         .provider_profile_settings(&id)
@@ -881,7 +851,6 @@ impl HarnessDialog {
     }
 }
 
-/// The dialog of `harness`, on a wide window.
 pub(crate) fn open(
     store: Entity<WorkspaceStore>,
     harness: HarnessId,
@@ -905,7 +874,6 @@ pub(crate) fn open(
     dialog
 }
 
-// Rendering.
 impl HarnessDialog {
     fn compact(&self) -> bool {
         self.narrow
@@ -1076,7 +1044,6 @@ impl HarnessDialog {
             .into_any_element()
     }
 
-    /// A row whose control is a field committed as it is left.
     fn field_row(
         &mut self,
         field: Field,
@@ -1103,8 +1070,6 @@ impl HarnessDialog {
 
 impl Render for HarnessDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Below this a label and a field side by side squeeze the label to a
-        // word a line; the dialog takes most of the window.
         const STACKED_BELOW: f32 = 640.;
         self.narrow = self.embedded || window.viewport_size().width < px(STACKED_BELOW);
         let page = self.page.clone();
@@ -1116,14 +1081,11 @@ impl Render for HarnessDialog {
                 continue;
             }
             let layer = match (&page, index) {
-                // The overview depends on no page's state, so it fades out
-                // as itself.
                 (_, 0) => self.render_overview(window, cx),
                 (Page::Profile(id), 1) => self.render_profile(id.clone(), window, cx),
                 (Page::AddAccount | Page::AddEndpoint, 2 | 3) if index == page.index() => {
                     self.render_add(window, cx)
                 }
-                // Another page being left had its fields dropped with it.
                 _ => div().into_any_element(),
             };
             layers.push((index, layer));
@@ -1153,8 +1115,6 @@ impl Render for HarnessDialog {
     }
 }
 
-/// The confirmation of deleting a profile: its name, what goes with it, and
-/// how many threads move to the default account.
 fn delete_confirmation(
     store: &WorkspaceStore,
     profile_id: &str,
@@ -1187,7 +1147,6 @@ fn delete_confirmation(
     )
 }
 
-/// Turn every profile of a harness on or off at once.
 pub(crate) fn set_harness_enabled(
     store: &Entity<WorkspaceStore>,
     harness: &HarnessId,
@@ -1219,7 +1178,6 @@ fn endpoint_chip(cx: &App) -> AnyElement {
     .into_any_element()
 }
 
-/// An endpoint profile's second line: the endpoint's host and its model.
 fn endpoint_summary(description: &HarnessDescription, env: &[EnvVar]) -> String {
     let Some(endpoint) = &description.endpoint else {
         return String::new();
@@ -1240,8 +1198,6 @@ fn endpoint_summary(description: &HarnessDescription, env: &[EnvVar]) -> String 
         .join(" · ")
 }
 
-/// An account's second line: its plan and its email, hidden, or that it is
-/// signed out.
 fn account_summary(snapshot: Option<&ProviderSnapshot>) -> String {
     let Some(snapshot) =
         snapshot.filter(|snapshot| !snapshot.checking && snapshot.status.is_some())
@@ -1269,7 +1225,6 @@ fn account_summary(snapshot: Option<&ProviderSnapshot>) -> String {
     }
 }
 
-/// The names of a harness's endpoint variables.
 fn endpoint_names(description: &HarnessDescription) -> Vec<String> {
     description
         .endpoint
@@ -1292,7 +1247,6 @@ fn env_value(env: &[EnvVar], name: &str) -> Option<String> {
         .map(|var| var.value.clone())
 }
 
-/// Set `name` to `value` where it is, or add it; `None` removes it.
 fn set_env_value(env: &mut Vec<EnvVar>, name: &str, value: Option<String>) {
     match value {
         Some(value) => match env.iter_mut().find(|var| var.name == name) {

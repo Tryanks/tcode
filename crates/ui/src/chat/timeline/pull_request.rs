@@ -3,7 +3,6 @@ use crate::chat::tools;
 use tcode_core::pull_request_watch::WatchNotice;
 
 impl TimelineView {
-    /// The record of a call that linked a pull request to this thread.
     pub(super) fn compose_pull_request_record(
         &self,
         entry: &TimelineEntry,
@@ -49,7 +48,6 @@ impl TimelineView {
             let store = self.workspace_store.clone();
             let window_state = self.window_state.clone();
             Box::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                // On a phone the pull request opens as its own page.
                 if !window_state.read(cx).compact {
                     store.update(cx, |store, cx| {
                         store.open_tab_for(&session_id, tcode_core::ui::RightTab::PullRequests, cx)
@@ -79,7 +77,6 @@ impl TimelineView {
         )
     }
 
-    /// A watch's wake of this thread, which opens to the message it sent.
     pub(super) fn compose_pull_request_update(
         &self,
         (turn, key, steering): (usize, String, bool),

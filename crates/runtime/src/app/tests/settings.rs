@@ -63,7 +63,6 @@ fn reset_settings_clears_preferences_but_keeps_credentials_installs_and_unknown_
         ..Settings::default()
     };
     settings.browser.home_url = Some("https://example.com".into());
-    // Everything below cost the user a login, a download, or a newer build.
     settings
         .provider_mut(ProviderKind::Codex)
         .env
@@ -312,8 +311,6 @@ fn another_claude_account_inherits_configuration_but_not_the_account() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, contents).unwrap();
     }
-    // Dotfile managers link files and directories in, relative links
-    // included, and a link may point back up its own tree.
     std::os::unix::fs::symlink("../shared/CLAUDE.md", default.join("CLAUDE.md")).unwrap();
     std::os::unix::fs::symlink(shared.join("agents"), default.join("agents")).unwrap();
     std::os::unix::fs::symlink("../../shared/skills/linked", default.join("skills/linked"))
@@ -723,7 +720,6 @@ fn marketplace_items_are_runtime_owned_views() {
 fn an_unreadable_settings_file_is_never_written_over() {
     let store = TestStore::new("tcode-unreadable-settings");
     let path = store.root().join("settings.json");
-    // A theme a newer build added.
     let newer = r#"{"profiles":{"work":{"kind":"claude_code","display_name":"Work"}},"theme_mode":"sepia"}"#;
     std::fs::write(&path, newer).unwrap();
     let cx = &mut TestAppContext::default();
@@ -760,12 +756,6 @@ fn an_unreadable_settings_file_is_never_written_over() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
 }
 
-/// A deleted profile's id comes back with the next profile of that name, which
-/// owns none of its stars; other accounts' stars and bare ids stay.
-/// A directory already in `profile-homes` — the config directory of an
-/// account whose profile the settings no longer hold — is that account's: a
-/// new profile of the same name gets a directory of its own, and deleting the
-/// new profile leaves the old directory as it was.
 #[test]
 fn a_new_profile_never_takes_over_a_directory_left_in_profile_homes() {
     let store = TestStore::new("tcode-profile-home-left");
@@ -906,7 +896,6 @@ fn a_token_the_server_cannot_be_asked_about_is_saved_only_when_saved_anyway() {
     state.update(cx, |state, _| {
         state.forge = tcode_services::forge::connect(SettingsStore::new(store.root().clone()), []);
     });
-    // Nothing listens on port 1, so the server answers nothing.
     let host = "127.0.0.1:1";
     state.dispatch_command(
         cx,
@@ -998,7 +987,6 @@ fn github_secret_command_persists_separately_and_settings_never_replicate_it() {
         },
     );
     cx.run_until(|_| persisted()["@github"]["github.com"] == "github-writer-secret");
-    // Older builds read secrets.json as profile maps and keep entries they do not know.
     serde_json::from_value::<
         std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     >(persisted())

@@ -289,8 +289,6 @@ impl WorkspaceStore {
     pub fn cancel_agent(&mut self, session_id: String) {
         self.dispatch(Command::CancelAgent { session_id });
     }
-    /// `op` for `thread_id`, a subagent `lead` started on machine `machine` of the group,
-    /// through the lead's host.
     pub(crate) fn control_remote_child(
         &mut self,
         lead: String,
@@ -308,18 +306,15 @@ impl WorkspaceStore {
     pub fn interrupt_session(&mut self, session_id: String) {
         self.dispatch(Command::Interrupt { session_id });
     }
-    /// Kill a thread's provider process that no longer answers a stop.
     pub fn force_terminate(&mut self, session_id: String) {
         self.dispatch(Command::ForceTerminate { session_id });
     }
-    /// Move a thread's running call into the background.
     pub fn move_to_background(&mut self, session_id: String, item_id: String) {
         self.dispatch(Command::MoveToBackground {
             session_id,
             item_id,
         });
     }
-    /// Stop one piece of a thread's background work, or all of it with `None`.
     pub fn stop_background_task(&mut self, session_id: String, task_id: Option<String>) {
         self.dispatch(Command::StopBackgroundTask {
             session_id,
@@ -370,7 +365,6 @@ impl WorkspaceStore {
     pub fn save_collaboration(&mut self, collaboration: Collaboration) {
         self.patch_settings(SettingsPatch::SaveCollaboration(collaboration));
     }
-    /// Put the collaboration among the model picker's favorites, or take it out.
     pub fn toggle_favorite_collaboration(&mut self, id: &str) {
         if let Some(mut collaboration) = self.settings_ref().collaboration(id).cloned() {
             collaboration.favorite = !collaboration.favorite;
@@ -383,8 +377,6 @@ impl WorkspaceStore {
     pub fn set_model_guide(&mut self, guide: ModelGuide) {
         self.patch_settings(SettingsPatch::ModelGuide(guide));
     }
-    /// Ask the host for the draft that researches `model`'s guide on the decision model
-    /// `lead`; answers its id.
     pub fn research_model(
         &self,
         model: ModelRef,
@@ -399,7 +391,6 @@ impl WorkspaceStore {
     ) -> Task<Result<CommandResponse, ProtocolError>> {
         self.command(Command::RefreshCollaborationTemplates, cx)
     }
-    /// The mandates collaborations are written from, as the host holds them.
     pub fn collaboration_templates(&self, cx: &mut App) -> Task<Result<Templates, String>> {
         let host = self.host.clone();
         cx.spawn(
@@ -457,9 +448,6 @@ impl WorkspaceStore {
         self.create_and_show(Command::ForkThread { id, at: None }, true, None, cx);
     }
 
-    /// A new thread holding everything through the finished absolute `turn`.
-    /// With a `quote`, the words the reader selected to carry over, it opens
-    /// beside the thread it forks, the quote in its composer.
     pub fn fork_through_turn(
         &mut self,
         id: String,
@@ -476,8 +464,6 @@ impl WorkspaceStore {
         self.create_and_show(Command::ForkThread { id, at }, true, beside, cx);
     }
 
-    /// Show the thread going on in the branch the rewind of the divider at
-    /// absolute `turn` left.
     pub fn open_rewound_branch(
         &mut self,
         session_id: String,
@@ -505,9 +491,7 @@ impl WorkspaceStore {
             remove_worktree,
         });
     }
-    /// Deletes what [`WorkspaceStore::archived_deletion`] counted.
     pub fn delete_archived(&mut self, deletion: ArchivedDeletion) {
-        // ponytail: one DeleteSession command per tree; add a bulk command if thousands feel slow.
         for session_id in deletion.roots {
             self.delete_session(session_id, false);
         }
@@ -516,7 +500,6 @@ impl WorkspaceStore {
         self.dispatch(Command::MarkSessionUnread { session_id });
         self.local_settings_changed(cx);
     }
-    /// The agent shown beside `lead` in the lead's chat.
     pub(crate) fn side_thread_for(&self, lead: &str) -> Option<String> {
         self.conversation_ui
             .get(&self.side_destination(lead))?
@@ -524,7 +507,6 @@ impl WorkspaceStore {
             .clone()
     }
 
-    /// Show `side` beside `lead` in the lead's chat, or nothing there.
     pub(crate) fn set_side_thread(
         &mut self,
         lead: &str,
@@ -543,8 +525,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// Where `lead`'s conversation state lives, as [`Self::open_tab_for`]
-    /// finds it: also for a lead whose status has not arrived yet.
     fn side_destination(&self, lead: &str) -> tcode_core::ui::ConversationDestination {
         self.threads
             .get(lead)
@@ -553,7 +533,6 @@ impl WorkspaceStore {
             .unwrap_or_else(|| tcode_core::ui::ConversationDestination::Thread(lead.to_owned()))
     }
 
-    /// Whether a surface shows the thread, so its topics are subscribed.
     pub(crate) fn is_thread_open(&self, session_id: &str) -> bool {
         self.threads
             .get(session_id)
@@ -576,7 +555,6 @@ impl WorkspaceStore {
             }
             thread.read_acknowledged = None;
             thread.destination = None;
-            // The thread reopens at its tail.
             if let Some(held) = &mut thread.history {
                 held.drop_pages_above_tail();
             }
@@ -606,9 +584,6 @@ impl WorkspaceStore {
         self.sync_terminal_topics(cx);
     }
 
-    /// Hold `session_id`'s timeline for a surface that draws it, so if the
-    /// thread closes while it is drawn (a pane fading out), it still shows
-    /// the thread rather than nothing. Each lease is released once.
     pub(crate) fn lease_timeline(&mut self, session_id: &str) {
         *self
             .timeline_leases
@@ -616,8 +591,6 @@ impl WorkspaceStore {
             .or_default() += 1;
     }
 
-    /// Let go of a lease from [`Self::lease_timeline`]: a closed thread no
-    /// surface holds any more drops its timeline, as closing it would have.
     pub(crate) fn release_timeline(&mut self, session_id: &str, cx: &mut Context<Self>) {
         let Some(count) = self.timeline_leases.get_mut(session_id) else {
             return;
@@ -636,8 +609,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// Keep the replicas of the [`KEPT_THREADS`] threads left most recently,
-    /// besides the open ones.
     fn release_left_threads(&mut self) {
         let mut left: Vec<(u64, String)> = self
             .threads
@@ -662,9 +633,6 @@ impl WorkspaceStore {
             .collect()
     }
 
-    /// Show a thread: subscribe its topics and fold what the client already
-    /// holds of it, so a kept thread is ready to draw as soon as its window
-    /// brings it up to date.
     pub(crate) fn open_thread(&mut self, session_id: &str, cx: &mut gpui::App) {
         self.baseline_topics
             .remove(&tcode_protocol::Topic::SessionStatus {
@@ -728,8 +696,6 @@ impl WorkspaceStore {
         self.follow_preview(session_id, cx);
         self.sync_terminal_topics(cx);
         self.sync_conversation_ui(session_id);
-        // The index carries neither a thread settled or started under one
-        // nor what such a thread started.
         if self
             .thread_meta(session_id)
             .is_none_or(|meta| !self.in_index(meta))
@@ -737,20 +703,14 @@ impl WorkspaceStore {
             self.load_family(session_id, cx);
         }
     }
-    /// The user moved to another pane, which a reply in flight no longer
-    /// lands in.
     pub(crate) fn selection_moved_on(&mut self) {
         self.selection_generation = self.selection_generation.wrapping_add(1);
     }
 
-    /// Show a thread where the user is: the shell places it, opens it and
-    /// gives it the keyboard.
     pub fn show_thread(&mut self, session_id: String, cx: &mut Context<Self>) {
         self.place_thread(session_id, None, true, cx);
     }
 
-    /// Show a thread in the pane showing `replacing`, for a control of that
-    /// pane.
     pub fn show_thread_replacing(
         &mut self,
         session_id: String,
@@ -760,14 +720,10 @@ impl WorkspaceStore {
         self.place_thread(session_id, replacing, true, cx);
     }
 
-    /// Put back a thread that went from a pane, unasked: it leaves the compact
-    /// stack, and any keyboard something holds, alone.
     pub(crate) fn put_back_thread(&mut self, session_id: String, cx: &mut Context<Self>) {
         self.place_thread(session_id, None, false, cx);
     }
 
-    /// Show a thread the user asked for in a pane of its own beside the one
-    /// showing `from`.
     fn place_thread_beside(&mut self, session_id: String, from: String, cx: &mut Context<Self>) {
         self.place(session_id, None, true, Some(from), cx);
     }
@@ -806,8 +762,6 @@ impl WorkspaceStore {
     pub fn show_thread_at_turn(&mut self, session_id: String, turn: usize, cx: &mut Context<Self>) {
         self.pending_chat_turn = Some((session_id.clone(), turn));
         self.show_thread(session_id, cx);
-        // Showing the thread already shown changes nothing else, and a turn
-        // above the window it holds is read in from here.
         self.load_pending_chat_history(cx);
         cx.notify();
     }
@@ -963,8 +917,6 @@ impl WorkspaceStore {
             answers,
         });
     }
-    /// Rewind to the message at `turn` (or the steer in it) whose restore
-    /// point this client saw as `checkpoint_id`.
     pub fn rewind_turn_for(
         &mut self,
         session_id: String,
@@ -1046,8 +998,6 @@ impl WorkspaceStore {
     pub fn start_scratch_draft(&mut self, cx: &mut Context<Self>) {
         self.create_and_show(Command::StartScratchDraft, true, None, cx);
     }
-    /// A project's draft for a workspace left with nothing to show, unasked:
-    /// it leaves the compact stack, and any keyboard something holds, alone.
     pub(super) fn fall_back_to_draft(
         &mut self,
         project_id: String,
@@ -1057,15 +1007,10 @@ impl WorkspaceStore {
         self.remember_project(Some(project_id.clone()));
         self.create_and_show(Command::StartDraft { project_id, cwd }, false, None, cx);
     }
-    /// The quick thread's draft, on the same terms.
     pub(super) fn fall_back_to_scratch_draft(&mut self, cx: &mut Context<Self>) {
         self.create_and_show(Command::StartScratchDraft, false, None, cx);
     }
 
-    /// Start a draft in the project `session_id` belongs to, or a scratch
-    /// draft when it belongs to none. Beside a draft holding no text nothing
-    /// starts: the host answers a project's or a quick chat's draft request
-    /// with its standing draft, which would be that same draft.
     pub(crate) fn start_draft_beside(&mut self, session_id: Option<&str>, cx: &mut Context<Self>) {
         if self
             .draft_text_for(session_id, cx)
@@ -1111,9 +1056,6 @@ impl WorkspaceStore {
                 let created = match response {
                     Ok(CommandResponse::SessionId(id)) => id,
                     Ok(_) => None,
-                    // A workspace's own fallback to a draft is asked again
-                    // with every index change; the user is told of what they
-                    // asked for.
                     Err(error) => {
                         if asked {
                             cx.emit(tcode_protocol::RuntimeNotification::Error(
@@ -1142,9 +1084,6 @@ impl WorkspaceStore {
         })
         .detach();
     }
-    /// Tell the host what the draft's composer holds. Resolves once the host
-    /// answers (or the link drops), so the composer can tell its own in-flight
-    /// saves apart from another client's edits.
     pub fn set_draft_text(&self, session_id: String, text: String, cx: &mut App) -> Task<()> {
         let ack = self
             .host
@@ -1529,8 +1468,6 @@ impl WorkspaceStore {
     pub fn refresh_provider_plugins(&mut self, profile_id: String, cwd: Option<PathBuf>) {
         self.dispatch(Command::RefreshProviderPlugins { profile_id, cwd });
     }
-    /// Run one action the host offered for `entry_id` in the catalog listed
-    /// from `cwd`.
     pub fn run_provider_plugin_action(
         &mut self,
         profile_id: String,

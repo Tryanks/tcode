@@ -12,7 +12,6 @@ impl WorkspaceStore {
             .history
             .as_ref()?;
         let attribution = &held.attribution;
-        // The lead's messages to a child carry no author: they are no member's.
         if attribution.origins.get(entry_id) == Some(&tcode_core::session::MessageOrigin::Agent) {
             return Some(crate::tr!("chat.from_orchestrator").into_owned());
         }
@@ -61,14 +60,10 @@ impl WorkspaceStore {
             .map(read)
     }
 
-    /// Moves on with every change to `session_id`'s timeline items, read as
-    /// a view depending on them: see [`Self::with_entries_for`].
     pub(crate) fn entries_revision_for(&self, session_id: Option<&str>, cx: &App) -> Option<u64> {
         Some(self.thread(session_id)?.watch(Part::Entries, cx))
     }
 
-    /// Moves on with every change to `session_id`'s timeline, read as a view
-    /// depending on it: the store is not notified of a record streamed in.
     pub(crate) fn timeline_revision_for(&self, session_id: Option<&str>, cx: &App) -> Option<u64> {
         Some(self.thread(session_id)?.watch(Part::Timeline, cx))
     }
@@ -98,8 +93,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// What the host holds as the text of `session_id`'s composer while the
-    /// thread is a draft: nothing for one it does not list yet.
     pub fn draft_text_for(&self, session_id: Option<&str>, cx: &App) -> Option<&str> {
         let status = self
             .thread_status(session_id, cx)
@@ -119,7 +112,6 @@ impl WorkspaceStore {
             .is_some_and(|status| status.conversation_read_only)
     }
 
-    /// The composer of `session_id`'s thread, or of no thread.
     pub fn composer_state_for(&self, session_id: Option<&str>, cx: &App) -> ComposerState {
         let mut state = snapshots::composer_state(
             self.thread_status(session_id, cx),
@@ -143,8 +135,6 @@ impl WorkspaceStore {
         cx.notify();
     }
 
-    /// Whether text from [`Self::append_to_composer`] or a native rewind's
-    /// prefill waits for the thread's composer.
     pub fn composer_text_waiting_for(&self, session_id: Option<&str>, cx: &App) -> bool {
         self.thread_status(session_id, cx).is_some_and(|status| {
             self.composer_appends.contains_key(&status.session_id)
@@ -152,7 +142,6 @@ impl WorkspaceStore {
         })
     }
 
-    /// Consume the thread's text from [`Self::append_to_composer`].
     pub fn take_composer_append_for(
         &mut self,
         session_id: Option<&str>,
@@ -162,7 +151,6 @@ impl WorkspaceStore {
         self.composer_appends.remove(&session_id)
     }
 
-    /// Consume the prompt a rewind this client asked for gave back.
     pub fn take_native_rewind_prefill_for(
         &mut self,
         session_id: Option<&str>,
@@ -185,9 +173,6 @@ impl WorkspaceStore {
         Some(read(&workspace))
     }
 
-    /// Whether `session_id`'s timeline is held whole: its log and status
-    /// are here and it is not catching up on records it missed, so what
-    /// draws it now draws what it will go on drawing.
     pub(crate) fn timeline_settled_for(&self, session_id: &str) -> bool {
         self.threads.get(session_id).is_some_and(|thread| {
             thread.timeline.is_some() && thread.status.is_some() && !thread.catching_up
@@ -200,8 +185,6 @@ impl WorkspaceStore {
             .is_none_or(|thread| thread.timeline.is_none() || thread.status.is_none())
     }
 
-    /// The title, working directory and draft flag a conversation showing
-    /// `session_id`, or no thread, draws in its header.
     pub fn chat_active_session_for(
         &self,
         session_id: Option<&str>,
@@ -273,8 +256,6 @@ impl WorkspaceStore {
         let (checkpoint_id, later_turns, started, returns) = self.with_timeline_for(
             session_id,
             |timeline| {
-                // A message of a session a handoff left is rewound to in that
-                // session, by its Harness.
                 let returns = match steer {
                     None => timeline.rewind_return(turn, absolute),
                     Some(_) => timeline.left_session(turn).map(|_| None),
@@ -286,8 +267,6 @@ impl WorkspaceStore {
                             to.session.profile.as_deref(),
                             to.provider,
                         );
-                        // The message a handoff carried has the session it
-                        // left for a restore point.
                         let left = (!to.harness_rewinds).then(|| to.session.id.clone());
                         (harness, left)
                     })
@@ -410,13 +389,10 @@ impl WorkspaceStore {
         })
     }
 
-    /// How this client names itself to the host.
     pub(crate) fn client_id(&self) -> &str {
         self.preview.client_id()
     }
 
-    /// The name the thread's Harness goes by: an ACP agent's own, else the
-    /// product's with its account.
     pub fn harness_name_for(&self, session_id: Option<&str>, cx: &App) -> String {
         let Some(status) = self.thread_status(session_id, cx) else {
             return crate::tr!("providers.harness.unnamed").into_owned();
@@ -501,7 +477,6 @@ impl WorkspaceStore {
         })
     }
 
-    /// git's own error when it could not read the thread's status.
     pub fn chat_git_error_for(&self, session_id: Option<&str>, cx: &App) -> Option<String> {
         self.thread_git(session_id, cx)?.error.clone()
     }
@@ -529,8 +504,6 @@ impl WorkspaceStore {
         })
     }
 
-    /// The marks of every turn of `session_id` the user spoke in, as the
-    /// host folds them from the whole log.
     pub(crate) fn thread_turn_marks(
         &self,
         session_id: &str,
@@ -562,9 +535,6 @@ impl WorkspaceStore {
         self.thread_status(session_id, cx)
     }
 
-    /// When this client first saw the stop the thread's status has out, by
-    /// the executor's clock: its turn's (`task: None`) or a background
-    /// piece's.
     pub(crate) fn stop_seen(
         &self,
         session_id: Option<&str>,

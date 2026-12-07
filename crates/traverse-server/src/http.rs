@@ -29,9 +29,6 @@ use tower::ServiceExt as _;
 
 use crate::{pkarr::PeerAddr, tls::Tls};
 
-/// Bounds the TLS handshake, each request's header read (which, on a
-/// keep-alive connection, is also the idle time) and a relay connection's
-/// authentication.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
@@ -48,8 +45,6 @@ impl Dispatch {
         }
     }
 
-    /// The same routes with `/relay` answering 404, for the plain listener
-    /// beside a TLS one.
     pub fn without_relay(&self) -> Self {
         Self {
             relay: None,
@@ -84,8 +79,6 @@ impl Service<Request<Incoming>> for Dispatch {
     }
 }
 
-// A named `async fn`: with a closure returning an `async` block rustc infers
-// a non-`'static` lifetime for the boxed error and rejects the future.
 async fn handle(
     dispatch: Dispatch,
     peer: SocketAddr,
@@ -95,7 +88,6 @@ async fn handle(
     dispatch.call(request).await
 }
 
-/// Serves one accepted TCP connection to completion.
 pub async fn serve_connection(
     stream: TcpStream,
     peer: SocketAddr,
@@ -103,21 +95,18 @@ pub async fn serve_connection(
     dispatch: Dispatch,
 ) {
     let stream = match tls {
-        Some(tls) => {
-            match tokio::time::timeout(HANDSHAKE_TIMEOUT, tls.accept(stream)).await {
-                Ok(Ok(Some(stream))) => MaybeTlsStream::Tls(stream),
-                // A TLS-ALPN-01 validation, answered inside the acceptor.
-                Ok(Ok(None)) => return,
-                Ok(Err(error)) => {
-                    tracing::debug!(%peer, "tls handshake failed: {error}");
-                    return;
-                }
-                Err(_) => {
-                    tracing::debug!(%peer, "tls handshake timed out");
-                    return;
-                }
+        Some(tls) => match tokio::time::timeout(HANDSHAKE_TIMEOUT, tls.accept(stream)).await {
+            Ok(Ok(Some(stream))) => MaybeTlsStream::Tls(stream),
+            Ok(Ok(None)) => return,
+            Ok(Err(error)) => {
+                tracing::debug!(%peer, "tls handshake failed: {error}");
+                return;
             }
-        }
+            Err(_) => {
+                tracing::debug!(%peer, "tls handshake timed out");
+                return;
+            }
+        },
         None => MaybeTlsStream::Plain(stream),
     };
     let service = hyper::service::service_fn(move |request: Request<Incoming>| {

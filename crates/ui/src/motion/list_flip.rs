@@ -18,7 +18,6 @@ use gpui::{AnyElement, App, Bounds, ElementId, IntoElement, ListState, Pixels, P
 
 use super::keyed::{flip_offset, prepaint_gliding};
 
-/// How long a row drawn here takes to spring to a new place.
 const FLIP: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// Where the rows a list showed were drawn before its rows were replaced, by
@@ -52,8 +51,6 @@ impl ListFlip {
             }
         }
         drop(from);
-        // A row the next frame does not lay out (it left the view) does not
-        // glide on a later one.
         let flip = self.clone();
         window.on_next_frame(move |_, _| flip.0.borrow_mut().clear());
     }
@@ -116,9 +113,6 @@ impl gpui::Element for FlipRow {
         window: &mut Window,
         cx: &mut App,
     ) {
-        // Taken, so a list that lays its rows out twice in a frame does not
-        // count the move twice. Under a pixel is the list snapping its rows
-        // to the display, not a move.
         let jump = self
             .from
             .0

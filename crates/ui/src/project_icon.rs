@@ -1,4 +1,3 @@
-//! Shared project artwork and an in-app picker over the attached host's files.
 use crate::widgets::scrollbar::Scrollbar;
 use crate::{
     icon::{Icon, IconName},
@@ -22,13 +21,11 @@ use std::{path::PathBuf, rc::Rc};
 use tcode_core::project::Project;
 use tcode_protocol::{IconImageEntry, QueryResponse};
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a picture drawn here takes to fade in once it has decoded.
 const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const TILE_WIDTH: f32 = 96.;
@@ -132,7 +129,6 @@ struct Picker {
     saving: bool,
     error: Option<String>,
     generation: u64,
-    /// Tiles per row derive from the grid's width in the previous frame.
     grid_width: Pixels,
     grid_scroll: UniformListScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -290,7 +286,6 @@ impl Picker {
         } else {
             (cx.theme().border, cx.theme().background)
         };
-        // Selection and hover glide; the hover fill lies over the tile's own.
         let border = gpui_base::motion::transition(
             (id.clone(), "border"),
             border,
@@ -397,7 +392,6 @@ impl Render for Picker {
         // window leaves instead of DIALOG_LIST_HEIGHT.
         let viewport_height =
             (f32::from(window.viewport_size().height) * 0.9 - 360.).clamp(48., 320.);
-        // Loading… fades out over the folder it loaded, which fades in.
         let leaving = crate::motion::shown(
             "icon-file-loading",
             self.loading.then_some(()),
@@ -667,7 +661,6 @@ mod tests {
                 cx,
             )
         });
-        // These are opaque host paths, including the opposite platform's separators.
         for path in [r"Q:\host\images\logo.png", "/host/images/logo.png"] {
             picker.update(cx, |picker, cx| {
                 picker.entries = vec![IconImageEntry {

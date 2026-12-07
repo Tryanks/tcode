@@ -6,11 +6,8 @@
 use std::path::{Path, PathBuf};
 use tcode_core::pull_request::{StackRebaseFailure, StackRebaseGitStep, StackRebaseStep};
 
-/// What stops a rebase: it ends once every sender of its channel is dropped, killing the Git
-/// command running then and starting no other.
 pub type Stop = smol::channel::Receiver<()>;
 
-/// One unmerged layer, bottom first, with the head that was reviewed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RebaseLayer {
     pub number: u64,
@@ -18,7 +15,6 @@ pub struct RebaseLayer {
     pub head: String,
 }
 
-/// The name and email the rebased commits are committed with: the host's own Git identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Identity {
     name: String,
@@ -34,7 +30,6 @@ impl Identity {
     }
 }
 
-/// The host's Git name and email, as a new repository on it would commit with.
 pub fn identity() -> Option<Identity> {
     let dir = std::env::temp_dir();
     let (_running, stop) = smol::channel::bounded(1);
@@ -66,14 +61,11 @@ fn git(dir: &Path, env: &[(String, String)], args: &[&str], stop: &Stop) -> Run 
         .args(args)
         .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
-        // The lease refusal is recognised by Git's own words, which a host locale translates.
         .env("LC_ALL", "C")
         .env("LANGUAGE", "")
         .envs(env.iter().map(|(key, value)| (key, value)));
     smol::block_on(smol::future::or(
         async {
-            // A command still running when the rebase is stopped is killed with its future,
-            // and so is what it started (a remote helper, ssh).
             match agent::tree_output(command).await {
                 Ok(output) => Run::Exited {
                     ok: output.status.success(),
@@ -90,7 +82,6 @@ fn git(dir: &Path, env: &[(String, String)], args: &[&str], stop: &Stop) -> Run 
     ))
 }
 
-/// A directory removed with everything in it once the rebase ends.
 struct Scratch(PathBuf);
 
 impl Drop for Scratch {

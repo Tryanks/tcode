@@ -11,7 +11,6 @@ use gpui_base::motion::{Transition, transition};
 use gpui_base::{ProgressIndicator, ProgressTrack};
 use std::time::Duration;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(IntoElement)]
@@ -60,8 +59,6 @@ impl Styled for Progress {
 }
 impl RenderOnce for Progress {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // A bar that changes colour with its value (a usage meter crossing a
-        // threshold) glides between them with the fill.
         let color = transition(
             (self.id.clone(), "color"),
             self.color.unwrap_or(cx.theme().primary),
@@ -110,8 +107,6 @@ impl RenderOnce for Progress {
                     .bg(color)
                     .map(|this| {
                         if self.loading && reduce_motion {
-                            // A still segment in the middle of the track says
-                            // "working" without the sweep.
                             this.left(relative(0.35))
                                 .w(relative(0.3))
                                 .into_any_element()

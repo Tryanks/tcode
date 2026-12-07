@@ -13,7 +13,6 @@ fn thread(id: &str, cwd: &Path) -> SessionMeta {
     meta
 }
 
-/// Run one `tcode_control` call from `caller` the way the broker does, and wait for its answer.
 fn call(
     state: &TestEntity,
     cx: &mut TestAppContext,
@@ -46,10 +45,6 @@ fn results(answer: &serde_json::Value) -> Vec<BatchResult> {
     serde_json::from_value(answer["results"].clone()).unwrap()
 }
 
-/// A preview changes nothing and names what a settle would do; the real batch re-checks every
-/// item, skips the running thread and the one with a message waiting as busy and the stale one
-/// as changed, and reports the side effects the settle actually had. Unsettle restores none of
-/// them.
 #[test]
 fn update_threads_previews_then_settles_with_its_real_side_effects() {
     let cx = &mut TestAppContext::default();
@@ -80,8 +75,6 @@ fn update_threads_previews_then_settles_with_its_real_side_effects() {
     }
     let (state, providers) = played_host(cx, &store);
     state.subscribe(cx, Topic::Index);
-    // `done` ran a turn and its provider idles; `running` is in one; `queued` has a
-    // message of the user's waiting for its time.
     let done = first_turn(&state, cx, &providers, "done", 0);
     done.play([AgentEvent::TurnCompleted {
         turn_id: "turn".into(),
@@ -235,7 +228,6 @@ fn update_threads_previews_then_settles_with_its_real_side_effects() {
     assert!(shown.pinned_at.is_none() && shown.pull_requests[0].watch.is_none());
 }
 
-/// Whether the client's copy of thread `id`'s log records `caller` doing `action` to it.
 fn audited_in(view: &ClientView, id: &str, action: &str) -> bool {
     view.timeline(id).entries.iter().any(|entry| {
         matches!(
@@ -246,8 +238,6 @@ fn audited_in(view: &ClientView, id: &str, action: &str) -> bool {
     })
 }
 
-/// Follow-up is stamped by the host's clock, not the client's, and a thread put on it again
-/// keeps the time it was first added.
 #[test]
 fn follow_up_carries_the_hosts_time_and_keeps_it_when_set_again() {
     let store = TestStore::new("tcode-control-follow-up-since");
@@ -275,8 +265,6 @@ fn follow_up_carries_the_hosts_time_and_keeps_it_when_set_again() {
     );
 }
 
-/// Follow-up, parked and the Suggest tier hold back the automatic rules a plain thread falls
-/// to; releasing each lets the rule apply.
 #[test]
 fn follow_up_parked_and_the_suggest_tier_hold_automatic_settlement() {
     let store = TestStore::new("tcode-control-protections");

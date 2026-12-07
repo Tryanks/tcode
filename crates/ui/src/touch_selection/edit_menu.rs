@@ -1,6 +1,3 @@
-//! The edit menu of a touch selection, adapted from gpui-component's
-//! Apache-2.0 `touch_selection/edit_menu.rs`.
-
 use std::rc::Rc;
 
 #[cfg(target_os = "ios")]
@@ -19,20 +16,15 @@ use crate::{
     widgets::button::{Button, ButtonVariants as _},
 };
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a surface drawn here takes to appear, and to leave.
 const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// What a command does when its row is pressed.
 type ItemHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// One command in the edit menu.
 #[derive(Clone)]
 pub(crate) struct EditMenuItem {
     label: SharedString,
-    /// Names the row for a test, independent of the locale.
     selector: &'static str,
     on_click: ItemHandler,
     #[cfg(target_os = "ios")]
@@ -68,17 +60,9 @@ impl EditMenuItem {
     }
 }
 
-/// The row of commands a touch selection offers: Cut, Copy, Paste, Select All
-/// — whichever apply. It floats above the selection, or below it when there
-/// is no room above, and stays out of the way of the handles' knobs.
-///
-/// Every item is a [`Button`] sized for a finger, so the row keeps the button
-/// family's press feedback. It carries no arrow: it belongs to the selection
-/// it sits on, not to a trigger.
 #[derive(IntoElement)]
 pub(crate) struct EditMenu {
     id: ElementId,
-    /// The selection, including the room its handles take.
     anchor: Bounds<Pixels>,
     items: Vec<EditMenuItem>,
     open: bool,
@@ -94,8 +78,6 @@ impl EditMenu {
         }
     }
 
-    /// Whether the menu shows: it fades and rises in as it opens, and fades
-    /// out, taking no presses, as it closes.
     pub(crate) fn open(mut self, open: bool) -> Self {
         self.open = open;
         self
@@ -107,7 +89,6 @@ impl EditMenu {
     }
 }
 
-/// The gap between the selection's handles and the menu.
 const GAP: Pixels = px(8.);
 
 impl RenderOnce for EditMenu {
@@ -122,15 +103,11 @@ impl RenderOnce for EditMenu {
         // A T3 pill, as iOS draws its edit menu: the overlay contour at the
         // overlay radius, its items filling it edge to edge.
         let radius = material::radius_overlay(cx);
-        // Inside the hairline border, so a pressed end item's fill follows
-        // the pill's corner.
         let inner_radius = radius - px(1.);
         let hairline = cx.theme().border;
         #[cfg(target_os = "ios")]
         let (foreground, background) = (cx.theme().foreground, cx.theme().popover);
         let last = self.items.len().saturating_sub(1);
-        // An item that comes or goes (Select All, once used) narrows away and
-        // its neighbours close up, the pill with them.
         let items = self
             .items
             .into_iter()
@@ -150,9 +127,6 @@ impl RenderOnce for EditMenu {
                 let native_paste = item.native_paste;
                 #[cfg(not(target_os = "ios"))]
                 let native_paste = false;
-                // Each item's press surface takes the bar's own corners: the
-                // first the left pair, the last the right pair, the ones between
-                // none.
                 let corner = |on: bool| if on { inner_radius } else { px(0.) };
                 let corners = Corners {
                     top_left: corner(ix == 0),
@@ -177,8 +151,6 @@ impl RenderOnce for EditMenu {
                     .debug_selector(move || format!("edit-menu-{selector}"))
                     .on_click(move |_: &ClickEvent, window, cx| on_click(window, cx));
                 let button = if native_paste {
-                    // UIKit's control draws this item's label; the cell keeps its
-                    // own unseen, for its width.
                     button.aria_label(item.label.clone()).child(
                         div()
                             .text_color(gpui::transparent_black())
@@ -235,7 +207,6 @@ impl RenderOnce for EditMenu {
         deferred(
             Positioner::side(self.anchor)
                 .placement(Placement::Top)
-                // The viewport runs under a phone's status bar and keyboard.
                 .boundary(window.fully_visible_bounds())
                 .offset(GAP)
                 .occlude()

@@ -218,11 +218,8 @@ pub(super) struct PresentedRuntimeToast {
 pub(super) enum RuntimeToastAction {
     RetryGit(GitActionRequest),
     UpdateProviders(Vec<ProviderKind>),
-    /// Stop the profile's running plugin change.
     CancelPluginOperation(String),
-    /// Stop the ACP agent's install, by registry id.
     CancelAcpInstall(String),
-    /// Stop the running harness updates.
     CancelProviderUpdate,
 }
 
@@ -255,7 +252,6 @@ fn git_action_toast_titles(action: GitAction) -> (String, String) {
     }
 }
 
-/// What a native plugin operation changes, as its toasts name it.
 fn plugin_operation_name(target: &PluginOperationTarget) -> &str {
     match target {
         PluginOperationTarget::Plugin { plugin, .. } => plugin,
@@ -264,7 +260,6 @@ fn plugin_operation_name(target: &PluginOperationTarget) -> &str {
     }
 }
 
-/// Started, succeeded and failed titles for a native plugin operation.
 fn plugin_operation_toast_titles(target: &PluginOperationTarget) -> [String; 3] {
     use agent::PluginActionKind;
     let (name, keys) = match target {

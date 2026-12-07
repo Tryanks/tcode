@@ -1,6 +1,3 @@
-//! Selectable rich-text element adapted from gpui-component's Apache-2.0
-//! `text/inline.rs` implementation.
-
 use std::{
     ops::Range,
     rc::Rc,
@@ -21,7 +18,6 @@ use super::{
     state::{MarkdownState, PendingContextTarget, PendingLinkMenu},
 };
 
-/// The text a run paints, retained by the parsed IR.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct InlineState {
     pub(super) text: SharedString,
@@ -37,7 +33,6 @@ impl InlineState {
     }
 }
 
-/// All selectable text, including code-block lines, is painted through this element.
 pub(super) struct Inline {
     id: ElementId,
     math_glyph: Option<(gpui::GlyphId, Pixels)>,
@@ -48,17 +43,11 @@ pub(super) struct Inline {
     font_overrides: Vec<(Range<usize>, SharedString)>,
     interactive_text: InteractiveText,
     text_layout: TextLayout,
-    /// Where the text sits in the document; text without one is not
-    /// selectable.
     origin: Option<RunOrigin>,
-    /// The part of the text selected, as of prepaint.
     selected: Option<Range<usize>>,
-    /// Each row of each link, as of prepaint.
     link_rows: Rc<Vec<LinkRow>>,
 }
 
-/// A row of a link: which link, its hitbox over the characters of the link
-/// on the row, and where the link's tooltip is placed beside.
 struct LinkRow {
     link: usize,
     hitbox: Hitbox,
@@ -112,9 +101,6 @@ impl Inline {
         Self::link_and_range_for_position(layout, links, position).map(|(_, link)| link)
     }
 
-    /// Record the link at `position`, if any, for the view's context menu.
-    /// A press beside a link keeps the enclosing block's target (a code
-    /// block's).
     fn record_link(
         view: &Entity<MarkdownState>,
         layout: &TextLayout,
@@ -134,10 +120,6 @@ impl Inline {
         view.update(cx, |state, cx| state.set_pending_context(Some(pending), cx));
     }
 
-    /// The rows `range` is laid out on: on each, where
-    /// [`TextLayout::index_for_position`] finds a character of the range, and
-    /// where its tooltip is placed, which runs on to the text's edge on a row
-    /// the range continues past.
     fn rows(layout: &TextLayout, range: &Range<usize>) -> Vec<(Bounds<Pixels>, Bounds<Pixels>)> {
         let text = layout.bounds();
         let line_height = layout.line_height();
@@ -155,9 +137,6 @@ impl Inline {
                 let (right, edge) = if row == last {
                     (end.x, end.x)
                 } else {
-                    // Past a row's end, `index_for_position` finds the index
-                    // the row ends at, which `position_for_index` puts at the
-                    // end of that row.
                     let ends_at = layout
                         .index_for_position(point(Pixels::MAX, top + line_height / 2.))
                         .unwrap_or_else(|ix| ix);
@@ -168,8 +147,6 @@ impl Inline {
                 };
                 let rect =
                     |right| Bounds::from_corners(point(left, top), point(right, top + line_height));
-                // A range that starts where a row wraps is placed at the end
-                // of the row above, which holds none of it.
                 (right > left).then(|| (rect(right), rect(edge.max(left))))
             })
             .collect()
@@ -242,11 +219,6 @@ impl Element for Inline {
         self.interactive_text = if self.links.is_empty() {
             interactive_text
         } else {
-            // For the hand InteractiveText sets over the links' own hitboxes.
-            // Its click is not used: it fires for any button, for a drag that
-            // starts and ends on one link and for each press of a double
-            // click, and a press released outside the text stays pending for
-            // the next release. Selectable text needs the click in `paint`.
             let ranges = self.links.iter().map(|(range, _)| range.clone()).collect();
             interactive_text.on_click(ranges, |_, _, _| {})
         };
@@ -420,10 +392,6 @@ impl Element for Inline {
                 else {
                     return;
                 };
-                // A press-and-release on the link is a click even with the
-                // pixel of jitter a real mouse adds; farther apart is a
-                // drag-selection. click_count 1 keeps a double-click (which
-                // selects the word) from opening the link a second time.
                 let moved = event.position - origin;
                 if event.click_count != 1 || moved.x.abs() > px(3.) || moved.y.abs() > px(3.) {
                     return;

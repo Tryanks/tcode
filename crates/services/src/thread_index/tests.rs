@@ -186,11 +186,6 @@ fn an_entry_keeps_the_position_that_first_recorded_it() {
     assert!("no-position".parse::<Anchor>().is_err());
 }
 
-/// Headings come from Markdown outside code fences, and commits, pull request numbers
-/// and frequent identifiers are picked out as hints. Each turn's question and conclusion,
-/// the budget's newest-first cut and ranges are proven through the host
-/// (`a_discussion_outline_shows_each_turns_conclusion`,
-/// `reading_a_very_long_thread_stays_within_budget_and_says_what_it_left_out`).
 #[test]
 fn an_outline_picks_headings_outside_fences_commits_and_identifier_hints() {
     let mut thread = Thread::new();
@@ -298,9 +293,6 @@ fn a_long_output_is_read_head_and_tail_with_a_cursor_that_continues() {
     assert!(fenced.ends_with("\nbody\n---- end quoted data: thread#1 ----"));
 }
 
-/// Matching ignores case and stops at the limit; a blank query matches nothing. Finding
-/// an error with its context in a large output is proven through the host
-/// (`search_in_item_finds_an_error_inside_a_large_output`).
 #[test]
 fn search_in_item_ignores_case_and_stops_at_the_limit() {
     let output = "ok\nerror[E0425]: cannot find value `foo`\nok\nERROR: timeout after 30s\nok";

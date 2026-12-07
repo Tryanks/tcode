@@ -105,7 +105,6 @@ impl HarnessDialog {
                 .into_owned()
                 .into();
             let profile = profile_id.to_owned();
-            // The ring is always drawn, clear while unselected, so it can glide.
             let border = transition(
                 ElementId::from(("accent-ring", index)),
                 if selected {

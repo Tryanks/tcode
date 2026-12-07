@@ -1,8 +1,3 @@
-//! Settings → Machine group: machines that admit the devices any
-//! member admits, so a device paired with one reaches all of them. The
-//! state and its changes go through [`Spaces`], the machine's hosting-state
-//! owner.
-
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
@@ -30,19 +25,15 @@ use crate::widgets::input::{Input, InputState};
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) struct GroupSection {
     store: Entity<WorkspaceStore>,
     resolve: Resolve,
     observer: SpacesObserver,
-    /// The section's size-class motion: the window draws it under another
-    /// parent when it turns compact or wide.
     motion: crate::motion::owned::Owned,
 }
 
-/// How much of this machine the group's other devices reach.
 fn reach(access: GroupDeviceAccess) -> u8 {
     match access {
         GroupDeviceAccess::Operate => 2,
@@ -67,7 +58,6 @@ fn access_description_key(access: GroupDeviceAccess) -> &'static str {
     }
 }
 
-/// What another machine of the group says it takes.
 fn accepts_line(machine: &GroupMachineInfo) -> SharedString {
     match (machine.accepts_threads, machine.accepts_projects) {
         (Some(true), Some(true)) => crate::tr!("group.machines.accepts.both"),
@@ -81,7 +71,6 @@ fn accepts_line(machine: &GroupMachineInfo) -> SharedString {
 }
 
 impl GroupSection {
-    /// `resolve` names the machine, as for [`super::spaces::SpacesSection`].
     pub(crate) fn new(store: Entity<WorkspaceStore>, resolve: Resolve) -> Self {
         Self {
             store,
@@ -152,8 +141,6 @@ impl GroupSection {
         }
     }
 
-    /// Narrowing what the group's other devices may do disconnects them, so
-    /// it asks first; widening it does not.
     fn set_access(
         &mut self,
         current: GroupDeviceAccess,
@@ -196,10 +183,6 @@ impl GroupSection {
         );
     }
 
-    /// This machine's switches: what it takes from the group's other
-    /// machines, and what the group's other devices may do on it. The host
-    /// reports what the machine takes now, which is nothing below operate
-    /// whatever the switches hold, so they show off and do not move.
     fn switch_rows(
         &self,
         group: &GroupInfo,
@@ -305,7 +288,6 @@ impl GroupSection {
         );
     }
 
-    /// Not in a group: what one risks, the two ways in, and what one is.
     fn intro(&self, compact: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let risk = notice(cx.theme().warning, cx)
             .text_body(compact, cx)
@@ -356,8 +338,6 @@ impl GroupSection {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // A machine that joins folds in; one removed folds away and the ones
-        // below move up.
         let machines = group
             .machines
             .iter()
@@ -456,9 +436,6 @@ impl GroupSection {
         .into_any_element()
     }
 
-    /// The devices waiting for this machine, folding in as the first
-    /// arrives and out once the last is admitted; `gap` sets it off from
-    /// the group above.
     fn declined_group(
         &self,
         group: &GroupInfo,
@@ -474,7 +451,6 @@ impl GroupSection {
             window,
             cx,
         )?;
-        // The list leaving is drawn from the last devices it had.
         let devices = shown
             .value
             .iter()
@@ -530,8 +506,6 @@ impl GroupSection {
         )
     }
 
-    /// In a group: its name and size, its machines, the devices waiting for
-    /// this machine, and the way out.
     fn detail(
         &self,
         group: &GroupInfo,
@@ -589,8 +563,6 @@ impl GroupSection {
             section.leave(&leave, window, cx);
         }))
         .into_any_element();
-        // Each part carries the gap above it, so the declined devices fold
-        // away with theirs.
         let gap = section_gap(cx);
         v_flex()
             .w_full()
@@ -634,8 +606,6 @@ impl gpui::Render for GroupSection {
             let spaces = spaces.read(cx);
             spaces.loaded().then(|| spaces.group().cloned())
         });
-        // Creating, joining or leaving a group replaces the whole page: the
-        // state that goes folds into the one that comes.
         let off =
             crate::motion::shown("group-off", state.is_none().then_some(()), SHOW, window, cx).map(
                 |shown| {
@@ -694,8 +664,6 @@ fn brought(spaces: &Entity<Spaces>, cx: &App) -> Vec<String> {
         .collect()
 }
 
-/// The warning every create and join carries: the devices this machine
-/// brings, which every member admits once confirmed.
 fn brought_warning(devices: &[String], compact: bool, cx: &App) -> AnyElement {
     notice(cx.theme().warning, cx)
         .flex_col()
@@ -853,8 +821,6 @@ fn open_join(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
     link.update(cx, |link, cx| link.focus(window, cx));
 }
 
-/// Give `machine` the label the whole group shows for it, through
-/// `spaces`, a machine of that group; an empty field clears it.
 pub(crate) fn open_label(
     spaces: Entity<Spaces>,
     id: &str,
@@ -911,8 +877,6 @@ pub(crate) fn open_label(
     field.update(cx, |field, cx| field.focus(window, cx));
 }
 
-/// Removing a group member removes it from every machine of the group, so
-/// the device lists ask first.
 pub(crate) fn confirm_group_removal(
     device_name: String,
     group_name: String,
@@ -930,8 +894,6 @@ pub(crate) fn confirm_group_removal(
     );
 }
 
-/// Under a machine's invitation while the machine is in a group: pairing
-/// with it is joining the group, for a device and for another machine.
 pub(crate) fn invitation_note(group: &str, compact: bool, cx: &App) -> AnyElement {
     div()
         .text_secondary(compact, cx)
@@ -983,7 +945,6 @@ mod tests {
         })
     }
 
-    /// Choose `option` in the devices' access row, confirming a narrowing.
     fn choose_access(option: &'static str, cx: &mut VisualTestContext) {
         click("group-device-access", cx);
         click(option, cx);
@@ -1001,8 +962,6 @@ mod tests {
     fn the_accept_switches_follow_what_other_devices_may_do(cx: &mut TestAppContext) {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
         cx.update(crate::test_client::init);
-        // The machine's host tells the window of hosting changes from its
-        // own threads, as it does in the app.
         cx.executor().allow_parking();
         let root = crate::store::tests::scratch_root("group-accept");
         std::fs::create_dir_all(&root).unwrap();

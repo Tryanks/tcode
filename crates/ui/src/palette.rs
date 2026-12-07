@@ -16,7 +16,6 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-/// How long a result takes to come into the list as the query changes.
 const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
 
 use crate::fuzzy::fuzzy_score;
@@ -40,17 +39,14 @@ use crate::store::{HostKey, StoreChange, ThreadKey, TopicKind, WorkspaceStore};
 use crate::time::humanize_ago;
 use crate::window_state::{PickerFrom, WindowState};
 
-/// How many content hits a host is asked for at a time.
 const MESSAGE_HITS: u32 = 50;
 
-/// How long a surface drawn here takes to appear, and to leave.
 const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How far below the window's top the desktop palette hangs. See the host's
 /// note in [`CommandPalette`]'s render on why it does not use `overlay::Dialog`.
 const DESKTOP_TOP_OFFSET: f32 = 96.;
 
-/// A concrete action a palette row triggers.
 #[derive(Clone)]
 enum Action {
     NewThread {
@@ -75,14 +71,11 @@ enum Action {
         thread: ThreadKey,
         turn: Option<usize>,
     },
-    /// A pane command or layout, which the shell answers.
     Pane(Rc<dyn gpui::Action>),
-    /// List more of the host's content hits.
     MoreHits(HostKey),
 }
 
 impl Action {
-    /// The host whose state the row shows.
     fn host(&self) -> Option<&HostKey> {
         match self {
             Self::NewThread { host, .. }
@@ -102,21 +95,16 @@ impl Action {
     }
 }
 
-/// One rendered palette row.
 #[derive(Clone)]
 struct Item {
     icon: IconName,
     label: String,
-    /// Optional muted subtitle (e.g. a thread's project).
     subtitle: Option<String>,
-    /// Thread rows carry the glyph of the provider and profile they run on +
-    /// last-activity time (right side).
     provider: Option<(ProviderKind, Option<String>)>,
     updated_at: Option<u64>,
     /// A project picker's row over several hosts: the host the place is on,
     /// named after it.
     host_name: Option<String>,
-    /// The project picker's row for where it was opened from.
     current: bool,
     action: Action,
 }
@@ -124,11 +112,9 @@ struct Item {
 struct Group {
     label: String,
     items: Vec<Item>,
-    /// The host whose message hits the group lists.
     hits_of: Option<HostKey>,
 }
 
-/// A host the palette lists, and its subscription.
 struct PaletteHost {
     store: Entity<WorkspaceStore>,
     _subscription: Subscription,
@@ -136,12 +122,9 @@ struct PaletteHost {
 
 enum Row {
     Caption(String),
-    /// Index into [`Results::items`].
     Item(usize),
 }
 
-/// The grouped results flattened into list rows. Scroll frames reuse it; the
-/// query, content hits and store index rebuild it.
 struct Results {
     rows: Vec<Row>,
     items: Vec<Item>,
@@ -158,27 +141,13 @@ pub struct CommandPalette {
     content_hits: HashMap<HostKey, SessionContentHits>,
     results: Option<Rc<Results>>,
     list_state: ListState,
-    /// The rows a search of the messages brought, by index, folding in
-    /// below what the query listed.
     arrived: crate::motion::list_rows::ListRows<(), ()>,
-    /// The hosts whose messages' hits for the query shown the next rebuild
-    /// brings.
     hits_arrived: Vec<HostKey>,
-    /// Moving the selection scrolls it into view gradually.
     list_scroll: crate::motion::ListScroll,
-    /// Whether [`Self::open`] has run since the palette last showed closed:
-    /// the host opens it on mount, and a palette reopened while it leaves is
-    /// still mounted, so it opens itself.
     opened: bool,
-    /// The project picker's next listing selects where it was opened from.
     select_current: bool,
-    /// The searches of the query shown; a new query drops them, and with
-    /// them any answer to an earlier one still on its way.
     _search_tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
-    /// The card's move between the centred card and the bottom sheet when
-    /// the window turns compact or wide, which draws the palette under
-    /// another parent.
     motion: crate::motion::owned::Owned,
 }
 
@@ -267,8 +236,6 @@ impl CommandPalette {
             .map(|listed| listed.store.clone())
     }
 
-    /// The store a command about the current pane acts on, with the pane's
-    /// thread there.
     fn current(&self, cx: &gpui::App) -> Option<(Entity<WorkspaceStore>, Option<String>)> {
         match crate::shell::current_thread(cx) {
             Some(thread) => Some((self.store_of(&thread.host, cx)?, Some(thread.session_id))),
@@ -290,19 +257,13 @@ impl CommandPalette {
             self.focus_handle.focus(window, cx);
         }
         self.selected = 0;
-        // Clearing the query does not report a change, so the searches of
-        // the last opening are dropped here.
         self.content_hits.clear();
         self._search_tasks.clear();
         self.invalidate_results(true, cx);
         self.opened = true;
-        // The project picker opens on where it was opened from, once its
-        // rows are listed: the shell opens the palette as it renders.
         self.select_current = self.window_state.read(cx).palette_picker.is_some();
     }
 
-    /// Debounce, then ask each host for content hits. The index, cache and
-    /// session metadata are host-owned.
     fn schedule_content_search(&mut self, cx: &mut Context<Self>) {
         self.content_hits.clear();
         self._search_tasks.clear();
@@ -343,8 +304,6 @@ impl CommandPalette {
                     store.search_session_content(query, limit, cx),
                 )
             });
-            // The titles the host finds are listed when they come, whether
-            // or not its messages have.
             let listed = this.clone();
             cx.spawn(async move |cx| {
                 titles.await;
@@ -386,8 +345,6 @@ impl CommandPalette {
         self.invalidate_results(false, cx);
     }
 
-    /// A new query starts the list at the top; a store or content-hit update
-    /// keeps the rows the user scrolled to.
     fn invalidate_results(&mut self, scroll_to_top: bool, cx: &mut Context<Self>) {
         self.results = None;
         if scroll_to_top {
@@ -410,7 +367,6 @@ impl CommandPalette {
         let mut items = Vec::new();
         for group in self.groups(window, cx) {
             let start = rows.len();
-            // The project picker's one list goes uncaptioned.
             if !group.label.is_empty() {
                 rows.push(Row::Caption(group.label));
             }
@@ -445,15 +401,12 @@ impl CommandPalette {
             .update(cx, |state, cx| state.close_palette(cx));
     }
 
-    /// Build the grouped result list for the current query. A leading `>`
-    /// restricts results to Actions.
     fn groups(&self, window: &Window, cx: &Context<Self>) -> Vec<Group> {
         let raw = self.query.read(cx).value().to_string();
         if let Some(from) = self.window_state.read(cx).palette_picker.clone() {
             return vec![self.picker_group(raw.trim(), &from, cx)];
         }
         let actions_only = raw.trim_start().starts_with('>');
-        // Strip the `>` prefix so the remainder still fuzzy-matches action labels.
         let query = if actions_only {
             raw.trim_start()
                 .trim_start_matches('>')
@@ -463,7 +416,6 @@ impl CommandPalette {
             raw
         };
         let several = crate::shell::several_hosts(cx);
-        // What a row names when the window is over several hosts.
         let on_host = |store: &WorkspaceStore| several.then(|| store.host_title());
         let hosts: Vec<&PaletteHost> = self
             .hosts
@@ -713,7 +665,6 @@ impl CommandPalette {
             return groups;
         }
 
-        // Threads (fuzzy over titles), each host's ranked on its own.
         for host in &hosts {
             let store = host.store.read(cx);
             let mut threads: Vec<(i32, Item)> = Vec::new();
@@ -762,8 +713,6 @@ impl CommandPalette {
             let Some(found) = self.content_hits.get(&key) else {
                 continue;
             };
-            // What the host could not search heads its hits, with no row
-            // to open.
             if !found.unreadable.is_empty() {
                 groups.push(Group {
                     label: crate::tr!(
@@ -824,8 +773,6 @@ impl CommandPalette {
         groups
     }
 
-    /// The project picker's one list: every host's projects and its quick
-    /// threads alike, most recently active first, not grouped by host.
     fn picker_group(&self, query: &str, from: &PickerFrom, cx: &Context<Self>) -> Group {
         let several = crate::shell::several_hosts(cx);
         let mut items: Vec<Item> = Vec::new();
@@ -840,7 +787,6 @@ impl CommandPalette {
             let mut quick_seen = false;
             let mut push =
                 |label: String, project_id: Option<String>, last: Option<u64>, action| {
-                    // Over several hosts a host's name lists its places too.
                     let matches = fuzzy_score(query, &label).is_some()
                         || (several
                             && !query.is_empty()
@@ -883,7 +829,6 @@ impl CommandPalette {
                     );
                 }
             }
-            // A host with no quick thread yet still offers to start one.
             if !quick_seen {
                 push(
                     crate::tr!("sidebar.quick_chat").into_owned(),
@@ -931,7 +876,6 @@ impl CommandPalette {
                 }
             }
             Action::OpenSettings => {
-                // open_settings also clears palette_open.
                 self.window_state
                     .update(cx, |state, cx| state.open_settings(cx));
             }
@@ -1077,8 +1021,6 @@ impl CommandPalette {
             }
             _ => None,
         };
-        // Every result takes the two-line row, so the list's uniform height
-        // hint holds whether or not a result has a subtitle.
         let row = crate::material::selectable_row_two_line(
             h_flex().id(("palette-row", index)),
             is_sel,
@@ -1184,9 +1126,6 @@ impl CommandPalette {
 }
 
 impl CommandPalette {
-    /// A row of the project picker: the place's icon and name, the host it is
-    /// on when there are several, when it was last active, and a check on
-    /// where the picker was opened from.
     fn render_picker_row(
         &self,
         index: usize,
@@ -1198,9 +1137,6 @@ impl CommandPalette {
     ) -> AnyElement {
         let is_sel = index == self.selected;
         let action = item.action.clone();
-        // The row centres its lines; the smaller ones are moved onto the
-        // name's baseline. Each line stands on its own font's baseline
-        // whatever it falls back to, so the font's own metrics give the move.
         let drop = {
             let theme = cx.theme();
             let typography = &theme.tokens.typography;
@@ -1242,8 +1178,6 @@ impl CommandPalette {
             Some(host) => format!("{} · {host}", item.label),
             None => item.label.clone(),
         };
-        // A quick thread's artwork is its glyph, whether or not the host has
-        // its project yet.
         let icon = match (&item.action, &store) {
             (Action::NewThread { project_id, .. }, Some(store)) => {
                 let store = store.read(cx);
@@ -1340,20 +1274,15 @@ impl Render for CommandPalette {
         };
         if !open {
             self.opened = false;
-            // A leaving palette takes no keys.
             if self.focus_handle.contains_focused(window, cx) {
                 window.blur(cx);
             }
         } else if !self.opened {
             self.open(focus_query, window, cx);
         }
-        // The palette's own clock: the window turning compact or wide draws
-        // it under another parent, where an element's clock would bring an
-        // open palette in again from nothing.
         let presence = self.motion.appear("presence", open, APPEAR, window, cx);
         if !open && presence == 0. {
             if self.window_state.read(cx).palette_leaving() {
-                // Its host unmounts it once the window says it has left.
                 let state = self.window_state.clone();
                 window.defer(cx, move |_, cx| {
                     state.update(cx, |state, cx| state.palette_left(cx));
@@ -1369,7 +1298,6 @@ impl Render for CommandPalette {
             self.selected = selected;
             self.list_state.scroll_to_reveal_item(selected);
         }
-        // Rows are keyed by their index.
         for row in self.arrived.settle(window, cx) {
             let row = row as usize;
             if row < results.rows.len() {
@@ -1389,8 +1317,6 @@ impl Render for CommandPalette {
             window,
             cx,
         );
-        // A sheet stops a window strip short of the top; the desktop card hangs
-        // `DESKTOP_TOP_OFFSET` down and keeps a section gap clear below.
         let reserve = if compact {
             px(crate::window_caption::CAPTION_STRIP_HEIGHT)
         } else {
@@ -1398,8 +1324,6 @@ impl Render for CommandPalette {
         };
         let available = (viewport.height - insets.top - insets.bottom - reserve).max(px(0.));
         let height = px(crate::overlay::DIALOG_LIST_HEIGHT).min(available);
-        // The sheet reaches the screen's bottom edge, under the home
-        // indicator and behind the keyboard; what it holds stays above them.
         let pad = if compact { insets.bottom } else { px(0.) };
         let dismissal = self.outside_dismissal.clone();
 
@@ -1452,7 +1376,6 @@ impl Render for CommandPalette {
                         )
                         .size_full(),
                     )
-                    // The rows' height and their bottom gap.
                     .child(crate::scroll::list_height_hint(
                         &self.list_state,
                         px(if picker {
@@ -1465,8 +1388,6 @@ impl Render for CommandPalette {
             .into_any_element()
         };
 
-        // Turning compact or wide, the card glides from where and as large
-        // as the other form drew it to the sheet or the card.
         let width = if compact {
             viewport.width
         } else {
@@ -1474,13 +1395,10 @@ impl Render for CommandPalette {
         };
         let glide = self.motion.glide_state("card-size");
         let size = glide.toward(u64::from(compact), gpui::size(width, height + pad), cx);
-        // The card is placed against the window, and its host lays the
-        // palette out in a different place in each layout.
         let reflow = self
             .motion
             .reflow("card-place", u64::from(compact))
             .in_window();
-        // The card is laid out at exactly this size.
         glide.painted_at(size, window);
         let surface = v_flex().h(size.height).pb(pad).overflow_hidden();
         let card = if compact {
@@ -1533,9 +1451,6 @@ impl Render for CommandPalette {
             .id("palette-card")
             .debug_selector(|| "palette-card".into())
             .occlude()
-            // The palette's own focus sits on the card, under the dialog
-            // host, so the list keys reach it from the host and from the
-            // query input alike.
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             // Pressing the card must not move query focus or arm text selection.
@@ -1544,9 +1459,6 @@ impl Render for CommandPalette {
                 cx.stop_propagation();
             });
         let palette = cx.entity();
-        // overlay::Dialog centres a form at h/10 and pads it; the palette owns
-        // its list viewport and anchors to the keyboard-safe edge, so it hosts
-        // itself on gpui-base's Sheet and Dialog.
         if compact {
             let close = palette.clone();
             let binding = crate::overlay::bind_sheet(
@@ -1614,7 +1526,6 @@ impl Render for CommandPalette {
             .layer(0, !exiting)
             .close_on_escape(!exiting)
             .close_on_backdrop_press(!exiting)
-            // gpui-base's backdrop parent dismisses but does not block; the scrim stops wheels without occluding it.
             .backdrop(
                 div()
                     .absolute()
@@ -1624,7 +1535,6 @@ impl Render for CommandPalette {
                     .on_scroll(|_, _, cx| cx.stop_propagation()),
             )
             .popup(reflow.part("card", card))
-            // Enter belongs to the query input, which runs the selected item.
             .on_ok(|_, _, _| false)
             .request_close(move |_, _, cx| {
                 dismissal.dismissed();
@@ -1684,8 +1594,6 @@ mod tests {
         }
     }
 
-    /// Draws a full frame. A frame that reuses any view keeps every debug
-    /// bound of the previous one, so a row scrolled away would still be found.
     fn draw(cx: &mut VisualTestContext) {
         cx.update(|window, cx| {
             window.refresh();

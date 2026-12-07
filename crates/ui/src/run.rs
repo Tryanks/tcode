@@ -21,12 +21,8 @@ use crate::shell::{AppShell, ShellSetup, TogglePalette};
 use crate::theme;
 use crate::window_state::WindowState;
 
-/// The embedded palette every client renders with.
 pub const THEME_JSON: &str = include_str!("../../../themes/tcode.json");
 
-/// The palette with its translucent canvas flattened to solid RGB, for a client
-/// whose window is opaque. Over a native backdrop those colors composite with
-/// the material behind them; over black they just look muddy.
 pub fn flattened_theme_json() -> String {
     let flattened = THEME_JSON
         .replace("#F2F4F7C7", "#F2F4F7")
@@ -35,9 +31,6 @@ pub fn flattened_theme_json() -> String {
     flattened
 }
 
-/// The host a client's window shows first at launch: the one it was last
-/// on, if that record still exists and the workspace was not explicitly
-/// emptied.
 pub fn last_host_target(host: &dyn ClientHost) -> Option<AttachmentTarget> {
     if matches!(
         host.load_preferences()
@@ -65,13 +58,8 @@ pub struct ShellOptions {
     /// Fonts left out of `fonts` because one language alone needs them, as
     /// (language, URL): fetched the first time that language is shown.
     pub locale_fonts: Vec<(&'static str, String)>,
-    /// The palette this client renders with. Clients whose window is opaque
-    /// hand over a theme with the translucent canvas already flattened.
     pub theme_json: Cow<'static, str>,
-    /// Whether this client should bring itself to the front on launch.
     pub activate: bool,
-    /// The user's first OS-configured language when the platform has a more
-    /// authoritative API than `sys_locale`. Desktop leaves this as `None`.
     pub system_locale: Option<String>,
     /// The platform whose application lifecycle can suspend this client.
     /// Leaving parks the connection and returning reconnects it (see
@@ -102,8 +90,6 @@ impl Default for ShellOptions {
 
 #[cfg(any(target_os = "android", target_os = "ios", target_family = "wasm"))]
 impl ShellOptions {
-    /// Supply monospace on platforms without a system monospace font:
-    /// register the bundled family and make it every theme's monospace.
     pub fn with_bundled_monospace(mut self) -> Self {
         self.fonts.extend([
             Cow::Borrowed(crate::assets::LILEX_REGULAR),
@@ -135,7 +121,6 @@ pub fn init_client(cx: &mut App, host: &dyn ClientHost, options: &ShellOptions) 
         return;
     }
     cx.set_global(Initialized);
-    // Browser bootstrap supplies its Fetch client; native image URLs need an HTTP client too.
     #[cfg(not(target_family = "wasm"))]
     {
         let client = reqwest::Client::builder()
@@ -160,19 +145,12 @@ pub fn init_client(cx: &mut App, host: &dyn ClientHost, options: &ShellOptions) 
     crate::image_viewer::init(cx);
     crate::add_project_dialog::init(cx);
     crate::shortcut::init(cx);
-    // Global ⌘K / Ctrl-K opens/closes the command palette (handled by
-    // AppShell). `secondary` is gpui's platform modifier: Command on a Mac,
-    // Control elsewhere — where a literal `cmd-` binding would mean the
-    // Super/Win key, which the OS intercepts.
     let palette = crate::shortcut::secondary("secondary-k", TogglePalette, None, cx);
     cx.bind_keys([palette]);
     #[cfg(target_os = "macos")]
     cx.bind_keys([gpui::KeyBinding::new("cmd-q", crate::shell::Quit, None)]);
 }
 
-/// Open a window of this client around the view `build` returns: titled, in
-/// the system appearance, on the platform material its options ask for, and
-/// with the overlay host every dialog and toast needs.
 pub fn open_client_window<V: Render>(
     cx: &mut App,
     options: WindowOptions,
@@ -185,8 +163,6 @@ pub fn open_client_window<V: Render>(
         .open_window(options, move |window, cx| {
             window.set_window_title(&title);
             theme::sync_system_appearance(Some(window), cx);
-            // The system's appearance changes while the window is open; a
-            // device on System follows it, one that chose Light or Dark does not.
             window
                 .observe_window_appearance(|window, cx| {
                     if crate::device::DevicePreferences::theme(cx) == ThemeMode::System {
@@ -211,10 +187,6 @@ pub fn open_client_window<V: Render>(
     window.into()
 }
 
-/// Open this client's window on the shared shell.
-///
-/// Returns the window and its shell, so bootstrap can keep doing whatever is
-/// genuinely its own (a launch flag, a platform Back callback).
 pub fn run_shell(
     cx: &mut App,
     host: Rc<dyn ClientHost>,
@@ -301,7 +273,6 @@ fn lifecycle_wakes(
     receiver
 }
 
-/// Once per absence each way: Foreground followed by Active reconnects once.
 fn lifecycle_wake(
     away: &mut bool,
     phase: gpui::AppLifecyclePhase,

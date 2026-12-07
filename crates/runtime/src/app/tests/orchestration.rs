@@ -37,7 +37,6 @@ fn report_callbacks_carry_the_report_verbatim_and_label_fallbacks() {
         "the lead's view shows the report alone"
     );
 
-    // A fallback is labelled as such.
     for (output, expected_tail) in [
         (String::new(), String::from("(no assistant output)")),
         ("done".into(), "done".into()),
@@ -116,7 +115,6 @@ fn only_report_result_reaches_the_lead_and_a_silent_child_is_reminded_then_falle
         "turn_ends"
     );
 
-    // The report rides in the child's own transcript as the tool call.
     reporter.play([
         persisted_assistant_event("working"),
         report_result_event("rep-1", "the full reported RESULT"),
@@ -145,8 +143,6 @@ fn only_report_result_reaches_the_lead_and_a_silent_child_is_reminded_then_falle
     assert_eq!(fleet.report(cx, "reporter"), AgentReport::Reported);
     assert_eq!(fleet.report(cx, "silent"), AgentReport::Expected);
 
-    // The reporter wakes itself (a monitor, a scheduled wake-up): nothing
-    // new for the lead.
     reporter.play([
         AgentEvent::TurnStarted {
             turn_id: "turn-2".into(),
@@ -154,7 +150,6 @@ fn only_report_result_reaches_the_lead_and_a_silent_child_is_reminded_then_falle
         persisted_assistant_event("Four of 10 done."),
         completed_turn("turn-2"),
     ]);
-    // The silent child runs the reminder turn and still does not report.
     silent.play([
         AgentEvent::TurnAccepted {
             delivery_id: reminder,
@@ -177,7 +172,6 @@ fn only_report_result_reaches_the_lead_and_a_silent_child_is_reminded_then_falle
         "no second reminder"
     );
 
-    // A late report still reaches the lead, once.
     silent.play([AgentEvent::TurnStarted {
         turn_id: "turn-3".into(),
     }]);
@@ -285,9 +279,6 @@ fn a_child_waking_itself_reports_to_its_lead_once() {
     assert_eq!(fleet.report(cx, "child"), AgentReport::Reported);
 }
 
-/// A follow-up to a subagent whose log is not loaded yet is owed a new report: the report
-/// the subagent made for the previous message is not delivered again as its answer, and
-/// the subagent is reminded to make one.
 #[test]
 fn a_follow_up_to_an_unloaded_subagent_is_not_answered_by_its_earlier_report() {
     use tcode_core::settlement::AgentReport;
@@ -364,11 +355,9 @@ fn send_to_child_whose_cwd_was_removed_reports_the_start_failure() {
         )
     });
 
-    // Its harness has been idle for as long as the host keeps one.
     cx.clock.advance(RESIDENT_IDLE_GRACE);
     assert!(matches!(child.next_command(cx), SessionCommand::Shutdown));
     std::fs::remove_dir_all(&cwd).unwrap();
-    // What `agent::start_session` says of a directory that is gone.
     fleet.providers.refuse_in(
         &cwd,
         format!("working directory `{}` no longer exists", cwd.display()),
@@ -549,7 +538,6 @@ fn child_native_approval_callback_and_respond_approval_preserve_options_and_scop
             (&fleet.lead, None, Some("Reject:Native"), true, "never both"),
             (&fleet.lead, None, None, false, "never both"),
         ];
-        // In manual mode the approval is the user's, whatever the lead asks.
         let manual_refusal = [(
             &fleet.lead,
             None,
@@ -567,7 +555,6 @@ fn child_native_approval_callback_and_respond_approval_preserve_options_and_scop
             assert!(next_command(&child.commands).is_err());
             assert_eq!(pending(cx), 1);
         }
-        // The lead's card answers what its child waits on while it is there.
         assert!(
             cx.seen()
                 .status("parent")
@@ -617,7 +604,6 @@ fn child_native_approval_callback_and_respond_approval_preserve_options_and_scop
         cx.run_until_parked();
         assert_eq!(pending(cx), 0);
         assert!(cx.seen().status("parent").child_requests.is_empty());
-        // The lead's log keeps how it was answered, for its card to show.
         assert_eq!(
             cx.seen()
                 .timeline("parent")
@@ -673,8 +659,6 @@ fn child_native_approval_callback_and_respond_approval_preserve_options_and_scop
     }
 }
 
-/// A `tcode_control` call made during a member's turn stays inside the member's space and
-/// its policy; the owner's own turn is held to neither.
 #[test]
 fn control_calls_in_a_members_turn_stay_inside_the_space() {
     let cx = &mut TestAppContext::default();
@@ -712,14 +696,12 @@ fn control_calls_in_a_members_turn_stay_inside_the_space() {
     let push = serde_json::json!({ "thread_id": "same", "op": "push" });
     let settings = || serde_json::json!({});
 
-    // The owner's own turn.
     let caller = first_turn(&state, cx, &providers, "caller", 0);
     assert!(caller.control(cx, "get_thread", get("other")).is_ok());
     assert!(caller.control(cx, "get_settings", settings()).is_ok());
     caller.play([completed_turn("turn")]);
     cx.run_until_seen(|view| view.status("caller").running_turn.is_none());
 
-    // A member sends the turn the agent works in, as the pipe admits it.
     state
         .command_as(
             cx,
@@ -741,9 +723,6 @@ fn control_calls_in_a_members_turn_stay_inside_the_space() {
     let refused = caller.control(cx, "get_settings", settings()).unwrap_err();
     assert!(refused.contains("in this space"), "{refused}");
 
-    // What the member's turn sets going works for the member too: a
-    // subagent it starts and a message it queues in another thread wait
-    // once the space allows nothing. Their providers are still starting.
     providers.hold();
     let started = caller
         .control(

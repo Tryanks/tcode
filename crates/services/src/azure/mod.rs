@@ -1,7 +1,3 @@
-//! Azure DevOps Services behind the pull request host boundary, over REST 7.1. Each
-//! organization is a host, `dev.azure.com/{organization}`, with its own credential. Azure
-//! DevOps Server is not read. Call blocking entries via HostCx::unblock.
-
 mod actions;
 mod api;
 mod diff;
@@ -46,18 +42,12 @@ const READ_TTL: Duration = Duration::from_secs(60);
 const TEXT_TTL: Duration = Duration::from_secs(600);
 const FILE_BYTES: usize = 1024 * 1024;
 const ANONYMOUS: &str = "anonymous";
-/// Past this many pages of an iteration's changes the list is reported incomplete.
 const MAX_PAGES: usize = 10;
-/// One files read builds hunks for at most this many files, or this much hunk text, and names
-/// where the next read carries on: each file is two reads of its text.
 const SLICE_FILES: usize = 30;
 const SLICE_BYTES: usize = 256 * 1024;
-/// Files whose texts are read at once.
 const CONCURRENCY: usize = 6;
-/// The revision a deleted file's viewed mark holds.
 const DELETED: &str = "0000000000000000000000000000000000000000";
 
-/// An iteration's changed files, and whether the list is whole, by pull request and iteration.
 type Changes = HashMap<(PullRequestKey, u64), (Instant, Arc<(Vec<Change>, bool)>)>;
 
 pub struct Azure {
@@ -70,16 +60,12 @@ pub struct Azure {
     changes: Mutex<Changes>,
 }
 
-/// Files of the latest push, the push's id, and Azure's change entries of those files, which a
-/// thread on their lines names.
 struct Latest {
     files: PullRequestFiles,
     iteration: u64,
     changes: Vec<Change>,
 }
 
-/// Where a files read carries on: the iteration it reads, so a push in between does not
-/// renumber the list under it, and the index of the next file.
 fn cursor(raw: &str) -> Option<(u64, usize)> {
     let (iteration, index) = raw.split_once(':')?;
     let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
@@ -116,7 +102,6 @@ impl Azure {
             .as_secs()
     }
 
-    /// A read kept for `ttl`; a write drops every read of its pull request.
     fn cached(
         &self,
         key: &PullRequestKey,
@@ -127,7 +112,6 @@ impl Azure {
         held(&self.reads, (key.clone(), name), ttl, TEXT_TTL, read)
     }
 
-    /// The reading account's identity id, `None` anonymously.
     fn viewer_id(&self, key: &PullRequestKey) -> Result<Option<String>, ForgeError> {
         Ok(self
             .pr(key)
@@ -139,7 +123,6 @@ impl Azure {
         format!("{}:{}", key.host, viewer.unwrap_or(ANONYMOUS))
     }
 
-    /// Every push, oldest first. Azure keeps them from anonymous reads.
     fn iterations(&self, key: &PullRequestKey) -> Result<Vec<Iteration>, ForgeError> {
         let mut iterations: Vec<_> = self
             .pr(key)
@@ -157,8 +140,6 @@ impl Azure {
             .ok_or_else(|| error(ForgeErrorKind::Uncertain, "Azure DevOps names no push"))
     }
 
-    /// The files an iteration changed from the target, page by page up to [`MAX_PAGES`], and
-    /// whether that was all of them.
     fn changes(
         &self,
         key: &PullRequestKey,
@@ -200,7 +181,6 @@ impl Azure {
         Ok(held)
     }
 
-    /// The listed changes' files with their hunks, their texts read a few at once.
     fn built(
         &self,
         key: &PullRequestKey,
@@ -285,7 +265,6 @@ impl Azure {
         })
     }
 
-    /// The latest push's files at `paths`, with their hunks.
     fn files_at(&self, key: &PullRequestKey, paths: &[&str]) -> Result<Latest, ForgeError> {
         let iteration = self.latest(key)?;
         let changes = self.changes(key, iteration.id)?;
@@ -357,7 +336,6 @@ impl Azure {
         let read = pr.pr()?;
         let threads = pr.threads()?;
         let viewer = self.viewer_id(key)?;
-        // Anonymously Azure keeps the pushes and the labels to itself.
         let (iterations, labels) = if viewer.is_some() {
             (self.iterations(key)?, pr.labels()?)
         } else {
@@ -386,8 +364,6 @@ impl Azure {
         })
     }
 
-    /// Each changed path's blob at the latest push, a deleted one's as a missing side, and
-    /// whether every changed path is there.
     fn revisions(
         &self,
         key: &PullRequestKey,
@@ -418,7 +394,6 @@ impl Azure {
         })
     }
 
-    /// The labels on the pull request, then the project's other tags, which labels share.
     fn label_candidates(
         &self,
         key: &PullRequestKey,
@@ -470,8 +445,6 @@ impl Azure {
         Ok(PullRequestLabelCandidates { labels, complete })
     }
 
-    /// The reviewers on the pull request, then the members of the project's default team, one
-    /// page of them.
     fn reviewer_candidates(
         &self,
         key: &PullRequestKey,
@@ -555,10 +528,8 @@ impl Azure {
         Ok(PullRequestActionState {
             merge_state: reads::merge_state(&read, mergeability, &checks),
             head: reads::head(&read).unwrap_or_default(),
-            // Azure says nothing of how far the target has moved on.
             behind_by: None,
             merge_queue: false,
-            // A branch policy may limit the strategies; Azure refuses one it does not allow.
             merge_methods: vec![
                 PullRequestMergeMethod::Merge,
                 PullRequestMergeMethod::Squash,
@@ -585,8 +556,6 @@ impl Azure {
         })
     }
 
-    /// Attachments anywhere in the organization that the conversation names, read with the
-    /// organization's credential; anything else, avatars included, the client draws by its URL.
     fn media(
         &self,
         key: &PullRequestKey,
@@ -661,8 +630,6 @@ impl Forge for Azure {
         );
     }
 
-    /// Each organization settings name, and the one `AZURE_DEVOPS_ORG` names for
-    /// `AZURE_DEVOPS_EXT_PAT`. az's login names no organization, so it lists none.
     fn credential_status(&self) -> BTreeMap<String, HostStatus> {
         let configured = self.api.configured();
         let az = self.api.az_program().is_some();
@@ -760,7 +727,6 @@ impl Forge for Azure {
         Some(repository::file_url(key, revision, path))
     }
 
-    /// The pull request with its statuses and policy evaluations.
     fn summary(&self, key: &PullRequestKey) -> Result<Summary, ForgeError> {
         let pr = self.pr(key);
         let read = pr.pr()?;
@@ -813,7 +779,6 @@ impl Forge for Azure {
                     )
                 })
             }
-            // A thread here carries all of its comments.
             PullRequestRead::ThreadReplies { .. } => Ok((
                 PullRequestReadResponse::ThreadReplies(PullRequestThreadReplies {
                     comments: Vec::new(),
@@ -835,7 +800,6 @@ impl Forge for Azure {
                         .map(PullRequestReadResponse::ReviewerCandidates)
                 })
             }
-            // Read fresh: a merge decides on it.
             PullRequestRead::ActionState => Ok((
                 PullRequestReadResponse::ActionState(self.action_state(key)?),
                 SystemTime::now(),
@@ -952,7 +916,6 @@ impl Forge for Azure {
         )
     }
 
-    /// The pull request with its statuses and policy evaluations.
     fn watch_detail(&self, key: &PullRequestKey) -> Result<PullRequestWatchRead, ForgeError> {
         let pr = self.pr(key);
         let read = pr.pr()?;
@@ -971,7 +934,6 @@ impl Forge for Azure {
         })
     }
 
-    /// Every thread's written comments and the votes among them: Azure answers threads whole.
     fn activity(
         &self,
         key: &PullRequestKey,

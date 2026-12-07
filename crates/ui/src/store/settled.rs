@@ -1,18 +1,11 @@
-//! The threads a host's index leaves out: those settled, read a page at a
-//! time as a Settled shelf shows them, and a thread outside the index with
-//! what it started, read as a family when it is opened.
-
 use super::*;
 use std::cmp::Reverse;
 use tcode_core::thread_sort::{in_index, in_roster, lead, settled_rank};
 use tcode_protocol::{ProtocolError, SessionPage, SettledCursor, SettledScope};
 
-/// How far the pages read of one scope's settled threads reach.
 #[derive(Clone, Default, PartialEq)]
 struct Reach {
-    /// The last settled thread the pages hold.
     through: Option<SettledCursor>,
-    /// No settled thread follows `through`.
     complete: bool,
 }
 
@@ -42,13 +35,10 @@ impl SettledHeld {
     }
 }
 
-/// What is held of one scope's settled threads.
 #[derive(Default)]
 pub(super) struct SettledShelf {
     reach: Reach,
-    /// How many threads the pages read held.
     loaded: usize,
-    /// The host's index was read again since the pages were.
     stale: bool,
     /// Why the last page could not be read, until the index is read again.
     failed: bool,
@@ -65,7 +55,6 @@ impl Reach {
     }
 }
 
-/// How many settled threads a title search holds.
 const FOUND_SETTLED: u32 = 20;
 
 fn cursor(meta: &SessionMeta) -> SettledCursor {
@@ -76,13 +65,10 @@ fn cursor(meta: &SessionMeta) -> SettledCursor {
 }
 
 impl WorkspaceStore {
-    /// Whether the host's index carries `meta`, as far as what is held of
-    /// the threads it descends from tells.
     pub(super) fn in_index(&self, meta: &SessionMeta) -> bool {
         in_index(meta, |id| self.thread_meta(id))
     }
 
-    /// A thread held here that the host's index does not carry.
     pub(super) fn outside_index(&self, session_id: &str) -> bool {
         self.thread_meta(session_id)
             .is_some_and(|meta| !self.in_index(meta))
@@ -174,8 +160,6 @@ impl WorkspaceStore {
             if page.sessions.is_empty() {
                 shelf.reach.through = None;
             }
-            // A settled thread the pages reach and no longer hold is gone
-            // from the host's settled threads.
             let reach = &self.settled_shelves[scope].reach;
             let gone: Vec<String> = self
                 .index_replica
@@ -212,14 +196,11 @@ impl WorkspaceStore {
                 }
                 Ok(QueryResponse::SettledSessions(_)) => {}
                 Ok(other) => log::error!("unexpected find-settled response: {other:?}"),
-                // A search that could not be asked finds what is held.
                 Err(error) => log::warn!("settled threads not searched: {}", error.message),
             });
         })
     }
 
-    /// Read the family of `session_id` again: the thread nobody started
-    /// that it descends from, and what descends from that.
     pub(super) fn load_family(&mut self, session_id: &str, cx: &mut App) {
         if self.family_tasks.contains_key(session_id)
             || !self.baseline_topics.contains(&Topic::Scope)
@@ -252,8 +233,6 @@ impl WorkspaceStore {
         self.family_tasks.remove(session_id);
         match result {
             Ok(QueryResponse::ThreadFamily(page)) => {
-                // What is held under the family's lead and the host no
-                // longer has there is gone.
                 let gone = page.sessions.first().map_or_else(Vec::new, |family| {
                     self.index_replica
                         .0
@@ -266,8 +245,6 @@ impl WorkspaceStore {
                 self.forget_threads(gone);
                 self.hold_page(page);
             }
-            // The host has no such thread unarchived: a thread held here
-            // was deleted or archived, and one not held is a draft's.
             Err(error) if error.code == "thread_not_found" => {
                 self.forget_threads(vec![session_id.to_owned()]);
             }
@@ -275,14 +252,12 @@ impl WorkspaceStore {
                 log::error!("unexpected thread-family response: {other:?}");
                 return;
             }
-            // The link fell; the next baseline asks again.
             Err(_) => return,
         }
         self.family_unread.remove(session_id);
         self.outside_index_changed(cx);
     }
 
-    /// Hold `page`'s threads with what the host says of them.
     fn hold_page(&mut self, page: SessionPage) {
         let SessionPage {
             sessions,
@@ -312,7 +287,6 @@ impl WorkspaceStore {
         self.reindex_sessions();
     }
 
-    /// Drop threads the host no longer has where they were held.
     fn forget_threads(&mut self, gone: Vec<String>) {
         if gone.is_empty() {
             return;
@@ -368,8 +342,6 @@ impl WorkspaceStore {
         unvouched
     }
 
-    /// The host's index was read again: what the shelves hold is read again
-    /// when next wanted.
     pub(super) fn settled_shelves_stale(&mut self) {
         for shelf in self.settled_shelves.values_mut() {
             shelf.stale = true;

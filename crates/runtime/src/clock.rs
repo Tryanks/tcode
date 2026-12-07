@@ -1,5 +1,3 @@
-//! The host's time.
-
 use std::future::Future;
 use std::pin::Pin;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -38,24 +36,20 @@ impl HostClock {
         }
     }
 
-    /// The wall time in unix milliseconds.
     pub fn unix_millis(&self) -> u64 {
         self.wall()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64)
     }
 
-    /// The wall time in unix seconds.
     pub fn unix_secs(&self) -> u64 {
         self.unix_millis() / 1000
     }
 
-    /// The date the wall time falls on in the host's time zone.
     pub fn today(&self) -> chrono::NaiveDate {
         chrono::DateTime::<chrono::Local>::from(self.wall()).date_naive()
     }
 
-    /// Ready once this clock reaches `at`.
     pub fn timer_at(&self, at: Instant) -> HostTimer {
         match &self.0 {
             Source::System => Box::pin(async move {
@@ -66,13 +60,11 @@ impl HostClock {
         }
     }
 
-    /// Ready once `duration` of this clock has passed.
     pub fn timer(&self, duration: Duration) -> HostTimer {
         self.timer_at(self.now() + duration)
     }
 }
 
-/// What a provider session waits on is the host's time.
 impl agent::Timekeeper for HostClock {
     fn now(&self) -> Instant {
         HostClock::now(self)
@@ -137,7 +129,6 @@ impl ManualClock {
         })
     }
 
-    /// Move both clocks on by `duration`, firing every timer it reaches.
     pub fn advance(&self, duration: Duration) {
         let mut state = self.state();
         state.now += duration;
@@ -168,17 +159,12 @@ impl ManualClock {
         }
     }
 
-    /// Advance to the earliest timer something waits on, once something
-    /// does, firing it.
     pub async fn advance_to_next_timer(&self) {
         let at = self.next_timer().await;
         let now = self.state().now;
         self.advance(at.saturating_duration_since(now));
     }
 
-    /// Advance to the earliest timer due within `within`, once something arms
-    /// one, firing it. Timers further off stay armed, as a running host's
-    /// minute-long sweeps do while a terminal's frames come and go.
     pub async fn advance_to_timer_within(&self, within: Duration) {
         loop {
             {

@@ -1,6 +1,3 @@
-//! A gpui-base resizable group's panels gliding to the sizes a change of
-//! which panels it shows gives them.
-
 use std::{cell::Cell, ops::Range, rc::Rc};
 
 use gpui::{
@@ -12,20 +9,16 @@ use gpui_base::{
     motion::{Presence, PresencePhase},
 };
 
-/// How long a resized surface takes to glide to its new size.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// What one panel of a group is once the layout rests.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Panel {
-    /// `None` for a panel that takes what the others leave.
     size: Option<Pixels>,
     shown: bool,
     kept: bool,
 }
 
 impl Panel {
-    /// A panel the group holds at `size`.
     pub(crate) fn sized(size: Pixels, shown: bool) -> Self {
         Self {
             size: Some(size),
@@ -34,7 +27,6 @@ impl Panel {
         }
     }
 
-    /// A panel that takes what the others leave.
     pub(crate) fn flex(shown: bool) -> Self {
         Self {
             size: None,
@@ -86,8 +78,6 @@ pub(crate) struct ResizeGlide {
     slots: Vec<Slot>,
     glide: Option<Glide>,
     generation: u64,
-    /// The scene of the surface the group lays out: a new one's panels
-    /// land where it puts them, as the group's first frame does.
     scene: super::InScene,
 }
 
@@ -103,22 +93,13 @@ struct Slot {
 struct Glide {
     generation: u64,
     from: Vec<Pixels>,
-    /// `None` for a panel that takes what the others leave.
     to: Vec<Option<Pixels>>,
-    /// Each panel's widest size over the glide. A panel growing out of
-    /// nothing or shrinking into it has its content laid out at that and
-    /// clipped, so it slides in or out whole.
     widest: Vec<Pixels>,
-    /// Whether the panel is shown at both ends of the glide. Its content is
-    /// laid out at the size it is drawn at on every frame: it has no edge to
-    /// slide from, and held at its widest it would jump to its new layout at
-    /// one end.
     follows: Vec<bool>,
     mounted: Vec<bool>,
     now: Vec<Pixels>,
 }
 
-/// One frame of a [`ResizeGlide`], for building the group.
 pub(crate) struct ResizeFrame {
     axis: Axis,
     pins: Vec<Pin>,
@@ -144,8 +125,6 @@ enum Pin {
 }
 
 impl ResizeGlide {
-    /// The glide of a group along `axis`, named `id` among the window's
-    /// transitions.
     pub(crate) fn new(id: impl Into<ElementId>, axis: Axis) -> Self {
         Self {
             id: id.into(),
@@ -157,15 +136,11 @@ impl ResizeGlide {
         }
     }
 
-    /// The group of a surface in `epoch`'s scene.
     pub(crate) fn in_scene(mut self, epoch: &super::Epoch) -> Self {
         self.scene = super::InScene::new(epoch);
         self
     }
 
-    /// Lay the group out along `axis` from now on. A glide under way lands;
-    /// the sizes its panels were last drawn at are kept, so a change of
-    /// which panels show on the frame it turns glides along the new axis.
     pub(crate) fn turn(&mut self, axis: Axis) {
         if self.axis != axis {
             self.axis = axis;
@@ -173,8 +148,6 @@ impl ResizeGlide {
         }
     }
 
-    /// Forget the group's layout: its next frame lands where it is, as the
-    /// group's first does.
     pub(crate) fn reset(&mut self) {
         self.slots.clear();
         self.glide = None;
@@ -369,8 +342,6 @@ impl ResizeGlide {
 }
 
 impl ResizeFrame {
-    /// Whether panel `ix` is in the group this frame: shown, or still
-    /// gliding out.
     pub(crate) fn mounted(&self, ix: usize) -> bool {
         match self.pins.get(ix) {
             Some(Pin::Rest { shown, kept }) => *shown || *kept,
@@ -379,7 +350,6 @@ impl ResizeFrame {
         }
     }
 
-    /// The size panel `ix` is held at while the group glides.
     pub(crate) fn size(&self, ix: usize) -> Option<Pixels> {
         match self.pins.get(ix) {
             Some(Pin::Sized { size, .. }) => Some(*size),
@@ -387,7 +357,6 @@ impl ResizeFrame {
         }
     }
 
-    /// Whether panel `ix`'s content is drawn this frame: shown, or gliding.
     pub(crate) fn shows(&self, ix: usize) -> bool {
         match self.pins.get(ix) {
             Some(Pin::Rest { shown, .. }) => *shown,
@@ -396,8 +365,6 @@ impl ResizeFrame {
         }
     }
 
-    /// The `size_range` panel `ix` is given this frame, for the range it has
-    /// at rest.
     pub(crate) fn range(&self, ix: usize, rest: Range<Pixels>) -> Range<Pixels> {
         match self.pins.get(ix) {
             Some(Pin::Sized { size, .. }) => *size..*size,

@@ -1,11 +1,7 @@
-//! Collaborations as the host runs them: the thread a collaboration is chosen for, the brief its decision
-//! model is given, and the thread that drafts a mandate.
-
 use super::*;
 use tcode_core::collaboration::{self, ModelRef};
 
 impl AppState {
-    /// Run thread `target_id` under collaboration `collaboration_id`, on its decision model.
     pub fn set_active_collaboration(
         &mut self,
         target_id: &str,
@@ -29,7 +25,6 @@ impl AppState {
         self.set_collaboration(target_id, Some(collaboration_id.to_owned()), cx);
     }
 
-    /// Put the thread under a collaboration, or with `None` out from under the one it had.
     pub(crate) fn set_collaboration(
         &mut self,
         target_id: &str,
@@ -51,9 +46,6 @@ impl AppState {
         }
     }
 
-    /// What the thread's model is told of the collaboration it runs under: nothing where the
-    /// provider has no channel for it, or is not given `tcode_control` to start a
-    /// collaborator with.
     pub(super) fn collaboration_brief(&self, meta: &SessionMeta) -> Option<String> {
         let collaboration = self
             .settings
@@ -75,7 +67,6 @@ impl AppState {
         ))
     }
 
-    /// A model's name and its account's, as the user reads them.
     fn model_names(&self, model: &ModelRef) -> (String, String) {
         let name = self
             .models_for(model.provider)
@@ -107,8 +98,6 @@ impl AppState {
         }
     }
 
-    /// Whether `tcode_control` may start a thread on this account and model
-    /// (the provider's default model when `None`), by Settings → Control.
     pub(super) fn control_agents_allow(
         &self,
         provider: ProviderKind,
@@ -154,9 +143,6 @@ impl AppState {
         }
     }
 
-    /// Open the quick thread's new-thread page on `lead`, a collaboration's decision model,
-    /// as the thread that researches `model`'s guide: it alone is given the tool that
-    /// writes the guide. Nothing is sent; the user sends the request themselves.
     pub fn research_model(
         &self,
         model: ModelRef,
@@ -201,8 +187,6 @@ impl AppState {
         self.collaboration_templates.clone()
     }
 
-    /// Fetch the templates the repository publishes and take them where they are newer
-    /// than the ones in effect, keeping the file for the next start.
     pub fn refresh_collaboration_templates(
         &mut self,
         cx: &mut HostCx,

@@ -1,14 +1,8 @@
 use super::*;
 
-/// The per-thread notification slot for its pull request watch.
 struct PullRequestWatchNotice;
 
-// ---------------------------------------------------------------------------
-// Toasts and runtime events
-// ---------------------------------------------------------------------------
-
 impl AppShell {
-    /// Present what `store`'s host tells the window.
     pub(super) fn present_app_event(
         &mut self,
         store: &Entity<WorkspaceStore>,
@@ -17,7 +11,6 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let toast = match event {
-            // The language is this device's, whatever a host says.
             RuntimeEvent::Effect(RuntimeEffect::ApplyLocale { .. }) => return,
             RuntimeEvent::Effect(RuntimeEffect::CopyToClipboard { text }) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
@@ -155,7 +148,6 @@ impl AppShell {
         }
     }
 
-    /// One slot per thread: a newer wake or end of its watch replaces the older notice.
     pub(super) fn present_pull_request_watch(
         &mut self,
         store: &Entity<WorkspaceStore>,
@@ -165,7 +157,6 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A pane's transcript already shows the message.
         if window.is_window_active()
             && self
                 .pane_showing(&store.read(cx).thread_key(session_id), cx)
@@ -260,7 +251,6 @@ impl AppShell {
             return;
         };
         if store.read(cx).thread_meta(&anchor.thread_id).is_none() {
-            // A thread that went with its project is on another machine now.
             self.find_moved_thread(
                 &store,
                 anchor.thread_id.clone(),

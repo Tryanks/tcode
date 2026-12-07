@@ -19,7 +19,6 @@ use crate::theme::ActiveTheme as _;
 use dialog::ActiveDialog;
 use notification::NotificationList;
 
-/// How long a surface drawn here takes to appear, and to leave.
 const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// The release guard for popups gpui-base dismisses on a press outside them.
@@ -41,14 +40,10 @@ impl OutsideDismissal {
             .clone()
     }
 
-    /// The popup was dismissed; the release of the press that did it, if
-    /// one is in progress, is swallowed.
     pub(crate) fn dismissed(&self) {
         self.0.set(true);
     }
 
-    /// Dismissed by `event`, which is swallowed as well: a press that closes
-    /// a menu or a picker does nothing else.
     pub(crate) fn consume(&self, window: &mut Window, cx: &mut App) {
         self.dismissed();
         window.prevent_default();
@@ -79,15 +74,11 @@ impl OutsideDismissal {
     }
 }
 
-/// tcode's per-window presentation on the Base [`gpui_base::Root`]: the
-/// modal and toast layers.
 pub(crate) struct Overlays {
     dialogs: Vec<ActiveDialog>,
     next_dialog_id: usize,
     sheets: Vec<gpui::WeakEntity<SheetBack>>,
     notifications: Entity<NotificationList>,
-    /// Where the toasts were drawn, so turning compact or wide glides them
-    /// from the corner to the bottom edge and back.
     toast_place: crate::motion::reflow::ReflowState,
 }
 
@@ -180,8 +171,6 @@ impl gpui_base::RootPlugin for Overlays {
                 .text_color(cx.theme().foreground)
                 .font_family(cx.theme().font_family.clone()),
         );
-        // Read on every frame, so a language change re-picks the forms with
-        // the window refresh that re-translates the text.
         surface.text_style().font_fallbacks = crate::i18n::cjk_font_fallbacks();
         crate::i18n::fetch_locale_font(cx);
     }
@@ -219,8 +208,6 @@ impl Render for Overlays {
             .zip(presences)
             .enumerate()
             .map(|(index, (active, presence))| {
-                // Layers repeat while a dialog leaves under a new one; the
-                // slot keeps each opening's element ids its own.
                 div().id(("tcode-dialog-slot", active.id)).child(
                     (active.builder)(Dialog::new(cx), window, cx)
                         .layer(active.layer, topmost == Some(index))
@@ -230,9 +217,6 @@ impl Render for Overlays {
             })
             .collect::<Vec<_>>();
 
-        // Dialogs and toasts share the shell's one safe content rectangle: a
-        // dialog centred in the raw window would sit under a notch, and a toast
-        // pinned to the corner would sit under the status bar.
         let compact = crate::window_seam::window_is_compact(window, cx);
         let seam = crate::window_seam::content_insets_gliding("overlay-seam", None, window, cx);
         let inset = px(crate::material::COMPACT_PAGE_INSET);
@@ -255,10 +239,6 @@ impl Render for Overlays {
                     .mt(seam.top + inset)
                     .mr(seam.right + inset)
             });
-        // Toasts on screen are a deferred draw, so they are on the window's
-        // overlay surface, above a web page composed beneath it; none is
-        // deferred while there are none (a deferred draw makes the window
-        // build its whole shell again for any change inside it).
         let toasts = if self.notifications.read(cx).is_empty() {
             toasts.child(self.notifications.clone()).into_any_element()
         } else {
@@ -271,7 +251,6 @@ impl Render for Overlays {
         let root = div()
             .absolute()
             .inset_0()
-            // The edit menu floats above what was selected, under any dialog.
             .when(!dialogs.is_empty(), |root| {
                 root.child(
                     div()
@@ -301,7 +280,6 @@ fn open_notification_dialog(note: Entity<Notification>, window: &mut Window, cx:
     });
 }
 
-/// Imperative overlay operations used by application views.
 pub trait OverlayExt {
     fn open_dialog<F>(&mut self, cx: &mut App, build: F)
     where
@@ -400,7 +378,6 @@ impl OverlayExt for Window {
 
 type SheetClose = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// A sheet's binding to the window's edge-back gesture, scoped by its base focus trap.
 pub(crate) struct SheetBack {
     pub focus: gpui::FocusHandle,
     pub open: bool,
@@ -458,9 +435,6 @@ pub(crate) fn bind_sheet(
     state
 }
 
-/// The tallest a sheet's content may stand: it stops a window strip short of
-/// the top, so the page it covers stays in view, and clear of the home
-/// indicator and keyboard, which `insets` carry.
 pub(crate) fn sheet_max_height(
     insets: &gpui::Edges<gpui::Pixels>,
     window: &Window,
@@ -472,9 +446,6 @@ pub(crate) fn sheet_max_height(
         .max(px(0.))
 }
 
-/// Where a sheet stands at the window's bottom edge: lowered by the
-/// edge-back drag, by what is left of `presence` while it comes or goes, and
-/// measuring the height that drag is taken against.
 pub(crate) fn sheet_anchor(
     binding: Entity<SheetBack>,
     drag_progress: f32,
@@ -548,8 +519,6 @@ mod tests {
     fn draw(cx: &mut VisualTestContext) {
         cx.run_until_parked();
         cx.update(|window, cx| {
-            // A frame that reuses any view keeps every debug bound of the
-            // previous one, so a dismissed toast would still be found.
             window.refresh();
             _ = window.draw(cx);
         });
@@ -622,7 +591,6 @@ mod tests {
             );
         }
 
-        /// Answer every directory listing asked so far with an empty folder.
         fn answer_listings(&self, cx: &mut TestAppContext) {
             let asked: Vec<_> = std::iter::from_fn(|| self.outgoing.try_recv().ok())
                 .filter_map(|line| {
@@ -702,13 +670,11 @@ mod tests {
         cx.simulate_input(if invalid {
             "   "
         } else if kind == "create" {
-            // A bare name is a project in the new-project folder.
             "New project"
         } else {
             "/host/destination"
         });
         if kind == "create" {
-            // The host lists the new-project folder: no such project there yet.
             host.answer_listings(cx);
         }
         host.commands();
@@ -782,7 +748,6 @@ mod tests {
         );
     }
 
-    /// Opens a [`Dialog::sheet`] form whose cancel `vetoes` or not, at rest.
     fn open_sheet(
         vetoes: Rc<std::cell::Cell<bool>>,
         closed: Rc<std::cell::Cell<usize>>,
@@ -811,8 +776,6 @@ mod tests {
         cx
     }
 
-    /// On a phone width the form is a sheet; on a wide window it stays the
-    /// card.
     #[gpui::test]
     fn a_compact_window_shows_a_dialog_as_a_sheet(cx: &mut TestAppContext) {
         let shut = || Rc::new(std::cell::Cell::new(false));
@@ -828,8 +791,6 @@ mod tests {
         assert!(cx.debug_bounds("form").is_some());
     }
 
-    /// The sheet form closes the ways a dialog does, and a cancel that says no
-    /// keeps it open whichever way it was asked.
     #[gpui::test]
     fn a_sheet_dialog_closes_as_a_dialog_does(cx: &mut TestAppContext) {
         let vetoes = Rc::new(std::cell::Cell::new(true));

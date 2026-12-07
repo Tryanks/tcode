@@ -20,8 +20,6 @@ pub(super) struct Previews {
     /// Every thread whose preview a client has shown or rendered, in memory
     /// only.
     sessions: HashMap<String, PreviewSession>,
-    /// The clients subscribed to their [`Topic::Preview`], each with when it
-    /// last subscribed or showed a preview.
     clients: HashMap<String, (PreviewClient, u64)>,
     clock: u64,
     pending: HashMap<u64, PendingRequest>,
@@ -35,7 +33,6 @@ struct PendingRequest {
     kind: RequestKind,
 }
 
-/// What the host adds to, or learns from, a request's reply.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RequestKind {
     Status,
@@ -53,7 +50,6 @@ impl Previews {
         self.sessions.get(session_id)?.renderer.as_ref()
     }
 
-    /// The client that renders a thread nobody renders when its agent asks.
     fn agent_client(&self) -> Option<PreviewClient> {
         self.clients
             .values()
@@ -81,8 +77,6 @@ impl AppState {
 
     pub(crate) fn route_preview(&mut self, broker: preview_mcp::BrokerRequest, cx: &mut HostCx) {
         let session_id = broker.session_id;
-        // The agent's thread need not be on anyone's screen. Without a
-        // client that can render it, nothing would answer.
         let renderer = match self.previews.renderer_of(&session_id).cloned() {
             Some(renderer) => renderer,
             None => match self.previews.agent_client() {
@@ -150,8 +144,6 @@ impl AppState {
         }));
     }
 
-    /// The thread's turn was interrupted: the preview calls it made are
-    /// answered no more, which closes them for the harness and the client.
     pub(crate) fn cancel_previews_of(&mut self, session_id: &str) {
         for pending in self.previews.pending.values() {
             if pending.session_id == session_id {
@@ -198,7 +190,6 @@ impl AppState {
         let _ = pending.reply.try_send(response);
     }
 
-    /// A client began to offer rendering, or renamed itself.
     pub(super) fn preview_client_subscribed(&mut self, client: &PreviewClient, cx: &mut HostCx) {
         let seen = self.previews.tick();
         let renamed = self
@@ -229,10 +220,7 @@ impl AppState {
         }
     }
 
-    /// A client's preview channel closed: it renders nothing any more, and
-    /// requests waiting on it fail now.
     pub(super) fn preview_client_unsubscribed(&mut self, client: &PreviewClient, cx: &mut HostCx) {
-        // A renamed client subscribed under its new name first.
         if self
             .previews
             .clients

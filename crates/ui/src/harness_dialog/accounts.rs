@@ -70,7 +70,6 @@ impl HarnessDialog {
         for profile in &profiles {
             rows.push(self.account_row(description, profile, profile.id == builtin, cx));
         }
-        // Another account lives in a config directory of its own.
         let account_login = description.account_login && description.config_dir_env.is_some();
         let endpoints = description.offers_endpoint_profiles();
         let build_actions = |cx: &mut Context<Self>| {
@@ -250,7 +249,6 @@ impl HarnessDialog {
             .into_any_element()
     }
 
-    /// Who an account is signed in as, and how to sign it in or out.
     pub(super) fn render_sign_in(
         &mut self,
         description: &HarnessDescription,
@@ -260,7 +258,6 @@ impl HarnessDialog {
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
         let snapshot = store.provider_profile_snapshot(profile_id);
-        // Sign-in the CLI could not report is said by the banner over it.
         let unknown = snapshot.as_ref().is_some_and(|snapshot| {
             !snapshot.checking
                 && snapshot.installed

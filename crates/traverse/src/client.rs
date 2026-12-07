@@ -31,30 +31,19 @@ use tcode_client::{
 };
 use tcode_protocol::PathInfo;
 
-/// Close codes the machine uses; see [`crate::host`].
 const CLOSE_UNPAIRED: u32 = 1;
 const CLOSE_REVOKED: u32 = 3;
 
-/// The endpoint a device dials from while it is open.
 pub(crate) struct ClientEndpoint {
     endpoint: Endpoint,
     lookups: Arc<Lookups>,
 }
 
-/// A device's endpoint over the identity's life: bound on first use, closed
-/// when the app leaves ([`Wake::Park`]), and bound again, with the same key,
-/// by the next use.
 #[derive(Default)]
 pub(crate) struct DeviceEndpoint {
     open: Mutex<Option<Arc<ClientEndpoint>>>,
-    /// Held while binding or closing: a use waits for a close in progress,
-    /// and concurrent uses bind once.
     binding: tokio::sync::Mutex<()>,
-    /// Transports to probe when the network changes. They outlive the
-    /// endpoints they dial from.
     transports: Mutex<Vec<Outgoing>>,
-    /// The relay URLs the open endpoint dials from, sorted; empty while
-    /// none is open.
     relays: tokio::sync::watch::Sender<Vec<String>>,
 }
 
@@ -78,7 +67,6 @@ struct Lookups {
     relay_urls: tokio::sync::watch::Sender<Vec<String>>,
 }
 
-/// A relay map's URLs, sorted.
 fn relay_urls(relays: &RelayMap) -> Vec<String> {
     let mut urls: Vec<String> = relays
         .urls::<Vec<_>>()
@@ -91,10 +79,7 @@ fn relay_urls(relays: &RelayMap) -> Vec<String> {
 
 struct Source {
     loader: ManifestLoader,
-    /// `None` while the first fetch is in flight.
     manifest: Option<Arc<Manifest>>,
-    /// Pairings in flight through this instance; they keep a source no
-    /// saved machine names yet.
     pinned: usize,
     refresher: Option<tokio::task::AbortHandle>,
 }
@@ -107,7 +92,6 @@ impl Drop for Source {
     }
 }
 
-/// The direct addresses `hosts.json` last knew for `id`, newest first.
 fn saved_addrs(data_dir: &Path, id: EndpointId) -> Vec<std::net::SocketAddr> {
     let id = id.to_string();
     crate::hosts::load_hosts(data_dir)
@@ -142,7 +126,6 @@ async fn watch_addresses(
     }
 }
 
-/// The instances the saved machines publish to.
 fn saved_sources(data_dir: &Path) -> Vec<ManifestSource> {
     let hosts = crate::hosts::load_hosts(data_dir).unwrap_or_else(|error| {
         log::error!("could not read hosts.json: {error}");
@@ -170,8 +153,6 @@ impl Lookups {
             .collect()
     }
 
-    /// Bring the endpoint in line with the manifests in hand: the relay map
-    /// becomes their union and the lookup services their resolvers.
     async fn apply(&self) {
         let relays = self.relays.lock().await;
         let manifests = self.manifests();
@@ -217,7 +198,6 @@ impl Lookups {
         }
         if let Some(known) = sources.get_mut(source) {
             known.pinned += usize::from(pin);
-            // Installed, or claimed by a fetch already under way.
             return None;
         }
         let loader = ManifestLoader::new(source.clone(), &self.data_dir);
@@ -233,8 +213,6 @@ impl Lookups {
         Some(loader)
     }
 
-    /// Fetch the manifest of a source claimed with `loader`; a source
-    /// dropped meanwhile is not brought back.
     async fn load(self: &Arc<Self>, source: &ManifestSource, loader: ManifestLoader) {
         match loader.startup().await {
             Ok(manifest) => self.adopt(source, Some(manifest)).await,
@@ -262,8 +240,6 @@ impl Lookups {
         }
     }
 
-    /// Install `manifest` for a claimed `source` now — nothing yet when
-    /// there is none — and each manifest a later fetch produces.
     async fn adopt(self: &Arc<Self>, source: &ManifestSource, manifest: Option<Arc<Manifest>>) {
         {
             let mut sources = self.sources.lock().unwrap();
@@ -301,8 +277,6 @@ impl Lookups {
         self.apply().await;
     }
 
-    /// The saved machines changed: drop the instances none of them and no
-    /// pairing in flight names, and load the ones that are new.
     async fn reconcile(self: &Arc<Self>) {
         // hosts.json is read, and its new instances claimed, in the same
         // hold that drops the rest: a reconciliation that read the file
@@ -341,9 +315,6 @@ impl DeviceIdentity {
         if let Some(client) = self.open_client() {
             return Ok(client);
         }
-        // A bind abandoned halfway would leave the manifest refreshers it
-        // started holding an endpoint nothing can close, so it runs to the
-        // end even when the dial that asked for it is dropped.
         let device = self.clone();
         runtime()
             .spawn(async move { device.bind_client().await })
@@ -362,8 +333,6 @@ impl DeviceIdentity {
             return Ok(client);
         }
         let secret_key = inner.secret_key.clone();
-        // Manifests in hand shape the endpoint at bind; the rest are
-        // fetched once it is up.
         let mut in_hand = Vec::new();
         let mut to_fetch = Vec::new();
         let relays = RelayMap::empty();
@@ -431,9 +400,6 @@ impl DeviceIdentity {
         Ok(client)
     }
 
-    /// Close the endpoint, if one is open, and everything it runs: its
-    /// connections, its home relay, its network reports, its address
-    /// watcher and its manifest refreshers. The next use binds a new one.
     async fn close_client(&self) {
         let slot = &self.inner().endpoint;
         let _binding = slot.binding.lock().await;
@@ -441,14 +407,10 @@ impl DeviceIdentity {
             return;
         };
         client.endpoint.close().await;
-        // Each refresher holds the lookups, and with them the endpoint;
-        // dropping the sources aborts them, and a closed endpoint claims none.
         client.lookups.sources.lock().unwrap().clear();
         slot.relays.send_replace(Vec::new());
     }
 
-    /// The device's network changed: rebind paths, and redial every
-    /// transport waiting out a backoff at once.
     pub fn network_changed(&self) {
         let Some(client) = self.open_client() else {
             return;
@@ -465,9 +427,6 @@ impl DeviceIdentity {
         }
     }
 
-    /// `hosts.json` changed: the endpoint's relays and lookups follow the
-    /// machines saved now. With no endpoint open there is nothing to
-    /// update; the next one reads the file when it binds.
     pub fn hosts_changed(&self) {
         let Some(client) = self.open_client() else {
             return;
@@ -476,8 +435,6 @@ impl DeviceIdentity {
         runtime().spawn(async move { lookups.reconcile().await });
     }
 
-    /// The relay URLs the endpoint dials from, sorted, as they change with
-    /// the machines' Traverse instances; empty while no endpoint is open.
     pub fn relay_changes(&self) -> tokio::sync::watch::Receiver<Vec<String>> {
         self.inner().endpoint.relays.subscribe()
     }
@@ -494,8 +451,6 @@ impl ClientEndpoint {
 
 pub use tcode_client::pairing::PairError;
 
-/// Where to dial a machine from what a device knows about it. Discovery
-/// services add addresses for the same id; nothing can change the id.
 pub(crate) fn dial_addr(
     host_id: &str,
     relay: Option<&str>,
@@ -533,9 +488,6 @@ pub async fn pair(
         .collect();
     let addr = dial_addr(&invite.host_id, invite.relay.as_deref(), &typed)
         .ok_or_else(|| PairError::Protocol("invalid machine id".into()))?;
-    // The machine's instances are held for the exchange; the caller saves
-    // the machine on success, which keeps them, and a failure lets them go
-    // again.
     let sources = ManifestSource::from_traverse(&invite.traverse);
     client.lookups.ensure_all(&sources, true).await;
     let result = pair_exchange(&client, addr, invite, device).await;
@@ -625,7 +577,6 @@ async fn pair_exchange(
     result
 }
 
-/// [`pair`] from a thread outside the runtime.
 pub fn pair_blocking(
     invite: &PairInvite,
     address: Option<IpAddr>,
@@ -634,9 +585,6 @@ pub fn pair_blocking(
     block_on(pair(invite, address, device))
 }
 
-/// Tunnels of one attachment: opened on whichever connection the
-/// main stream currently runs on, and none while it is reconnecting. The
-/// transport publishes it through `LiveHost::tunnels` on its `current_host`.
 #[derive(Clone, Default)]
 pub struct AttachmentTunnels {
     current: Arc<Mutex<Option<Connection>>>,
@@ -655,8 +603,6 @@ impl TunnelOpener for AttachmentTunnels {
             let connection = current.ok_or_else(|| {
                 io::Error::new(io::ErrorKind::NotConnected, "not connected to the machine")
             })?;
-            // The handshake needs the runtime's timers; the caller may be on
-            // any executor.
             let (done, result) = async_channel::bounded::<io::Result<Tunnel>>(1);
             runtime().spawn(async move {
                 let _ = done
@@ -786,8 +732,6 @@ impl StateSender {
         }
     }
 
-    /// `Reconnecting` or `Offline`: the path belongs to the connection that
-    /// was up, and the next one reports its own.
     async fn send(
         &self,
         state: ConnectionState,
@@ -926,8 +870,6 @@ async fn connection_loop(
                 learn_addresses(&mut host, &established.connection);
                 live.authenticated(&host);
                 persist_addresses(&device, &host);
-                // Tunnels are available by the time Syncing is observable.
-                // HostLink restores subscriptions from its latest applied cursors.
                 tunnels.set(Some(established.connection.clone()));
                 state
                     .syncing(crate::host::path_info(&established.connection))
@@ -1129,10 +1071,7 @@ fn learn_addresses(host: &mut PairedHost, connection: &Connection) -> bool {
     (host.addrs.clone(), host.relay.clone()) != before
 }
 
-/// Save the group's machines as a machine of the group told this device.
 fn persist_roster(device: &DeviceIdentity, from: &str, roster: Option<&crate::group::Roster>) {
-    // Without this data directory's own machine, the roster would save it
-    // as a machine of its own group.
     let local = match crate::identity::existing_machine_id(device.data_dir()) {
         Ok(id) => id.map(|id| id.to_string()),
         Err(error) => {
@@ -1167,7 +1106,6 @@ fn persist_addresses(device: &DeviceIdentity, host: &PairedHost) {
 /// Why a healthy link ended and how the loop should continue.
 struct Lost {
     failure: ConnectionFailure,
-    /// The link carried at least one host message.
     healthy: bool,
     /// Retry at once rather than after backoff.
     wake: Option<Wake>,
@@ -1264,7 +1202,6 @@ async fn relay_connected(
                 Ok(wake @ (Wake::Reconnect | Wake::Park)) => {
                     break Lost { failure: ConnectionFailure::Unreachable(None), healthy, wake: Some(wake) };
                 }
-                // QUIC keeps a live link's paths and ends it when they die.
                 Ok(Wake::Probe) => {}
                 Err(_) => break Lost { failure: ConnectionFailure::HostClosed, healthy, wake: None },
             },
@@ -1283,8 +1220,6 @@ async fn relay_connected(
     lost
 }
 
-/// Queue writes while waiting for `deadline`. Ends early on a wake, which
-/// it returns.
 async fn buffer_during_backoff(
     outgoing: &OutgoingReceiver,
     buffered: &mut VecDeque<String>,
@@ -1338,7 +1273,6 @@ async fn parked(
 
 fn jitter_sample() -> f64 {
     use std::time::{SystemTime, UNIX_EPOCH};
-    // Timing entropy decorrelates clients without adding a cryptographic RNG.
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

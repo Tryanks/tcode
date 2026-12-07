@@ -31,7 +31,6 @@ const ERROR_STEP: i64 = 17;
 const STEP_STATUS_RUNNING: i64 = 6;
 const STEP_STATUS_GENERATING: i64 = 8;
 
-/// The last step a session's record holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct LastStep {
     pub(super) index: i64,
@@ -43,9 +42,7 @@ pub(super) struct LastStep {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct RecordState {
     pub(super) last: Option<LastStep>,
-    /// True while any step in the database is `GENERATING` (8).
     pub(super) has_generating_step: bool,
-    /// Step indices currently marked `RUNNING` (6) in the database.
     pub(super) running_steps: HashSet<i64>,
 }
 
@@ -55,8 +52,6 @@ impl RecordState {
     }
 }
 
-/// The completion of an agent-initiated (proactive) turn, read from the
-/// session's database and transcript log.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ProactiveEnd {
     pub(super) step_index: i64,
@@ -81,16 +76,12 @@ struct TranscriptStep {
     output_tokens: Option<u64>,
 }
 
-/// Where the record of session `session_id` is kept under the agent's state
-/// directory `state_dir` ([`super::state_dirs`]).
 pub(super) fn path(state_dir: &Path, session_id: &str) -> PathBuf {
     state_dir
         .join("conversations")
         .join(format!("{session_id}.db"))
 }
 
-/// Where the plain-JSONL step transcript of session `session_id` is kept under
-/// `state_dir`.
 pub(super) fn transcript_path(state_dir: &Path, session_id: &str) -> PathBuf {
     state_dir
         .join("brain")
@@ -318,8 +309,6 @@ pub(super) struct ParentModelTailer {
 }
 
 impl ParentModelTailer {
-    /// Seed from any existing transcript lines (without emitting historical
-    /// changes), falling back to `initial_model` for a fresh session.
     pub(super) fn open(path: PathBuf, initial_model: Option<String>) -> Self {
         let mut tailer = Self {
             path,
@@ -333,8 +322,6 @@ impl ParentModelTailer {
         tailer
     }
 
-    /// Read any newly appended complete lines from `transcript.jsonl` and emit
-    /// [`AgentEvent::ServedModel`] for each observed model transition.
     pub(super) fn poll(&mut self) -> Vec<AgentEvent> {
         self.drain_models(true)
     }
@@ -481,7 +468,6 @@ mod tests {
             ..TokenUsage::default()
         });
 
-        // A planner step carrying tool calls is mid-turn, not finished.
         std::fs::write(
             &transcript,
             concat!(
@@ -521,12 +507,9 @@ mod tests {
         assert_eq!(usage.cached_input_tokens, Some(100));
         assert_eq!(usage.output_tokens, Some(40));
 
-        // Unknown `after_step` avoids double-counting earlier turns.
         let end_unknown = proactive_turn_end(&db_done, &transcript, None, context).unwrap();
         assert_eq!(end_unknown.usage, context);
 
-        // An error step closes the proactive turn as Failed even without a
-        // transcript line for it.
         let db_err = record(&[14, 15, 101, ERROR_STEP]);
         let end = proactive_turn_end(&db_err, &transcript, Some(1), context).unwrap();
         assert_eq!(end.step_index, 3);
@@ -580,10 +563,6 @@ mod tests {
         }
     }
 
-    /// Orchestrator turns switch models in `transcript.jsonl`
-    /// (`gemini-pro-orchestrator-neon` <-> `gemini-flash-worker-agy`) without
-    /// emitting ACP config updates; `ParentModelTailer` emits `ServedModel` on
-    /// real switches while ignoring thought-level suffixes and historical lines.
     #[test]
     fn parent_model_tailer_tracks_orchestrator_switches_and_ignores_thought_suffixes() {
         let dir =
@@ -591,7 +570,6 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let transcript = dir.join("transcript.jsonl");
 
-        // Fresh non-orchestrator session: `-high` suffix matches requested base model.
         let mut plain =
             ParentModelTailer::open(transcript.clone(), Some("gemini-4-neon".to_owned()));
         std::fs::write(
@@ -606,8 +584,6 @@ mod tests {
         .unwrap();
         assert!(plain.poll().is_empty());
 
-        // Orchestrator session seeded from existing transcript does not replay
-        // old lines, then reports planner <-> worker switches as they append.
         let orch_transcript = dir.join("orch.jsonl");
         std::fs::write(
             &orch_transcript,
@@ -641,7 +617,6 @@ mod tests {
                 reason: None,
             }]
         );
-        // Repeating the same worker model emits nothing.
         writeln!(
             file,
             r#"{{"step_index":66,"type":"PLANNER_RESPONSE","model":"gemini-flash-worker-agy"}}"#
@@ -649,7 +624,6 @@ mod tests {
         .unwrap();
         assert!(orch.poll().is_empty());
 
-        // Switching back to the planning model emits the return transition.
         writeln!(
             file,
             r#"{{"step_index":121,"type":"PLANNER_RESPONSE","model":"gemini-pro-orchestrator-neon"}}"#

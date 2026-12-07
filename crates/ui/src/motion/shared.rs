@@ -28,33 +28,23 @@ use gpui::{
     IntoElement, LayoutId, Pixels, Point, SharedString, Window,
 };
 
-/// How long a shared element takes to travel to its new place.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Where a view's shared elements were drawn, by key; kept by the view and
-/// cloned into whatever draws them. Every clone is the same record.
 #[derive(Clone, Default)]
 pub(crate) struct SharedMoves {
     moves: Rc<RefCell<Moves>>,
-    /// The scene of the view whose elements these are: a new one's are
-    /// drawn in their places at once, as those of a view's first frame
-    /// are, however their keys match the last scene's.
     scene: super::InScene,
 }
 
 #[derive(Default)]
 struct Moves {
-    /// Counts the view's renders, so a place drawn on the last one can be
-    /// told from an older one.
     frame: u64,
-    /// The scope a travelling element is clipped to, in window coordinates.
     clip: Option<Bounds<Pixels>>,
     placed: HashMap<SharedString, Placed>,
 }
 
 struct Placed {
     site: SharedString,
-    /// Where it was laid out when last drawn, in window coordinates.
     bounds: Option<Bounds<Pixels>>,
     frame: u64,
     travel: Option<Travel>,
@@ -63,24 +53,18 @@ struct Placed {
 #[derive(Clone)]
 struct Travel {
     from_site: SharedString,
-    /// Where it started, in window coordinates.
     from: Point<Pixels>,
-    /// How far its new place is from where it started, once laid out there.
     offset: Option<Point<Pixels>>,
     at: Instant,
 }
 
-/// A shared element on its way from another site.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Transit {
-    /// The site it comes from.
     pub(crate) from: SharedString,
-    /// How far it has come, from 0 to 1.
     pub(crate) progress: f32,
 }
 
 impl SharedMoves {
-    /// The record of a view in `epoch`.
     pub(crate) fn in_scene(epoch: &super::Epoch) -> Self {
         Self {
             moves: Rc::default(),
@@ -88,7 +72,6 @@ impl SharedMoves {
         }
     }
 
-    /// The record, the last scene's places forgotten.
     fn moves(&self) -> std::cell::RefMut<'_, Moves> {
         let mut moves = self.moves.borrow_mut();
         if self.scene.entered() {
@@ -97,8 +80,6 @@ impl SharedMoves {
         moves
     }
 
-    /// Begins one render of the view, whose shared elements travel inside
-    /// `clip`. Places not drawn for a while are forgotten.
     pub(crate) fn begin_frame(&self, clip: Bounds<Pixels>, cx: &App) {
         let now = cx.background_executor().now();
         let mut moves = self.moves();
@@ -114,9 +95,6 @@ impl SharedMoves {
         });
     }
 
-    /// Element `key` is drawn in `site` this frame. If it was drawn in
-    /// another site on the last frame, it travels here from there; while it
-    /// travels, its transit. Reduced motion puts it here at once.
     pub(crate) fn arrive(
         &self,
         key: &SharedString,
@@ -138,7 +116,6 @@ impl SharedMoves {
                 .bounds
                 .filter(|_| placed.frame + 1 == frame && !reduce)
                 .map(|bounds| {
-                    // A move during a travel starts from where it is drawn.
                     let drawn = placed
                         .travel
                         .as_ref()
@@ -178,7 +155,6 @@ impl SharedMoves {
             .is_some_and(|placed| placed.site != *site && placed.frame + 1 >= moves.frame)
     }
 
-    /// `child`, the element `key` drawn where [`Self::arrive`] placed it.
     pub(crate) fn element(&self, key: impl Into<SharedString>, child: impl IntoElement) -> Shared {
         Shared {
             key: key.into(),
@@ -196,8 +172,6 @@ fn settled(travel: &Travel, now: Instant) -> bool {
     now.saturating_duration_since(travel.at) >= GLIDE
 }
 
-/// A shared element, laid out in its place and drawn there, or on its way
-/// there from where it was.
 pub(crate) struct Shared {
     key: SharedString,
     moves: SharedMoves,

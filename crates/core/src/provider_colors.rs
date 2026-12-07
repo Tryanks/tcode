@@ -1,16 +1,5 @@
-//! Per-provider colors: the sidebar's thread marks and every glyph that draws
-//! a specific provider profile.
-//!
-//! Built-in providers carry their brand color; everything the user adds (a
-//! custom profile, an ACP agent) draws from [`PROVIDER_COLOR_PALETTE`]. The
-//! palette slot is derived from the color key alone, so two devices sharing the
-//! same settings file agree on every color without persisting an assignment.
-
 use agent::ProviderKind;
 
-/// Hand-picked brand colors (`0xRRGGBB`) for the built-in provider profiles.
-/// ACP is not one provider but many, so it has no color of its own: each agent
-/// takes a palette slot under its `acp:<id>` key.
 pub fn builtin_provider_color(kind: ProviderKind) -> Option<u32> {
     match kind {
         ProviderKind::ClaudeCode => Some(0xD97757),

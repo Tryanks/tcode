@@ -93,7 +93,6 @@ fn suppress_middle_click_paste(window: &web_sys::Window) {
     handler.forget();
 }
 
-/// The hidden text input gpui-fast-web keeps focused for a focused field.
 fn focused_text_input() -> Option<web_sys::HtmlElement> {
     let element = window().document()?.active_element()?;
     if !element.is_instance_of::<web_sys::HtmlTextAreaElement>() {

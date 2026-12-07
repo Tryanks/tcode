@@ -12,7 +12,6 @@ use tcode_protocol::{
 };
 use tcode_services::store::{EventLog, LogRead, TurnIndex};
 
-/// Count serialized bytes without allocating a copy of a large record.
 struct ByteCount(usize);
 
 impl std::io::Write for ByteCount {
@@ -77,9 +76,6 @@ static HISTORY_PREVIEW_VERSION: LazyLock<String> =
     LazyLock::new(|| format!("history-preview-{HISTORY_PREVIEW_POLICY}-{OUTPUT_PREVIEW_BYTES}"));
 const HISTORY_PREVIEW_CACHE_BYTES: usize = 16 * 1024;
 
-/// A record as clients receive it: tool and command output beyond
-/// [`OUTPUT_PREVIEW_BYTES`] stays on the host, read back with
-/// `Query::ReadItemOutput`.
 pub(super) fn wire_record(record: &StoredEvent) -> Cow<'_, StoredEvent> {
     let Some((event, elided)) = wire_event(&record.event) else {
         return Cow::Borrowed(record);
@@ -253,7 +249,6 @@ fn wire_image(image: &agent::Attachment) -> agent::Attachment {
     }
 }
 
-/// The records that stand for the log cursors in `range`.
 struct Window {
     range: Range<usize>,
     records: Vec<StoredEvent>,
@@ -286,7 +281,6 @@ fn wire_window(
         } else {
             requested.start + offset
         };
-        // Separator; also leaves room for an empty array.
         let mut size = wire_len(&wire_record(&records[index])) + 1;
         if line_limit.is_some_and(|line_limit| overhead + size > line_limit) {
             let placeholder = records[index].withheld(size as u64 - 1, Some(rows[index]));
@@ -361,7 +355,6 @@ struct LogView<'a> {
     records: &'a [StoredEvent],
     /// Lower cursor covered by this read, including blank rows.
     from: u64,
-    /// The row each record is in, ascending.
     rows: &'a [u64],
     end: u64,
     covered_end: u64,
@@ -388,8 +381,6 @@ impl LogView<'_> {
         self.rows.partition_point(|row| *row < position)
     }
 
-    /// The row a window whose first record is `index` starts at, when it
-    /// was asked to start at `requested`, the row of record `first`.
     fn start(&self, index: usize, first: usize, requested: u64) -> u64 {
         if index == first {
             requested.max(self.from)
@@ -497,8 +488,6 @@ impl LogView<'_> {
     }
 }
 
-/// The bytes a reply spends besides its records, measured on `empty`, a reply
-/// without records whose numbers are as long as any reply's.
 fn wire_overhead(empty: &HostMessage) -> usize {
     serde_json::to_vec(empty).expect("serializable reply").len() + 1
 }
@@ -524,21 +513,12 @@ const BASELINE_RECORDS: u64 = 400;
 pub(super) struct SessionLog {
     records: Vec<StoredEvent>,
     retained_bytes: usize,
-    /// The stored row each record is in, ascending.
     rows: Vec<u64>,
-    /// The rows of the records that opened the turns `fold` holds.
     turn_starts: TurnStarts,
-    /// `Timeline::fold_events(records)`, extended by every push so an append
-    /// can tell whether it opens a turn, and cloned by timeline loads instead
-    /// of folding the records again.
     fold: Timeline,
-    /// The record index of each turn's latest snapshot.
     snapshots: TurnSnapshots<usize>,
-    /// Item streams, by the row each record is in.
     streams: ItemStreams<u64>,
-    /// The stored row the next append takes.
     next_row: u64,
-    /// The end flushed by the release barrier in flight, if any.
     release_barrier: Option<u64>,
 }
 
@@ -561,9 +541,6 @@ impl SessionLog {
         session_log
     }
 
-    /// Append the record the store is about to append, returning the rows of
-    /// the streamed deltas it supersedes. The log keeps them: its fold is the
-    /// same either way.
     pub(super) fn push(&mut self, record: StoredEvent) -> Option<SupersededStream<u64>> {
         let row = self.next_row;
         self.next_row += 1;
@@ -598,7 +575,6 @@ impl SessionLog {
         &self.records
     }
 
-    /// The records in rows from `position` on.
     pub(super) fn records_from(&self, position: u64) -> &[StoredEvent] {
         &self.records[self.rows.partition_point(|row| *row < position)..]
     }
@@ -608,7 +584,6 @@ impl SessionLog {
         &self.fold
     }
 
-    /// Every accepted record with its row, as a store read of the same rows returns them.
     pub(super) fn event_log(&self) -> EventLog {
         EventLog {
             records: self.records.clone(),
@@ -673,7 +648,6 @@ impl SessionLog {
             .ok_or_else(|| ProtocolError::out_of_scope("image is outside this item"))
     }
 
-    /// The record in `row`, as a client receives it.
     pub(super) fn record(&self, row: u64) -> Result<StoredEvent, ProtocolError> {
         let index = self.rows.binary_search(&row).map_err(|_| ProtocolError {
             code: "not_found".into(),
@@ -718,7 +692,6 @@ impl SessionLog {
             .map_err(image_read_error)
     }
 
-    /// The whole output of one item, as the full log folds it.
     pub(super) fn item_output(
         &self,
         session_id: &str,
@@ -745,9 +718,6 @@ impl SessionLog {
     }
 }
 
-/// `response` when its reply fits one line of the asking client's connection,
-/// escapes included: a network connection closes on a longer one, so the client
-/// is told instead. An in-process client's connection has no line limit.
 fn whole_output_reply(
     response: QueryResponse,
     line_limit: Option<usize>,
@@ -773,9 +743,6 @@ fn whole_output_reply(
     Ok(response)
 }
 
-/// The last rows of a log, as many as a baseline window can use, read with
-/// the turn index of the whole log so the window is the one the whole log
-/// would give.
 pub(super) struct Tail {
     records: Vec<StoredEvent>,
     rows: Vec<u64>,
@@ -865,13 +832,8 @@ impl Tail {
 pub(super) struct Hydration {
     live: bool,
     pending: Vec<StoredEvent>,
-    /// Subscription replies, each with the longest line its connection
-    /// carries; one without a request id answers no request.
     replies: Vec<(Option<u64>, Subscription, Option<usize>)>,
-    /// Queries answered from the whole log.
     queries: Vec<LogQuery>,
-    /// The timeline load waiting for the log, with how many `pending` records
-    /// had been accepted when it was requested.
     timeline: Option<(TimelineLoad, usize)>,
 }
 
@@ -1004,7 +966,6 @@ impl AppState {
                 for query in hydration.queries {
                     query(Err(&error));
                 }
-                // A message whose handoff waited for this log waits on.
                 let handoff_waits = self
                     .resident(&session_id)
                     .and_then(|active| active.handoff_message(cx.clock().wall()))
@@ -1063,7 +1024,6 @@ impl AppState {
         if let Some((load, cursor, fold)) = folded {
             self.fold_timeline(session_id.clone(), load, cursor, fold, cx);
         }
-        // A message whose handoff waited for this log goes now.
         if self
             .resident(&session_id)
             .and_then(|active| active.handoff_message(cx.clock().wall()))
@@ -1158,8 +1118,6 @@ impl AppState {
         });
     }
 
-    /// Answer `subscription` for a connection whose lines carry at most
-    /// `line_limit` bytes.
     pub(crate) fn reply_to_subscription(
         &mut self,
         request_id: Option<u64>,
@@ -1334,7 +1292,6 @@ impl AppState {
         task
     }
 
-    /// The record in `row` of the session's log, as a client receives it.
     pub(super) fn session_record(
         &mut self,
         session_id: &str,
@@ -1371,8 +1328,6 @@ impl AppState {
                     .get(&read_id)
                     .map(|hydration| &hydration.pending[accepted..])
                     .unwrap_or_default();
-                // Turn starts do not describe the final turn's closing state.
-                // A later mention could reuse the id in a newly opened turn.
                 if suffix.iter().any(|record| {
                     record.item_id() == Some(addressed_id.as_str())
                         || matches!(record.event, AgentEvent::RewindCompleted { .. })
@@ -1453,8 +1408,6 @@ impl AppState {
         decode_image_read(read, cx)
     }
 
-    /// The whole output of one item, for a client whose connection carries
-    /// lines of at most `line_limit` bytes.
     pub(crate) fn item_output(
         &mut self,
         session_id: &str,

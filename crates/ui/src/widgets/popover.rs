@@ -19,13 +19,10 @@ use std::time::Duration;
 
 pub use gpui_base::PopoverState;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a surface drawn here takes to appear, and to leave.
 const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Styled tcode facade over the headless gpui-base popover.
 #[derive(IntoElement)]
 pub struct Popover {
     id: ElementId,
@@ -70,7 +67,6 @@ impl Popover {
             on_open_change: None,
         }
     }
-    /// Present the same picker state and content in a touch-sized bottom sheet.
     pub fn bottom_sheet(mut self, title: impl Into<SharedString>) -> Self {
         self.sheet_title = Some(title.into());
         self
@@ -167,10 +163,6 @@ impl RenderOnce for Popover {
             return self.render_hover(window, cx);
         }
 
-        // gpui-base's `overlay_closable` dismisses on the outside press and
-        // lets it through: it would also focus, select or press what the
-        // popup uncovered. A press that closes a picker or a menu does
-        // nothing else, so the press and its release are consumed here.
         let dismissal = crate::overlay::OutsideDismissal::new(self.id.clone(), window, cx);
         let release = dismissal.clone();
         let closable = self.overlay_closable;
@@ -186,8 +178,6 @@ impl RenderOnce for Popover {
             }
         });
         let open = state.read(cx).is_open();
-        // Whether the popover has been open since it last left. One that has
-        // not samples nothing, so a mounted, closed trigger asks for no frames.
         let shown = window
             .use_keyed_state((self.id.clone(), "shown"), cx, |_, _| {
                 Rc::new(Cell::new(false))
@@ -208,8 +198,6 @@ impl RenderOnce for Popover {
         let trigger = self.trigger.map(|trigger| {
             let state = state.clone();
             move |open: bool, window: &Window, cx: &App| {
-                // gpui-base Popover::trigger installs no activation callback
-                // on the trigger element.
                 let toggle: SheetToggle = Rc::new(move |window, cx| {
                     state.update(cx, |state, cx| state.toggle_open(window, cx));
                     cx.notify(parent);
@@ -233,8 +221,6 @@ impl RenderOnce for Popover {
                 .children(content)
                 .children(children)
                 .refine_style(&style)
-                // Above the content: a leaving surface takes no hover or press
-                // for its own controls.
                 .child(div().absolute().inset_0().occlude());
             let confirm = state.clone();
             return gpui_base::Popup::new(self.id, trigger(false, window, cx))
@@ -267,8 +253,6 @@ impl RenderOnce for Popover {
             .content(move |state, window, cx| {
                 let popover = cx.entity();
                 let content = content.map(|builder| builder(state, window, cx));
-                // Content that dismisses its popover while it is built (an
-                // empty menu) leaves at once rather than fading out.
                 if !state.is_open() {
                     shown.set(false);
                 }
@@ -284,20 +268,14 @@ impl RenderOnce for Popover {
                     .children(children)
                     .refine_style(&style)
             })
-            // Keep the base in this render scope so the activation callback
-            // and gpui-base resolve the same keyed PopoverState.
             .render(window, cx)
             .into_any_element()
     }
 }
 
-/// gpui-base `HoverCard`'s open and close delays, which it does not export.
 const HOVER_OPEN_DELAY: Duration = Duration::from_millis(600);
 const HOVER_CLOSE_DELAY: Duration = Duration::from_millis(300);
 
-/// Whether a hover-opened popover is open, with gpui-base `HoverCard`'s
-/// rules: it opens once the pointer has rested on the trigger, and closes
-/// once the pointer has been off both the trigger and the content.
 #[derive(Default)]
 struct HoverIntent {
     open: bool,
@@ -353,9 +331,6 @@ impl HoverIntent {
 }
 
 impl Popover {
-    /// gpui-base's `HoverCard` unmounts its content the frame it closes and
-    /// has no presence hook, so a hover card is drawn here: the same
-    /// `Popup` the card draws, with this popover's surface and exit.
     fn render_hover(self, window: &mut Window, cx: &mut App) -> AnyElement {
         let intent = window.use_keyed_state((self.id.clone(), "hover"), cx, |_, _| {
             HoverIntent::default()
@@ -375,8 +350,6 @@ impl Popover {
             !open && presence.is_some_and(|presence| presence.phase == PresencePhase::Exiting);
         shown.set(open || leaving);
         let progress = presence.map_or(1., |presence| presence.progress);
-        // On a phone there is no hover; like gpui-base's card, nothing opens
-        // it there but its own trigger's press.
         let hoverable = !gpui_base::is_mobile();
         let trigger = div()
             .id("hover-trigger")
@@ -391,7 +364,6 @@ impl Popover {
         if !open && !leaving {
             return popup.into_any_element();
         }
-        // The content builder's state; nothing opens it, so it takes no focus.
         let state = window.use_keyed_state((id, "hover-content"), cx, |_, cx| {
             PopoverState::new(false, cx)
         });
@@ -407,8 +379,6 @@ impl Popover {
                     intent.hover_content(*hovered, window, cx)
                 }))
             })
-            // Above the content: a leaving surface takes no hover or press
-            // for its own controls.
             .when(leaving, |surface| {
                 surface.child(div().absolute().inset_0().occlude())
             });
@@ -418,7 +388,6 @@ impl Popover {
     }
 }
 
-/// The desktop popover's surface at `progress` of its appear motion.
 fn surface(
     appearance: bool,
     progress: f32,
@@ -500,13 +469,10 @@ impl Popover {
                 el.child(trigger(open, Some(toggle), window, cx))
             })
             .child(dismissal.release_listener());
-        // Presence initially samples a closed sheet as a zero-opacity exit.
-        // Do not mount invisible hit targets over the trigger.
         if presence.should_render() && (open || progress > 0.) {
             let viewport = window.viewport_size();
             let insets = crate::window_seam::content_insets_gliding("sheet-seam", None, window, cx);
             let max_height = crate::overlay::sheet_max_height(&insets, window);
-            // The grabber, the title row and the hairline above the content.
             let chrome_height =
                 px(material::SHEET_GRABBER_HEIGHT + material::SHEET_TITLE_HEIGHT + 1.);
             let close = state.clone();
@@ -524,9 +490,6 @@ impl Popover {
                 .w(viewport.width)
                 .max_w(viewport.width)
                 .flex_none()
-                // The sheet reaches the screen's bottom edge, under the home
-                // indicator and behind the keyboard; what it holds stays
-                // above them.
                 .max_h(max_height + insets.bottom)
                 .pb(insets.bottom)
                 .text_color(cx.theme().foreground)
@@ -563,9 +526,6 @@ impl Popover {
                         .id("touch-picker-content")
                         .debug_selector(|| "touch-picker-content".into())
                         .w_full()
-                        // A bounded vertical area inside the sheet, with its
-                        // own resolved height: a diagonal pan stays on its
-                        // axis, and an edge hands the gesture on.
                         .max_h((max_height - chrome_height).max(px(0.)))
                         .overflow_y_scroll_area()
                         .p(px(material::COMPACT_PAGE_INSET))

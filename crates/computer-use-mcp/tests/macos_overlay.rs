@@ -1,5 +1,3 @@
-//! Opt-in AppKit regression on the process main thread. It imports the production
-//! overlay owner, so reverting its animator call makes this test fail.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use computer_use_mcp::outline;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

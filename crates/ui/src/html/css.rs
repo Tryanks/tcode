@@ -1,6 +1,3 @@
-//! Lightweight static CSS parser, selector matcher, media query evaluator,
-//! and custom-property (`var(--...)`) resolver.
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -12,21 +9,12 @@ use super::dom::{Document, ElementData, NodeId, NodeKind};
 /// left out: each level is a level of recursion here.
 pub(crate) const MAX_NESTING: usize = 16;
 
-/// The longest value a `var()` substitution may produce. References multiply:
-/// sixteen properties that each use the next one four times are four billion
-/// copies of the last.
 pub(crate) const MAX_VALUE_BYTES: usize = 4096;
 
-/// A number as CSS and HTML attributes write one. Rust also reads `NaN` and
-/// `inf`, which no layout and no colour survives.
 pub(crate) fn number(raw: &str) -> Option<f32> {
     raw.trim().parse::<f32>().ok().filter(|n| n.is_finite())
 }
 
-/// The work one cascade may do, counted in compound selectors tested and
-/// declarations applied. A stylesheet is as long as its author likes and
-/// every rule in it is tried on every element, so the product has to end
-/// somewhere; [`Budget::ran_out`] says when it did.
 pub(crate) struct Budget {
     left: usize,
     ran_out: bool,
@@ -58,10 +46,7 @@ impl Budget {
 #[derive(Debug, Default)]
 pub(crate) struct Stylesheet {
     pub(crate) rules: Vec<Rule>,
-    /// The `@media` lists rules sit under: a rule inside nested ones holds
-    /// every list on the way to it, and applies when each of them matches.
     conditions: Vec<Vec<MediaQuery>>,
-    /// Rules nested deeper than [`MAX_NESTING`] were not read.
     pub(crate) left_out: bool,
 }
 
@@ -126,12 +111,9 @@ pub(crate) struct Specificity(pub(crate) u16, pub(crate) u16, pub(crate) u16);
 
 #[derive(Debug, Clone)]
 pub(crate) struct Selector {
-    /// Parts from left to right; combinator connects `parts[i-1]` to `parts[i]`.
     pub(crate) parts: Vec<(Option<Combinator>, CompoundSelector)>,
     pub(crate) pseudo_element: Option<PseudoElement>,
     pub(crate) specificity: Specificity,
-    /// Two of its combinators each try every ancestor or earlier sibling, so
-    /// a failed match can try one node for one part many times over.
     retries: bool,
 }
 
@@ -183,8 +165,6 @@ pub(crate) enum PseudoClass {
     Not(Vec<Selector>),
     Is(Vec<Selector>),
     Where(Vec<Selector>),
-    /// A pseudo-class or pseudo-element this renderer has no state for: the
-    /// selector matches nothing.
     Unsupported,
 }
 
@@ -198,8 +178,6 @@ impl Stylesheet {
         sheet
     }
 
-    /// Which of the sheet's `@media` lists hold in `env`. Two environments
-    /// with the same answer cascade alike.
     pub(crate) fn conditions(&self, env: MediaEnv) -> Vec<bool> {
         self.conditions
             .iter()
@@ -240,8 +218,6 @@ impl Stylesheet {
 
 #[derive(Default)]
 pub(crate) struct ActiveRules<'a> {
-    /// Every selector listed is tested when its pass visits an element, and
-    /// every test is paid for from the [`Budget`].
     passes: [Vec<(&'a Rule, Vec<&'a Selector>)>; 3],
 }
 
@@ -266,8 +242,6 @@ impl<'a> ActiveRules<'a> {
         declared
     }
 
-    /// Collect matching declarations for `node_id` (optionally for a pseudo-element),
-    /// ordered from lowest to highest cascade priority.
     pub(crate) fn matching_declarations(
         &self,
         doc: &Document,
@@ -347,9 +321,6 @@ pub(crate) fn parse_declarations(raw: &str) -> Vec<Declaration> {
     out
 }
 
-/// The custom properties in scope for an element: its own over those it
-/// inherits. Each value is resolved where it is declared, so none holds a
-/// `var()` and a reference costs one lookup however the declarations chain.
 #[derive(Debug, Default)]
 pub(crate) struct Vars {
     own: HashMap<String, Rc<str>>,
@@ -440,9 +411,6 @@ impl Lookup for Declaring<'_> {
     }
 }
 
-/// A declaration's value with each `var()` replaced, or `None` when one of
-/// them has neither a value nor a fallback, or the result is longer than
-/// [`MAX_VALUE_BYTES`]: the declaration is then invalid, as in CSS.
 pub(crate) fn resolve_vars<'v>(value: &'v str, vars: &Vars) -> Option<Cow<'v, str>> {
     if find_var_call(value).is_none() {
         return Some(Cow::Borrowed(value));
@@ -452,9 +420,6 @@ pub(crate) fn resolve_vars<'v>(value: &'v str, vars: &Vars) -> Option<Cow<'v, st
     Some(Cow::Owned(out))
 }
 
-/// A whole document's text (a stylesheet, an inline SVG) with each `var()`
-/// replaced, one without a value by nothing. `None` when the result would be
-/// longer than `limit`.
 pub(crate) fn resolve_vars_in_text(text: &str, vars: &Vars, limit: usize) -> Option<String> {
     let mut out = String::with_capacity(text.len());
     substitute(text, &mut &*vars, 0, false, limit, &mut out)?;
@@ -618,7 +583,6 @@ fn parse_rules(
                 {
                     Some(condition)
                 } else {
-                    // @keyframes, @font-face, etc. are safely skipped.
                     None
                 };
                 match inner {
@@ -812,7 +776,6 @@ fn parse_media_branch(raw: &str) -> MediaBranch {
                 "and" | "only" | "all" | "screen" => {}
                 "not" => branch.negated = true,
                 "or" => branch.unknown = true,
-                // Print, speech and every other medium a window is not.
                 _ => branch.screen = false,
             }
             rest = &rest[end..];
@@ -1184,8 +1147,6 @@ fn compute_specificity(
 struct Matching<'a> {
     doc: &'a Document,
     budget: &'a mut Budget,
-    /// What a selector that [retries](Selector::retries) made of a node for
-    /// one of its parts, so that it is tried there once.
     seen: HashMap<(*const Selector, usize, NodeId), bool>,
 }
 

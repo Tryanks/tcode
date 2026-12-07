@@ -1,4 +1,3 @@
-//! Thread sections and static lifecycle ordering, independent of client layout.
 use crate::project::SessionMeta;
 use std::collections::HashSet;
 
@@ -9,15 +8,10 @@ pub enum ThreadSection {
     Settled,
 }
 
-/// Whether a thread is listed among the threads: archived threads, dispatched
-/// orchestrate children, provider-native subagents and a new thread whose
-/// composer holds nothing are not; forks and drafts holding text are.
 pub fn in_roster(meta: &SessionMeta) -> bool {
     meta.archived_at.is_none() && !meta.is_subagent() && meta.draft_text.as_deref() != Some("")
 }
 
-/// The thread nobody started that `meta` descends from, or the last one
-/// `by_id` knows on the way there.
 pub fn lead<'a>(
     meta: &'a SessionMeta,
     by_id: impl Fn(&str) -> Option<&'a SessionMeta>,
@@ -33,9 +27,6 @@ pub fn lead<'a>(
     lead
 }
 
-/// Whether a host's index carries the thread: it descends from no settled
-/// thread and is none itself. A settled thread and what it started are read
-/// a page or a family at a time instead.
 pub fn in_index<'a>(
     meta: &'a SessionMeta,
     by_id: impl Fn(&str) -> Option<&'a SessionMeta>,
@@ -43,8 +34,6 @@ pub fn in_index<'a>(
     !lead(meta, by_id).is_settled()
 }
 
-/// Where a settled thread stands among settled threads, the newest settled
-/// first: what a page of them is cut by.
 pub fn settled_rank(meta: &SessionMeta) -> (std::cmp::Reverse<u64>, &str) {
     (std::cmp::Reverse(settled_timestamp(meta)), &meta.id)
 }
@@ -63,33 +52,23 @@ pub fn thread_section(meta: &SessionMeta) -> ThreadSection {
 /// Active section orders by before time.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Attention {
-    /// It waits on an approval or an answer.
     Waiting,
-    /// It changed since it was last looked at.
     Unread,
-    /// A turn of it runs.
     Working,
     #[default]
     Idle,
 }
 
-/// What orders and dates a thread besides its meta, as its host reports it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Standing {
     pub attention: Attention,
-    /// Its last message or run, in Unix milliseconds
-    /// ([`crate::settlement::ThreadActivity::last_activity_at`]).
     pub last_activity_at: Option<u64>,
 }
 
-/// When a settled thread settled, in Unix seconds; the time it shows and sorts by.
 fn settled_timestamp(meta: &SessionMeta) -> u64 {
     meta.settled_at.unwrap_or(meta.updated_at)
 }
 
-/// When a thread was last worked on, in Unix milliseconds: its last message
-/// or run, or a later reopen. A thread whose host reports no activity dates
-/// by its `updated_at`.
 fn last_activity(meta: &SessionMeta, standing: Standing) -> u64 {
     standing
         .last_activity_at
@@ -97,9 +76,6 @@ fn last_activity(meta: &SessionMeta, standing: Standing) -> u64 {
         .max(meta.unsettled_at.unwrap_or(0).saturating_mul(1000))
 }
 
-/// The time a threads-view row shows, in Unix seconds: when a settled thread
-/// settled, else its last activity, which is what an active row sorts by
-/// within its [`Attention`].
 pub fn shown_timestamp(meta: &SessionMeta, standing: Standing) -> u64 {
     if meta.is_settled() {
         settled_timestamp(meta)
@@ -108,11 +84,6 @@ pub fn shown_timestamp(meta: &SessionMeta, standing: Standing) -> u64 {
     }
 }
 
-/// A thread's place among one host's threads, the least first. Pinned
-/// threads by the key the user gave them, then keyless ones newest created
-/// first. Active threads by [`Attention`], then by their last activity,
-/// newest first: nothing arranges them by hand. Settled threads newest
-/// settled first.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ThreadRank {
     Pinned {
@@ -124,7 +95,6 @@ pub enum ThreadRank {
     Settled(std::cmp::Reverse<u64>),
 }
 
-/// The rank `meta` has in Active, or would have once it is there.
 pub fn active_rank(meta: &SessionMeta, standing: Standing) -> ThreadRank {
     ThreadRank::Active(
         standing.attention,
@@ -144,7 +114,6 @@ pub fn thread_rank(meta: &SessionMeta, standing: Standing) -> ThreadRank {
     }
 }
 
-/// `sessions` by [`ThreadRank`], then by id.
 pub fn sort_threads(sessions: &mut [SessionMeta], standing: impl Fn(&SessionMeta) -> Standing) {
     sessions.sort_by_cached_key(|meta| (thread_rank(meta, standing(meta)), meta.id.clone()));
 }
@@ -233,11 +202,8 @@ fn valid_order_key(key: &str) -> bool {
     !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_lowercase()) && !key.ends_with('a')
 }
 
-/// The midpoint of two digit strings; an empty string is the open bound on
-/// either side. Requires `a < b`.
 fn midpoint(a: &[u8], b: &[u8]) -> Vec<u8> {
     if !b.is_empty() {
-        // Past the longest common prefix; the shorter side pads with `a`.
         let mut n = 0;
         while b.get(n) == Some(&a.get(n).copied().unwrap_or(b'a')) {
             n += 1;
@@ -255,8 +221,6 @@ fn midpoint(a: &[u8], b: &[u8]) -> Vec<u8> {
     if digit_b - digit_a > 1 {
         return vec![DIGITS[(digit_a + digit_b).div_ceil(2)]];
     }
-    // Consecutive leading digits: shorten into `b` when it has more digits,
-    // or else extend `a`.
     if b.len() > 1 {
         return vec![b[0]];
     }
@@ -265,9 +229,6 @@ fn midpoint(a: &[u8], b: &[u8]) -> Vec<u8> {
     key
 }
 
-/// A key that sorts strictly between two neighbours; `None` bounds are the
-/// ends of the section. `None` when a bound is corrupt or the bounds are
-/// reversed: the caller spreads fresh keys instead ([`plan_reorder`]).
 pub fn order_key_between(before: Option<&str>, after: Option<&str>) -> Option<String> {
     let a = before.unwrap_or_default();
     let b = after.unwrap_or_default();

@@ -1,5 +1,3 @@
-//! Full-page settings route with section navigation and editable settings.
-
 mod archived;
 mod browser;
 mod computer_use;
@@ -51,19 +49,13 @@ use crate::settings_rows::{SelectRowOption, ToggleRow};
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const NAV_WIDTH: f32 = 255.;
-/// Archived rows rendered per page. Each row carries two buttons with click
-/// listeners, so the whole list is unaffordable once thousands are archived.
 const ARCHIVED_PER_PAGE: usize = 50;
 
-/// Clamp `page` so its first row still exists and return `(page, start, end)`
-/// for the rows it covers. `total == 0` yields the empty range on page 0.
 fn page_bounds(total: usize, page: usize, per_page: usize) -> (usize, usize, usize) {
     let last_page = total.saturating_sub(1) / per_page.max(1);
     let page = page.min(last_page);
@@ -71,7 +63,6 @@ fn page_bounds(total: usize, page: usize, per_page: usize) -> (usize, usize, usi
     (page, start, start.saturating_add(per_page).min(total))
 }
 
-/// The Advanced disclosure's button, its chevron turning with the fold.
 #[derive(IntoElement)]
 struct AdvancedToggle {
     expanded: bool,
@@ -104,24 +95,19 @@ enum Section {
     Threads,
     ProjectThreadRules,
     Providers,
-    /// One harness's settings, on a compact window.
     Harness,
     SourceControl,
-    /// One platform of Git Platforms, managed on a phone's pushed page.
     SourceControlHost,
     Usage,
     Browser,
     ComputerUse,
     Control,
-    /// The collaborations a thread can be run under.
     Collaboration,
     Plugins,
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     Remote,
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     Spaces,
-    /// On a desktop, the shared spaces of the other machine this page
-    /// shows; [`Self::Spaces`] are this device's own.
     #[cfg(feature = "remote-hosting")]
     MachineSpaces,
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
@@ -199,9 +185,6 @@ enum SectionGroup {
     Machine,
 }
 
-/// The group of the remote sections, which configure the listener of the
-/// machine this client runs on: a desktop's own, under This device. A browser
-/// has none, so they configure the machine serving it.
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 fn remote_group() -> SectionGroup {
     if cfg!(target_family = "wasm") {
@@ -211,26 +194,19 @@ fn remote_group() -> SectionGroup {
     }
 }
 
-/// The remote sections' views: the machine's hosting switches, invitation
-/// and devices; its shared spaces; its group; and on a desktop, its Traverse
-/// sources.
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 struct RemotePanels {
     remote: gpui::AnyView,
     spaces: Entity<crate::remote::SpacesSection>,
-    /// The page's machine's spaces, where it is another machine.
     #[cfg(feature = "remote-hosting")]
     machine_spaces: Entity<crate::remote::SpacesSection>,
     group: Entity<crate::remote::GroupSection>,
-    /// Where this process hosts; the section is not offered elsewhere.
     #[cfg(feature = "remote-hosting")]
     traverse: Option<Entity<crate::remote::TraversePanel>>,
 }
 
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 impl RemotePanels {
-    /// A desktop manages its own listener; a browser, the machine serving it,
-    /// with that machine's pairing switch on the Remote page.
     fn new(store: &Entity<WorkspaceStore>, window: &mut Window, cx: &mut App) -> Self {
         #[cfg(feature = "remote-hosting")]
         let (remote, resolve): (gpui::AnyView, crate::remote::spaces::Resolve) = (
@@ -277,7 +253,6 @@ struct SettingsCapabilities {
 impl SettingsCapabilities {
     #[cfg_attr(not(feature = "remote-hosting"), allow(unused_variables))]
     fn current(store: &WorkspaceStore, cx: &App) -> Self {
-        // A desktop whose own host did not start has no listener to configure.
         #[cfg(feature = "remote-hosting")]
         let hosting = cx.has_global::<crate::remote::RemoteController>();
         #[cfg(not(feature = "remote-hosting"))]
@@ -331,9 +306,6 @@ impl Section {
         }
     }
 
-    /// Sections that configure the screen and browser the agent drives, and
-    /// the machine's upkeep, which share the machine group's collapsible
-    /// **Advanced** subgroup.
     fn advanced(self) -> bool {
         matches!(self, Self::ComputerUse | Self::Browser | Self::Maintenance)
     }
@@ -463,7 +435,6 @@ impl Section {
     }
 }
 
-/// The remote attachment ceiling as the settings field shows it, in MiB.
 fn remote_attachment_limit_value(cx: &App) -> String {
     (DevicePreferences::remote_attachment_limit_bytes(cx) / (1024 * 1024)).to_string()
 }
@@ -489,7 +460,6 @@ impl SettingsInput {
         }
     }
 
-    /// `true` when the change came from the user and should be committed.
     fn is_user_edit(&mut self, value: &str) -> bool {
         if value == self.pushed {
             return false;
@@ -513,32 +483,21 @@ impl SettingsInput {
 
 pub struct SettingsPage {
     store: Entity<WorkspaceStore>,
-    /// The window's hosts, whose settings the machine group chooses between
-    /// when more than one is this device's to manage.
     hosts: Vec<Entity<WorkspaceStore>>,
     window_state: Entity<WindowState>,
-    /// The harness shown as a page of the compact settings stack.
     harness_page: Option<Entity<HarnessDialog>>,
     harness_page_scroll: ScrollHandle,
-    /// The open harness dialog's or page's requests to this page.
     harness_subscriptions: Vec<Subscription>,
-    /// Long-lived state for the modal ACP marketplace and custom form.
     acp_panel: Entity<AcpPanel>,
-    /// Editable main-model identities and child-model routing matrix.
-    /// Each enabled profile's native plugin catalog.
     plugins_panel: Entity<PluginsSettingsPanel>,
-    /// Settings → Collaboration: the collaborations and the editor of the open one.
     collaborations_panel: Entity<crate::collaboration_settings::CollaborationsPanel>,
     source_control_panel: Entity<crate::source_control_settings::SourceControlPanel>,
     /// The remote sections. Absent where the client cannot listen at all.
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     remote: RemotePanels,
-    /// Shared provider/model picker configured for background thread titles.
     title_model_picker: Entity<ProviderModelPicker>,
-    /// Editable name this client presents to machines it connects to.
     device_name_input: SettingsInput,
     section: Section,
-    /// Whether this page holds the store's archived threads.
     archived_held: bool,
     /// Whether this page holds what Maintenance shows of the host: its
     /// storage migration and disk usage.
@@ -546,38 +505,24 @@ pub struct SettingsPage {
     /// Whether this page shows the harnesses, whose ACP rows say when the
     /// registry has a newer version.
     providers_shown: bool,
-    /// The providers whose disk usage is unfolded.
     disk_usage_open: std::collections::HashSet<agent::ProviderKind>,
     capabilities: SettingsCapabilities,
-    /// Whether the machine group's **Advanced** subgroup is open, once the user
-    /// has said. `None` keeps the capability-derived default.
     advanced_expanded: Option<bool>,
-    /// The rail's opacity, below 1 while a route that draws its own left
-    /// column rises over Settings or Settings over it.
     rail_opacity: f32,
-    /// Latches the one usage refresh fired when Usage becomes the active
-    /// section; cleared as soon as the page shows anything else.
     usage_refresh_sent: bool,
-    /// Editable "Home URL" for the Browser page; committed on change.
     home_url_input: SettingsInput,
-    /// Editable "New project folder"; committed on change.
     new_project_dir_input: SettingsInput,
-    /// Editable custom "Add Project start folder"; committed on change.
     project_start_custom_input: SettingsInput,
     /// The host's home, which the Projects rows write `~` paths under. Asked
     /// of the host when those rows are drawn, until it answers.
     host_home: Option<SharedString>,
-    /// An ask for the host's home is on its way or has been answered.
     host_home_requested: bool,
     auto_settle_input: SettingsInput,
     project_rules_editor: Option<Entity<thread_behavior::ProjectRulesEditor>>,
     project_rules_subscription: Option<Subscription>,
     control: control::ControlSection,
-    /// The page's size-class motion: the window draws the page under
-    /// another parent when it turns compact or wide.
     motion: crate::motion::owned::Owned,
     remote_attachment_limit_input: SettingsInput,
-    /// Zero-based page shown by the Archived Threads list.
     archived_page: usize,
     /// Whether the editable fields have been seeded from the host's settings.
     /// A portable client renders before its first snapshot arrives, and the
@@ -588,12 +533,9 @@ pub struct SettingsPage {
     #[cfg(all(feature = "local-permissions", target_os = "macos"))]
     local_permissions: Option<Entity<crate::local_permissions::LocalPermissions>>,
     host_permissions: Option<Entity<crate::host_permissions::HostPermissions>>,
-    /// The compact section list and the section content page each keep their
-    /// reading position across rerenders.
     section_scroll: ScrollHandle,
     content_scroll: ScrollHandle,
     project_rules_scroll: ScrollHandle,
-    /// The platform a phone manages on its own page.
     source_control_host: Option<Entity<crate::source_control_settings::HostEditor>>,
     source_control_host_subscription: Option<Subscription>,
     source_control_host_scroll: ScrollHandle,
@@ -602,8 +544,6 @@ pub struct SettingsPage {
 }
 
 impl SettingsPage {
-    /// The row `id` of this page, gliding when the window turns compact or
-    /// wide.
     fn flip_row(&self, id: impl Into<SharedString>, cx: &App) -> crate::settings_rows::FlipRow {
         crate::settings_rows::flip_row(&self.motion, id, self.window_state.read(cx).compact)
     }
@@ -630,8 +570,6 @@ impl SettingsPage {
     fn section_applies(&self, section: &Section, cx: &App) -> bool {
         section.available(&self.capabilities, self.store.read(cx).may_operate())
     }
-    /// Open the section a link elsewhere in the app names, the way choosing
-    /// it here would.
     pub(crate) fn open_section(&mut self, name: &str, cx: &mut Context<Self>) {
         let section = match name {
             "providers" => Section::Providers,
@@ -658,8 +596,6 @@ impl SettingsPage {
         self.select_section(section, cx);
     }
 
-    /// Show on `to` the section `from` shows, so choosing another host keeps
-    /// the page where it was.
     pub(crate) fn carry_section(from: &Entity<Self>, to: &Entity<Self>, cx: &mut App) {
         let section = match from.read(cx).section {
             Section::ProjectThreadRules => Section::Threads,
@@ -725,9 +661,6 @@ impl SettingsPage {
             cx.observe_in(&store, window, |this, _, window, cx| {
                 this.hydrate_inputs(window, cx);
             }),
-            // Each host's page draws this device's fields: what is set on one,
-            // or anywhere else, shows on the others, but for the field being
-            // typed in.
             cx.observe_in(&device, window, |this, _, window, cx| {
                 let name = DevicePreferences::device_name(cx);
                 this.device_name_input.follow(name, window, cx);
@@ -951,12 +884,6 @@ impl SettingsPage {
         page
     }
 
-    /// Seed the editable fields from the host's settings, exactly once, the
-    /// first time a real snapshot exists.
-    ///
-    /// A desktop client already has one at construction; a portable client gets
-    /// it milliseconds later. Untouched fields adopt it; a field the user has
-    /// already edited keeps that edit, and no later snapshot rewrites either.
     fn hydrate_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.hydrated || !self.store.read(cx).settings_hydrated() {
             return;
@@ -1042,9 +969,6 @@ impl SettingsPage {
         DevicePreferences::set_device_name(name, cx);
     }
 
-    /// Take what the field holds once the user leaves it, which the field
-    /// has brought within its range. What is not a number of MiB is not
-    /// taken, and the field shows the limit in effect again.
     fn commit_remote_attachment_limit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self
             .remote_attachment_limit_input
@@ -1062,8 +986,6 @@ impl SettingsPage {
         self.remote_attachment_limit_input.push(limit, window, cx);
     }
 
-    /// Open a harness's settings: a dialog on a wide window, a page of the
-    /// settings stack on a compact one.
     fn open_harness(&mut self, harness: HarnessId, window: &mut Window, cx: &mut Context<Self>) {
         let compact = self.window_state.read(cx).compact;
         let store = self.store.clone();
@@ -1182,7 +1104,6 @@ impl SettingsPage {
             false,
             Default::default(),
         );
-        // Align the header title and actions with the centered content column.
         window_drag_area(
             "settings-header-drag",
             crate::settings_rows::content_header(
@@ -1198,14 +1119,11 @@ impl SettingsPage {
                 .when(hosts_caption, |column| {
                     column.pr(px(window_caption::CAPTION_CLUSTER_WIDTH))
                 })
-                // The strip carries no controls, so the whole title doubles as
-                // the window's native drag handle.
                 .child(window_caption::drag_region(crate::material::bar_title(
                     crate::tr!("settings.title"),
                     cx,
                 ))),
         )
-        // Painted last so the cluster stays on top of the strip.
         .children(hosts_caption.then(|| {
             div()
                 .absolute()
@@ -1240,7 +1158,6 @@ impl SettingsPage {
                     // so their cards need no rebuild — only the panels and
                     // inputs holding a copy of a reset preference do.
                     page.update(cx, |page, cx| {
-                        // The Home URL input now holds a stale override.
                         let home_url = page
                             .store
                             .read(cx)
@@ -1267,9 +1184,6 @@ impl SettingsPage {
         if !self.section_applies(&self.section, cx) {
             self.section = Section::General;
         }
-        // Usage is fetched on demand: kick one refresh off on the transition
-        // into the section (any entry path — nav click, route key, restore),
-        // not on every frame it renders.
         if self.section == Section::Usage {
             if !self.usage_refresh_sent {
                 self.usage_refresh_sent = true;
@@ -1325,10 +1239,6 @@ impl SettingsPage {
             Section::Archived => self.render_archived(window, cx),
             Section::Maintenance => self.render_maintenance(window, cx),
         };
-        // The rail swaps sections in place, so a newly chosen section fades in;
-        // compact sections arrive through the shell's navigation stack. The
-        // fade is the page's, so the window turning wide mid-way carries it on
-        // rather than fading the section in again under the page's new parent.
         let entering = self
             .motion
             .entered("section", self.section, CHANGE, window, cx);
@@ -1375,7 +1285,6 @@ impl SettingsPage {
         .into_any_element()
     }
 
-    /// Status belongs to the attached host; native grant controls stay local.
     fn permissions_group(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let column = v_flex().child(crate::material::group_caption(
             crate::tr!("computer_use.permissions_section"),
@@ -1404,7 +1313,6 @@ impl SettingsPage {
         None
     }
 
-    /// A phone manages one platform on a page pushed over Git Platforms.
     fn manage_source_control_host(
         &mut self,
         host: String,
@@ -1466,7 +1374,6 @@ impl SettingsPage {
             )
     }
 
-    /// A [`ToggleRow`] for one local setting, written through `intent`.
     #[allow(clippy::too_many_arguments)]
     fn toggle_row(
         &self,
@@ -1575,16 +1482,12 @@ impl SettingsPage {
 }
 
 impl SettingsPage {
-    /// One section's content, as the compact detail page's body.
     pub(crate) fn render_compact_section(
         &mut self,
         destination: crate::window_state::Destination,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // SettingsSection and its project-rules child share SettingsPage. Render
-        // the real parent controls without mounting the child editor twice or
-        // changing the selection. Each page retains its own scroll handle.
         if destination == crate::window_state::Destination::SettingsSection
             && self.window_state.read(cx).destination()
                 == crate::window_state::Destination::SettingsThreadRules
@@ -1614,7 +1517,6 @@ impl SettingsPage {
             self.section = Section::Threads;
             self.project_rules_editor = None;
         }
-        // The harness list under a harness's page, likewise.
         if destination == crate::window_state::Destination::SettingsSection
             && self.window_state.read(cx).destination()
                 == crate::window_state::Destination::SettingsHarness

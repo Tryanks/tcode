@@ -4,14 +4,10 @@ use std::path::{Path, PathBuf};
 pub(super) enum LinkTarget {
     Web(String),
     Local(PathBuf),
-    /// `tcode-thread://<thread_id>#<position>`: an entry of a Tcode thread.
     Thread(OpenThreadAnchor),
-    /// `tcode-thread://<thread_id>@<machine_id>#<position>`: an entry of a
-    /// thread on that machine of the group.
     MachineThread(OpenMachineThreadAnchor),
 }
 
-/// Open a thread at the entry its anchor names, as a cited anchor link does.
 #[derive(gpui::Action, Clone, Debug, PartialEq, Eq, serde::Deserialize)]
 #[action(namespace = tcode_markdown, no_json)]
 pub struct OpenThreadAnchor {
@@ -19,8 +15,6 @@ pub struct OpenThreadAnchor {
     pub position: Option<u64>,
 }
 
-/// Open a thread of a named machine of the group at the entry its anchor
-/// names.
 #[derive(gpui::Action, Clone, Debug, PartialEq, Eq, serde::Deserialize)]
 #[action(namespace = tcode_markdown, no_json)]
 pub struct OpenMachineThreadAnchor {
@@ -29,11 +23,9 @@ pub struct OpenMachineThreadAnchor {
     pub position: Option<u64>,
 }
 
-/// The scheme of a link to a Tcode thread.
 const THREAD_SCHEME: &str = "tcode-thread://";
 
 impl OpenThreadAnchor {
-    /// The link that opens this anchor.
     pub fn url(&self) -> String {
         match self.position {
             Some(position) => format!("{THREAD_SCHEME}{}#{position}", self.thread_id),
@@ -58,7 +50,6 @@ impl LinkTarget {
         }
     }
 
-    /// Open the target; `host` is the host a file it names is on.
     pub(super) fn open(
         self,
         host: crate::store::ImageHost,
@@ -74,7 +65,6 @@ impl LinkTarget {
     }
 }
 
-/// `elsewhere`: the files are on a host this client is not on.
 pub(super) fn resolve_link(url: &str, base_dir: Option<&Path>, elsewhere: bool) -> LinkTarget {
     if let Some(anchor) = url.strip_prefix(THREAD_SCHEME) {
         let (thread_id, position) = match anchor.split_once('#') {
@@ -163,7 +153,6 @@ fn file_url_path(url: &str, elsewhere: bool) -> Option<PathBuf> {
             Some(host) if !host.eq_ignore_ascii_case("localhost") => format!("//{host}{path}"),
             _ => path.into_owned(),
         };
-        // `file:///C:/app` names `C:/app`.
         match path.strip_prefix('/') {
             Some(drive) if crate::remote::windows_drive_path(drive) => drive.to_owned(),
             _ => path,
@@ -207,7 +196,6 @@ fn strip_line_suffix(path: &str) -> Option<String> {
 
 fn strip_line_fragment(path: &str) -> Option<String> {
     let (without_fragment, lines) = path.rsplit_once("#L")?;
-    // `#L12`, or the range `#L12-L24` or `#L12-24`.
     let (first, last) = match lines.split_once('-') {
         Some((first, last)) => (first, Some(last.strip_prefix('L').unwrap_or(last))),
         None => (lines, None),
@@ -291,7 +279,6 @@ mod tests {
                 "{target}"
             );
         }
-        // A host elsewhere: none of these is on this client to be found.
         for (target, path) in [
             ("/srv/app/out/report.pdf", "/srv/app/out/report.pdf"),
             ("/srv/app/src/lib.rs:42:7", "/srv/app/src/lib.rs"),

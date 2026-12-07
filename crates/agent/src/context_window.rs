@@ -9,7 +9,6 @@ use crate::{OptionDescriptor, OptionSelection};
 
 pub const OPTION_ID: &str = "contextWindow";
 
-/// Parse a context-window value (`200k`, `1m`, `500000`, `500`) into tokens.
 pub fn parse_tokens(value: &Value) -> Option<u64> {
     let tokens = match value {
         Value::Number(number) => number.as_u64()?,
@@ -42,7 +41,6 @@ pub fn format(tokens: u64) -> String {
     }
 }
 
-/// The context-window selector among a model's descriptors.
 pub fn descriptor(descriptors: &[OptionDescriptor]) -> Option<&OptionDescriptor> {
     descriptors.iter().find(|descriptor| {
         matches!(
@@ -55,9 +53,6 @@ pub fn descriptor(descriptors: &[OptionDescriptor]) -> Option<&OptionDescriptor>
     })
 }
 
-/// The window a session runs at: its `contextWindow` selection, else the
-/// model's default preset. `None` when the model has no selector or the
-/// selector names no default.
 pub fn selected(descriptors: &[OptionDescriptor], selections: &[OptionSelection]) -> Option<u64> {
     selections
         .iter()
@@ -71,8 +66,6 @@ pub fn selected(descriptors: &[OptionDescriptor], selections: &[OptionSelection]
         })
 }
 
-/// The largest preset of the model's selector: the window it can launch with,
-/// which caps a custom size.
 pub fn largest(descriptors: &[OptionDescriptor]) -> Option<u64> {
     match descriptor(descriptors)? {
         OptionDescriptor::Select { options, .. } => options

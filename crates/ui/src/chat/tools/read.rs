@@ -1,6 +1,3 @@
-//! The read window: the file and the lines read, numbered and highlighted
-//! as the file's language, or the image read.
-
 use crate::scroll::AutoscrollTarget as _;
 use std::sync::Arc;
 
@@ -42,8 +39,6 @@ struct Read<'a> {
 }
 
 impl Read<'_> {
-    /// The lines read, numbered from the line the harness said the read
-    /// began at.
     fn lines<'o>(&self, output: &'o str) -> Vec<(Option<u64>, &'o str)> {
         output
             .lines()
@@ -52,7 +47,6 @@ impl Read<'_> {
             .collect()
     }
 
-    /// The lines read, when the harness said where the read began.
     fn range(&self, call: &Call<'_>) -> Option<String> {
         let first = self.first_line?;
         let output = call
@@ -106,15 +100,11 @@ impl ToolView for Read<'_> {
     }
 }
 
-/// The lines a read window shows, numbered and highlighted.
 struct ShownLines {
     highlighted: Arc<crate::highlight::HighlightedSource>,
     numbers: SharedString,
-    /// More lines than the first few, so the window folds them.
     folds: bool,
-    /// The lines the window leaves out.
     hidden: usize,
-    /// Opened, the lines past the most it shows.
     beyond: Option<usize>,
 }
 
@@ -127,12 +117,10 @@ impl ShownLines {
     ) -> Self {
         let total = lines.len();
         let limit = Bound::HEAD.head;
-        // Hiding two lines behind a control saves nothing.
         let folds = total > limit + 2;
         let shown = if !folds {
             lines
         } else if open {
-            // Opened, a read lays out at most this many lines every frame.
             &lines[..total.min(MAX_OPEN_LINES)]
         } else {
             &lines[..limit]

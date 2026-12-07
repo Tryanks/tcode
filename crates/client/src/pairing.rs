@@ -13,52 +13,38 @@ use url::Url;
 /// worked last.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairedHost {
-    /// The machine's `EndpointId`.
     pub host_id: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_name: Option<String>,
-    /// The Traverse instances the machine publishes to, as its invitation
-    /// listed them; see [`PairInvite::traverse`]. Records written while this
-    /// was one optional value read as the same list.
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
         deserialize_with = "traverse_list"
     )]
     pub traverse: Vec<String>,
-    /// The machine's home relay, if it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<String>,
-    /// Direct `ip:port` addresses the machine was last reachable at.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub addrs: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_connected_unix: Option<u64>,
-    /// The group this machine belongs to, as a machine of the group last
-    /// told this device; its machines are saved beside it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_id: Option<String>,
-    /// The group's name as that machine last reported it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_name: Option<String>,
-    /// What the machine's group calls it, as a machine of the group last
-    /// told this device.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
 }
 
 impl PairedHost {
-    /// What to call the machine: its group's label for it, else its name.
     pub fn title(&self) -> &str {
         self.label.as_deref().unwrap_or(&self.name)
     }
 }
 
-/// `traverse` as a list, or as the single optional value older records
-/// hold: `null` is the official instance, a string that one entry.
 fn traverse_list<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<String>, D::Error> {
@@ -74,24 +60,16 @@ fn traverse_list<'de, D: serde::Deserializer<'de>>(
     })
 }
 
-/// Direct addresses kept per machine.
 pub const MAX_ADDRS: usize = 16;
-/// The `traverse` entry naming the official instance.
 pub const TRAVERSE_OFFICIAL: &str = "official";
-/// The single `traverse` entry of a machine that publishes to no service,
-/// so a device tells it apart from one on the official service and loads no
-/// manifest for it.
 pub const TRAVERSE_OFF: &str = "off";
-/// `traverse` entries a link may carry.
 pub const MAX_TRAVERSE: usize = 8;
-/// The longest link accepted.
 pub const MAX_LINK_LEN: usize = 1024;
 
 /// Why a pairing did not happen. The client words it in the user's
 /// language; only the variants with text carry the transport's own words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PairError {
-    /// Wrong, expired or already used invitation.
     Invalid,
     Disabled,
     Busy,
@@ -100,11 +78,8 @@ pub enum PairError {
     /// No path to the machine opened. The secret was never sent, so the
     /// invitation is still valid.
     Unreachable(String),
-    /// The connection to the machine ended during the exchange.
     Lost(String),
-    /// The machine answered with something other than a pairing reply.
     Protocol(String),
-    /// This device's own identity could not be read.
     Device(String),
     /// This client cannot add machines.
     Unsupported,
@@ -147,7 +122,6 @@ pub fn remember_host(hosts: &mut Vec<PairedHost>, host: PairedHost) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairInvite {
     pub host_id: String,
-    /// [`SECRET_BYTES`] random bytes as unpadded base64url.
     pub secret: String,
     pub space: Option<String>,
     /// A group link names the machine's group; never with `space`.
@@ -163,8 +137,6 @@ pub struct PairInvite {
 }
 
 impl PairInvite {
-    /// The saved record a completed pairing produces, named as the machine
-    /// introduced itself.
     pub fn paired(&self, host_name: String) -> PairedHost {
         PairedHost {
             host_id: self.host_id.clone(),
@@ -238,7 +210,6 @@ pub fn parse_pair_url(value: &str) -> Option<PairInvite> {
             .filter(move |(key, _)| key == name)
             .map(|(_, value)| value.as_str())
     };
-    // A single-valued parameter: `Err` when repeated.
     let field = |name: &'static str| -> Result<Option<String>, ()> {
         let mut values = all(name);
         let first = values.next().map(str::to_owned);
@@ -376,8 +347,6 @@ mod tests {
         assert_eq!(minimal.last_connected_unix, None);
     }
 
-    /// `hosts.json` written while `traverse` held one optional value still
-    /// loads, meaning what it meant then, and is written back as a list.
     #[test]
     fn saved_hosts_from_the_single_traverse_value_load_as_the_list() {
         let load = |traverse: &str| -> PairedHost {
@@ -516,9 +485,7 @@ mod tests {
                 "traverse=https%3A%2F%2Ftraverse.example%2F",
                 "traverse=file%3A%2F%2F%2Ftmp%2Frelays.json",
             ),
-            // `off` stands alone.
             ("traverse=official", "traverse=off"),
-            // Single-valued parameters appear once.
             ("port=5000", "port=5000&port=5000"),
             ("v=3", "v=3&v=3"),
             ("space=shared", "space=shared&space=other"),

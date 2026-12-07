@@ -1,6 +1,3 @@
-//! Projects moving between two machines of a group over real loopback
-//! endpoints, each machine a real host on a store of its own as the binaries
-//! compose it, driven by a client of each.
 use std::path::{Path, PathBuf};
 
 use agent::{AgentEvent, ProviderKind, TurnStatus};
@@ -15,8 +12,6 @@ use tcode_services::store::SessionStore;
 use super::real_group::{Machine, TestDir};
 
 impl Machine {
-    /// The next list of moving projects this machine publishes that `wanted`
-    /// takes.
     fn moves_until(&self, wanted: impl Fn(&[ProjectMoveStatus]) -> bool) -> Vec<ProjectMoveStatus> {
         loop {
             let envelope = self
@@ -31,8 +26,6 @@ impl Machine {
         }
     }
 
-    /// What a client that attaches now, and so saw none of the moves, is told
-    /// first when it subscribes to them.
     fn moves_told_to_a_late_client(&self) -> ProjectMovesState {
         let connection = self.mux.attach(
             tcode_protocol::Principal::Full,
@@ -61,7 +54,6 @@ impl Machine {
         state
     }
 
-    /// The projects and threads this machine lists, archived ones included.
     fn listed(&self) -> (Vec<Project>, Vec<SessionMeta>) {
         self.subscribe(Topic::Index);
         let index = loop {
@@ -121,8 +113,6 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// A project of the desk's: a repository with a change in it, a thread on
-/// its root, one in a Tcode worktree and one archived, each with a turn.
 struct Seeded {
     project: Project,
     threads: Vec<SessionMeta>,
@@ -206,8 +196,6 @@ fn seed(dir: &Path, bulk: usize) -> Seeded {
     }
 }
 
-/// The desk with `seeded`'s project and a laptop that takes projects, in one
-/// group.
 fn desk_and_laptop(desk_dir: &TestDir, laptop_dir: &TestDir) -> (Machine, Machine) {
     let desk = Machine::start(&desk_dir.0, "Desk");
     let laptop = Machine::start(&laptop_dir.0, "Laptop");
@@ -248,11 +236,6 @@ fn rename(id: &str) -> Command {
     }
 }
 
-/// The project moves with every thread: the laptop lists it at the root it
-/// was given with each thread, its history and a `thread_moved` entry, the
-/// worktree thread in a worktree of the laptop's own; the desk lists neither,
-/// says where each thread went, and keeps neither the move's parts nor its
-/// refs.
 #[test]
 fn a_project_moves_with_its_threads_and_the_desk_says_where_they_went() {
     let (desk_dir, laptop_dir) = (TestDir::new("desk"), TestDir::new("laptop"));
@@ -382,7 +365,6 @@ fn laptop_refuses_the_commit(laptop_dir: &TestDir, seeded: &Seeded) -> PathBuf {
     taken
 }
 
-/// The next list in which a move is paused for the laptop's refusal.
 fn refused(desk: &Machine) -> ProjectMoveStatus {
     desk.moves_until(|moves| {
         moves
@@ -456,9 +438,6 @@ fn a_cancelled_move_leaves_both_machines_as_they_were() {
     );
 }
 
-/// A move tried again goes on from the bytes the laptop holds, not from the
-/// start: the laptop here holds half of the code, as an interrupted send
-/// leaves it, and the project arrives whole.
 #[test]
 fn a_move_tried_again_resumes_where_the_laptop_is() {
     let (desk_dir, laptop_dir) = (TestDir::new("desk"), TestDir::new("laptop"));

@@ -2,10 +2,6 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{Command, CommandResponse, EventEnvelope, Query, QueryResponse, Topic};
 
-/// Bound on one encoded network protocol line in either direction. In-process
-/// connections have no frame limit. Network queues admit the largest
-/// single payload — one attachment of [`tcode_core::attachments::MAX_BYTES`]
-/// bytes, base64-encoded — always fits.
 pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,7 +36,6 @@ pub struct ClientMessage {
     pub principal: Option<Principal>,
 }
 
-/// Host-internal: set by transport bridges; absent means the local in-process pipe (Full).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum Principal {
@@ -102,7 +97,6 @@ pub struct Subscription {
     pub after: Option<u64>,
 }
 
-/// Encode one NDJSON record, including its trailing newline.
 pub fn encode_line<T: Serialize>(value: &T) -> Result<String, ProtocolError> {
     serde_json::to_string(value)
         .map(|mut line| {
@@ -123,7 +117,6 @@ pub fn decode_client_line(line: &str) -> Result<ClientMessage, ProtocolError> {
     decode_line(line)
 }
 
-/// Decode one host NDJSON record.
 pub fn decode_host_line(line: &str) -> Result<HostMessage, ProtocolError> {
     decode_line(line)
 }

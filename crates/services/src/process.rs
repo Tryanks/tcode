@@ -35,12 +35,9 @@ pub fn resolve_program<S: AsRef<std::ffi::OsStr>>(program: S) -> std::ffi::OsStr
     }
     agent::find_on_path(name)
         .map(std::ffi::OsString::from)
-        // No match: hand the bare name to the OS and let it report the failure.
         .unwrap_or_else(|| program.to_os_string())
 }
 
-/// A `std::process::Command` with its program resolved through
-/// [`resolve_program`] and started as [`agent::command`] starts it.
 pub fn command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
     agent::command(resolve_program(program))
 }
@@ -53,13 +50,6 @@ pub fn async_command<S: AsRef<std::ffi::OsStr>>(program: S) -> smol::process::Co
     smol::process::Command::from(command(program))
 }
 
-/// Raise this process's soft limit on open files to its hard limit; children
-/// inherit it.
-///
-/// A host holds several descriptors per provider session (stdio pipes and the
-/// loopback MCP connections), and a Finder/Dock launch inherits launchd's soft
-/// limit of 256, which a few dozen sessions exhaust; every later open in the
-/// process then fails with `EMFILE`.
 #[cfg(unix)]
 pub fn raise_open_file_limit() {
     let mut limit = libc::rlimit {

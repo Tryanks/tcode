@@ -1,4 +1,3 @@
-//! The rewind dialog a user message opens, and the divider a rewind leaves.
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -32,19 +31,15 @@ const REMOVED_MAX_HEIGHT: f32 = 320.;
 pub(crate) type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type SelectHandler = Rc<dyn Fn(RewindMode, &mut Window, &mut App)>;
 
-/// What the Harness answered when asked which files a rewind would restore.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PreviewState {
     Checking,
     Ready(RewindPreview),
     Refused(RewindFailure),
-    /// The question did not reach the Harness, or its answer did not come
-    /// back: the client's error.
     Failed(String),
 }
 
 impl PreviewState {
-    /// The Harness found nothing a files restore would change.
     pub(crate) fn finds_no_files(&self) -> bool {
         match self {
             Self::Ready(preview) => preview.files.files.is_empty() && preview.conflicts.is_empty(),
@@ -54,14 +49,11 @@ impl PreviewState {
     }
 }
 
-/// Everything the open panel shows.
 pub(crate) struct Panel {
     pub(crate) target: RewindTarget,
     pub(crate) steer: bool,
-    /// The scopes offered, the file ones gone once a preview found no files.
     pub(crate) choices: Vec<RewindMode>,
     pub(crate) selected: RewindMode,
-    /// The preview of the selected scope, where the Harness has one for it.
     pub(crate) preview: Option<PreviewState>,
     /// File scopes were withdrawn because the preview found no files.
     pub(crate) no_files: bool,
@@ -71,11 +63,8 @@ pub(crate) struct Panel {
 pub(crate) struct PanelActions {
     pub(crate) select: SelectHandler,
     pub(crate) toggle_files: Handler,
-    /// Makes the rewind and closes the dialog.
     pub(crate) confirm: Handler,
-    /// Closes the dialog.
     pub(crate) cancel: Handler,
-    /// The dialog closed by a way of its own.
     pub(crate) closed: Handler,
 }
 
@@ -107,7 +96,6 @@ fn counted(key_one: &str, key: &str, count: usize) -> String {
     }
 }
 
-/// What the rewind will do to the conversation, in the selected scope.
 fn summary(panel: &Panel) -> String {
     let target = &panel.target;
     if !panel.selected.includes_conversation() {
@@ -189,7 +177,6 @@ pub(crate) fn dialog(
         .on_close(move |_, window, cx| closed(window, cx))
 }
 
-/// What the dialog says above its actions.
 fn panel_body(panel: Panel, actions: &PanelActions, compact: bool, cx: &App) -> AnyElement {
     let harness = panel.target.harness.clone();
     let note = |text: String| div().w_full().text_secondary(compact, cx).child(text);
@@ -215,7 +202,6 @@ fn panel_body(panel: Panel, actions: &PanelActions, compact: bool, cx: &App) -> 
             .child(group)
             .into_any_element()
     });
-    // One scope is no choice: it is named, not offered.
     let choices = choices.or_else(|| {
         let mode = panel.selected;
         Some(
@@ -540,8 +526,6 @@ fn preview_block(
     }
 }
 
-/// The way back a divider offers: the undo while the Harness keeps the rewind
-/// undoable, then the branch it left, in a thread of its own.
 pub(crate) enum DividerUndo {
     Available(Handler),
     InProgress,

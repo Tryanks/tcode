@@ -34,11 +34,6 @@ use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
 
-/// The chat an agent opened from what `chat` draws shows beside its thread
-/// (an agent's row in its timeline or its rail): `chat` while it shows a
-/// thread, or for an agent's chat beside its `lead`, the lead's, where the
-/// agent opened takes its place. None in the compact layout, which shows
-/// one thread at a time.
 pub(crate) fn agent_host(
     chat: &WeakEntity<ChatView>,
     lead: Option<&WeakEntity<ChatView>>,
@@ -56,8 +51,6 @@ pub(crate) fn agent_host(
 }
 
 impl ChatView {
-    /// The chat an agent opened from what this view draws over its own
-    /// timeline shows beside its thread: see [`agent_host`].
     pub(super) fn agent_host(&self, cx: &mut Context<Self>) -> Option<Entity<ChatView>> {
         agent_host(
             &cx.entity().downgrade(),
@@ -78,10 +71,8 @@ pub(crate) const SIDE_CONTEXT: &str = "ChatSide";
 /// edge is dragged, and again once the edge is double clicked.
 const SIDE_SHARE: f32 = 1. / 3.;
 
-/// How long the agent takes to slide over the lead, or off it.
 const SLIDE: Duration = Duration::from_millis(250);
 
-/// How long one agent beside the lead takes to cross-fade into another.
 const SWAP: Duration = Duration::from_millis(200);
 
 /// How long what the side header shows only some of the time takes to come
@@ -93,16 +84,12 @@ const SHOW: Duration = Duration::from_millis(200);
 /// takes one: critically damped, so it never passes its place.
 const EXPAND: Duration = Duration::from_millis(400);
 
-/// The response of the same spring as the card shrinks back.
 const EXPAND_BACK: Duration = Duration::from_millis(300);
 
-/// How much of the spring's way is left when the card is there.
 const EXPAND_REST: f32 = 0.001;
 
-/// The share of its way by which the surface is opaque, growing.
 const OPEN_SURFACE: f32 = 0.4;
 
-/// The share of its way over which what it holds fades in, growing.
 const OPEN_CONTENT: (f32, f32) = (0.3, 0.8);
 
 /// The share of its way from which the surface and what it holds fade
@@ -113,22 +100,13 @@ const BACK_FADE: f32 = 0.45;
 /// screen.
 const LEAVE_FADE: Duration = Duration::from_millis(120);
 
-/// The share of a crossing's way at which what the surface holds takes the
-/// size of the new place, and how far in it is then.
 const CROSS_SWAP: f32 = 0.5;
 const CROSS_LOW: f32 = 0.25;
 
-/// The key the agent's surface records where it is drawn under, in the
-/// lead's [`ChatView::side_origins`], so that crossing to the other place
-/// starts from there.
 const SURFACE: &str = "chat-side-surface";
 
-/// The key what the surface holds records where it is laid out under.
 const HELD: &str = "chat-side-held";
 
-/// How far the sheet over the lead is inset from the sides of the lead's
-/// body. At the top it is as far down as the slot, so the card and the sheet
-/// share a top edge, and it ends where the slot does.
 const SHEET_INSET: f32 = 8.;
 
 /// How dark the scrim under the sheet is, as a share of a modal's
@@ -137,48 +115,29 @@ const SHEET_INSET: f32 = 8.;
 /// in is said.
 const SHEET_SCRIM: f32 = 0.15;
 
-/// The widest Back on the sheet gets with the lead's title in it, as the
-/// way back to the lead in an agent's own header is.
 const BACK_WIDEST: f32 = 160.;
 
-/// The grip of the card's edge: the sheet grabber's length, standing.
 const GRIP_LENGTH: f32 = 36.;
 const GRIP_WIDTH: f32 = 4.;
 
-/// Where an agent beside its lead is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SideMode {
-    /// On a card in the side rail's place, right of the lead's column.
     Slot,
-    /// On a sheet raised over the lead's timeline and composer, under the
-    /// lead's header.
     Overlay,
 }
 
-/// An agent's chat hosted by its lead's.
 struct SideHost {
     session_id: String,
-    /// The lead's thread it was opened beside.
     lead: String,
     chat: Entity<ChatView>,
     frame: Entity<super::ChatFrame>,
-    /// Whether the host opened the thread, and so closes it.
     opened: bool,
-    /// What it was opened from, in the lead's [`ChatView::side_origins`],
-    /// which it shrinks back into as it closes.
     origin: Option<SharedString>,
 }
 
-/// The agent's card growing out of what opened it, or shrinking back; or
-/// crossing from where it was drawn to the other place.
 struct Expand {
-    /// Its key in the lead's [`ChatView::side_origins`]; none while it
-    /// crosses from one place to the other.
     origin: Option<SharedString>,
-    /// Where it was last on screen, and the radius of its corners.
     from: Option<(gpui::Bounds<gpui::Pixels>, gpui::Pixels)>,
-    /// Where its frame ends rather than in its place: where it was drawn,
-    /// partway, as it began to leave.
     held: Option<(gpui::Bounds<gpui::Pixels>, gpui::Pixels)>,
     /// Where what it holds stays laid out rather than at its place: the
     /// place it is crossing from, until [`CROSS_SWAP`].
@@ -186,7 +145,6 @@ struct Expand {
     phase: ExpandPhase,
 }
 
-/// How far in the surface and what it holds are.
 #[derive(Clone, Copy)]
 struct Shown {
     surface: f32,
@@ -223,18 +181,19 @@ enum ExpandPhase {
     },
     /// With its origin nowhere on screen as it closed at `at`: fading and
     /// sliding away as it does with no origin.
-    Leaving { at: Instant, shown: Shown },
-    /// Leaving `leaves` for the other place at `at`, as `shown` was then:
-    /// drawn there this once, so where it starts from is where the body's
-    /// layout has it now.
+    Leaving {
+        at: Instant,
+        shown: Shown,
+    },
     Crossing {
         at: Instant,
         shown: Shown,
         leaves: SideMode,
     },
-    /// With motion reduced: the agent fading into the place it is drawn in
-    /// since `at`, an empty surface fading out of `leaves`.
-    Swapping { at: Instant, leaves: SideMode },
+    Swapping {
+        at: Instant,
+        leaves: SideMode,
+    },
 }
 
 /// How much of its way a critically damped spring with gpui-base's
@@ -251,7 +210,6 @@ fn spring_left(elapsed: Duration, response: Duration) -> f32 {
     (1. + t) * (-t).exp()
 }
 
-/// How far `way` is from `from` to `to`, from 0 to 1.
 fn ramp(way: f32, from: f32, to: f32) -> f32 {
     ((way - from) / (to - from)).clamp(0., 1.)
 }
@@ -261,7 +219,6 @@ fn mix(from: f32, to: f32, t: f32) -> f32 {
 }
 
 impl Expand {
-    /// How much of its spring's way it has still to go at `now`.
     fn left(&self, now: Instant) -> f32 {
         match self.phase {
             ExpandPhase::Open { at, .. } => spring_left(now.saturating_duration_since(at), EXPAND),
@@ -317,25 +274,17 @@ impl Expand {
     }
 }
 
-/// What the lead's chat keeps of the agent beside it.
 pub(super) struct Side {
-    /// The agent shown.
     host: Option<SideHost>,
     /// The agent last shown, drawn until it has slid or faded away.
     leaving: Option<SideHost>,
     /// The share of the body the agent's card takes, as its edge was last
     /// dragged; kept by the view only, never saved.
     share: f32,
-    /// Where the agent drawn was last drawn: a leaving one stays there.
     slot: SideMode,
-    /// How wide its card last was beside the lead: with no agent the body
-    /// lays out no width for one, and a card leaving is not measured again.
     width: gpui::Pixels,
     sync_pending: bool,
-    /// The card on its way out of what opened it, or back into it.
     expand: Option<Expand>,
-    /// Keeps Tab within the agent's sheet: the lead's timeline and composer
-    /// under it take no input.
     sheet_trap: gpui::FocusHandle,
 }
 
@@ -365,22 +314,13 @@ impl Render for SideEdgeDrag {
     }
 }
 
-/// One frame of the agent beside the thread: see [`ChatView::render_side`].
 #[derive(Default)]
 pub(super) struct SideFrame {
-    /// Its card in the rail's place, while it is there or on its way in or
-    /// out.
     pub(super) card: Option<AnyElement>,
-    /// Its sheet over the lead, while it is there or on its way in or out.
     sheet: Option<AnyElement>,
-    /// How far onto the lead the sheet has slid, and how far in it is.
     slide: f32,
     opacity: f32,
-    /// The scrim over the lead, while something is over it, which leaves
-    /// the lead inert.
     scrim: Option<gpui::Hsla>,
-    /// How far above the body's bottom the lead's composer card ends, which
-    /// the sheet ends with: see [`super::rail::Slots`].
     below_card: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
 }
 
@@ -396,23 +336,14 @@ struct Morphing {
     surface: f32,
 }
 
-/// This frame of the card's way out of what opened it, or back into it,
-/// or from one place to the other.
 struct ExpandFrame {
-    /// Where it comes from and how far it has grown, while it moves.
     morph: Option<Morphing>,
-    /// How far in what it holds is.
     content: f32,
-    /// How far in the surface is, where this rather than the body's layout
-    /// says.
     presence: Option<f32>,
     /// Whether it leaves as it does with no origin, `presence` of the way
     /// in.
     fading: bool,
-    /// Whether it is on its way from the other place.
     crossing: bool,
-    /// With motion reduced, the place it is fading out of, empty, as it
-    /// fades in where it is drawn.
     swap: Option<SideMode>,
 }
 
@@ -429,17 +360,13 @@ impl Default for ExpandFrame {
     }
 }
 
-/// What makes a chat an agent's shown beside its lead.
 pub(super) struct SideOf {
     lead: WeakEntity<ChatView>,
     lead_session: String,
-    /// Where the lead draws it, which its header follows.
     mode: SideMode,
 }
 
 impl ChatView {
-    /// A chat for `session_id` shown beside `lead`, which hosts it: no
-    /// header of the lead's kind, no terminal drawer, no side of its own.
     fn new_side(
         workspace_store: Entity<WorkspaceStore>,
         window_state: Entity<crate::window_state::WindowState>,
@@ -461,7 +388,6 @@ impl ChatView {
         chat
     }
 
-    /// Whether the view is an agent's shown beside its lead.
     pub(super) fn is_side(&self) -> bool {
         self.side_of.is_some()
     }
@@ -480,7 +406,6 @@ impl ChatView {
         cx.notify();
     }
 
-    /// The drawer goes back to this thread, closing on the agent it showed.
     pub(super) fn close_drawer_agent(&mut self, cx: &mut Context<Self>) {
         if let Some(agent) = self.drawer_agent.take() {
             self.workspace_store.update(cx, |store, cx| {
@@ -490,7 +415,6 @@ impl ChatView {
         }
     }
 
-    /// The agent shown beside the thread.
     pub(crate) fn side_session_id(&self) -> Option<&str> {
         self.side.host.as_ref().map(|host| host.session_id.as_str())
     }
@@ -515,8 +439,6 @@ impl ChatView {
             .filter(|side| side != lead)
     }
 
-    /// Whether the agent hosted, beside the thread it was opened beside, is
-    /// the one [`Self::wanted_side`] names.
     fn side_in_sync(&self, cx: &App) -> bool {
         let hosted = self
             .side
@@ -527,10 +449,6 @@ impl ChatView {
         hosted == self.session_id.as_deref().zip(wanted.as_deref())
     }
 
-    /// Host what the store records beside the thread, once the update
-    /// asking is over: the shell and a pane may be mid-update when a
-    /// thread is bound, and closing the agent asks the shell whether a
-    /// pane shows it.
     pub(super) fn request_side_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.side_of.is_some() || self.side.sync_pending || self.side_in_sync(cx) {
             return;
@@ -554,8 +472,6 @@ impl ChatView {
         let wanted = self.wanted_side(cx);
         let store = self.workspace_store.clone();
         if let Some(host) = self.side.host.take() {
-            // Its diff slides out with it, and the lead's panel takes no
-            // place. The compact layout draws no drawer to slide.
             if self.drawer_agent.as_ref() == Some(&host.session_id) {
                 if self.window_state.read(cx).compact {
                     self.close_drawer_agent(cx);
@@ -623,7 +539,6 @@ impl ChatView {
         cx.notify();
     }
 
-    /// The view goes: so does the agent it hosts, and the one leaving.
     pub(super) fn release_side(&mut self, cx: &mut App) {
         let store = self.workspace_store.clone();
         if let Some(host) = self.side.host.take() {
@@ -635,8 +550,6 @@ impl ChatView {
         }
     }
 
-    /// Where what opens agents beside the thread is drawn by the view
-    /// itself; the timeline's rows record theirs on their own.
     pub(crate) fn side_origins(&self) -> &crate::motion::expand::Origins {
         &self.side_origins
     }
@@ -714,8 +627,6 @@ impl ChatView {
         }
     }
 
-    /// Close the agent beside the thread; the keyboard it had comes back to
-    /// the thread's composer.
     fn close_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(lead) = self.session_id.clone() else {
             return;
@@ -728,9 +639,6 @@ impl ChatView {
         self.workspace_store
             .update(cx, |store, cx| store.set_side_thread(&lead, None, cx));
         self.sync_side(window, cx);
-        // Back into what opened it, where it stays beside the lead to leave,
-        // from where it is: partway from one place to the other, it starts
-        // from there.
         let origin = self
             .side
             .leaving
@@ -769,9 +677,6 @@ impl ChatView {
         }
     }
 
-    /// This frame's agent beside the thread, laid out by the body's layout
-    /// (`self.body`): its card in the rail's place, for the timeline to
-    /// hold, or its sheet over the lead, for [`Self::cover_with_side`].
     pub(super) fn render_side(&mut self, window: &mut Window, cx: &mut Context<Self>) -> SideFrame {
         if self.side_of.is_some() {
             return SideFrame::default();
@@ -804,9 +709,6 @@ impl ChatView {
             };
         }
         let slot = self.side.slot;
-        // gpui-base has no slide-over for one surface replacing another; the
-        // agent's sheet comes in over the lead as the pull request page comes
-        // in over its list (`PullRequestsPanel::render`).
         let over = self.motion.appear(
             "side-overlay",
             open && slot == SideMode::Overlay,
@@ -829,8 +731,6 @@ impl ChatView {
             cx.defer(move |cx| release_side_host(&store, left, cx));
         }
 
-        // Drawn once a frame, in the one place it is: with motion reduced,
-        // the place it fades out of holds an empty surface meanwhile.
         if let Some(host) = &self.side.host {
             host.chat.update(cx, |chat, _| {
                 if let Some(of) = &mut chat.side_of {
@@ -847,8 +747,6 @@ impl ChatView {
         );
         let empty = || div().size_full().into_any_element();
         let morph = expand.morph;
-        // With motion reduced, how far in the surface drawn is, and how far
-        // in the empty one it fades out of.
         let fade = expand.swap.map(|_| expand.presence.unwrap_or(1.));
         let ghost = |place: SideMode| expand.swap == Some(place);
         let card = if slot == SideMode::Slot && (presence > 0. || expand.presence.is_some()) {
@@ -882,7 +780,6 @@ impl ChatView {
             let sheet = self.render_side_sheet(empty(), None, false, cx);
             (Some(sheet), 1., gone, gone)
         } else {
-            // Into the card from the sheet, the scrim goes as it shrinks.
             let dim = match morph {
                 Some(morph) if expand.crossing => 1. - morph.growth,
                 _ => 0.,
@@ -901,10 +798,6 @@ impl ChatView {
         }
     }
 
-    /// Where the body's layout now draws the agent, `mode`, is not where it
-    /// was drawn: it crosses there from where it is on screen. Not on screen
-    /// on the last frame, as on the first frame of a scene, it is drawn
-    /// there at once.
     fn cross_to(&mut self, mode: SideMode, cx: &App) {
         let leaves = self.side.slot;
         let crossing = self
@@ -924,7 +817,6 @@ impl ChatView {
         self.side.expand = Some(Expand {
             origin: None,
             from: None,
-            // Partway somewhere, it starts from where it is.
             held: was.is_some().then_some(drawn),
             laid: was.and_then(|was| was.laid),
             phase: if cx.reduce_motion() {
@@ -939,10 +831,6 @@ impl ChatView {
         });
     }
 
-    /// The card's way out of what opened it or back into it, or from one
-    /// place to the other, this frame: how far it has grown and from where,
-    /// how far in it and what it holds are, and how far in the card is while
-    /// it fades away instead.
     fn step_expand(&mut self, window: &mut Window, cx: &mut Context<Self>) -> ExpandFrame {
         let now = cx.background_executor().now();
         let Some(expand) = &mut self.side.expand else {
@@ -957,7 +845,6 @@ impl ChatView {
         if let Some(from) = on_screen {
             expand.from = Some(from);
         }
-        // Drawn once where it was, it grows from there into the other place.
         if let ExpandPhase::Crossing { at, shown, .. } = expand.phase
             && now > at
         {
@@ -984,8 +871,6 @@ impl ChatView {
             && on_screen.is_none()
         {
             let shown = expand.at(now).1;
-            // Already on its way, it stays where it is rather than going
-            // back to its place to leave.
             if grown < 1. || expand.from.is_some() {
                 expand.held = self.side_origins.resolve(SURFACE);
             }
@@ -994,10 +879,6 @@ impl ChatView {
         let (growth, shown) = expand.at(now);
         let crossing = expand.origin.is_none();
         let left = expand.left(now);
-        // gpui has no way to fade a snapshot, and one `ChatView` is one
-        // layout: a second would lose the first's scroll, folds and built
-        // markdown. So what it holds changes size at the crossing's low
-        // point, rather than the two being drawn across each other.
         if crossing && matches!(expand.phase, ExpandPhase::Open { .. }) && 1. - left >= CROSS_SWAP {
             expand.laid = None;
         }
@@ -1084,9 +965,6 @@ impl ChatView {
         frame
     }
 
-    /// The agent's surface, the card's or the sheet's:
-    /// `content` on its frame, on its way as `morph` says, recording where
-    /// it is drawn while it holds the agent (`live`).
     fn side_surface(
         &self,
         content: AnyElement,
@@ -1123,10 +1001,6 @@ impl ChatView {
         }
     }
 
-    /// The agent's card in the rail's place, `presence` of the way in (or,
-    /// with motion reduced, `fade` of the way, where it stays), holding
-    /// `content`, on its way as `morph` says, its leading edge dragged to
-    /// widen or narrow it.
     fn render_side_card(
         &self,
         content: AnyElement,
@@ -1137,11 +1011,6 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let shown = self.body.side();
-        // gpui-base's resize handle straddles the leading edge of what holds
-        // it; held by nothing as wide, it straddles the middle of the gap
-        // left of the card, which the drag measures the card's width from.
-        // gpui-base's band also occludes the wheel, which has no way past it
-        // to the lead's timeline under the gap, so the band hands it on.
         let edge = (shown && morph.is_none() && live).then(|| {
             let motion = self.motion.clone();
             let lead = cx.entity_id();
@@ -1202,10 +1071,6 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// The agent's sheet over the lead, holding `content`, on its way as
-    /// `morph` says: inset from the lead's body at its sides, from the
-    /// header's bottom edge down to the bottom of the lead's composer card,
-    /// which [`super::rail::Slots`] lays it out to.
     fn render_side_sheet(
         &self,
         content: AnyElement,
@@ -1229,10 +1094,6 @@ impl ChatView {
         }
     }
 
-    /// `main`, the thread's timeline, deliveries and composer, under the
-    /// agent's sheet over it in `side`, and the scrim that dims it under
-    /// the sheet. Always the same elements around `main`, so it keeps its
-    /// place in the tree as an agent comes and goes.
     pub(super) fn cover_with_side(&self, main: AnyElement, side: SideFrame) -> AnyElement {
         if self.side_of.is_some() {
             return main;
@@ -1250,8 +1111,6 @@ impl ChatView {
             .size_full()
             .overflow_hidden()
             .child(div().absolute().inset_0().child(main))
-            // The lead under the sheet takes no input: the scrim is not a
-            // way to close it either.
             .when_some(scrim, |body, scrim| {
                 body.child(div().absolute().inset_0().bg(scrim).occlude())
             })
@@ -1270,7 +1129,6 @@ impl ChatView {
                         }),
                 )
             })
-            // Neither takes input while the sheet slides over the lead.
             .when(slide > 0. && slide < 1., |body| {
                 body.child(div().absolute().inset_0().occlude())
             })
@@ -1303,11 +1161,6 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// An agent's own header beside its lead: Back at its start, naming the
-    /// thread it goes back to, on the sheet over the lead and wherever the
-    /// agent is one of another agent's; a badge saying this is an agent of
-    /// the lead's on the sheet; its state and title; and Close at its end
-    /// on the card beside the lead and wherever Back does not close it.
     pub(super) fn render_side_header(
         &self,
         window: &mut Window,
@@ -1315,8 +1168,6 @@ impl ChatView {
     ) -> Option<AnyElement> {
         let of = self.side_of.as_ref()?;
         let session = self.session_id.clone()?;
-        // An agent another agent dispatched goes back to that one, beside
-        // the same lead; one of the lead's own goes back to the lead.
         let (heading, title, up, up_title) = {
             let store = self.workspace_store.read(cx);
             let parent = store
@@ -1355,9 +1206,6 @@ impl ChatView {
                 None => close(event, window, cx),
             }
         };
-        // Back and the badge on the sheet over the lead, Close on the card
-        // beside it: one folds out as the other folds in when the body
-        // crosses between. An agent of an agent's keeps both ways out.
         let on_sheet = of.mode == SideMode::Overlay;
         let nested = up.is_some();
         let back = self
@@ -1376,8 +1224,6 @@ impl ChatView {
                 }
                 .into_owned()
                 .into();
-                // The parent's title fades rather than pushing the agent's
-                // out of the header.
                 let label = up_title.clone().map(|title| {
                     div()
                         .debug_selector(|| "side-back-title".into())
@@ -1385,8 +1231,6 @@ impl ChatView {
                         .overflow_hidden()
                         .child(crate::widgets::fade_text(title))
                 });
-                // A button keeps its own width in a row; the box around it
-                // lets the header shrink it.
                 shown.fold_across(
                     div().min_w_0().child(
                         Button::new("side-back")
@@ -1459,13 +1303,6 @@ impl ChatView {
     }
 }
 
-/// What the edge of the agent's card paints in the gap left of the card: no
-/// line, for the gap is the divider, and a short pill centred in it, fading
-/// in while the pointer is on the edge and firming while it holds it.
-///
-/// gpui-base's handle paints a hairline in the middle of its band; its
-/// appearance is the caller's to replace, and this is laid out in that
-/// one-pixel middle, centred on its leading side.
 fn side_grip(
     motion: &Owned,
     handle: &ResizeHandleContext,
@@ -1496,7 +1333,6 @@ fn side_grip(
         .into_any_element()
 }
 
-/// Close `host`'s thread if the host opened it and no pane shows it now.
 fn close_side_thread(store: &Entity<WorkspaceStore>, host: &SideHost, cx: &mut App) {
     if host.opened
         && store.read(cx).is_thread_open(&host.session_id)
@@ -1506,7 +1342,6 @@ fn close_side_thread(store: &Entity<WorkspaceStore>, host: &SideHost, cx: &mut A
     }
 }
 
-/// Let go of `host`'s lease; its chat goes with it.
 fn release_side_host(store: &Entity<WorkspaceStore>, host: SideHost, cx: &mut App) {
     store.update(cx, |store, cx| store.release_timeline(&host.session_id, cx));
 }

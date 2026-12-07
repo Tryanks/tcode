@@ -1,7 +1,3 @@
-//! Wire-level ACP model/option setup and live `ApplySettings`
-//! tests using this `harness = false` binary as the subprocess agent so
-//! `libtest` writes nothing to its JSON-RPC stdout.
-
 use std::io::{BufRead as _, BufReader, Write as _};
 
 use agent::{
@@ -305,8 +301,6 @@ fn establish_applies_model_and_options_and_leaves_the_model_to_the_model_picker(
         ],
     );
 
-    // initialize, session/new, set_config_option(model), set_config_option(effort),
-    // set_config_option(web_search), set_mode(auto).
     let requests = read_requests(&mut wire, 6);
     assert_eq!(requests[0]["method"], "initialize");
     assert_eq!(requests[1]["method"], "session/new");
@@ -413,9 +407,6 @@ fn stale_model_at_establish_warns_and_carries_on() {
     drop(handle);
 }
 
-/// `SessionCommand::ApplySettings` applies live model, config-option and mode
-/// changes over `session/set_config_option` / `session/set_mode`, and reports
-/// `SettingsApplied { applied: false }` with a warning when rejected.
 fn apply_settings_updates_model_options_and_mode_live() {
     let (handle, processes, mut wire) = spawn_session(None, Vec::new());
     let _startup = read_requests(&mut wire, 2);

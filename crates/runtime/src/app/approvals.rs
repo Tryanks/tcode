@@ -1,7 +1,6 @@
 use super::*;
 
 impl AppState {
-    /// Apply the approval-state transition carried by a canonical provider event.
     pub(super) fn record_approval_event(&mut self, session_id: &str, event: &AgentEvent) {
         match event {
             AgentEvent::ApprovalRequested(request) => {
@@ -38,8 +37,6 @@ impl AppState {
         }
     }
 
-    /// A request `child_id` put to its lead in a callback has left the host:
-    /// the lead's log records how, for its card of the callback.
     pub(super) fn record_child_request_settled(
         &mut self,
         child_id: &str,
@@ -76,8 +73,6 @@ impl AppState {
         );
     }
 
-    /// The settlement of `child_id`'s pending approval `request_id` by
-    /// `decision`, naming the option it chose.
     pub(super) fn approval_answer(
         &self,
         child_id: &str,
@@ -99,8 +94,6 @@ impl AppState {
         }
     }
 
-    /// Send a response to any resident session and clear the same request from
-    /// the host authority once the provider command has accepted it.
     pub(super) fn respond_session_approval(
         &mut self,
         session_id: &str,

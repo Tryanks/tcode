@@ -5,7 +5,6 @@ use gpui::{
 
 use crate::icon::{Icon, IconName};
 
-/// How long a disclosure takes to fold open or shut, and its chevron to turn.
 const FOLD: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// A disclosure's section: its content grows open and shrinks shut through
@@ -46,8 +45,6 @@ impl Collapsible {
         self
     }
 
-    /// The section with its fold kept by `motion`, under its id, so it
-    /// carries on folding when its view is drawn under a new parent.
     pub(crate) fn motion(mut self, motion: &crate::motion::owned::Owned) -> Self {
         self.motion = Some(motion.clone());
         self
@@ -77,8 +74,6 @@ impl RenderOnce for Collapsible {
     }
 }
 
-/// A disclosure chevron: it points right while its section is shut and turns
-/// to point down as the section opens.
 #[derive(IntoElement)]
 pub struct Chevron {
     id: ElementId,
@@ -99,14 +94,11 @@ impl Chevron {
         }
     }
 
-    /// The chevron with its turn kept by `motion`, under its id, so it
-    /// carries on turning when its view is drawn under a new parent.
     pub(crate) fn owned(mut self, motion: &crate::motion::owned::Owned) -> Self {
         self.motion = Some(motion.clone());
         self
     }
 
-    /// [`Self::icon`] with its turn kept by `motion`; see [`Self::owned`].
     pub(crate) fn owned_icon(
         motion: &crate::motion::owned::Owned,
         id: impl Into<ElementId>,
@@ -117,8 +109,6 @@ impl Chevron {
         Self::new(id, open).owned(motion).turned(window, cx)
     }
 
-    /// The chevron's icon as it stands this frame, for a control that draws
-    /// its own icon (a button's).
     pub fn icon(id: impl Into<ElementId>, open: bool, window: &mut Window, cx: &mut App) -> Icon {
         Self::new(id, open).turned(window, cx)
     }

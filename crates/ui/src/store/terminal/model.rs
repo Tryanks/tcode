@@ -1,10 +1,3 @@
-//! The client's replicated terminal grid.
-//!
-//! The host owns the emulator; this owns everything that is genuinely local to
-//! one viewer: the scroll offset, the selection, and link hit-testing. It
-//! parses nothing, so a desktop window and a phone attached to the same host
-//! render the same grid by construction.
-
 use tcode_protocol::terminal::{
     CellWidth, CursorShape, KeyboardModes, TerminalCell, TerminalClipboard, TerminalDelta,
     TerminalFrame, TerminalMode, TerminalRow, TerminalStyle,
@@ -30,11 +23,8 @@ pub struct HyperlinkMatch {
     pub end: (usize, usize),
 }
 
-/// Word characters follow alacritty's default separator set.
 const WORD_DELIMITERS: &str = " \t,│`|:\"'()[]{}<>";
 
-/// Characters an unlinked URL may not contain, matching the pattern rio's own
-/// grid search uses.
 fn url_char(ch: char) -> bool {
     !ch.is_control()
         && !ch.is_whitespace()
@@ -87,16 +77,11 @@ struct SelectionRange {
 
 pub struct TerminalModel {
     frame: TerminalFrame,
-    /// Rows scrolled back from the bottom. Always 0 on the alternate screen,
-    /// which has no scrollback.
     display_offset: usize,
     selection: Option<Selection>,
-    /// Screen rows whose content changed since the renderer last read them.
     damage: Vec<bool>,
     /// Set when the whole grid must be re-laid out (resize, scroll, selection).
     full_damage: bool,
-    /// Rows the screen moved up since the renderer last read it; `damage`
-    /// is already relative to where they moved.
     scrolled: usize,
     bell: bool,
     clipboard: Option<TerminalClipboard>,
@@ -137,8 +122,6 @@ impl TerminalModel {
         if resized {
             self.damage = vec![true; usize::from(self.frame.rows)];
             self.full_damage = true;
-            // Row content moves under a scrolled viewport on reflow; the safe
-            // reading position is the live one.
             self.display_offset = 0;
             self.selection = None;
         } else {
@@ -160,8 +143,6 @@ impl TerminalModel {
                 }
             }
         }
-        // Output that scrolls the grid slides a scrolled-back viewport with it,
-        // so the reader keeps looking at the same content.
         if self.display_offset > 0
             && let Some(appended) = delta_history_len(delta)
         {
@@ -169,8 +150,6 @@ impl TerminalModel {
             self.display_offset = (self.display_offset + appended).min(capped);
             self.full_damage = true;
         }
-        // Scrolled back, the rows shown are read from the scrollback, which
-        // the screen's moves do not describe.
         if self.display_offset > 0 && (evicted > 0 || delta.scrolled > 0) {
             self.full_damage = true;
         }
@@ -184,7 +163,6 @@ impl TerminalModel {
         self.fallback_title = title;
     }
 
-    /// Consume the bell and OSC 52 notices raised since the last read.
     pub fn take_notices(&mut self) -> (bool, Option<TerminalClipboard>) {
         (std::mem::take(&mut self.bell), self.clipboard.take())
     }
@@ -245,13 +223,10 @@ impl TerminalModel {
         self.full_damage
     }
 
-    /// The rows the screen moved up since the renderer last read it: what
-    /// it laid out for a row now belongs this many rows higher.
     pub fn scrolled_rows(&self) -> usize {
         self.scrolled
     }
 
-    /// Called by the renderer once it has consumed the current damage.
     pub fn clear_damage(&mut self) {
         self.full_damage = false;
         self.scrolled = 0;
@@ -271,7 +246,6 @@ impl TerminalModel {
         self.frame.history.len() + self.frame.visible.len()
     }
 
-    /// The absolute line index shown at screen row `row`.
     fn line_index(&self, row: usize) -> usize {
         self.frame.history.len() - self.display_offset + row
     }
@@ -315,11 +289,7 @@ impl TerminalModel {
         self.frame.cursor.is_some_and(|cursor| cursor.blinking)
     }
 
-    // -- viewport -----------------------------------------------------------
-
     pub fn scroll(&mut self, lines: i32) {
-        // The alternate screen is not backed by scrollback; rio ignores scroll
-        // there and so does every other terminal.
         if self.mode().contains(TerminalMode::ALT_SCREEN) {
             return;
         }
@@ -331,8 +301,6 @@ impl TerminalModel {
         }
     }
 
-    /// Local behaviour that accompanies typing: return to the live viewport and
-    /// drop the selection. The bytes themselves still go to the host.
     pub fn prepare_input(&mut self) {
         if self.display_offset != 0 || self.selection.is_some() {
             self.display_offset = 0;
@@ -340,8 +308,6 @@ impl TerminalModel {
             self.full_damage = true;
         }
     }
-
-    // -- selection ----------------------------------------------------------
 
     fn anchor(&self, point: (usize, usize)) -> Anchor {
         Anchor {
@@ -532,7 +498,6 @@ impl TerminalModel {
         if in_range(&range, point) {
             return true;
         }
-        // The reserved half of a wide character follows its partner.
         col > 0
             && self
                 .cell(row, col)
@@ -546,8 +511,6 @@ impl TerminalModel {
             )
     }
 
-    /// The selected text plus the 1-based line span it covers within the
-    /// retained buffer, matching what the composer's terminal chip shows.
     pub fn selected_text(&self) -> Option<(usize, usize, String)> {
         let range = self.range()?;
         let start_line =
@@ -582,7 +545,6 @@ impl TerminalModel {
                 }
             }
             text.push_str(line.trim_end());
-            // A wrapped row continues the same logical line.
             if index != end_line && !row.wrapped {
                 text.push('\n');
             }
@@ -590,8 +552,6 @@ impl TerminalModel {
         let text = text.trim_matches('\n').to_string();
         (!text.is_empty()).then_some((start_line + 1, end_line + 1, text))
     }
-
-    // -- hyperlinks ---------------------------------------------------------
 
     pub fn hyperlink_at(&self, row: usize, col: usize) -> Option<HyperlinkMatch> {
         let cell = self.cell(row, col)?;
@@ -635,8 +595,6 @@ impl TerminalModel {
         }
     }
 
-    /// Match an unlinked URL inside the logical (wrap-joined) line under the
-    /// point, mirroring the grid search rio ran on the client's own emulator.
     fn url_at(&self, row: usize, col: usize) -> Option<HyperlinkMatch> {
         let mut first = row;
         while first > 0 && self.row_wrapped(first - 1) {
@@ -747,7 +705,6 @@ fn in_range(range: &SelectionRange, point: Anchor) -> bool {
 fn delta_history_len(delta: &TerminalDelta) -> Option<usize> {
     match delta.history.as_ref()? {
         tcode_protocol::terminal::TerminalHistoryUpdate::Appended(rows) => Some(rows.len()),
-        // A republished ring is not a scroll: the viewport keeps its offset.
         tcode_protocol::terminal::TerminalHistoryUpdate::Replaced(_) => None,
     }
 }

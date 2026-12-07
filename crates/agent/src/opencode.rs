@@ -44,13 +44,10 @@ pub fn data_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
 const PERMISSION_MODE: &str = "permission_mode";
 const EFFORT: &str = crate::EFFORT_OPTION_ID;
 const AGENT: &str = "agent";
-/// Tcode's entry among the session's API-managed instructions.
 const INSTRUCTIONS_KEY: &str = "tcode";
 /// How long a model listing, which no one can stop, may take: a first start
 /// migrates OpenCode's database before the server listens.
 const LISTING_TIMEOUT: Duration = Duration::from_secs(60);
-/// The server streams no shell output; its own clients poll the shell's
-/// output route while the command runs.
 const SHELL_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
@@ -91,7 +88,6 @@ pub async fn list_models(
     });
     future::or(listing, async {
         smol::Timer::after(LISTING_TIMEOUT).await;
-        // Its server killed, the listing's wait ends with it.
         processes.stop();
         Err(AgentError::Provider(format!(
             "OpenCode did not list its models within {} s",
@@ -220,10 +216,8 @@ async fn run_actor(
     actor::run(actor, &commands).await;
 }
 
-/// What the actor needs from a created, resumed or forked session.
 struct SessionSetup {
     session_id: String,
-    /// Requests addressed to the session's own location.
     http: Http,
     model: Option<ModelRef>,
     agent: Option<String>,
@@ -231,7 +225,6 @@ struct SessionSetup {
     commands: Vec<ProviderCommand>,
     context_windows: HashMap<String, u64>,
     mcp_servers: Vec<String>,
-    /// The reads that failed, for the session to report once it starts.
     warnings: Vec<String>,
 }
 
@@ -295,8 +288,6 @@ fn open_session(http: &Http, opts: &SessionOptions) -> Result<SessionSetup, Agen
     {
         Some(directory) => {
             let directory = Path::new(directory);
-            // The thread moved while no server ran: the session goes there now, and
-            // its `session.moved` takes the requests along.
             if resumed.is_some() && !same_directory(directory, &opts.cwd) {
                 http.post_empty(
                     &format!("/api/session/{session_id}/move"),
@@ -319,8 +310,6 @@ fn open_session(http: &Http, opts: &SessionOptions) -> Result<SessionSetup, Agen
         model = Some(requested);
     }
     if model.is_none() {
-        // A session without its own model runs on the server default; knowing
-        // it lets a per-turn variant be applied to it.
         model = optional(
             http.get("/api/model/default")
                 .map(|default| ModelRef::from_wire(&default["data"])),
@@ -369,8 +358,6 @@ fn open_session(http: &Http, opts: &SessionOptions) -> Result<SessionSetup, Agen
     })
 }
 
-/// A read the session runs without: its failure is told, and the session
-/// starts as if it had read nothing.
 fn optional<T: Default>(read: Result<T, AgentError>, what: &str, warnings: &mut Vec<String>) -> T {
     read.unwrap_or_else(|err| {
         warnings.push(read_failure(what, &err));
@@ -390,7 +377,6 @@ struct ModelRef {
 }
 
 impl ModelRef {
-    /// Tcode's model id, `provider/model`.
     fn parse(model: &str) -> Option<Self> {
         let (provider, id) = model
             .split_once('/')
@@ -430,8 +416,6 @@ struct AgentInfo {
     description: Option<String>,
 }
 
-/// The primary agents a user can select for a session; subagents and the
-/// hidden system agents (title, compaction, summary) are not choices.
 fn map_agents(agents: &Value) -> Vec<AgentInfo> {
     agents
         .as_array()
@@ -449,7 +433,6 @@ fn map_agents(agents: &Value) -> Vec<AgentInfo> {
         .collect()
 }
 
-/// The MCP servers configured for the session's location, Tcode's included.
 fn mcp_servers(http: &Http) -> Result<Vec<String>, AgentError> {
     Ok(http.get("/api/mcp")?["data"]
         .as_array()
@@ -477,7 +460,6 @@ fn discover_commands(http: &Http) -> Result<Vec<ProviderCommand>, AgentError> {
             })
         })
         .collect();
-    // A skill is invoked by its id; its display name may contain spaces.
     commands.extend(listed("/api/skill")?.iter().filter_map(|skill| {
         let id = skill["id"].as_str()?.trim();
         (!id.is_empty()).then(|| ProviderCommand {
@@ -523,7 +505,6 @@ fn wait_for_plugins(http: &Http, events: &Receiver<Transport>) -> Result<(), Age
     }
 }
 
-/// The models the location `http` addresses offers, and which is its default.
 fn read_models(http: &Http) -> Result<Vec<ModelSpec>, AgentError> {
     let models = http.get("/api/model")?;
     let default = http.get("/api/model/default")?;
@@ -615,7 +596,6 @@ struct OpenCodeActor {
     server: Server,
     http: Http,
     transport: Receiver<Transport>,
-    /// Shell output pollers feed the same queue as the event stream.
     transport_tx: Sender<Transport>,
     events: Sender<AgentEvent>,
     mapper: Mapper,
@@ -631,21 +611,15 @@ struct OpenCodeActor {
     /// Pending permission request id → the session that asked.
     permissions: HashMap<String, String>,
     forms: HashMap<String, PendingForm>,
-    /// Inbox id of a steer → the runtime's steer request id.
     steers: HashMap<String, String>,
-    /// Inbox ids of the turns Tcode sent; each is a revert boundary.
     prompts: HashSet<String>,
     shell_polls: HashMap<String, Arc<ShellPoll>>,
-    /// The background work as last listed.
     background: Vec<BackgroundTask>,
 }
 
-/// What the actor tells the thread polling a shell's output.
 #[derive(Default)]
 struct ShellPoll {
-    /// The call ended with its output: nothing more is read.
     stop: AtomicBool,
-    /// The shell exited: what is left of its output is read, then nothing.
     exited: AtomicBool,
 }
 
@@ -694,7 +668,6 @@ impl SessionActor for OpenCodeActor {
                 attachments,
             } => {
                 if self.mapper.active_turn.is_none() {
-                    // No running turn to fold it into; the runtime sends it as one.
                     self.events
                         .emit(AgentEvent::SteerRejected { request_id })
                         .await;
@@ -839,8 +812,6 @@ impl OpenCodeActor {
         format!("/api/session/{}/{route}", self.mapper.root)
     }
 
-    /// Lists the background work again when it changed; a piece started when
-    /// it was first listed.
     async fn list_background(&mut self) {
         let now = crate::now_unix_millis();
         let tasks: Vec<BackgroundTask> = self
@@ -1188,8 +1159,6 @@ impl OpenCodeActor {
             .http
             .get(&self.session_path(&format!("message/{checkpoint_id}")))
             .map_err(rewind_failure)?;
-        // A staging over a staged revert moves its boundary, and clearing it
-        // would bring back both cuts, which no undo of the later one shows.
         let staged_before = self.staged_revert()?.is_some();
         let revert = self
             .http
@@ -1215,7 +1184,6 @@ impl OpenCodeActor {
         })
     }
 
-    /// The message the session's staged revert hides from, if one is staged.
     fn staged_revert(&self) -> Result<Option<String>, RewindFailure> {
         let session = self
             .http
@@ -1227,8 +1195,6 @@ impl OpenCodeActor {
             .map(str::to_owned))
     }
 
-    /// Interrupt the turn that runs and take its events up to its end, so the
-    /// rewind's answer follows the turn's.
     async fn finish_running_turn(&mut self) -> Result<(), RewindFailure> {
         if self.mapper.active_turn.is_none() {
             return Ok(());
@@ -1248,11 +1214,8 @@ impl OpenCodeActor {
         Ok(())
     }
 
-    /// Clear the staged revert the rewind to `checkpoint_id` left, which puts
-    /// back what it hid and the files it reverted.
     fn undo_rewind(&mut self, checkpoint_id: &str) -> Result<(), RewindFailure> {
         if self.staged_revert()?.as_deref() != Some(checkpoint_id) {
-            // A prompt or a compaction committed it.
             return Err(RewindFailure::new(
                 RewindFailureReason::Expired,
                 "OpenCode has no staged revert at this message".to_owned(),
@@ -1343,7 +1306,6 @@ impl OpenCodeActor {
                 }
             }
             "session.step.started" if data["sessionID"] == self.mapper.root.as_str() => {
-                // A session without an agent of its own runs the configured default.
                 let agent = data["agent"].as_str().map(str::to_owned);
                 let variant = ModelRef::from_wire(&data["model"]).and_then(|model| model.variant);
                 if (agent.is_some() && agent != self.agent) || variant != self.reported_variant {
@@ -1420,7 +1382,6 @@ impl OpenCodeActor {
                     poll.exited.store(true, Ordering::Relaxed);
                 }
             }
-            // Removing a running shell ends it as `killed` (`shell.ts`).
             Action::RemoveShell {
                 shell_id,
                 directory,
@@ -1437,8 +1398,6 @@ impl OpenCodeActor {
                         .await;
                 }
             }
-            // An interrupted subagent reports itself `cancelled`
-            // (`execution.ts`).
             Action::InterruptSession { session_id } => {
                 let message = match self
                     .http
@@ -1564,7 +1523,6 @@ impl OpenCodeActor {
             id: request_id.to_owned(),
             turn_id: self.mapper.active_turn.clone(),
             parent_item_id,
-            // A tool's message is already its detail.
             reason: (!matches!(kind, ApprovalKind::ToolUse { .. }))
                 .then(|| data["message"].as_str())
                 .flatten()
@@ -1645,9 +1603,6 @@ impl OpenCodeActor {
     }
 }
 
-/// `POST /session/{id}/move` to `directory` with `queue` delivery: a running
-/// execution finishes where it is, and the prompt sent next waits behind the
-/// move in the inbox. `steer` would move the session in the middle of a turn.
 fn move_body(directory: &Path) -> Value {
     json!({ "directory": directory.to_string_lossy(), "delivery": "queue" })
 }
@@ -1714,7 +1669,6 @@ fn rewind_failure(error: AgentError) -> RewindFailure {
     RewindFailure::new(reason, detail)
 }
 
-/// The files a staged revert restored (`Session.Revert.files`).
 fn reverted_files(files: &Value) -> RewindFiles {
     RewindFiles {
         files: files
@@ -1733,8 +1687,6 @@ fn reverted_files(files: &Value) -> RewindFiles {
     }
 }
 
-/// The prompt's images that are local files: the composer takes images
-/// alone, and an inline (`data:`) one has no path to hand it.
 fn local_attachments(files: &Value) -> Vec<String> {
     files
         .as_array()
@@ -1794,7 +1746,6 @@ fn form_question(field: &Value) -> Option<UserInputQuestion> {
     })
 }
 
-/// Converts the composer's answers, keyed by field key, to each field's type.
 fn form_answer(fields: &[(String, String)], answers: &Map<String, Value>) -> Map<String, Value> {
     fields
         .iter()
@@ -1805,7 +1756,6 @@ fn form_answer(fields: &[(String, String)], answers: &Map<String, Value>) -> Map
                 Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
                 _ => Vec::new(),
             };
-            // A field left empty is left out of the answer, not sent empty.
             if texts.iter().all(|text| text.is_empty()) {
                 return None;
             }
@@ -1838,7 +1788,6 @@ fn poll_shell_output(
         // Read before asking: once the shell has exited, its output is whole.
         let exited = poll.exited.load(Ordering::Relaxed);
         let Ok(page) = http.get(&format!("/api/shell/{shell_id}/output?cursor={cursor}")) else {
-            // The server drops a shell once its command is settled.
             break;
         };
         let page = &page["data"];
@@ -1854,7 +1803,6 @@ fn poll_shell_output(
         }
         cursor = page["cursor"].as_u64().unwrap_or(cursor);
         if exited {
-            // A page holds at most 64 KiB; `size` is all there is to read.
             if page["size"].as_u64().is_none_or(|size| cursor >= size) {
                 break;
             }
@@ -1867,7 +1815,6 @@ fn poll_shell_output(
     });
 }
 
-/// Side effects the actor performs for the mapper.
 #[derive(Debug, PartialEq)]
 enum Action {
     PollShell {
@@ -1878,16 +1825,13 @@ enum Action {
     StopShell {
         item_id: String,
     },
-    /// The shell exited: its poll reads the rest and ends.
     DrainShell {
         item_id: String,
     },
-    /// Stop a shell in the background, in the location it runs in.
     RemoveShell {
         shell_id: String,
         directory: Option<String>,
     },
-    /// Stop a subagent in the background.
     InterruptSession {
         session_id: String,
     },
@@ -1910,23 +1854,16 @@ struct Mapped {
     actions: Vec<Action>,
 }
 
-/// One tool call, keyed by its thread item id.
 struct ToolCall {
     name: String,
     input: Value,
     parent_item_id: Option<String>,
     live_output: String,
-    /// The child session a `subagent` call runs, once it reports one.
     child_session: Option<String>,
     child_model: Option<String>,
-    /// The call returned while its work goes on: a subagent settles with its
-    /// report, a command with its shell's exit.
     background: bool,
-    /// The shell a `shell` call runs, once it reports one.
     shell_id: Option<String>,
-    /// The location the shell runs in, as the call reported it.
     shell_directory: Option<String>,
-    /// The shell's output is being polled.
     polling: bool,
     /// How the shell ended, once OpenCode says it exited.
     shell_end: Option<ShellEnd>,
@@ -1942,20 +1879,16 @@ struct Mapper {
     root: String,
     /// The session's MCP servers, whose tools OpenCode names `<server>_<tool>`.
     mcp_servers: Vec<String>,
-    /// Child session → the subagent call that runs it, once known.
     children: HashMap<String, Option<String>>,
     tools: HashMap<String, ToolCall>,
     context_windows: HashMap<String, u64>,
     served_model: Option<String>,
     context_window: Option<u64>,
     active_turn: Option<String>,
-    /// The root's inbox items not yet delivered → whether the item is a move.
     undelivered: HashMap<String, bool>,
     /// Inbox id → a message OpenCode wrote for the model itself, shown once
     /// it is delivered.
     synthetic: HashMap<String, ThreadItem>,
-    /// An execution started for moves alone, which is no turn: its turn id,
-    /// for the turn it starts if it delivers anything else.
     held_turn: Option<String>,
     last_turn: Option<String>,
     turn_usage: Option<TokenUsage>,
@@ -1990,8 +1923,6 @@ impl Mapper {
         }
     }
 
-    /// `Some(parent_item_id)` for this session's own events and those of the
-    /// subagents it spawned (directly or not); `None` for any other session.
     fn scope(&self, session_id: &str) -> Option<Option<String>> {
         if session_id == self.root {
             Some(None)
@@ -2000,8 +1931,6 @@ impl Mapper {
         }
     }
 
-    /// The root's inbox item `inbox_id` was delivered: the turn an execution
-    /// held for moves starts once it delivers something else.
     fn delivered(&mut self, inbox_id: &str) -> Option<AgentEvent> {
         if self.undelivered.remove(inbox_id) == Some(true) {
             return None;
@@ -2028,7 +1957,6 @@ impl Mapper {
             }
             return Ok(mapped);
         }
-        // A shell's events name the shell, not its session.
         if kind == "shell.exited" {
             if let Some(item_id) = data["id"].as_str().and_then(|shell_id| {
                 self.tools
@@ -2107,15 +2035,11 @@ impl Mapper {
                 self.turn_cost = None;
                 self.last_error = None;
                 if self.active_turn.is_none() && self.held_turn.is_none() {
-                    // The event's id, unique across the session's servers, names
-                    // the turn: a counter restarts with every server.
                     let Some(turn_id) = event["id"].as_str().map(str::to_owned) else {
                         return Err("OpenCode started an execution without an event id".into());
                     };
                     self.turn_usage = None;
                     self.turn_failed = false;
-                    // A move delivered on its own runs an execution with no
-                    // prompt and no step.
                     if !self.undelivered.is_empty() && self.undelivered.values().all(|&moves| moves)
                     {
                         self.held_turn = Some(turn_id);
@@ -2492,7 +2416,6 @@ impl Mapper {
             .collect()
     }
 
-    /// The shell's output poll stopped reading.
     fn shell_poll_ended(&mut self, item_id: &str) -> Vec<AgentEvent> {
         let Some(tool) = self.tools.get_mut(item_id) else {
             return Vec::new();
@@ -2563,8 +2486,6 @@ impl Mapper {
             .collect()
     }
 
-    /// The canonical item for a tool call. `result` is the terminal
-    /// success/failure payload (`content`, `metadata`); `error` its message.
     fn tool_item(
         &self,
         item_id: &str,
@@ -2594,7 +2515,6 @@ impl Mapper {
                 exit_code: metadata
                     .and_then(|metadata| metadata["exit"].as_i64())
                     .and_then(|exit| i32::try_from(exit).ok())
-                    // A command in the background has no result but its exit.
                     .or_else(|| tool.shell_end.and_then(|end| end.exit)),
                 status,
             },
@@ -2846,7 +2766,6 @@ fn tool_family(
                     }),
                     Some(lines),
                 ),
-                // A directory's page is what it holds, not a file's lines.
                 Some(Some(Page::Directory(entries))) => (
                     Some(ToolFamily::Search {
                         scope: SearchScope::Entries,
@@ -2872,8 +2791,6 @@ fn tool_family(
                 ),
             }
         }
-        // `grep.ts`: `Found N matches`, then each file's absolute path and
-        // its matches as `  Line N: text`.
         "grep" => (
             Some(ToolFamily::Search {
                 scope: SearchScope::Content,
@@ -2928,8 +2845,6 @@ fn tool_family(
                 .collect();
             (Some(ToolFamily::Question { questions }), output)
         }
-        // `skill.ts`: the skill's `id`, and once loaded its `name` in the
-        // metadata.
         "skill" => match metadata
             .and_then(|metadata| metadata.get("name"))
             .and_then(Value::as_str)
@@ -2943,8 +2858,6 @@ fn tool_family(
             Some(url) => (Some(ToolFamily::Fetch { url, prompt: None }), output),
             None => (None, output),
         },
-        // `websearch.ts`: each page as `## [title](url)`, then when it was
-        // published and what it says.
         "websearch" => match field("query") {
             Some(query) => (
                 Some(ToolFamily::WebSearch {
@@ -2966,7 +2879,6 @@ fn tool_family(
             ),
             None => (None, output),
         },
-        // `glob.ts`: the absolute path of each file it found.
         "glob" => (
             Some(ToolFamily::Search {
                 scope: SearchScope::Files,
@@ -3046,7 +2958,6 @@ fn read_page(text: &str) -> Option<Page<'_>> {
     if note.is_some() {
         rows.pop();
     }
-    // `S-E`, the numbers of the first and last row the page holds.
     let span = |range: &str| -> Option<u64> {
         let (first, last) = range.split_once('-')?;
         let (first, last) = (first.parse::<u64>().ok()?, last.parse::<u64>().ok()?);
@@ -3087,11 +2998,8 @@ fn file_changes(
         return patch_targets(input["patchText"].as_str().unwrap_or_default());
     }
     let Some(path) = input["path"].as_str().map(str::to_owned) else {
-        // The model is still writing the call.
         return Vec::new();
     };
-    // A write reports no diff; when it created the file, its content is the
-    // whole change.
     if name == "write" && text.is_some_and(|text| text.starts_with("Created file")) {
         let content = input["content"].as_str().unwrap_or_default();
         return vec![FileChange {
@@ -3241,7 +3149,6 @@ impl Server {
         };
         let tail = crate::process::StderrTail::default();
         let _ = tail.spawn(stderr, "opencode-stderr", "OpenCode");
-        // `--stdio` announces `{"url": …}` as its first stdout line.
         let (sender, receiver) = std::sync::mpsc::channel();
         let reader = std::thread::Builder::new()
             .name("opencode-startup".into())
@@ -3290,8 +3197,6 @@ impl Server {
         Ok(server)
     }
 
-    /// The server answers `/api/info` while it is still starting; every other
-    /// route waits for it to be ready.
     fn wait_ready(&mut self) -> Result<(), AgentError> {
         loop {
             if let Ok(Some(status)) = self.child.try_wait() {
@@ -3409,9 +3314,6 @@ impl Http {
                 base64::engine::general_purpose::STANDARD.encode(format!("opencode:{password}"))
             ),
             directory: directory.to_path_buf(),
-            // No deadline: stopping the session kills the server, which ends
-            // every request it has not answered. The server is on this machine, so no
-            // proxy the environment names stands between.
             agent: ureq::Agent::config_builder()
                 .http_status_as_error(false)
                 .proxy(None)
@@ -3438,7 +3340,6 @@ impl Http {
             )
     }
 
-    /// The server's answer to `request`, whatever its status.
     fn answer(
         &self,
         request: ureq::http::request::Builder,
@@ -3537,7 +3438,6 @@ fn parse_response(response: Response) -> Result<Value, AgentError> {
         .map_err(|err| AgentError::Protocol(format!("invalid OpenCode JSON response: {err}")))
 }
 
-/// An answer the server did not refuse; a refusal as its status and the server's words.
 fn accepted(response: Response) -> Result<Response, AgentError> {
     let status = response.status().as_u16();
     if status < 400 {

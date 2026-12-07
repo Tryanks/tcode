@@ -58,8 +58,6 @@ impl Kbd {
             .map(|key| Self::new(key.as_keystroke().clone()))
     }
 
-    /// The keystroke as the host OS writes it: a Mac, a browser on one
-    /// included, uses its symbols; every other host spells the keys out.
     pub fn format(key: &Keystroke, os: OperatingSystem) -> String {
         let mac = os == OperatingSystem::Mac;
         let mut parts = Vec::new();

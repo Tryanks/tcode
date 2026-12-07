@@ -1,7 +1,3 @@
-//! What every host reached over its own HTTP API does alike: how a sent write's answer reads,
-//! a write made of several requests, media read with the host's credential, and a host CLI
-//! asked for a stored login.
-
 use super::{ForgeError, ForgeErrorKind};
 use std::{
     collections::BTreeMap,
@@ -15,8 +11,6 @@ use tcode_protocol::{
 
 const DEADLINE: Duration = Duration::from_secs(60);
 
-/// The answer to a write that was sent. Without an answer, or with a server failure, the host
-/// may have applied it; a refusal or a rate limit says it did not.
 pub(crate) fn answered<T>(result: Result<T, ForgeError>) -> Outcome {
     match result {
         Ok(_) => Outcome::Applied,
@@ -28,7 +22,6 @@ pub(crate) fn answered<T>(result: Result<T, ForgeError>) -> Outcome {
     }
 }
 
-/// One request of a write made of several, and the names it covers.
 pub(crate) type Step<'a> = (Vec<String>, Box<dyn FnOnce() -> Outcome + 'a>);
 
 /// Sends the steps in order until one is not applied; when some went through before it, the
@@ -69,8 +62,6 @@ pub(crate) fn agent() -> ureq::Agent {
         .new_agent()
 }
 
-/// Sends `request` once, with `body` when there is one, and gives the host's answer. The
-/// deadline runs from the name lookup to the last byte read of the answer's body.
 pub(crate) fn send(
     agent: &ureq::Agent,
     request: ureq::http::request::Builder,
@@ -88,8 +79,6 @@ pub(crate) fn send(
             .build();
         agent.run(request)
     }
-    // Given no body, ureq sends a POST, PUT or PATCH an empty chunked one; an empty slice
-    // makes it `Content-Length: 0`.
     let carries = matches!(
         request.method_ref().map(ureq::http::Method::as_str),
         Some("POST" | "PUT" | "PATCH")
@@ -101,8 +90,6 @@ pub(crate) fn send(
     }
 }
 
-/// The headers of an answer whose values are text, by lowercase name; a repeated one is its
-/// first.
 pub(crate) fn headers<Map: FromIterator<(String, String)>>(
     answer: &ureq::http::Response<ureq::Body>,
 ) -> Map {
@@ -118,7 +105,6 @@ pub(crate) fn headers<Map: FromIterator<(String, String)>>(
         .collect()
 }
 
-/// A header of an answer, when its value is text.
 pub(crate) fn text<'a>(
     answer: &'a ureq::http::Response<ureq::Body>,
     name: &str,
@@ -229,7 +215,6 @@ pub(crate) fn media(
 /// Why a host CLI gave no answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CliFailure {
-    /// It ran and exited unsuccessfully, rather than failing to run or to answer.
     pub(crate) exited: bool,
     /// What it wrote to stderr, trimmed, or why it could not be run.
     pub(crate) said: String,
@@ -243,7 +228,6 @@ impl CliFailure {
         }
     }
 
-    /// The failure as `tool`'s, in its own words.
     pub(crate) fn error(self, tool: &str) -> ForgeError {
         ForgeError {
             kind: ForgeErrorKind::CliFailed { tool: tool.into() },
@@ -256,9 +240,6 @@ impl CliFailure {
     }
 }
 
-/// A host CLI's output, given `input` on stdin, in the launch environment without `remove`,
-/// which the CLI would prefer over its stored login. A failure when it does not answer within
-/// ten seconds, or, with `success`, when it exits unsuccessfully.
 pub(crate) fn run_cli(
     program: PathBuf,
     args: &[&str],
@@ -338,7 +319,6 @@ pub(crate) fn run_cli(
 mod tests {
     use super::same_origin;
 
-    /// A CLI that fails is its exit and its own words on stderr, not an absent answer.
     #[cfg(unix)]
     #[test]
     fn a_failing_cli_is_what_it_said() {

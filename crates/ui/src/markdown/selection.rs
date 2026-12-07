@@ -41,8 +41,6 @@ pub(crate) struct DocPoint {
     pub(crate) position: TextPosition,
 }
 
-/// Where a painted run of text starts in its document: the segment it is
-/// part of and the byte offset of its first character there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RunOrigin {
     pub(crate) path: Rc<[u32]>,
@@ -78,8 +76,6 @@ impl RunOrigin {
     }
 }
 
-/// The numeric path of a render path such as `root-3-1`, the form a
-/// [`TextPosition`] orders by.
 pub(crate) fn render_path(path: &str) -> Rc<[u32]> {
     path.strip_prefix("root")
         .unwrap_or(path)
@@ -88,14 +84,10 @@ pub(crate) fn render_path(path: &str) -> Rc<[u32]> {
         .collect()
 }
 
-/// The text of one entry of a document, by the positions its runs are
-/// painted at.
 pub(crate) trait EntryText {
-    /// The text from `start` to `end` as a reader would paste it.
     fn text_between(&self, start: &TextPosition, end: &TextPosition) -> String;
     /// The positions before the entry's first character and after its last.
     fn extent(&self) -> Option<(TextPosition, TextPosition)>;
-    /// The whole text of the segment at `path` and `line`.
     fn segment_text(&self, path: &[u32], line: u32) -> Option<String>;
 }
 
@@ -117,17 +109,14 @@ impl EntryText for BlockNode {
 /// copying text that is not on screen.
 pub(crate) type EntryNodes = Rc<dyn Fn(RangeInclusive<u64>, &App) -> Vec<(u64, Rc<dyn EntryText>)>>;
 
-/// A run of text as it was painted, for hit-testing selection ends.
 pub(crate) struct PaintedRun {
     pub(crate) origin: RunOrigin,
     pub(crate) text: SharedString,
     pub(crate) layout: TextLayout,
     pub(crate) bounds: Bounds<Pixels>,
-    /// The clip it was painted under, out of which an end gets no handle.
     pub(crate) visible: Bounds<Pixels>,
 }
 
-/// The runs of text a view painted last frame.
 #[derive(Clone, Default)]
 pub(crate) struct PaintedRuns(Rc<RefCell<Vec<PaintedRun>>>);
 
@@ -144,7 +133,6 @@ impl PaintedRuns {
         self.0.borrow()
     }
 
-    /// The character under `window_point`; none off the text.
     fn char_at(&self, window_point: Point<Pixels>) -> Option<TextPosition> {
         let runs = self.0.borrow();
         let run = runs.iter().find(|run| run.bounds.contains(&window_point))?;
@@ -152,9 +140,6 @@ impl PaintedRuns {
         Some(run.origin.position(offset))
     }
 
-    /// The position a selection end at `window_point` falls on: on the run
-    /// nearest to it, at the character boundary under it, or at the end of
-    /// a run above it or the start of one below.
     fn position_at(&self, window_point: Point<Pixels>) -> Option<TextPosition> {
         let runs = self.0.borrow();
         let distance = |bounds: &Bounds<Pixels>| {
@@ -180,7 +165,6 @@ impl PaintedRuns {
     }
 }
 
-/// What a double or triple click selects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Unit {
     Word,
@@ -196,19 +180,15 @@ struct Touch {
     dragging: Option<(SelectionEdge, Point<Pixels>)>,
 }
 
-/// A selection being made on a document by a held pointer or finger began,
-/// or ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectionGesture {
     Began,
     Ended,
 }
 
-/// One selection over the entries of a document.
 pub struct SelectionDocument {
     anchor: Option<DocPoint>,
     focus: Option<DocPoint>,
-    /// While the pointer is held, the end a drag keeps.
     gesture: Option<DocPoint>,
     /// The word or line a double or triple click selected, and its ends. A
     /// drag from that click and a shift-click after it extend the selection
@@ -217,25 +197,20 @@ pub struct SelectionDocument {
     entries: EntryNodes,
     frame: Rc<RefCell<Frame>>,
     touch: Touch,
-    /// Scrolls the document while a drag holds near an edge of its viewport.
     auto_scroll: gpui_base::AutoScroll,
 }
 
-/// What the document painted last frame, which presses and drags hit-test.
 #[derive(Default)]
 struct Frame {
     viewport: Option<Bounds<Pixels>>,
     participants: Vec<Participant>,
-    /// The carets at the selection's two ends, when they were painted.
     edges: (Option<Bounds<Pixels>>, Option<Bounds<Pixels>>),
 }
 
-/// A view that painted an entry's text this frame.
 struct Participant {
     entry: u64,
     bounds: Bounds<Pixels>,
     view: EntityId,
-    /// Takes the focus when the selection starts in this view.
     focus: FocusHandle,
     runs: PaintedRuns,
 }
@@ -270,7 +245,6 @@ impl SelectionDocument {
         self.span().is_some()
     }
 
-    /// The selected text as it would be pasted, entries on their own lines.
     pub fn selected_text(&self, cx: &App) -> String {
         let Some((start, end)) = self.span() else {
             return String::new();
@@ -338,7 +312,6 @@ impl SelectionDocument {
         }
     }
 
-    /// Select everything entry `entry` holds.
     pub(crate) fn select_entry(&mut self, entry: u64, cx: &mut Context<Self>) {
         let Some((start, end)) = (self.entries)(entry..=entry, cx)
             .into_iter()
@@ -362,8 +335,6 @@ impl SelectionDocument {
         );
     }
 
-    /// Show the selection's touch handles and its edit menu, as a long press
-    /// leaves them.
     pub(crate) fn keep_touch(&mut self) {
         self.touch.active = self.has_selection();
         self.touch.menu_open = true;
@@ -402,7 +373,6 @@ impl SelectionDocument {
         (range.start < range.end).then_some(range)
     }
 
-    /// Repaint every view that painted this document's text.
     fn changed(&self, cx: &mut Context<Self>) {
         let views: Vec<EntityId> = self
             .frame
@@ -427,9 +397,6 @@ impl SelectionDocument {
         self.changed(cx);
     }
 
-    /// The document position a selection end at `window_point` falls on:
-    /// in the entry under it, or past the end of the entry above it when it
-    /// is between entries.
     fn point_at(&self, window_point: Point<Pixels>) -> Option<DocPoint> {
         let frame = self.frame.borrow();
         let y = window_point.y;
@@ -466,8 +433,6 @@ impl SelectionDocument {
             })
     }
 
-    /// The character under `window_point`, in the entry it lies on; none
-    /// off the text.
     fn char_at(&self, window_point: Point<Pixels>) -> Option<DocPoint> {
         let frame = self.frame.borrow();
         frame.participants.iter().find_map(|participant| {
@@ -486,8 +451,6 @@ impl SelectionDocument {
         node.segment_text(&point.position.path, point.position.line)
     }
 
-    /// The edges of the `unit` around the character at `point`, the way
-    /// gpui-base's multi-click finds them.
     fn unit_at(&self, unit: Unit, point: &DocPoint, cx: &App) -> Option<(DocPoint, DocPoint)> {
         let text = self.segment_text(point, cx)?;
         let range = match unit {
@@ -523,8 +486,6 @@ impl SelectionDocument {
         self.set(anchor, point, cx);
     }
 
-    /// A double or triple click, or a long press: the word or line at
-    /// `point`. Whether there was one.
     fn select_unit(&mut self, unit: Unit, point: &DocPoint, cx: &mut Context<Self>) -> bool {
         self.touch = Touch::default();
         self.set_gesture(None, cx);
@@ -544,9 +505,6 @@ impl SelectionDocument {
         self.set_gesture(start, cx);
     }
 
-    /// The selection from the far end of the held `unit` to the edge of the
-    /// unit at `point`, or the held unit alone while `point` is inside it.
-    /// Off the text, the moving end is `point` itself.
     fn extend_unit(
         &mut self,
         (unit, start, end): (Unit, DocPoint, DocPoint),
@@ -575,13 +533,10 @@ impl SelectionDocument {
         }
     }
 
-    /// End the pointer's gesture. A click that selected nothing keeps its
-    /// place, which a shift-click extends from.
     fn release(&mut self, cx: &mut Context<Self>) {
         self.set_gesture(None, cx);
     }
 
-    /// Hold the pointer's gesture from `gesture`, or end it.
     fn set_gesture(&mut self, gesture: Option<DocPoint>, cx: &mut Context<Self>) {
         let (held, was_held) = (gesture.is_some(), self.gesture.is_some());
         self.gesture = gesture;
@@ -597,8 +552,6 @@ impl SelectionDocument {
         }
     }
 
-    /// The focus of the view the selection starts in, which takes it so the
-    /// keyboard's Copy and Select All reach this document.
     fn selection_focus(&self) -> Option<FocusHandle> {
         let (start, _) = self.span()?;
         self.frame
@@ -609,8 +562,6 @@ impl SelectionDocument {
             .map(|p| p.focus.clone())
     }
 
-    /// The touch handles and menu to draw, when a long press made this
-    /// selection.
     pub(crate) fn touch_layout(&self) -> Option<TouchSelectionLayout> {
         if !self.touch.active {
             return None;
@@ -628,7 +579,6 @@ impl SelectionDocument {
         })
     }
 
-    /// Record a painted run's caret at a selection end it holds.
     pub(crate) fn register_edge(
         &self,
         entry: u64,
@@ -643,7 +593,6 @@ impl SelectionDocument {
         let Some((start, end)) = self.span() else {
             return;
         };
-        // An end clipped out of view gets no handle.
         let caret = |offset| {
             layout
                 .position_for_index(offset)
@@ -663,7 +612,6 @@ impl SelectionDocument {
         }
     }
 
-    /// `view` painted entry `entry` in `bounds` this frame, in `runs`.
     pub(crate) fn register_participant(
         &self,
         entry: u64,
@@ -733,9 +681,6 @@ impl SelectionDocument {
     }
 }
 
-/// The byte range of the word at `offset` in `text`, as the platform
-/// segments words: Chinese and other text written without spaces splits into
-/// its words. Where the platform has no segmentation, gpui-base's rule.
 fn word_at(text: &str, offset: usize, cx: &App) -> Option<std::ops::Range<usize>> {
     let offset = floor_boundary(text, offset);
     if offset >= text.len() {
@@ -753,10 +698,6 @@ fn word_at(text: &str, offset: usize, cx: &App) -> Option<std::ops::Range<usize>
     Some(*breaks.get(end.checked_sub(1)?)?..*breaks.get(end)?)
 }
 
-/// The byte range of the word at `offset` in `text`, as gpui-base's
-/// multi-click reads it: a run of ASCII, Latin or Cyrillic letters, digits
-/// and underscores, a run of spaces, or one other character (each CJK
-/// character is a word of its own). None past the end of the text.
 fn word_range(text: &str, offset: usize) -> Option<std::ops::Range<usize>> {
     #[derive(Clone, Copy, PartialEq)]
     enum Class {
@@ -793,7 +734,6 @@ fn word_range(text: &str, offset: usize) -> Option<std::ops::Range<usize>> {
     Some(start..end)
 }
 
-/// The line of `text` holding `offset`.
 fn line_range(text: &str, offset: usize) -> std::ops::Range<usize> {
     let offset = floor_boundary(text, offset);
     let start = text[..offset].rfind('\n').map_or(0, |newline| newline + 1);
@@ -811,9 +751,6 @@ fn floor_boundary(text: &str, offset: usize) -> usize {
     offset
 }
 
-/// The surface a document's selection is made on: a press on it begins a
-/// selection, and while one is being made the pointer is followed to the
-/// release wherever the window delivers it.
 #[derive(IntoElement)]
 pub struct SelectionArea {
     document: Entity<SelectionDocument>,
@@ -925,12 +862,9 @@ impl RenderOnce for SelectionArea {
     }
 }
 
-/// The press, drag, release and long press of one document's selection.
 fn listen(document: &Entity<SelectionDocument>, hitbox: Hitbox, window: &mut Window) {
     window.on_mouse_event({
         let document = document.clone();
-        // In the capture phase: a scroller stretched past its end keeps the
-        // whole stream, the lift included.
         move |event: &ScrollEvent, phase, _, cx| {
             if !phase.capture() || !document.read(cx).touch.active {
                 return;
@@ -1028,7 +962,6 @@ fn listen(document: &Entity<SelectionDocument>, hitbox: Hitbox, window: &mut Win
                 let Some(point) = document.read(cx).char_at(event.start_position) else {
                     return;
                 };
-                // The finger then moves the far end, from the word's start.
                 document.update(cx, |document, cx| {
                     if document.select_unit(Unit::Word, &point, cx) {
                         let start = document.span().map(|(start, _)| start.clone());
@@ -1074,8 +1007,6 @@ fn focus_selection(document: &Entity<SelectionDocument>, window: &mut Window, cx
     }
 }
 
-/// Move the selection's moving end to the pointer, and scroll the document
-/// while the pointer holds near an edge of its viewport.
 fn follow(
     document: &Entity<SelectionDocument>,
     position: Point<Pixels>,
@@ -1099,8 +1030,6 @@ fn follow(
                     return;
                 };
                 let document = cx.weak_entity();
-                // The wheel event and the hit test need the window, which a
-                // tick is not given.
                 cx.defer(move |cx| {
                     _ = handle.update(cx, |_, window, cx| {
                         let pointer = window.mouse_position();
@@ -1172,7 +1101,6 @@ pub(crate) fn nearest_boundary(
     }
 }
 
-/// The document a standalone selectable view selects in on its own.
 pub(crate) fn own_document(
     state: WeakEntity<MarkdownState>,
     cx: &mut App,
@@ -1190,7 +1118,6 @@ pub(crate) fn own_document(
     })
 }
 
-/// Which document a view's text belongs to, and as which entry.
 #[derive(Clone)]
 pub(crate) struct Membership {
     pub(crate) document: Entity<SelectionDocument>,
@@ -1208,8 +1135,6 @@ impl Membership {
         self.document.read(cx).run_range(self.entry, origin, len)
     }
 
-    /// Tell the document where its selection's ends are in `run`, which
-    /// holds `selected` of it.
     pub(crate) fn register_edge(
         &self,
         run: &PaintedRun,
@@ -1226,8 +1151,6 @@ impl Membership {
     }
 }
 
-/// Paint the selection over `selected` of a run laid out as `text_layout`
-/// in `bounds`.
 pub(crate) fn paint_selected(
     selected: &std::ops::Range<usize>,
     text_layout: &TextLayout,
@@ -1398,7 +1321,6 @@ mod tests {
         let expected =
             paragraphs.join("\n") + "\nfirst line\nsecond line\nname\tvalue\nalpha\tbeta";
         let (_, markdown, cx) = open_body(&text, cx);
-        // A window far shorter than the message.
         cx.simulate_resize(size(px(320.), px(120.)));
         draw(cx);
 
@@ -1416,7 +1338,6 @@ mod tests {
         assert_eq!(selected(&markdown, cx), expected);
         assert!(cx.debug_bounds("edit-menu-copy").is_some());
 
-        // Copy closes the menu; the selection stays.
         tap(cx, "edit-menu-copy");
         assert_eq!(
             cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
@@ -1424,14 +1345,12 @@ mod tests {
         );
         assert!(cx.debug_bounds("edit-menu").is_none());
 
-        // A tap on the text puts the selection away, and the menu with it.
         cx.simulate_click(point(px(200.), px(8.)), Modifiers::default());
         draw(cx);
         assert_eq!(menu_open(&markdown, cx), None);
         assert!(cx.debug_bounds("edit-menu").is_none());
     }
 
-    /// A message above a composer.
     struct Page {
         markdown: Entity<MarkdownState>,
         textarea: Entity<TextareaState>,
@@ -1481,8 +1400,6 @@ mod tests {
         assert!(cx.debug_bounds("edit-menu-copy").is_some());
         assert!(cx.debug_bounds("edit-menu-cut").is_none());
 
-        // A long press in the composer takes the selection over: the message
-        // loses its selection and the field's menu shows.
         let draft = textarea.read_with(cx, |state, _| state.range_to_bounds(&(0..1)).unwrap());
         long_press(cx, draft.center());
         assert_eq!(menu_open(&markdown, cx), None);
@@ -1492,8 +1409,6 @@ mod tests {
         );
         assert!(cx.debug_bounds("edit-menu-cut").is_some());
 
-        // And back: the message's long press focuses the message, and the
-        // field's controls go with its focus.
         long_press(cx, point(px(12.), px(8.)));
         assert_eq!(menu_open(&markdown, cx), Some(true));
         assert!(cx.debug_bounds("edit-menu-copy").is_some());

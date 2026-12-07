@@ -64,7 +64,6 @@ pub struct PairedRow {
 pub struct RenderedFile {
     pub path: String,
     pub kind: FileChangeKind,
-    /// `None` where no count is known, as for a binary file.
     pub added: Option<u64>,
     pub removed: Option<u64>,
     pub all_rows: Vec<RenderedRow>,
@@ -252,7 +251,6 @@ fn strip_one_trailing_newline(text: &str) -> &str {
 }
 
 fn join_reconstructed_lines(lines: &[String], template: &str) -> String {
-    // No lines is an empty text, not one blank line: a new file's old side.
     if lines.is_empty() {
         return String::new();
     }
@@ -513,7 +511,6 @@ fn build_from_patch(
                 new_cursor += 1;
             }
         }
-        // Missing source between hunks may end a string or comment.
         let old_styles = highlight::highlight_source(&old_source, lang, theme);
         let new_styles = highlight::highlight_source(&new_source, lang, theme);
         let start = all_rows.len();
@@ -565,7 +562,6 @@ fn apply_word_highlights(file: &mut RenderedFile, colors: &DiffColors) {
         }
         let old_text = &file.all_rows[old].text;
         let new_text = &file.all_rows[new].text;
-        // Bound the work for generated/minified source; whole-line colors still show the change.
         if old_text.len() > 1000 || new_text.len() > 1000 {
             continue;
         }

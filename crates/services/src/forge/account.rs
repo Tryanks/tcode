@@ -12,8 +12,6 @@ use tcode_core::{
     settings::{CredentialSource, HostAccount, HostProblem, TokenCheck},
 };
 
-/// Shorter than a read's deadline: the user waits on it, and a server that does not answer in
-/// this long is one to save for later.
 const DEADLINE: Duration = Duration::from_secs(15);
 const BODY_LIMIT: u64 = 256 * 1024;
 
@@ -29,7 +27,6 @@ pub(crate) struct Answer {
 }
 
 impl Answer {
-    /// The body as the host gave it, when it could be read.
     pub(crate) fn body(&self) -> Option<&serde_json::Value> {
         self.body.as_ref().ok()
     }
@@ -56,7 +53,6 @@ impl Answer {
     }
 }
 
-/// One GET of `url` with `authorization`; no answer at all is [`TokenCheck::Unreachable`].
 pub(crate) fn ask(
     agent: &ureq::Agent,
     url: &str,
@@ -95,7 +91,6 @@ pub(crate) fn ask(
     })
 }
 
-/// The account a body names, by the fields the host keeps them in.
 pub(crate) fn account(body: &serde_json::Value, login: &str, name: &str) -> Option<HostAccount> {
     nonempty(&body[login]).map(|login| HostAccount {
         login,

@@ -45,16 +45,13 @@ mod stack;
 pub use detail::PullRequestView;
 pub use stack::present_result as present_stack_result;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Action, Clone, PartialEq, Deserialize)]
@@ -65,7 +62,6 @@ gpui::actions!(
     [OpenLinkDialog, OpenSourceControl, ShowAgentTools]
 );
 
-/// The glyph, colour and locale key a pull request's state shows in.
 pub(crate) fn appearance(state: PullRequestBadgeState, cx: &App) -> (IconName, Hsla, &'static str) {
     match state {
         PullRequestBadgeState::Open => (
@@ -106,7 +102,6 @@ fn row_state(
         (snapshot, _) => PullRequestBadgeState::of(snapshot),
     }
 }
-/// The glyph, colour and locale key a pull request's checks rollup shows in.
 pub(crate) fn checks_appearance(checks: ChecksState, cx: &App) -> (IconName, Hsla, &'static str) {
     match checks {
         ChecksState::Passing => (
@@ -126,7 +121,6 @@ pub(crate) fn checks_appearance(checks: ChecksState, cx: &App) -> (IconName, Hsl
         ),
     }
 }
-/// The glyph, colour and locale key a pull request's review decision shows in.
 pub(crate) fn review_appearance(
     review: ReviewDecision,
     cx: &App,
@@ -149,7 +143,6 @@ pub(crate) fn review_appearance(
         ),
     }
 }
-/// Opens `key` in thread `id`'s Pull requests tab, with that thread shown.
 pub(crate) fn open_in_thread(
     store: &mut WorkspaceStore,
     id: &str,
@@ -195,8 +188,6 @@ pub fn badge_label(links: &[ThreadPullRequestLink], cx: &App) -> Option<String> 
     };
     Some(label)
 }
-/// `quiet`, the number alone in the muted text of the line it is on, without
-/// its state's glyph and colour.
 pub fn badge(links: &[ThreadPullRequestLink], quiet: bool, cx: &App) -> Option<AnyElement> {
     let (state, count, stacked) = pull_request::badge(links)?;
     let (glyph, color, _) = appearance(state, cx);
@@ -226,7 +217,6 @@ pub fn badge(links: &[ThreadPullRequestLink], quiet: bool, cx: &App) -> Option<A
     }
     Some(
         crate::motion::Sampled::new(move |window, cx| {
-            // A merge or a close recolours the badge where it stands.
             let color = gpui_base::motion::transition(
                 "pull-request-badge-color",
                 color,
@@ -430,7 +420,6 @@ pub fn sidebar_badge(
                 for (index, (depth, key, snapshot, caption)) in ordered.iter().take(8).enumerate() {
                     let (glyph, color, _) = appearance(row_state(*snapshot, None), cx);
                     let (store, id, open) = (hover_store.clone(), hover_id.clone(), (*key).clone());
-                    // The pointer over a row fills it gradually.
                     let (fill, on_hover) = crate::motion::hover_fill(
                         crate::motion::Clock::Element,
                         SharedString::from(format!("pr-mini-row-{index}")),
@@ -440,8 +429,6 @@ pub fn sidebar_badge(
                         window,
                         cx,
                     );
-                    // A hover-card miniature is denser than any list owner's row, and
-                    // no row owner carries a tree indent.
                     rows =
                         rows.child(
                             h_flex()
@@ -492,8 +479,6 @@ pub fn sidebar_badge(
     )
 }
 
-/// The pull request's page as the host names it: the thread's link to it, or the layer of a
-/// native stack it was opened from.
 pub(super) fn page_url(links: &[ThreadPullRequestLink], key: &PullRequestKey) -> Option<String> {
     links
         .iter()
@@ -509,7 +494,6 @@ pub(super) fn page_url(links: &[ThreadPullRequestLink], key: &PullRequestKey) ->
         })
 }
 
-/// What a watch message reports, localized and joined for its notice and transcript row.
 pub fn watch_notice_kinds(notice: &WatchNotice) -> String {
     let parts: Vec<_> = match notice {
         WatchNotice::Update { kinds, stopped } => kinds
@@ -529,7 +513,6 @@ pub fn watch_notice_kinds(notice: &WatchNotice) -> String {
     crate::i18n::join_list(parts.into_iter().map(|key| crate::tr!(key)))
 }
 
-/// The toast a watch's wake or end raises: its kind and message.
 pub fn watch_notice_toast(number: u64, notice: &WatchNotice) -> (NotificationType, String) {
     let number = number.to_string();
     match notice {
@@ -578,8 +561,6 @@ pub fn watch_notice_toast(number: u64, notice: &WatchNotice) -> (NotificationTyp
     }
 }
 
-/// What made the thread show the row's pull request; a row without a link is a layer of a
-/// stack.
 fn source(link: Option<&ThreadPullRequestLink>) -> &'static str {
     match link.map(|link| link.source) {
         Some(PullRequestSource::Manual) => "pull_requests.source_manual",
@@ -590,8 +571,6 @@ fn source(link: Option<&ThreadPullRequestLink>) -> &'static str {
         None => "pull_requests.source_not_linked",
     }
 }
-/// The number's tooltip: what made the thread show the pull request, and when the thread linked
-/// it where it did. A dismissed link and a stack layer carry no time.
 fn number_tooltip(link: Option<&ThreadPullRequestLink>, host_now: u64) -> String {
     let source = crate::tr!(source(link)).into_owned();
     match link.and_then(|link| link.linked_at) {
@@ -605,8 +584,6 @@ fn number_tooltip(link: Option<&ThreadPullRequestLink>, host_now: u64) -> String
     }
 }
 
-/// When a rate limit lifts, as the notices say it: ahead, or soon once its time has passed by
-/// the host's clock, which reads `now` (unix seconds).
 pub(super) fn resumes(retry_at: u64, now: u64) -> String {
     if retry_at <= now {
         crate::tr!("pull_requests.notice_soon").into_owned()
@@ -696,7 +673,6 @@ fn change_watch<T: 'static>(
     })
     .detach();
 }
-/// Pauses or resumes every watch of `session_id`'s thread.
 fn set_watches_paused(
     store: &Entity<WorkspaceStore>,
     session_id: String,
@@ -764,8 +740,6 @@ fn change_link<T: 'static>(
     .detach();
 }
 
-/// What Tcode says about the pull request host at `host`, by the kind settings give it; a host
-/// of no kind Tcode knows goes by its own name.
 pub(crate) fn host_terms(store: &WorkspaceStore, host: &str) -> &'static HostTerms {
     store.settings().source_control.kind(host).map_or(
         &tcode_core::pull_request::UNKNOWN,
@@ -773,18 +747,14 @@ pub(crate) fn host_terms(store: &WorkspaceStore, host: &str) -> &'static HostTer
     )
 }
 
-/// The pull request host at `host` as a person reads it.
 pub(crate) fn host_name(store: &WorkspaceStore, host: &str) -> String {
     host_terms(store, host).display_name(host)
 }
 
-/// A host kind's name in keys: `github`, `forgejo`, `gitea`, `azure_devops`.
 pub(crate) fn host_key(terms: &HostTerms) -> String {
     terms.name.to_ascii_lowercase().replace(' ', "_")
 }
 
-/// What a pull request is called on one host, which differs by kind and locale (a GitLab
-/// merge request): `pr` in running text, `title` at the start of a sentence or label.
 #[derive(Clone)]
 pub(crate) struct Noun {
     pub(crate) pr: String,
@@ -800,14 +770,11 @@ impl Noun {
         }
     }
 
-    /// The pull request host at `host`'s noun.
     pub(crate) fn at(store: &WorkspaceStore, host: &str) -> Self {
         Self::of(host_terms(store, host))
     }
 }
 
-/// The row's menu: Open on the host, Copy link, the watch, what can become of the pull request,
-/// and the link condition.
 type RowMenu = std::rc::Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
 
 fn row_menu(
@@ -882,8 +849,6 @@ fn row_menu(
     )
 }
 
-/// Opens a pull request of `session`'s thread here: inside the tab in a wide window, as a page
-/// over the thread on a phone.
 pub(crate) fn open_pull_request(
     store: &Entity<WorkspaceStore>,
     window_state: &Entity<WindowState>,
@@ -903,8 +868,6 @@ pub(crate) fn open_pull_request(
     }
 }
 
-/// One entry of the pull request list, kept as what it shows so one that leaves is drawn as
-/// it was.
 #[derive(Clone)]
 enum ListEntry {
     /// Why a host's pull requests cannot sync.
@@ -913,7 +876,6 @@ enum ListEntry {
         text: String,
         credential: bool,
     },
-    /// A stack's caption above its layers.
     Caption {
         stack: pull_request::PullRequestStack,
         operation: Option<pull_request::PullRequestStackOperation>,
@@ -938,7 +900,6 @@ struct PullRequestRow<'a> {
     state: Option<PullRequestState>,
     position: Option<(usize, usize)>,
     depth: usize,
-    /// The thread may start a watch: not settled, archived or a subagent.
     watchable: bool,
 }
 pub struct PullRequestsPanel {
@@ -946,18 +907,14 @@ pub struct PullRequestsPanel {
     session_id: Option<String>,
     window_state: Entity<WindowState>,
     scroll: ScrollHandle,
-    /// The watched row whose eye the pointer is over, which then shows what a click does.
     eye_hovered: Option<PullRequestKey>,
-    /// The row the pointer is over, whose menu button shows in place of its time.
     hover: crate::motion::ListHover,
     agent_tools_open: bool,
-    /// The agent tools section's height closed, which its share glides from.
     agent_tools_closed: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
     /// The panel's motion that must carry on when the window draws the
     /// panel under another parent: as it turns compact or wide.
     motion: crate::motion::owned::Owned,
     detail: Entity<PullRequestView>,
-    /// The pull request the thread had open when last drawn.
     shown: Option<PullRequestKey>,
     _subscriptions: [Subscription; 3],
 }
@@ -971,7 +928,6 @@ impl PullRequestsPanel {
         let subscriptions = [
             observe_store_topics(&store, &[TopicKind::Index, TopicKind::SessionStatus], cx),
             cx.observe(&window_state, |_, _, cx| cx.notify()),
-            // Opening or leaving a pull request is client state, not a host topic.
             cx.observe(&store, |this: &mut Self, store, cx| {
                 let open = this
                     .session_id
@@ -1000,7 +956,6 @@ impl PullRequestsPanel {
         }
     }
 
-    /// Show the pull requests of `session_id`'s thread, or none.
     pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
         if self.session_id != session_id {
             self.session_id = session_id;
@@ -1008,8 +963,6 @@ impl PullRequestsPanel {
         }
     }
 
-    /// Keep the panel's motion in `scene`, its host's: what the host shows
-    /// is what the panel shows.
     pub(crate) fn share_scene(&mut self, scene: &crate::motion::Epoch, cx: &mut App) {
         self.motion = crate::motion::owned::Owned::in_scene(scene);
         self.hover = crate::motion::ListHover::new(crate::material::HOVER).in_scene(scene);
@@ -1017,12 +970,10 @@ impl PullRequestsPanel {
             .update(cx, |detail, _| detail.share_scene(scene));
     }
 
-    /// Let go of the pull requests' rendered pages ([`PullRequestView::release`]).
     pub(crate) fn release(&mut self, cx: &mut App) {
         self.detail.update(cx, |detail, _| detail.release());
     }
 
-    /// The pull request view this list opens into.
     pub fn detail(&self) -> Entity<PullRequestView> {
         self.detail.clone()
     }
@@ -1142,7 +1093,6 @@ impl PullRequestsPanel {
         let line_two = if let Some(snapshot) = snapshot {
             let author = snapshot.author.as_ref().map(|author| author.login.clone());
             let branches = format!("{} → {}", snapshot.head_branch, snapshot.base_branch);
-            // A host that counts no lines shows no stat rather than zeros.
             let stat = snapshot
                 .additions
                 .zip(snapshot.deletions)
@@ -1258,8 +1208,6 @@ impl PullRequestsPanel {
         // Each signal carries the gap before it, so one that comes or goes widens in or narrows
         // away with its gap and the title gives or takes the room as it does.
         let mut signals = h_flex().flex_none().ml(gpui::rems(-0.25)).items_center();
-        // The eye leads while the pull request is open or not yet read; the host ends the watch
-        // once it merges or closes.
         let eye = crate::motion::shown(
             (row_key.clone(), "eye"),
             (watched && snapshot.is_none_or(|s| s.state == PullRequestState::Open)).then_some(()),
@@ -1271,8 +1219,6 @@ impl PullRequestsPanel {
             signals = signals.child(self.eye_signal(&eye, &key, &row_key, compact, window, cx));
         }
         signals = snapshot_signals(signals, &row_key, snapshot, window, cx);
-        // The stack's view of the row: a layer below that blocks merging it, and the stack's
-        // write running over it.
         let (blocker, running) = {
             let store = self.store.read(cx);
             let session = self.session_id.as_deref();
@@ -1304,7 +1250,6 @@ impl PullRequestsPanel {
                 ),
             );
         }
-        // A merge, a close or an unlink recolours the row where it stands.
         let glyph = crate::motion::status_icon(
             (row_key.clone(), "state"),
             glyph,
@@ -1324,7 +1269,6 @@ impl PullRequestsPanel {
             window,
             cx,
         );
-        // The running write takes the relative time's place, and gives it back.
         let trailing = (!compact).then(|| match running {
             Some((icon, color, _, tooltip)) => (Some((icon.path(), color, tooltip)), None),
             None => (
@@ -1342,8 +1286,6 @@ impl PullRequestsPanel {
                     }),
             ),
         });
-        // The pointer over the row, or focus on the menu button, fades the button in over
-        // the trailing signal.
         let menu_id = gpui::ElementId::from(SharedString::from(format!(
             "pr-menu-{}-{}-{}",
             key.host, key.repository, key.number
@@ -1387,7 +1329,6 @@ impl PullRequestsPanel {
         let row = crate::material::panel_row(row_id.clone(), label, compact, cx)
             .on_hover(self.hover.on_hover(row_id.clone()))
             .min_w_0()
-            // `panel_row` has no tree indent: a stacked layer steps in one level per depth.
             .pl(inset + spacing.lg * depth.min(3) as f32)
             .items_start()
             .cursor_pointer()
@@ -1469,8 +1410,6 @@ impl PullRequestsPanel {
                 div()
                     .relative()
                     .flex_none()
-                    // The desktop slot holds the relative time under the hover-revealed menu
-                    // button; no owner sizes that overlay.
                     .when(!compact, |slot| slot.min_w(px(36.)).min_h(spacing.xl))
                     .children(trailing.map(|trailing| {
                         div()
@@ -1513,7 +1452,6 @@ impl PullRequestsPanel {
             .touch(compact)
             .into_any_element()
     }
-    /// The eye of a watched row, which stops the watch where a pointer can reach it.
     fn eye_signal(
         &self,
         eye: &crate::motion::Shown<()>,
@@ -1547,7 +1485,6 @@ impl PullRequestsPanel {
             cx,
         );
         eye.fold_across(div().pl_1().child(if compact {
-            // A glyph is below touch size: the more menu stops the watch on a phone.
             Icon::new(IconName::Eye)
                 .text_color(cx.theme().muted_foreground)
                 .into_any_element()
@@ -1597,7 +1534,6 @@ impl PullRequestsPanel {
         }))
     }
 }
-/// The second line of a row whose pull request has synced.
 fn synced_line(
     source: String,
     author: Option<String>,
@@ -1607,8 +1543,6 @@ fn synced_line(
     compact: bool,
     cx: &App,
 ) -> AnyElement {
-    // Spacing is each part's leading margin, so a part that gives way takes its
-    // separator and its spacing with it.
     let sep = || div().flex_none().ml_1().child("·");
     let mono = cx.theme().mono_font_family.clone();
     let typography = &cx.theme().tokens.typography;
@@ -1627,12 +1561,6 @@ fn synced_line(
                 .overflow_hidden()
                 .child(crate::widgets::fade_text(source)),
         )
-        // The author gives way first, whole: a line too narrow for it wraps it onto
-        // a second line this one-line box clips. The box is exactly one line of
-        // line 2's text tall; stretching
-        // it to the row would not do, as a stretched box takes its wrapped content's
-        // two lines. gpui has no setter for a shrink value, hence the reach into the
-        // style.
         .when_some(author, |line, author| {
             line.child(
                 h_flex()
@@ -1644,7 +1572,6 @@ fn synced_line(
                         group.style().flex_shrink = Some(10000.);
                         group
                     })
-                    // An empty first item, so the author wraps rather than overflows.
                     .child(div().h_full())
                     .child(
                         h_flex()
@@ -1654,7 +1581,6 @@ fn synced_line(
                     ),
             )
         })
-        // gpui-base has no middle truncation; the row tooltip holds the full pair.
         .child(
             div()
                 .min_w_0()
@@ -1695,7 +1621,6 @@ fn synced_line(
         })
         .into_any_element()
 }
-/// The checks, review and conflict signals of an open pull request.
 fn snapshot_signals(
     mut signals: gpui::Div,
     row_key: &gpui::ElementId,
@@ -1788,8 +1713,6 @@ fn snapshot_signals(
     }
     signals
 }
-/// Every tool and text Tcode injects into a thread's provider, grouped by the
-/// server that offers it.
 pub(crate) fn agent_sees_body(
     tools: &tcode_protocol::InjectedTools,
     id: &str,
@@ -1838,8 +1761,6 @@ pub(crate) fn agent_sees_body(
     } else {
         body = body.children(tools.tools.iter().map(tool));
     }
-    // What the host reports changes while it is read: the not-attached note
-    // and the instructions fold in and out where they are, by channel.
     let attached = tools.attached;
     let instructions = tools.instructions.clone();
     let id = id.to_owned();
@@ -1951,8 +1872,6 @@ pub(crate) fn agent_sees_body(
     }))
 }
 
-/// `session_id`'s [`agent_sees_body`] in a dialog, for a thread with no pull
-/// request panel to hold it.
 pub(crate) fn open_agent_sees(
     store: Entity<WorkspaceStore>,
     session_id: Option<String>,
@@ -2034,18 +1953,7 @@ impl PullRequestsPanel {
             cx.notify();
         }));
         let body = agent_sees_body(tools, "pr-agent", cx).pt(cx.theme().tokens.spacing.xs);
-        // Open in the side panel, the list takes a flex share (basis 0) and scrolls in it: at
-        // its content height it would push the panel past its bounds. The bottom sheet
-        // scrolls its own content, so there the list keeps its natural height.
         let fill = open && !self.window_state.read(cx).compact;
-        // The share glides: from the section's closed height (its header
-        // and inset, measured each frame) to an even share of the column
-        // with the list above it, and back. gpui-base has no flex-share
-        // glide and `SizeGlide` glides content sizes, so the basis and the
-        // grow are interpolated here.
-        // The window turning compact moves the panel into a bottom sheet,
-        // where the list keeps its natural height; the share glides there
-        // under the new parent too.
         let share = self.motion.transition(
             "pr-agent-tools-share",
             if fill { 1f32 } else { 0. },
@@ -2092,8 +2000,6 @@ impl PullRequestsPanel {
 }
 impl Render for PullRequestsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Level two: the pull request the thread opened, in the wide layout's tab, pushed over
-        // the list and popped back off it. The phone's page is the shell's.
         let open = (!self.window_state.read(cx).compact)
             .then(|| {
                 let session = self.session_id.clone()?;
@@ -2141,7 +2047,6 @@ impl Render for PullRequestsPanel {
                     .bg(crate::material::content_surface(cx))
                     .child(self.detail.clone()),
             )
-            // Neither page takes input while one slides over the other.
             .child(div().absolute().inset_0().occlude())
             .into_any_element()
     }
@@ -2178,9 +2083,6 @@ impl PullRequestsPanel {
             .and_then(|status| status.injected_tools.clone());
         let compact = self.window_state.read(cx).compact;
         let entries = list_entries(&links, &operations, store, cx);
-        // A row, caption or notice that comes or goes folds in or away carrying the gap above
-        // it, and one whose place changes (a reorder, a pull request joining a stack) glides
-        // there; the list starts a gap early so the first one sits at its top.
         let this = &*self;
         let entries = crate::motion::keyed(
             "pull-request-entries",
@@ -2262,7 +2164,6 @@ impl PullRequestsPanel {
             .child(entries.render(v_flex().w_full().min_w_0().mt(gpui::rems(-0.25))));
         let agent_tools = agent_tools.map(|tools| self.agent_tools(&tools, window, cx));
         let count = links.iter().filter(|link| link.visible()).count();
-        // Monitoring pauses and resumes for the whole thread, beside the watches it governs.
         let monitoring = crate::motion::shown(
             "pr-monitoring-shown",
             (!read_only && watchable && tcode_core::pull_request::watched(&links).next().is_some())
@@ -2309,7 +2210,6 @@ impl PullRequestsPanel {
                     }
                 })
         };
-        // The first link cross-fades the list over the empty state.
         let emptied = gpui_base::motion::transition(
             "pr-empty",
             if count == 0 { 1. } else { 0. },
@@ -2349,7 +2249,6 @@ impl PullRequestsPanel {
         let summary = self.summary(&links, count, cx);
         let summary = div().flex_1().text_secondary(compact, cx).child(summary);
         if compact {
-            // The bottom sheet scrolls its own content, so the list keeps its natural height.
             return v_flex()
                 .relative()
                 .w_full()
@@ -2408,7 +2307,6 @@ impl PullRequestsPanel {
             )
             .into_any_element()
     }
-    /// How many pull requests are open and linked, and how long ago the newest sync was.
     fn summary(&self, links: &[ThreadPullRequestLink], count: usize, cx: &App) -> String {
         let open = links
             .iter()
@@ -2711,8 +2609,6 @@ pub fn open_link_dialog(
 mod tests {
     use super::*;
 
-    /// A dismissed link keeps no time (`tcode_core::pull_request::unlink_pull_request` clears it); its
-    /// number said it was linked some fifty years ago, the epoch.
     #[gpui::test]
     fn a_dismissed_number_names_no_link_time(_cx: &mut gpui::TestAppContext) {
         let link = ThreadPullRequestLink {

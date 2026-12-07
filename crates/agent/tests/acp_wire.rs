@@ -1,6 +1,3 @@
-//! Wire-level ACP session tests using this `harness = false` binary as the
-//! subprocess agent so `libtest` writes nothing to its JSON-RPC stdout.
-
 use std::io::{BufRead as _, Read as _, Write as _};
 
 use agent::{

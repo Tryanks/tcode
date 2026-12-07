@@ -14,8 +14,6 @@ use wayland_nest::modifier;
 fn a_webkit_page_on_the_nest() {
     let mut page = Page::open();
 
-    // The session's pointer opens the <select>'s menu, which is drawn over
-    // the page below it, and a press outside dismisses it.
     let below_select = (60, 120);
     page.session.click(60, 24);
     page.until_shown(
@@ -45,7 +43,6 @@ fn a_webkit_page_on_the_nest() {
         shown == BACKGROUND
     });
 
-    // Keys, then text an input method composes and commits.
     page.focus_field();
     page.press(&[], "a");
     page.press(&[], "B");
@@ -84,8 +81,6 @@ fn a_webkit_page_on_the_nest() {
         state["keys"]
     );
 
-    // The page pastes what the host's clipboard holds when it pastes, and
-    // what it copies afterwards, each time, reaches the host.
     page.clipboard = Some("pasted ✓".into());
     page.press(&[modifier::CONTROL], "a");
     page.press(&[modifier::CONTROL], "v");
@@ -98,8 +93,6 @@ fn a_webkit_page_on_the_nest() {
         page.press(&[modifier::CONTROL], "c");
         assert_eq!(page.next_copy(), value);
     }
-    // The host's clipboard changed behind the page's back: the page pastes
-    // the new text, not what it copied.
     page.clipboard = Some("from the host".into());
     page.press(&[modifier::CONTROL], "a");
     page.press(&[modifier::CONTROL], "v");

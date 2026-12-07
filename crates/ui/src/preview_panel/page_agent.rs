@@ -64,8 +64,6 @@ mod imp {
     const POST: &str = "((handler) => (message) => handler.postMessage(message))(window.webkit.messageHandlers.tcode)";
 
     thread_local! {
-        /// The pages whose navigation delegate callbacks, plain IMPs on
-        /// wry's class, report here; keyed by the WKWebView.
         static PAGES: RefCell<HashMap<usize, Events>> = RefCell::new(HashMap::new());
     }
 
@@ -186,7 +184,6 @@ mod imp {
         }
     }
 
-    /// `stopLoading`: wry has no Stop of its own.
     pub(crate) fn stop(raw: &wry::WebView) {
         let webview = raw.webview();
         // objc2-web-kit declares WKWebView for macOS only.
@@ -240,7 +237,6 @@ mod imp {
             done(match (value, error) {
                 (_, Some(error)) => Err(script_error(error)),
                 (None, None) => Ok(String::new()),
-                // A page may have replaced `JSON.stringify`.
                 (Some(value), None) => value
                     .downcast_ref::<NSString>()
                     .map(NSString::to_string)
@@ -257,7 +253,6 @@ mod imp {
         }
     }
 
-    /// The exception a script threw, where that is what failed.
     fn script_error(error: &NSError) -> String {
         let thrown = NSString::from_str("WKJavaScriptExceptionMessage");
         error
@@ -371,7 +366,6 @@ mod imp {
         let Some(error) = (unsafe { error.as_ref() }) else {
             return;
         };
-        // A navigation another replaced: NSURLErrorCancelled.
         if error.code() == -999 && error.domain().to_string() == "NSURLErrorDomain" {
             return;
         }
@@ -431,8 +425,6 @@ mod imp {
     const POST: &str = "((binding) => (message) => binding(message))(globalThis.__tcodePost)";
 
     thread_local! {
-        /// Each page's agent context: Runtime.evaluate needs its id, which
-        /// the agent's `ready` arrives with.
         static CONTEXTS: RefCell<HashMap<usize, Rc<Cell<Option<i64>>>>> = RefCell::new(HashMap::new());
     }
 
@@ -440,7 +432,6 @@ mod imp {
         raw.webview().as_raw() as usize
     }
 
-    /// Call a DevTools method; `done` gets its result.
     fn cdp_call(
         webview: &ICoreWebView2,
         method: &str,
@@ -477,7 +468,6 @@ mod imp {
         }
     }
 
-    /// Call a DevTools method and await its result.
     pub(crate) async fn devtools(
         webview: &ICoreWebView2,
         method: &str,
@@ -581,7 +571,6 @@ mod imp {
                 }
                 let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
                 unsafe { args.WebErrorStatus(&mut status)? };
-                // A navigation another replaced.
                 if status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
                     return Ok(());
                 }
@@ -598,7 +587,6 @@ mod imp {
         if let Err(error) = unsafe { webview.add_NavigationCompleted(&completed, &mut token) } {
             log::debug!("preview: failed to observe navigation completion: {error}");
         }
-        // A page asking for a window gets none: what it opens loads here.
         let opened = NewWindowRequestedEventHandler::create(Box::new({
             let events = events.clone();
             move |_, args| {
@@ -677,7 +665,6 @@ mod imp {
         });
     }
 
-    /// A console argument as DevTools prints it.
     fn remote_text(argument: &Value) -> String {
         match &argument["value"] {
             Value::String(text) => text.clone(),
@@ -738,8 +725,6 @@ mod imp {
         }
     }
 
-    /// WebView2 statuses are a plain integer newtype; report the SDK name so the
-    /// agent (and the user) can recognise e.g. a self-signed certificate.
     fn status_name(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
         match status {
             COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT => {
@@ -911,8 +896,6 @@ mod imp {
         raw.webview().stop_loading();
     }
 
-    // `run_javascript_in_world` is deprecated from WebKitGTK 2.40, whose
-    // replacement wry's webkit2gtk features leave out.
     #[allow(deprecated)]
     pub(crate) fn run(raw: &wry::WebView, script: &str) {
         raw.webview()
@@ -925,8 +908,6 @@ mod imp {
 
     pub(crate) fn forget(_raw: &wry::WebView) {}
 
-    /// GLib errors carry a domain and an enum value; name both so a refused
-    /// connection reads differently from a policy cancellation.
     fn error_code(error: &glib::Error) -> String {
         fn named<T: glib::error::ErrorDomain + std::fmt::Debug>(
             error: &glib::Error,

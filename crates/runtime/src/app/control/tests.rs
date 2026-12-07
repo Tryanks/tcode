@@ -43,7 +43,6 @@ fn every_tool() -> Vec<String> {
     .collect()
 }
 
-/// The `tcode_control` tools the thread's status discloses to the client showing it.
 fn disclosed(cx: &TestAppContext, id: &str) -> Vec<String> {
     let control = every_tool();
     cx.seen()
@@ -56,7 +55,6 @@ fn disclosed(cx: &TestAppContext, id: &str) -> Vec<String> {
         .collect()
 }
 
-/// The tools a connection to `registration` lists, as the provider sees them.
 fn connect_and_list(registration: &agent::McpRegistration) -> Vec<String> {
     let (url, token) = (&registration.url, &registration.bearer_token);
     let (_, session) = rpc(
@@ -113,8 +111,6 @@ fn control_tools_are_all_offered_and_follow_the_setting() {
     let listed = connect_and_list(&control(&caller).expect("the provider was given the server"));
     assert_eq!(listed, every_tool());
     assert!(listed.iter().any(|name| name == "delete_threads"));
-    // A connection tells the host nothing; the status goes out again with the next thing
-    // that changes it.
     caller.fence(cx, "caller");
     assert_eq!(disclosed(cx, "caller"), listed);
 
@@ -134,8 +130,6 @@ fn control_tools_are_all_offered_and_follow_the_setting() {
     assert!(control(&later).is_none());
 }
 
-/// The filter narrows the entries and their count, a thread matching as
-/// actor or target, while the threads and kinds offered stay the whole log's.
 #[test]
 fn activity_filters_by_thread_or_kind_and_offers_the_whole_log() {
     use tcode_protocol::{ControlActivityEntry, ControlActivityFilter};
@@ -156,7 +150,6 @@ fn activity_filters_by_thread_or_kind_and_offers_the_whole_log() {
         entry(2, "c", "a", "rename"),
         entry(1, "c", "c", "rename"),
     ];
-    // The log an earlier run of the host left, which Settings → Control asks for.
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("tcode-control-activity-filter");
     std::fs::create_dir_all(store.root()).unwrap();
@@ -206,8 +199,6 @@ fn call(
     response.try_recv().unwrap()
 }
 
-/// A host given `tcode_control`, over threads an earlier run left in the store, each working
-/// in a directory of its own and shown on the client.
 struct Scene {
     state: TestEntity,
     providers: Providers,
@@ -215,7 +206,6 @@ struct Scene {
 }
 
 impl Scene {
-    /// Store `threads` in project `p`, then start the host.
     fn new(cx: &mut TestAppContext, store: &TestStore, threads: &[&str]) -> Self {
         for id in threads {
             Self::store(store, id, |_| {});
@@ -232,7 +222,6 @@ impl Scene {
         });
     }
 
-    /// Start a host over what `store` holds, and show `threads` on its client.
     fn over(cx: &mut TestAppContext, store: &TestStore, threads: &[&str]) -> Self {
         let (state, providers) = controlled_host(cx, store);
         state.subscribe(cx, Topic::Index);
@@ -246,8 +235,6 @@ impl Scene {
         }
     }
 
-    /// The user sends thread `id` `text`; the provider running it, started for this if the
-    /// thread had none, takes the message and starts a turn.
     fn turn(&self, cx: &mut TestAppContext, id: &str, text: &str) -> Played {
         self.state.send(cx, id, text);
         let provider = self.providers.started_in(cx, &self.root.join(id));
@@ -256,14 +243,12 @@ impl Scene {
         provider
     }
 
-    /// The turn `provider` runs in thread `id` ends.
     fn end_turn(&self, cx: &mut TestAppContext, provider: &Played, id: &str) {
         provider.play([turn_completed()]);
         cx.run_until_seen(|view| view.status(id).running_turn.is_none());
     }
 }
 
-/// The provider takes the turn the host sent it, which a callback woke, and ends it.
 fn run_callback_turn(cx: &mut TestAppContext, provider: &Played, id: &str, delivery_id: u64) {
     provider.play([
         AgentEvent::TurnAccepted { delivery_id },
@@ -321,9 +306,6 @@ pub(super) fn turn_completed() -> AgentEvent {
     }
 }
 
-/// A watched thread wakes its watcher once, on the first watched event it shows, with a
-/// `[control]` message of the agent's that reads back as one notice, whatever the watched
-/// thread is titled.
 #[test]
 fn a_watch_wakes_the_watcher_when_the_thread_asks_and_finishes() {
     let cx = &mut TestAppContext::default();
@@ -408,16 +390,13 @@ fn mutual_watchers_do_not_wake_each_other_forever() {
     let b = scene.turn(cx, "b", "Go");
     b.control(cx, "notify_when", notify(&["a"], &["turn_completed"]))
         .unwrap();
-    // Nobody watches `b` yet.
     scene.end_turn(cx, &b, "b");
     a.control(cx, "notify_when", notify(&["b"], &["turn_completed"]))
         .unwrap();
 
-    // The user's turn in `a` ends, which `b` asked to hear of.
     scene.end_turn(cx, &a, "a");
     let (delivery_id, callback) = b.next_turn(cx);
     assert!(callback.starts_with(CONTROL_CALLBACK_PREFIX), "{callback}");
-    // The turn that callback woke ends, which `a` asked to hear of, and hears nothing.
     run_callback_turn(cx, &b, "b", delivery_id);
     assert!(next_command(&a.commands).is_err());
     assert!(next_command(&b.commands).is_err());
@@ -451,7 +430,6 @@ fn watches_survive_a_restart_fire_once_and_cancel() {
     cx.run_until_parked();
     drop(scene);
 
-    // A restarted host is another process, which nothing the stopped host left running reaches.
     let cx = &mut TestAppContext::default();
     let scene = Scene::over(cx, &store, &threads);
     assert_eq!(
@@ -482,8 +460,6 @@ fn watches_survive_a_restart_fire_once_and_cancel() {
         "Settings → Control lists the writes made before the restart"
     );
 
-    // The worker's turn ends: both watches on it fire, in one wake of the caller, whose
-    // provider the host starts for it.
     let worker = scene.turn(cx, "worker", "Run the tests");
     scene.end_turn(cx, &worker, "worker");
     let caller = scene.providers.started_in(cx, &scene.root.join("caller"));
@@ -497,7 +473,6 @@ fn watches_survive_a_restart_fire_once_and_cancel() {
     );
     run_callback_turn(cx, &caller, "caller", delivery_id);
 
-    // The worker's next turn wakes no one.
     scene.turn(cx, "worker", "And again");
     scene.end_turn(cx, &worker, "worker");
     worker.fence(cx, "worker");
@@ -519,9 +494,6 @@ fn watches_survive_a_restart_fire_once_and_cancel() {
     assert_eq!(said(cx, "caller", MessageOrigin::Agent), [callback]);
 }
 
-/// What the index says a thread is watching counts each watched thread once, and ends with
-/// what it watches: an archived or a deleted thread is watched no longer, and the user's
-/// stop ends the watching of the threads it names.
 #[test]
 fn a_thread_stops_watching_threads_that_are_gone_or_when_the_user_stops_it() {
     let cx = &mut TestAppContext::default();
@@ -685,8 +657,6 @@ fn terminal_input_reaches_a_terminal_only_through_its_own_thread() {
         .unwrap();
 }
 
-/// A dry run of `delete_threads` changes nothing; the real run deletes the thread with
-/// every thread under it and records it on the caller.
 #[test]
 fn delete_threads_previews_then_deletes_the_tree() {
     let cx = &mut TestAppContext::default();
@@ -716,7 +686,6 @@ fn delete_threads_previews_then_deletes_the_tree() {
     state.update(cx, |state, cx| {
         state.handle_control_call("caller".into(), delete, None, reply, cx)
     });
-    // The answer waits for the deleted threads' uploads to be removed.
     let deleted = cx.run_until_recv(&response).unwrap();
     assert_eq!(deleted["results"][0]["outcome"], "applied");
     assert_eq!(deleted["results"][1]["reason"], "unknown_thread");
@@ -737,8 +706,6 @@ fn delete_threads_previews_then_deletes_the_tree() {
     assert!(audited, "the deletion is recorded on the caller");
 }
 
-/// `patch_settings` applies an ordinary setting and refuses the ones that change
-/// authority or credentials, which `get_settings` then shows as they were.
 #[test]
 fn patch_settings_applies_allowed_patches_only() {
     let cx = &mut TestAppContext::default();
@@ -785,8 +752,6 @@ fn patch_settings_applies_allowed_patches_only() {
     });
 }
 
-/// A thread reads its lead like any other thread, and does not archive it: an archive
-/// takes a thread's descendants with it, the one that asked among them.
 #[test]
 fn a_thread_reads_its_lead_and_does_not_archive_itself_through_it() {
     let cx = &mut TestAppContext::default();

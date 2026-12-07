@@ -8,7 +8,6 @@
 
 use std::rc::Rc;
 
-/// How long a model option takes to fold in or out as the list changes.
 const OPTIONS: std::time::Duration = std::time::Duration::from_millis(200);
 
 use crate::icon::{Icon, IconName};
@@ -32,7 +31,6 @@ use crate::provider_card::profile_glyph;
 use crate::provider_status::{ProviderSnapshot, redact_email, signed_in_account};
 use crate::store::{TopicKind, WorkspaceStore, observe_store_topics};
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,15 +48,10 @@ pub(crate) struct ProviderModelPicker {
     store: Entity<WorkspaceStore>,
     popover_id: &'static str,
     trigger_id: &'static str,
-    /// The active tab: a profile id (built-in or user-created).
     selected_profile: String,
     selected: Option<(ProviderKind, String, Option<String>)>,
-    /// What the trigger reads while nothing is chosen.
     unchosen: SharedString,
-    /// The picker adds to a list its owner keeps: this names its trigger, a
-    /// pick leaves it open, and it offers what the list does not hold yet.
     adding: Option<SharedString>,
-    /// What the owner's list holds already.
     taken: Vec<(ProviderKind, String, Option<String>)>,
     /// Only what Settings → Control lets a thread be started on is offered.
     startable: bool,
@@ -68,8 +61,6 @@ pub(crate) struct ProviderModelPicker {
 impl EventEmitter<ModelSelected> for ProviderModelPicker {}
 
 impl ProviderModelPicker {
-    /// A picker showing `selected`, a provider, model and profile, or
-    /// "Automatic" while nothing is chosen.
     pub fn selection(
         store: Entity<WorkspaceStore>,
         popover_id: &'static str,
@@ -98,8 +89,6 @@ impl ProviderModelPicker {
         }
     }
 
-    /// A picker that adds to a list its owner keeps: each pick is emitted and
-    /// the picker stays open for the next. `label` names its trigger.
     pub fn adding(
         store: Entity<WorkspaceStore>,
         popover_id: &'static str,
@@ -113,7 +102,6 @@ impl ProviderModelPicker {
         }
     }
 
-    /// What the trigger reads while nothing is chosen, in place of "Automatic".
     pub fn unchosen(mut self, label: impl Into<SharedString>) -> Self {
         self.unchosen = label.into();
         self
@@ -125,7 +113,6 @@ impl ProviderModelPicker {
         self
     }
 
-    /// What the owner's list holds, which an adding picker leaves out.
     pub fn set_taken(
         &mut self,
         taken: Vec<(ProviderKind, String, Option<String>)>,
@@ -151,8 +138,6 @@ impl ProviderModelPicker {
         }
     }
 
-    /// The models a profile tab lists now: what it offers, less what the
-    /// owner's list holds already.
     fn profile_options(&self, profile_id: &str, cx: &App) -> Vec<ModelOption> {
         let mut options = self.profile_offer(profile_id, cx);
         options.retain(|option| {
@@ -267,8 +252,6 @@ impl Render for ProviderModelPicker {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let picker = cx.entity();
         let popover = crate::material::overlay_popover(self.popover_id, cx);
-        // The plus sits at the right of its list's heading, so its models open
-        // under it leftwards.
         let popover = if self.adding.is_some() {
             popover.anchor(gpui::Anchor::TopRight)
         } else {
@@ -287,7 +270,6 @@ impl Render for ProviderModelPicker {
                 };
                 let store = picker.read(cx).store.clone();
                 if startable {
-                    // A profile Control leaves nothing of has no tab.
                     profiles.retain(|profile| {
                         !picker.read(cx).profile_offer(&profile.id, cx).is_empty()
                     });
@@ -315,8 +297,6 @@ impl Render for ProviderModelPicker {
                 // The catalog is a viewport of its own; cap it against the
                 // window so a short one scrolls instead of overflowing it.
                 let catalog = crate::sizing::fit_viewport(300., window.viewport_size().height);
-                // Each profile's options keep a layer of their own, so a tab's
-                // list (and its scroll) fades out under the next one's.
                 let current_tab = profiles
                     .iter()
                     .position(|profile| profile.id == current_profile)
@@ -411,8 +391,6 @@ impl Render for ProviderModelPicker {
     }
 }
 
-/// One profile's options: an option the catalog adds or drops folds into or
-/// out of the list as the others glide.
 fn option_list(
     tab: usize,
     options: Rc<[ModelOption]>,
@@ -489,7 +467,6 @@ fn option_list(
     .size_full()
     .pt_1()
     .px_1()
-    // The last row carries its gap.
     .pb(px(2.))
     .into_any_element()
 }
@@ -557,8 +534,6 @@ fn option_row(
             }
             cx.emit(ModelSelected(selected.clone()));
         });
-        // An adding picker stays open for the next pick, and draws again
-        // without the one its owner just took.
         popover.update(cx, |state, cx| {
             if adding {
                 cx.notify();
@@ -570,8 +545,6 @@ fn option_row(
     .into_any_element()
 }
 
-/// The account a profile tab is signed in to: its redacted email, then its
-/// plan when the provider names one.
 fn account_caption(snapshot: &ProviderSnapshot) -> Option<String> {
     let auth = signed_in_account(snapshot)?;
     let email = redact_email(auth.email.as_deref()?.trim());
@@ -588,15 +561,12 @@ fn account_caption(snapshot: &ProviderSnapshot) -> Option<String> {
     )
 }
 
-/// The profile a selection belongs to: its explicit profile id, or the kind's
-/// built-in profile.
 fn selection_profile_id(provider: ProviderKind, profile_id: Option<&str>) -> String {
     profile_id
         .map(str::to_string)
         .unwrap_or_else(|| Settings::builtin_profile_id(provider).to_string())
 }
 
-/// The profile tab an option files under (see [`selection_profile_id`]).
 fn option_profile_id(option: &ModelOption) -> String {
     selection_profile_id(option.provider, option.profile_id.as_deref())
 }

@@ -22,7 +22,6 @@ use tcode_protocol::{
     PullRequestStackPushAccess,
 };
 
-/// What GitHub said of an asynchronous merge, on submission or when asked again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeStatus {
     Pending { id: String },
@@ -33,8 +32,6 @@ pub enum MergeStatus {
 
 pub use crate::forge::MergeSubmission;
 
-/// A rebase the host may start: the stack's base, its unmerged layers bottom first with the
-/// heads that were reviewed, and where to fetch and push them.
 #[derive(Clone)]
 pub struct RebasePlan {
     pub base: String,
@@ -79,7 +76,6 @@ fn merge_status(body: &Value) -> Option<MergeStatus> {
     })
 }
 
-/// What a finished asynchronous merge comes to.
 pub fn merge_outcome(status: &MergeStatus) -> Option<Outcome> {
     Some(match status {
         MergeStatus::Pending { .. } => return None,
@@ -122,8 +118,6 @@ fn check_heads(
 }
 
 impl Reader<'_> {
-    /// The stack the pull request is in, read now: `None` when it is in none. The listing names
-    /// the stack; its detail carries each layer's title as well as its head and state.
     fn fresh_stack(&self) -> Result<Option<FreshStack>, GitHubError> {
         let read = |path: String| {
             self.api.rest(
@@ -176,8 +170,6 @@ impl Reader<'_> {
         }))
     }
 
-    /// Whether the account may push to each layer's branch: a write role on its repository, or
-    /// a fork's branch that allows maintainers to push.
     fn push_access(
         &self,
         numbers: &[u64],
@@ -244,7 +236,6 @@ impl Reader<'_> {
 }
 
 impl PullRequestReads {
-    /// The stack as GitHub has it now, with what a merge of `key` or a rebase would meet.
     pub fn stack_state(
         &self,
         key: &PullRequestKey,
@@ -406,12 +397,10 @@ impl PullRequestReads {
             Some(status) => {
                 MergeSubmission::Done(merge_outcome(&status).unwrap_or(Outcome::Uncertain))
             }
-            // Something answered, and the merge may be under way.
             None => MergeSubmission::Done(Outcome::Uncertain),
         })
     }
 
-    /// Asks GitHub once what became of operation `id`.
     pub fn merge_status(&self, key: &PullRequestKey, id: &str) -> Result<MergeStatus, GitHubError> {
         let reader = self.reader(key)?;
         let raw: Value = reader
@@ -432,9 +421,6 @@ impl PullRequestReads {
         merge_status(&raw).ok_or(GitHubError::InvalidResponse)
     }
 
-    /// The rebase `key`'s stack may start: a fresh read shows exactly the confirmed unmerged
-    /// layers at their confirmed heads, all open, the account may push to every one of them, and
-    /// the host's Git has a name and an email to commit with. Nothing is written.
     pub fn plan_stack_rebase(
         &self,
         key: &PullRequestKey,
@@ -520,7 +506,6 @@ impl RebasePlan {
     }
 }
 
-/// What the layers' final steps come to.
 pub fn rebase_outcome(layers: &[RebaseLayer], steps: &[StackRebaseStep]) -> Outcome {
     let numbers = |wanted: fn(&StackRebaseStep) -> bool| -> Vec<u64> {
         layers

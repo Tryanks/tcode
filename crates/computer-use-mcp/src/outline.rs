@@ -1,5 +1,3 @@
-//! Platform-neutral accessibility tree, progressive rendering, and diffing.
-
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
@@ -69,7 +67,6 @@ impl UiNode {
         is_interactive_role(&self.role) || !self.actions.is_empty()
     }
 
-    /// Total nodes in this subtree, including self. For diagnostics.
     pub fn node_count(&self) -> usize {
         1 + descendant_count(self)
     }

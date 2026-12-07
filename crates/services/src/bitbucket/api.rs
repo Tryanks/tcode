@@ -18,7 +18,6 @@ use tcode_core::{
     settings::{CredentialSource, HostProblem, HostSettings, TokenCheck},
 };
 
-/// Bitbucket Cloud's one web host, which settings and keys name it by.
 pub(super) const HOST: &str = "bitbucket.org";
 const API: &str = "https://api.bitbucket.org/2.0";
 const DEADLINE: Duration = Duration::from_secs(60);
@@ -27,7 +26,6 @@ const REDIRECTS: usize = 3;
 /// The token for bitbucket.org, an API token when `ENV_EMAIL` names its account.
 pub(super) const ENV_TOKEN: &str = "BITBUCKET_TOKEN";
 pub(super) const ENV_EMAIL: &str = "BITBUCKET_EMAIL";
-/// The page size asked for, the largest Bitbucket takes for comments and activity.
 pub(super) const PAGE_LIMIT: usize = 50;
 
 pub(super) fn error(kind: ForgeErrorKind, description: impl Into<String>) -> ForgeError {
@@ -39,7 +37,6 @@ pub(super) fn error(kind: ForgeErrorKind, description: impl Into<String>) -> For
 
 #[derive(Clone)]
 pub(super) struct Credential {
-    /// The Authorization header's value.
     authorization: String,
     verification: String,
     pub(super) source: CredentialSource,
@@ -71,7 +68,6 @@ impl Credential {
         })
     }
 
-    /// Opaque, and different for each credential.
     pub(super) fn fingerprint(&self) -> String {
         use sha2::Digest as _;
         let digest = sha2::Sha256::digest(self.authorization.as_bytes());
@@ -115,8 +111,6 @@ pub(super) struct Request<'a> {
     pub(super) operation: &'static str,
     /// A write goes only with a credential.
     pub(super) write: bool,
-    /// The most of a body read; a longer one is cut and marked truncated. `None` reads it
-    /// whole.
     pub(super) limit: Option<usize>,
 }
 
@@ -232,7 +226,6 @@ impl Api {
         matches!(self.store.token(HostKind::Bitbucket, HOST), Ok(Some(_)))
     }
 
-    /// What Bitbucket's last answer to `credential` says: its account, and any problem.
     pub(super) fn assessed(
         &self,
         credential: &Credential,
@@ -272,7 +265,6 @@ impl Api {
         self.whose_credential(&credential)
     }
 
-    /// Learns whose the credential in use is, when that is not yet known.
     pub(super) fn identify(&self) {
         if let Ok(Some(credential)) = self.credential(HOST) {
             account::identify(
@@ -511,8 +503,6 @@ impl Api {
         })
     }
 
-    /// A list read page by page while Bitbucket names a `next` page, up to `pages`; with where
-    /// the next page starts when more remained.
     pub(super) fn list(
         &self,
         path: &str,
@@ -532,7 +522,6 @@ impl Api {
         Ok((rows, next))
     }
 
-    /// An attachment on bitbucket.org, read with the credential.
     pub(super) fn media(
         &self,
         url: &url::Url,
@@ -563,8 +552,6 @@ fn retry_at(value: &str) -> Option<SystemTime> {
     Some(SystemTime::UNIX_EPOCH + Duration::from_secs(u64::try_from(at.timestamp()).ok()?))
 }
 
-/// Bitbucket's words for a refusal: `error.message`, then each field's own; a body that is not
-/// JSON as it came.
 pub(super) fn messages(body: &[u8]) -> Vec<String> {
     let Ok(value) = serde_json::from_slice::<Value>(body) else {
         return crate::forge::unparsed(body);

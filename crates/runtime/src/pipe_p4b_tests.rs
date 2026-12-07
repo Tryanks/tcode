@@ -1,4 +1,3 @@
-//! Integration coverage through serialized links and the production fan-out mux.
 use super::*;
 use std::path::{Path, PathBuf};
 use tcode_protocol::{ExternalImportState, ExternalImportStatus, ExternalThread, SourceTool};
@@ -15,7 +14,6 @@ pub(super) fn linked(mux: &HostMux) -> HostLink {
     link
 }
 
-// The host continues publishing while requests wait; retain events for assertions.
 pub(crate) fn observed_events(link: &HostLink) -> async_channel::Receiver<EventEnvelope> {
     let events = link.events();
     let (observed, received) = async_channel::unbounded();
@@ -36,7 +34,6 @@ pub(crate) fn observed_events(link: &HostLink) -> async_channel::Receiver<EventE
     received
 }
 
-/// A host that keeps `clock`, with a draft thread in a project.
 #[cfg(unix)]
 pub(super) fn fixture_on(
     clock: crate::clock::HostClock,
@@ -45,7 +42,6 @@ pub(super) fn fixture_on(
     (host, mux, link, session_id)
 }
 
-/// [`fixture_on`], with the thread's directory.
 fn fixture_in_project(
     clock: crate::clock::HostClock,
 ) -> (SpawnedHost, HostMux, HostLink, String, PathBuf) {
@@ -97,8 +93,6 @@ pub(super) fn next(
     super::tests::next_event(events, |event| predicate(&event.event)).event
 }
 
-/// Subscribe `link` to its preview channel as a client that renders pages,
-/// in the host's own process when `on_host`.
 fn preview_client(link: &HostLink, name: &str, on_host: bool) -> tcode_protocol::PreviewClient {
     let client = tcode_protocol::PreviewClient {
         id: format!("{name}-id"),
@@ -195,14 +189,10 @@ fn preview_fixture() -> (
         .into_iter()
         .find(|server| server.name == agent::McpRegistration::SERVER_NAME_PREVIEW)
         .expect("the provider is given the preview tools");
-    // The provider's handle keeps its channels open for the test's life.
     std::mem::forget(provider);
     (host, mux, link, session_id, registration)
 }
 
-/// A preview tool call the agent made through its harness, over the
-/// session's MCP connection: what it answers, and the harness giving up on
-/// it.
 struct AgentCall {
     answer: async_channel::Receiver<Result<preview_mcp::PreviewReply, String>>,
     registration: agent::McpRegistration,
@@ -210,7 +200,6 @@ struct AgentCall {
 }
 
 impl AgentCall {
-    /// The harness stops waiting for the call, as MCP says it does.
     fn give_up(&self) {
         crate::app::rpc(
             &self.registration.url,
@@ -227,7 +216,6 @@ impl AgentCall {
     }
 }
 
-/// The agent calls the preview tool for `op`.
 fn agent_call(registration: &agent::McpRegistration, op: preview_mcp::PreviewOp) -> AgentCall {
     let tool = match op {
         preview_mcp::PreviewOp::Status => "preview_status",
@@ -263,7 +251,6 @@ fn agent_call(registration: &agent::McpRegistration, op: preview_mcp::PreviewOp)
             serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":tool,"arguments":arguments}}),
         );
         if response.is_null() {
-            // Answered by the cancellation, which ends the call unanswered.
             return;
         }
         let text = response["result"]["content"][0]["text"]
@@ -408,9 +395,6 @@ fn an_agent_preview_request_reaches_only_the_client_rendering_its_thread() {
     desk.command_blocking(Command::ShutdownAllAndFlush).unwrap();
 }
 
-/// A call its harness stops waiting for, or whose turn is interrupted, is
-/// cancelled on the client rendering it, which then waits on its page no
-/// more.
 #[test]
 fn a_preview_call_given_up_is_cancelled_on_the_rendering_client() {
     let (_host, _mux, desk, session_id, preview) = preview_fixture();
@@ -600,7 +584,6 @@ fn user_input_on_the_rendering_page_reaches_the_agent_until_it_snapshots() {
         assert_eq!(value["userActedSinceSnapshot"], expected, "{value}");
     };
 
-    // Input on a page the laptop does not render is not the thread's.
     laptop
         .command_blocking(Command::ReportPreviewInput {
             session_id: session_id.clone(),
@@ -682,8 +665,6 @@ fn project_fixture() -> (SpawnedHost, HostMux, HostLink, PathBuf, String) {
     project_fixture_over(|_, _| {})
 }
 
-/// [`project_fixture`], over a store `seed` writes into first, as an earlier
-/// host left it; `seed` is given the store and its root.
 fn project_fixture_over(
     seed: impl FnOnce(&SessionStore, &Path),
 ) -> (SpawnedHost, HostMux, HostLink, PathBuf, String) {
@@ -925,7 +906,6 @@ fn import_finalizes_the_index_before_finished_even_after_the_initiator_disconnec
     };
     assert!(!before.worktree_shared.contains("archived-owner"));
     let history = root.join("history");
-    // A thread found in an account's config directory resumes on that account.
     let threads = vec![
         claude_thread(&history, "thread-a", "first imported conversation"),
         ExternalThread {
@@ -1045,8 +1025,6 @@ fn import_finalizes_the_index_before_finished_even_after_the_initiator_disconnec
 #[ignore = "the dev server of a_remote_client_sees_the_dev_servers_the_host_machine_runs, which starts it"]
 fn dev_server_process() {
     use std::io::Write as _;
-    // A port of its own choosing, as dev servers have: below the range the
-    // system hands out to whoever asks for any.
     let first = 20_000 + (std::process::id() % 10_000) as u16;
     let listener = (first..30_000)
         .chain(20_000..first)

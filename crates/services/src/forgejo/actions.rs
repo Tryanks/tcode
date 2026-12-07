@@ -30,7 +30,6 @@ impl Pull<'_> {
         )
     }
 
-    /// The pull request at `head`, or the head it moved to.
     fn at_head(&self, head: &str) -> Result<Value, Rejection> {
         let pr = self.pull().map_err(ForgeError::rejection)?;
         let current = text(&pr["head"], "sha").ok_or(Rejection::Failed)?;
@@ -40,8 +39,6 @@ impl Pull<'_> {
         Ok(pr)
     }
 
-    /// An issue comment id that belongs to this pull request: an id names any comment in the
-    /// repository, whichever pull request the request names.
     fn own_comment(&self, id: &str) -> Result<u64, Rejection> {
         let id: u64 = id.parse().map_err(|_| Rejection::Invalid)?;
         let comment = self
@@ -63,7 +60,6 @@ impl Pull<'_> {
         }
     }
 
-    /// A review comment id among this pull request's line comments.
     fn own_line_comment(&self, id: &str) -> Result<u64, Rejection> {
         let id: u64 = id.parse().map_err(|_| Rejection::Invalid)?;
         let (reviews, _) = self
@@ -104,7 +100,6 @@ impl Pull<'_> {
             PullRequestMergeMethod::Squash => "squash",
             PullRequestMergeMethod::Rebase => "rebase",
         };
-        // Gitea's merge body names the style `do`, Forgejo's `Do`.
         let field = if self.api.server(self.authority()).gitea {
             "do"
         } else {
@@ -322,8 +317,6 @@ pub(super) fn act(pull: &Pull<'_>, action: &PullRequestAction) -> Outcome {
             PullRequestAction::UpdateBranch { head, rebase } => {
                 pull.update_branch(head, *rebase)?
             }
-            // Auto-merge and a cleaned message are not capabilities here, so the dispatcher sends
-            // neither.
             PullRequestAction::Merge { head, method, .. } => pull.merge(head, *method)?,
             PullRequestAction::SubmitReview { .. }
             | PullRequestAction::DisableAutoMerge

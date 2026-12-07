@@ -2,17 +2,12 @@ use super::*;
 use agent::{WorktreeAnswer, WorktreeRequest};
 use tcode_core::project::OwnedWorktree;
 
-/// What provisioning for a harness's request found.
 enum Provisioned {
     Created(OwnedWorktree),
-    /// The thread already owns the worktree the name maps to.
     Reused(PathBuf),
 }
 
 impl AppState {
-    /// Answer a harness asking for a git worktree ([`AgentEvent::WorktreeRequested`]):
-    /// every worktree it works in comes from Tcode's worktree module and belongs to the
-    /// thread whose provider asked.
     pub(super) fn on_worktree_request(
         &mut self,
         session_id: &str,
@@ -148,8 +143,6 @@ fn provision_for_harness(
         return Ok(Provisioned::Reused(path.clone()));
     }
     let created = provision(&checkout, name, None, data_dir).map_err(|error| error.to_string())?;
-    // The harness checks the path it is given for links, and reports where it works
-    // resolved; the thread records it the same way.
     let path = created
         .path
         .canonicalize()
@@ -164,7 +157,6 @@ fn provision_for_harness(
     }))
 }
 
-/// Whether `left` and `right` name one directory, however each is spelled.
 fn same_directory(left: &Path, right: &Path) -> bool {
     left == right
         || matches!(

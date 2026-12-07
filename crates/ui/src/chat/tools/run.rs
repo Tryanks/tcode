@@ -22,7 +22,6 @@ use crate::chat::timeline::TimelineView;
 use crate::chat::timeline::{ActivityRow, AutoActivityRecency};
 use crate::icon::IconName;
 
-/// Whether `entry` is a call that drives a computer.
 pub(in crate::chat) fn is_computer(entry: &TimelineEntry) -> bool {
     Call::of(entry).is_some_and(|call| drives_computer(&call))
 }
@@ -61,19 +60,15 @@ pub(in crate::chat) fn windows(activities: &[&TimelineEntry]) -> Vec<Range<usize
     windows
 }
 
-/// Whether the window `range` spans is a computer run.
 pub(in crate::chat) fn is_run(activities: &[&TimelineEntry], range: &Range<usize>) -> bool {
     is_computer(activities[range.start])
 }
 
-/// The run's key in element ids and its open state.
 fn key(first: &TimelineEntry) -> String {
     format!("run-{}", first.id)
 }
 
 impl TimelineView {
-    /// A computer run's window: its header, the latest screenshot, and,
-    /// open, each call's own window.
     pub(in crate::chat) fn compose_computer_run(
         &mut self,
         run: &[&TimelineEntry],
@@ -93,8 +88,6 @@ impl TimelineView {
             .any(|call| call.status == ItemStatus::InProgress);
         let count = |status: ItemStatus| calls.iter().filter(|call| call.status == status).count();
         let (failed, declined) = (count(ItemStatus::Failed), count(ItemStatus::Declined));
-        // A run ends as its last call did: interrupted, declined or failed
-        // shows as such, not as completed.
         let status = if running {
             ItemStatus::InProgress
         } else {
@@ -118,7 +111,6 @@ impl TimelineView {
             (Some(start), Some(end)) if !running => Some(end.saturating_sub(start)),
             _ => None,
         };
-        // The latest screenshot, the run's evidence, open or shut.
         let shot = calls
             .iter()
             .rev()
@@ -216,7 +208,6 @@ impl TimelineView {
             .gap_1()
             .child(toggle)
             .when_some(shot, |run, shot| {
-                // In line with the header's words, past its glyph.
                 run.child(gpui_base::h_flex().pl(gpui::px(30.)).child(shot))
             })
             .into_any_element()

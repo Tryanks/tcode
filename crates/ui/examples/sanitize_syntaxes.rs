@@ -50,7 +50,6 @@ fn substitute_backrefs(regex_str: &str) -> String {
     result
 }
 
-/// The compile error syntect would eventually hit for this pattern, if any.
 fn compile_error(
     regex_str: &str,
     has_captures: bool,
@@ -128,8 +127,6 @@ fn main() {
     // already compressed, so an outer zlib layer only costs startup time).
     syntect::dumps::dump_to_uncompressed_file(&sanitized, &output).expect("write output dump");
 
-    // Prove the shipped bytes are clean: reload the file we just wrote and
-    // re-run the compile check over every pattern.
     let bytes = std::fs::read(&output).expect("re-read output dump");
     let reloaded: SyntaxSet =
         syntect::dumps::from_uncompressed_data(&bytes).expect("reload sanitized dump");

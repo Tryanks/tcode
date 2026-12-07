@@ -19,46 +19,24 @@ use gpui::{
 };
 use gpui_base::motion::{Presence, Transition};
 
-/// How long a native view takes to fade in where it now belongs.
 const ENTER: Duration = Duration::from_millis(200);
-/// How long it takes to fade out: quicker, since what replaces it, or the
-/// drag it steps aside for, is already under way.
 const LEAVE: Duration = Duration::from_millis(120);
 
-/// A native view [`NativeFade`] drives.
 pub(crate) trait NativeView: 'static {
-    /// Whether the platform draws the view at all.
     fn shown(&self, cx: &App) -> bool;
-    /// Stop drawing it: its exit has played.
     fn hide(&self, cx: &mut App);
     fn set_alpha(&self, alpha: f32, cx: &App);
     /// Whether the view itself declines input. Only where a GPUI hitbox
     /// cannot cover it: by default, it can.
     fn set_inert(&self, _inert: bool, _cx: &App) {}
-    /// Where the view is, in window coordinates.
     fn bounds(&self, cx: &App) -> Bounds<Pixels>;
 }
 
-/// The native views of one owner, each present or not; drawn once per
-/// frame, anywhere in the window, for as long as the owner has views.
-///
-/// The owner shows a view (`shown()` true) when it wants it on screen and
-/// lists it as present; it fades in from transparent. Listed as absent while
-/// still shown, it fades out, covered so it takes no input, and is hidden
-/// once the fade lands. An owner may also hide a view itself, with no fade;
-/// shown again, it fades in from transparent. Every view is listed every
-/// frame, so its presence is kept between frames.
-///
-/// The list is read when the frame is prepainted, not when this is built:
-/// the owner may show a view while its own element renders later in the
-/// same frame, and a list read earlier would call that view absent.
 pub(crate) struct NativeFade<V> {
     id: ElementId,
     views: ListViews<V>,
 }
 
-/// One view of a [`NativeFade`]: its key, the view, and whether it is
-/// present.
 pub(crate) type NativeEntry<V> = (SharedString, V, bool);
 
 type ListViews<V> = Box<dyn FnOnce(&App) -> Vec<NativeEntry<V>>>;
@@ -93,8 +71,6 @@ impl<V: NativeView> IntoElement for NativeFade<V> {
                             ElementId::NamedChild(std::sync::Arc::new(id.clone()), key),
                             present,
                         )
-                        // An owner that hid its view has already ended the
-                        // exit: none is left to play when it shows again.
                         .transition(Transition::new(if !shown {
                             Duration::ZERO
                         } else if present {

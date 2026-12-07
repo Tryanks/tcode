@@ -1,5 +1,3 @@
-//! Import conversation history from supported external coding agents.
-
 mod claude;
 mod codex;
 mod scan;
@@ -16,9 +14,6 @@ use crate::store::{Mutation, SessionStore};
 use tcode_core::project::{Project, SessionMeta};
 pub use tcode_protocol::{ExternalHistory, ExternalThread, RecentDir, SourceTool};
 
-/// Where each tool keeps its history, and the Tcode profile whose CLI keeps
-/// it there (`None` for a harness's built-in profile); empty where there is
-/// none to scan, as for a host with no home directory.
 #[derive(Debug, Clone)]
 pub struct ExternalRoots {
     pub claude_projects: Vec<(Option<String>, PathBuf)>,
@@ -95,7 +90,6 @@ struct ConvertedThread {
     external_id: String,
     created_ms: u64,
     updated_ms: u64,
-    /// The name the source tool itself gives the thread.
     title: Option<String>,
     entries: Vec<ConvertedEntry>,
 }
@@ -112,7 +106,6 @@ enum ConvertedEntry {
     Compacted {
         ts: u64,
     },
-    /// The plan a call set, which a live session shows as the plan.
     Plan {
         ts: u64,
         explanation: Option<String>,
@@ -179,8 +172,6 @@ pub fn import_thread(
             _ => None,
         })
     };
-    // Harness-injected user messages (`<task-notification>`, `<system-reminder>`,
-    // …) make terrible titles: prefer the first human-looking message.
     let title_user = user_messages()
         .find(|text| !text.trim_start().starts_with('<'))
         .or_else(|| user_messages().next());
@@ -212,7 +203,6 @@ pub fn import_thread(
     )];
     let mut open_turn: Option<String> = None;
     let mut turn_number = 0_u64;
-    // Items started and not yet ended, by when they end.
     let mut ending = Vec::<(u64, ThreadItem)>::new();
     for entry in converted.entries {
         let ts = match &entry {
@@ -370,8 +360,6 @@ fn collect_files(
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            // Not followed through symlinks: a link back to an ancestor would
-            // make the walk branch without end.
             if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 visit(&path, predicate, files, unreadable);
             } else if predicate(&path) {

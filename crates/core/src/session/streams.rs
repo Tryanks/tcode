@@ -4,8 +4,6 @@ use agent::{AgentEvent, ItemContent};
 
 use super::{EntryContent, Timeline};
 
-/// The deltas an item's completion makes redundant: removing `delete` and
-/// emptying the text of `empty` leaves the fold of the whole log unchanged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SupersededStream<K> {
     pub delete: Vec<K>,
@@ -67,8 +65,6 @@ struct Following<K> {
 }
 
 impl<K> ItemStreams<K> {
-    /// Follow the record `fold` has just applied, which the caller knows as
-    /// `key`. When it completes a followed item, the deltas it supersedes.
     pub fn follow(
         &mut self,
         fold: &mut Timeline,
@@ -195,7 +191,6 @@ impl<K> ItemStreams<K> {
     }
 }
 
-/// The text an item's deltas stream into.
 fn streamed_text(content: &EntryContent) -> Option<&str> {
     match content {
         EntryContent::Item(item) => completed_text(item),
@@ -274,8 +269,6 @@ mod tests {
         }
     }
 
-    /// The log with every superseded delta removed and every creating delta
-    /// emptied, as a store holding it would replay it.
     fn superseded(records: &[StoredEvent]) -> (Vec<StoredEvent>, usize) {
         let mut fold = Timeline::default();
         let mut streams = ItemStreams::default();
@@ -305,9 +298,6 @@ mod tests {
         (kept, removed)
     }
 
-    /// Streams a completion repeats in full lose their deltas; every other
-    /// stream keeps them. Either way the fold of what is left is the fold of
-    /// the whole log.
     #[test]
     fn only_deltas_a_completion_covers_are_superseded_and_the_fold_never_changes() {
         let completed = |id: &str, content| AgentEvent::ItemCompleted(item(id, content));

@@ -219,7 +219,6 @@ fn execute_tool_call_maps_to_a_command_execution() {
         other => panic!("expected ItemStarted, got {other:?}"),
     }
 
-    // A partial patch merges into the merged state and completes the item.
     let events = state.apply_update(update(json!({
         "sessionUpdate": "tool_call_update",
         "toolCallId": "t1",
@@ -293,8 +292,6 @@ fn file_tools_preserve_operation_kind_and_render_available_change_evidence() {
             FileChangeKind::Modify,
             "--- a/file.rs\n+++ b/file.rs\n@@ -1,1 +1,1 @@\n-old\n+new\n",
         ),
-        // Whole-file ACP diffs emit contextual hunks around each edit rather
-        // than starting from line 1 or merging distant edits into one rewrite.
         (
             "edit",
             Some(
@@ -433,8 +430,6 @@ fn image_content_blocks_become_image_reads() {
     }
 }
 
-/// A `think` call is reasoning; every other kind without a card of its
-/// own is a tool card carrying its raw input and text output.
 #[test]
 fn other_tool_kinds_map_to_tool_cards_and_think_to_reasoning() {
     let card = ItemContent::ToolCall {
@@ -627,7 +622,6 @@ fn modes_and_categorized_config_become_provider_options() {
         { "id": "web", "name": "Web search", "type": "boolean", "currentValue": true }
     ]))
     .unwrap();
-    // As `Setup::adopt` takes what the session started with.
     state.ingest_modes(Some(&modes));
     state.options.ingest(None, Some(&config));
 
@@ -664,7 +658,6 @@ fn modes_and_categorized_config_become_provider_options() {
         ]
     );
 
-    // An agent-initiated mode switch re-publishes the options…
     let events = state.apply_update(update(json!({
         "sessionUpdate": "current_mode_update",
         "currentModeId": "plan"
@@ -676,7 +669,6 @@ fn modes_and_categorized_config_become_provider_options() {
         other => panic!("expected ProviderOptions, got {other:?}"),
     }
 
-    // …and so does a config-option push.
     let events = state.apply_update(update(json!({
         "sessionUpdate": "config_option_update",
         "configOptions": [
@@ -1113,9 +1105,6 @@ fn attachments_go_as_the_blocks_the_agent_takes_and_the_rest_as_paths() {
     );
 }
 
-/// Completed whole-file `Diff` notifications record writes in `WriteJournal`
-/// (whether delivered in a single-shot completed `tool_call` or via
-/// `tool_call_update`), while hunk diffs carrying line metadata are ignored.
 #[test]
 fn completed_whole_file_diffs_journal_writes_for_relayed_rewind() {
     let dir = std::env::temp_dir().join(format!("tcode-acp-journal-{}", uuid::Uuid::new_v4()));
@@ -1129,7 +1118,6 @@ fn completed_whole_file_diffs_journal_writes_for_relayed_rewind() {
     ))));
     state.checkpoint = Some("cp-1".into());
 
-    // Single-shot completed `tool_call` editing an existing CRLF file.
     let edited = work.join("note.txt");
     std::fs::write(&edited, b"after\r\n").unwrap();
     let events = state.apply_update(update(json!({
@@ -1156,7 +1144,6 @@ fn completed_whole_file_diffs_journal_writes_for_relayed_rewind() {
         })]
     ));
 
-    // Two-step `tool_call` -> `tool_call_update(completed)` creating a file.
     let created = work.join("fresh.txt");
     std::fs::write(&created, b"brand new\n").unwrap();
     let started = state.apply_update(update(json!({
@@ -1265,7 +1252,6 @@ fn antigravity_mode_appends_full_access_and_honors_launch_override() {
     assert_eq!(launched.value("mode"), Some(&json!("full-access")));
     assert!(launched.value_requires_restart("mode", &json!("default")));
 
-    // Wire mode updates do not clear the launch-flag override.
     launched.select("mode", json!("auto"));
     assert_eq!(launched.value("mode"), Some(&json!("full-access")));
 }

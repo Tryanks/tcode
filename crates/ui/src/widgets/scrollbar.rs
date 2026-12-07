@@ -35,22 +35,16 @@ use gpui_base::{ScrollbarEntrance, ScrollbarHandle, ScrollbarMode};
 use crate::motion::owned::Owned;
 use crate::theme::{ActiveTheme as _, Theme};
 
-/// gpui-base's track: the widest thumb and its inset on both sides.
 pub(crate) const TRACK: Pixels = px(16.);
 const MIN_THUMB: Pixels = px(48.);
-/// The thumb at rest, and under the pointer or dragged.
 const THUMB: Pixels = px(6.);
 const THUMB_ACTIVE: Pixels = px(8.);
 const THUMB_INSET: Pixels = px(4.);
-/// How often a drag redraws the view at most.
 const DRAG_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 120);
 
-/// What a scrollbar paints with, from the theme: one owner for Tcode's
-/// scrollbar and the styles `theme::install` gives gpui-base's own.
 pub(crate) struct Look {
     pub(crate) track: Hsla,
     pub(crate) thumb: Hsla,
-    /// The thumb under the pointer or dragged.
     pub(crate) thumb_hover: Hsla,
     pub(crate) radius: Pixels,
 }
@@ -70,7 +64,6 @@ impl Look {
     }
 }
 
-/// A vertical scrollbar over the viewport of a scroll handle.
 pub(crate) struct Scrollbar {
     id: ElementId,
     handle: Rc<dyn ScrollbarHandle>,
@@ -101,15 +94,12 @@ impl Scrollbar {
         self
     }
 
-    /// Overlay the scrollbar's own layout bounds rather than the handle's
-    /// viewport.
     pub(crate) fn viewport_from_layout(mut self) -> Self {
         self.use_layout_bounds = true;
         self
     }
 }
 
-/// A value travelling from `from` to `target` over `duration`.
 #[derive(Clone, Copy)]
 struct Leg<T> {
     from: T,
@@ -128,7 +118,6 @@ impl<T: Copy + PartialEq> Leg<T> {
         }
     }
 
-    /// Where it is at `now`, and whether it is still moving.
     fn sample(&self, now: Instant, interpolate: impl FnOnce(T, T, f32) -> T) -> (T, bool) {
         if self.from == self.target || self.duration.is_zero() {
             return (self.target, false);
@@ -152,7 +141,6 @@ impl<T: Copy + PartialEq> Leg<T> {
     }
 }
 
-/// The thumb's width on its way to the width its state gives it.
 #[derive(Clone, Copy)]
 struct Width {
     leg: Leg<Pixels>,
@@ -166,8 +154,6 @@ impl Width {
         })
     }
 
-    /// Toward `target` over `duration`; the first width, and any with a
-    /// zero duration, is taken at once.
     fn set_target(&mut self, target: Pixels, duration: Duration, now: Instant) -> (Pixels, bool) {
         if duration.is_zero() || !self.initialized {
             self.leg = Leg::settled(target, now);
@@ -180,8 +166,6 @@ impl Width {
     }
 }
 
-/// How far the scrollbar is in: its opacity and, sliding in from the edge,
-/// its position.
 #[derive(Clone, Copy)]
 struct Visibility {
     opacity: Leg<f32>,
@@ -205,8 +189,6 @@ impl Visibility {
         }
     }
 
-    /// Coming in, it fades linearly and slides easing out; going, both ease
-    /// in.
     fn sample(&self, now: Instant) -> Shown {
         let entering =
             self.opacity.target > self.opacity.from || self.position.target > self.position.from;
@@ -228,8 +210,6 @@ impl Visibility {
         }
     }
 
-    /// Toward `visible`, over `enter` or `exit` scaled by the distance left,
-    /// so a turn part way keeps its speed.
     fn set_visible(
         &mut self,
         visible: bool,
@@ -273,10 +253,8 @@ struct State {
     hovered_bar: bool,
     hovered_thumb: bool,
     dragging: bool,
-    /// Where in the thumb the drag holds it.
     grab: Pixels,
     last_offset: Point<Pixels>,
-    /// The viewport's size as of `last_offset`.
     last_viewport: Size<Pixels>,
     last_scroll: Option<Instant>,
     last_update: Instant,
@@ -329,8 +307,6 @@ impl State {
     }
 }
 
-/// A scrollbar's state, shared by its frame's handlers and kept by its
-/// owner or its element.
 #[derive(Clone)]
 struct Shared(Rc<Cell<Option<State>>>);
 
@@ -355,8 +331,6 @@ impl Shared {
         self.set(state);
     }
 
-    /// Redraw `view` for a drag, at most once per [`DRAG_INTERVAL`],
-    /// keeping a trailing redraw for the last move.
     fn notify_drag(&self, now: Instant, view: EntityId, window: &mut Window, cx: &mut App) {
         let mut state = self.get(now);
         if state.drag_update_scheduled {
@@ -380,7 +354,6 @@ impl Shared {
                     .await;
                 let now = cx.background_executor().now();
                 let mut state = shared.get(now);
-                // A release or a new drag supersedes it.
                 if !state.drag_update_scheduled || state.drag_generation != generation {
                     return;
                 }
@@ -393,8 +366,6 @@ impl Shared {
     }
 }
 
-/// The thumb's place along the track: `length` without its inset, `travel`
-/// what the whole thumb can move, `extent` what the content can scroll.
 #[derive(Clone, Copy)]
 struct Geometry {
     origin: Pixels,
@@ -427,8 +398,6 @@ impl Geometry {
         self.origin + self.inset + (-offset / self.extent).clamp(0., 1.) * self.travel
     }
 
-    /// The scroll offset that puts the thumb, held `grab` into it, at
-    /// `position`.
     fn offset(self, position: Pixels, grab: Pixels, mut offset: Point<Pixels>) -> Point<Pixels> {
         if self.travel <= px(0.) {
             return offset;
@@ -451,7 +420,6 @@ struct Bar {
     track: Hsla,
     thumb: Hsla,
     radius: Pixels,
-    /// Where the thumb takes the pointer, and where it is painted.
     thumb_bounds: Bounds<Pixels>,
     thumb_fill: Bounds<Pixels>,
     geometry: Geometry,
@@ -517,8 +485,6 @@ impl Element for Scrollbar {
         let base = cx.global::<gpui_base::Theme>();
         let mode = base.scrollbar.mode();
         let motion = base.scrollbar.motion();
-        // An always-visible scrollbar has no fade, but its thumb still
-        // widens; reduced motion snaps both.
         let reduce = cx.reduce_motion();
         let (enter, exit) = if mode != ScrollbarMode::Always && !reduce {
             (motion.enter(), motion.exit())
@@ -550,7 +516,6 @@ impl Element for Scrollbar {
         state.last_viewport = viewport_size;
         let hovered = state.hovered_bar || state.hovered_thumb;
         let showing = state.visibility.sample(now).opacity > 0.;
-        // Hovered, it stays in once shown, or comes in when hover shows it.
         let wanted = (hovered
             && (mode == ScrollbarMode::Hover || (mode == ScrollbarMode::Scrolling && showing)))
             || mode == ScrollbarMode::Always
@@ -670,7 +635,6 @@ impl Element for Scrollbar {
         let geometry = bar.geometry;
         let active = bar.active_geometry;
         window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
-            // Sliding in, it comes from beyond the trailing edge.
             let slide = point(TRACK * (1. - bar.position.clamp(0., 1.)), px(0.));
             let radius = bar
                 .radius
@@ -747,8 +711,6 @@ impl Element for Scrollbar {
 
             if visible {
                 window.on_mouse_event({
-                    // The hitbox rather than the bounds, so that an element
-                    // above the bar (a menu, a dialog) keeps the press.
                     let bar_hitbox = bar.hitbox.clone();
                     let shared = prepainted.shared.clone();
                     let handle = self.handle.clone();
@@ -768,7 +730,6 @@ impl Element for Scrollbar {
                                 handle.offset(),
                             ));
                         } else {
-                            // A press on the track centres the thumb there.
                             handle.set_offset(geometry.offset(
                                 event.position.y,
                                 geometry.length / 2.,
@@ -788,8 +749,6 @@ impl Element for Scrollbar {
                     let now = cx.background_executor().now();
                     let mut state = shared.get(now);
                     let mut notify = false;
-                    // Hovering a scrollbar that is shown, or one shown by
-                    // hover, keeps it shown.
                     let bar_hovered = bar_hitbox.is_hovered(window);
                     if bar_hovered && (hover_mode || visible) {
                         notify |= !state.hovered_bar;
@@ -811,7 +770,6 @@ impl Element for Scrollbar {
                         notify = true;
                     }
                     if state.dragging && event.dragging() {
-                        // Not a text selection, nor anything else under it.
                         cx.stop_propagation();
                         let offset = active.offset(event.position.y, state.grab, handle.offset());
                         shared.set(state);

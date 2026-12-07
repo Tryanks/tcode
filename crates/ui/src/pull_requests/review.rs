@@ -39,7 +39,6 @@ use crate::{
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// The Review sheet's client-local state: the verdict until the sheet closes, the summary being
@@ -97,12 +96,10 @@ impl PullRequestView {
             .is_some_and(|snapshot| snapshot.state == PullRequestState::Merged)
     }
 
-    /// Whether this account may start a review here, from this device.
     pub(super) fn can_review(&self, cx: &App) -> bool {
         !self.verdicts().is_empty() && !self.read_only(cx) && !self.merged(cx)
     }
 
-    /// The draft's comments are anchored at a head the pull request has moved past.
     fn stale_head(&self, draft: &PullRequestReviewDraft) -> Option<String> {
         if draft.comments.is_empty() || draft.head.is_empty() {
             return None;
@@ -122,7 +119,6 @@ impl PullRequestView {
             .map(|_| crate::tr!("pull_requests.review.move_first").into())
     }
 
-    /// What the selection menu offers on the Files diff.
     pub(super) fn line_comment_menu(&self, cx: &App) -> Option<(bool, SharedString)> {
         self.can_review(cx).then(|| {
             let open = self
@@ -135,7 +131,6 @@ impl PullRequestView {
         })
     }
 
-    /// Opens the line editor on the Files selection, which lies on one side of one file.
     pub(super) fn start_line_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(files) = self.page().and_then(|page| page.files.data.clone()) else {
             return;
@@ -181,8 +176,6 @@ impl PullRequestView {
         }
     }
 
-    /// What Files draws under a code row: pending comments ending there, and the selection's row
-    /// or its line editor.
     pub(super) fn review_row_extras(
         &self,
         path: &str,
@@ -336,7 +329,6 @@ impl PullRequestView {
             .relative()
             .font_family(cx.theme().font_family.clone())
             .child(
-                // The pending marker's edge rail; no owner draws an accent edge on a card.
                 div()
                     .absolute()
                     .left(px(0.))
@@ -456,8 +448,6 @@ impl PullRequestView {
         );
     }
 
-    /// Pending comments the diff does not draw: on files or lines not shown, and those whose lines
-    /// changed when the draft moved to a new head.
     pub(super) fn off_diff_pending(&self, cx: &App) -> Vec<PullRequestReviewDraftComment> {
         let Some(draft) = self.draft(cx) else {
             return Vec::new();
@@ -472,7 +462,6 @@ impl PullRequestView {
             .collect()
     }
 
-    /// A pending comment's row in the card of comments the diff does not draw.
     pub(super) fn off_diff_pending_row(
         &self,
         comment: &PullRequestReviewDraftComment,
@@ -545,7 +534,6 @@ impl PullRequestView {
             .into_any_element()
     }
 
-    /// Whether the diff draws the comment's last line, as it would draw a thread there.
     fn pending_drawn(&self, comment: &PullRequestReviewDraftComment) -> bool {
         let Some(page) = self.page() else {
             return false;
@@ -569,7 +557,6 @@ impl PullRequestView {
             })
     }
 
-    /// The Files toolbar's entry to a review while none is pending.
     pub(super) fn review_entry(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.verdicts().is_empty() || self.draft(cx).is_some() || self.read_only(cx) {
             return None;
@@ -595,7 +582,6 @@ impl PullRequestView {
         Some(self.review_popover(trigger, cx))
     }
 
-    /// The bar under the Files toolbar while a review is pending.
     pub(super) fn review_bar(
         &self,
         window: &mut Window,
@@ -614,8 +600,6 @@ impl PullRequestView {
             let stale = self.stale_head(draft).is_some();
             (count, stale)
         });
-        // The bar grows open under the toolbar with the first pending comment and folds when the
-        // review is submitted or discarded, holding what it said while it goes.
         let kept = crate::motion::shown(id("shown"), shown, SHOW, window, cx)?;
         let (count, stale) = kept.value;
         let summary = if count == 1 {
@@ -676,14 +660,12 @@ impl PullRequestView {
                     .on_click(cx.listener(|this, _, window, cx| this.confirm_discard(window, cx))),
             )
         })
-        // The leaving bar has no review to finish: the sheet is the entry's again.
         .when(!kept.leaving(), |bar| {
             bar.child(self.review_popover(Some(finish), cx))
         });
         Some(kept.fold(bar))
     }
 
-    /// The Review sheet around its trigger: anchored on a desktop, a bottom sheet on a phone.
     fn review_popover(&self, trigger: Option<Button>, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity();
         let compact = self.compact(cx);
@@ -726,7 +708,6 @@ impl PullRequestView {
             .into_any_element()
     }
 
-    /// Opens the Review sheet, its summary editor holding the draft's summary as it is now.
     pub(super) fn open_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sheet_open(&Sheet::Review) {
             return;
@@ -826,7 +807,6 @@ impl PullRequestView {
                 || comments > 0)
     }
 
-    /// Sends the review: the summary as typed is the host's first, then the one submission.
     pub(super) fn submit_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.submittable(cx) {
             return;
@@ -865,7 +845,6 @@ impl PullRequestView {
                         }) => {
                             if let Some(page) = this.page_mut() {
                                 page.writes.review.stale = Some(head.clone());
-                                // Files reads the new head, so the reader sees what changed.
                                 page.files.expires_at = 0;
                             }
                         }
@@ -1108,7 +1087,6 @@ impl PullRequestView {
         let discard_view = view.clone();
         v_flex()
             .id("pr-review-sheet-body")
-            // Popover sizes to its content; the anchored sheet's width is its own.
             .when(!compact, |sheet| sheet.w(px(440.)))
             .when(compact, |sheet| sheet.w_full())
             .p_3()
@@ -1222,8 +1200,6 @@ impl PullRequestView {
             .into_any_element()
     }
 
-    /// The conversation's line above the composer while a review is pending.
-    /// The conversation's line for a pending review of `count` comments.
     pub(super) fn pending_review_line(&self, count: usize, cx: &mut Context<Self>) -> AnyElement {
         {
             h_flex()

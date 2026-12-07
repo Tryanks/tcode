@@ -1,5 +1,3 @@
-//! The screenshots Tcode's own computer use took in the held history window.
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -22,15 +20,10 @@ use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
 
-/// How long a screenshot takes to fade in once it has decoded, and to
-/// cross-fade over the one it replaces.
 const CHANGE: Duration = Duration::from_millis(200);
 
-/// How short the picture scales, at least.
 const MIN_PICTURE: f32 = 80.;
 
-/// The picture box's height for its width: the 16:10 most screens and
-/// windows come near; a screenshot of another shape is fitted inside.
 const ASPECT: f32 = 10. / 16.;
 
 /// The box a preview is decoded for: the picture's at the widest rail, so
@@ -38,15 +31,12 @@ const ASPECT: f32 = 10. / 16.;
 /// again at each width.
 const PREVIEW_WIDTH: f32 = CHAT_RAIL_WIDEST - 2. * CARD_INSET;
 
-/// One screenshot an observation read back.
 #[derive(Clone, Debug, PartialEq)]
 struct Shot {
     entry_id: String,
-    /// Its place among the images the call's result carried.
     index: usize,
     app: Option<String>,
     title: Option<String>,
-    /// When the observation finished, in unix milliseconds.
     taken_ms: Option<u64>,
 }
 
@@ -55,8 +45,6 @@ impl Shot {
         self.entry_id == *entry_id && self.index == *index
     }
 
-    /// The window it shows: its app, and the window's title when it says
-    /// more.
     fn label(&self) -> Option<String> {
         match (&self.app, &self.title) {
             (Some(app), Some(title)) => Some(format!("{app} · {title}")),
@@ -64,20 +52,15 @@ impl Shot {
         }
     }
 
-    /// How long ago it was taken, at `host_now` (unix seconds) by the clock
-    /// of the host that stamped it.
     fn ago(&self, host_now: u64) -> Option<String> {
         self.taken_ms
             .map(|ms| crate::time::humanize_ago(host_now.saturating_sub(ms / 1000)))
     }
 }
 
-/// The screenshots the thread's observations read back, oldest first, and
-/// the one the reader stepped back to.
 #[derive(Default)]
 pub(in crate::chat) struct Screenshots {
     shots: Vec<Shot>,
-    /// The screenshot shown, by item and image; none follows the latest.
     at: Option<(String, usize)>,
 }
 
@@ -114,7 +97,6 @@ impl Screenshots {
         }
     }
 
-    /// Where the screenshot shown stands in the list.
     fn position(&self) -> Option<usize> {
         let latest = self.shots.len().checked_sub(1)?;
         Some(
@@ -125,8 +107,6 @@ impl Screenshots {
         )
     }
 
-    /// Shows the screenshot `by` places later (earlier when negative);
-    /// reaching the latest follows each new one again.
     fn step(&mut self, by: isize) {
         let Some(position) = self.position() else {
             return;
@@ -140,12 +120,10 @@ impl Screenshots {
     }
 }
 
-/// Whether the card has something to show for `rail`'s thread now.
 pub(super) fn present(rail: &RailView, _cx: &App) -> bool {
     !rail.screen.shots.is_empty()
 }
 
-/// How tall the picture is drawn, as the rail last scaled it.
 fn scaled(rail: &RailView) -> Rc<Cell<Option<f32>>> {
     rail.motion.keep("rail-screen-scaled")
 }
@@ -161,7 +139,6 @@ pub(super) fn scale(rail: &RailView) -> super::stack::Scale {
     }
 }
 
-/// What the card shows below its header, laid out at the rail's width.
 pub(super) fn body(
     rail: &RailView,
     window: &mut Window,
@@ -171,9 +148,6 @@ pub(super) fn body(
     let position = screen.position()?;
     let total = screen.shots.len();
     let session_id = rail.session_id.clone()?;
-    // The picture's box is the card's inner width. The cross-fade layers
-    // have no size of their own, so the box and the rows beside it take it
-    // explicitly.
     let full = f32::from(rail.layout.body.width()) - 2. * CARD_INSET;
     // In a rail too short for every card the picture scales down, its
     // width following its height, before the card scrolls.
@@ -289,7 +263,6 @@ pub(super) fn body(
             );
         }
     };
-    // The picture is the control; a `Button` would add chrome around it.
     let picture = crate::material::accessible_clickable(
         div()
             .relative()

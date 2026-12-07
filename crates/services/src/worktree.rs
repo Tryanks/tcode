@@ -1,9 +1,3 @@
-//! Lifecycle for app-owned Git worktrees.
-//!
-//! Callers name the requesting checkout, a name and a base. This module owns
-//! every correlated Git identity: target path, collision-safe branch name,
-//! resolved base, and which branch removal may delete.
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -13,18 +7,13 @@ use sha2::{Digest as _, Sha256};
 use crate::git::run_git;
 use crate::store::SessionStore;
 
-/// How much of a repository's directory name its worktrees' directory keeps.
 const REPOSITORY_NAME_CHARS: usize = 24;
 
 /// Removal deletes only branches in this namespace: Tcode created them.
 const BRANCH_PREFIX: &str = "tcode/";
 
-/// A fresh directory may belong to another running tcode process or store.
-/// One hour is deliberately conservative: startup recovery favors preserving
-/// potentially live work over promptly reclaiming crash residue.
 const ORPHAN_MIN_AGE: Duration = Duration::from_secs(60 * 60);
 
-/// Result of copying the paths selected by `.worktreeinclude`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorktreeSeedSummary {
     pub manifest_found: bool,
@@ -32,7 +21,6 @@ pub struct WorktreeSeedSummary {
     pub skipped: Vec<String>,
 }
 
-/// The complete identity of a newly provisioned worktree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProvisionedWorktree {
     pub path: PathBuf,
@@ -61,7 +49,6 @@ impl std::fmt::Display for ProvisionError {
 
 impl std::error::Error for ProvisionError {}
 
-/// Raw process detail from removal and seeding operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeError(String);
 
@@ -79,7 +66,6 @@ impl From<WorktreeError> for ProvisionError {
     }
 }
 
-/// Result of checking the app-owned worktree directory for orphaned sessions.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CleanupSummary {
     pub removed: Vec<PathBuf>,
@@ -89,14 +75,12 @@ pub struct CleanupSummary {
     pub failed: Vec<(PathBuf, String)>,
 }
 
-/// How a clean dedicated-worktree branch was integrated into its original checkout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergeBackOutcome {
     FastForward,
     MergeCommit,
 }
 
-/// A merge-back refusal or failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeBackError {
     WorktreeMissing,
@@ -122,14 +106,6 @@ impl std::fmt::Display for MergeBackError {
 
 impl std::error::Error for MergeBackError {}
 
-/// Provision a worktree called `name` for the repository `checkout` belongs to,
-/// in the data dir `data_dir`, and seed it from `checkout`.
-///
-/// `checkout` is the top level of the main checkout or of one of its linked
-/// worktrees. `base` is the branch or commit to start from; `None` takes
-/// whatever `checkout` has checked out now. The worktree lands in
-/// `<data_dir>/worktrees/<repository>/<name>` on the branch `tcode/<name>`,
-/// both made safe from `name` and the branch suffixed on collision.
 pub fn provision(
     checkout: &Path,
     name: &str,
@@ -160,8 +136,6 @@ pub fn provision(
     provision_at(&checkout, &path_safe(name), &base, &bucket).map_err(Into::into)
 }
 
-/// Where [`provision`] puts a worktree called `name` for the repository
-/// `checkout` belongs to.
 pub fn worktree_path(
     checkout: &Path,
     name: &str,
@@ -172,9 +146,6 @@ pub fn worktree_path(
         .join(path_safe(name)))
 }
 
-/// One directory per repository: its directory name for people, and a hash of
-/// its common Git dir so that every checkout of one repository shares it and
-/// two repositories with the same name do not.
 fn repository_key(checkout: &Path) -> Result<String, WorktreeError> {
     let common = run_git(checkout, &["rev-parse", "--git-common-dir"]).map_err(WorktreeError)?;
     let common = checkout
@@ -202,7 +173,6 @@ fn repository_key(checkout: &Path) -> Result<String, WorktreeError> {
     Ok(format!("{}-{hash}", readable.trim_end_matches('-')))
 }
 
-/// `name` as one path segment that is also a valid branch-name component.
 fn path_safe(name: &str) -> String {
     let safe: String = name
         .chars()
@@ -306,15 +276,12 @@ fn available_branch(root: &Path, requested: &str) -> Result<String, WorktreeErro
     unreachable!("the branch suffix space cannot be exhausted in practice")
 }
 
-/// A worktree as `git worktree list` records it; `branch` is the short name of
-/// the branch it has checked out.
 #[derive(Debug)]
 struct RegisteredWorktree {
     path: PathBuf,
     branch: Option<String>,
 }
 
-/// Every worktree of `root`'s repository, the main checkout first.
 fn registered_worktrees(root: &Path) -> Result<Vec<RegisteredWorktree>, WorktreeError> {
     let output = crate::process::command("git")
         .current_dir(root)
@@ -351,9 +318,6 @@ fn registered_worktree(
         .find(|registered| same_path(&registered.path, path)))
 }
 
-/// Whether `dir` lies inside `root`'s place in some checkout of its
-/// repository: the same subdirectory of the main checkout or of any worktree
-/// registered with it, wherever that worktree lives.
 pub fn within_repository_worktree(root: &Path, dir: &Path) -> bool {
     let Ok(dir) = dir.canonicalize() else {
         return false;
@@ -372,8 +336,6 @@ pub fn within_repository_worktree(root: &Path, dir: &Path) -> bool {
     })
 }
 
-/// Whether two spellings name one path; a missing path is compared through
-/// its parent, as Git records a worktree's path resolved.
 fn same_path(left: &Path, right: &Path) -> bool {
     fn resolved(path: &Path) -> Option<PathBuf> {
         path.canonicalize().ok().or_else(|| {
@@ -422,10 +384,6 @@ fn prune(root: &Path) -> Result<(), WorktreeError> {
     }
 }
 
-/// Remove `worktree`, uncommitted work included, from the repository of
-/// `root`, and its branch as [`delete_branch_without_own_commits`] allows.
-/// Missing paths are successful and stale Git metadata is pruned, making
-/// removal idempotent.
 pub fn remove(root: &Path, worktree: &Path) -> Result<(), WorktreeError> {
     let registered = registered_worktree(root, worktree)?;
     if worktree.exists() {
@@ -463,9 +421,6 @@ fn remove_registered(root: &Path, path: &Path, force: bool) -> Result<(), Worktr
     }
 }
 
-/// Delete the Tcode branch a removed worktree had checked out when every
-/// commit on it is also reachable from another branch, a tag or a remote
-/// branch: deleting it loses nothing. A branch with commits of its own is kept.
 fn delete_branch_without_own_commits(root: &Path, branch: &str) {
     // `--exclude` takes a glob; a name that is not literal cannot be excluded.
     if !branch.starts_with(BRANCH_PREFIX) || branch.contains(['*', '?', '[', '\\']) {
@@ -534,9 +489,6 @@ pub fn merge_back(
     match run_git(destination, &["merge", "--no-ff", "--no-edit", branch]) {
         Ok(_) => Ok(MergeBackOutcome::MergeCommit),
         Err(error) => {
-            // A merge stopped on conflicts leaves MERGE_HEAD in the
-            // destination's own Git directory, which Git resolves for a
-            // linked worktree too.
             let conflicted = run_git(
                 destination,
                 &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"],
@@ -624,7 +576,6 @@ fn cleanup_orphans_at(
     summary
 }
 
-/// The directories, links excluded, directly inside `parent`.
 fn directories(parent: &Path) -> Vec<PathBuf> {
     let entries = match std::fs::read_dir(parent) {
         Ok(entries) => entries,
@@ -674,7 +625,6 @@ fn sweep(
         log::info!("leaving fresh possible worktree at {}", path.display());
         return;
     }
-    // A worktree has its `.git` file; a directory without one is not Tcode's to judge.
     if std::fs::symlink_metadata(path.join(".git")).is_err() {
         log::info!("leaving non-worktree directory at {}", path.display());
         return;
@@ -720,8 +670,6 @@ fn old_enough(modified: SystemTime, now: SystemTime, minimum_age: Duration) -> b
         .is_ok_and(|age| age > minimum_age)
 }
 
-/// The repository-relative files `.worktreeinclude` selects in `checkout`,
-/// as a new worktree is seeded with them.
 pub fn worktree_include_files(checkout: &Path) -> Result<Vec<String>, WorktreeError> {
     read_seed_plan(checkout).map(|plan| plan.files)
 }
@@ -733,9 +681,7 @@ pub fn worktree_include_files(checkout: &Path) -> Result<Vec<String>, WorktreeEr
 struct SeedPlan {
     manifest_found: bool,
     root: PathBuf,
-    /// Repository-relative paths, as Git lists them.
     files: Vec<String>,
-    /// Patterns no matcher could be built from, which match nothing.
     unusable: Vec<String>,
 }
 
@@ -1138,8 +1084,6 @@ mod tests {
         }
     }
 
-    /// The destination is the main checkout or a linked worktree, whose Git
-    /// directory is not `.git`.
     #[test]
     fn merge_back_aborts_conflict_and_restores_clean_destination() {
         for linked in [false, true] {
@@ -1245,7 +1189,6 @@ mod tests {
         let first = provision_for_test(&root, "first", &temp);
         let bucket = first.path.parent().unwrap();
 
-        // A subagent of a thread that already works in a worktree asks from there.
         let nested = provision(&first.path, "nested", None, &temp).unwrap();
         assert_eq!(nested.path.parent(), Some(bucket));
         assert_eq!(nested.base, first.branch);
@@ -1278,7 +1221,6 @@ mod tests {
         let orphan = provision_for_test(&root, "orphan", &temp).path;
         let modified = std::fs::metadata(&orphan).unwrap().modified().unwrap();
         let kept = provision_for_test(&root, "kept", &temp).path;
-        // A deleted source whose fork still runs in its worktree.
         let forked = provision_for_test(&root, "deleted-source", &temp).path;
         // Unknown, but holding uncommitted work: removal is never forced.
         let dirty = provision_for_test(&root, "kept-on-delete", &temp).path;

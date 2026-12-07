@@ -151,7 +151,6 @@ impl<'a> EventEnvelopeRef<'a> {
 /// profiles with different homes never seed each other's menus.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandsCacheKey {
-    /// `home` is the profile's home override; `None` is the CLI's default.
     Native {
         provider: ProviderKind,
         home: Option<PathBuf>,
@@ -162,7 +161,6 @@ pub enum CommandsCacheKey {
 }
 
 impl CommandsCacheKey {
-    /// `None` for an ACP session without an agent id.
     pub fn new(
         provider: ProviderKind,
         home: Option<PathBuf>,
@@ -177,15 +175,12 @@ impl CommandsCacheKey {
     }
 }
 
-/// 64-bit FNV-1a: a short, stable file-name segment for a home path.
 fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
     })
 }
 
-/// Cheap, cloneable handle to the data directory. Every handle for the same
-/// directory in this process shares one database, writer and lifecycle.
 #[derive(Clone)]
 pub struct SessionStore {
     root: PathBuf,
@@ -204,16 +199,10 @@ impl std::fmt::Debug for SessionStore {
     }
 }
 
-/// Whether the entry `name` directly inside a data dir belongs to the thread
-/// store: its database and the files beside it, an older build's database
-/// while its threads move, and the blobs cut out of stored rows.
 pub fn holds_conversations(name: &std::ffi::OsStr) -> bool {
     name == blobs::DIR || name.to_str().is_some_and(|name| name.starts_with(DB_FILE))
 }
 
-/// The data dir: `TCODE_DATA_DIR` when it is set — a throwaway profile (its
-/// own sessions, settings and installed ACP agents) for demos and screenshots —
-/// else `~/.tcode` on every platform.
 pub fn data_dir() -> io::Result<PathBuf> {
     if let Some(dir) = std::env::var_os(DATA_DIR_ENV).filter(|dir| !dir.is_empty()) {
         return Ok(PathBuf::from(dir));
@@ -233,7 +222,6 @@ pub fn data_dir() -> io::Result<PathBuf> {
 
 struct Shared {
     state: Mutex<State>,
-    /// Signalled whenever an operation finishes, for [`SessionStore::close`].
     idle: Condvar,
     /// Per-session event-log generation, advanced after every committed
     /// change to that log; see [`SessionStore::event_generation`].
@@ -248,10 +236,8 @@ enum State {
     /// The data dir is owned, for a migration and then the database, but the
     /// database is not open yet.
     Owned(File),
-    /// [`SessionStore::migrate`] holds the ownership lock while it runs.
     Migrating,
     Open(Live),
-    /// [`SessionStore::close`] is waiting for in-flight operations.
     Closing(Live),
     Closed,
     /// A panic or an unrecoverable connection: nothing is served again, and
@@ -274,8 +260,6 @@ struct Live {
 /// instead of contending for its locks.
 static STORES: LazyLock<Mutex<HashMap<PathBuf, Weak<Shared>>>> = LazyLock::new(Default::default);
 
-/// One change to the store. [`SessionStore::apply`] commits a sequence of them
-/// in a single transaction.
 #[derive(Debug, Clone)]
 pub struct Mutation(Op);
 
@@ -286,7 +270,6 @@ enum Op {
         line: Vec<u8>,
         projection: Option<(String, Vec<u8>)>,
         record: Box<StoredEvent>,
-        /// `None` when no fold followed the log up to this record.
         streams: Option<Option<SupersededStream<u64>>>,
     },
     ReplaceEventLog {
@@ -303,7 +286,6 @@ enum Op {
     RemoveSession(String),
     RemoveProject(String),
     KeepWorktree(PathBuf),
-    /// A thread's log replaced by the lines of a staged file.
     ImportEventLog {
         session_id: String,
         path: PathBuf,
@@ -311,7 +293,6 @@ enum Op {
     Move(MoveOp),
 }
 
-/// A change to what the store keeps of moving projects ([`moves`]).
 #[derive(Debug, Clone)]
 enum MoveOp {
     PutRecord { id: String, body: Vec<u8> },
@@ -322,8 +303,6 @@ enum MoveOp {
 }
 
 impl Mutation {
-    /// Append one event, wrapped in a timestamped envelope
-    /// (`{"ts": <unix_ms>, "event": {…}}`).
     pub fn append_event(session_id: &str, ts: u64, event: &AgentEvent) -> io::Result<Self> {
         Self::append_authored_event(session_id, ts, event, None, None, |_| None)
     }
@@ -357,9 +336,6 @@ impl Mutation {
         }))
     }
 
-    /// An append whose log a fold followed up to it, with the deltas the fold
-    /// found it supersedes: they leave the log in the same transaction. An
-    /// append no fold followed leaves its thread to the compaction pass.
     pub fn superseding(mut self, superseded: Option<SupersededStream<u64>>) -> Self {
         if let Op::AppendEvent { streams, .. } = &mut self.0 {
             *streams = Some(superseded);
@@ -367,7 +343,6 @@ impl Mutation {
         self
     }
 
-    /// Replace a session's whole native event log with `bytes`, kept exactly.
     pub fn replace_event_log(session_id: &str, bytes: Vec<u8>) -> Self {
         Self(Op::ReplaceEventLog {
             session_id: session_id.to_owned(),
@@ -375,8 +350,6 @@ impl Mutation {
         })
     }
 
-    /// Give `dst` a copy of `src`'s event log. A missing source is an empty
-    /// transcript.
     pub fn clone_events(src: &str, dst: &str) -> Self {
         Self(Op::CloneEvents {
             src: src.to_owned(),
@@ -385,7 +358,6 @@ impl Mutation {
         })
     }
 
-    /// Give `dst` the rows of `src`'s log up to `bound`.
     pub fn clone_events_to(src: &str, dst: &str, bound: CloneBound) -> Self {
         Self(Op::CloneEvents {
             src: src.to_owned(),
@@ -394,35 +366,26 @@ impl Mutation {
         })
     }
 
-    /// Insert or replace a meta (by id).
     pub fn upsert_meta(meta: SessionMeta) -> Self {
         Self(Op::UpsertMeta(Box::new(meta)))
     }
 
-    /// Insert or replace a project; its previous managed icon is removed once
-    /// the change has committed.
     pub fn upsert_project(project: Project) -> Self {
         Self(Op::UpsertProject(Box::new(project)))
     }
 
-    /// Remove a session's meta and its event log.
     pub fn remove_session(id: &str) -> Self {
         Self(Op::RemoveSession(id.to_owned()))
     }
 
-    /// Remove a project; its managed icon is removed once the change has
-    /// committed. Sessions are removed separately.
     pub fn remove_project(id: &str) -> Self {
         Self(Op::RemoveProject(id.to_owned()))
     }
 
-    /// Record that the worktree at `path` outlives its deleted thread.
     pub fn keep_worktree(path: &Path) -> Self {
         Self(Op::KeepWorktree(path.to_owned()))
     }
 
-    /// Replace a session's whole event log with the lines of the file at
-    /// `path`, kept exactly and read as the transaction commits.
     pub fn import_event_log(session_id: &str, path: &Path) -> Self {
         Self(Op::ImportEventLog {
             session_id: session_id.to_owned(),
@@ -430,7 +393,6 @@ impl Mutation {
         })
     }
 
-    /// Keep `body` as the journal record of the move `id` leaving this machine.
     pub fn put_move_record(id: &str, body: Vec<u8>) -> Self {
         Self(Op::Move(MoveOp::PutRecord {
             id: id.to_owned(),
@@ -438,13 +400,10 @@ impl Mutation {
         }))
     }
 
-    /// The move `id` leaving this machine has ended.
     pub fn remove_move_record(id: &str) -> Self {
         Self(Op::Move(MoveOp::RemoveRecord(id.to_owned())))
     }
 
-    /// The move `id` arrived here as `project_id`; a second arrival of it fails
-    /// the transaction.
     pub fn record_move_in(id: &str, project_id: &str) -> Self {
         Self(Op::Move(MoveOp::Arrived {
             id: id.to_owned(),
@@ -452,7 +411,6 @@ impl Mutation {
         }))
     }
 
-    /// The thread `id` moved to `machine`.
     pub fn redirect_thread(id: &str, machine: &str) -> Self {
         Self(Op::Move(MoveOp::Redirect {
             id: id.to_owned(),
@@ -460,12 +418,10 @@ impl Mutation {
         }))
     }
 
-    /// The thread `id` is here again.
     pub fn clear_redirect(id: &str) -> Self {
         Self(Op::Move(MoveOp::ClearRedirect(id.to_owned())))
     }
 
-    /// Approximate bytes this change writes, for bounding a batch.
     pub fn payload_len(&self) -> usize {
         match &self.0 {
             Op::AppendEvent {
@@ -476,7 +432,6 @@ impl Mutation {
         }
     }
 
-    /// The session whose event log this change rewrites, if any.
     fn event_log(&self) -> Option<&str> {
         match &self.0 {
             Op::AppendEvent { session_id, .. }
@@ -545,10 +500,6 @@ impl SessionStore {
         &self.root
     }
 
-    /// Take ownership of the data dir and open its database now. A data dir
-    /// that still needs migrating ([`SessionStore::needs_migration`]) is
-    /// refused. Fails with
-    /// [`io::ErrorKind::ResourceBusy`] while another host owns the directory.
     pub fn open(&self) -> io::Result<()> {
         self.run("open", |_| Ok(()))
     }
@@ -763,7 +714,6 @@ impl SessionStore {
             }
         };
         if let Some(ownership) = ownership {
-            // Dropping the ownership on failure lets the next attempt start over.
             match catch_unwind(AssertUnwindSafe(|| {
                 open_live(&self.root, self.previous.as_deref(), ownership)
             })) {
@@ -793,8 +743,6 @@ impl SessionStore {
         }
     }
 
-    /// Commit `mutations` in one transaction, then run their deferred side
-    /// effects. Either every change is committed or none is.
     pub fn apply(&self, mutations: &[Mutation]) -> io::Result<()> {
         if mutations.is_empty() {
             return Ok(());
@@ -842,9 +790,6 @@ impl SessionStore {
         }
     }
 
-    /// A value that changes whenever a committed write changes `id`'s event
-    /// log through this store, so a cache of something derived from the log
-    /// can tell it is stale. 0 means unchanged since the store was opened.
     pub fn event_generation(&self, id: &str) -> u64 {
         self.shared
             .generations
@@ -855,7 +800,6 @@ impl SessionStore {
             .unwrap_or(0)
     }
 
-    /// Read a native event log back as the exact bytes it holds.
     pub fn read_event_log(&self, id: &str) -> io::Result<Vec<u8>> {
         self.run("read event log", |st| {
             st.read(|st, connection| {
@@ -890,8 +834,6 @@ impl SessionStore {
             ProviderKind::Cursor => "cursor",
             ProviderKind::Grok => "grok",
             ProviderKind::Antigravity => "antigravity",
-            // ACP agents publish their models over the wire at session start
-            // (`AgentEvent::ProviderOptions`), so there is no catalog to cache.
             ProviderKind::Acp => "acp",
         };
         self.root.join(format!("models-{name}.json"))
@@ -933,7 +875,6 @@ impl SessionStore {
         serde_json::from_slice(&bytes).ok()
     }
 
-    /// Persist what ACP agent `agent_id` offered a new session.
     pub fn save_acp_catalog(&self, agent_id: &str, catalog: &agent::AcpCatalog) -> io::Result<()> {
         let path = self.acp_catalog_path(agent_id);
         let tmp = path.with_extension("json.tmp");
@@ -942,7 +883,6 @@ impl SessionStore {
         fs::rename(&tmp, path)
     }
 
-    /// Forget an uninstalled ACP agent's catalog.
     pub fn remove_acp_catalog(&self, agent_id: &str) -> io::Result<()> {
         match fs::remove_file(self.acp_catalog_path(agent_id)) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -959,7 +899,6 @@ impl SessionStore {
         serde_json::from_slice(&bytes).unwrap_or_default()
     }
 
-    /// Persist the freshly fetched model catalog for `provider`.
     pub fn save_models(&self, provider: ProviderKind, models: &[ModelSpec]) -> io::Result<()> {
         let path = self.models_path(provider);
         let tmp = path.with_extension("json.tmp");
@@ -968,8 +907,6 @@ impl SessionStore {
         fs::rename(&tmp, path)
     }
 
-    /// Load the most recently reported command/skill list for one native
-    /// installation or ACP agent. Empty when missing or unreadable.
     pub fn load_commands(&self, key: &CommandsCacheKey) -> Vec<ProviderCommand> {
         let Ok(bytes) = fs::read(self.commands_path(key)) else {
             return Vec::new();
@@ -977,9 +914,6 @@ impl SessionStore {
         serde_json::from_slice(&bytes).unwrap_or_default()
     }
 
-    /// Atomically persist the complete command/skill list reported by one
-    /// native installation or ACP agent. Empty lists are meaningful: they
-    /// replace a stale non-empty cache.
     pub fn save_commands(
         &self,
         key: &CommandsCacheKey,
@@ -1006,8 +940,6 @@ impl SessionStore {
     pub fn read_file(&self) -> io::Result<IndexFile> {
         self.run("read index", |st| {
             st.read(|st, connection| {
-                // One read transaction, so projects and sessions come from the
-                // same snapshot.
                 st.execute(connection, "BEGIN", ())?;
                 let file = read_index(st, connection);
                 st.execute(connection, "COMMIT", ())?;
@@ -1016,24 +948,20 @@ impl SessionStore {
         })
     }
 
-    /// Load the session index (newest first).
     pub fn load_index(&self) -> io::Result<Vec<SessionMeta>> {
         let mut metas = self.read_file()?.sessions;
         metas.sort_by_key(|b| std::cmp::Reverse(b.updated_at));
         Ok(metas)
     }
 
-    /// Insert or replace a meta in the index (by id).
     pub fn upsert_meta(&self, meta: &SessionMeta) -> io::Result<()> {
         self.apply(&[Mutation::upsert_meta(meta.clone())])
     }
 
-    /// Insert or replace a project, then remove its previous managed icon.
     pub fn upsert_project(&self, project: &Project) -> io::Result<()> {
         self.apply(&[Mutation::upsert_project(project.clone())])
     }
 
-    /// Remove a project and its managed icon. Sessions are removed separately.
     pub fn remove_project(&self, id: &str) -> io::Result<()> {
         self.apply(&[Mutation::remove_project(id)])
     }
@@ -1048,19 +976,14 @@ impl SessionStore {
         }
     }
 
-    /// Append one event to the session's log, wrapped in a timestamped
-    /// envelope (`{"ts": <unix_ms>, "event": {…}}`).
     pub fn append_event(&self, id: &str, ts: u64, event: &AgentEvent) -> io::Result<()> {
         self.apply(&[Mutation::append_event(id, ts, event)?])
     }
 
-    /// Read every persisted record of a session ([`read_row`]).
     pub fn read_events(&self, id: &str) -> io::Result<Vec<StoredEvent>> {
         self.read_log(id).map(|log| log.records)
     }
 
-    /// [`SessionStore::read_events`] with the stored row each record came
-    /// from and what the read skipped.
     pub fn read_log(&self, id: &str) -> io::Result<EventLog> {
         self.read_log_until(id, u64::MAX)
     }
@@ -1072,8 +995,6 @@ impl SessionStore {
         self.read_rows(id, 0..end)
     }
 
-    /// The records of the rows at `positions` of a session's log, without
-    /// reading the rest of it.
     pub fn read_rows(&self, id: &str, positions: std::ops::Range<u64>) -> io::Result<EventLog> {
         self.run("read events", |st| {
             st.read(|st, connection| {
@@ -1104,7 +1025,6 @@ impl SessionStore {
         })
     }
 
-    /// Remove a session from the index and delete its event log.
     pub fn remove_session(&self, id: &str) -> io::Result<()> {
         self.apply(&[Mutation::remove_session(id)])
     }
@@ -1124,8 +1044,6 @@ impl SessionStore {
     }
 }
 
-/// The canonical bytes of a row. A row whose images are missing reads
-/// without them and says so.
 fn canonical(
     st: &Storage,
     decoder: &mut Decoder<'_>,
@@ -1142,8 +1060,6 @@ fn canonical(
 
 impl Shared {
     fn lock_state(&self) -> io::Result<MutexGuard<'_, State>> {
-        // The state is replaced whole under the lock, so a poisoned guard
-        // still holds a consistent value.
         Ok(self
             .state
             .lock()
@@ -1222,9 +1138,6 @@ fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_else(|| "unknown panic".into())
 }
 
-/// Bring `tcode.db` up to date in the data dir `ownership` holds, and open it.
-/// A data dir an older one has still to move into is refused, as opening it
-/// would create the data that makes the move look done.
 fn open_live(root: &Path, previous: Option<&Path>, ownership: File) -> io::Result<Live> {
     if let Some(previous) = previous
         && relocate::needed(root, Some(previous))?
@@ -1282,11 +1195,9 @@ fn open_live(root: &Path, previous: Option<&Path>, ownership: File) -> io::Resul
     })
 }
 
-/// A session's event log as one read of its rows saw it.
 #[derive(Debug, Default)]
 pub struct EventLog {
     pub records: Vec<StoredEvent>,
-    /// The position of the row each record was read from.
     pub rows: Vec<u64>,
     /// The position after the last row read.
     pub next_row: u64,
@@ -1369,8 +1280,6 @@ fn acquire_ownership(root: &Path) -> io::Result<File> {
         Err(fs::TryLockError::Error(error)) => Err(error),
         // Peek only: the marker is consumed by the host after it owns the data dir.
         Err(fs::TryLockError::WouldBlock) if crate::relaunch::pending(root) => {
-            // The lock is taken on a thread of its own so the wait can end; the
-            // start has no cancel entry yet, so the deadline stays.
             let (sender, receiver) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
                 let _ = sender.send(file.lock().map(|()| file));
@@ -1419,8 +1328,6 @@ fn read_index(db: &Db, connection: &turso::Connection) -> io::Result<IndexFile> 
     })
 }
 
-/// The raw segments of a native log: every line with its `\n`, and an
-/// unterminated last line as it is.
 fn segments(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
     bytes.split_inclusive(|byte| *byte == b'\n')
 }
@@ -1451,8 +1358,6 @@ fn apply_op(
                     Stored::Old(bytes) => bytes.ends_with(b"\n"),
                 };
                 if !terminated {
-                    // A log imported without a final newline: terminate its
-                    // last line so the new record starts a line.
                     let codec = st.codec();
                     let mut decoder = codec.decoder();
                     let decoded = st.decode(&mut decoder, &row, Mode::Full)?;
@@ -1662,7 +1567,6 @@ pub(crate) fn parse_stored_line(line: &str) -> Result<StoredEvent, serde_json::E
 
 pub use tcode_core::project::now_secs;
 
-/// Current wall-clock time in unix milliseconds (used for event envelopes).
 pub fn now_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

@@ -11,38 +11,23 @@ use crate::store::{HostKey, ThreadKey};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Destination {
-    /// The machines this device knows, and which of them the window's
-    /// workspace holds: a page visited over the threads.
     Hosts,
-    /// The pairing form, pushed from Hosts, from a refused host's Pair again
-    /// or from a window with no host.
     Pair,
-    /// The threads of every host the window shows: the root.
     Threads,
     Thread,
-    /// The thread's terminal, diff/plan or preview, full width.
     Panel,
-    /// One of the thread's pull requests, full width.
     PullRequest,
-    /// The settings root: the section list in compact, the whole route in wide.
     Settings,
-    /// One settings section's detail. Which section it is belongs to the page;
-    /// *that a detail is open* is navigation and belongs here.
     SettingsSection,
     SettingsThreadRules,
-    /// One Git platform, managed on a phone's page pushed over Git Platforms.
     SettingsSourceControlHost,
-    /// One harness's settings, a page on a compact window.
     SettingsHarness,
-    /// The phone's page for pinning, settling and reordering threads by handle.
     ArrangeThreads,
 }
 
-/// The shell's client-local checkpoint, independent of the host's settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct NavigationSnapshot {
     pub history: Vec<Destination>,
-    /// The thread the window showed.
     pub thread: Option<ThreadKey>,
     pub panel: NavigationPanel,
 }
@@ -112,7 +97,6 @@ impl NavigationSnapshot {
                     | Destination::SettingsHarness
                     | Destination::ArrangeThreads
                     | Destination::Pair
-                    // A cold start reads the pull request afresh from its thread.
                     | Destination::PullRequest
             )
         });
@@ -130,7 +114,6 @@ impl NavigationSnapshot {
         Some(snapshot)
     }
 
-    /// The thread is not one the window can show again.
     pub fn without_thread(&mut self) {
         self.thread = None;
         if let Some(index) = self.history.iter().position(|destination| {
@@ -145,8 +128,6 @@ impl NavigationSnapshot {
 }
 
 impl Destination {
-    /// Which wide surface shows this destination. The wide layout shows a whole
-    /// hierarchy at once, so several destinations share one route.
     pub fn route(self) -> Route {
         match self {
             Self::Hosts | Self::Pair => Route::Hosts,
@@ -203,11 +184,7 @@ pub struct WindowState {
     /// Where the window has been, oldest first. Never empty: `history[0]` is
     /// [`Destination::Threads`], the root the platform's Back gesture falls off.
     history: Vec<Destination>,
-    /// Whether the palette is open. A closed palette stays on screen while it
-    /// leaves (see [`Self::palette_mounted`]).
     pub palette_open: bool,
-    /// Closed, with the palette's presence not yet gone; the palette clears
-    /// it ([`Self::palette_left`]).
     palette_leaving: bool,
     /// Whether the palette focuses its search input when it opens. A tap on
     /// the search pill wants the keyboard; the mobile "+" button lists
@@ -218,8 +195,6 @@ pub struct WindowState {
     pub palette_picker: Option<PickerFrom>,
     pub quit_prompt_open: bool,
     pub pending_settings_section: Option<String>,
-    /// The host whose settings the Settings route shows; `None` for the
-    /// current pane's host.
     pub settings_host: Option<HostKey>,
 }
 
@@ -265,8 +240,6 @@ impl WindowState {
         cx.notify();
     }
 
-    /// The thread the window showed is not there any more: a restored one
-    /// went while this client was away, or the column left its host.
     pub(crate) fn drop_thread_pages(&mut self, cx: &mut Context<Self>) {
         if let Some(index) = self.history.iter().position(|destination| {
             matches!(
@@ -283,7 +256,6 @@ impl WindowState {
         *self.history.last().expect("the history is never empty")
     }
 
-    /// The destination Back returns to, or `None` at the root.
     pub fn parent(&self) -> Option<Destination> {
         (self.history.len() > 1).then(|| self.history[self.history.len() - 2])
     }
@@ -302,9 +274,6 @@ impl WindowState {
         cx.notify();
     }
 
-    /// Stand a thread's page on the topmost thread page, in place of what
-    /// stood on it: the thread beneath stays a page to come back to.
-    /// [`Self::go`] does nothing on a thread page, where this is the point.
     pub(crate) fn stack_thread(&mut self, cx: &mut Context<Self>) {
         if let Some(at) = self.thread_page_at() {
             self.history.truncate(at + 1);
@@ -313,7 +282,6 @@ impl WindowState {
         }
     }
 
-    /// Take out the `count` topmost thread pages; what stands on them stays.
     pub(crate) fn unstack_threads(&mut self, count: usize, cx: &mut Context<Self>) {
         for _ in 0..count {
             if let Some(at) = self.thread_page_at() {
@@ -329,8 +297,6 @@ impl WindowState {
             .rposition(|destination| *destination == Destination::Thread)
     }
 
-    /// Leave the pairing page for the Machines page it was opened over. Wide,
-    /// [`Self::back`] leaves the whole Hosts route, Pair included.
     pub fn close_pair(&mut self, cx: &mut Context<Self>) {
         if self.destination() != Destination::Pair {
             return;
@@ -367,15 +333,11 @@ impl WindowState {
         true
     }
 
-    /// A fresh workspace: the previous host's pages are not this host's, so
-    /// the history restarts at the threads.
     pub fn enter_workspace(&mut self, cx: &mut Context<Self>) {
         self.history = vec![Destination::Threads];
         cx.notify();
     }
 
-    /// No host: what remains is the threads' empty root and a visit to
-    /// Machines, where hosts are added.
     pub fn leave_workspace(&mut self, cx: &mut Context<Self>) {
         self.history.retain(|destination| {
             matches!(
@@ -387,7 +349,6 @@ impl WindowState {
         cx.notify();
     }
 
-    /// Leave a visit to Machines for the threads beneath it.
     pub fn leave_hosts(&mut self, cx: &mut Context<Self>) {
         if self.route() != Route::Hosts {
             return;
@@ -419,23 +380,18 @@ impl WindowState {
         cx.notify();
     }
 
-    /// Switch to the settings route (closes the palette), on the current
-    /// pane's host.
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_host = None;
-        // Settings replaces the window the palette would leave over.
         self.palette_open = false;
         self.palette_leaving = false;
         self.go(Destination::Settings, cx);
     }
 
-    /// Switch to the settings route on `host`.
     pub fn open_settings_on(&mut self, host: HostKey, cx: &mut Context<Self>) {
         self.open_settings(cx);
         self.settings_host = Some(host);
     }
 
-    /// Leave settings, however deep in it the window is.
     pub fn close_settings(&mut self, cx: &mut Context<Self>) {
         while self.history.len() > 1 && self.route() == Route::Settings {
             self.history.pop();
@@ -447,14 +403,10 @@ impl WindowState {
         self.show_palette(true, cx);
     }
 
-    /// Open the palette as a list to tap through, leaving the search input
-    /// unfocused so no software keyboard comes up.
     pub fn open_palette_without_keyboard(&mut self, cx: &mut Context<Self>) {
         self.show_palette(false, cx);
     }
 
-    /// Open the palette as the picker of where a new thread starts: the
-    /// projects of every host and their quick threads, `from` marked.
     pub fn open_project_picker(&mut self, from: PickerFrom, cx: &mut Context<Self>) {
         self.show_palette(true, cx);
         self.palette_picker = Some(from);
@@ -476,7 +428,6 @@ impl WindowState {
         self.palette_open || (self.palette_leaving && (self.compact || self.route() == Route::Chat))
     }
 
-    /// Whether a closed palette is still leaving.
     pub(crate) fn palette_leaving(&self) -> bool {
         self.palette_leaving
     }
@@ -492,7 +443,6 @@ impl WindowState {
         cx.notify();
     }
 
-    /// The closed palette's presence is gone.
     pub(crate) fn palette_left(&mut self, cx: &mut Context<Self>) {
         if self.palette_leaving {
             self.palette_leaving = false;
@@ -509,8 +459,6 @@ impl WindowState {
     }
 }
 
-/// The top-level window surface: the chat workspace, the hosts list or
-/// settings. Derived from [`WindowState::destination`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Route {
     #[default]

@@ -1,7 +1,3 @@
-//! The window for a call no family claims: "server · tool" and the argument
-//! that identifies the call, then the input as readable keys and values and
-//! the output as text.
-
 use gpui::{
     AnyElement, App, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
     Styled as _, div, prelude::FluentBuilder as _, px,
@@ -201,8 +197,6 @@ fn value_element(
     }
 }
 
-/// An item canonicalization does not model, as a header alone: its kind and
-/// the value that names it, when its summary is a JSON object.
 pub(in crate::chat) fn other_header(provider_kind: &str, summary: &str) -> Header {
     Header::bare(crate::icon::IconName::Bot)
         .subject(provider_kind.to_owned())

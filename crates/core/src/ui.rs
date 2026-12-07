@@ -1,5 +1,3 @@
-//! Pure UI/host boundary state shared by the runtime and protocol.
-
 use serde::{Deserialize, Serialize};
 
 pub const MAX_TERMINALS_PER_SESSION: usize = 6;
@@ -45,7 +43,6 @@ pub enum ConversationDestination {
 }
 
 impl ConversationDestination {
-    /// Backward-compatible key for persisted per-conversation preferences.
     pub fn preference_key(&self) -> String {
         match self {
             Self::Thread(id) => id.clone(),

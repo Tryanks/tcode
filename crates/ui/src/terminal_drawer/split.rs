@@ -1,8 +1,6 @@
 use super::*;
 
 impl TerminalDrawer {
-    /// The drawer's one or two panes in their resizable group, and the
-    /// group's state.
     pub(super) fn render_split_body(
         &mut self,
         terminals: &[(u64, Rc<crate::store::ClientTerminal>)],
@@ -11,8 +9,6 @@ impl TerminalDrawer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, Entity<gpui_base::ResizableState>) {
-        // Splitting opens the second pane out of nothing beside or under the
-        // first, which gives way; closing the split shrinks it away again.
         if active_split.is_some() {
             self.last_split = active_split;
         }
@@ -32,8 +28,6 @@ impl TerminalDrawer {
             gpui::Axis::Horizontal => body_size.width,
             gpui::Axis::Vertical => body_size.height,
         };
-        // Both panes are sized, so the glide lands each where it was headed
-        // (the 1px handle between them).
         let half = ((extent - px(1.)) / 2.).max(px(0.));
         let rest = if active_split.is_some() {
             (extent - px(1.) - half).max(px(0.))
@@ -63,7 +57,6 @@ impl TerminalDrawer {
             (None, None) => (active_id, None),
         };
         let paired = frame.mounted(1);
-        // Each pane of a pair carries a 2px gutter toward the handle.
         let gutter = |pane: AnyElement, leading: bool| {
             div()
                 .debug_selector(move || {
@@ -83,7 +76,6 @@ impl TerminalDrawer {
                 .child(pane)
                 .into_any_element()
         };
-        // "Starting…" fades out under the terminal once it has one.
         let starting = crate::motion::CrossFade::new(
             "terminal-starting",
             usize::from(first.is_some()),
@@ -132,7 +124,6 @@ impl TerminalDrawer {
             gpui::Axis::Vertical => v_resizable("terminal-split-v"),
         }
         .with_state(&state)
-        // At rest the two panes share the body evenly.
         .with_handle_appearance(crate::widgets::handle_reset::appearance({
             let state = state.clone();
             move |_, window, cx| {
@@ -163,7 +154,6 @@ impl TerminalDrawer {
             body_size.set(bounds.size);
             let width = f32::from(bounds.size.width);
             let height = f32::from(bounds.size.height);
-            // Each pane shown, with the room it has.
             let panes: [Option<(u64, f32, f32)>; 2] = match active_split {
                 None => [active_id.map(|id| (id, width, height)), None],
                 Some(split) => {

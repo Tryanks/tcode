@@ -14,13 +14,10 @@ use crate::material;
 use crate::sizing::Sizable as _;
 use crate::store::WorkspaceStore;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
@@ -30,8 +27,6 @@ pub struct PlanPanel {
     store: Entity<WorkspaceStore>,
     session_id: Option<String>,
     vscroll: ScrollHandle,
-    /// The explanation and steps last shown, drawn while an emptied plan
-    /// fades out.
     last: (Option<String>, Vec<PlanStep>),
 }
 
@@ -71,8 +66,6 @@ impl Render for PlanPanel {
             .session_plan_for(self.session_id.as_deref(), cx)
             .filter(|plan| shown(plan))
             .map(|plan| (explanation(plan), plan.steps.clone()));
-        // The plan and the empty state cross-fade; a plan that empties
-        // leaves as it last stood.
         let empty = plan.is_none();
         if let Some(plan) = plan {
             self.last = plan;
@@ -85,8 +78,6 @@ impl Render for PlanPanel {
             layers.push((0, self.render_empty(cx)));
         }
         if fade.shows(1) {
-            // A compact page is inset from the window edges; the right column keeps
-            // its denser padding.
             let compact = crate::window_seam::window_is_compact(window, cx);
             let inset = if compact {
                 material::COMPACT_PAGE_INSET
@@ -159,7 +150,6 @@ pub(crate) fn shown(plan: &tcode_protocol::SessionPlan) -> bool {
     !plan.steps.is_empty() || explanation(plan).is_some()
 }
 
-/// What the agent said of `plan` when it set it, when it said something.
 pub(crate) fn explanation(plan: &tcode_protocol::SessionPlan) -> Option<String> {
     plan.explanation
         .as_deref()
@@ -168,8 +158,6 @@ pub(crate) fn explanation(plan: &tcode_protocol::SessionPlan) -> Option<String> 
         .map(str::to_owned)
 }
 
-/// What the agent said of a plan, drawn above its steps: it folds in when
-/// the agent first says something and away once a plan comes without it.
 pub(crate) fn render_explanation(
     id: &'static str,
     explanation: Option<String>,
@@ -190,19 +178,13 @@ pub(crate) fn render_explanation(
     )
 }
 
-/// How a plan's steps say where each stands.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StepLayout {
     /// A marker column before each step's text.
     Marked,
-    /// No marker column: the text's colour says it, and the step under way
-    /// ends with a small spinner.
     Dense,
 }
 
-/// A plan's steps, keyed by their text: a plan the agent rewrites folds the
-/// steps it dropped away as they stood and folds new ones in, and the steps
-/// it kept glide to their new places, carrying their state.
 pub(crate) fn render_steps(
     id: &'static str,
     steps: &[PlanStep],
@@ -237,8 +219,6 @@ fn render_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> 
     let foreground = cx.theme().foreground;
     let primary = cx.theme().primary;
     let status = step.status;
-    // The marker cross-fades as the step moves on, and a finished step's
-    // text fades to muted as it is struck through.
     let marker_id = SharedString::from(format!("plan-step-marker-{key}"));
     let text_id = SharedString::from(format!("plan-step-text-{key}"));
     let marker = crate::motion::Sampled::new(move |window, cx| {
@@ -288,7 +268,6 @@ fn render_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> 
         .items_start()
         .text_body(compact, cx)
         .child(
-            // One body line tall, so the marker centres on the first line.
             h_flex()
                 .flex_none()
                 .h(if compact {
@@ -302,9 +281,6 @@ fn render_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> 
         .into_any_element()
 }
 
-/// A step of [`StepLayout::Dense`]: its text from the left edge, muted and
-/// struck through once done, in the primary colour while under way, with
-/// a small spinner at the right that folds in and away with it.
 fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let (muted, foreground, primary) = (theme.muted_foreground, theme.foreground, theme.primary);
@@ -343,8 +319,6 @@ fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &Ap
         crate::motion::shown(spinner_id, running, CHANGE, window, cx)
             .map(|shown| {
                 shown.fold_across(
-                    // One body line tall, so the spinner centres on the
-                    // first line.
                     h_flex().h(line_height).pl_2().child(
                         Spinner::new()
                             .color(primary)

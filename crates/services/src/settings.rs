@@ -1,5 +1,3 @@
-//! Persisted application settings.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -71,17 +69,17 @@ fn verification_key(kind: HostKind, host: &str) -> String {
     format!("{}:{host}", token_secrets(kind))
 }
 
-/// What a host last answered a credential with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(tag = "verdict", rename_all = "snake_case")]
 pub(crate) enum Verdict {
-    /// It answered a request; `login` once it has said whose the credential is.
     Accepted {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         login: Option<String>,
     },
-    /// It refused the credential with `status` at `at`, seconds since the Unix epoch.
-    Rejected { status: u16, at: u64 },
+    Rejected {
+        status: u16,
+        at: u64,
+    },
 }
 
 #[derive(Serialize, serde::Deserialize)]
@@ -146,7 +144,6 @@ impl SettingsStore {
         Ok(settings)
     }
 
-    /// A file of the host's own beside settings.json.
     pub(crate) fn data_file(&self, name: &str) -> PathBuf {
         self.path.with_file_name(name)
     }
@@ -163,8 +160,6 @@ impl SettingsStore {
         self.read_secrets().err().map(|error| error.to_string())
     }
 
-    /// The sensitive env values for one profile id: a built-in profile's
-    /// [`Settings::builtin_profile_id`] or a user profile's slug.
     pub fn profile_secrets(&self, profile_id: &str) -> std::io::Result<BTreeMap<String, String>> {
         Ok(self.read_secrets()?.remove(profile_id).unwrap_or_default())
     }
@@ -184,8 +179,6 @@ impl SettingsStore {
         Ok(saved_credential(&self.read_secrets()?, kind, host))
     }
 
-    /// What the host last answered the credential with `fingerprint`; nothing once the
-    /// credential in use is another.
     pub(crate) fn credential_check(
         &self,
         kind: HostKind,
@@ -231,7 +224,6 @@ impl SettingsStore {
             }
             (verdict, _) => verdict,
         };
-        // A refusal keeps the time it was first seen, so the problem says when it began.
         if let (Verdict::Rejected { status, .. }, Some(Verdict::Rejected { status: was, .. })) =
             (&verdict, known.as_ref().map(|check| &check.verdict))
             && status == was
@@ -404,7 +396,6 @@ impl SettingsStore {
         restrict_permissions(&self.secrets_path)
     }
 
-    /// The recent `tcode_control` writes, newest first.
     pub fn load_control_activity(&self) -> std::io::Result<Vec<ControlActivityEntry>> {
         self.load_list(CONTROL_ACTIVITY_FILE)
     }
@@ -584,11 +575,8 @@ mod tests {
         let codex = loaded.provider(ProviderKind::Codex);
         assert!(codex.enabled);
         assert_eq!(codex.binary_path, None);
-        // New fields tolerantly default to off.
         assert!(!loaded.word_wrap_diffs);
         assert!(!loaded.skip_delete_confirmation);
-        // The HTTP listener's port is gone; hosting continues and the next
-        // save no longer carries the port.
         assert!(loaded.remote_hosting_enabled);
         store.save(&loaded).unwrap();
         assert!(
@@ -693,7 +681,6 @@ mod tests {
         let mut settings = Settings::default();
         settings.provider_mut(ProviderKind::ClaudeCode).env = vec![EnvVar {
             name: "ANTHROPIC_API_KEY".into(),
-            // Sensitive rows carry no value in settings.json.
             value: String::new(),
             sensitive: true,
         }];
@@ -734,7 +721,6 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
 
-        // Clearing removes the entry (and the now-empty provider bucket).
         store
             .set_profile_secret(
                 Settings::builtin_profile_id(ProviderKind::ClaudeCode),

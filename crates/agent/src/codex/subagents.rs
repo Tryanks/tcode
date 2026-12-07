@@ -67,8 +67,6 @@ impl Actor {
                     path.to_owned(),
                 )
             });
-        // Activity notifications can arrive without a spawn ToolCall. Missing
-        // arguments do not establish inheritance; read the child's own metadata.
         let override_str = |key: &str| {
             spawn_input
                 .and_then(|input| input.get(key))
@@ -151,8 +149,6 @@ impl Actor {
         };
         model.clone_from(&subagent.model);
         effort.clone_from(&subagent.effort);
-        // A metadata reply can follow completion. Update the label without
-        // reopening the child or replacing its terminal status and summary.
         self.events
             .emit(AgentEvent::ItemUpdated(parent.clone()))
             .await;
@@ -202,11 +198,6 @@ impl Actor {
         )
     }
 
-    /// A completed `agentMessage` carrying `questions` is the
-    /// `request_user_input_async` tool's output: the message text already
-    /// lists the questions, and the turn keeps running. Open questions of the
-    /// turn accumulate under one request so a later ask does not hide an
-    /// earlier unanswered one.
     pub(super) async fn request_async_questions(&mut self, item: &Value) {
         if item.get("type").and_then(Value::as_str) != Some("agentMessage") {
             return;

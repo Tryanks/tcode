@@ -1,8 +1,3 @@
-//! The desktop windows: Tcode's own computer-use server
-//! (`tcode_computer_use`), read in the formats it writes. An observation is
-//! the window it saw, its screenshot and its outline; an action transaction
-//! is its steps, each with the outcome the server reported.
-
 use std::path::Path;
 
 use agent::ItemStatus;
@@ -58,12 +53,10 @@ struct Element<'a> {
 
 #[derive(Deserialize)]
 struct ReadText<'a> {
-    /// Missing from a call the server refused for it.
     #[serde(default, borrow, rename = "ref")]
     reference: Option<&'a str>,
 }
 
-/// One action of a transaction, as `act_ui` takes it.
 #[derive(Deserialize)]
 struct Action {
     action: String,
@@ -85,7 +78,6 @@ struct Action {
     path: Option<Vec<[f64; 2]>>,
 }
 
-/// A condition `act_ui` verifies or `wait_for` waits on.
 #[derive(Deserialize, Default)]
 struct Condition {
     #[serde(default, rename = "ref")]
@@ -142,8 +134,6 @@ pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView
     Some(Box::new(Desktop { tool }))
 }
 
-/// Whether `call` observes a window: the one call whose result carries the
-/// screenshot the server read back.
 pub(in crate::chat) fn is_observation(call: &Call<'_>) -> bool {
     call.served(SERVER, &["observe_ui"])
 }
@@ -163,8 +153,6 @@ struct Desktop<'a> {
     tool: Tool<'a>,
 }
 
-/// A refusal, as the server words it: a backend error is JSON whose
-/// `message` says what went wrong; every other is its own text.
 fn refusal(output: &str) -> Option<String> {
     serde_json::from_str::<Value>(output.trim())
         .ok()
@@ -179,12 +167,10 @@ fn fact<'o>(output: &'o str, key: &str) -> Option<&'o str> {
         .find_map(|line| line.strip_prefix(key)?.strip_prefix(": "))
 }
 
-/// The leading count of a fact: `elements: 6 interactive: 4` is 6.
 fn count(output: &str, key: &str) -> Option<usize> {
     fact(output, key)?.split_whitespace().next()?.parse().ok()
 }
 
-/// The `key="value"` pair in a line the server writes, unescaped.
 fn attribute(line: &str, key: &str) -> Option<String> {
     let start = line.find(&format!(" {key}=\""))? + key.len() + 3;
     let mut value = String::new();
@@ -199,8 +185,6 @@ fn attribute(line: &str, key: &str) -> Option<String> {
     None
 }
 
-/// The report an action transaction or a wait leads with, and what follows
-/// it: the successor's diff or outline, and the harness's notes.
 fn report(output: &str) -> Option<(Value, &str)> {
     let mut stream = serde_json::Deserializer::from_str(output).into_iter::<Value>();
     let value = stream.next()?.ok().filter(Value::is_object)?;
@@ -208,9 +192,6 @@ fn report(output: &str) -> Option<(Value, &str)> {
     Some((value, rest.trim_start_matches('\n')))
 }
 
-/// How an element the output names reads: its role and name, from any line
-/// of the output that lists it (the successor's outline, the harness's
-/// candidate targets).
 fn element_name(output: &str, reference: &str) -> Option<String> {
     output.lines().find_map(|line| {
         let line = line.trim_start().strip_prefix("- ").unwrap_or(line);
@@ -241,8 +222,6 @@ impl Action {
         })
     }
 
-    /// What the action acted on, as its fields say: the element, the text
-    /// typed, the keys, the point.
     fn target(&self, output: &str) -> String {
         let element = self.reference.as_deref().map(|reference| {
             element_name(output, reference).unwrap_or_else(|| reference.to_owned())
@@ -623,8 +602,6 @@ impl ToolView for Desktop<'_> {
         let tree = |nodes: &[Node], count: String, ctx: &mut ToolCtx<'_, '_>| {
             outline::section_of(call, nodes, &crate::tr!("tools.ui_tree"), count, ctx)
         };
-        // The output a structured view was read from stays one click away;
-        // with nothing read from it, it shows open.
         let raw = |structured: bool, ctx: &mut ToolCtx<'_, '_>| {
             let raw = text.trim();
             if raw.is_empty() {
@@ -688,8 +665,6 @@ impl ToolView for Desktop<'_> {
                 let structured = tree.is_some();
                 tree.into_iter().chain(raw(structured, ctx)).collect()
             }
-            // The page of text it read, past the facts the server puts first
-            // (its ref, offsets, where to continue), which stay in the raw.
             Tool::ReadText(_) => match text.split_once("\n---\n") {
                 Some((_, page)) => {
                     let body = bounded_text(call.entry, "page", page, true, Bound::HEAD, ctx);
@@ -715,8 +690,6 @@ impl ToolView for Desktop<'_> {
     }
 }
 
-/// A window `find_roots` lists: `@r1 window app="X" bundle_id="…" pid=1
-/// title="…" window_id=2 frame=(…)`.
 fn root_node(line: &str) -> Option<Node> {
     let (reference, rest) = line.split_once(' ')?;
     reference.strip_prefix("@r")?;

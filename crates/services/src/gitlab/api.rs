@@ -24,7 +24,6 @@ const DEADLINE: Duration = Duration::from_secs(60);
 pub(super) const ENV_TOKEN: &str = "GITLAB_TOKEN";
 /// The variables glab reads its server from, first set first (glab's `internal/config/schema.go`).
 const ENV_HOSTS: [&str; 3] = ["GITLAB_HOST", "GITLAB_URI", "GL_HOST"];
-/// Every variable glab would prefer over its stored login.
 const GLAB_ENVIRONMENT: &[&str] = &[
     ENV_TOKEN,
     "GITLAB_ACCESS_TOKEN",
@@ -68,15 +67,12 @@ impl Response {
 
 pub(super) struct Request<'a> {
     pub(super) method: &'a str,
-    /// Below `/api/v4`, query included.
     pub(super) path: String,
     pub(super) body: Option<Value>,
     pub(super) accept: &'a str,
     pub(super) operation: &'static str,
     /// A write goes only with a credential.
     pub(super) write: bool,
-    /// The most of a body read; a longer one is cut and marked truncated. `None` reads it
-    /// whole.
     pub(super) limit: Option<usize>,
 }
 
@@ -107,7 +103,6 @@ impl<'a> Request<'a> {
     }
 }
 
-/// A server's credential, none to read anonymously, or the CLI's failure.
 type CredentialRead = Result<Option<Credential>, ForgeError>;
 
 struct Cached<V> {
@@ -226,7 +221,6 @@ impl Api {
             .is_ok_and(|token| token.and_then(nonempty).is_some())
     }
 
-    /// What the server's last answer to `credential` says: its account, and any problem.
     pub(super) fn assessed(
         &self,
         authority: &str,
@@ -389,8 +383,6 @@ impl Api {
         self.call(authority, &format!("/api/v4{}", request.path), request)
     }
 
-    /// A GraphQL query's `data`. GitLab answers a query it could not run in full with errors
-    /// beside what it could; any error fails the read.
     pub(super) fn graphql(
         &self,
         authority: &str,
@@ -599,8 +591,6 @@ impl Api {
         })
     }
 
-    /// A list read page by page while GitLab names a next page, up to `pages`; `false` when
-    /// more remained.
     pub(super) fn list(
         &self,
         authority: &str,
@@ -651,10 +641,6 @@ impl Api {
     }
 }
 
-/// GitLab's words for a refusal: `message` as text, as a field → messages map, or `error`.
-/// In the map, `error` is no field: `render_api_error!` is handed `{ error: … }` for a refusal
-/// that names none (`lib/api/merge_requests.rb`, a cancelled query), and its words stand alone.
-/// A body that is not JSON is given as it came.
 pub(super) fn messages(body: &[u8]) -> Vec<String> {
     let Ok(value) = serde_json::from_slice::<Value>(body) else {
         return crate::forge::unparsed(body);
@@ -704,7 +690,6 @@ fn logins(output: &str) -> serde_json::Result<Vec<String>> {
         .collect())
 }
 
-/// The page size asked for.
 pub(super) const PAGE_LIMIT: usize = 100;
 
 fn nonempty(value: String) -> Option<String> {

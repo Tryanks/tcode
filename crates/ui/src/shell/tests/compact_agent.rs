@@ -1,8 +1,3 @@
-//! An agent on a phone is a page of the navigation stack over the thread it
-//! was reached from, as every other compact route is: it comes in over that
-//! thread, an edge swipe drags it off with the thread beneath it, and Back
-//! plays the same slide. The thread beneath stays what it was left as.
-
 use gpui::TouchPhase::{Ended, Moved, Started};
 
 use super::{
@@ -12,7 +7,6 @@ use super::{
 
 const WIDTH: f32 = 393.;
 
-/// A turn of `thread-1`'s conversation, long enough to scroll.
 fn turn(index: usize) -> [agent::AgentEvent; 3] {
     [
         agent::AgentEvent::TurnStarted {
@@ -75,8 +69,6 @@ fn agent_bubble(id: &str) -> &'static str {
     format!("user-bubble-{id}-ask").leak()
 }
 
-/// Where the reader left `thread-1`: a question on screen, and how far down
-/// the window it was.
 #[derive(Clone, Copy, Debug)]
 struct Reading {
     question: &'static str,
@@ -84,7 +76,6 @@ struct Reading {
 }
 
 impl Reading {
-    /// The question is there, where it was.
     fn assert_kept(&self, cx: &mut VisualTestContext) {
         let question = cx
             .debug_bounds(self.question)
@@ -93,8 +84,6 @@ impl Reading {
     }
 }
 
-/// `thread-1`, with `agent-1` dispatched by it, on a phone, scrolled away
-/// from its tail.
 fn mount_lead_scrolled(
     cx: &mut TestAppContext,
 ) -> (
@@ -132,7 +121,6 @@ fn mount_lead_scrolled(
     (shell, host, cx, Reading { question, top })
 }
 
-/// `thread-1`, with `agent-1` dispatched by it, on a phone.
 fn mount_lead_on_phone(
     cx: &mut TestAppContext,
 ) -> (Entity<AppShell>, MountedShell, &mut VisualTestContext) {
@@ -143,7 +131,6 @@ fn mount_lead_on_phone(
     (shell, host, cx)
 }
 
-/// Open `id` from the thread the page shows, as its row does.
 fn open_agent(shell: &Entity<AppShell>, id: &str, cx: &mut VisualTestContext) {
     let store = store_of(shell, cx);
     cx.update(|window, cx| {
@@ -171,8 +158,6 @@ fn focused(shell: &Entity<AppShell>, cx: &mut VisualTestContext) -> Option<Strin
     })
 }
 
-/// An edge swipe from an agent lands on its lead, where it was left, and
-/// lets the agent go.
 #[gpui::test]
 fn an_edge_swipe_from_an_agent_lands_on_its_lead_where_it_was_left(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -200,9 +185,6 @@ fn an_edge_swipe_from_an_agent_lands_on_its_lead_where_it_was_left(cx: &mut Test
     });
 }
 
-/// The lead stays open and held under its agent, and is let go as a thread
-/// left any other way once the reader goes elsewhere from the agent: the
-/// window then shows that one thread, and Back leaves it for the list.
 #[gpui::test]
 fn a_lead_is_held_under_its_agent_until_the_reader_goes_elsewhere(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -234,8 +216,6 @@ fn a_lead_is_held_under_its_agent_until_the_reader_goes_elsewhere(cx: &mut TestA
     );
 }
 
-/// An agent opened from the panels page standing on its lead takes that
-/// page's place: the lead is what it comes back to.
 #[gpui::test]
 fn an_agent_opened_from_the_panels_stands_on_its_lead(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -260,8 +240,6 @@ fn an_agent_opened_from_the_panels_stands_on_its_lead(cx: &mut TestAppContext) {
     reading.assert_kept(cx);
 }
 
-/// An agent reached any other way than from its lead (a link, a restored
-/// window) has its lead beneath it, for the swipe to land on.
 #[gpui::test]
 fn an_agent_not_opened_from_its_lead_swipes_back_to_it(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();

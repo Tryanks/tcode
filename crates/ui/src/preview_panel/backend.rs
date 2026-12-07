@@ -1,9 +1,3 @@
-//! The embedded-browser half of [`super::PreviewPanel`].
-//!
-//! Everything here needs a real system webview: child-view creation, history,
-//! JS evaluation and snapshots. The panel's chrome, URL state and copy/open
-//! actions stay in the parent module and compile everywhere.
-
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -23,16 +17,13 @@ use crate::icon::IconName;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// Whether the pointer is dragging a gpui-base resize handle. Base keeps the
@@ -45,9 +36,6 @@ fn resize_drag_active(cx: &App) -> bool {
     )
 }
 
-/// How far a gpui-base resize band beside the panel reaches into it: a band
-/// straddling the boundary 4.5px, one hugging the edge 5px
-/// (`HANDLE_PADDING`, `HANDLE_SIZE`, both private to base).
 #[cfg(not(target_os = "android"))]
 const HANDLE_BAND_REACH: Pixels = px(5.);
 
@@ -81,8 +69,6 @@ pub(super) struct Backend {
     /// cannot install after its owning panel has been dropped.
     _owner: Rc<()>,
     compact_panel_selected: bool,
-    /// The left button went down beside the page, where a resize handle
-    /// sits, and has not come up yet.
     seam_pressed: bool,
 }
 
@@ -104,7 +90,6 @@ impl Backend {
 }
 
 impl Backend {
-    /// A backend for another panel on `self`'s pages.
     pub(super) fn sharing(&self) -> Self {
         Self {
             lifecycle: self.lifecycle.clone(),
@@ -122,18 +107,11 @@ impl PreviewPanel {
         }
     }
 
-    /// The compact shell owns which panel segment is mounted, including Terminal
-    /// (which does not change the stored right-panel tab).
     pub(crate) fn set_compact_panel_selected(&mut self, selected: bool, cx: &mut Context<Self>) {
         self.backend.compact_panel_selected = selected;
         self.sync_visibility(cx);
     }
 
-    /// The pages' fades, which the window draws every frame whether or not
-    /// this panel is mounted: a page outlives the panel and leaves where it
-    /// was. None while there is no page: a deferred draw makes the window
-    /// build its whole shell again for any change inside it (gpui-fast
-    /// splices no view around a deferred draw outside the views it builds).
     pub(crate) fn native_fade(&self, cx: &App) -> Option<AnyElement> {
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
@@ -199,9 +177,6 @@ impl PreviewPanel {
             }));
     }
 
-    /// Reconcile the physical session with its stable cache key. Draft -> stored
-    /// commits retain the same session id, so move all cached browser state
-    /// across that one key transition.
     pub(super) fn reconcile_active_key(
         &mut self,
         current: Option<(String, String)>,
@@ -373,7 +348,6 @@ impl PreviewPanel {
         .size_0()
     }
 
-    /// Get or lazily create the browser for one stable conversation key.
     fn ensure_webview(
         &mut self,
         key: &str,
@@ -428,8 +402,6 @@ impl PreviewPanel {
     ) -> Vec<AnyElement> {
         use crate::material::toolbar_icon_button;
         let compact = self.window_state.read(cx).compact;
-        // While a page loads, Reload is Stop and a spinner turns beside the
-        // address, as in a browser.
         let loading = self
             .identity(cx)
             .is_some_and(|(_, key)| self.lifecycle().read(cx).page_loading(&key));
@@ -525,9 +497,6 @@ impl PreviewPanel {
         }
     }
 
-    /// The host's dev servers for this panel's thread, as buttons that load
-    /// one here: the row folds in once they are shown, and the servers that
-    /// start and stop widen in and narrow away where they are.
     pub(super) fn render_port_row(
         &self,
         window: &mut Window,
@@ -635,9 +604,6 @@ impl PreviewPanel {
             self.url_input
                 .update(cx, |input, cx| input.set_value(url, window, cx));
         }
-        // The notes and the page each keep a layer, so one cross-fades into
-        // the next; a page leaving is not drawn again, as its native view
-        // fades out on its own once it is let go.
         let mut page: Option<AnyElement> = None;
         let state = match active {
             _ if placeholder => 0,
@@ -651,9 +617,6 @@ impl PreviewPanel {
                     let margin = page_margin(cx);
                     #[cfg(target_os = "android")]
                     let margin = px(0.);
-                    // gpui-webview has no corner radius or layer clip for
-                    // the native view, so the page stays square inside the
-                    // rounded frame and its corners cover the frame's.
                     #[cfg(target_os = "windows")]
                     let shown = view.clone();
                     let frame = div()
@@ -663,9 +626,6 @@ impl PreviewPanel {
                         .border_color(cx.theme().border)
                         .overflow_hidden()
                         .child(view);
-                    // The page fills the panel or keeps a fixed canvas; going
-                    // from one to the other its size glides, the native view
-                    // following its bounds. A panel resized is followed at once.
                     let canvas = self.store.read(cx).preview_canvas(id);
                     let size = page_size(canvas, window, cx);
                     #[cfg(target_os = "windows")]
@@ -756,8 +716,6 @@ impl PreviewPanel {
         // `ensure_webview` creates children hidden; make the owning
         // conversation visible only after the current layout owns it.
         self.sync_mounted_visibility(cx);
-        // A page that failed to load says so in a banner that folds in over
-        // it, and away once a load succeeds, drawn as it was.
         let error = active.and_then(|key| self.lifecycle().read(cx).load_error(key, cx));
         if let Some(shown) = crate::motion::shown("preview-load-error", error, SHOW, window, cx) {
             let error = &shown.value;
@@ -799,9 +757,6 @@ impl PreviewPanel {
         body
     }
 
-    /// Resolve one automation op from the MCP server against the active WebView.
-    /// Answers `reply` immediately for actions, or once the page agent or the
-    /// engine has answered.
     pub fn handle_op(
         &mut self,
         session_id: String,
@@ -848,7 +803,6 @@ impl PreviewPanel {
                     .map(str::trim)
                     .filter(|home| !home.is_empty())
                 {
-                    // No explicit target: fall back to the configured home URL.
                     self.navigate(&key, home, window, cx);
                 } else {
                     self.ensure_webview(&key, window, cx);
@@ -975,8 +929,6 @@ impl PreviewPanel {
         }
     }
 
-    /// Open and navigate answer once the load has begun; the next call that
-    /// reads or acts on the page waits for its document.
     fn loading_reply(&mut self, key: &str, reply: ReplyTx, cx: &mut Context<Self>) {
         if let Some(error) = self
             .lifecycle()
@@ -1024,8 +976,6 @@ impl PreviewPanel {
         }
     }
 
-    /// Run a page agent method and answer with its value, URLs as the agent
-    /// asked for them.
     fn agent_op(
         &mut self,
         key: &str,
@@ -1056,7 +1006,6 @@ impl PreviewPanel {
         let lifecycle = self.lifecycle().downgrade();
         let key = key.to_owned();
         cx.spawn(async move |_, cx| {
-            // A caller that stops waiting lets the page's call go with it.
             let answer = futures_lite::future::or(async { Some(answered.recv().await) }, async {
                 reply.closed().await;
                 None
@@ -1136,8 +1085,6 @@ impl PreviewPanel {
                 lifecycle.call(key, "status", serde_json::json!({}), cx)
             })
         } else {
-            // A document is on its way, or none has come: say so now rather
-            // than wait for it.
             let (answer, answered) = async_channel::bounded(1);
             let url = self.store.read(cx).preview_url(key);
             let _ = answer.try_send(Ok(serde_json::json!({
@@ -1197,7 +1144,6 @@ impl PreviewPanel {
         let _ = (key, window, cx);
     }
 
-    /// Evaluate in the page's own world once its document is settled.
     fn eval_json(
         &mut self,
         key: &str,
@@ -1212,8 +1158,6 @@ impl PreviewPanel {
         });
     }
 
-    /// A picture of the page: what is on screen, the element `reference`
-    /// names, or the whole document.
     fn screenshot(
         &mut self,
         key: &str,
@@ -1240,17 +1184,14 @@ impl PreviewPanel {
     }
 }
 
-/// The size the page is drawn at this frame, and the area it is laid out in.
 struct PageSize {
     size: Option<gpui::Size<Pixels>>,
-    /// How much larger the page is about to be, per axis, while it glides.
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     ahead: gpui::Size<Pixels>,
     area: Rc<std::cell::Cell<gpui::Size<Pixels>>>,
 }
 
 impl PageSize {
-    /// An element over the page's area that measures it each frame.
     fn measure_area(&self, element: AnyElement) -> AnyElement {
         let area = self.area.clone();
         div()

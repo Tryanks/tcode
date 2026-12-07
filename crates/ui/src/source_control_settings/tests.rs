@@ -83,7 +83,6 @@ struct Remote {
 }
 
 impl Remote {
-    /// A client attached to another machine over the link, showing what the machine reports.
     fn attach(settings: tcode_core::settings::Settings, cx: &mut TestAppContext) -> Self {
         cx.update(crate::test_client::init);
         let (to_host, outgoing) = async_channel::unbounded();
@@ -125,7 +124,6 @@ impl Remote {
         }
     }
 
-    /// The commands the client sent since last asked, with their ids.
     fn commands(&self) -> Vec<(u64, Command)> {
         std::iter::from_fn(|| self.outgoing.try_recv().ok())
             .filter_map(|line| {
@@ -171,7 +169,6 @@ fn open_panel<'a>(
     cx
 }
 
-/// Whether the element `selector` names was drawn; the test context keeps selectors for good.
 fn drawn(cx: &mut VisualTestContext, selector: String) -> bool {
     cx.debug_bounds(Box::leak(selector.into_boxed_str()))
         .is_some()
@@ -356,7 +353,6 @@ fn managing_chooses_an_account_and_disconnects_after_confirming(cx: &mut TestApp
     );
 }
 
-/// Adding a platform keeps the address rules, then goes straight on to connecting it.
 #[gpui::test]
 fn adding_a_platform_goes_on_to_connect_it(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();

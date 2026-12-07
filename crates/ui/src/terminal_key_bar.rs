@@ -20,8 +20,6 @@ use tcode_protocol::terminal::{
     mappings::{self, Modifiers},
 };
 
-/// The scrolling symbol tail, ordered by how often a shell line needs the
-/// character: what falls past the scroll edge is what is reached for least.
 const SYMBOL_KEYS: [(&str, char); 7] = [
     ("terminal-key-dash", '-'),
     ("terminal-key-slash", '/'),
@@ -41,8 +39,6 @@ pub(crate) enum TerminalKey {
     Down,
     Right,
     Symbol(char),
-    /// A one-tap Control combination: interrupt and end-of-file, the two the
-    /// sticky Ctrl modifier is reached for most.
     Control(char),
 }
 
@@ -92,9 +88,6 @@ struct TerminalKeyEncoder {
 }
 
 impl TerminalKeyEncoder {
-    /// The bytes `key` sends, or `None` for a named key the terminal's
-    /// encoding has no sequence for with the sticky modifiers, as a
-    /// hardware key with no sequence sends nothing.
     fn encode_key(
         &mut self,
         key: TerminalKey,
@@ -230,7 +223,6 @@ impl TerminalKeyBar {
             }))
     }
 
-    /// A key leaves focus on the terminal it types into.
     fn key(
         id: &'static str,
         label: impl Into<gpui::SharedString>,
@@ -350,8 +342,6 @@ impl Render for TerminalKeyBar {
             ));
         }
 
-        // The key tail scrolls to the window edge; its own trailing inset
-        // replaces the bar's.
         material::bar("terminal-key-bar", material::Bar::Toolbar, true, cx)
             .debug_selector(|| "terminal-key-bar".into())
             .aria_label(crate::tr!("terminal.key_bar"))

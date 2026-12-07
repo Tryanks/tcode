@@ -4,8 +4,6 @@
 
 use super::*;
 
-/// A pane wide enough for a panel docked beside its conversation, and one
-/// too narrow for both.
 const ROOMY: f32 = 1345.;
 const CRAMPED: f32 = 500.;
 
@@ -13,7 +11,6 @@ fn panel(cx: &mut VisualTestContext) -> gpui::Bounds<Pixels> {
     cx.debug_bounds("right-panel").expect("the panel")
 }
 
-/// The keyboard given to the first pane's composer.
 fn typing(shell: &Entity<AppShell>, cx: &mut VisualTestContext) {
     let pane = shell.read_with(cx, |shell, cx| {
         shell.column.as_ref().expect("attached").all_panes(cx)[0].clone()
@@ -21,7 +18,6 @@ fn typing(shell: &Entity<AppShell>, cx: &mut VisualTestContext) {
     type_into(&pane, cx);
 }
 
-/// What a line typed with the keyboard out of every composer reaches.
 const NOWHERE: Vec<String> = Vec::new();
 
 fn open(store: &Entity<WorkspaceStore>, thread: &str, tab: RightTab, cx: &mut VisualTestContext) {
@@ -29,7 +25,6 @@ fn open(store: &Entity<WorkspaceStore>, thread: &str, tab: RightTab, cx: &mut Vi
     crate::test_frames::draw_settled(cx);
 }
 
-/// A window that leaves one pane `width` wide, the sidebar beside it.
 fn one_pane(width: f32, cx: &mut VisualTestContext) {
     resize(cx, SIDEBAR_WIDTH + width);
     crate::test_frames::draw_settled(cx);
@@ -75,7 +70,6 @@ fn a_narrow_pane_is_covered_and_its_panel_takes_the_keyboard(cx: &mut TestAppCon
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let store = store_of(&shell, cx);
     side_by_side(&shell, || serve_thread(&host, "thread-2"), cx);
-    // Narrow enough for a panel of 320 to leave no room for a conversation.
     cx.update(|_, cx| crate::device::DevicePreferences::set_right_panel_width(Some(320), cx));
     resize(cx, 1440.);
     crate::test_frames::draw_settled(cx);
@@ -96,9 +90,6 @@ fn a_narrow_pane_is_covered_and_its_panel_takes_the_keyboard(cx: &mut TestAppCon
     assert_eq!(typed_reaches(&host, cx), ["thread-1"], "it goes back");
 }
 
-/// A panel covering the pane would lie over an agent opened in that pane's
-/// chat, so opening the agent closes it, and the agent shows as the width
-/// says; the same goes for one the reader expanded.
 #[gpui::test]
 fn an_agent_opened_from_a_covering_panel_closes_it(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();

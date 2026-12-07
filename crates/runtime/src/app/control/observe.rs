@@ -17,11 +17,8 @@ const PAGE_LIMIT: u32 = 50;
 const PAGE_CAP: u32 = 100;
 const SEARCH_LIMIT: u32 = 20;
 const SEARCH_CAP: u32 = 50;
-/// Room a search answer keeps for the notes on what fitting it left out.
 const SEARCH_NOTE_ROOM: usize = 512;
-/// How many collapsed threads, and how many left-out thread ids, a review lists by name.
 const REVIEW_LIST_CAP: usize = 100;
-/// A thread active this recently is still in progress for a review, whatever its run state.
 const JUST_ACTIVE_MS: u64 = 10 * 60 * 1000;
 const REVIEW_WINDOW_MS: u64 = 7 * DAY_MS;
 const DAY_MS: u64 = 86_400_000;
@@ -36,15 +33,12 @@ struct PullRequestRow {
 #[derive(Debug, Clone, Serialize)]
 struct WorktreeFacts {
     cwd: PathBuf,
-    /// `dedicated` for a worktree Tcode created for the thread, else `checkout`.
     kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     branch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     base: Option<String>,
-    /// Uncommitted changes right now; `None` outside a git repository or when not read.
     dirty: Option<bool>,
-    /// git's own error when it could not read whether there are any.
     #[serde(skip_serializing_if = "Option::is_none")]
     git_error: Option<String>,
 }
@@ -86,7 +80,6 @@ struct ThreadPage {
 #[derive(Debug, Clone, Serialize)]
 struct SettlementRuleFacts {
     after_days: Option<f64>,
-    /// `project` when the thread's project overrides the setting, else `settings`.
     after_days_source: &'static str,
     on_merge: bool,
     on_merge_source: &'static str,
@@ -95,12 +88,8 @@ struct SettlementRuleFacts {
 #[derive(Debug, Clone, Serialize)]
 pub(super) struct SettlementExplanation {
     would_auto_settle: bool,
-    /// Unix ms at which automatic settlement would settle the thread.
     due_at: Option<u64>,
-    /// Every fact that keeps automatic settlement from applying, as `settlement_reason` keys.
     reasons: Vec<&'static str>,
-    /// The subagents on other machines that still run and so hold it, as
-    /// `<thread_id>@<machine_id>`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     running_on_machines: Vec<String>,
     rule: SettlementRuleFacts,
@@ -118,7 +107,6 @@ struct QueueCounts {
 struct PendingApproval {
     id: String,
     kind: &'static str,
-    /// The native choices, by the id `respond_approval` takes.
     options: Vec<ApprovalChoice>,
 }
 
@@ -143,10 +131,8 @@ struct Lineage {
     forked_from: Option<String>,
     imported_from: Option<String>,
     native_subagent: bool,
-    /// The thread on another machine that started this one as its subagent.
     #[serde(skip_serializing_if = "Option::is_none")]
     remote_parent: Option<tcode_core::control::RemoteParent>,
-    /// The threads this one started on other machines, with what it last heard of them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     remote_children: Vec<tcode_core::control::RemoteChild>,
 }
@@ -168,11 +154,8 @@ struct ThreadDetail {
     pending_input: Option<PendingInput>,
     control: Option<tcode_protocol::ControlStatus>,
     lineage: Lineage,
-    /// What a subagent owes the thread that started it for that thread's latest message;
-    /// its delivery is in `activity.agent`.
     #[serde(skip_serializing_if = "Option::is_none")]
     report: Option<tcode_core::settlement::AgentReport>,
-    /// The wakes notify_when registered for this thread, by their ids.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     watches: Vec<tcode_core::control::ControlWatch>,
     terminals: Vec<TerminalRow>,
@@ -193,7 +176,6 @@ struct SearchHitRow {
 struct ThreadCount {
     thread_id: String,
     hits: usize,
-    /// Absent where the answer had no room for them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     turns: Vec<TurnCount>,
 }
@@ -272,12 +254,10 @@ struct CapsFacts {
     steering: bool,
     fork: bool,
     fork_at: bool,
-    /// What a rewind can restore, when the provider has one.
     native_rewind: Option<RewindFacts>,
     manual_compaction: bool,
     goals: Option<GoalFacts>,
     per_turn_effort: bool,
-    /// MCP servers, and so `tcode_control`, reach the provider's sessions.
     mcp_servers: bool,
     native_computer_use: bool,
 }
@@ -343,7 +323,6 @@ struct TerminalAnswer {
 #[derive(Debug, Clone, Serialize)]
 struct LastTurn {
     status: Option<TurnStatus>,
-    /// The latest assistant message, redacted and fenced as data.
     assistant_message: Option<String>,
 }
 
@@ -355,9 +334,7 @@ struct ReviewCandidate {
     last_turn: Option<LastTurn>,
     pending_approval: bool,
     pending_input: bool,
-    /// The thread is held active by a manual unsettle (or by pinning it while settled).
     manual_unsettle: bool,
-    /// Whole days since the last activity, for an unsettled thread.
     idle_days: Option<u64>,
 }
 
@@ -365,7 +342,6 @@ struct ReviewCandidate {
 struct CollapsedRow {
     id: String,
     title: String,
-    /// `running`, `just_active` or `orchestrate_child`.
     reason: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     parent_session_id: Option<String>,
@@ -475,12 +451,10 @@ fn fit_search(answer: &mut SearchAnswer, offset: usize, threads: Vec<ThreadHits>
     }
 }
 
-/// How a pull request is named to the model: `host/repository#number`.
 pub(super) fn pull_request_label(key: &PullRequestKey) -> String {
     format!("{}/{}#{}", key.host, key.repository, key.number)
 }
 
-/// The visible link a model names by its label or URL.
 pub(super) fn find_pull_request<'a>(
     meta: &'a SessionMeta,
     key: &str,
@@ -517,7 +491,6 @@ fn worktree_facts(meta: &SessionMeta) -> WorktreeFacts {
     }
 }
 
-/// Live uncommitted changes in `cwd`, from the owner of the GitStatus topic.
 fn dirty_state(cwd: &Path) -> Result<Option<bool>, String> {
     let status = tcode_services::git::read_status(cwd)?;
     Ok(status.is_repo.then_some(status.has_working_tree_changes))
@@ -554,7 +527,6 @@ fn parse_cursor(cursor: &str) -> Result<(u64, &str), String> {
         .ok_or_else(|| format!("invalid cursor: {cursor}"))
 }
 
-/// The last `max` bytes of `text`, starting at a line where one starts within them.
 fn tail(text: &str, max: usize) -> (&str, bool) {
     if text.len() <= max {
         return (text, false);
@@ -579,7 +551,6 @@ fn approval_kind(kind: &agent::ApprovalKind) -> &'static str {
     }
 }
 
-/// The latest turn's status and assistant message, from a timeline holding at least that turn.
 fn last_turn(thread_id: &str, timeline: &Timeline) -> (LastTurn, usize) {
     let message = timeline
         .entries
@@ -608,8 +579,6 @@ fn last_turn(thread_id: &str, timeline: &Timeline) -> (LastTurn, usize) {
     )
 }
 
-/// The stored latest turn of a thread that is not resident, folded from its rows alone;
-/// `None` when its log has no turn.
 fn stored_last_turn(
     store: &SessionStore,
     thread_id: &str,
@@ -693,7 +662,6 @@ impl AppState {
         Ok(serde_json::json!({ "projects": projects }))
     }
 
-    /// The time a thread is ordered and filtered by: its last activity, else its creation.
     fn activity_at(&self, meta: &SessionMeta) -> u64 {
         self.thread_activity
             .get(&meta.id)
@@ -1029,8 +997,6 @@ impl AppState {
         }
         let scope = params.scope.clone().unwrap_or(ControlScope::Project);
         let mut omitted = Vec::new();
-        // Threads the call names are searched wherever they are; left to itself the search
-        // covers the scope and the caller's own Orchestrate children.
         let searched = |meta: &SessionMeta| match &params.thread_ids {
             Some(ids) => ids.contains(&meta.id) && self.open_to(caller, meta),
             None => {
@@ -1382,7 +1348,6 @@ impl AppState {
         _cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
         let mut settings = self.settings.clone();
-        // Keys this build does not know are not described anywhere and may hold anything.
         settings.unknown.clear();
         let mut settings = serde_json::to_value(&settings).map_err(|e| e.to_string())?;
         strip_env_values(&mut settings);
@@ -1507,7 +1472,6 @@ impl AppState {
                 collapsed.push(collapse("just_active"));
                 continue;
             }
-            // A thread the host has read and found nothing in has an entry too.
             let activity_known = self
                 .thread_activity
                 .get(&meta.id)
@@ -1559,8 +1523,6 @@ impl AppState {
                         redacted += count;
                         candidate.last_turn = Some(last);
                     }
-                    // A thread whose activity is known but whose log yields no turn lacks data;
-                    // one without known activity was counted already.
                     Ok(None) if candidate.thread.last_activity_at.is_some() => {
                         without_enough_data += 1;
                     }
@@ -1636,8 +1598,6 @@ impl AppState {
     }
 }
 
-/// Blank every environment variable's value under an `env` key, whatever shape the list
-/// has (`{name, value}` entries or `[name, value]` pairs); the names stay.
 fn strip_env_values(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(fields) => {
@@ -1666,7 +1626,6 @@ fn strip_env_values(value: &mut serde_json::Value) {
     }
 }
 
-/// Redact every string in `value` in place; how many secrets were replaced.
 fn redact_strings(value: &mut serde_json::Value) -> usize {
     match value {
         serde_json::Value::String(text) => {

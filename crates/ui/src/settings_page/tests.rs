@@ -20,9 +20,6 @@ fn capabilities(
     }
 }
 
-/// A full-scope store whose host is scripted by the test: what the store
-/// sends arrives on the first channel, and lines sent on the second
-/// arrive from the host while the returned pump runs.
 fn scripted_store(
     attachment: WorkspaceAttachment,
     cx: &mut TestAppContext,
@@ -545,8 +542,6 @@ fn compact_list_groups_sections_omits_inapplicable_and_folds_advanced(cx: &mut T
         }
     }
 
-    // A stale palette/deep-link target is rejected by the same predicate
-    // and returns a compact detail route to the root list.
     window_state.update(cx, |state, cx| {
         state.enter_workspace(cx);
         state.open_settings(cx);
@@ -567,8 +562,6 @@ fn compact_list_groups_sections_omits_inapplicable_and_folds_advanced(cx: &mut T
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// "Show more" asks for a longer newest-first list, and a new filter asks
-/// for the first page of what it matches: the two the host answers.
 #[gpui::test]
 fn the_activity_list_pages_and_filters_through_the_host(cx: &mut TestAppContext) {
     use tcode_protocol::{
@@ -722,8 +715,6 @@ fn editable_settings_wait_for_the_host_and_then_keep_the_user_edit(cx: &mut Test
         })
     });
 
-    // The user edits the field: `replace_all` takes the same path typing
-    // does, emitting the change the page listens for.
     cx.update(|window, cx| {
         page.update(cx, |page, cx| {
             page.home_url_input.state.update(cx, |input, cx| {

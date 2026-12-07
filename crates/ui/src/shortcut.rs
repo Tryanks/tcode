@@ -15,7 +15,6 @@ pub(crate) enum NavigateThread {
 pub(crate) fn init(cx: &mut App) {
     cx.on_action(crate::shell::navigate_thread);
     crate::shell::init_pane_actions(cx);
-    // With nothing focused the shell's own Undo listener is off the dispatch path.
     cx.on_action(crate::shell::undo_thread_action);
     let bindings = [
         secondary("secondary-z", crate::sidebar::ThreadUndo, None, cx),
@@ -69,8 +68,6 @@ pub(crate) fn init(cx: &mut App) {
     // window root's focus traversal and selection copy must not claim them.
     let terminal = Some(crate::terminal_drawer::CONTEXT);
     let undo = secondary("secondary-z", NoAction, terminal, cx);
-    // A terminal reads every pane key itself (Ctrl-D is EOF, Alt-arrows move
-    // by word), so none is a binding while it has the keyboard.
     let blanks: Vec<_> = panes
         .iter()
         .map(|(key, _)| secondary(key, NoAction, terminal, cx))

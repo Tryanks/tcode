@@ -1,8 +1,3 @@
-//! Who can reach a machine: the invitation a new device pairs with and the
-//! devices that have paired. Settings → Remote shows both for the machine it
-//! manages, this one or the one a browser serves, through [`Spaces`]; the
-//! Machines page shows this machine's invitation with [`invitation_card`].
-
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
@@ -24,19 +19,15 @@ use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Mint a new invitation, replacing the current one.
 pub(super) type NewInvitation = Rc<dyn Fn(&mut Window, &mut App)>;
 
 fn new_invitation_button(on_new: NewInvitation) -> Button {
@@ -46,9 +37,6 @@ fn new_invitation_button(on_new: NewInvitation) -> Button {
         .on_click(move |_, window, cx| on_new(window, cx))
 }
 
-/// The invitation a machine shows other devices: the QR to scan, the link to
-/// copy, how long it lasts and the way to a fresh one. `reflow` places the
-/// QR beside or under the text.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn invitation_card(
     link: &str,
@@ -109,7 +97,6 @@ pub(super) fn invitation_card(
     .into_any_element()
 }
 
-/// The invitation ran out: say so, next to the button that mints another.
 pub(super) fn expired_invitation_row(compact: bool, on_new: NewInvitation, cx: &App) -> AnyElement {
     group_row(cx)
         .debug_selector(|| "remote-invitation-expired".into())
@@ -124,23 +111,16 @@ pub(super) fn expired_invitation_row(compact: bool, on_new: NewInvitation, cx: &
         .into_any_element()
 }
 
-/// Settings → Remote below the machine's own switches: its invitation while
-/// it accepts new devices, and the devices paired with it. A client with no
-/// hosting switch of its own (a browser) also gets the pairing switch here.
 pub(crate) struct AccessSection {
     store: Entity<WorkspaceStore>,
     resolve: Resolve,
     pairing_switch: bool,
     observer: SpacesObserver,
-    /// Repaints the invitation's countdown while there is one.
     ticker: Option<Task<()>>,
-    /// The section's size-class motion: the window draws it under another
-    /// parent when it turns compact or wide.
     motion: crate::motion::owned::Owned,
 }
 
 impl AccessSection {
-    /// `resolve` names the machine, as for [`super::spaces::SpacesSection`].
     pub(crate) fn new(
         store: Entity<WorkspaceStore>,
         resolve: Resolve,
@@ -227,8 +207,6 @@ impl AccessSection {
         // removes it from every machine of the group. A browser is listed
         // under a UUID and never is one.
         let group = model.group().map(|group| group.name.clone());
-        // The empty row is one more row, which leaves as the first device
-        // pairs and comes back once the last is revoked.
         let rows = if devices.is_empty() {
             vec![(SharedString::from("devices-empty"), None)]
         } else {
@@ -242,7 +220,6 @@ impl AccessSection {
                 })
                 .collect()
         };
-        // On a compact window a device's controls go under its name.
         let reflow = self
             .motion
             .reflow_in("remote-devices", u64::from(compact), window, cx);
@@ -377,9 +354,6 @@ impl gpui::Render for AccessSection {
         let spaces = (self.resolve)(&self.store, cx);
         self.observer.watch(spaces.as_ref(), cx);
         let loaded = spaces.filter(|spaces| spaces.read(cx).loaded());
-        // The section folds in at the machine's first answer, and out with
-        // the machine it last showed once there is none to manage: hosting
-        // stopped, or the attachment lost the scope.
         let Some(shown) = crate::motion::shown("remote-access", loaded, SHOW, window, cx) else {
             super::sync_countdown(&mut self.ticker, false, cx);
             return div().into_any_element();
@@ -387,8 +361,6 @@ impl gpui::Render for AccessSection {
         let spaces = shown.value.clone();
         let accepting = spaces.read(cx).accepting();
         let gap = crate::material::section_gap(cx);
-        // Spacing rides inside each part, so a part that folds away takes
-        // its gap with it.
         let mut column = v_flex().w_full().debug_selector(|| "remote-access".into());
         if self.pairing_switch {
             let switch = spaces.clone();

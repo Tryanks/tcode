@@ -40,7 +40,6 @@ fn callback_label(callback: &OrchestrateCallback) -> String {
     )
 }
 
-/// What became of the callback's child, worded to follow its title.
 fn callback_event_label(callback: &OrchestrateCallback) -> Cow<'static, str> {
     match &callback.event {
         CallbackEvent::Ended(state) => localized_callback_state(state),

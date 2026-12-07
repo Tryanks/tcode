@@ -29,7 +29,6 @@ pub(super) fn error(kind: ForgeErrorKind, description: impl Into<String>) -> For
     }
 }
 
-/// Which of the two a server runs, where their APIs differ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Server {
     /// `false` for Forgejo, which reports its own numbering with a `+gitea-` suffix, and for a
@@ -86,15 +85,12 @@ impl Response {
 
 pub(super) struct Request<'a> {
     pub(super) method: &'a str,
-    /// Below `/api/v1`, query included.
     pub(super) path: String,
     pub(super) body: Option<serde_json::Value>,
     pub(super) accept: &'a str,
     pub(super) operation: &'static str,
     /// A write goes only with a credential.
     pub(super) write: bool,
-    /// The most of a body read; a longer one is cut and marked truncated. `None` reads it
-    /// whole.
     pub(super) limit: Option<usize>,
 }
 
@@ -125,7 +121,6 @@ impl<'a> Request<'a> {
     }
 }
 
-/// A server's credential, none to read anonymously, or the CLI's failure.
 type CredentialRead = Result<Option<Credential>, ForgeError>;
 
 struct Cached<V> {
@@ -240,7 +235,6 @@ impl Api {
             .is_ok_and(|token| token.and_then(nonempty).is_some())
     }
 
-    /// What the server's last answer to `credential` says: its account, and any problem.
     pub(super) fn assessed(
         &self,
         authority: &str,
@@ -305,7 +299,6 @@ impl Api {
             .then(|| self.environment.get(ENV_TOKEN).cloned().and_then(nonempty))?
     }
 
-    /// The server `GITEA_INSTANCE_URL` names, when it is one.
     pub(super) fn environment_host(&self) -> Option<String> {
         HostKind::Gitea
             .authority(self.environment.get(ENV_URL)?)
@@ -347,7 +340,6 @@ impl Api {
             .and_then(nonempty))
     }
 
-    /// The servers tea has logins for; none without tea.
     pub(super) fn tea_logins(&self) -> Result<Vec<String>, ForgeError> {
         let Some(program) = self.tea_program() else {
             return Ok(Vec::new());
@@ -386,7 +378,6 @@ impl Api {
         )
     }
 
-    /// What the server runs, read once an hour.
     pub(super) fn server(&self, authority: &str) -> Server {
         if let Some(cached) = self.servers.lock().unwrap().get(authority)
             && cached.expires > Instant::now()
@@ -570,9 +561,6 @@ impl Api {
         })
     }
 
-    /// A list read page by page while each page is full, up to `pages`; `false` when more
-    /// remained. A server may cap a page below the size asked for, so a page is full at the
-    /// size the first one came back with.
     pub(super) fn list(
         &self,
         authority: &str,
@@ -627,11 +615,8 @@ impl Api {
     }
 }
 
-/// The page size asked for; a server may answer fewer.
 pub(super) const PAGE_LIMIT: usize = 50;
 
-/// Whether a page of `rows` was full, so another may follow: a server may cap a page below
-/// [`PAGE_LIMIT`], so a page is full at the size the first page came back with.
 pub(super) fn page_full(rows: usize, first: &usize) -> bool {
     rows > 0 && rows >= *first
 }

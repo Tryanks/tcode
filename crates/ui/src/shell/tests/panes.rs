@@ -1,8 +1,5 @@
 use super::*;
 
-/// A thread dragged from the threads list to a pane's right edge shows,
-/// while it hovers, the half of the pane it would take, and opens there
-/// with the keyboard on release.
 #[gpui::test]
 fn a_thread_dropped_on_a_panes_edge_opens_beside_it(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -29,8 +26,6 @@ fn a_thread_dropped_on_a_panes_edge_opens_beside_it(cx: &mut TestAppContext) {
     });
 }
 
-/// Dropped in a pane's middle, a thread takes that pane's place and the
-/// thread it showed closes.
 #[gpui::test]
 fn a_thread_dropped_on_a_panes_middle_replaces_its_thread(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -62,8 +57,6 @@ fn a_subagent_card_opens_its_thread_beside_its_lead(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, host, cx) = mount_panes(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
-    // The lead is reopened below, so the host answers it with the log
-    // that spawned the agent.
     cx.simulate_keystrokes("secondary-2");
     serve_thread(&host, "thread-2");
     await_restore_update(&shell, cx, |store, cx| {
@@ -163,8 +156,6 @@ fn a_subagent_card_opens_its_thread_beside_its_lead(cx: &mut TestAppContext) {
         assert!(store.is_thread_open("thread-1"));
         assert!(store.is_thread_open("mirror"));
     });
-    // The keyboard is with the agent, whose composer is its settings
-    // row, which has no field: a key types nowhere.
     assert!(cx.debug_bounds("composer-subagent").is_some());
     sent(&host);
     cx.simulate_keystrokes("x enter");
@@ -209,10 +200,6 @@ fn a_subagent_card_opens_its_thread_beside_its_lead(cx: &mut TestAppContext) {
     }
 }
 
-/// An agent opened from its lead's Agents panel shows beside the lead in
-/// the lead's own pane, the panel staying open beside them, and the lead
-/// keeping the keyboard's pane. Close takes it away, the panel still
-/// there, and the agent's thread closes.
 #[gpui::test]
 fn an_agent_opens_beside_its_lead_in_the_leads_pane(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -326,11 +313,6 @@ fn an_agent_of_an_agent_goes_back_to_it_beside_the_lead(cx: &mut TestAppContext)
     });
 }
 
-/// On a tablet: an agent beside its lead is neither drawn nor held open
-/// while the window is compact, which shows the lead alone, and is beside
-/// its lead again once the window is wide. An agent opened from its lead
-/// in the compact window takes the lead's place, and the compact Back
-/// returns to the lead and closes the agent.
 #[gpui::test]
 fn an_agent_in_a_compact_window_takes_its_leads_place(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -393,8 +375,6 @@ fn an_agent_in_a_compact_window_takes_its_leads_place(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("compact-thread-page").is_some());
 }
 
-/// On a phone, the Agents pill under a lead's timeline opens a sheet
-/// that shows the lead's agents.
 #[gpui::test]
 fn the_phone_agents_sheet_shows_the_leads_agents(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -416,11 +396,6 @@ fn the_phone_agents_sheet_shows_the_leads_agents(cx: &mut TestAppContext) {
     );
 }
 
-/// Two columns from one pane keep its thread on the left and leave the
-/// right waiting; a pane command from the palette hands the keyboard back
-/// to the focused pane's composer; a single pane
-/// from two keeps the focused thread and closes the other; ⌥⌘2 lays out
-/// two columns again. Each layout goes in as its fade plays.
 #[gpui::test]
 fn a_layout_fills_its_panes_from_the_focused_one(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -463,9 +438,6 @@ fn a_layout_fills_its_panes_from_the_focused_one(cx: &mut TestAppContext) {
     assert_eq!(pane_threads(&shell, cx), [Some("thread-2".into()), None]);
 }
 
-/// A row of a pane header's menu leaves the keyboard in that pane's
-/// composer, as a pane command from the palette does, not on the menu's
-/// button.
 #[gpui::test]
 fn a_pane_menu_row_hands_the_keyboard_to_the_composer(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -475,7 +447,6 @@ fn a_pane_menu_row_hands_the_keyboard_to_the_composer(cx: &mut TestAppContext) {
     cx.simulate_click(button.center(), gpui::Modifiers::default());
     draw(cx);
     let pane = keyboard_pane(&shell, cx).expect("the menu's pane has the keyboard");
-    // Split right, split down, a separator, then zoom.
     let zoom = cx.debug_bounds("menu-item-3").expect("the zoom row");
     cx.simulate_click(zoom.center(), gpui::Modifiers::default());
     draw(cx);
@@ -488,8 +459,6 @@ fn a_pane_menu_row_hands_the_keyboard_to_the_composer(cx: &mut TestAppContext) {
     assert_eq!(typed_reaches(&host, cx), [thread], "the caret is back");
 }
 
-/// A thread's agents spread beside it newest first, stacked on the
-/// right; one that has settled stays out.
 #[gpui::test]
 fn spreading_agents_leaves_settled_ones_out(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -568,8 +537,6 @@ fn tabbing_in_a_zoomed_pane_never_reaches_the_panes_it_covers(cx: &mut TestAppCo
     );
 }
 
-/// Splitting a thread puts a draft beside it, in the thread's place in
-/// the store's focus, while the thread stays open in its own pane.
 #[gpui::test]
 fn splitting_a_thread_shows_a_draft_beside_it(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -626,9 +593,6 @@ fn leaving_a_new_pane_drops_its_draft(cx: &mut TestAppContext) {
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
 }
 
-/// Beside a draft no draft is asked for, since the host would answer with
-/// that same draft: the new pane waits with the keyboard, and the thread
-/// chosen next from the threads list fills it.
 #[gpui::test]
 fn splitting_a_draft_leaves_the_new_pane_waiting(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -710,9 +674,6 @@ fn a_waiting_pane_closes_from_its_corner_and_the_keyboard(cx: &mut TestAppContex
     closed(cx, "escape");
 }
 
-/// Three panes, the keyboard in the top right one: ⌥⌘W glides the other
-/// two shut while the keyboard stays, and their threads close, still
-/// listed.
 #[gpui::test]
 fn closing_other_panes_leaves_the_focused_one(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -747,10 +708,6 @@ fn closing_other_panes_leaves_the_focused_one(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("sidebar-thread-thread-1").is_some());
 }
 
-/// A thread the client still holds, opened again in a pane, waits on its
-/// skeleton for the host to catch it up, drawn unseen beneath it. A
-/// click in that pane gives it the keyboard, and what is typed once the
-/// host has answered goes there.
 #[gpui::test]
 fn a_click_on_a_pane_catching_up_gives_it_the_keyboard(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -766,7 +723,6 @@ fn a_click_on_a_pane_catching_up_gives_it_the_keyboard(cx: &mut TestAppContext) 
     let row = |id: &'static str, cx: &mut VisualTestContext| {
         cx.debug_bounds(id).expect("the thread's row").center()
     };
-    // thread-2 in thread-1's place, so thread-1 is left and kept.
     click(row("sidebar-thread-thread-2", cx), Default::default(), cx);
     serve_thread(&host, "thread-2");
     await_restore_update(&shell, cx, |store, cx| {
@@ -908,8 +864,6 @@ fn a_header_toggle_acts_on_the_thread_of_its_own_pane(cx: &mut TestAppContext) {
     assert_eq!(panel_of(&store, "thread-2", cx), Some(RightTab::Diff));
     assert_eq!(panel_of(&store, "thread-1", cx), None);
 
-    // The left pane's toggle, the same distance from its pane's end,
-    // opens the left thread's drawer and leaves the right thread's.
     let panes = pane_bounds(&shell, cx);
     let at = gpui::point(
         panes[0].right() - (panes[1].right() - diff.center().x),
@@ -920,11 +874,6 @@ fn a_header_toggle_acts_on_the_thread_of_its_own_pane(cx: &mut TestAppContext) {
     assert_eq!(panel_of(&store, "thread-2", cx), Some(RightTab::Diff));
 }
 
-/// A file in the card of an agent beside its lead opens the agent's diff
-/// in the drawer of the lead's pane, which says whose it is, and the
-/// agent stays beside its lead. The drawer closed, the lead's header's
-/// Diff toggle shows the lead's diff. The agent's card closing takes its
-/// diff with it, and the lead's panel does not take its place.
 #[gpui::test]
 fn a_changed_file_in_an_agents_card_opens_the_agents_diff(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -974,9 +923,6 @@ fn a_changed_file_in_an_agents_card_opens_the_agents_diff(cx: &mut TestAppContex
     shows_leads_diff(cx);
 }
 
-/// On a compact agent's page a changed file opens the agent's diff on the
-/// panel page over it: there is no pane beside a lead to show it in, and
-/// the page's chat is the agent's.
 #[gpui::test]
 fn a_changed_file_on_a_compact_agents_page_opens_the_agents_diff(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1004,10 +950,6 @@ fn a_changed_file_on_a_compact_agents_page_opens_the_agents_diff(cx: &mut TestAp
     assert_eq!(panel_of(&store, "thread-1", cx), None);
 }
 
-/// Two panes each have a panel. Diff opened from the left pane's header
-/// opens inside that pane and the right pane's thread keeps its own shut;
-/// Plan opened in the right pane opens there, each with its own thread's
-/// content. A thread moved to the other pane takes its panel along.
 // Finds the left pane's toggle at the right pane's distance from its
 // pane's end. On Windows the rightmost header ends in the window's
 // caption buttons and the left one does not, so there the point is not
@@ -1067,7 +1009,6 @@ fn each_pane_has_a_drawer_of_its_own(cx: &mut TestAppContext) {
     assert!(inside(panes[0], drawer), "{drawer:?} in {panes:?}");
     assert_eq!(panel_of(&store, "thread-2", cx), None);
 
-    // Uncovered, the right pane's own header still takes a click.
     let plan = cx.debug_bounds("plan-panel").expect("the Plan toggle");
     assert!(panes[1].contains(&plan.center()));
     cx.simulate_mouse_move(plan.center(), None, gpui::Modifiers::default());
@@ -1085,7 +1026,6 @@ fn each_pane_has_a_drawer_of_its_own(cx: &mut TestAppContext) {
     assert!(inside(panes[0], diff), "{diff:?} in {panes:?}");
     assert!(inside(panes[1], step), "{step:?} in {panes:?}");
 
-    // The keyboard stayed in the left pane, which carries its thread over.
     cx.simulate_keystrokes("secondary-alt-shift-right");
     crate::test_frames::draw_settled(cx);
     assert_eq!(
@@ -1103,8 +1043,6 @@ fn each_pane_has_a_drawer_of_its_own(cx: &mut TestAppContext) {
     assert!(inside(panes[0], step), "{step:?} in {panes:?}");
 }
 
-/// The drawer's width is one preference: dragged in one thread's drawer,
-/// it is the width another thread's drawer opens at, in another pane too.
 #[gpui::test]
 fn a_width_dragged_in_one_drawer_is_every_drawers(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1123,8 +1061,6 @@ fn a_width_dragged_in_one_drawer_is_every_drawers(cx: &mut TestAppContext) {
     };
     let first = open("thread-1", cx);
 
-    // As a pointer does: the drag starts on the first move and moves the
-    // handle on the next, each with its frame.
     let from = gpui::point(first.left(), px(400.));
     cx.simulate_mouse_move(from, None, gpui::Modifiers::default());
     draw(cx);
@@ -1247,8 +1183,6 @@ fn a_changed_file_opens_the_diff_of_the_thread_of_its_own_pane(cx: &mut TestAppC
     );
 }
 
-/// The way back to an agent's lead in the header of the pane without the
-/// keyboard shows the lead in that pane, not in the one with the keyboard.
 #[gpui::test]
 fn the_way_back_to_a_lead_stays_in_its_own_pane(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1297,9 +1231,6 @@ fn the_way_back_to_a_lead_stays_in_its_own_pane(cx: &mut TestAppContext) {
     assert_eq!(keyboard_pane(&shell, cx), Some(1));
 }
 
-/// ⇧⌥⌘← exchanges the right pane's thread with the left one's, a
-/// half-written message going along with it, and the keyboard stays in
-/// the right pane, now on the left one's thread.
 #[gpui::test]
 fn swapping_panes_takes_the_thread_and_its_draft_along(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1335,9 +1266,6 @@ fn swapping_panes_takes_the_thread_and_its_draft_along(cx: &mut TestAppContext) 
     });
 }
 
-/// Moving the right pane's thread left trades it with the left pane's:
-/// the moved thread shows in the left pane with the keyboard, the left
-/// pane's thread in the right pane, and nothing closes.
 #[gpui::test]
 fn moving_a_thread_trades_places_with_its_neighbour(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1360,8 +1288,6 @@ fn moving_a_thread_trades_places_with_its_neighbour(cx: &mut TestAppContext) {
     });
 }
 
-/// With the keyboard in a thread's terminal, the pane keys are the
-/// terminal's: the layout's and the split's keys leave the panes alone.
 #[gpui::test]
 fn pane_keys_in_a_terminal_leave_the_panes_alone(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1398,8 +1324,6 @@ fn pane_keys_in_a_terminal_leave_the_panes_alone(cx: &mut TestAppContext) {
     cx.update(|window, _| assert!(terminal.is_focused(window)));
 }
 
-/// Two columns fit beside the sidebar of a 1200pt window. A split the
-/// window has no room for is refused; stacking still fits.
 #[gpui::test]
 fn a_split_without_room_is_refused(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1422,8 +1346,6 @@ fn a_split_without_room_is_refused(cx: &mut TestAppContext) {
 
     resize(cx, SIDEBAR_WIDTH + 2. * PANE_MIN_WIDTH - 10.);
     draw(cx);
-    // A thread carried from the pane's middle, where it would land, to
-    // its right edge, which has no room: the drop there does nothing.
     let pane = only_pane(&shell, cx);
     drag_row("sidebar-thread-thread-2", pane.center(), cx);
     assert!(cx.debug_bounds("pane-drop-indicator").is_some());
@@ -1450,8 +1372,6 @@ fn a_split_without_room_is_refused(cx: &mut TestAppContext) {
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into()), None]);
 }
 
-/// A thread archived while another pane has the keyboard takes its pane
-/// with it; the focused thread is left alone.
 #[gpui::test]
 fn archiving_a_background_panes_thread_closes_the_pane(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1462,7 +1382,6 @@ fn archiving_a_background_panes_thread_closes_the_pane(cx: &mut TestAppContext) 
     send_events(&host, vec![panes_index(&["thread-1"])]);
     await_restore_update(&shell, cx, |store, _| !store.is_thread_open("thread-1"));
     draw(cx);
-    // It glides shut first.
     crate::test_frames::draw_settled(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-2".into())]);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
@@ -1471,8 +1390,6 @@ fn archiving_a_background_panes_thread_closes_the_pane(cx: &mut TestAppContext) 
     });
 }
 
-/// An archived agent leaves its pane however the panes stand: beside
-/// others the pane goes; alone it stays and shows the lead.
 #[gpui::test]
 fn an_archived_agent_gives_way_to_its_lead(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1534,8 +1451,6 @@ fn an_archived_agent_gives_way_to_its_lead(cx: &mut TestAppContext) {
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
 }
 
-/// Closing a pane closes its thread, which stays listed, and the store
-/// moves on to the thread of the pane the keyboard lands in.
 #[gpui::test]
 fn closing_a_pane_focuses_its_neighbours_thread(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1599,12 +1514,10 @@ fn a_press_anywhere_in_a_pane_makes_it_current(cx: &mut TestAppContext) {
     };
     current(false, "the pane it opened in", cx);
 
-    // A blank timeline sends the keyboard along.
     cx.simulate_click(panes[0].center(), gpui::Modifiers::default());
     current(true, "the left timeline", cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
 
-    // A header control stops the press, and the keyboard stays.
     let toggle = cx
         .debug_bounds("toggle-sidebar")
         .expect("the right header's");
@@ -1615,11 +1528,9 @@ fn a_press_anywhere_in_a_pane_makes_it_current(cx: &mut TestAppContext) {
     press_only(toggle.center(), cx);
     current(false, "a control in the right header", cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(0), "the keyboard stays");
-    // It leaves the composer and stays where it is pressed from.
     cx.update(|window, cx| window.blur(cx));
     current(false, "the keyboard leaving", cx);
 
-    // The drawer, its pane's own.
     store.update(cx, |store, cx| {
         store.toggle_tab_panel_for("thread-1", RightTab::Diff, cx)
     });
@@ -1633,7 +1544,6 @@ fn a_press_anywhere_in_a_pane_makes_it_current(cx: &mut TestAppContext) {
     });
     crate::test_frames::draw_settled(cx);
 
-    // The card of an agent beside its lead.
     let chat = shell.read_with(cx, |shell, cx| {
         shell.column.as_ref().unwrap().panes(cx)[0].read(cx).chat()
     });
@@ -1673,8 +1583,6 @@ fn a_press_anywhere_in_a_pane_makes_it_current(cx: &mut TestAppContext) {
     });
     crate::test_frames::draw_settled(cx);
 
-    // A zoomed pane is current: here the one holding the keyboard, zoomed
-    // from it with the other pane current.
     cx.simulate_click(panes[0].center(), gpui::Modifiers::default());
     crate::test_frames::draw_settled(cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
@@ -1691,9 +1599,6 @@ fn a_press_anywhere_in_a_pane_makes_it_current(cx: &mut TestAppContext) {
     current(true, "the pane zoomed", cx);
 }
 
-/// One conversation on screen is simply current: its row stays lit
-/// wherever the keyboard goes, an agent beside it lights the same row,
-/// and a route without the conversation lights none.
 #[gpui::test]
 fn a_lone_panes_row_stays_lit_wherever_the_keyboard_goes(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1762,11 +1667,6 @@ fn a_lone_panes_row_stays_lit_wherever_the_keyboard_goes(cx: &mut TestAppContext
     assert_eq!(settled(cx), 0., "no conversation is on screen");
 }
 
-/// Among panes one is current, and its row is the one selected. A press
-/// on the other pane's text makes that pane current and leaves its
-/// composer without the keyboard. The keyboard leaving and the palette
-/// move nothing; a zoomed pane is current; a route without the
-/// conversation selects no row.
 #[gpui::test]
 fn a_press_in_a_pane_makes_its_row_current(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1803,7 +1703,6 @@ fn a_press_in_a_pane_makes_its_row_current(cx: &mut TestAppContext) {
     assert_eq!(selected(cx), [true, false]);
     assert_eq!(typed_reaches(&host, cx), ["thread-1"]);
 
-    // A press on the right timeline's text: where a selection starts.
     let text = cx.debug_bounds("markdown-block-0").expect("the answer");
     let answer = gpui::point(text.left() + px(30.), text.center().y);
     cx.simulate_mouse_down(answer, MouseButton::Left, gpui::Modifiers::default());
@@ -1826,9 +1725,6 @@ fn a_press_in_a_pane_makes_its_row_current(cx: &mut TestAppContext) {
     assert_eq!(selected(cx), [false, false], "no conversation is on screen");
 }
 
-/// A shown thread's row makes it current with the keyboard in its
-/// composer and the layout as it is; another thread's replaces the
-/// current pane's, whichever pane holds the keyboard.
 #[gpui::test]
 fn a_rows_click_goes_to_its_shown_thread_or_replaces_the_current_pane(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1862,7 +1758,6 @@ fn a_rows_click_goes_to_its_shown_thread_or_replaces_the_current_pane(cx: &mut T
     );
     assert_eq!(typed_reaches(&host, cx), ["thread-1"]);
 
-    // The right pane pressed where the keyboard stays out of it.
     let toggle = cx
         .debug_bounds("toggle-sidebar")
         .expect("the right header's");
@@ -1900,9 +1795,6 @@ fn a_restored_thread_takes_the_keyboard_once_loaded(cx: &mut TestAppContext) {
     assert_eq!(typed_reaches(&host, cx), ["thread-a"]);
 }
 
-/// Choosing a thread still loading gives its composer the keyboard the
-/// moment it is drawn; meanwhile the keyboard is in the pane, which it
-/// leaves to nothing else.
 #[gpui::test]
 fn a_chosen_threads_composer_takes_the_keyboard_as_it_is_drawn(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1925,8 +1817,6 @@ fn a_chosen_threads_composer_takes_the_keyboard_as_it_is_drawn(cx: &mut TestAppC
     assert_eq!(typed_reaches(&host, cx), ["thread-2"]);
 }
 
-/// A thread the workspace goes to by itself finds the keyboard in a lone
-/// pane with nothing holding it, and leaves it where something does.
 #[gpui::test]
 fn an_unasked_thread_takes_only_a_keyboard_nothing_holds(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1942,11 +1832,9 @@ fn an_unasked_thread_takes_only_a_keyboard_nothing_holds(cx: &mut TestAppContext
     draw(cx);
     assert_eq!(typed_reaches(&host, cx), ["thread-2"], "nothing held it");
 
-    // The palette's input holds it.
     let state = shell.read_with(cx, |shell, _| shell.window_state());
     state.update(cx, |state, cx| state.open_palette(cx));
     crate::test_frames::draw_settled(cx);
-    // Its query, inside it, holds the keyboard, not the palette itself.
     let palette = shell.read_with(cx, |shell, cx| shell.palette.focus_handle(cx));
     let query_held = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| palette.contains_focused(window, cx) && !palette.is_focused(window))
@@ -1963,7 +1851,6 @@ fn an_unasked_thread_takes_only_a_keyboard_nothing_holds(cx: &mut TestAppContext
     state.update(cx, |state, cx| state.close_palette(cx));
     crate::test_frames::draw_settled(cx);
 
-    // Beside another pane it stays nowhere.
     open_beside_from_list(&shell, &host, "sidebar-thread-thread-2", "thread-2", cx);
     cx.update(|window, cx| window.blur(cx));
     store.update(cx, |store, cx| store.put_back_thread("thread-2".into(), cx));
@@ -1971,9 +1858,6 @@ fn an_unasked_thread_takes_only_a_keyboard_nothing_holds(cx: &mut TestAppContext
     assert_eq!(keyboard_pane(&shell, cx), None);
 }
 
-/// What holds the keyboard over a conversation gives it to a composer as
-/// it closes: at once, while it still leaves, not when it has gone. A
-/// dialog with nothing to go back to does the same.
 #[gpui::test]
 fn closing_the_palette_or_a_dialog_returns_the_keyboard(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1995,9 +1879,6 @@ fn closing_the_palette_or_a_dialog_returns_the_keyboard(cx: &mut TestAppContext)
     assert_eq!(typed_reaches(&host, cx), ["thread-1"], "the dialog closed");
 }
 
-/// Among several panes each pane's header ends with its close button,
-/// which goes as the column is left with one; pressing it closes its
-/// own pane.
 #[gpui::test]
 fn a_panes_close_button_closes_its_own_pane(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -2005,7 +1886,6 @@ fn a_panes_close_button_closes_its_own_pane(cx: &mut TestAppContext) {
     cx.update(|_, cx| cx.set_reduce_motion(true));
     assert!(cx.debug_bounds("pane-close").is_none(), "a lone pane");
 
-    // Stacked; the new pane waits for its draft.
     cx.simulate_keystrokes("secondary-shift-d");
     crate::test_frames::draw_settled(cx);
     assert!(
@@ -2021,7 +1901,6 @@ fn a_panes_close_button_closes_its_own_pane(cx: &mut TestAppContext) {
         "gone with the second pane"
     );
 
-    // The draft the closed pane waited for is no longer wanted.
     let _ = sent(&host);
     cx.simulate_keystrokes("secondary-shift-d");
     draw(cx);
@@ -2045,9 +1924,6 @@ fn a_panes_close_button_closes_its_own_pane(cx: &mut TestAppContext) {
     });
 }
 
-/// A thread goes to the pane showing it, or else to the pane of the
-/// control that asked, or else to the pane last in use, whichever pane
-/// the keyboard has left it in, and takes the keyboard there.
 #[gpui::test]
 fn a_shown_thread_lands_by_the_placement_order(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -2099,8 +1975,6 @@ fn a_shown_thread_lands_by_the_placement_order(cx: &mut TestAppContext) {
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
 }
 
-/// An agent shown beside its lead is chosen where it is: its card takes
-/// the keyboard and no pane takes the agent in the lead's place.
 #[gpui::test]
 fn choosing_an_agent_shown_beside_its_lead_selects_its_card(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -2178,10 +2052,6 @@ impl ClientHost for BrowserDropClient {
     }
 }
 
-/// Files delivered through `ClientHost::dropped_files` (the browser drop
-/// bridge) route to the pane under the drop point, ignore drops outside panes
-/// or while an overlay is open, and still upload valid files alongside a
-/// rejected folder in the same drop.
 #[gpui::test]
 fn dropped_files_from_client_host_route_to_the_pane_under_the_pointer(cx: &mut TestAppContext) {
     use tcode_client::host::{DroppedEntry, DroppedFiles, PickedFile};
@@ -2218,7 +2088,6 @@ fn dropped_files_from_client_host_route_to_the_pane_under_the_pointer(cx: &mut T
     open_beside_from_list(&shell, &host, "sidebar-thread-thread-2", "thread-2", cx);
     let panes = pane_bounds(&shell, cx);
     assert_eq!(panes.len(), 2);
-    // Return focus to pane 0 so the drop onto pane 1 proves hit-testing.
     cx.simulate_click(panes[0].center(), gpui::Modifiers::default());
     draw(cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
@@ -2237,7 +2106,6 @@ fn dropped_files_from_client_host_route_to_the_pane_under_the_pointer(cx: &mut T
     };
     let _ = drain_uploads(&host);
 
-    // Drop a folder alongside a valid file onto pane 1 (thread-2).
     let target = panes[1].center();
     drop_tx
         .try_send(DroppedFiles {
@@ -2263,7 +2131,6 @@ fn dropped_files_from_client_host_route_to_the_pane_under_the_pointer(cx: &mut T
     );
     assert_eq!(keyboard_pane(&shell, cx), Some(1));
 
-    // A drop over the sidebar (outside every pane) is ignored.
     let sidebar_row = cx
         .debug_bounds("sidebar-thread-thread-1")
         .expect("sidebar row")
@@ -2285,7 +2152,6 @@ fn dropped_files_from_client_host_route_to_the_pane_under_the_pointer(cx: &mut T
         "drops outside a pane do not attach"
     );
 
-    // A drop while a modal surface (command palette) is open does not reach the pane beneath it.
     cx.dispatch_action(TogglePalette);
     draw(cx);
     drop_tx

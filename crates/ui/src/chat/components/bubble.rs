@@ -24,7 +24,6 @@ use crate::widgets::copy::{action_button, copy_button};
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a picture drawn here takes to fade in once it has decoded.
 const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -41,8 +40,6 @@ pub(crate) type UserMessageArgs<'a> = (
 pub(crate) struct BubbleData<'a> {
     pub(crate) image_host: crate::store::ImageHost,
     pub(crate) entry_id: &'a str,
-    /// A steer the agent just took, on its way from the turn's trailer: how
-    /// far it has come. Its chip and border change from pending as it goes.
     pub(crate) taken: Option<f32>,
     pub(crate) visible: &'a str,
     pub(crate) cwd: &'a Path,
@@ -52,37 +49,26 @@ pub(crate) struct BubbleData<'a> {
     pub(crate) compact: bool,
     pub(crate) copied: bool,
     pub(crate) markdown: Option<Entity<MarkdownState>>,
-    /// The rewind the harness offers: what the context menu offers, and
-    /// the action beside Copy.
     pub(crate) rewind: Option<(RewindMenu, AnyElement)>,
     /// Why the last rewind to the message failed, leading its action row
     /// whether or not the actions are revealed.
     pub(crate) rewind_failure: Option<AnyElement>,
-    /// The notes on the settings the message ran on, under the bubble.
     pub(crate) tags: Option<AnyElement>,
-    /// The timeline's hover, which reveals the message's actions.
     pub(crate) hover: crate::motion::ListHover,
-    /// The chat's motion, which keeps the rewind's fold and the pictures'
-    /// fades.
     pub(crate) motion: crate::motion::owned::Owned,
 }
 
 /// The rewind a message offers: where it goes, and why it cannot start now.
 #[derive(Clone, PartialEq)]
 pub(crate) struct RewindMenu {
-    /// The message's entry id.
     pub(crate) key: String,
     pub(crate) turn: usize,
     pub(crate) steer: Option<String>,
     /// Why no rewind can start now, which the disabled action says.
     pub(crate) blocked: Option<String>,
-    /// The rewind to this message is being made.
     pub(crate) in_progress: bool,
 }
 
-/// The bubble's context-menu items: copy the message, then the rewind,
-/// which opens the panel the bubble's rewind action opens.
-/// Shared by the Markdown inside the bubble and the bubble's own margin.
 fn bubble_menu_items(copy_text: Arc<str>, rewind: Option<RewindMenu>) -> MenuExtension {
     Rc::new(move |menu: PopupMenu, window: &mut Window, cx: &mut App| {
         let menu = if copy_text.trim().is_empty() {
@@ -105,16 +91,12 @@ fn bubble_menu_items(copy_text: Arc<str>, rewind: Option<RewindMenu>) -> MenuExt
     })
 }
 
-/// Whether a message's attachment at `path` shows as a picture; any other is a
-/// file chip.
 pub(crate) fn is_image_path(path: &str) -> bool {
     tcode_core::attachments::is_image_attachment(&tcode_core::attachments::mime_from_path(
         std::path::Path::new(path),
     ))
 }
 
-/// A file a message carried: its name and the folder it was in, the path on
-/// hover and in its menu.
 fn file_chip(entry_id: &str, index: usize, path: &str, cx: &App) -> AnyElement {
     use crate::sizing::Sizable as _;
     use crate::widgets::button::ButtonVariants as _;
@@ -167,7 +149,6 @@ pub(crate) struct BubbleHandlers {
     pub(crate) images: Vec<ClickHandler>,
 }
 
-/// The message's rewind action, which opens the panel.
 pub(crate) fn rewind_button(
     menu: &RewindMenu,
     compact: bool,
@@ -189,7 +170,6 @@ pub(crate) fn rewind_button(
     .debug_selector(move || format!("rewind-{key}"))
 }
 
-/// What the action row shows while the rewind to this message is made.
 pub(crate) fn rewind_in_progress(key: &str, cx: &App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     let selector = format!("rewind-in-progress-{key}");
@@ -205,7 +185,6 @@ pub(crate) fn rewind_in_progress(key: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A user message: right-aligned bubble, attachment thumbnails, and actions.
 pub(crate) fn user_bubble(
     data: BubbleData<'_>,
     handlers: BubbleHandlers,
@@ -263,8 +242,6 @@ pub(crate) fn user_bubble(
             .motion(&motion)
             .debug_selector(move || selector)
     });
-    // The rewind comes into the row beside Copy once the harness offers it,
-    // and goes as it was, inert, when it stops.
     let rewind_id = SharedString::from(format!("rewind-fold-{entry_id}"));
     let actions = crate::motion::Sampled::new({
         let motion = motion.clone();
@@ -308,8 +285,6 @@ pub(crate) fn user_bubble(
                 .map(|(image_index, (path, on_click))| {
                     let menu_path = path.clone();
                     let path = PathBuf::from(path);
-                    // The image is the control; a `Button` would add chrome
-                    // around a picture.
                     crate::material::accessible_clickable(
                         div(),
                         SharedString::from(format!("user-image-{entry_id}-{image_index}")),
@@ -326,8 +301,6 @@ pub(crate) fn user_bubble(
                         let source = crate::store::image_preview(image_host, path, 120., true);
                         let id = SharedString::from(format!("user-image-{entry_id}-{image_index}"));
                         let motion = motion.clone();
-                        // The picture fades in over the tile's fill once it
-                        // decodes.
                         move |window, cx| {
                             let arrived = crate::motion::image_arrival(
                                 crate::motion::Clock::from(&motion),
@@ -388,7 +361,6 @@ pub(crate) fn user_bubble(
                 SteeringStatus::Pending => crate::tr!("chat.steering"),
                 SteeringStatus::Accepted => crate::tr!("chat.steered"),
             };
-            // A steer just taken cross-fades from its pending chip.
             column.child(
                 div()
                     .relative()
@@ -410,7 +382,6 @@ pub(crate) fn user_bubble(
         .children(files)
         .when(!visible.trim().is_empty(), |column| {
             column.child({
-                // The pending border fades as a taken steer travels.
                 let pending = match (steering, taken) {
                     (Some(SteeringStatus::Pending), _) => Some(1.),
                     (Some(SteeringStatus::Accepted), Some(taken)) if taken < 1. => Some(1. - taken),

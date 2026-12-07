@@ -27,7 +27,6 @@ impl Pr<'_> {
         self.api.send(Request::write(method, path, body, operation))
     }
 
-    /// The pull request at `head`, or the head it moved to.
     fn at_head(&self, at: &str) -> Result<Value, Rejection> {
         let pr = self.pr().map_err(ForgeError::rejection)?;
         let current = head(&pr).ok_or(Rejection::Failed)?;
@@ -37,8 +36,6 @@ impl Pr<'_> {
         Ok(pr)
     }
 
-    /// Bitbucket writes the reviewers whole, so the change applies to the set it holds now; the
-    /// set it answers with says which part of the change took.
     fn set_reviewers(
         &self,
         add: &[PullRequestReviewer],
@@ -78,7 +75,6 @@ impl Pr<'_> {
         });
         Ok(
             match self.write("POST", self.path("/merge"), Some(body), "Merge") {
-                // A merge Bitbucket finishes later answers 202, with nothing yet to confirm.
                 Ok(response) if response.status == 202 => Outcome::Uncertain,
                 Ok(response) => match response.json::<Value>() {
                     Ok(merged) if merged["state"].as_str() == Some("MERGED") => Outcome::Applied,
@@ -153,7 +149,6 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
                 request["parent"] = json!({ "id": parent });
                 answered(pr.write("POST", pr.path("/comments"), Some(request), "Reply"))
             }
-            // Resolution is a sub-resource of the thread's first comment, created and deleted.
             PullRequestAction::ResolveThread {
                 thread_id,
                 resolved,
@@ -170,7 +165,6 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
                 if blank(body) || comment_id == PULL_REQUEST {
                     return Err(Rejection::Invalid);
                 }
-                // The path names the pull request as well as the comment.
                 let id: u64 = comment_id.parse().map_err(|_| Rejection::Invalid)?;
                 answered(pr.write(
                     "PUT",

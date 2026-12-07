@@ -1,7 +1,3 @@
-//! Move to project: pick another of the host's projects for a thread. The host
-//! moves it and restarts its provider session there with a handoff of the
-//! conversation so far.
-
 use crate::overlay::{DialogActions, OverlayExt as _};
 use crate::scroll::AutoscrollTarget as _;
 use crate::theme::ActiveTheme as _;
@@ -17,13 +13,11 @@ use tcode_protocol::Command;
 
 use crate::store::WorkspaceStore;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) struct MoveThreadDialog {
@@ -34,7 +28,6 @@ pub(crate) struct MoveThreadDialog {
     error: Option<String>,
 }
 
-/// Open the picker for `session_id`; its current project is not offered.
 pub(crate) fn open(
     store: Entity<WorkspaceStore>,
     session_id: String,
@@ -109,8 +102,6 @@ impl Render for MoveThreadDialog {
             .into_iter()
             .filter(|project| Some(&project.id) != current.as_ref())
             .collect();
-        // The empty note is one more row, so a project that comes or goes
-        // while the dialog is open folds in or out where it is.
         let projects: Vec<_> = if projects.is_empty() {
             vec![(SharedString::from("move-thread-empty"), None)]
         } else {
@@ -149,7 +140,6 @@ impl Render for MoveThreadDialog {
                     window,
                     cx,
                 );
-                // Each row carries the gap above it, so the gap goes with it.
                 div()
                     .w_full()
                     .pt_0p5()
@@ -173,7 +163,6 @@ impl Render for MoveThreadDialog {
                             dialog.selected = Some(id.clone());
                             dialog.error = None;
                             cx.notify();
-                            // The footer's Move button is drawn by the dialog frame.
                             window.refresh();
                         }))
                         .child(

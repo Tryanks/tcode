@@ -146,11 +146,8 @@ pub struct TlsConfig {
     pub cert: String,
     #[serde(default)]
     pub key: String,
-    /// ACME directory other than Let's Encrypt production (staging, pebble).
     #[serde(default)]
     pub acme_directory: Option<String>,
-    /// Port advertised in the manifest URLs when it differs from `bind`, for
-    /// a TLS listener behind a proxy that forwards a public port to it.
     #[serde(default)]
     pub public_port: Option<u16>,
 }
@@ -201,7 +198,6 @@ pub struct LockConfig {
     pub allow_cidrs: Vec<IpNet>,
 }
 
-/// Absent, or present without `bind`, means no metrics listener.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MetricsConfig {
@@ -349,8 +345,6 @@ impl Config {
         Ok(config)
     }
 
-    /// Development defaults: plain HTTP on loopback, no ACME, no QAD, metrics
-    /// off, everything under `data_dir`.
     pub fn dev(data_dir: PathBuf, http_bind: SocketAddr) -> Self {
         Self {
             hostname: None,
@@ -415,7 +409,6 @@ impl Config {
         Ok(())
     }
 
-    /// Whether the relay listener itself terminates TLS.
     pub fn tls_enabled(&self) -> bool {
         self.tls.mode != TlsMode::Off
     }
@@ -425,7 +418,6 @@ impl Config {
     }
 }
 
-/// `"7d"`, `"12h"`, `"30m"`, `"90s"`; a bare number is seconds.
 pub fn parse_duration(text: &str) -> Result<Duration, String> {
     let text = text.trim();
     let (digits, unit) = match text.find(|c: char| !c.is_ascii_digit()) {

@@ -1,6 +1,3 @@
-//! Block renderer adapted from gpui-component's Apache-2.0 `text/node.rs` and
-//! `text/document.rs`, with rushdown IR and syntect highlighting.
-
 use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
 use crate::highlight::HighlightTheme;
@@ -32,16 +29,13 @@ use super::{
     utils::list_item_prefix,
 };
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const BLOCK_OVERDRAW: Pixels = px(300.);
 const CODE_LINES_PER_ITEM: usize = 32;
 const LIST_ITEMS_PER_ITEM: usize = 8;
 const TABLE_BORDER_PX: f32 = 1.;
-/// The space under a block that another follows.
 pub(super) const BLOCK_GAP: Pixels = px(14.);
-/// A fenced block's corners and the inset its lines keep from its edges.
 pub(super) const CODE_BLOCK_RADIUS: f32 = 12.;
 pub(super) const CODE_BLOCK_PADDING: f32 = 14.;
 type HighlightRuns = Vec<(Range<usize>, HighlightStyle)>;
@@ -129,12 +123,9 @@ impl RenderOptions {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RootItem {
     pub(super) block: usize,
-    /// The lines or list items of a split block that this item renders.
     pub(super) span: Option<Range<usize>>,
 }
 
-/// Append the root list's items for `blocks`, the root blocks from index
-/// `first_block`.
 pub(super) fn push_root_items(blocks: &[BlockNode], first_block: usize, items: &mut Vec<RootItem>) {
     for (offset, block) in blocks.iter().enumerate() {
         let block_ix = first_block + offset;
@@ -163,10 +154,6 @@ pub(super) fn push_root_items(blocks: &[BlockNode], first_block: usize, items: &
     }
 }
 
-/// Whether `item` of block `new` paints exactly as the same item of `old`
-/// did, so the height measured for it still holds. `old_is_last` and
-/// `new_is_last` say whether each block ends its document: the gap below a
-/// block's final item depends on it.
 pub(super) fn item_renders_alike(
     old: &BlockNode,
     old_is_last: bool,
@@ -243,8 +230,6 @@ pub(super) fn render_root(
         .into_any_element()
 }
 
-/// The item that draws the text at render `path`, `line`: a long code block's
-/// items hold its lines, a long list's its items.
 pub(super) fn item_at(items: &[RootItem], path: &[u32], line: u32) -> usize {
     let block = path[0] as usize;
     let first = items.partition_point(|item| item.block < block);
@@ -257,8 +242,6 @@ pub(super) fn item_at(items: &[RootItem], path: &[u32], line: u32) -> usize {
         .map_or(first, |offset| first + offset)
 }
 
-/// Whether `item` of `root` is drawn as a picture rather than as lines of
-/// text, whatever its source says.
 pub(super) fn draws_no_text(root: &BlockNode, item: &RootItem) -> bool {
     let BlockNode::Root { children } = root else {
         return false;
@@ -270,7 +253,6 @@ pub(super) fn draws_no_text(root: &BlockNode, item: &RootItem) -> bool {
     )
 }
 
-/// The root block a render path such as `root-3-1/image/0` lies in.
 pub(super) fn root_block_of(path: &str) -> Option<usize> {
     let rest = path.strip_prefix("root-")?;
     let end = rest
@@ -299,7 +281,6 @@ impl ItemHeights {
         }
     }
 
-    /// Forget the items from `start` on, and hold `count` items in all.
     pub(super) fn splice(&mut self, start: usize, count: usize) {
         self.heights.truncate(start);
         self.heights.resize(count, None);
@@ -417,8 +398,6 @@ impl VirtualizedBlockList {
             let measurement = measurement.borrow();
             !measurement.layouts.is_empty() && measurement.weight() <= CODE_MEASUREMENT_WEIGHT_LIMIT
         };
-        // The shapes of the last measurement that laid code out stay alive,
-        // so the next one reuses the lines it shares with it.
         if keep {
             let owner = self.state.entity_id();
             let measurements = &mut cx.default_global::<CodeMeasurements>().0;
@@ -428,8 +407,6 @@ impl VirtualizedBlockList {
         result
     }
 
-    /// Lay out, at `width`, the items without a height, each under a key of
-    /// its own so a frame measuring another item does not take over its node.
     fn measure_missing(&self, width: Pixels, window: &mut Window, cx: &mut App) {
         let missing = {
             let heights = self.heights.borrow();
@@ -576,8 +553,6 @@ impl Element for VirtualizedBlockList {
                         *height = Some(window.layout_bounds(*layout).size.height);
                     }
                 } else if resized {
-                    // This frame was laid out at the old width; the next one
-                    // measures the items at this one.
                     drop(heights);
                     self.state.update(cx, |_, cx| cx.notify());
                 }
@@ -690,7 +665,6 @@ fn render_block(
                 _ => (1., FontWeight::NORMAL),
             };
             let typography = &cx.theme().tokens.typography;
-            // In a chat message a heading is a section label, not a title page.
             let size = if state.read(cx).compact_headings {
                 match level {
                     1 => typography.lg.size,
@@ -793,8 +767,6 @@ fn pending_images(
                     .zip(pending)
                     .enumerate()
                     .map(|(ix, (image, pending))| {
-                        // The picture fades in where its stand-in stood, and
-                        // the slot's height glides from one to the other.
                         let slot = format!("{path}/image/{ix}/slot");
                         let standing = pending.is_some();
                         let arrived = state.read(cx).motion().transition(
@@ -1022,8 +994,6 @@ fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<Inlin
     let mut highlights = Vec::new();
     let mut fonts = Vec::new();
     let mut segment_state: Option<Arc<std::sync::Mutex<InlineState>>> = None;
-    // Where each child starts in the paragraph's text, and where the text
-    // being gathered into one segment started.
     let mut child_end = 0;
     let mut segment_base = 0;
     let flush_text = |items: &mut Vec<InlineFlowItem>,
@@ -1113,9 +1083,6 @@ fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<Inlin
         };
         let has_code = child.marks.iter().any(|(_, mark)| mark.code);
         if has_code {
-            // A pure code span keeps its own InlineState; a formatted node
-            // that mixes prose and code splits into wrappable prose and
-            // code chips along its mark boundaries.
             if child.marks.len() == 1
                 && child.marks[0].0 == (0..child.text.len())
                 && child.marks[0].1.code
@@ -1291,7 +1258,6 @@ fn render_list_item(
         };
         match child {
             BlockNode::Paragraph(_) if ix == 0 => {
-                // The marker shows with the item's first character.
                 let marker_opacity = {
                     let origin = RunOrigin::new(super::selection::render_path(&child_options.path));
                     let fades = state.read(cx).fades(&origin, 1);
@@ -1401,8 +1367,6 @@ fn cached_highlights(code: &CodeBlock, theme: &HighlightTheme) -> SharedHighligh
     runs
 }
 
-/// The lines `span` of `code` as it was written: a line longer than the
-/// block is not broken, and the block scrolls sideways to it.
 fn render_code_lines(
     code: &CodeBlock,
     span: Range<usize>,
@@ -1600,9 +1564,6 @@ fn render_code_block(
     let (first, last) = (span.start == 0, span.end == prepared.lines.len());
     let lines = code_lines(code, span.clone(), options, view, cx);
     let radius = px(CODE_BLOCK_RADIUS);
-    // The whole fence, not the painted span: a long block is split across
-    // list items and the menu copies the code a reader sees as one block,
-    // with the line endings it was written with, less the fence's last.
     let source = &code.code;
     let whole_code: SharedString = source
         .strip_suffix('\n')
@@ -1613,7 +1574,6 @@ fn render_code_block(
         .into();
     let context_view = view.clone();
     let is_math = super::math::is_math(code.lang.as_deref());
-    // One button per fence, on the item that paints its first line.
     let copy = (first && !is_math).then(|| {
         let copied = view.read(cx).copied.is(&options.path);
         let compact = crate::window_seam::window_is_compact(window, cx);
@@ -1646,7 +1606,6 @@ fn render_code_block(
     let content = div()
         .id(span_id(&options.path, &span))
         .when(last && !options.is_last, |block| block.pb(BLOCK_GAP))
-        // A formula's source view takes the formula's menu from its block.
         .when(!is_math, |block| {
             block.on_mouse_down(MouseButton::Right, move |_, _, cx| {
                 context_view.update(cx, |state, cx| {

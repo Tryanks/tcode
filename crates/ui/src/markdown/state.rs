@@ -1,6 +1,3 @@
-//! Synchronous Markdown state, structurally adapted from gpui-component's
-//! Apache-2.0 `text/state.rs` implementation.
-
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -44,14 +41,9 @@ pub(super) struct PendingLinkMenu {
     pub(super) raw_url: SharedString,
 }
 
-/// The sideways scroll of one code block, shared by the list items that
-/// paint its lines.
 #[derive(Clone, Default)]
 pub(super) struct CodeScroll {
     pub(super) handle: ScrollHandle,
-    /// The widest any of the block's items has laid its lines out. Every
-    /// item is given this width: a viewport clamps the offset to its own
-    /// content, so a narrower item would pull a wider one back.
     pub(super) width: Rc<Cell<Pixels>>,
 }
 
@@ -77,16 +69,13 @@ pub type ImageSourceFn = Rc<dyn Fn(&str) -> Option<ImageSource>>;
 pub type ImageStandInFn =
     Rc<dyn Fn(&str, &str, &mut gpui::Window, &mut gpui::App) -> Option<gpui::AnyElement>>;
 
-/// Images a view reads through the host rather than by URL. The chat supplies none.
 #[derive(Clone)]
 pub struct ImageResolver {
-    /// The source to draw a URL from, for a URL this resolver owns.
     pub source: ImageSourceFn,
     /// What stands in for an owned URL until it can be drawn: a loading box, or why it cannot.
     pub pending: ImageStandInFn,
 }
 
-/// State backing a [`super::MarkdownView`].
 pub struct MarkdownState {
     pub(super) focus_handle: FocusHandle,
     pub(super) bounds: Bounds<Pixels>,
@@ -94,30 +83,19 @@ pub struct MarkdownState {
     pub(super) base_dir: Option<PathBuf>,
     pub(super) image_host: crate::store::ImageHost,
     pub(super) image_resolver: Option<ImageResolver>,
-    /// The block the pointer is over, whose actions (a formula's, a
-    /// diagram's) fade in.
     pub(super) hover: crate::motion::ListHover,
     pub(super) pending_context: Option<PendingContextTarget>,
-    /// Keyed by the copied code block's root path.
     pub(super) copied: CopiedMark,
     pub(super) math_sources: std::collections::HashSet<String>,
-    /// The Mermaid fences a reader switched to their source.
     pub(super) diagram_sources: std::collections::HashSet<String>,
-    /// The Mermaid fences' diagrams and the renders on their way.
     pub(super) diagrams: mermaid::Diagrams,
-    /// The text is still arriving: an open fence is not yet its whole source.
     pub(super) streaming: bool,
-    /// The latest append was not watched arriving word by word.
     last_append_burst: bool,
-    /// Window position of the last left mouse-down that landed on a link;
-    /// a mouse-up nearby is a click, anything farther is a drag-selection.
     pub(super) link_press_origin: Option<Point<Pixels>>,
     text: String,
     parsed: Rc<BlockNode>,
     items: Rc<[RootItem]>,
     root_block_starts: Option<Vec<usize>>,
-    /// The text defines a link reference, so an append is parsed with the
-    /// whole text: a definition reaches links in blocks the tail does not hold.
     defines_links: bool,
     pub(super) list_state: ListState,
     item_heights: Rc<RefCell<render::ItemHeights>>,
@@ -131,19 +109,11 @@ pub struct MarkdownState {
     /// here because a long block is painted as several list items, which
     /// must move as one.
     code_scrolls: RefCell<HashMap<String, CodeScroll>>,
-    /// The clocks of the document's other motion (a picture fading in over
-    /// its stand-in), by render path: kept with the document, not in element
-    /// state, so they carry on when its view is drawn under a new parent.
     motion: crate::motion::owned::Owned,
     layout_revision: usize,
-    /// The document this view's text is selected in, when it is selectable.
     pub(super) selection: Option<Membership>,
-    /// Whether `selection` is the view's own document rather than one an
-    /// owner placed it in.
     owns_selection: bool,
-    /// Clears the view's own selection when the focus leaves the view.
     own_selection_focus_out: Option<gpui::Subscription>,
-    /// The runs of text painted last frame, which selection ends hit-test.
     pub(super) runs: PaintedRuns,
     /// Whether the document has been drawn in its scene: text appended
     /// before then was never seen arriving, so it does not fade in.
@@ -152,24 +122,17 @@ pub struct MarkdownState {
     /// as one never drawn does, whatever it was revealing.
     scene: crate::motion::InScene,
     stream_fade: StreamFade,
-    /// The fades this frame paints, sampled when the document renders.
     fade_frame: Option<Rc<FadeFrame>>,
-    /// The document's height below the bottom of the line the reveal has
-    /// reached, as last placed.
     unrevealed: Cell<Pixels>,
-    /// Rich Markdown parsing or rendering panicked for this message; draw its
-    /// raw text instead so the thread stays readable.
     render_fallback: Arc<AtomicBool>,
 }
 
 impl MarkdownState {
-    /// Parse `text` immediately and create a Markdown state entity value.
     pub fn new(text: &str, cx: &mut Context<Self>) -> Self {
         let parsed_document = super::parse::parse_document(text);
         Self::from_parsed(text, parsed_document, cx)
     }
 
-    /// Create a Markdown state from a document parsed on another executor.
     pub(crate) fn from_parsed(
         text: &str,
         parsed_document: super::parse::ParsedDocument,
@@ -233,13 +196,10 @@ impl MarkdownState {
         self.render_fallback.store(true, Ordering::Relaxed);
     }
 
-    /// Draw the document in `epoch`'s scenes.
     pub(crate) fn set_scene(&mut self, epoch: &crate::motion::Epoch) {
         self.scene = crate::motion::InScene::new(epoch);
     }
 
-    /// A new scene started since the document was last reached: it has not
-    /// been drawn in it.
     fn enter_scene(&mut self) {
         if self.scene.entered() {
             self.drawn = false;
@@ -248,10 +208,6 @@ impl MarkdownState {
         }
     }
 
-    /// Append text, synchronously reparse the one canonical source, and
-    /// repaint. While the text is streaming into a document that has been
-    /// drawn in its scene, what this adds fades in; anything else -- a thread opening, a
-    /// client catching up, a message rebuilt -- appears as it is.
     pub fn push_str(&mut self, text: &str, cx: &mut Context<Self>) {
         if text.is_empty() {
             return;
@@ -260,9 +216,6 @@ impl MarkdownState {
         self.reparse_append(cx);
     }
 
-    /// Whether the text is still arriving. While it is, appends fade in and a
-    /// Mermaid fence that has not closed is drawn from its whole statements
-    /// so far; once it is not, every fence is drawn from its whole source.
     pub fn set_streaming(&mut self, streaming: bool, cx: &mut Context<Self>) {
         if self.streaming == streaming {
             return;
@@ -271,7 +224,6 @@ impl MarkdownState {
         cx.notify();
     }
 
-    /// Replace the canonical source and synchronously reparse it.
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         if self.text == text {
             return;
@@ -289,10 +241,7 @@ impl MarkdownState {
         with_trailing_newline(self.parsed.text())
     }
 
-    /// Enable or disable selection of this view's text in a document of
-    /// its own.
     pub fn set_selectable(&mut self, selectable: bool, cx: &mut Context<Self>) {
-        // A view an owner placed in its document stays there.
         if selectable == self.selection.is_some() {
             return;
         }
@@ -305,8 +254,6 @@ impl MarkdownState {
         cx.notify();
     }
 
-    /// Clear the view's own selection when the focus leaves the view, as a
-    /// transcript clears its selection when the focus leaves it.
     pub(super) fn clear_own_selection_on_focus_out(
         &mut self,
         window: &mut Window,
@@ -325,13 +272,10 @@ impl MarkdownState {
         ));
     }
 
-    /// Whether the view selects on its own and does not yet clear that
-    /// selection when the focus leaves it.
     pub(super) fn wants_focus_out_watch(&self) -> bool {
         self.own_selection_focus_out.is_none() && self.owns_selection && self.selection.is_some()
     }
 
-    /// Whether the view's text is entry `entry` of `document`'s selection.
     pub(crate) fn is_selection_entry(
         &self,
         document: &gpui::Entity<SelectionDocument>,
@@ -342,7 +286,6 @@ impl MarkdownState {
             .is_some_and(|m| m.document == *document && m.entry == entry)
     }
 
-    /// Make this view's text entry `entry` of `document`'s selection.
     pub fn set_selection_entry(
         &mut self,
         document: &gpui::Entity<SelectionDocument>,
@@ -361,8 +304,6 @@ impl MarkdownState {
         cx.notify();
     }
 
-    /// The selection document this view wraps itself in, when it selects on
-    /// its own.
     pub(super) fn own_document(&self) -> Option<gpui::Entity<SelectionDocument>> {
         self.owns_selection
             .then(|| self.selection.as_ref().map(|m| m.document.clone()))
@@ -383,7 +324,6 @@ impl MarkdownState {
         cx.notify();
     }
 
-    /// Set the directory used to resolve relative Markdown links.
     pub fn set_base_dir(&mut self, base_dir: Option<PathBuf>, cx: &mut Context<Self>) {
         if self.base_dir == base_dir {
             return;
@@ -408,23 +348,18 @@ impl MarkdownState {
         self.base_dir.as_deref()
     }
 
-    /// What the link `url` names. Its files are the attached host's, as its
-    /// images are.
     pub(super) fn resolve_link(&self, url: &str, cx: &App) -> LinkTarget {
         let elsewhere = crate::store::images::HostImages::link(self.image_host, cx)
             .is_some_and(|link| link.is_remote());
         super::link_target::resolve_link(url, self.base_dir(), elsewhere)
     }
 
-    /// Open the link `url` of `view`'s document.
     pub(super) fn open_link(view: &Entity<Self>, url: &str, window: &mut Window, cx: &mut App) {
         let state = view.read(cx);
         let (target, host) = (state.resolve_link(url, cx), state.image_host);
         target.open(host, window, cx);
     }
 
-    /// The image drawn in the text. A host file is drawn from its largest preview, whose key
-    /// does not depend on the width it lays out at.
     pub(super) fn image_source(&self, uri: &SharedUri) -> ImageSource {
         self.resolve_image(uri, |path| {
             crate::store::image_preview(
@@ -436,7 +371,6 @@ impl MarkdownState {
         })
     }
 
-    /// The image the viewer opens, which reads a host file's original.
     pub(super) fn opened_image_source(&self, uri: &SharedUri) -> crate::image_viewer::ViewerSource {
         self.resolve_image(uri, |path| {
             crate::image_viewer::ViewerSource::original(
@@ -469,7 +403,6 @@ impl MarkdownState {
             if url.scheme() == "file"
                 && let Ok(path) = percent_encoding::percent_decode_str(url.path()).decode_utf8()
             {
-                // Decode the host's path without the viewing platform's filesystem rules.
                 let path = match url.host_str() {
                     Some(host) => format!("//{host}{path}"),
                     None => path.into_owned(),
@@ -489,7 +422,6 @@ impl MarkdownState {
         host_file(path)
     }
 
-    /// The glide of the part at render `path`, whose size changes at rest.
     pub(super) fn glide(&self, path: &str) -> crate::motion::GlideState {
         self.glides
             .borrow_mut()
@@ -498,7 +430,6 @@ impl MarkdownState {
             .clone()
     }
 
-    /// The sideways scroll of the code block at render `path`.
     pub(super) fn code_scroll(&self, path: &str) -> CodeScroll {
         self.code_scrolls
             .borrow_mut()
@@ -507,7 +438,6 @@ impl MarkdownState {
             .clone()
     }
 
-    /// The clocks of the document's motion, kept with the document.
     pub(super) fn motion(&self) -> crate::motion::owned::Owned {
         self.motion.clone()
     }
@@ -527,7 +457,6 @@ impl MarkdownState {
             return;
         }
         let items = self.items_of(&path);
-        // The first size seen is the one the image's item was measured with.
         if self
             .image_sizes
             .insert(path, size)
@@ -539,8 +468,6 @@ impl MarkdownState {
     }
 
     pub(super) fn set_math_source(&mut self, path: &str, source: bool, cx: &mut Context<Self>) {
-        // The formula's text becomes its source or its glyphs, so a
-        // selection's offsets in it would land elsewhere.
         if let Some(membership) = &self.selection {
             membership
                 .document
@@ -556,8 +483,6 @@ impl MarkdownState {
         self.remeasure(items, cx);
     }
 
-    /// The root items that draw what lies at render `path`: every item when
-    /// the path is not in a root block.
     fn items_of(&self, path: &str) -> Range<usize> {
         let Some(block) = render::root_block_of(path) else {
             return 0..self.items.len();
@@ -566,14 +491,11 @@ impl MarkdownState {
             ..self.items.partition_point(|item| item.block <= block)
     }
 
-    /// Switch Mermaid fence `path` between its diagram and its source.
     pub(super) fn set_diagram_source(&mut self, path: &str, source: bool, cx: &mut Context<Self>) {
         let showing_source = self.diagram_sources.contains(path);
         if showing_source == source {
             return;
         }
-        // The fence's text becomes its code or its picture, so a selection's
-        // runs in it would land elsewhere.
         if let Some(membership) = &self.selection {
             membership
                 .document
@@ -659,7 +581,6 @@ impl MarkdownState {
                 .min(old_block_count.saturating_sub(1));
             self.root_block_starts = parsed_document.root_starts;
             let old_suffix = old_blocks.split_off(unchanged);
-            // The blocks that parsed alike stay, with what they prepared.
             let mut blocks = old_blocks;
             blocks.extend(tail_children.into_iter().skip(unchanged));
             (blocks, unchanged, old_suffix)
@@ -727,7 +648,6 @@ impl MarkdownState {
         if invalid < old_item_count || invalid < self.items.len() {
             self.list_state
                 .splice(invalid..old_item_count, self.items.len() - invalid);
-            // `splice` creates unmeasured items but does not re-arm measure_all.
             self.list_state.remeasure_items(invalid..self.items.len());
             self.item_heights
                 .borrow_mut()
@@ -800,7 +720,6 @@ impl MarkdownState {
         })
     }
 
-    /// Whether the text is revealing: words fading in, or waiting to.
     pub(crate) fn revealing(&self) -> bool {
         !self.stream_fade.is_empty() || self.fade_frame.is_some()
     }
@@ -814,8 +733,6 @@ impl MarkdownState {
         cx.notify();
     }
 
-    /// While the reveal has words waiting: the document's height it has not
-    /// reached, as of the last frame, and when it will have.
     pub(crate) fn unrevealed(&self, now: Instant) -> Option<(Pixels, Instant)> {
         let drains_at = self.stream_fade.drains_at().filter(|at| *at > now)?;
         Some((self.unrevealed.get(), drains_at))
@@ -854,15 +771,10 @@ impl MarkdownState {
         self.unrevealed.set(unrevealed);
     }
 
-    /// Forget the runs painted when the view was last built: it is being
-    /// built again and paints them anew. A view drawn again from last frame
-    /// paints nothing, and its runs stand where they were painted.
     fn begin_frame(&self) {
         self.runs.clear();
     }
 
-    /// Tell the selection's document where its ends are, in the runs the view
-    /// painted: each frame the view is drawn, built again or not.
     pub(super) fn register_edges(&self, cx: &gpui::App) {
         let Some(membership) = &self.selection else {
             return;
@@ -878,7 +790,6 @@ impl MarkdownState {
         self.runs.push(run);
     }
 
-    /// Record where the document was placed.
     fn update_layout(&mut self, bounds: Bounds<Pixels>) {
         self.bounds = bounds;
     }
@@ -910,9 +821,6 @@ impl Render for MarkdownState {
             &root,
             &mermaid::Env {
                 streaming: self.streaming,
-                // The mode a glide is heading for, from its first frame, so
-                // the new picture is drawn while the palette still glides
-                // and cross-fades in as it does.
                 dark: cx.theme().mode.is_dark(),
                 now: cx.background_executor().now(),
                 still: first_draw || cx.reduce_motion(),
@@ -1088,7 +996,6 @@ mod tests {
         }
     }
 
-    /// Drag from `start` to `end` and read what the view's document holds.
     fn drag(
         view: &Entity<SelectAllRoot>,
         start: gpui::Point<gpui::Pixels>,
@@ -1133,7 +1040,6 @@ mod tests {
         );
         let first = cx.debug_bounds("markdown-table-cell-content-1-0").unwrap();
         let second = cx.debug_bounds("markdown-table-cell-content-1-1").unwrap();
-        // The end lies on the first cell's first row, beside its wrapped rest.
         let start = point(first.left() + px(1.), first.top() + px(4.));
         let end = point(second.right() - px(1.), second.top() + px(4.));
         assert_eq!(

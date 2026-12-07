@@ -1,6 +1,3 @@
-//! A resize handle's double click, which puts what the handle resizes back
-//! at its default size.
-
 use std::rc::Rc;
 
 use gpui::{
@@ -11,11 +8,8 @@ use gpui_base::{
     HandleEdge, InteractiveElementExt as _, ResizeHandleContext, ResizeHandleRenderer,
 };
 
-/// What a double click on a handle does.
 pub(crate) type Reset = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-/// The appearance of a resizable group's handles that calls `on_reset` when
-/// one is double clicked; see [`line`].
 pub(crate) fn appearance(
     on_reset: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> ResizeHandleRenderer {
@@ -50,8 +44,6 @@ pub(crate) fn line(handle: &ResizeHandleContext, on_reset: Reset, cx: &App) -> A
         Axis::Horizontal => div().flex(),
         Axis::Vertical => div().flex().flex_col(),
     };
-    // The line is on the seam: in the middle of a band that straddles it, at
-    // the outer edge of one that hugs its container's.
     match handle.edge() {
         None => band.justify_center(),
         Some(HandleEdge::Leading) => band.justify_start(),

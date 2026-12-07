@@ -1,6 +1,3 @@
-//! Keys by name, as evdev codes on the US layout the nest's keyboard uses.
-
-/// Modifier keys, as evdev codes.
 pub mod modifier {
     pub const SHIFT: u32 = 42;
     pub const CONTROL: u32 = 29;

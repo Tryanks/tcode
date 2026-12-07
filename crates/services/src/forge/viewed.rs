@@ -6,10 +6,8 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
 use tcode_core::pull_request::PullRequestKey;
 use tcode_protocol::PullRequestViewedState;
 
-/// Marks by account, then pull request, then path, each with the revision it was viewed at.
 type Marks = BTreeMap<String, BTreeMap<String, BTreeMap<String, String>>>;
 
-/// Each changed path's blob at the head side, from the diff's `index` lines.
 pub(crate) fn revisions(diff: &str) -> BTreeMap<String, String> {
     let mut revisions = BTreeMap::new();
     let mut path: Option<String> = None;
@@ -56,7 +54,6 @@ impl ViewedMarks {
         change(marks)
     }
 
-    /// Each current file's state, given the revision each path is at now.
     pub(crate) fn states(
         &self,
         account: &str,

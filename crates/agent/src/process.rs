@@ -82,8 +82,6 @@ pub fn command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
     cmd
 }
 
-/// [`command`] for a harness CLI: on Unix the child leads a process group of
-/// its own, which [`ProcessTree::kill`] stops with it.
 pub(crate) fn harness_command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
     #[cfg_attr(not(unix), allow(unused_mut))]
     let mut cmd = command(program);
@@ -102,7 +100,6 @@ pub(crate) fn async_harness_command<S: AsRef<std::ffi::OsStr>>(
     smol::process::Command::from(harness_command(program))
 }
 
-/// A child whose process tree [`ProcessTree`] owns.
 pub(crate) trait Leader {
     fn id(&self) -> u32;
     fn kill(&mut self) -> std::io::Result<()>;
@@ -171,7 +168,6 @@ impl<C: Leader> ProcessTree<C> {
         Self { leader, entry }
     }
 
-    /// Stop the harness and everything it started.
     pub(crate) fn kill(&mut self) -> std::io::Result<()> {
         if let Some(handle) = live_trees().get(&self.entry) {
             stop_tree(handle);
@@ -224,7 +220,6 @@ impl SessionProcesses {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Hold `tree` as one of this session's.
     pub(crate) fn hold<C: Leader>(&self, mut tree: ProcessTree<C>) -> ProcessTree<C> {
         let stopped = {
             let mut held = self.held();
@@ -239,7 +234,6 @@ impl SessionProcesses {
         tree
     }
 
-    /// Stop every tree this session holds, and each it holds from now on.
     pub fn stop(&self) {
         let entries = {
             let mut held = self.held();
@@ -328,15 +322,11 @@ fn release_tree(_handle: TreeHandle) {}
 #[cfg(not(any(unix, windows)))]
 fn stop_tree(_handle: &TreeHandle) {}
 
-/// Stop `leader` and its descendants: each is stopped as it is found, so none
-/// starts another while the tree is read, and then all are killed, with every
-/// process group one of them leads, which holds what they orphaned.
 #[cfg(unix)]
 fn stop_tree(leader: &TreeHandle) {
     let Ok(leader) = libc::pid_t::try_from(*leader) else {
         return;
     };
-    // Once reaped, the id may name an unrelated process.
     if !unreaped_child(leader) {
         return;
     }
@@ -373,8 +363,6 @@ fn stop_tree(leader: &TreeHandle) {
     }
 }
 
-/// Whether `pid` is a child of this process that has not been reaped yet,
-/// leaving it unreaped.
 #[cfg(unix)]
 fn unreaped_child(pid: libc::pid_t) -> bool {
     // SAFETY: `info` is a valid, writable siginfo; WNOWAIT leaves any exit
@@ -663,7 +651,6 @@ pub(crate) fn send_json(
     Ok(())
 }
 
-/// A rolling tail of process output used to enrich startup and exit errors.
 #[derive(Clone, Default)]
 pub(crate) struct StderrTail {
     lines: Arc<Mutex<Vec<String>>>,
@@ -722,7 +709,6 @@ pub(crate) const TEST_ECHO_READY: &str = "TCODE_TEST_ECHO_READY";
 
 #[cfg(test)]
 pub(crate) fn test_echo_command() -> std::process::Command {
-    // Reuse the test executable so actor fixtures need no shell or PATH tools.
     let mut child = command(std::env::current_exe().unwrap());
     child
         .args([
@@ -802,8 +788,6 @@ mod tests {
             output.for_each(drop);
             let _ = closed.send(());
         });
-        // Work that outlives the harness holds its stdout open, and the test
-        // runner ends the wait.
         everyone_gone
             .recv()
             .unwrap_or_else(|_| panic!("the harness's background work {work} outlived it"));
@@ -880,8 +864,6 @@ mod tests {
         std::fs::remove_file(&fifo).unwrap();
     }
 
-    /// Not a test: the echo child [`test_echo_command`] starts, which writes
-    /// back each line it reads. Run by the test runner, it does nothing.
     #[test]
     fn echo_child() {
         if std::env::var_os("TCODE_TEST_ECHO_CHILD").is_none() {

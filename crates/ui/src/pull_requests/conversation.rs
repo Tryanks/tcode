@@ -1,5 +1,3 @@
-//! The Conversation view: the description, comments, reviews and review threads, oldest first.
-
 use crate::scroll::AutoscrollTarget as _;
 use crate::widgets::TooltipTrigger as _;
 use std::rc::Rc;
@@ -36,40 +34,26 @@ use crate::{
     },
 };
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a picture drawn here takes to fade in once it has decoded.
 const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// A comment's ⋯ menu item that writes.
 #[derive(Action, Clone, PartialEq, Deserialize)]
 #[action(namespace = tcode_pull_requests, no_json)]
 pub(super) enum CommentMenu {
-    Edit {
-        id: String,
-    },
+    Edit { id: String },
     EditDescription,
-    /// Quotes the comment into the composer, or into its thread's reply.
-    Quote {
-        id: String,
-        thread: Option<String>,
-    },
-    React {
-        id: String,
-    },
+    Quote { id: String, thread: Option<String> },
+    React { id: String },
 }
 
-/// One row of the conversation list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Item {
     Notice,
@@ -77,14 +61,11 @@ pub(super) enum Item {
     Description,
     Comment(usize),
     Thread(usize),
-    /// Merged or closed, from the thread's snapshot of the pull request.
     Event(PullRequestState, String),
     PendingReview,
     Composer,
 }
 
-/// The body without HTML comments, which GitHub templates leave behind; `None` when nothing
-/// is left to show.
 pub(super) fn visible_body(body: &str) -> Option<String> {
     let mut visible = String::new();
     let mut rest = body;
@@ -125,7 +106,6 @@ fn reaction_emoji(content: PullRequestReactionContent) -> &'static str {
     }
 }
 
-/// The field that stands where a thread's reply editor opens.
 fn reply_field(cx: &App) -> gpui::Div {
     div()
         .h(px(material::input_height(false)))
@@ -168,7 +148,6 @@ fn fade_on_edit(
     )
 }
 
-/// A reaction chip; the account's own reactions show selected.
 fn reaction_chip(id: SharedString, label: String, own: bool, cx: &App) -> Button {
     Button::new(id)
         .ghost()
@@ -237,8 +216,6 @@ impl super::detail::ConversationView {
     }
 }
 
-/// A conversation row that went, as it was last drawn: what it showed, from the
-/// conversation and pending review it was drawn from.
 #[derive(Clone)]
 pub(super) struct LeftRow {
     item: Item,
@@ -446,7 +423,6 @@ impl PullRequestView {
         cx.notify();
     }
 
-    /// Adds or takes back the account's reaction, shown at once and corrected by the next read.
     fn react(
         &mut self,
         subject: String,
@@ -515,7 +491,6 @@ impl PullRequestView {
         );
     }
 
-    /// Switches to the conversation at a thread.
     pub(super) fn show_thread(&mut self, id: &str, cx: &mut Context<Self>) {
         let items = self.items(cx);
         let pending = self.pending_count(cx);
@@ -564,7 +539,6 @@ impl PullRequestView {
         cx.notify();
     }
 
-    /// Every image the conversation shows goes to the host, which decides how it is read.
     fn resolver(&self) -> Option<ImageResolver> {
         let (session, key) = self.current.clone()?;
         let account = self.page()?.conversation.data.as_ref()?.account.clone();
@@ -597,8 +571,6 @@ impl PullRequestView {
         Some(ImageResolver { source, pending })
     }
 
-    /// The comment's rendered body, kept per comment so its selection and layout survive
-    /// re-reads; a conversation read as another account gets fresh ones.
     pub(super) fn markdown(
         &self,
         id: &str,
@@ -643,7 +615,6 @@ impl PullRequestView {
         avatar_image(login, self.avatar_source(url), size, cx)
     }
 
-    /// Where the host reads an avatar the conversation names.
     pub(super) fn avatar_source(&self, url: Option<&str>) -> Option<gpui::ImageSource> {
         let ((session, key), url) = self.current.as_ref().zip(url)?;
         let account = self.page()?.conversation.data.as_ref()?.account.clone();
@@ -720,7 +691,6 @@ impl PullRequestView {
                 ));
             }
         }
-        // With no reactions yet, the add chip lives in the head row.
         let add_reaction =
             (writable && self.can_react(comment) && self.shown_reactions(comment).is_empty())
                 .then(|| self.reaction_popover(comment, true, cx));
@@ -847,8 +817,6 @@ impl PullRequestView {
         shown
     }
 
-    /// The eight reactions behind an add chip. `Sticker` stands in for a smile-plus glyph,
-    /// which gpui-kit's icon set lacks.
     fn reaction_popover(
         &self,
         comment: &PullRequestComment,
@@ -866,7 +834,6 @@ impl PullRequestView {
             .collect();
         let view = cx.entity();
         let open_id = id.clone();
-        // In the head row a pointer that can hover finds it on hover; a keyboard on focus.
         let reveal = head && !compact && !crate::window_seam::is_mobile(cx);
         let chip_id = SharedString::from(format!("pr-reaction-add-{id}-{head}"));
         let chip = reaction_chip(
@@ -895,8 +862,6 @@ impl PullRequestView {
                 }
             })
             .trigger_with(move |_, _, _, _| match hover {
-                // The chip fades in as the pointer comes onto its comment's head, and out as it
-                // leaves; while it holds focus it stays shown.
                 Some(hover) => crate::motion::Sampled::new(move |window, cx| {
                     let (focus, focused) =
                         crate::motion::focus_ring::focus_reveal(&chip_id.into(), false, window, cx);
@@ -911,8 +876,6 @@ impl PullRequestView {
         } else {
             popover
         };
-        // The chip moves from the head into the reactions row with the first reaction, and
-        // back with the last one gone, travelling between them.
         let shared = self
             .page()
             .map(|page| page.conversation_view.shared.clone());
@@ -1011,7 +974,6 @@ impl PullRequestView {
         )
     }
 
-    /// One reaction's chip under a comment, with its count.
     fn reaction_row_chip(
         view: &Entity<Self>,
         comment_id: &str,
@@ -1267,8 +1229,6 @@ impl PullRequestView {
         );
     }
 
-    /// A review thread: the head line and first comment inline on the diff, the whole thread
-    /// in the conversation.
     pub(super) fn thread_card(
         &self,
         thread: &PullRequestReviewThread,
@@ -1394,7 +1354,6 @@ impl PullRequestView {
                 )
             });
         let head_id = SharedString::from(format!("pr-thread-head-{}-{inline}", thread.id));
-        // A resolved thread's head is its disclosure.
         let head = if thread.resolved {
             let id = id.clone();
             material::accessible_clickable(
@@ -1411,8 +1370,6 @@ impl PullRequestView {
         } else {
             head.id(head_id).into_any_element()
         };
-        // The header row carries the card inset itself, so the card's own inset is moved onto
-        // the rows below it.
         let mut card = material::card(cx)
             .min_w_full()
             .my_1()
@@ -1422,7 +1379,6 @@ impl PullRequestView {
             .relative()
             .font_family(cx.theme().font_family.clone())
             .child({
-                // Resolving a thread mutes its rail where it stands.
                 let rail_id = SharedString::from(format!("pr-thread-rail-{}-{inline}", thread.id));
                 crate::motion::Sampled::new(move |window, cx| {
                     let rail = gpui_base::motion::transition(
@@ -1551,21 +1507,22 @@ impl PullRequestView {
                 .px(px(material::CARD_INSET))
                 .text_secondary(compact, cx)
                 .text_color(cx.theme().warning);
-            card = card.child(crate::motion::Sampled::new(move |window, cx| {
-                match crate::motion::shown(failed_id, error, SHOW, window, cx) {
-                    Some(kept) => kept.fold(
-                        note.child(
-                            crate::tr!(
-                                "pull_requests.conversation.replies_failed",
-                                reason = kept.value.clone()
-                            )
-                            .into_owned(),
+            card =
+                card.child(crate::motion::Sampled::new(
+                    move |window, cx| match crate::motion::shown(failed_id, error, SHOW, window, cx)
+                    {
+                        Some(kept) => kept.fold(
+                            note.child(
+                                crate::tr!(
+                                    "pull_requests.conversation.replies_failed",
+                                    reason = kept.value.clone()
+                                )
+                                .into_owned(),
+                            ),
                         ),
-                    ),
-                    // Out of flow, so an absent note takes no gap in the card.
-                    None => div().absolute().into_any_element(),
-                }
-            }));
+                        None => div().absolute().into_any_element(),
+                    },
+                ));
         } else if read < thread.total_comments {
             card = card.child(
                 div()
@@ -1598,7 +1555,6 @@ impl PullRequestView {
         self.capabilities().is_some_and(|host| host.reactions) && comment.viewer_can_react
     }
 
-    /// Reply and Resolve under a whole thread, as the host says this account may.
     fn thread_footer(
         &self,
         thread: &PullRequestReviewThread,
@@ -1660,7 +1616,6 @@ impl PullRequestView {
                 let editing = editor.is_some();
                 let reply = match editor {
                     Some(editor) => editor,
-                    // A field placeholder that becomes an editor on click, not a button.
                     None => reply_field(cx)
                         .id(SharedString::from(format!("pr-reply-row-{}", thread.id)))
                         .cursor_text()
@@ -1679,7 +1634,6 @@ impl PullRequestView {
                         }))
                         .into_any_element(),
                 };
-                // The editor cross-fades over the field that stood for it.
                 let id = SharedString::from(format!("pr-reply-editing-{}", thread.id));
                 let mut reply = Some(reply);
                 crate::motion::Sampled::new(move |window, cx| {
@@ -1750,7 +1704,6 @@ impl PullRequestView {
             .into_any_element()
     }
 
-    /// The editor standing in for a body being edited.
     fn editing_body(&self, slot: &Slot, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.editor_element(
             &cx.entity(),
@@ -1765,7 +1718,6 @@ impl PullRequestView {
         )
     }
 
-    /// The conversation's last row: the comment composer.
     fn composer(&self, cx: &mut Context<Self>) -> AnyElement {
         let number = self
             .current
@@ -1818,8 +1770,6 @@ impl PullRequestView {
             .into_any_element()
     }
 
-    /// Row `index`, arriving or else gliding to each new height it takes: a long body
-    /// opened, an editor in place of a comment, replies paged in, a reply being written.
     fn render_item(
         &mut self,
         index: usize,
@@ -1857,7 +1807,6 @@ impl PullRequestView {
         self.draft(cx).map_or(0, |draft| draft.comments.len())
     }
 
-    /// The row `item` shows, from `conversation` and a pending review of `pending` comments.
     fn render_row(
         &mut self,
         item: Item,
@@ -1954,7 +1903,6 @@ impl PullRequestView {
     }
 
     fn conversation_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // The desktop composer is always open at the end of the list.
         if !self.compact(cx)
             && !self.read_only(cx)
             && self
@@ -1986,7 +1934,6 @@ impl PullRequestView {
             && conversation.comments.is_empty()
             && conversation.threads.is_empty();
         if empty {
-            // The first comment can still be written under the empty state.
             let compact = self.compact(cx);
             return v_flex()
                 .id("pr-conversation-empty")
@@ -2036,7 +1983,6 @@ impl PullRequestView {
         page.conversation_view
             .shared
             .begin_frame(state.viewport_bounds(), cx);
-        // A resize of the list puts every row at its new height at once.
         let scope = u64::from(f32::from(state.viewport_bounds().size.width).to_bits());
         let view = cx.entity();
         div()
@@ -2054,7 +2000,6 @@ impl PullRequestView {
     }
 }
 
-/// Where a comment sits, which decides what its menu offers.
 struct Place {
     description: bool,
     thread: Option<String>,
@@ -2071,7 +2016,6 @@ impl PullRequestView {
             window,
             cx,
         );
-        // Opening the standing composer does not take the focus from where the reader is.
         match focus {
             Some(focus) => window.focus(&focus, cx),
             None => window.blur(cx),
@@ -2079,8 +2023,6 @@ impl PullRequestView {
     }
 }
 
-/// A stand-in that cross-fades from the loading one: an unavailable, too large or external
-/// card replacing the box that held the media's place.
 fn settle_media(url: &str, stand_in: Option<(bool, AnyElement)>) -> Option<AnyElement> {
     let (loading, stand_in) = stand_in?;
     let id = SharedString::from(format!("pr-media-{url}"));
@@ -2130,7 +2072,6 @@ fn media_stand_in(
     host_name: &str,
     cx: &App,
 ) -> Option<(bool, AnyElement)> {
-    // Alt text may run over lines; these rows truncate on one.
     let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
     let title = title.as_str();
     let muted = cx.theme().muted_foreground;

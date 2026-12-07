@@ -1,5 +1,3 @@
-//! Provider account usage fetching and normalization.
-
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -160,7 +158,6 @@ pub fn parse_claude_usage(value: &Value, fetched_at: u64) -> ProviderUsage {
     }
 }
 
-/// Normalize `agy --print /usage --output-format json`'s `command.data.groups`.
 pub fn parse_antigravity_usage(value: &Value, fetched_at: u64) -> ProviderUsage {
     if value.get("status").and_then(Value::as_str) != Some("SUCCESS") {
         let message = value
@@ -224,7 +221,6 @@ pub fn parse_antigravity_usage(value: &Value, fetched_at: u64) -> ProviderUsage 
     }
 }
 
-/// Fetch and normalize usage for providers that expose account limits.
 pub async fn fetch_provider_usage(
     provider: ProviderKind,
     binary: Option<PathBuf>,
@@ -243,9 +239,6 @@ pub async fn fetch_provider_usage(
     usage_from_payload(provider, payload.map_err(|error| error.to_string()))
 }
 
-/// Normalize a usage payload in the harness's own shape, read by a
-/// short-lived process or asked of a running session
-/// (`SessionCommand::ReadAccountUsage`).
 pub fn usage_from_payload(
     provider: ProviderKind,
     payload: Result<Value, String>,
@@ -320,7 +313,6 @@ mod tests {
             ]
         );
 
-        // An API-key session: "rate_limits will be null".
         let api_key = parse_claude_usage(
             &serde_json::json!({
                 "subscription_type": null,

@@ -1,5 +1,3 @@
-//! GitHub behind the pull request host boundary.
-
 use super::{
     CredentialError, Fresh, GitHubApi, GitHubError, pull_request_reads::PullRequestReads,
     pull_request_watch as watch, pull_requests::PullRequests, repository,

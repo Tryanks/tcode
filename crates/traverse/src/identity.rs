@@ -14,10 +14,8 @@ use tcode_protocol::GroupDeviceAccess;
 
 use crate::group::{Declined, GroupRecord, MachineAccepts, Membership};
 
-/// One device allowed to open `tcode/1` connections.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceRecord {
-    /// The device's `EndpointId`.
     pub id: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -48,7 +46,6 @@ pub struct SpaceRecord {
     pub hidden_from_threads: bool,
 }
 
-/// `traverse.json`: this machine's key, name, allow list and pairing switch.
 #[derive(Debug, Clone)]
 pub struct HostIdentity {
     pub host_name: String,
@@ -61,10 +58,7 @@ pub struct HostIdentity {
     /// Whether this machine takes the threads the group's other machines
     /// start on it. Read only while in a group, as are the two below.
     pub accept_threads: bool,
-    /// Whether this machine takes the projects the group's other machines
-    /// move to it.
     pub accept_projects: bool,
-    /// What the group's full-access devices may do on this machine.
     pub device_access: GroupDeviceAccess,
     path: PathBuf,
 }
@@ -105,7 +99,6 @@ fn enabled() -> bool {
 pub const HOST_FILE: &str = "traverse.json";
 
 impl HostIdentity {
-    /// Load the machine identity, or create one.
     pub fn load_or_create(data_dir: &Path, host_name: &str) -> io::Result<Self> {
         fs::create_dir_all(data_dir)?;
         let path = data_dir.join(HOST_FILE);
@@ -203,7 +196,6 @@ impl HostIdentity {
         self.devices.iter().any(|device| device.id == id)
     }
 
-    /// Admit a device, keeping the original pairing time when it pairs again.
     pub fn admit(&mut self, id: &EndpointId, name: String, platform: Option<String>) {
         let id = id.to_string();
         match self.devices.iter_mut().find(|device| device.id == id) {
@@ -221,12 +213,6 @@ impl HostIdentity {
         }
     }
 
-    /// Bring the allow list in line with the group: admit its member
-    /// devices (or, while `accept_new` is off, record them as declined) and
-    /// remove its removed ones, however they were paired. A space member is
-    /// left as it is, and so is `local`, the device sharing this machine's
-    /// data directory, which reaches it without the network. Returns the
-    /// devices removed, whose connections the caller closes.
     pub fn apply_group(&mut self, accept_new: bool, local: Option<&str>) -> Vec<String> {
         let Some(group) = &mut self.group else {
             return Vec::new();
@@ -292,9 +278,6 @@ impl HostIdentity {
         }
     }
 
-    /// What this machine takes from the group's other machines now: its
-    /// switches, while the group's devices may operate it. Below that it
-    /// takes nothing, whatever the switches hold.
     pub fn accepts(&self) -> MachineAccepts {
         let operate = self.group_device_access() == GroupDeviceAccess::Operate;
         MachineAccepts {
@@ -303,7 +286,6 @@ impl HostIdentity {
         }
     }
 
-    /// Remove a device from the allow list. Returns whether it was listed.
     pub fn remove(&mut self, id: &str) -> bool {
         let before = self.devices.len();
         self.devices.retain(|device| device.id != id);
@@ -311,10 +293,6 @@ impl HostIdentity {
     }
 }
 
-/// `device.json`: this device's key and how it introduces itself. Cloning
-/// shares one identity; the client endpoint built on it is shared too, for
-/// as long as it is open. The endpoint's relays and lookups follow the
-/// machines in `hosts.json`; see [`DeviceIdentity::hosts_changed`].
 #[derive(Clone)]
 pub struct DeviceIdentity {
     inner: Arc<DeviceInner>,
@@ -392,7 +370,6 @@ impl DeviceIdentity {
         &self.inner.data_dir
     }
 
-    /// What this device tells machines about itself.
     pub fn claim(&self) -> crate::wire::DeviceClaim {
         let details = self.inner.details.lock().unwrap();
         crate::wire::DeviceClaim {
@@ -401,7 +378,6 @@ impl DeviceIdentity {
         }
     }
 
-    /// Update the name and platform sent with pairing and hello.
     pub fn set_details(&self, name: String, platform: Option<String>) {
         let mut details = self.inner.details.lock().unwrap();
         let next = Details {

@@ -9,8 +9,6 @@ fn refusal(kind: &str) -> ProtocolError {
 }
 
 impl AppState {
-    /// Take in a space's scope and policy as `principal` shows them, when
-    /// newer than what the host has. `true` when the policy changed.
     pub(crate) fn observe_principal(&mut self, principal: &Principal) -> bool {
         let mut changed = false;
         if let Principal::Space {
@@ -349,7 +347,6 @@ impl AppState {
                         .iter()
                         .try_for_each(|path| self.authorize_attachment(path, project_ids, cx))
                 }
-                // Each of these runs the thread's model for the member.
                 Command::RetryTurn { session_id, .. }
                 | Command::CompactContext { session_id }
                 | Command::SetGoal { session_id, .. }
@@ -491,9 +488,6 @@ impl AppState {
                         .then_some(())
                         .ok_or_else(|| refusal("project"))
                 }
-                // Read marks are the host owner's, kept in their settings like the sidebar
-                // and favourite marks below. A turn in a space reaches no other machine, and
-                // neither does its member.
                 Command::DeleteSession { .. }
                 | Command::ControlRemoteChild { .. }
                 | Command::RestoreDraft { .. }
@@ -763,8 +757,6 @@ fn authorize_viewer(payload: &ClientPayload) -> Result<(), ProtocolError> {
             | Query::NativeMcpServers { .. }
             | Query::MovedThread { .. }
             | Query::PullRequest { .. } => Ok(()),
-            // Each of these writes, runs a model, is another principal's, or walks the
-            // machine's folders for a dialog that adds or changes something.
             Query::Hosting { .. }
             | Query::ScanExternalHistory
             | Query::BrowseIconImages { .. }

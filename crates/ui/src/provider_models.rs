@@ -1,5 +1,3 @@
-//! Provider model presentation with core-owned semantics and localized copy.
-
 pub use tcode_core::provider_models::{ModelCapability, ResolvedModel, SlugError, validate_slug};
 
 pub fn model_capability_label(capability: ModelCapability) -> String {

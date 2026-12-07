@@ -1,5 +1,3 @@
-//! UI-agnostic terminal process management and emulation.
-
 use std::collections::HashMap;
 #[cfg(feature = "pty")]
 use std::{
@@ -36,15 +34,11 @@ pub use grid_emulator::GridEvent;
 #[cfg(feature = "pty")]
 use pty::{PtyEvent, PtyHandle};
 
-/// The user's shell as Tcode's terminals start it, as `(program, args)` for
-/// an interactive session.
 #[cfg(feature = "pty")]
 pub fn user_shell() -> (String, Vec<String>) {
     pty::default_shell()
 }
 
-/// A program in a pseudoterminal whose bytes some other terminal renders,
-/// such as an SSH client's: no grid of its own.
 #[cfg(feature = "pty")]
 pub struct RawPty {
     pty: PtyHandle,
@@ -55,16 +49,11 @@ pub struct RawPty {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RawPtyEvent {
     Output(Vec<u8>),
-    /// The program ended; no output follows.
-    Exited {
-        exit_code: Option<i32>,
-    },
+    Exited { exit_code: Option<i32> },
 }
 
 #[cfg(feature = "pty")]
 impl RawPty {
-    /// Start `program` in `cwd` with `environment` over the terminal's own
-    /// variables.
     pub fn spawn(
         cwd: &Path,
         program: String,
@@ -77,7 +66,6 @@ impl RawPty {
         Ok(Self { pty, events })
     }
 
-    /// The next output or the exit; `None` once nothing more will come.
     pub async fn next(&self) -> Option<RawPtyEvent> {
         loop {
             match self.events.recv().await.ok()? {
@@ -113,17 +101,16 @@ const DEFAULT_ROWS: usize = 24;
 const DEFAULT_CELL_WIDTH_PX: u32 = 8;
 const DEFAULT_CELL_HEIGHT_PX: u32 = 17;
 
-/// A rendering-relevant event emitted by a [`Terminal`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TermEvent {
     /// The terminal grid or cursor changed.
     Wakeup,
-    /// The emulated terminal rang the bell.
     Bell,
-    /// The host-side child process exited.
     Exited,
-    /// An OSC 52 request to store decoded UTF-8 text in a clipboard.
-    ClipboardStore { kind: ClipboardType, text: String },
+    ClipboardStore {
+        kind: ClipboardType,
+        text: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -138,8 +125,6 @@ pub struct TermSnapshot {
     pub cols: usize,
     pub screen_lines: usize,
     pub visible_rows: Vec<Row<Square>>,
-    /// Scrollback rows requested by [`GridEmulator::snapshot_since`], oldest
-    /// first. Empty for the plain [`GridEmulator::snapshot`].
     pub history_rows: Vec<Row<Square>>,
     pub row_damage: Vec<bool>,
     pub cursor_state: CursorState,
@@ -153,11 +138,8 @@ pub struct TermSnapshot {
     pub lines_evicted: u64,
     pub mode: Mode,
     pub keyboard_mode: KeyboardModes,
-    /// Snapshot of rio's interned style table, indexed by `Square::style_id`.
     pub styles: Vec<Style>,
-    /// Zero-width continuations for snapshotted squares, indexed by rio extras id.
     pub zero_width: HashMap<u16, Vec<char>>,
-    /// OSC 8 targets `(uri, id)` for snapshotted squares, indexed by extras id.
     pub links: HashMap<u16, (String, String)>,
 }
 
@@ -166,7 +148,6 @@ impl TermSnapshot {
         self.visible_rows.get(row)?.inner.get(col)
     }
 
-    /// The cell's base character followed by its rio zero-width continuation.
     pub fn cell_text(&self, row: usize, col: usize) -> Option<String> {
         let square = *self.cell(row, col)?;
         if square.content_tag() != ContentTag::Codepoint {
@@ -214,7 +195,6 @@ pub struct Terminal {
 
 #[cfg(feature = "pty")]
 impl Terminal {
-    /// Spawn the platform's default interactive shell in `cwd`.
     pub fn spawn(cwd: impl AsRef<Path>) -> io::Result<Self> {
         Self::from_pty(PtyHandle::spawn(cwd)?)
     }
@@ -296,10 +276,6 @@ impl Terminal {
         self.pty.working_directory()
     }
 
-    /// Return a receiver for rendering-relevant terminal events.
-    ///
-    /// Cloned receivers compete for events; callers should create one draining
-    /// task per terminal and fan notifications out from there when necessary.
     pub fn events(&self) -> async_channel::Receiver<TermEvent> {
         self.events.clone()
     }
@@ -314,7 +290,6 @@ impl Terminal {
         let _ = self.pty.write_input(bytes.into());
     }
 
-    /// Resize the grid and update its physical cell metrics as one operation.
     pub fn resize_with_cell_size(&self, cols: usize, rows: usize, width_px: u32, height_px: u32) {
         if self
             .emulator
@@ -332,13 +307,10 @@ impl Terminal {
         self.emulator.clear();
     }
 
-    /// Read the active xterm modifyOtherKeys level without consuming damage.
     pub fn modify_other_keys(&self) -> Option<u8> {
         self.emulator.modify_other_keys()
     }
 
-    /// A counter that grows with every input and output, for telling whether
-    /// the terminal was used between two reads.
     pub fn activity_mark(&self) -> u64 {
         self.pty.activity_mark()
     }
@@ -349,19 +321,16 @@ impl Terminal {
         self.pty.idle_shell()
     }
 
-    /// Read host process exit state without consuming renderer damage.
     pub fn exited(&self) -> bool {
         self.pty.exited()
     }
 
-    /// See [`GridEmulator::snapshot_since`].
     pub fn snapshot_since(&self, scrolled_before: u64, budget: usize) -> TermSnapshot {
         let mut snapshot = self.emulator.snapshot_since(scrolled_before, budget);
         snapshot.title = self.label();
         snapshot
     }
 
-    /// See [`GridEmulator::peek_snapshot`].
     pub fn peek_snapshot(&self) -> TermSnapshot {
         let mut snapshot = self.emulator.peek_snapshot();
         snapshot.title = self.label();
@@ -394,9 +363,6 @@ mod tests {
         Terminal::spawn_command(std::env::temp_dir(), program, args, name).unwrap()
     }
 
-    /// The terminal's state once `predicate` holds, read again each time the
-    /// terminal reports a change. A program that exits without reaching it
-    /// fails the test: all of its output is in the grid by then.
     fn wait_until(terminal: &Terminal, predicate: impl Fn(&TermSnapshot) -> bool) -> TermSnapshot {
         let events = terminal.events();
         loop {
@@ -533,7 +499,6 @@ mod tests {
         terminal.write_input(b"continue\r".to_vec());
         wait_until(&terminal, |state| state.text().contains("moved"));
         let expected = std::fs::canonicalize("/tmp").unwrap();
-        // A change of directory is reported as a terminal change.
         let events = terminal.events();
         while terminal.working_directory() != expected {
             events.recv_blocking().expect("the terminal is open");

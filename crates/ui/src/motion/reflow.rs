@@ -28,12 +28,8 @@ use web_time::Instant;
 
 use super::keyed::FlipBounds;
 
-/// How long a part takes to glide from where a reflow found it to where it
-/// was laid out.
 const GLIDE: Duration = Duration::from_millis(200);
 
-/// A part's glide: the offset it was drawn at when the last reflow moved it,
-/// easing out to nothing from then.
 #[derive(Clone, Copy)]
 struct Glide {
     from: Point<Pixels>,
@@ -43,15 +39,11 @@ struct Glide {
 #[derive(Default)]
 struct State {
     bounds: FlipBounds,
-    /// The scope's width on the last frame it was laid out.
     width: Option<Pixels>,
-    /// The layout an owned scope was last drawn with.
     layout: Option<u64>,
     glides: HashMap<SharedString, Glide>,
 }
 
-/// A reflow scope's state kept by its owner rather than in the element tree;
-/// see [`ReflowState::scope`].
 #[derive(Clone, Default)]
 pub(crate) struct ReflowState(Rc<RefCell<State>>);
 
@@ -92,37 +84,23 @@ impl ReflowState {
     }
 }
 
-/// One layout whose parts glide when it reflows: made each frame by
-/// [`reflow`], its parts drawn through [`Reflow::part`] and the layout
-/// through [`Reflow::render`].
 #[derive(Clone)]
 pub(crate) struct Reflow {
     state: Rc<RefCell<State>>,
     frame: Rc<Frame>,
 }
 
-/// What the scope measured this frame, for its parts.
 #[derive(Default)]
 struct Frame {
     origin: Cell<Point<Pixels>>,
-    /// How much the scope's width changed this frame, when it did.
     resized: Cell<Option<Pixels>>,
-    /// Whether its owner changed the layout this frame.
     reflowed: Cell<bool>,
-    /// The layout an owned scope draws.
     layout: Cell<Option<u64>>,
-    /// Whether a change of the scope's width alone can make a reflow: the
-    /// scope was drawn last frame where it is drawn now, so the width it
-    /// measured then is this layout's.
     follows_width: Cell<bool>,
-    /// Whether parts are placed against the window rather than the scope.
     in_window: Cell<bool>,
-    /// Whether parts are measured by their top-right corner against the
-    /// scope's.
     at_end: Cell<bool>,
 }
 
-/// The reflow scope `id` of the view rendering it.
 pub(crate) fn reflow(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Reflow {
     let id = id.into();
     let state = window.use_keyed_state(super::child_id(&id, "reflow"), cx, |_, _| {
@@ -137,18 +115,11 @@ pub(crate) fn reflow(id: impl Into<ElementId>, window: &mut Window, cx: &mut App
 }
 
 impl Reflow {
-    /// Marks this frame as a reflow when `reflowed`, whatever the width did:
-    /// for an owner that chooses its layout from a width measured on an
-    /// earlier frame, so the new layout comes in on a frame the width does
-    /// not change. Every part it moved glides there.
     pub(crate) fn reflowed(self, reflowed: bool) -> Self {
         self.frame.reflowed.set(reflowed);
         self
     }
 
-    /// Measures the parts against the window rather than the scope: for an
-    /// overlay placed against the window, whose scope is wherever its host
-    /// happens to lay it out, and lays it out elsewhere in another layout.
     pub(crate) fn in_window(self) -> Self {
         self.frame.in_window.set(true);
         self
@@ -163,8 +134,6 @@ impl Reflow {
         self
     }
 
-    /// `child`, as the part `key` of this layout: a reflow that moves it
-    /// draws it, and hits it, where it was, gliding to where it is.
     pub(crate) fn part(&self, key: impl Into<SharedString>, child: impl IntoElement) -> AnyElement {
         Part {
             key: key.into(),
@@ -174,7 +143,6 @@ impl Reflow {
         .into_any_element()
     }
 
-    /// `layout` as the scope its parts are measured in.
     pub(crate) fn render(self, layout: impl IntoElement) -> AnyElement {
         Scope {
             reflow: self,
@@ -268,7 +236,6 @@ struct Part {
 }
 
 impl Part {
-    /// How far from its laid-out place to draw the part this frame.
     fn offset(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &App) -> Point<Pixels> {
         let frame = &self.reflow.frame;
         let mut state = self.reflow.state.borrow_mut();

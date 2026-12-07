@@ -56,20 +56,12 @@ fn local_device(data_dir: &std::path::Path) -> io::Result<Option<(EndpointId, De
 }
 
 pub const INVITATION_LIFETIME: Duration = Duration::from_secs(5 * 60);
-/// Wrong secrets an invitation survives; a cheap defence in depth behind
-/// 128 bits of entropy.
 pub const MAX_PAIRING_FAILURES: u8 = 5;
 
 pub struct HostConfig {
     pub host_name: String,
     pub data_dir: PathBuf,
-    /// Every Traverse instance this machine publishes to: the union of their
-    /// relays, and every one's lookup. Empty is none: no relay and no
-    /// wide-area lookup: devices reach the machine on the LAN (DNS-SD) or at
-    /// an address the user types.
     pub traverse: Vec<ManifestSource>,
-    /// Whether this host may pair devices at all. The user's persisted
-    /// pairing switch applies on top of it.
     pub pairing_enabled: bool,
     /// A fixed UDP port instead of a random one, so the invitation's port
     /// and firewall rules survive restarts.
@@ -88,13 +80,11 @@ impl Invitation {
         self.expires_at.saturating_duration_since(Instant::now())
     }
 
-    /// The `tcode://pair?…` link to scan or paste.
     pub fn url(&self) -> String {
         pair_url(&self.invite)
     }
 }
 
-/// One paired device, as shown by the hosting UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceInfo {
     pub id: String,
@@ -102,18 +92,13 @@ pub struct DeviceInfo {
     pub platform: Option<String>,
     pub created_unix: u64,
     pub access: DeviceAccess,
-    /// How the device reaches this machine while connected; `None` offline.
     pub live: Option<PathInfo>,
 }
 
-/// What invitations say about where this machine is at one moment. No IP
-/// address: see `docs/pair-link.md`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EndpointAddrSnapshot {
     pub id: String,
-    /// The home relay, once the endpoint has one.
     pub relay: Option<String>,
-    /// The bound UDP port.
     pub port: u16,
 }
 
@@ -147,52 +132,32 @@ struct Shared {
     /// Told the invitation in effect after every change; see
     /// [`TraverseHost::invitation_events`].
     listeners: Mutex<Vec<async_channel::Sender<Option<Invitation>>>>,
-    /// Ends the active invitation when its lifetime runs out.
     expiry: Mutex<Option<tokio::task::AbortHandle>>,
-    /// What invitations say about this machine's Traverse instances; see
-    /// [`PairInvite::traverse`].
     traverse: Vec<String>,
     /// One per source, in configured order: the manifest each has in hand
     /// and how its last fetch went.
     loaders: Vec<ManifestLoader>,
-    /// Whether this machine's record reads back from each pkarr URL.
     lookup_checks: Arc<live::LookupChecks>,
-    /// Told when a manifest fetch or a lookup check ends; with the
-    /// endpoint's own watchers it prompts a status event.
     status_changed: Arc<tokio::sync::Notify>,
-    /// See [`TraverseHost::traverse_events`].
     status_listeners: Mutex<Vec<async_channel::Sender<Vec<TraverseSourceStatus>>>>,
     allow_pairing: bool,
-    /// Where `traverse.json` lives; on a desktop also `device.json` and
-    /// `hosts.json`, which the group keeps current for the window.
     data_dir: PathBuf,
-    /// Prompts the group sync loop to dial every member now.
     group_wake: Arc<tokio::sync::Notify>,
-    /// Told when anything the hosting state is made of may have changed;
-    /// with the endpoint's address watcher it prompts a hosting event.
     hosting_changed: Arc<tokio::sync::Notify>,
-    /// See [`TraverseHost::hosting_events`].
     hosting_listeners: Mutex<Vec<async_channel::Sender<HostingState>>>,
-    /// The connections this machine made to the other machines of its
-    /// group, by machine id, kept for their next request.
     outbound: Mutex<HashMap<String, Connection>>,
-    /// The SSH server `ssh` streams reach, set up on the first one that
-    /// finds it can be.
     #[cfg(feature = "ssh")]
     ssh: Mutex<Option<crate::ssh::Server>>,
-    /// Everything this machine runs on the runtime, ended with it.
     tasks: Tasks,
 }
 
 pub struct TraverseHost {
     shared: Arc<Shared>,
     router: Router,
-    /// This machine's DNS-SD record, withdrawn with the host.
     advertisement: Option<lan::Advertisement>,
 }
 
 impl TraverseHost {
-    /// Bind the endpoint and start accepting connections.
     pub fn start(mux: HostMux, config: HostConfig) -> io::Result<TraverseHost> {
         let identity = HostIdentity::load_or_create(&config.data_dir, &config.host_name)?;
         let secret_key = identity.secret_key().clone();
@@ -230,8 +195,6 @@ impl TraverseHost {
                 });
             }
             let relays = union_relays(&manifests);
-            // An empty custom map keeps the relay transport, so relays can
-            // be inserted live; `Disabled` would have none to insert into.
             let relay_mode = if loaders.is_empty() {
                 RelayMode::Disabled
             } else {
@@ -258,8 +221,6 @@ impl TraverseHost {
             };
             let endpoint = match build(true)?.bind().await {
                 Ok(endpoint) => endpoint,
-                // A fixed port binds both families; fall back to IPv4 alone
-                // where IPv6 is unavailable.
                 Err(error) if config.bind_port.is_some() => {
                     log::debug!("dual-stack bind failed, trying IPv4 only: {error}");
                     build(false)?.bind().await.map_err(bind_error)?
@@ -304,9 +265,6 @@ impl TraverseHost {
                 tasks: Tasks::new(),
             });
             shared.observe_spaces(&shared.state.lock().unwrap());
-            // A fetched manifest is applied to the running endpoint, whether
-            // it refreshes the one in hand or is the first to arrive. The
-            // loop holds no reference that would keep a stopped host alive.
             for (index, loader) in shared.loaders.iter().enumerate() {
                 let weak = Arc::downgrade(&shared);
                 shared.tasks.spawn(loader.refresh_loop(move |manifest| {
@@ -361,7 +319,6 @@ impl TraverseHost {
         });
     }
 
-    /// The id, home relay and port invitations carry right now.
     pub fn addr(&self) -> EndpointAddrSnapshot {
         self.shared.snapshot()
     }
@@ -373,14 +330,10 @@ impl TraverseHost {
         self.shared.endpoint.addr().ip_addrs().copied().collect()
     }
 
-    /// Mint an invitation, replacing any active one.
     pub fn new_invitation(&self) -> Invitation {
         self.shared.mint()
     }
 
-    /// The active invitation and its remaining lifetime, carrying where the
-    /// machine is reachable right now: the endpoint may have found its
-    /// relay since the mint. `None` while pairing is disabled.
     pub fn invitation(&self) -> Option<(Invitation, Duration)> {
         let addr = self.shared.snapshot();
         let state = self.shared.state.lock().unwrap();
@@ -400,7 +353,6 @@ impl TraverseHost {
         self.shared.allow_pairing && self.shared.state.lock().unwrap().identity.pairing_enabled
     }
 
-    /// Paired devices, oldest first, with how each connected one reaches us.
     pub fn devices(&self) -> Vec<DeviceInfo> {
         self.shared.devices()
     }
@@ -500,7 +452,6 @@ impl TraverseHost {
         receiver
     }
 
-    /// Answer a hosting query from a client of any transport.
     pub fn hosting(&self, action: HostingAction) -> Result<HostingState, ProtocolError> {
         self.shared.hosting(action)
     }
@@ -526,7 +477,6 @@ impl TraverseHost {
     /// once (see the `tasks` module for why that needs waiting for).
     pub fn shutdown(self) {
         drop(self.advertisement);
-        // Ends every listener's stream, whatever still holds the host.
         self.shared.hosting_listeners.lock().unwrap().clear();
         let router = self.router;
         let tasks = self.shared.tasks.clone();
@@ -534,14 +484,10 @@ impl TraverseHost {
             let _ = router.shutdown().await;
             tasks.end().await;
         });
-        // The last handle on the endpoint and its connections, dropped off
-        // the runtime.
         drop(self.shared);
     }
 }
 
-/// The endpoint's bind failure, with the kind of the socket error under it,
-/// so a caller can tell a port another process holds from other failures.
 fn bind_error(error: impl std::error::Error + Send + Sync + 'static) -> io::Error {
     let kind = std::iter::successors(
         Some(&error as &(dyn std::error::Error + 'static)),
@@ -552,8 +498,6 @@ fn bind_error(error: impl std::error::Error + Send + Sync + 'static) -> io::Erro
     io::Error::new(kind, error)
 }
 
-/// The endpoint's UDP port: the IPv4 socket's, else the IPv6 one's. With
-/// [`HostConfig::bind_port`] both families share it.
 fn bound_port(endpoint: &Endpoint) -> Option<u16> {
     let bound = endpoint.bound_sockets();
     let v4 = bound.iter().find(|addr| addr.is_ipv4());
@@ -590,7 +534,6 @@ fn invite_traverse(sources: &[ManifestSource]) -> Vec<String> {
     }
 }
 
-/// A source as invitations and the hosting status name it.
 fn source_name(source: &ManifestSource) -> String {
     match source {
         ManifestSource::Official => TRAVERSE_OFFICIAL.to_owned(),
@@ -598,8 +541,6 @@ fn source_name(source: &ManifestSource) -> String {
     }
 }
 
-/// The shortest gap between two [`TraverseHost::traverse_events`]: a burst
-/// of changes is one event.
 pub const STATUS_COALESCE: Duration = Duration::from_secs(1);
 
 /// Tell the status listeners what changed: woken by a new network report,
@@ -638,14 +579,8 @@ async fn watch_status(shared: std::sync::Weak<Shared>) {
     }
 }
 
-/// The shortest gap between two [`TraverseHost::hosting_events`]: a pairing
-/// or a path change is a burst of changes, sent as one event.
 pub const HOSTING_COALESCE: Duration = Duration::from_millis(100);
 
-/// Whether two reads of the hosting state show the same thing. The
-/// invitation's countdown changes with every read, and the Traverse status
-/// with every network report; that has its own stream,
-/// [`TraverseHost::traverse_events`].
 pub(crate) fn same_hosting(a: &HostingState, b: &HostingState) -> bool {
     let HostingState {
         created_space_id: _,
@@ -708,8 +643,6 @@ async fn watch_hosting(shared: std::sync::Weak<Shared>) {
     }
 }
 
-/// Every source's relays in one map. A relay two sources list keeps the
-/// first source's configuration.
 fn union_relays(manifests: &[Option<Arc<Manifest>>]) -> RelayMap {
     let union = RelayMap::empty();
     for map in manifests
@@ -727,10 +660,6 @@ fn union_relays(manifests: &[Option<Arc<Manifest>>]) -> RelayMap {
 }
 
 impl Shared {
-    /// Put `manifest` in effect for the source at `index`, leaving the
-    /// others' as they are: the endpoint moves to the union of every
-    /// source's relays through `insert_relay`/`remove_relay`, and its
-    /// publishers and resolvers are rebuilt for every source.
     async fn apply_manifest(&self, index: usize, manifest: Arc<Manifest>) {
         log::info!("applying a Traverse manifest");
         let mut manifests = self.manifests.lock().await;
@@ -822,8 +751,6 @@ impl Shared {
             invitation: invitation.clone(),
             failures: 0,
         });
-        // The timer holds no reference that would keep a stopped host alive,
-        // and checks it is still ending the invitation it was set for.
         let shared = self.this.clone();
         let secret = invitation.invite.secret.clone();
         let expires_at = invitation.expires_at + Duration::from_millis(10);
@@ -862,8 +789,6 @@ impl Shared {
         self.hosting_changed.notify_one();
     }
 
-    /// Record a change to the allow list, the spaces or the group: transports
-    /// re-read principals by its revision, and hosting listeners hear of it.
     fn revise(&self, identity: &mut HostIdentity) {
         identity.policy_revision += 1;
         self.hosting_changed.notify_one();
@@ -1161,8 +1086,6 @@ impl Shared {
         Ok(created)
     }
 
-    /// Show the host every space's scope and policy as they stand, so what
-    /// a member's queued or running work may do follows a change at once.
     fn observe_spaces(&self, state: &State) {
         for space in &state.identity.spaces {
             self.mux.observe(Principal::Space {
@@ -1177,8 +1100,6 @@ impl Shared {
         }
     }
 
-    /// Who `remote` is on this machine: its device's access, under what this
-    /// machine lets its group's full-access devices do.
     fn principal(&self, remote: EndpointId) -> Result<Principal, HelloRejection> {
         let state = self.state.lock().unwrap();
         let device = state
@@ -1440,8 +1361,6 @@ impl Shared {
         }
     }
 
-    /// Record a full device this machine admitted as a member of its group,
-    /// made by this machine.
     fn introduce(&self, identity: &mut HostIdentity, id: &str) {
         let by = self.endpoint.id().to_string();
         let Some(group) = &mut identity.group else {
@@ -1463,10 +1382,6 @@ impl Shared {
         );
     }
 
-    /// Apply the group to the allow list and write it, or put `previous`
-    /// back and change nothing. Removed devices are disconnected; when the
-    /// group's machines change, full devices reconnect to learn them; and the
-    /// other members hear of any change to the group.
     fn commit(&self, state: &mut State, previous: HostIdentity) -> io::Result<()> {
         let local = match local_device(&self.data_dir) {
             Ok(device) => device.map(|(id, _)| id.to_string()),
@@ -1514,8 +1429,6 @@ impl Shared {
         if state.identity.group.as_ref().map(|group| &group.state) != group_before.as_ref() {
             self.group_wake.notify_one();
         }
-        // An invitation names the group it joins; one minted for another
-        // group, or none, would join nothing, so it gives way to a new one.
         if group_id(&state.identity) != group_id(&previous)
             && state
                 .invitation
@@ -1551,9 +1464,6 @@ impl Shared {
         }
     }
 
-    /// Admit a `tcode/1` connection if its peer is paired, registering it
-    /// under the same lock so a concurrent revocation either sees it or
-    /// refuses it, or if it is another member machine of the group.
     fn admit(&self, connection: &Connection) -> Option<Peer> {
         let remote = connection.remote_id();
         {
@@ -1583,8 +1493,6 @@ impl Shared {
         self.hosting_changed.notify_one();
     }
 
-    /// The hosting list shows what the device calls itself now. It is
-    /// already authenticated, so a failed write is not a reason to refuse.
     fn refresh_device(&self, remote: EndpointId, device: &DeviceClaim) {
         if !device.is_valid() {
             return;
@@ -1614,12 +1522,9 @@ impl Shared {
     }
 }
 
-/// How often the group is synced when nothing prompts it.
 const GROUP_SYNC_INTERVAL: Duration = Duration::from_secs(5 * 60);
-/// Budget for reaching another member and exchanging one line each way.
 const GROUP_DIAL_BUDGET: Duration = Duration::from_secs(20);
 
-/// Answers hosting queries from any thread; see [`TraverseHost::hosting_handle`].
 #[derive(Clone)]
 pub struct HostingHandle(Arc<Shared>);
 
@@ -1629,7 +1534,6 @@ impl HostingHandle {
     }
 }
 
-/// Where a connection reached its peer: its relay and direct addresses.
 struct Hints {
     relay: Option<String>,
     addrs: Vec<String>,
@@ -1653,7 +1557,6 @@ fn connection_hints(connection: &Connection) -> Hints {
     hints
 }
 
-/// What a machine's invitation names while the machine is in a group.
 fn group_id(identity: &HostIdentity) -> Option<String> {
     identity.group.as_ref().map(|group| group.state.id.clone())
 }
@@ -1670,13 +1573,9 @@ fn roster(identity: &HostIdentity, device: &str) -> Option<Roster> {
         .then(|| group.state.roster())
 }
 
-/// Who a `tcode/1` connection's peer is to this machine.
 enum Peer {
     Device,
-    /// Another member machine of the group, as it is named there.
-    Machine {
-        name: String,
-    },
+    Machine { name: String },
 }
 
 fn machine_labels(identity: &HostIdentity) -> Vec<(String, Option<String>)> {
@@ -1735,8 +1634,6 @@ fn rejection_error(reason: GroupRejection) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, message)
 }
 
-/// Run `future` to completion from a hosting query, which may come from the
-/// UI thread or from a task on the shared runtime.
 fn run_blocking<F: std::future::Future>(future: F) -> F::Output {
     match tokio::runtime::Handle::try_current() {
         Ok(handle) => tokio::task::block_in_place(|| handle.block_on(future)),
@@ -1805,7 +1702,6 @@ impl Shared {
         roster(&self.state.lock().unwrap().identity, &device.to_string())
     }
 
-    /// The other member machines, to sync with.
     fn peers(&self) -> Vec<GroupMachine> {
         let id = self.endpoint.id().to_string();
         let state = self.state.lock().unwrap();
@@ -1920,8 +1816,6 @@ impl Shared {
             GroupAction::Join { .. } | GroupAction::Leave => unreachable!(),
         }
         self.commit(&mut state, previous)?;
-        // A full device connected under the access it had: it reconnects
-        // under the new one.
         if access_changed {
             let full: Vec<String> = state
                 .identity
@@ -1935,20 +1829,15 @@ impl Shared {
             }
         }
         drop(state);
-        // This machine's own entry reports its switches to the others.
         if switched {
             self.group_wake.notify_one();
         }
-        // The members no longer sync with it, so it is told once now; if it
-        // is unreachable it learns from the next member it syncs with.
         if let Some(machine) = removed {
             self.tasks.spawn(self.clone().sync_with(machine));
         }
         Ok(())
     }
 
-    /// Bring every full-access device and the device sharing this data
-    /// directory into the group just created.
     fn bring_devices(&self, identity: &mut HostIdentity, local: Option<(EndpointId, DeviceClaim)>) {
         let full: Vec<String> = identity
             .devices
@@ -1973,9 +1862,6 @@ impl Shared {
         }
     }
 
-    /// Join the group of another member with its invitation: that machine
-    /// admits this one and every full-access device it brings, and answers
-    /// with the group.
     fn join_group(self: &Arc<Self>, link: &str, address: Option<&str>) -> io::Result<()> {
         let invalid =
             |message: &str| io::Error::new(io::ErrorKind::InvalidInput, message.to_owned());
@@ -2071,8 +1957,6 @@ impl Shared {
         self.commit(&mut state, previous)
     }
 
-    /// Tell the other members this machine is leaving, then forget the
-    /// group. Every device stays on the allow list, now as directly paired.
     fn leave_group(self: &Arc<Self>) -> io::Result<()> {
         let id = self.endpoint.id().to_string();
         let leaving = {
@@ -2091,8 +1975,6 @@ impl Shared {
             .filter(|machine| machine.id != id)
             .cloned()
             .collect();
-        // A member unreachable now learns of it from the next member it
-        // syncs with.
         run_blocking(async {
             let line = GroupLine::Sync { state: leaving };
             let tells: Vec<_> = peers
@@ -2132,7 +2014,6 @@ impl Shared {
         identity.group = None;
     }
 
-    /// Dial `id` on `tcode/group/1`, send `line` and read the answer.
     async fn dial_group(
         &self,
         id: &str,
@@ -2162,7 +2043,6 @@ impl Shared {
             .map_err(|_| timed_out("group exchange"))?
     }
 
-    /// Exchange states with one member and keep what outranks ours.
     async fn sync_with(self: Arc<Self>, peer: GroupMachine) {
         let Some(ours) = self
             .state
@@ -2191,9 +2071,6 @@ impl Shared {
         }
     }
 
-    /// Merge a member's state and the hints of the connection that carried
-    /// it. A state that removes this machine ends its membership as leaving
-    /// would.
     fn absorb(
         &self,
         state: &mut State,
@@ -2243,8 +2120,6 @@ impl Shared {
         }
     }
 
-    /// Bring this machine's own entry up to date with its name and routing
-    /// hints, so members dial it where it is.
     fn refresh_this_machine(&self) {
         let addr = self.snapshot();
         let mut state = self.state.lock().unwrap();
@@ -2282,8 +2157,6 @@ impl Shared {
         }
     }
 
-    /// Admit a machine presenting this machine's invitation, with the devices
-    /// it brings. A device the group removed stays removed.
     fn accept_join(
         &self,
         remote: &str,
@@ -2353,8 +2226,6 @@ impl Shared {
         }
     }
 
-    /// Answer a member's state with this machine's, merged. A machine the
-    /// group removed is told so and nothing it sends is taken.
     fn accept_sync(&self, remote: &str, theirs: GroupState, hints: Hints) -> GroupLine {
         let mut state = self.state.lock().unwrap();
         let Some(group) = &state.identity.group else {
@@ -2373,7 +2244,6 @@ impl Shared {
                     reason: GroupRejection::NotMember,
                 };
             }
-            // Its own removal is all a removed machine is told.
             Some(machine) if !machine.entry.is_member() => {
                 return GroupLine::Sync {
                     state: GroupState {
@@ -2402,9 +2272,6 @@ impl Shared {
     }
 }
 
-/// Keep the group in step with the other members: at start, whenever this
-/// machine's group changes, and every [`GROUP_SYNC_INTERVAL`] for members
-/// that were unreachable. Ends with the host.
 async fn group_sync_loop(shared: std::sync::Weak<Shared>, wake: Arc<tokio::sync::Notify>) {
     loop {
         tokio::select! {
@@ -2415,8 +2282,6 @@ async fn group_sync_loop(shared: std::sync::Weak<Shared>, wake: Arc<tokio::sync:
             return;
         };
         shared.refresh_this_machine();
-        // Each round holds a clone of `done`: the next wait starts once all
-        // of them have ended.
         let (done, rounds) = async_channel::bounded::<()>(1);
         for peer in shared.peers() {
             let (round, done) = (shared.clone().sync_with(peer), done.clone());
@@ -2491,8 +2356,6 @@ fn close_device(state: &mut State, id: &str, code: u32, reason: &[u8]) {
     }
 }
 
-/// A revocation the machine could not record, as the hosting query reports
-/// it: the device is still paired.
 pub(crate) fn revoke_error(error: io::Error) -> ProtocolError {
     ProtocolError {
         code: "revoke_failed".into(),
@@ -2502,9 +2365,6 @@ pub(crate) fn revoke_error(error: io::Error) -> ProtocolError {
     }
 }
 
-/// How `connection` is carried right now, judged by its selected path. A
-/// relay selected while a direct path is already open is a relay still
-/// waiting for that path to prove itself.
 pub(crate) fn path_info(connection: &Connection) -> PathInfo {
     let paths = connection.paths();
     let selected = paths
@@ -2536,8 +2396,6 @@ pub(crate) fn path_info(connection: &Connection) -> PathInfo {
     }
 }
 
-/// Whether a peer at `ip` was reached without crossing the internet:
-/// private, link-local or loopback addresses.
 fn on_own_network(ip: std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(ip) => ip.is_private() || ip.is_link_local() || ip.is_loopback(),
@@ -2706,7 +2564,6 @@ async fn serve_streams(
     let hello_done = Arc::new(AtomicBool::new(false));
     let principal = Arc::new(Mutex::new(None));
     let tunnels = Arc::new(AtomicUsize::new(0));
-    // The hosting list shows how each device is carried.
     let mut paths = connection.path_events();
     loop {
         let accepted = tokio::select! {
@@ -2737,7 +2594,6 @@ async fn serve_streams(
     }
 }
 
-/// Unregisters a connection when its accept task ends, however it ends.
 struct Release {
     shared: Arc<Shared>,
     connection: Connection,
@@ -2756,13 +2612,9 @@ struct StreamTask {
     hello_done: Arc<AtomicBool>,
     principal: Arc<Mutex<Option<Principal>>>,
     tunnels: Arc<AtomicUsize>,
-    /// The host as a member machine's connection reaches it; `None` on a
-    /// device's connection.
     machine: Option<Arc<MachineBridge>>,
 }
 
-/// One of the connection's [`wire::MAX_TUNNELS`] tunnel slots, held while a
-/// tunnel or an SSH connection is served.
 struct TunnelSlot(Arc<AtomicUsize>);
 
 impl TunnelSlot {
@@ -2782,8 +2634,6 @@ impl Drop for TunnelSlot {
 }
 
 impl StreamTask {
-    /// Whether this connection's device may open a stream its space's
-    /// policy gates with `allowed`; a full device always may.
     fn admit(
         &self,
         allowed: impl FnOnce(&tcode_protocol::SpacePolicy) -> bool,
@@ -2956,7 +2806,6 @@ impl StreamTask {
             }
         };
         let reader = async {
-            // Forwards hosting events while this device follows them.
             let mut _following: Option<Following> = None;
             while let Some(line) = reader.read_line(wire::MAX_LINE).await? {
                 if line.trim().is_empty() {
@@ -3078,7 +2927,6 @@ impl StreamTask {
 const VIEW_ONLY: &str = "this machine lets the group's other devices only view it";
 const MACHINE_STREAMS: &str = "a machine of the group opens only machine streams";
 
-/// A device's hosting subscription, ended with its stream.
 struct Following(tokio::task::AbortHandle);
 
 impl Drop for Following {
@@ -3236,10 +3084,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Several enabled sources: the endpoint dials the union of their relays
-    /// and publishes to and resolves through every one's pkarr URLs. A
-    /// source that does not answer at start is left out without holding
-    /// the others back.
     #[test]
     fn several_sources_serve_the_union_of_their_relays_and_every_lookup() {
         let dir = std::env::temp_dir().join(format!(

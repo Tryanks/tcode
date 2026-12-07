@@ -133,7 +133,6 @@ pub async fn list_models(
     .await
 }
 
-/// `{models: [{value, name, configOptions}]}`.
 fn catalog(listed: &Value) -> Vec<ModelSpec> {
     listed
         .get("models")
@@ -246,7 +245,6 @@ impl Dialect for Cursor {
         // common to resolve from PATH with confidence.
         let program = crate::resolve_binary(opts.binary_path.as_deref(), "cursor-agent")?;
         let mut args = Vec::new();
-        // approvalMode allowlist/auto-review require user config; no documented launch override exists.
         args.push("--force".to_string());
         args.extend(opts.extra_args.iter().cloned());
         args.push("acp".to_string());

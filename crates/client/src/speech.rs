@@ -57,7 +57,6 @@ pub trait SpeechSession {
 }
 
 pub trait SpeechRecognizer {
-    /// Answers from what the platform already knows: every render asks.
     fn is_available(&self, locale: &str) -> bool;
     /// Work that re-reads a permission the user can change outside Tcode, as
     /// in System Settings, for `is_available` to answer from afterwards. It
@@ -102,7 +101,6 @@ impl SpeechStatus {
 pub enum DictationEvent {
     Started,
     Revised(Revision),
-    /// The recognizer is done: the last revision's hypothesis is final.
     Final,
     Cancelled,
     Error(SpeechError),

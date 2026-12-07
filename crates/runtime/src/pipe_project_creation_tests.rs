@@ -74,7 +74,6 @@ fn create_new_project_creates_and_registers_a_host_directory() {
     }
     assert!(!root.join("home/TcodeProjects/nested").exists());
 
-    // Settings name the folder new projects go in, `~` being the host's home.
     link.command_blocking(Command::PatchSettings {
         patch: tcode_core::settings::SettingsPatch::NewProjectDir(Some("~/Work".into())),
     })
@@ -95,7 +94,6 @@ fn create_new_project_creates_and_registers_a_host_directory() {
     })
     .unwrap();
     assert!(root.join("home/Work/elsewhere").is_dir());
-    // A folder Add Project names takes the project instead, made as needed.
     link.command_blocking(Command::CreateNewProject {
         name: "chosen".into(),
         parent: Some("~/Given/".into()),
@@ -106,8 +104,6 @@ fn create_new_project_creates_and_registers_a_host_directory() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A root a client sends is read by the host's rules: `~` is the host's home
-/// and `..` folds, so every way of writing one folder names one project.
 #[test]
 fn create_project_reads_the_root_as_a_host_path() {
     let (host, root) = fixture(true);
@@ -308,7 +304,6 @@ fn uploads_land_in_the_scratch_directory_and_leave_with_their_thread() {
         remove_worktree: false,
     })
     .unwrap();
-    // The deletion is answered once the thread's uploads are gone.
     assert!(
         !today.join("uploads").join(&session_id).exists(),
         "the thread's uploads leave with it"
@@ -318,11 +313,6 @@ fn uploads_land_in_the_scratch_directory_and_leave_with_their_thread() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A project's new thread page is one draft while nothing is typed in it.
-/// Text makes it a draft of its own: the index lists it with that text off
-/// screen, the next new thread is another, and a restarted host still has
-/// it. Emptied, it is the new thread page again. Deleted, it comes back as
-/// it was when the deletion is taken back.
 #[test]
 fn a_draft_holding_text_is_kept_and_the_next_new_thread_is_another() {
     let root = std::env::temp_dir().join(format!("tcode-drafts-{}", uuid::Uuid::new_v4()));
@@ -448,7 +438,6 @@ fn a_draft_holding_text_is_kept_and_the_next_new_thread_is_another() {
     };
     delete();
     assert_eq!(listed(&link, &events), []);
-    // A deletion is taken back whole.
     link.command_blocking(Command::RestoreDraft {
         session_id: first.clone(),
     })

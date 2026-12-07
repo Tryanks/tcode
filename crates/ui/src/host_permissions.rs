@@ -11,7 +11,6 @@ use crate::{
     typography::TextRole as _, widgets::button::Button,
 };
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) struct HostPermissions {
@@ -19,8 +18,6 @@ pub(crate) struct HostPermissions {
     result: Option<Result<ComputerUsePermissions, String>>,
     request: Option<Task<()>>,
     connected: bool,
-    /// The panel's size-class motion: the window draws it under another
-    /// parent when it turns compact or wide.
     motion: crate::motion::owned::Owned,
     _connection: Subscription,
 }
@@ -77,7 +74,6 @@ impl HostPermissions {
 impl Render for HostPermissions {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = crate::window_seam::window_is_compact(window, cx);
-        // Checking, the grants, and a failure cross-fade as a check answers.
         let status = crate::motion::cross_fade(
             "host-permissions-status",
             (self.result.clone(), self.connected),
@@ -171,7 +167,6 @@ impl Render for HostPermissions {
             .disabled(!self.connected || self.request.is_some())
             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
             .w_full();
-        // A phone's button spans the row; turning, its width glides.
         let flip = crate::settings_rows::flip_row(&self.motion, "host-permissions", compact);
         let row = crate::material::group_row_stacked(cx)
             .text_body(compact, cx)

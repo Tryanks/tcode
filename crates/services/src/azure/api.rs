@@ -21,8 +21,6 @@ use tcode_core::{
 
 /// The API version every request names unless it names its own.
 pub(super) const VERSION: &str = "7.1";
-/// For resources Azure still versions as previews (statuses, labels, policy evaluations); a
-/// released resource takes it too.
 pub(super) const PREVIEW: &str = "7.1-preview.1";
 const DEADLINE: Duration = Duration::from_secs(60);
 /// The personal access token az's devops extension reads, which Tcode sends only to the
@@ -31,7 +29,6 @@ pub(super) const ENV_TOKEN: &str = "AZURE_DEVOPS_EXT_PAT";
 pub(super) const ENV_ORGANIZATION: &str = "AZURE_DEVOPS_ORG";
 /// Azure DevOps' resource id, which az mints an Entra token for.
 const RESOURCE: &str = "499b84ac-1321-427f-aa17-267ca6975798";
-/// The page size asked for.
 pub(super) const PAGE_LIMIT: usize = 100;
 
 pub(super) fn error(kind: ForgeErrorKind, description: impl Into<String>) -> ForgeError {
@@ -43,7 +40,6 @@ pub(super) fn error(kind: ForgeErrorKind, description: impl Into<String>) -> For
 
 #[derive(Clone)]
 pub(super) struct Credential {
-    /// The Authorization header's value.
     authorization: String,
     verification: String,
     pub(super) source: CredentialSource,
@@ -73,7 +69,6 @@ impl Credential {
         })
     }
 
-    /// Opaque, and different for each credential.
     pub(super) fn fingerprint(&self) -> String {
         use sha2::Digest as _;
         let digest = sha2::Sha256::digest(self.authorization.as_bytes());
@@ -114,8 +109,6 @@ pub(super) struct Request<'a> {
     pub(super) operation: &'static str,
     /// A write goes only with a credential.
     pub(super) write: bool,
-    /// The most of a body read; a longer one is cut and marked truncated. `None` reads it
-    /// whole.
     pub(super) limit: Option<usize>,
 }
 
@@ -163,7 +156,6 @@ pub(super) struct Api {
     /// az's token, which is its signed-in account's for every organization.
     az: Mutex<Option<Cached<TokenRead>>>,
     rate_limits: Mutex<crate::forge::RateLimits>,
-    /// The account each credential reads as, by fingerprint, for a few minutes.
     viewers: Mutex<HashMap<String, Cached<Value>>>,
 }
 
@@ -205,7 +197,6 @@ impl Api {
     /// is the one `AZURE_DEVOPS_ORG` names, then az's signed-in account. `None` reads
     /// anonymously. One organization's token never goes to another.
     pub(super) fn credential(&self, authority: &str) -> Result<Option<Credential>, ForgeError> {
-        // Every request asks for its credential first, so no other authority is ever reached.
         if HostKind::Azure.authority(authority).as_deref() != Ok(authority) {
             return Err(error(
                 ForgeErrorKind::InvalidInput,
@@ -249,7 +240,6 @@ impl Api {
         matches!(self.store.token(HostKind::Azure, authority), Ok(Some(_)))
     }
 
-    /// What the organization's last answer to `credential` says: its account, and any problem.
     pub(super) fn assessed(
         &self,
         authority: &str,
@@ -264,7 +254,6 @@ impl Api {
         )
     }
 
-    /// Whose the credential is in the organization: its connection data's signed-in user.
     fn whose_credential(&self, authority: &str, credential: &Credential) -> account::Whose {
         let answer = account::ask(
             &self.agent,
@@ -312,8 +301,6 @@ impl Api {
         }
     }
 
-    /// The organization `AZURE_DEVOPS_EXT_PAT` is for, when both variables are set: by name, as
-    /// `dev.azure.com/{organization}`, or as its URL.
     pub(super) fn environment_host(&self) -> Option<String> {
         self.environment.get(ENV_TOKEN)?;
         HostKind::Azure
@@ -390,8 +377,6 @@ impl Api {
         token
     }
 
-    /// The account the credential reads the organization as: `authenticatedUser` of its
-    /// connection data. `None` anonymously.
     pub(super) fn viewer(&self, authority: &str) -> Result<Option<Value>, ForgeError> {
         let Some(credential) = self.credential(authority)? else {
             return Ok(None);
@@ -546,7 +531,6 @@ impl Api {
                 "Azure DevOps request failed (rate limited)",
             ));
         }
-        // A 203 is Azure's sign-in page served in place of the answer.
         if (200..300).contains(&status) && status != 203 {
             self.rate_limits
                 .lock()
@@ -565,7 +549,6 @@ impl Api {
             return Ok(Response { body, truncated });
         }
         Err(match status {
-            // Anonymously, a resource a public project keeps to its members asks for a sign-in.
             203 | 300..=399 | 401 if credential.is_none() => error(
                 ForgeErrorKind::NoCredential,
                 "Azure DevOps request needs a sign-in",
@@ -604,7 +587,6 @@ impl Api {
         })
     }
 
-    /// An attachment on the organization, read with its credential.
     pub(super) fn media(
         &self,
         authority: &str,
@@ -626,7 +608,6 @@ impl Api {
     }
 }
 
-/// Azure's words for a refusal: its `message`, or a body that is not JSON as it came.
 pub(super) fn messages(body: &[u8]) -> Vec<String> {
     match serde_json::from_slice::<Value>(body) {
         Ok(value) => value["message"]

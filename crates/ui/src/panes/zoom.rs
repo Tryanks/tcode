@@ -1,5 +1,3 @@
-//! A pane zoomed over the chat column.
-
 use gpui::{
     AnyElement, App, Bounds, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Styled as _, Window, div, point, px,
@@ -9,7 +7,6 @@ use gpui_base::motion::Interpolate as _;
 
 use super::ThreadPanel;
 
-/// How long a zoomed pane takes to grow over the column, and to shrink back.
 const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// The pane zoomed over the whole chat column: it grows out of its slot until
@@ -45,34 +42,25 @@ struct Zoomed {
     /// Zoomed in, or on its way in; otherwise on its way back to its slot.
     zoomed: bool,
     generation: u64,
-    /// How far it has grown out of its slot, as last sampled.
     progress: f32,
-    /// The focus trap it is drawn in.
     trap: FocusHandle,
 }
 
-/// How a zoom of the column leaves one pane.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PaneZoom {
-    /// The pane is drawn over the column, its slot holding a placeholder.
     pub(crate) overlaid: bool,
-    /// Another pane is drawn over this one.
     pub(crate) beneath: bool,
 }
 
 impl Zoom {
-    /// The pane drawn over the column: zooming in, zoomed, or on its way
-    /// back into its slot.
     pub(crate) fn pane(&self) -> Option<&Entity<ThreadPanel>> {
         self.current.as_ref().map(|zoomed| &zoomed.pane)
     }
 
-    /// Whether a pane is zoomed in, or on its way in.
     pub(crate) fn is_zoomed(&self) -> bool {
         self.current.as_ref().is_some_and(|zoomed| zoomed.zoomed)
     }
 
-    /// How a zoom leaves `pane` now.
     pub(crate) fn of(&self, pane: &Entity<ThreadPanel>) -> PaneZoom {
         PaneZoom {
             overlaid: self.pane() == Some(pane),
@@ -80,8 +68,6 @@ impl Zoom {
         }
     }
 
-    /// Zoom `pane` in from its slot, taking any other pane drawn over the
-    /// column back into its slot at once.
     pub(crate) fn zoom_in(&mut self, pane: Entity<ThreadPanel>, cx: &App) {
         self.generation += 1;
         self.current = Some(Zoomed {
@@ -93,27 +79,22 @@ impl Zoom {
         });
     }
 
-    /// Turn the zoom the other way from where it is.
     pub(crate) fn toggle(&mut self) {
         if let Some(zoomed) = &mut self.current {
             zoomed.zoomed = !zoomed.zoomed;
         }
     }
 
-    /// Take the zoomed pane back into its slot.
     pub(crate) fn zoom_out(&mut self) {
         if let Some(zoomed) = &mut self.current {
             zoomed.zoomed = false;
         }
     }
 
-    /// Put the pane back in its slot now.
     pub(crate) fn land(&mut self) {
         self.current = None;
     }
 
-    /// This frame of the zoom. Once the pane is back in its slot nothing is
-    /// drawn over the column any more.
     pub(crate) fn sample(&mut self, window: &mut Window, cx: &mut App) {
         let Some(zoomed) = &mut self.current else {
             return;
@@ -132,10 +113,6 @@ impl Zoom {
         }
     }
 
-    /// What is drawn over the column painted at `area`: a shield over the
-    /// panes beneath, and the zoomed pane at its progress from the slot it was
-    /// last laid out in to the whole column, laid out at the column's size and
-    /// place, so the growing pane uncovers its content rather than moving it.
     pub(crate) fn render(&self, area: Bounds<Pixels>, cx: &App) -> Option<AnyElement> {
         let zoomed = self.current.as_ref()?;
         let slot = zoomed.pane.read(cx).slot();
@@ -156,14 +133,9 @@ impl Zoom {
                         .w(at.size.width)
                         .h(at.size.height)
                         .overflow_hidden()
-                        // The column's paper lets the canvas through; over
-                        // other panes it would let them through, so it is
-                        // laid on the opaque canvas here.
                         .bg(crate::material::opaque_canvas(cx)
                             .blend(crate::material::content_surface(cx)))
                         .shadow_sm()
-                        // The content stays where the column puts it while
-                        // the pane grows over it or shrinks off it.
                         .child(
                             div()
                                 .absolute()

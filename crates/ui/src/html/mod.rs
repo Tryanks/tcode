@@ -42,26 +42,16 @@ use text::Selecting;
 use crate::markdown::selection::{Membership, PaintedRuns, SelectionDocument};
 use crate::theme::ActiveTheme as _;
 
-/// The key context of a visual whose text is selected, for Select All.
 pub(crate) const CONTEXT: &str = "HtmlView";
 
-/// Cached parsed state and async media slots for one HTML visual.
-///
-/// Setting the same text again is a no-op, and the styles are computed once
-/// for a theme and the media queries a width answers, so scrolling and
-/// repaints neither parse nor cascade.
 pub struct HtmlState {
     source: Arc<str>,
     doc: Rc<Document>,
     sheet: Stylesheet,
     media: MediaSlots,
     computed: Option<Rc<Computed>>,
-    /// The document the page's text is selected in, and the focus the page
-    /// takes when a selection starts in it.
     selection: Option<(Membership, FocusHandle)>,
-    /// The runs of text painted last frame, which selection ends hit-test.
     runs: PaintedRuns,
-    /// The text the page drew last, which its runs are positions in.
     text: Option<Rc<PageText>>,
 }
 
@@ -82,7 +72,6 @@ impl HtmlState {
         }
     }
 
-    /// Whether the page's text is entry `entry` of `document`'s selection.
     pub(crate) fn is_selection_entry(
         &self,
         document: &Entity<SelectionDocument>,
@@ -93,7 +82,6 @@ impl HtmlState {
             .is_some_and(|(m, _)| m.document == *document && m.entry == entry)
     }
 
-    /// Make the page's text entry `entry` of `document`'s selection.
     pub(crate) fn set_selection_entry(
         &mut self,
         document: &Entity<SelectionDocument>,
@@ -122,8 +110,6 @@ impl HtmlState {
         })
     }
 
-    /// The text the page draws: as it was last drawn, or for a page not
-    /// drawn yet, as it would be at `viewport_width`.
     pub(crate) fn page_text(&self, viewport_width: f32, cx: &App) -> Rc<PageText> {
         if let Some(text) = &self.text {
             return text.clone();
@@ -163,8 +149,6 @@ impl HtmlState {
         computed
     }
 
-    /// Hold the drawings the frame used, start those it had none of, and let
-    /// go of the rest: those of a theme or a size no longer shown.
     fn settle(&mut self, frame: Frame, cx: &mut Context<Self>) {
         self.media.retain(&frame.used);
         let Some(computed) = self.computed.clone() else {
@@ -199,8 +183,6 @@ impl HtmlState {
     }
 }
 
-/// What a page drawn `viewport_width` wide under `theme` answers its media
-/// queries with.
 fn media_env(theme: &Palette, viewport_width: f32) -> MediaEnv {
     MediaEnv {
         dark: theme.dark,
@@ -208,26 +190,21 @@ fn media_env(theme: &Palette, viewport_width: f32) -> MediaEnv {
     }
 }
 
-/// A document's styles under one theme and one answer to its media queries.
 struct Computed {
     theme: Palette,
     conditions: Vec<bool>,
     root: ComputedStyle,
-    /// By node; `None` for text and for what is inside an element not drawn.
     styles: Vec<Option<ComputedStyle>>,
     before: HashMap<NodeId, ComputedStyle>,
     after: HashMap<NodeId, ComputedStyle>,
     pictures: HashMap<NodeId, PictureOf>,
-    /// The `<symbol>`s of the page's `<svg>`s, which any of them may draw.
     symbols: Vec<(String, String)>,
     /// For a grid or a table, the width of the widest item of each of its
     /// columns; `None` until [`render::measure`] has found them.
     measures: RefCell<Option<HashMap<NodeId, Rc<[f32]>>>>,
-    /// The cascade's [`Budget`] ran out, or a value was drawn at a limit.
     left_out: bool,
 }
 
-/// The picture an `<svg>` or an `<img>` draws.
 enum PictureOf {
     Svg { content: u64, natural: Size<f32> },
     SvgTooLong,
@@ -339,7 +316,6 @@ impl Computed {
         self.styles.get(id)?.as_ref()
     }
 
-    /// The style of an element that is drawn.
     fn shown(&self, id: NodeId) -> Option<&ComputedStyle> {
         self.style(id)
             .filter(|style| style.display != DisplayKind::None)
@@ -368,9 +344,6 @@ impl Computed {
         self.pictures.get(&id)
     }
 
-    /// The text the `<svg>` at `node` is drawn from. It is as long as the
-    /// `<svg>` and the page's stylesheets together, so it is made again when
-    /// a drawing is wanted and not kept for each `<svg>` between.
     fn prepare_svg(&self, doc: &Document, node: NodeId) -> Option<svg::PreparedSvg> {
         let style = self.style(node)?;
         let raw = doc.element(node)?.raw_svg.as_deref()?;
@@ -382,9 +355,6 @@ impl Computed {
     }
 }
 
-/// The page's stylesheets as the `<svg>`s of one scope of custom properties
-/// and one text colour take them: the same text for nearly every `<svg>` of
-/// a page, resolved once.
 struct PageCss {
     vars: Rc<css::Vars>,
     color: gpui::Hsla,
@@ -429,8 +399,6 @@ impl HtmlView {
         }
     }
 
-    /// Supply the available content width in logical pixels for responsive
-    /// `@media (max-width/min-width)`, `auto-fit` grids, and SVG fitting.
     pub fn viewport_width(mut self, width: f32) -> Self {
         self.viewport_width = Some(width);
         self
@@ -513,14 +481,12 @@ pub(crate) mod tests {
         div, point, px,
     };
 
-    /// A visual as the chat's card hosts it.
     pub(super) struct Host {
         pub(super) state: Entity<HtmlState>,
     }
 
     impl Render for Host {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            // The root view fills its window; the visual is as tall as it is.
             div().flex().flex_col().items_start().child(
                 div()
                     .w(px(640.0))
@@ -530,7 +496,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// `html` shown, with every picture it waits for drawn.
     pub(super) fn show<'a>(
         html: &str,
         cx: &'a mut TestAppContext,
@@ -699,7 +664,6 @@ pub(crate) mod tests {
             let bounds = drawn(html, &mut cx);
             assert_eq!(bounds.size.height, px(0.0), "{html} draws something");
         }
-        // The same measure sees what is drawn.
         assert!(drawn("<p>text</p>", cx).size.height > px(0.0));
     }
 
@@ -769,12 +733,9 @@ pub(crate) mod tests {
         let line = drawn(&narrow("1"), &mut cx.new_app()).size.height;
         let word = drawn(&narrow("100%"), &mut cx.new_app()).size.height;
         assert_eq!(word, line);
-        // The same measure sees a line broken where it may be.
         assert!(drawn(&narrow("1 0 0 %"), cx).size.height > line);
     }
 
-    /// Three boxes that fit on one line of a box 600 pixels wide and wrap in
-    /// a narrower one, so the height says which the box was.
     const ROW: &str = r#"<div style="display:flex;flex-wrap:wrap"><i style="flex:none;width:200px;height:10px"></i><i style="flex:none;width:200px;height:10px"></i><i style="flex:none;width:200px;height:10px"></i></div>"#;
 
     #[gpui::test]
@@ -783,8 +744,6 @@ pub(crate) mod tests {
         let html = format!(
             r#"<div style="display:grid;grid-template-columns:auto 1fr">{label}{ROW}{label}<p style="margin:0;height:10px"></p></div>"#
         );
-        // The view is 640 wide: a first track of the 20 pixels it holds
-        // leaves the row its 600, and both rows of the grid are one high.
         assert_eq!(drawn(&html, cx).size.height, px(20.0));
     }
 
@@ -795,7 +754,6 @@ pub(crate) mod tests {
                <table style="width:100%"><tr><th style="width:20px"></th><th></th></tr>
                <tr><td></td><td>{ROW}</td></tr></table>"#
         );
-        // The width the head gives the first column is the second row's too.
         assert_eq!(drawn(&html, cx).size.height, px(10.0));
     }
 
@@ -817,7 +775,6 @@ pub(crate) mod tests {
         let badge = r#"<span style="display:inline-block;width:60px;height:10px"></span>"#;
         let inline = format!(r#"<div style="width:100px">{badge} {words}</div>"#);
         assert!(drawn(&inline, &mut cx.new_app()).size.height >= line * 3.0);
-        // As an item of a row, as a label beside its icon is.
         let icon = r#"<i style="flex:none;width:60px;height:10px"></i>"#;
         let item = format!(r#"<div style="display:flex;width:100px">{icon}{words}</div>"#);
         assert!(drawn(&item, cx).size.height >= line * 3.0);

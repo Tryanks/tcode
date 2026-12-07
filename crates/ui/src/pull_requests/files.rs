@@ -47,16 +47,13 @@ use crate::{
     },
 };
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// A Files view toggle; the phone's overflow menu addresses them by action.
@@ -69,11 +66,9 @@ enum FilesOption {
     Invisibles,
     CollapseAll,
     ExpandAll,
-    /// The phone's way to the Review sheet.
     Review,
 }
 
-/// How a file's viewed mark reads to the account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Viewed {
     Marked,
@@ -82,12 +77,9 @@ enum Viewed {
     Unknown,
 }
 
-/// The file column's width beside the diff.
 const FILE_COLUMN_WIDTH: gpui::Pixels = px(280.);
-/// A column of files beside the diff once it has this much room.
 const FILE_COLUMN_MIN_WIDTH: f32 = 720.;
 
-/// A row of the card of comments the diff does not draw.
 #[derive(Clone, PartialEq)]
 pub(super) enum OffDiffRow {
     Pending(tcode_core::pull_request::PullRequestReviewDraftComment),
@@ -146,7 +138,6 @@ impl PullRequestView {
             .collect()
     }
 
-    /// Renders the files the host answered with, once per head, page and option change.
     fn ensure_list(&mut self, cx: &mut Context<Self>) {
         let dark = cx.theme().mode.is_dark();
         let (ignore_ws, show_invisibles) = (self.ignore_ws, self.show_invisibles);
@@ -240,8 +231,6 @@ impl PullRequestView {
         self.files_of()?.iter().position(|file| file.path == path)
     }
 
-    /// Reads the file's text at the head and reverse-applies the patch to it for the base
-    /// side, which is the merge base the hunks were cut against, not the base branch's tip.
     fn read_text(&mut self, file: usize, cx: &mut Context<Self>) {
         let Some(head) = self.head() else { return };
         let Some(entry) = self.files_of().and_then(|files| files.get(file)).cloned() else {
@@ -253,7 +242,6 @@ impl PullRequestView {
             _ => String::new(),
         };
         let Some(page) = self.page_mut() else { return };
-        // A deleted file has no head side; its whole base side is the patch.
         if entry.kind == FileChangeKind::Delete {
             let state = match reconstruct_from_text(String::new(), &patch) {
                 Some((old, new)) => TextState::Loaded { old, new },
@@ -313,7 +301,6 @@ impl PullRequestView {
         );
     }
 
-    /// Redraws a file once its text arrived, then applies the expansion that asked for it.
     fn apply_text(&mut self, cx: &mut Context<Self>) {
         let (theme, colors, whitespace) = baked_colours(cx);
         let (ignore_ws, show_invisibles) = (self.ignore_ws, self.show_invisibles);
@@ -367,7 +354,6 @@ impl PullRequestView {
         let Some(page) = self.page_mut() else { return };
         page.viewed_marks.insert(path.clone(), viewed);
         page.viewed_batch.insert(path.clone(), viewed);
-        // Marking collapses a file and unmarking opens it; the reader's own choice yields.
         page.files_view.collapsed.remove(&path);
         if page.viewed_flush.is_none() {
             page.viewed_flush = Some(cx.spawn_in(window, async move |this, cx| {
@@ -380,7 +366,6 @@ impl PullRequestView {
         cx.notify();
     }
 
-    /// Sends the marks pressed within one beat, one command per direction.
     fn flush_viewed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((session, key)) = self.current.clone() else {
             return;
@@ -430,7 +415,6 @@ impl PullRequestView {
                             cx,
                         );
                     }
-                    // The host dropped its viewed read; read the marks it now holds.
                     page.viewed.expires_at = 0;
                     cx.notify();
                 });
@@ -524,7 +508,6 @@ impl PullRequestView {
         cx.notify();
     }
 
-    /// Threads drawn on the diff: current anchors on a file whose lines are drawn.
     fn inline_threads(&self) -> Vec<&PullRequestReviewThread> {
         let (Some(page), Some(head)) = (self.page(), self.head()) else {
             return Vec::new();
@@ -558,8 +541,6 @@ impl PullRequestView {
             .collect()
     }
 
-    /// The card of comments not drawn on a diff line, which folds in with its first and out
-    /// with its last, holding its label and rows as it leaves.
     fn off_diff(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let card = self.off_diff_card(cx);
         let open = self.page()?.files_view.off_diff_open;
@@ -612,8 +593,6 @@ impl PullRequestView {
         Some((label, rows))
     }
 
-    /// A review thread's row in the card of comments not drawn on a diff line; the pointer over
-    /// it fills it gradually.
     fn off_diff_thread_row(
         &self,
         thread: &PullRequestReviewThread,
@@ -695,8 +674,6 @@ impl PullRequestView {
         let (label, rows) = kept.value.clone();
         let muted = cx.theme().muted_foreground;
         let xs = cx.theme().tokens.typography.xs;
-        // A comment the diff comes to draw, or one written off it, folds out of or into the
-        // card, and the rows below it move up or down as it does.
         let rows = rows.into_iter().map(|row| {
             let key = match &row {
                 OffDiffRow::Pending(comment) => format!("pending-{}", comment.id),
@@ -715,8 +692,6 @@ impl PullRequestView {
                 OffDiffRow::Thread(thread) => self.off_diff_thread_row(thread, window, cx),
             },
         );
-        // `card` insets its content, and these rows are full-bleed hover targets that
-        // carry the card inset themselves (`card_header_row`).
         let card = v_flex()
             .flex_none()
             .mx_2()
@@ -836,7 +811,6 @@ impl PullRequestView {
         ))
     }
 
-    /// "%{count} files", with a "+" while pages remain.
     fn count_label(&self) -> String {
         let files = self.page().and_then(|page| page.files.data.as_ref());
         let count = files.map_or(0, |files| files.files.len());
@@ -861,7 +835,6 @@ impl PullRequestView {
         let files = page.and_then(|page| page.files.data.as_ref());
         let count_label = self.count_label();
         let viewed_counter = files.map(|files| {
-            // Marks GitHub reports for files not paged in yet count too, out of every file.
             let mut paths: std::collections::HashSet<&str> = page
                 .and_then(|page| page.viewed.data.as_ref())
                 .into_iter()
@@ -910,7 +883,6 @@ impl PullRequestView {
                 ),
             }
             .into_owned();
-            // The host keeps no marks Tcode can read, so the ones shown are Tcode's own.
             if host_marks == Some(false) {
                 counter.push_str(" · ");
                 counter.push_str(&crate::tr!("pull_requests.files.viewed_owner_tcode"));
@@ -1104,7 +1076,6 @@ impl PullRequestView {
             .collect()
     }
 
-    /// The files as a virtual list, so a three-thousand-file pull request lays out one screen.
     fn file_list(
         &self,
         id: &'static str,
@@ -1153,7 +1124,6 @@ impl PullRequestView {
             .as_ref()
             .map(|previous| format!("{previous} → {}", file.path))
             .unwrap_or_else(|| file.path.clone());
-        // The fill follows the scroll from one file to the next, gliding.
         material::selectable_row_gliding(
             material::accessible_clickable(
                 h_flex(),
@@ -1172,7 +1142,6 @@ impl PullRequestView {
         .text_token(&cx.theme().tokens.typography.xs)
         .cursor_pointer()
         .child(Icon::new(IconName::File).text_color(kind_rail(file.kind, cx).unwrap_or(muted)))
-        // gpui-base has no start truncation: the directory gives way first, then the name.
         .child(
             h_flex()
                 .flex_1()
@@ -1356,7 +1325,6 @@ impl PullRequestView {
             )
             .into_any_element();
         }
-        // The next page is read as the reader nears the end of what is drawn.
         let split = self.split(cx);
         let wrap = self.wrap(cx);
         let near_end = page
@@ -1415,7 +1383,6 @@ impl PullRequestView {
             || page.files_view.page_error.is_some())
         .then(|| page.files_view.page_error.is_some());
         let listed = page.files_view.list.is_some();
-        // The footer comes and goes, and its loading and failed lines cross-fade.
         let footer =
             crate::motion::shown("pr-files-footer", footer, SHOW, window, cx).map(|kept| {
                 let failed = kept.value;
@@ -1495,8 +1462,6 @@ impl PullRequestView {
             )
             .children(footer);
         let review_bar = self.review_bar(window, cx);
-        // The file column widens in beside the diff and narrows away, laid out at its own width
-        // and clipped meanwhile, so its rows do not reflow; one on its way out takes no input.
         let column = self.motion.transition(
             "file-column",
             if wide { 1f32 } else { 0. },
@@ -1567,8 +1532,6 @@ impl PullRequestView {
             PullRequestPatch::Hunks(_) => return div().into_any_element(),
         };
         let url = entry.url.clone();
-        // A file with no patch keeps a block about a short hunk's height in the list; no
-        // owner carries a placeholder height.
         material::card(cx)
             .flex_row()
             .min_w_full()
@@ -1730,7 +1693,6 @@ impl DiffListHost for PullRequestView {
                         "pull_requests.files.changed_since_viewed"
                     ))))
                 })
-                // Out of flow, so an absent note takes no gap in the header.
                 .unwrap_or_else(|| div().absolute().into_any_element())
             })
             .into_any_element(),
@@ -1882,8 +1844,6 @@ fn render(
     rendered
 }
 
-/// The viewed box once the host says whether the file was viewed, faded in over the
-/// question mark that held its place.
 fn settle_viewed(file: usize, known: bool, cell: AnyElement, cx: &App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     crate::motion::Sampled::new(move |window, cx| {

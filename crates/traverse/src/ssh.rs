@@ -37,7 +37,6 @@ pub(crate) struct Server {
 }
 
 impl Server {
-    /// The server with this machine's host key, created on first use.
     pub(crate) fn load(data_dir: &Path) -> io::Result<Self> {
         let key = host_key(&data_dir.join(HOST_KEY_FILE))?;
         Ok(Self {
@@ -117,8 +116,6 @@ fn host_key(path: &Path) -> io::Result<PrivateKey> {
     }
 }
 
-/// One SSH connection. Each session channel runs on a task of its own; the
-/// requests the client wants answered are answered here.
 struct Connection;
 
 impl server::Handler for Connection {
@@ -218,7 +215,6 @@ impl server::Handler for Connection {
     }
 }
 
-/// What a session channel was asked to run.
 enum Start {
     Command(String),
     Shell,
@@ -254,7 +250,6 @@ impl PtySize {
     }
 }
 
-/// How a program ended, as the client is told.
 enum Exit {
     Status(u32),
     // Only Unix processes end by a signal.
@@ -263,7 +258,6 @@ enum Exit {
         signal: Sig,
         core_dumped: bool,
     },
-    /// Ended without a status the platform reports.
     Unknown,
 }
 
@@ -332,15 +326,12 @@ async fn run_channel(channel: Channel<Msg>, handle: server::Handle) {
             None => run_pipes(&mut input, &reply, start, setup, &home).await,
         },
     };
-    // Not ended: the client closed the channel, which russh already
-    // answered.
     if ended {
         let _ = output.eof().await;
         let _ = output.close().await;
     }
 }
 
-/// Where a channel's exit is told.
 struct Reply<'a> {
     output: &'a ChannelWriteHalf<Msg>,
     handle: &'a server::Handle,
@@ -348,7 +339,6 @@ struct Reply<'a> {
 }
 
 impl Reply<'_> {
-    /// Tell the client how the program ended; always `true`.
     async fn exit(&self, exit: Exit) -> bool {
         match exit {
             Exit::Status(status) => {
@@ -369,15 +359,12 @@ impl Reply<'_> {
     }
 }
 
-/// The user's shell running `command` the way OpenSSH's server runs it.
 fn shell_command(command: &str) -> std::process::Command {
     let (shell, _) = term::user_shell();
     let mut process = tcode_services::process::command(&shell);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
-        // cmd.exe parses its own command line, so the client's command goes
-        // through verbatim, as Win32-OpenSSH passes it.
         let flag = if is_cmd(&shell) { "/c" } else { "-c" };
         process.raw_arg(format!("{flag} {command}"));
     }
@@ -393,7 +380,6 @@ fn is_cmd(shell: &str) -> bool {
         .is_some_and(|stem| stem.eq_ignore_ascii_case("cmd"))
 }
 
-/// The program and arguments a pseudoterminal session starts.
 fn pty_program(start: &Start) -> (String, Vec<String>) {
     match start {
         Start::Command(command) => {
@@ -419,10 +405,6 @@ fn pty_program(start: &Start) -> (String, Vec<String>) {
     }
 }
 
-/// Run a session's program on pipes; `false` when the client closed the
-/// channel first. The exit goes out once the program ends, as sshd sends it,
-/// even while something it left behind keeps its output open; the channel
-/// ends with that output.
 async fn run_pipes(
     input: &mut ChannelReadHalf,
     reply: &Reply<'_>,

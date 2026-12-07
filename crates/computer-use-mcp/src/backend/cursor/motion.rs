@@ -63,8 +63,6 @@ impl Fade {
         Self { progress: 0.0 }
     }
 
-    /// Advances by one frame toward `shown`; returns whether it is still
-    /// changing.
     pub(crate) fn step(&mut self, step: Duration, shown: bool) -> bool {
         self.progress = if shown {
             (self.progress + step.as_secs_f64() / FADE_IN.as_secs_f64()).min(1.0)
@@ -82,8 +80,6 @@ impl Fade {
 
 #[derive(Clone, Copy)]
 enum Ease {
-    /// Minimum-jerk profile of an aimed hand movement: slow start, fast
-    /// middle, slow landing.
     Aimed,
     Out,
 }
@@ -100,7 +96,6 @@ impl Ease {
 #[derive(Clone, Copy)]
 enum Shape {
     Curve([Point; 4]),
-    /// Full turn around `center`, starting and ending on the same point.
     Loop {
         center: Point,
         radius: f64,
@@ -247,7 +242,6 @@ impl Motion {
         fired
     }
 
-    /// Advances to `now` and returns the effects reached on the way.
     pub(crate) fn advance(&mut self, now: Instant) -> Vec<Effect> {
         let mut fired = Vec::new();
         loop {

@@ -21,26 +21,19 @@ fn retry_countdown(left_ms: u64) -> SharedString {
 
 pub(crate) enum LimitResume {
     Retry {
-        /// When the host retries on its own (unix seconds, on this client's
-        /// clock), if it does.
         retry_at: Option<u64>,
         on_retry: ClickHandler,
         on_cancel: ClickHandler,
     },
-    /// No resume is queued: offer to resume at the reset.
-    Offer { on_schedule: ClickHandler },
-    /// A resume is queued for the reset: live countdown plus cancel.
+    Offer {
+        on_schedule: ClickHandler,
+    },
     Scheduled {
-        /// When the queued resume is sent (unix seconds, on this client's
-        /// clock).
         resets_at: u64,
         on_cancel: ClickHandler,
     },
 }
 
-/// A provider/app error as a first-class timeline block: a danger card
-/// carrying the full message, wrapped across as many lines as it needs, with
-/// the way to resume, when there is one, along its foot.
 pub(crate) fn error_card(
     id: &str,
     message: &str,

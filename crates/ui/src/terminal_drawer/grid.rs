@@ -144,8 +144,6 @@ pub(crate) fn paint_terminal_grid(
     cursor_bounds
 }
 
-/// Lay out a whole grid with no row cache. The live drawer keeps a cache per
-/// terminal; this is for one-shot renders of stored command output.
 pub(crate) fn layout_grid(
     state: &TerminalModel,
     palette: TerminalPalette,
@@ -322,9 +320,6 @@ pub(super) fn layout_row(
             continue;
         }
 
-        // Alacritty stores emoji variation/modifier codepoints as extras;
-        // its following placeholder space is not an independently painted
-        // character.
         let blank = cell.text.is_empty();
         if blank && previous_cell_had_extras {
             previous_cell_had_extras = false;

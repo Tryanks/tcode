@@ -1,6 +1,3 @@
-//! Writing to the pull request: the one editor every body is written in, the write each sends,
-//! and what its answer looks like. The host makes every write once; nothing here retries one.
-
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
@@ -39,12 +36,10 @@ pub(super) enum Slot {
     Reply(String),
     Edit(String),
     Description,
-    /// A new pending comment on the selected lines.
     Line,
     Pending(u64),
 }
 
-/// The lines a new pending comment is on, as the Files selection named them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct LineAnchor {
     pub(super) head: String,
@@ -59,17 +54,14 @@ pub(super) struct Editor {
     pub(super) input: Entity<TextareaState>,
     initial: String,
     pub(super) submitting: bool,
-    /// The comment's body when the edit began, to notice GitHub's copy changing meanwhile.
     pub(super) base: Option<String>,
     pub(super) notice: Option<String>,
     pub(super) anchor: Option<LineAnchor>,
     _subscription: Subscription,
 }
 
-/// A surface opened over the view; one at a time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Sheet {
-    /// A phone editor sheet.
     Editor(Slot),
     Review,
     Reactions(String),
@@ -78,16 +70,13 @@ pub(super) enum Sheet {
     Title,
 }
 
-/// What this client is doing to the pull request.
 #[derive(Default)]
 pub(super) struct Writes {
     pub(super) editors: HashMap<Slot, Editor>,
-    /// Writes in flight from this client, by what sent them.
     pub(super) busy: HashSet<String>,
     /// Reactions shown before the host's next read: the account's own state by subject and
     /// content.
     pub(super) reactions: HashMap<(String, PullRequestReactionContent), bool>,
-    /// A write got no answer, so its controls wait for the pull request to be read again.
     pub(super) waiting: bool,
     pub(super) sheet: Option<Sheet>,
     pub(super) title: Option<(Entity<InputState>, Subscription)>,
@@ -95,7 +84,6 @@ pub(super) struct Writes {
     pub(super) picker: Option<super::meta::Picker>,
 }
 
-/// What a write was, for the words of its answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Write {
     Comment,
@@ -107,10 +95,8 @@ pub(super) enum Write {
     Reviewers,
 }
 
-/// One toast slot per pull request: a newer answer replaces the older one.
 pub(super) struct PullRequestWrite;
 
-/// The host's reason a write was not done, in words.
 pub(super) fn rejection_reason(rejection: &PullRequestRejection, host_name: &str) -> String {
     match rejection {
         PullRequestRejection::StaleHead { .. } => crate::tr!("pull_requests.result.reason_stale"),
@@ -181,7 +167,6 @@ pub(super) fn rejection_reason(rejection: &PullRequestRejection, host_name: &str
     .into_owned()
 }
 
-/// The toast an answer gets, or none where its effect shows in place.
 fn toast(
     write: Write,
     result: &PullRequestActionResult,
@@ -247,7 +232,6 @@ fn toast(
                 }
                 _ => crate::tr!("pull_requests.result.connection_lost").into_owned(),
             };
-            // A host that sends a review as several requests stopped part way through it.
             if let Write::Review(_) = write {
                 return Some(
                     Notification::error(
@@ -285,7 +269,6 @@ fn toast(
                 .into_owned(),
             )
         }
-        // Lifecycle answers, which no conversation write gets.
         PullRequestActionResult::UpToDate
         | PullRequestActionResult::Queued { .. }
         | PullRequestActionResult::AutoMergeEnabled { .. }
@@ -302,7 +285,6 @@ fn toast(
             Write::Review(_) => Notification::warning(
                 crate::tr!("pull_requests.result.uncertain_review").into_owned(),
             ),
-            // The next read shows whichever it was.
             Write::Reaction => return None,
             Write::Resolve(_) | Write::Labels | Write::Reviewers => Notification::warning(
                 crate::tr!(
@@ -364,8 +346,6 @@ impl PullRequestView {
             .is_some_and(|writes| writes.waiting || writes.busy.contains(what))
     }
 
-    /// The thread's review draft of this pull request, as the host keeps it, when the account
-    /// the conversation was read as wrote it.
     pub(super) fn draft(&self, cx: &App) -> Option<PullRequestReviewDraft> {
         let (session, key) = self.current.as_ref()?;
         let account = &self.page()?.conversation.data.as_ref()?.account;
@@ -393,8 +373,6 @@ impl PullRequestView {
             .is_some_and(|writes| writes.sheet.as_ref() == Some(sheet))
     }
 
-    /// Sends one write to the host. Whatever the answer, it is told as §7 of the design says
-    /// and handed to `then`; anything GitHub may have changed is read again.
     pub(super) fn send_write(
         &mut self,
         action: PullRequestAction,
@@ -429,7 +407,6 @@ impl PullRequestView {
         .detach();
     }
 
-    /// One write to the pull request on view, answered in the domain's terms.
     pub(super) fn command_write(
         &mut self,
         action: PullRequestAction,
@@ -488,7 +465,6 @@ impl PullRequestView {
         }
     }
 
-    /// An edit of the host's review draft; a refusal other than the anchor checks toasts.
     pub(super) fn edit_draft(
         &mut self,
         edit: PullRequestReviewDraftEdit,
@@ -537,7 +513,6 @@ impl PullRequestView {
         .detach();
     }
 
-    /// Opens the editor at `slot`, or focuses it if it is open already.
     pub(super) fn open_editor(
         &mut self,
         slot: Slot,
@@ -627,7 +602,6 @@ impl PullRequestView {
         }
     }
 
-    /// Sends what the editor at `slot` holds, to wherever that editor writes.
     pub(super) fn submit_editor(
         &mut self,
         slot: Slot,
@@ -658,7 +632,6 @@ impl PullRequestView {
                     return;
                 }
                 match &slot {
-                    // The composer stays where it is, emptied, with the focus kept.
                     Slot::Composer => {
                         if let Some(input) = this
                             .writes()
@@ -675,7 +648,6 @@ impl PullRequestView {
                         this.scroll_conversation_to_end(cx);
                     }
                     Slot::Reply(thread) => {
-                        // The reply is read with the thread again, past the pages read so far.
                         if let Some(page) = this.page_mut() {
                             page.conversation_view.replies.remove(thread);
                         }
@@ -813,8 +785,6 @@ impl PullRequestView {
         self.page_mut()?.files_view.list.as_mut()
     }
 
-    /// The editor at `slot` with its buttons, or nothing while it is closed. It renders the same
-    /// inline and inside a phone sheet.
     pub(super) fn editor_element(
         &self,
         view: &Entity<Self>,
@@ -927,7 +897,6 @@ impl PullRequestView {
         )
     }
 
-    /// The current body of a comment, wherever the conversation holds it.
     pub(super) fn comment_body(&self, id: &str) -> Option<String> {
         let page = self.page()?;
         let conversation = page.conversation.data.as_ref()?;
@@ -949,7 +918,6 @@ impl PullRequestView {
             .map(|comment| comment.body.clone())
     }
 
-    /// A 44pt row standing where an editor would be on a phone; a tap opens it in a sheet.
     pub(super) fn editor_sheet(
         &self,
         slot: Slot,
@@ -1010,7 +978,6 @@ impl PullRequestView {
     }
 }
 
-/// How an editor reads at one place.
 #[derive(Clone)]
 pub(super) struct EditorSpec {
     pub(super) context: Option<String>,
@@ -1019,7 +986,6 @@ pub(super) struct EditorSpec {
     pub(super) cancel: bool,
 }
 
-/// A warning under an editor, fading in when it arises and out when it clears.
 fn warning(id: String, text: Option<String>, compact: bool, cx: &App) -> AnyElement {
     let line = div()
         .text_secondary(compact, cx)
@@ -1027,7 +993,6 @@ fn warning(id: String, text: Option<String>, compact: bool, cx: &App) -> AnyElem
     crate::motion::Sampled::new(move |window, cx| {
         match crate::motion::shown(SharedString::from(id), text, SHOW, window, cx) {
             Some(kept) => kept.fold(line.child(kept.value.clone())),
-            // Out of flow, so an absent warning takes no gap in the editor.
             None => div().absolute().into_any_element(),
         }
     })

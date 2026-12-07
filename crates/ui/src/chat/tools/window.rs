@@ -1,7 +1,3 @@
-//! The grammar every activity window shares: a one-line header — what the
-//! call is, what it acts on, how it stands — over a body that folds open in
-//! place.
-
 use std::ops::Range;
 
 use agent::ItemStatus;
@@ -21,14 +17,10 @@ use crate::widgets::{BreathingDot, Spinner};
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(in crate::chat) type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-/// A verb in the three forms a call's state reads in: going on ("Reading"),
-/// done ("Read"), and asked for but not carried out ("Read", declined).
-/// Each names a locale key under `tools.verb`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::chat) struct Verb(pub(in crate::chat) &'static str);
 
@@ -45,17 +37,13 @@ impl Verb {
     }
 }
 
-/// What the header says the call acted on.
 #[derive(Clone, Default)]
 pub(in crate::chat) struct Argument {
     pub(in crate::chat) text: String,
     pub(in crate::chat) mono: bool,
-    /// Ranges painted faint: the marks that stand for line breaks.
     pub(in crate::chat) markers: Vec<Range<usize>>,
     /// Muted context after the argument: where a search looked.
     pub(in crate::chat) detail: Option<String>,
-    /// The machine of the group the call ran on, by id, which leads the
-    /// detail by its name.
     pub(in crate::chat) machine: Option<String>,
 }
 
@@ -86,46 +74,27 @@ impl Argument {
     }
 }
 
-/// A fact beside the argument: about the result — a count, an exit code —
-/// or about how the call ran.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::chat) enum Chip {
     Count(String),
-    Lines {
-        added: u32,
-        deleted: u32,
-    },
+    Lines { added: u32, deleted: u32 },
     Exit(i32),
-    /// An outcome the call itself reports short of success, in its words: a
-    /// wait that timed out, an action that did not work.
     Warning(String),
 }
 
-/// The header of one window.
 pub(in crate::chat) struct Header {
-    /// The type icon's asset path.
     pub(in crate::chat) icon: SharedString,
     pub(in crate::chat) verb: Option<Verb>,
-    /// The verb shimmers while the call runs: a live thought.
     pub(in crate::chat) shimmer: bool,
     /// A name the verb applies to, in the verb's weight: a tool the window
     /// knows only by name.
     pub(in crate::chat) subject: Option<SharedString>,
-    /// The call's own words for what it does, verbatim, in the verb's weight
-    /// and in its place: the title a computer-use script was given.
     pub(in crate::chat) title: Option<SharedString>,
     pub(in crate::chat) argument: Option<Argument>,
     pub(in crate::chat) chips: Vec<Chip>,
-    /// The line a failure is told by, verbatim. `None` takes the output's
-    /// first line.
     pub(in crate::chat) error: Option<String>,
-    /// How long the call took, as its harness reports it.
     pub(in crate::chat) elapsed_ms: Option<u64>,
-    /// The call returned while the work it started goes on, which the
-    /// header says in the verb's place.
     pub(in crate::chat) background: bool,
-    /// A failure leaves nothing done, so the verb reads as asked for, not
-    /// as done: an edit that did not apply.
     pub(in crate::chat) undone_when_failed: bool,
     /// What the header offers at its end, before its chevron.
     pub(in crate::chat) actions: Vec<AnyElement>,
@@ -153,7 +122,6 @@ impl Header {
         }
     }
 
-    /// A header with no verb: an item whose kind is all the row knows.
     pub(in crate::chat) fn bare(icon: impl IconNamed) -> Self {
         Self {
             verb: None,
@@ -176,7 +144,6 @@ impl Header {
         self
     }
 
-    /// The call's own title, which stands for the verb.
     pub(in crate::chat) fn title(mut self, title: impl Into<SharedString>) -> Self {
         self.verb = None;
         self.title = Some(title.into());
@@ -198,8 +165,6 @@ impl Header {
         self
     }
 
-    /// What the header says in the verb's place: the verb in `status`'s
-    /// form, or that the work goes on in the background.
     pub(in crate::chat) fn verb_text(&self, status: ItemStatus) -> Option<SharedString> {
         if self.background {
             return Some(crate::tr!("tools.status.background").into_owned().into());
@@ -212,7 +177,6 @@ impl Header {
         self.verb.map(|verb| verb.text(status))
     }
 
-    /// The header as one line of words, for assistive technology.
     pub(in crate::chat) fn label(&self, status: ItemStatus) -> String {
         let mut words: Vec<String> = Vec::new();
         words.extend(self.verb_text(status).map(|verb| verb.to_string()));
@@ -223,7 +187,6 @@ impl Header {
     }
 }
 
-/// The first line of `text` with something on it.
 pub(in crate::chat) fn first_line(text: &str) -> Option<String> {
     text.lines()
         .map(str::trim)
@@ -231,9 +194,6 @@ pub(in crate::chat) fn first_line(text: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The line a failed call is told by: the header's own, else the first line
-/// of what it returned. A call whose header shows its exit code has none:
-/// the code says it failed, and the open body what it printed.
 pub(in crate::chat) fn failure_line(
     header: &Header,
     status: ItemStatus,
@@ -250,19 +210,12 @@ pub(in crate::chat) fn failure_line(
     header.error.clone().or_else(|| output.and_then(first_line))
 }
 
-/// The body of a window as its header asks for it.
 pub(in crate::chat) enum Detail {
-    /// Nothing to open.
     None,
-    /// Shut, with something to open.
     Shut,
-    /// Open, or folding shut, as the fold samples it; the key names what
-    /// the body shows, and the body's height glides when it changes.
     Fold(crate::motion::Shown<()>, AnyElement, u64),
 }
 
-/// The fold of a window's body: `Some` while it is open or still folding
-/// shut, when the body has to be built.
 pub(in crate::chat) fn fold(
     motion: &crate::motion::owned::Owned,
     id: &str,
@@ -279,9 +232,6 @@ pub(in crate::chat) fn fold(
     )
 }
 
-/// An open body whose height glides when what it shows changes at rest:
-/// the whole output replacing the preview, the output arriving, a part of it
-/// opening.
 fn glide_body(
     motion: &crate::motion::owned::Owned,
     key: &str,
@@ -295,11 +245,9 @@ fn glide_body(
 }
 
 pub(in crate::chat) struct WindowSpec {
-    /// The row's identity in element ids and test selectors: `activity-row-{key}`.
     pub(in crate::chat) key: String,
     pub(in crate::chat) header: Header,
     pub(in crate::chat) status: ItemStatus,
-    /// The line a failure is told by.
     pub(in crate::chat) error: Option<String>,
     pub(in crate::chat) elapsed_ms: Option<u64>,
     pub(in crate::chat) compact: bool,
@@ -307,22 +255,15 @@ pub(in crate::chat) struct WindowSpec {
     /// The copy of an output the record holds only a preview of, which the
     /// chat takes whole.
     pub(in crate::chat) whole_output: Option<(String, crate::chat::CopyWholeOutput)>,
-    /// A file the call is about, which the menu offers to open, and the
-    /// directory a relative one is under.
     pub(in crate::chat) path: Option<(String, std::path::PathBuf)>,
-    /// The timeline's hover, which the header's fill follows.
     pub(in crate::chat) hover: crate::motion::ListHover,
-    /// The chat's motion, which keeps the window's fold, glyph and chevron.
     pub(in crate::chat) motion: crate::motion::owned::Owned,
 }
 
-/// How long an item took, when its start and its end were both seen.
 pub(in crate::chat) fn elapsed_of(entry: &tcode_core::session::TimelineEntry) -> Option<u64> {
     Some(entry.finished_ts?.saturating_sub(entry.ts?))
 }
 
-/// How long the call took: as its harness reports it, else when its start
-/// and its end were both seen.
 pub(in crate::chat) fn elapsed(
     header: &Header,
     entry: &tcode_core::session::TimelineEntry,
@@ -330,9 +271,6 @@ pub(in crate::chat) fn elapsed(
     header.elapsed_ms.or_else(|| elapsed_of(entry))
 }
 
-/// A whole window: the header, a click on which toggles the body, then the
-/// body in a rail when open.
-/// The context menu offers the window's copies.
 pub(in crate::chat) fn tool_window(
     spec: WindowSpec,
     detail: Detail,
@@ -402,8 +340,6 @@ pub(in crate::chat) fn tool_window(
         .text_token(&cx.theme().tokens.typography.xs)
         .into_any_element()
     };
-    // The space above the body is the body's own, so it folds with it and
-    // nothing below moves by it as the fold starts or ends.
     let detail = match detail {
         Detail::Fold(shown, content, shows) => {
             Some(shown.fold(div().w_full().pt_1().child(glide_body(
@@ -419,7 +355,6 @@ pub(in crate::chat) fn tool_window(
         .id(SharedString::from(format!("tool-window-{key}")))
         .w_full()
         .child(row)
-        // An open body tells the failure in full; the line is for a shut one.
         .when_some(error.filter(|_| !open), |window, error| {
             window.child(div().w_full().pt_1().child(error_line(&key, error, cx)))
         })
@@ -444,13 +379,11 @@ pub(in crate::chat) fn tool_window(
         .into_any_element()
 }
 
-/// The failure, told by its own first line, under the header.
 fn error_line(key: &str, error: String, cx: &App) -> AnyElement {
     let key = key.to_owned();
     div()
         .w_full()
         .min_w_0()
-        // In line with the verb, past the status glyph.
         .pl(px(30.))
         .overflow_hidden()
         .text_secondary(false, cx)
@@ -588,8 +521,6 @@ fn header_row(
                     )
                     .when_some(detail, |row, detail| {
                         row.child(
-                            // Where it looked, or which lines: short, so the
-                            // argument gives way first.
                             div()
                                 .flex_none()
                                 .max_w(px(320.))
@@ -618,8 +549,6 @@ fn header_row(
                 )
             },
         )
-        // What the header offers stands at its end, clear of what a press
-        // on the header itself opens.
         .when(!actions.is_empty(), |row| {
             row.child(div().flex_1().min_w_0()).children(actions)
         })
@@ -764,7 +693,6 @@ fn status_glyph(
     .into_any_element()
 }
 
-/// A section of a body: a small tracked caption over its content.
 pub(in crate::chat) fn section(label: &str, content: impl IntoElement, cx: &App) -> Div {
     v_flex()
         .w_full()

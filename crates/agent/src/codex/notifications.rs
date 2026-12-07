@@ -20,8 +20,6 @@ impl Actor {
             return;
         }
         if is_child {
-            // Child snapshots belong in the subagent mirror. Keep their lifecycle,
-            // deltas and usage out of the parent turn and its item cache.
             if matches!(method, "item/started" | "item/updated" | "item/completed")
                 && let Some(value) = params.get("item")
                 && !matches!(
@@ -131,8 +129,6 @@ impl Actor {
                         .await;
                 }
                 if status == TurnStatus::Completed {
-                    // The turn ended without waiting on a subagent still at
-                    // work: it goes on in the background.
                     let running: Vec<String> = self
                         .subagents
                         .keys()
@@ -168,8 +164,6 @@ impl Actor {
                         usage,
                     })
                     .await;
-                // A finished turn's prompt is a point `thread/revert` can go
-                // back to; a steer inside it is not.
                 if let Some(turn_id) = checkpoint {
                     self.events
                         .emit(AgentEvent::TurnCheckpoint {
@@ -350,8 +344,6 @@ impl Actor {
                 }
             }
             "error" => {
-                // No message field → show the raw notification: a summary like
-                // "unknown error" leaves nothing to diagnose with.
                 let message = params
                     .pointer("/error/message")
                     .and_then(Value::as_str)
@@ -372,8 +364,6 @@ impl Actor {
                     })
                     .await;
             }
-            // The auto-reviewer's account of a review, which
-            // `item/autoApprovalReview/*` already draws as an item.
             "guardianWarning" => {}
             "warning" => {
                 if let Some(message) = params.get("message").and_then(Value::as_str)
@@ -398,7 +388,6 @@ impl Actor {
                         .await;
                 }
             }
-            // A server's other states have no place in the canonical stream.
             "mcpServer/startupStatus/updated" => {
                 if params.get("status").and_then(Value::as_str) == Some("failed")
                     && let Some(error) = params.get("error").and_then(Value::as_str)
@@ -422,7 +411,6 @@ impl Actor {
                     .emit(AgentEvent::GoalUpdated { goal: None })
                     .await;
             }
-            // The `thread/revert` response settles the rewind.
             "thread/reverted" => {}
             "thread/closed" => {
                 self.events

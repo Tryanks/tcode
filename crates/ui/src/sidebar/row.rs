@@ -5,29 +5,19 @@
 
 use super::*;
 
-/// A desktop row's height, whatever it shows.
 pub(super) const DESKTOP_ROW_HEIGHT: f32 = 74.;
-/// Between one desktop row and the next.
 pub(super) const DESKTOP_ROW_GAP: f32 = 6.;
 const DESKTOP_ROW_RADIUS: f32 = 12.;
-/// A phone row's height, whatever it shows.
 pub(super) const PHONE_ROW_HEIGHT: f32 = 84.;
-/// A phone row's inset from the page's edges.
 pub(super) const PHONE_ROW_INSET: f32 = 20.;
-/// The fill a pinned row rests on, of the muted foreground.
 const PINNED_FILL: f32 = 0.05;
 /// Between a row's status and the harness's glyph after it.
 const STATUS_GAP: gpui::Pixels = px(8.);
-/// How far a settled row's project artwork is greyed.
 const SETTLED_ARTWORK: f32 = 0.5;
 
-/// The sizes of a row's three lines. The desktop row's type falls between
-/// gpui-base's `xs` (12/16) and `sm` (14/20), steps its scale does not have;
-/// the phone's is a step up, on gpui-base's own.
 struct Scale {
     small: (gpui::Pixels, gpui::Pixels),
     title: (gpui::Pixels, gpui::Pixels),
-    /// The first line's height, which its hover controls fill.
     first_line: gpui::Pixels,
     artwork: f32,
     glyph: gpui::Pixels,
@@ -67,7 +57,6 @@ pub(super) enum StatusKind {
     Working,
     Failed,
     Background,
-    /// Nothing of it runs, and something will wake it.
     Waiting,
     Draft,
 }
@@ -85,7 +74,6 @@ impl StatusKind {
         }
     }
 
-    /// Amber waits on the user, so the lamp alone tells it from work.
     fn color(self, cx: &App) -> gpui::Hsla {
         match self {
             StatusKind::Approval | StatusKind::Answer => cx.theme().warning,
@@ -106,7 +94,6 @@ pub(super) struct RowStatus {
 }
 
 impl RowStatus {
-    /// What a thread's row says it does; `None` for a thread at rest.
     pub(super) fn of(state: &ThreadRowState, working: bool) -> Option<Self> {
         let status = |kind| Some(Self { kind, name: None });
         if state.draft {
@@ -146,8 +133,6 @@ impl RowStatus {
         }
     }
 
-    /// What a thread with a turn running or a request open says of itself:
-    /// the request it waits on the user for, else that it works.
     pub(super) fn busy(state: &ThreadRowState) -> Self {
         Self {
             kind: if state.waiting() {
@@ -188,9 +173,6 @@ impl RowStatus {
     }
 }
 
-/// Which of the harness's own subagents waits on the user through
-/// `session_id`, and for what: the first asking for an approval, else the
-/// first asking a question, named by its agent type.
 pub(super) fn native_subagent_asking(
     store: &WorkspaceStore,
     session_id: &str,
@@ -209,7 +191,6 @@ pub(super) fn native_subagent_asking(
         })
 }
 
-/// What a thread's row in the threads view shows.
 #[derive(Clone)]
 pub(super) struct RowShows {
     pub(super) title: SharedString,
@@ -218,12 +199,10 @@ pub(super) struct RowShows {
     pub(super) pinned: bool,
     pub(super) worktree: bool,
     pub(super) project: Option<SharedString>,
-    /// Its host, over several.
     pub(super) host: Option<SharedString>,
     pub(super) harness: (agent::ProviderKind, gpui::Hsla),
     /// What its thread does, unless it is at rest.
     pub(super) status: Option<RowStatus>,
-    /// The model the thread runs, by the name the host's list gives it.
     pub(super) model: SharedString,
 }
 
@@ -237,7 +216,6 @@ impl RowShows {
         host: Option<SharedString>,
     ) -> Self {
         let settled = meta.is_settled();
-        // With no model chosen, the harness runs its own default: name the harness.
         let model = match meta.model.as_deref() {
             Some(model) => store
                 .thread_model_name(&meta.id, model)
@@ -272,7 +250,6 @@ impl RowShows {
     }
 }
 
-/// The fill a row rests on, the selected fill gliding to and from it.
 pub(super) fn row_fill(light: RowLight, pinned: bool, cx: &App) -> gpui::Hsla {
     let active = cx.theme().list_active;
     match light {
@@ -283,7 +260,6 @@ pub(super) fn row_fill(light: RowLight, pinned: bool, cx: &App) -> gpui::Hsla {
     }
 }
 
-/// The surface of a desktop row.
 pub(super) fn desktop_row_surface(selected: bool, cx: &App) -> gpui::Div {
     crate::material::selectable_row_shaped(
         v_flex(),
@@ -294,7 +270,6 @@ pub(super) fn desktop_row_surface(selected: bool, cx: &App) -> gpui::Div {
     )
 }
 
-/// A status's dot, breathing while its work goes on in the background.
 pub(super) fn lamp(color: gpui::Hsla, breathes: bool) -> gpui::AnyElement {
     let diameter = px(6.);
     if breathes {
@@ -508,7 +483,6 @@ impl SessionsSidebar {
                         .into_any_element()
                 },
             );
-            // One verb's width glides to the next's, and what follows with it.
             let key = u64::from(shown.value.1) << 8 | shown.value.0 as u64;
             let word = crate::motion::SizeGlide::new(&glide, word)
                 .axes(crate::motion::GlideAxes::Width)

@@ -21,11 +21,8 @@ use super::codec::{Codec, Decoded, Decoder, Encoded, Encoder, Mode};
 use super::db::{Db, blob, integer, text};
 use super::source::Source;
 
-/// Positions a thread's key leaves room for.
 const POSITIONS: u64 = 1 << 32;
 
-/// The database file with everything its rows need: the codec, the blobs
-/// they reference, and the older file still being moved out of, if any.
 pub(super) struct Storage {
     db: Db,
     pub(super) root: PathBuf,
@@ -71,7 +68,6 @@ impl Storage {
         self.db.read(|_, connection| body(self, connection))
     }
 
-    /// Fail every read in flight on this file and the source, for closing.
     pub(super) fn cancel_reads(&self) {
         self.db.cancel_reads();
         if let Some(source) = self.source() {
@@ -94,8 +90,6 @@ impl Storage {
             .clone()
     }
 
-    /// Stop reading the source; it is deleted once the last read holding it
-    /// ends.
     pub(super) fn retire_source(&self) -> Option<Arc<Source>> {
         self.source
             .write()
@@ -103,7 +97,6 @@ impl Storage {
             .take()
     }
 
-    /// Decode a row to its canonical (or bare) bytes.
     pub(super) fn decode(
         &self,
         decoder: &mut Decoder<'_>,
@@ -122,7 +115,6 @@ impl Storage {
         }
     }
 
-    /// Encode `canonical` and put the blobs it names on disk.
     pub(super) fn encode(
         &self,
         encoder: &mut Encoder<'_>,
@@ -134,20 +126,16 @@ impl Storage {
     }
 }
 
-/// A stored row: format 2 in this file, or an older build's canonical bytes
-/// still in the source.
 #[derive(Debug, Clone)]
 pub(super) enum Stored {
     New(Vec<u8>),
     Old(Vec<u8>),
 }
 
-/// One thread's place in the store.
 #[derive(Clone)]
 pub(super) struct Thread {
     pub key: i64,
     pub id: String,
-    /// The source's name for this thread's rows not yet moved, if any.
     pub old_id: Option<String>,
     pub moved: u64,
     pub old_end: u64,
@@ -172,14 +160,12 @@ impl Thread {
         self.key << 32
     }
 
-    /// The keys of rows `positions` of this thread.
     pub(super) fn keys(&self, positions: Range<u64>) -> (i64, i64) {
         let end = positions.end.min(POSITIONS);
         let start = positions.start.min(end);
         (self.base() + start as i64, self.base() + end as i64)
     }
 
-    /// The positions still read from the source.
     pub(super) fn unmoved(&self) -> Range<u64> {
         match self.old_id {
             Some(_) => self.moved..self.old_end.max(self.moved),
@@ -217,8 +203,6 @@ pub(super) fn thread(
     Ok(found)
 }
 
-/// The thread named `id`, registered if it is new. A thread the source has
-/// rows for is registered with them still to move.
 pub(super) fn ensure_thread(st: &Storage, connection: &Connection, id: &str) -> io::Result<Thread> {
     if let Some(thread) = thread(st, connection, id)? {
         return Ok(thread);
@@ -231,7 +215,6 @@ pub(super) fn ensure_thread(st: &Storage, connection: &Connection, id: &str) -> 
     thread(st, connection, id)?.ok_or_else(|| io::Error::other("a registered thread is missing"))
 }
 
-/// Register `id`, whose first `old_end` rows are still in the source.
 pub(super) fn register(
     st: &Storage,
     connection: &Connection,
@@ -365,7 +348,6 @@ pub(super) fn visit(
     Ok(())
 }
 
-/// Returns whether `each` asked for more.
 fn visit_new(
     st: &Storage,
     connection: &Connection,
@@ -393,7 +375,6 @@ fn visit_new(
     Ok(more)
 }
 
-/// The row at `position`, wherever it is.
 pub(super) fn get(
     st: &Storage,
     connection: &Connection,
@@ -415,8 +396,6 @@ pub(super) fn get(
     Ok(found)
 }
 
-/// Store `encoded` at the key, replacing a row already there when `replace`
-/// is set; returns whether it was written.
 pub(super) fn insert(
     st: &Storage,
     connection: &Connection,
@@ -451,7 +430,6 @@ pub(super) fn insert(
     Ok(written)
 }
 
-/// Encode `canonical` and store it at `position`, replacing what is there.
 pub(super) fn put(
     st: &Storage,
     connection: &Connection,
@@ -464,8 +442,6 @@ pub(super) fn put(
     insert(st, connection, thread.row(position)?, &encoded, true).map(drop)
 }
 
-/// Replace the row at `key` with `encoded` if it still holds `line`;
-/// returns whether it did.
 pub(super) fn replace_if(
     st: &Storage,
     connection: &Connection,
@@ -493,7 +469,6 @@ pub(super) fn replace_if(
     Ok(replaced)
 }
 
-/// Remove the row at `key` if it still holds `line`; returns whether it did.
 pub(super) fn delete_if(
     st: &Storage,
     connection: &Connection,
@@ -511,8 +486,6 @@ pub(super) fn delete_if(
     Ok(deleted)
 }
 
-/// Remove every row of the thread from this file and forget its unmoved
-/// rows in the source.
 pub(super) fn clear(st: &Storage, connection: &Connection, thread: &Thread) -> io::Result<()> {
     let (lo, hi) = thread.keys(0..POSITIONS);
     st.execute(
@@ -584,7 +557,6 @@ pub(super) fn revision(st: &Storage, connection: &Connection, id: &str) -> io::R
     Ok(revision)
 }
 
-/// Leave the thread for the compaction pass.
 pub(super) fn needs_compaction(st: &Storage, connection: &Connection, key: i64) -> io::Result<()> {
     st.execute(
         connection,

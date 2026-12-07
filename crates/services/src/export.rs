@@ -35,8 +35,6 @@ struct TcodeThreadHeader {
     redaction: String,
 }
 
-/// Render `meta` and its persisted event log into export bytes. Nothing is
-/// written: the client that asked owns the destination.
 pub fn render_thread(
     store: &SessionStore,
     meta: &SessionMeta,
@@ -51,8 +49,6 @@ pub fn render_thread(
     }
 }
 
-/// IANA type for a rendered export, so a client can hand the bytes to a
-/// download or share sheet without re-deriving it from the extension.
 pub fn export_mime(format: ThreadExportFormat) -> &'static str {
     match format {
         ThreadExportFormat::Jsonl => "application/x-ndjson",

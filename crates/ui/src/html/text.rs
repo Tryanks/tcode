@@ -26,21 +26,17 @@ use crate::markdown::selection::{
 enum Lead {
     #[default]
     Nothing,
-    /// A `<br>`.
     Break,
 }
 
 struct Segment {
     text: SharedString,
-    /// The table row and the cell of it the run is in.
     row: Option<u32>,
     cell: Option<u32>,
-    /// The line of inline boxes the run is one of.
     flow: Option<u32>,
     lead: Lead,
 }
 
-/// The text a visual draws, by the positions its runs are painted at.
 #[derive(Default)]
 pub(crate) struct PageText {
     segments: Vec<Segment>,
@@ -55,8 +51,6 @@ fn position(segment: usize, offset: usize) -> TextPosition {
 }
 
 impl EntryText for PageText {
-    /// Runs on their own lines, the cells of a table row separated by tabs,
-    /// and the boxes of one line joined as the page spaces them.
     fn text_between(&self, start: &TextPosition, end: &TextPosition) -> String {
         let mut text = String::new();
         let mut before: Option<&Segment> = None;
@@ -116,8 +110,6 @@ impl EntryText for PageText {
     }
 }
 
-/// Where a visual's text is selected: the document it is an entry of, and
-/// the runs it paints there.
 #[derive(Clone)]
 pub(super) struct Selecting {
     pub(super) membership: Membership,
@@ -133,13 +125,10 @@ pub(super) struct TextSink {
     cell: Option<u32>,
     flow: Option<u32>,
     lead: Lead,
-    /// Inside a link, whose pointer the text leaves as it is.
     link: bool,
     scopes: u32,
 }
 
-/// The part of a page a [`TextSink`] is in, to be given back to
-/// [`TextSink::leave`].
 pub(super) struct Scope {
     row: Option<u32>,
     cell: Option<u32>,
@@ -168,14 +157,12 @@ impl TextSink {
         )
     }
 
-    /// A table row begins.
     pub(super) fn enter_row(&mut self) -> Scope {
         let (outer, id) = self.scope();
         (self.row, self.cell, self.flow) = (Some(id), None, None);
         outer
     }
 
-    /// A cell of the row begins.
     pub(super) fn enter_cell(&mut self) -> Scope {
         let (outer, id) = self.scope();
         (self.cell, self.flow) = (Some(id), None);
@@ -208,8 +195,6 @@ impl TextSink {
         self.lead = Lead::Break;
     }
 
-    /// The next run of the page: `text`, styled apart from its box over
-    /// `highlights`.
     pub(super) fn run(
         &mut self,
         text: String,
@@ -244,14 +229,12 @@ impl TextSink {
     }
 }
 
-/// A run of a visual's text, which the selection its visual is in selects.
 pub(super) struct Run {
     text: SharedString,
     styled: StyledText,
     layout: TextLayout,
     selecting: Option<(Selecting, RunOrigin)>,
     ibeam: bool,
-    /// The part of the text selected, as of prepaint.
     selected: Option<Range<usize>>,
 }
 

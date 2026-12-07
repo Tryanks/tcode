@@ -1,6 +1,3 @@
-//! A running instance: the plain and TLS listeners with the relay, pkarr
-//! store and manifest, the QUIC address-discovery socket, the metrics
-//! listener and the eviction timer.
 use std::{
     io,
     net::SocketAddr,
@@ -32,7 +29,6 @@ use crate::{
     tls::Tls,
 };
 
-/// Stale records are swept this often, or every `pkarr.eviction` if shorter.
 const EVICTION_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 pub struct Server {
@@ -51,8 +47,6 @@ pub fn rfc3339(time: SystemTime) -> String {
 }
 
 impl Server {
-    /// Binds every listener. `updated_at` is the manifest's `updatedAt`:
-    /// the config file's modification time, or the process start.
     pub async fn spawn(config: Config, updated_at: SystemTime) -> io::Result<Self> {
         let _ = rustls::crypto::ring::default_provider().install_default();
         std::fs::create_dir_all(&config.data_dir)?;
@@ -117,7 +111,6 @@ impl Server {
         match https_listener {
             Some(listener) => {
                 tasks.spawn(accept_loop(listener, tls.clone(), dispatch.clone()));
-                // Plain HTTP beside TLS: the same routes, no relay.
                 tasks.spawn(accept_loop(http_listener, None, dispatch.without_relay()));
             }
             None => {
@@ -202,7 +195,6 @@ impl Server {
         })
     }
 
-    /// The URL the manifest advertises for this instance.
     pub fn base(&self) -> &Url {
         &self.base
     }

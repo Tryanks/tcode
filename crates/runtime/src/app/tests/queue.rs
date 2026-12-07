@@ -157,7 +157,6 @@ fn steering_user_and_queue_paths_send_the_same_id_they_record() {
             },
         )
         .unwrap();
-    // The turn ends, and the host delivers the next message as a turn.
     provider.play([completed_turn("turn")]);
     let (delivery_id, text) = provider.next_turn(cx);
     assert_eq!((delivery_id, text.as_str()), (third, "third"));
@@ -201,7 +200,6 @@ fn steer_rejected_after_turn_end_is_resent_as_a_new_turn() {
     }
     let (state, providers) = controlled_host(cx, &test_store);
     let active = first_turn(&state, cx, &providers, "active", 0);
-    // Another thread's agent steers it.
     first_turn(&state, cx, &providers, "sender", 1)
         .control(
             cx,
@@ -257,8 +255,6 @@ fn steer_rejected_after_turn_end_is_resent_as_a_new_turn() {
     );
 }
 
-/// Reports that reach a lead whose provider is still starting wait for it,
-/// and wake it with one turn that carries all of them.
 #[test]
 fn callbacks_racing_provider_start_share_one_wakeup_turn() {
     let cx = &mut TestAppContext::default();
@@ -270,7 +266,6 @@ fn callbacks_racing_provider_start_share_one_wakeup_turn() {
         &["child-a", "child-b"],
         |_| {},
     );
-    // The lead's turn ends and its harness exits; reports start it again.
     fleet.lead.play([
         completed_turn("turn"),
         AgentEvent::SessionClosed { reason: None },
@@ -402,8 +397,6 @@ fn future_scheduled_head_does_not_block_ordinary_dispatch_or_acceptance() {
     assert!(queued[0].fire_at_unix_secs.is_some());
 }
 
-/// A scheduled message shows when it is due and can be edited; steering it
-/// sends it now, no longer scheduled or editable; dropping one removes it.
 #[test]
 fn schedule_status_and_queue_actions_preserve_or_remove_deadlines() {
     let cx = &mut TestAppContext::default();
@@ -545,7 +538,6 @@ fn native_retry_keeps_queue_waiting_and_cancellation_releases_it() {
         }
         let (delivery_id, text) = provider.next_turn(cx);
         assert_eq!(text, "queued user message");
-        // A rejected new start has no TurnStarted to clear the previous offer.
         provider.play([
             AgentEvent::TurnAccepted { delivery_id },
             turn_completed("", TurnStatus::Failed),
@@ -610,7 +602,6 @@ fn usage_limit_event_schedules_resume_when_enabled_only() {
         provider.play([AgentEvent::UsageLimitReached { resets_at }]);
         provider.fence(cx, id);
     }
-    // Both threads run on one account, whose window is told once.
     let told = cx
         .drain_outgoing()
         .into_iter()
@@ -639,7 +630,6 @@ fn usage_limit_event_schedules_resume_when_enabled_only() {
     );
 }
 
-/// A scheduled message goes out as an ordinary message when it comes due.
 #[test]
 fn due_scheduled_message_reenters_the_ordinary_send_path() {
     let cx = &mut TestAppContext::default();

@@ -1,15 +1,11 @@
-//! System dictation, written into the draft as the recognizer revises it.
-
 use super::super::*;
 use client::{DictationEvent as SpeechEvent, SpeechState, SpeechStatus};
 use gpui::SharedString;
 use gpui_base::input::InputEditsEvent;
 use tcode_client::speech::Revision;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 mod client;
@@ -18,9 +14,6 @@ pub(in super::super) struct Voice {
     state: Entity<SpeechState>,
     locale: &'static str,
     insertion: Option<Insertion>,
-    /// A send that arrived mid-dictation, with its steer flag. Platforms
-    /// recognize behind the audio, so sending at once would cut off speech
-    /// that has been spoken but not yet transcribed.
     pub(in super::super) pending_submit: Option<bool>,
 }
 
@@ -29,11 +22,7 @@ pub(in super::super) struct Voice {
 struct Insertion {
     /// Where the hypothesis starts, after the settled text.
     start: usize,
-    /// The hypothesis as written.
     hypothesis: String,
-    /// The replaced range and new end of each write the draft has not
-    /// reported yet. A reported edit that is not one of them is the user's,
-    /// and ends dictation.
     writes: std::collections::VecDeque<(std::ops::Range<usize>, usize)>,
     _edits: Subscription,
 }
@@ -125,9 +114,6 @@ impl Composer {
         .into();
         let recording = status == SpeechStatus::Recording;
         let level = state.level();
-        // The glyph turns red and gains a halo while it records, the halo
-        // following the voice's level smoothly rather than each raw reading;
-        // a spinner cross-fades in while it connects or stops.
         let mark = crate::motion::Sampled::new(move |window, cx| {
             let theme = cx.theme().clone();
             let color = gpui_base::motion::transition(
@@ -189,8 +175,6 @@ impl Composer {
         )
     }
 
-    /// Whether a dictation is listening: connecting or recording, not yet
-    /// stopped.
     pub(in super::super) fn dictating(&self, cx: &App) -> bool {
         matches!(
             self.voice.state.read(cx).status(),
@@ -198,9 +182,6 @@ impl Composer {
         )
     }
 
-    /// Stops a dictation, or, while a stop already waits for the
-    /// recognizer's last result, stops waiting, as the mic button does: what
-    /// it wrote stays, and a send waiting on it does not go.
     pub(in super::super) fn stop_dictation(&mut self, cx: &mut Context<Self>) -> bool {
         let status = self.voice.state.read(cx).status();
         if status.is_active() {
@@ -238,7 +219,6 @@ impl Composer {
     ) {
         match event {
             SpeechEvent::Started => {
-                // A cancelled session can have a Started event already queued.
                 if self.voice.state.read(cx).status().is_active() {
                     self.focus(window, cx);
                     let edits =

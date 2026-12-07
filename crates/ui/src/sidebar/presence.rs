@@ -16,24 +16,17 @@ use gpui::{App, ListState, Window, px};
 
 use crate::motion::list_rows::{Around, ListRows};
 
-/// How long a row takes to come into a sidebar list or fold out of it.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// A row's key in [`RowPresence`], from what names it in its list.
 pub(super) fn row_key(name: impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();
     name.hash(&mut hasher);
     hasher.finish()
 }
 
-/// One list's rows coming and going, by row key, kept beside its
-/// `ListState`. `V` is what a leaving row is drawn from.
 pub(super) struct RowPresence<V> {
     rows: ListRows<(), V>,
-    /// Each row the list had last frame, those a moving disclosure left out
-    /// included, with its fold factor.
     factors: HashMap<u64, f32>,
-    /// The keys of the rows the list holds.
     keys: Vec<u64>,
 }
 
@@ -102,13 +95,10 @@ impl<V: Clone> RowPresence<V> {
                     bounds.top() < viewport.bottom() && bounds.bottom() >= viewport.top()
                 })
             };
-            // How many rows the view showed: as many arrivals as that, from
-            // the top of the view, can be what the reader sees come in.
             let shown = (top.item_ix..self.keys.len())
                 .take_while(|index| in_view(*index))
                 .count();
             let reach = match shown {
-                // Not on screen: nothing came in where the reader looks.
                 0 => 0..0,
                 _ if at_top => 0..shown + 1,
                 _ => top.item_ix + 1..top.item_ix + shown + 1,
@@ -136,13 +126,10 @@ impl<V: Clone> RowPresence<V> {
         self.keys = keys;
     }
 
-    /// Row `key`'s arrival and the rows folding away against it, this frame.
     pub(super) fn around(&self, key: u64, cx: &App) -> Around<V> {
         self.rows.around(key, cx)
     }
 
-    /// Lets go of what has come in and gone; the rows whose height that
-    /// changed are measured again.
     pub(super) fn settle(&mut self, list: &ListState, window: &mut Window, cx: &App) {
         self.rows.settle_list(list, &self.keys, window, cx);
     }

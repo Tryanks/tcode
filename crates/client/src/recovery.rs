@@ -11,7 +11,6 @@ impl Backoff {
         self.failures.saturating_add(1)
     }
 
-    /// `sample` is uniform in [0, 1]. The final delay, including jitter, is capped.
     pub fn failed(&mut self, stable_ms: u64, sample: f64) -> u64 {
         let base = if stable_ms >= 30_000 {
             self.failures = 0;

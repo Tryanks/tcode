@@ -24,9 +24,7 @@ use tcode_protocol::{
     PullRequestReviewerKind, PullRequestReviewerState,
 };
 
-/// Past this many pages a list is reported incomplete rather than read on.
 pub(super) const MAX_PAGES: usize = 10;
-/// The merge request itself, as reactions and edits name it.
 pub(super) const PULL_REQUEST: &str = "pr";
 
 pub(super) fn capabilities() -> PullRequestCapabilities {
@@ -35,25 +33,19 @@ pub(super) fn capabilities() -> PullRequestCapabilities {
         resolve: true,
         reactions: true,
         labels: true,
-        // GitLab's REST API approves or does not; it has no verdict that asks for changes.
         request_changes: false,
-        // A `Draft:` title prefix, which the API edits as the title.
         draft: true,
         reopen: true,
-        // `merge_when_pipeline_succeeds` reads back on the merge request, and cancels.
         auto_merge: true,
         update_branch: true,
         // GitLab only rebases a source branch onto its target.
         update_merge: false,
         revert: false,
         host_viewed_marks: false,
-        // GraphQL reads the message GitLab would write, which the merge can replace.
         merge_message: true,
     }
 }
 
-/// The merge request, its discussions and the account reading them, with the permissions
-/// GitLab gives that account on each.
 const CONVERSATION: &str = "query($path: ID!, $iid: String!, $after: String) {
   currentUser { username }
   project(fullPath: $path) {
@@ -82,33 +74,26 @@ const CONVERSATION: &str = "query($path: ID!, $iid: String!, $after: String) {
   }
 }";
 
-/// One page of the labels the project may take, its groups' included. REST's label list
-/// refuses an anonymous reader on gitlab.com; this answers one.
 const LABELS: &str = "query($path: ID!) {
   project(fullPath: $path) { labels(first: 100, includeAncestorGroups: true) { pageInfo { hasNextPage } nodes { title color description } } }
 }";
 
-/// Each path's blob at a revision; a path the revision lacks is left out.
 const BLOBS: &str = "query($path: ID!, $ref: String!, $paths: [String!]!) {
   project(fullPath: $path) { repository { blobs(ref: $ref, paths: $paths) { nodes { path oid } } } }
 }";
 
-/// Lines added and removed, which REST's merge request does not count.
 const DIFF_STATS: &str = "query($path: ID!, $iid: String!) {
   project(fullPath: $path) { mergeRequest(iid: $iid) { diffStatsSummary { additions deletions } } }
 }";
 
-/// What a merge or squash commit would say, which a merge may replace.
 const MERGE_MESSAGE: &str = "query($path: ID!, $iid: String!) {
   project(fullPath: $path) { mergeRequest(iid: $iid) { diffHeadSha defaultMergeCommitMessage defaultSquashCommitMessage } }
 }";
 
-/// What the reading account may do to the merge request's state and branch.
 const VIEWER_PERMISSIONS: &str = "query($path: ID!, $iid: String!) {
   project(fullPath: $path) { mergeRequest(iid: $iid) { userPermissions { updateMergeRequest pushToSourceBranch } } }
 }";
 
-/// A merge request's place on its server and the requests that read it.
 pub(super) struct Mr<'a> {
     pub(super) api: &'a Api,
     pub(super) key: &'a PullRequestKey,
@@ -118,14 +103,12 @@ impl Mr<'_> {
     pub(super) fn authority(&self) -> &str {
         &self.key.host
     }
-    /// Below the project.
     pub(super) fn project_path(&self, rest: &str) -> String {
         format!(
             "/projects/{}{rest}",
             repository::project_id(&self.key.repository)
         )
     }
-    /// Below the merge request.
     pub(super) fn path(&self, rest: &str) -> String {
         self.project_path(&format!("/merge_requests/{}{rest}", self.key.number))
     }
@@ -151,7 +134,6 @@ impl Mr<'_> {
         self.api
             .graphql(self.authority(), query, variables, operation)
     }
-    /// The signed-in account, or `None` when reading anonymously.
     pub(super) fn viewer(&self) -> Result<Option<String>, ForgeError> {
         if self.api.credential(self.authority())?.is_none() {
             return Ok(None);
@@ -159,8 +141,6 @@ impl Mr<'_> {
         let user = self.get("/user".into(), "Viewer")?;
         Ok(text(&user, "username"))
     }
-    /// The merge request's GraphQL fields and its discussions, page by page up to
-    /// [`MAX_PAGES`]; `false` when more remained.
     pub(super) fn discussions(
         &self,
     ) -> Result<(Value, Option<String>, Vec<Value>, bool), ForgeError> {
@@ -189,14 +169,11 @@ impl Mr<'_> {
         }
         Ok((first.unwrap_or_default(), viewer, discussions, false))
     }
-    /// Lines added and removed, or `None` when GitLab has no count for the merge request.
     pub(super) fn diff_stats(&self) -> Result<Option<(u64, u64)>, ForgeError> {
         let data = self.graphql(DIFF_STATS, json!({}), "DiffStats")?;
         let stats = &data["project"]["mergeRequest"]["diffStatsSummary"];
         Ok(stats["additions"].as_u64().zip(stats["deletions"].as_u64()))
     }
-    /// Whether the reading account may change the merge request's state, and push to its source
-    /// branch.
     pub(super) fn may_update(&self) -> Result<(bool, bool), ForgeError> {
         if self.api.credential(self.authority())?.is_none() {
             return Ok((false, false));
@@ -208,7 +185,6 @@ impl Mr<'_> {
             permissions["pushToSourceBranch"].as_bool() == Some(true),
         ))
     }
-    /// The merge or squash message GitLab would write at `head`.
     pub(super) fn merge_message(
         &self,
         squash: bool,
@@ -222,7 +198,6 @@ impl Mr<'_> {
         };
         Ok((text(mr, "diffHeadSha"), text(mr, field)))
     }
-    /// One page of the project's labels, and whether it held them all.
     pub(super) fn labels(&self) -> Result<(Vec<Value>, bool), ForgeError> {
         let data = self.api.graphql(
             self.authority(),
@@ -236,7 +211,6 @@ impl Mr<'_> {
             labels["pageInfo"]["hasNextPage"].as_bool() != Some(true),
         ))
     }
-    /// Each path's blob at `revision`, 100 paths a query.
     pub(super) fn blobs(
         &self,
         revision: &str,
@@ -268,12 +242,10 @@ pub(super) fn text(raw: &Value, field: &str) -> Option<String> {
     raw[field].as_str().map(str::to_owned)
 }
 
-/// A GraphQL connection's nodes.
 pub(super) fn nodes(connection: &Value) -> impl Iterator<Item = &Value> {
     connection["nodes"].as_array().into_iter().flatten()
 }
 
-/// The numeric id at the end of a global id, `gid://gitlab/DiffNote/42` → `42`.
 pub(super) fn rest_id(global: &str) -> Option<String> {
     let id = global.rsplit('/').next()?;
     (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.to_owned())
@@ -283,13 +255,11 @@ pub(super) fn state(mr: &Value) -> Option<PullRequestState> {
     match mr["state"].as_str()? {
         "merged" => Some(PullRequestState::Merged),
         "closed" => Some(PullRequestState::Closed),
-        // A locked merge request is an open one whose discussion is locked.
         "opened" | "locked" => Some(PullRequestState::Open),
         _ => None,
     }
 }
 
-/// What one read says of conflicts; a check GitLab has yet to finish is pending.
 pub(super) fn mergeability(mr: &Value) -> Mergeability {
     let detailed = mr["detailed_merge_status"].as_str().unwrap_or_default();
     if mr["has_conflicts"].as_bool() == Some(true) || detailed == "conflict" {
@@ -304,8 +274,6 @@ pub(super) fn mergeability(mr: &Value) -> Mergeability {
     }
 }
 
-/// What merging now would meet, from `detailed_merge_status`, `mergeability` as the watch
-/// reads it, and the pipeline.
 pub(super) fn merge_state(
     mr: &Value,
     mergeability: Mergeability,
@@ -335,8 +303,6 @@ pub(super) fn merge_state(
     }
 }
 
-/// Everything not finished is pending, a pipeline waiting on a person's manual job or on its
-/// schedule included: it has not passed.
 pub(super) fn pipeline_status(status: &str) -> CheckStatus {
     match status {
         "success" => CheckStatus::Success,
@@ -347,7 +313,6 @@ pub(super) fn pipeline_status(status: &str) -> CheckStatus {
     }
 }
 
-/// The head pipeline as the one check GitLab reports for a merge request.
 pub(super) fn checks(mr: &Value) -> Vec<PullRequestCheck> {
     let pipeline = &mr["head_pipeline"];
     let Some(status) = pipeline["status"].as_str() else {
@@ -379,7 +344,6 @@ pub(super) fn changed_files(mr: &Value) -> Option<u64> {
     count.trim_end_matches('+').parse().ok()
 }
 
-/// `stats` is lines added and removed, where GitLab counted them.
 pub(super) fn snapshot(
     mr: &Value,
     stats: Option<(u64, u64)>,
@@ -409,8 +373,6 @@ pub(super) fn snapshot(
     })
 }
 
-/// The methods the project merges by: its one merge method, which a rebasing project reaches
-/// by rebase, and a squash where the project allows one. An unknown setting offers nothing.
 pub(super) fn merge_methods(project: &Value) -> Vec<PullRequestMergeMethod> {
     let base = match project["merge_method"].as_str() {
         Some("merge") => Some(PullRequestMergeMethod::Merge),
@@ -427,8 +389,6 @@ pub(super) fn merge_methods(project: &Value) -> Vec<PullRequestMergeMethod> {
     }
 }
 
-/// An avatar URL as the server's own page would load it: GitLab names its own uploads below
-/// the server.
 fn absolute(authority: &str, url: Option<String>) -> Option<String> {
     url.map(|url| {
         if url.starts_with('/') {
@@ -469,8 +429,6 @@ pub(super) fn award_name(content: PullRequestReactionContent) -> &'static str {
     }
 }
 
-/// The eight reactions among a subject's awards; GitLab takes any emoji, and the others have
-/// no reaction to show them as.
 fn reactions(awards: &Value, viewer: Option<&str>) -> Vec<PullRequestReaction> {
     PullRequestReactionContent::ALL
         .into_iter()
@@ -501,7 +459,6 @@ fn reactions(awards: &Value, viewer: Option<&str>) -> Vec<PullRequestReaction> {
 pub(super) fn absolute_uploads(body: &str, authority: &str, project: &str) -> String {
     let base = format!("https://{authority}/{project}/uploads/");
     let mut out = String::with_capacity(body.len());
-    // The open fence's character and length, while inside a fenced block.
     let mut fence: Option<(char, usize)> = None;
     for line in body.split_inclusive('\n') {
         match (fence, fence_of(line)) {
@@ -522,8 +479,6 @@ pub(super) fn absolute_uploads(body: &str, authority: &str, project: &str) -> St
     out
 }
 
-/// A fence line's character, its length, and whether nothing follows it: up to three spaces,
-/// then three or more backticks or tildes.
 fn fence_of(line: &str) -> Option<(char, usize, bool)> {
     let indent = line.len() - line.trim_start_matches(' ').len();
     let rest = &line[indent..];
@@ -532,8 +487,6 @@ fn fence_of(line: &str) -> Option<(char, usize, bool)> {
     (indent <= 3 && len >= 3).then(|| (mark, len, rest[len..].trim().is_empty()))
 }
 
-/// One line with its inline code spans kept: a run of backticks closes at the next run of the
-/// same length; without one, the backticks are text.
 fn outside_code(line: &str, base: &str) -> String {
     let rewrite = |text: &str| {
         let mut text = text.to_owned();
@@ -589,7 +542,6 @@ fn comment(
     })
 }
 
-/// A discussion's own notes, without the events GitLab writes as system notes.
 fn notes(discussion: &Value) -> Vec<&Value> {
     nodes(&discussion["notes"])
         .filter(|note| note["system"].as_bool() != Some(true))
@@ -625,8 +577,6 @@ fn placement(position: &Value) -> Option<(String, ReviewSide, Option<u32>, Optio
     })
 }
 
-/// The conversation: the description, the notes outside line discussions, and each line
-/// discussion as a thread named by its discussion id, which replies and resolution address.
 pub(super) struct Conversation {
     pub(super) description: PullRequestComment,
     pub(super) comments: Vec<PullRequestComment>,
@@ -699,7 +649,6 @@ pub(super) fn conversation(
             project,
         ),
         created_at: text(mr, "createdAt")?,
-        // GitLab's GraphQL names no edit of a merge request's description.
         edited_at: None,
         url: text(mr, "webUrl"),
         review_state: None,
@@ -732,7 +681,6 @@ pub(super) fn conversation(
             })
         })
         .collect();
-    // Whoever approved without being asked.
     for user in nodes(&mr["approvedBy"]) {
         let (Some(id), Some(login)) = (
             user["id"].as_str().and_then(rest_id),
@@ -777,7 +725,6 @@ pub(super) fn conversation(
     })
 }
 
-/// A user as a reviewer write names them: by GitLab's numeric id.
 pub(super) fn user_reviewer(id: String, login: String) -> PullRequestReviewer {
     PullRequestReviewer {
         id,
@@ -786,7 +733,6 @@ pub(super) fn user_reviewer(id: String, login: String) -> PullRequestReviewer {
     }
 }
 
-/// Every note but GitLab's own events, as news for a watch.
 pub(super) fn remarks(discussions: &[Value]) -> Vec<PullRequestRemark> {
     discussions
         .iter()
@@ -807,8 +753,6 @@ pub(super) fn remarks(discussions: &[Value]) -> Vec<PullRequestRemark> {
         .collect()
 }
 
-/// A file of the merge request's diffs: GitLab sends each file's hunks without a git header,
-/// and none at all for a file too large to show or one it collapsed.
 pub(super) fn file(row: &Value) -> Option<PullRequestFile> {
     let path = text(row, "new_path")?;
     let hunks = row["diff"].as_str().unwrap_or_default();
@@ -869,10 +813,6 @@ mod tests {
         );
     }
 
-    /// A merge request as GitLab's REST API answers it (shape: GitLab REST merge requests
-    /// API, "Get single MR": `state`, `detailed_merge_status`, `has_conflicts`, `draft`,
-    /// `head_pipeline.status`, `changes_count` as a string capped at "1000+"; content
-    /// invented). Its state, conflicts and what a merge would meet read as GitLab states them.
     #[test]
     fn a_merge_request_reads_as_gitlab_states_it() {
         let mr = |state: &str, detailed: &str, pipeline: &str| {
@@ -933,7 +873,6 @@ mod tests {
                 "{detailed}"
             );
         }
-        // Mergeable with a pipeline still running is not clean.
         let running = mr("opened", "mergeable", "running");
         let pipeline = checks(&running);
         assert_eq!(checks_state(&pipeline), Some(ChecksState::Pending));
@@ -952,17 +891,12 @@ mod tests {
         for (named, read) in [
             ("merged", PullRequestState::Merged),
             ("closed", PullRequestState::Closed),
-            // Locked while GitLab merges it.
             ("locked", PullRequestState::Open),
         ] {
             assert_eq!(state(&mr(named, "not_open", "success")), Some(read));
         }
     }
 
-    /// Diff rows as GitLab lists them (shape: GitLab REST merge requests API, "List merge
-    /// request diffs": `old_path`, `new_path`, `diff` from the first hunk header, the
-    /// `new_file`, `renamed_file`, `deleted_file`, `too_large` and `collapsed` flags; content
-    /// invented).
     #[test]
     fn diff_rows_read_as_gitlab_lists_them() {
         let row = |old: &str, new: &str, diff: &str, flag: Option<&str>| {

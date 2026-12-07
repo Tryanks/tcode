@@ -1,4 +1,3 @@
-//! Ordered write ownership, independent of the lifetime of a transport socket.
 use serde::{Deserialize, Serialize};
 use tcode_protocol::{Command, ProtocolError};
 

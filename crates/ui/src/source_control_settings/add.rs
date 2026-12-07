@@ -1,6 +1,3 @@
-//! Adding a platform: its kind and its address, checked by the kind's own rule, then straight on
-//! to connecting it in the same dialog.
-
 use super::{HostEditor, mark, slug};
 use crate::{
     overlay::{DialogActions, OverlayExt as _},
@@ -40,7 +37,6 @@ struct AddHost {
     kind: HostKind,
     input: Entity<InputState>,
     error: Option<String>,
-    /// The platform added, being connected.
     connecting: Option<Entity<HostEditor>>,
     _subscription: Subscription,
 }
@@ -113,7 +109,6 @@ impl AddHost {
         cx.notify();
     }
 
-    /// One kind as a tile: its mark and name over what of it Tcode reaches.
     fn tile(&self, index: usize, kind: HostKind, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let checked = kind == self.kind;
@@ -206,7 +201,6 @@ impl Render for AddHost {
                         .into(),
                     )),
                 )
-                // A kind served from one host alone takes no other.
                 .child(
                     div()
                         .debug_selector(|| "source-control-address".into())
@@ -232,7 +226,6 @@ impl Render for AddHost {
                 )
                 .child(
                     div()
-                        // Holds one line while empty, so an error does not move the dialog.
                         .min_h(theme.tokens.typography.xs.line_height)
                         .text_token(&theme.tokens.typography.xs)
                         .text_color(theme.danger)
@@ -243,7 +236,6 @@ impl Render for AddHost {
     }
 }
 
-/// Opens the Add dialog, which goes on to connect the platform once it is added.
 pub(super) fn open(
     store: Entity<WorkspaceStore>,
     listed: Vec<String>,
@@ -318,6 +310,5 @@ pub(super) fn open(
                     .into_any_element(),
             )
     });
-    // The dialog takes focus as it opens; the address is what is typed first.
     focus.update(cx, |input, cx| input.focus(window, cx));
 }

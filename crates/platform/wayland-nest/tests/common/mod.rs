@@ -1,11 +1,3 @@
-//! What every nest test binary shares: a session of its own to be hosted in.
-//!
-//! The session is sway on its headless backend, started by the test in a
-//! runtime directory of its own, so the nest draws on a real compositor's
-//! surface, is paced by its frame callbacks and hears its pointer. The test
-//! is the host: a client of that session with one fullscreen surface, which
-//! it hands to the nest. What the session shows is read back the way a
-//! screenshot tool reads it.
 #![allow(dead_code)]
 
 pub mod page;
@@ -36,11 +28,9 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
 };
 
-/// The session's one output, which the host's surface fills.
 pub const WIDTH: u32 = 800;
 pub const HEIGHT: u32 = 600;
 
-/// A headless sway and the test's connection to it as the host.
 pub struct Session {
     sway: Child,
     connection: Connection,
@@ -48,7 +38,6 @@ pub struct Session {
     surface: WlSurface,
     pointer: ZwlrVirtualPointerV1,
     _toplevel: XdgToplevel,
-    /// Asks the observer what the session shows at a point of the output.
     look: std::sync::mpsc::Sender<(u32, u32)>,
     seen: async_channel::Receiver<[u8; 3]>,
 }
@@ -56,9 +45,7 @@ pub struct Session {
 #[derive(Default)]
 struct Client {
     configured: Option<u32>,
-    /// The layout of the screenshot the session offers.
     offered: Option<(wl_shm::Format, u32, u32, u32)>,
-    /// Whether the screenshot asked for was taken, once the session says.
     taken: Option<bool>,
 }
 
@@ -77,8 +64,6 @@ impl Session {
             format!("output HEADLESS-1 resolution {WIDTH}x{HEIGHT}\ndefault_border none\n"),
         )
         .expect("write sway's configuration");
-        // The crate is below the process helpers `services` has, and sway
-        // is this test's session, not a harness.
         #[allow(clippy::disallowed_methods)]
         let sway = std::process::Command::new("sway")
             .arg("-c")
@@ -130,17 +115,14 @@ impl Session {
         }
     }
 
-    /// The session's `wl_display`, as the host gives it to the nest.
     pub fn display(&self) -> NonNull<c_void> {
         NonNull::new(self.connection.backend().display_ptr().cast()).expect("a display")
     }
 
-    /// The host's `wl_surface`, which the nest draws a view on.
     pub fn surface(&self) -> NonNull<c_void> {
         NonNull::new(self.surface.id().as_ptr().cast()).expect("a surface")
     }
 
-    /// Moves the session's pointer to `(x, y)` of the output and clicks.
     pub fn click(&self, x: u32, y: u32) {
         use wayland_client::protocol::wl_pointer::ButtonState;
         const BTN_LEFT: u32 = 0x110;
@@ -161,10 +143,6 @@ impl Session {
     }
 }
 
-/// Answers each point asked for with what the session shows there, as a
-/// screenshot tool would: a client of its own taking a screenshot of the
-/// output. The session takes one with its next frame, so asking again waits
-/// for the session, not for a clock.
 fn observe(
     stream: UnixStream,
     looks: std::sync::mpsc::Receiver<(u32, u32)>,
@@ -235,7 +213,6 @@ impl Drop for Session {
     }
 }
 
-/// Points `XDG_RUNTIME_DIR` at a fresh directory.
 fn runtime_dir() -> PathBuf {
     use std::os::unix::fs::PermissionsExt as _;
     let dir = std::env::temp_dir().join(format!("wayland-nest-test-{}", std::process::id()));
@@ -275,7 +252,6 @@ fn connect(runtime: &Path) -> UnixStream {
     }
 }
 
-/// A second connection to the session `connect` reached.
 fn connect_again(runtime: &Path) -> Option<UnixStream> {
     std::fs::read_dir(runtime)
         .ok()?

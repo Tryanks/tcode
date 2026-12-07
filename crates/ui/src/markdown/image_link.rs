@@ -16,7 +16,6 @@ use super::{
     nodes::{InlineNode, LinkMark},
 };
 
-/// Image links are recognized by their destination, without probing the client's files.
 pub(super) fn for_node(node: &InlineNode) -> Option<&LinkMark> {
     node.marks.iter().find_map(|(range, mark)| {
         let link = mark.link.as_ref()?;

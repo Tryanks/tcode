@@ -6,7 +6,6 @@ pub use tcode_core::provider_status::ProviderSnapshot;
 use tcode_core::provider_status::{AuthStatus, ProviderAuth, ProviderProbeDiagnostic};
 use tcode_protocol::HarnessDescription;
 
-/// The account a profile is signed in to, when its snapshot names one by email.
 pub fn signed_in_account(snapshot: &ProviderSnapshot) -> Option<&ProviderAuth> {
     snapshot.auth.as_ref().filter(|auth| {
         auth.status == AuthStatus::Authenticated
@@ -17,8 +16,6 @@ pub fn signed_in_account(snapshot: &ProviderSnapshot) -> Option<&ProviderAuth> {
     })
 }
 
-/// Redact an email for the collapsed presentation: keep the first character of
-/// the local part and the TLD, mask everything else (`t••••@•••••.com`).
 pub fn redact_email(email: &str) -> String {
     let Some((local, domain)) = email.split_once('@') else {
         return "•".repeat(email.chars().count().max(1));
@@ -32,8 +29,6 @@ pub fn redact_email(email: &str) -> String {
     format!("{head}{local_mask}@{domain_mask}")
 }
 
-/// That the CLI `name` the snapshot probed is older than the oldest release
-/// Tcode supports, when the host found it so.
 pub fn outdated_detail(name: &str, snapshot: &ProviderSnapshot) -> Option<String> {
     let supported = snapshot.supported_from.as_deref()?;
     Some(
@@ -47,9 +42,6 @@ pub fn outdated_detail(name: &str, snapshot: &ProviderSnapshot) -> Option<String
     )
 }
 
-/// What a probe found, as a harness's settings explain it: the host's own
-/// message when it sent one, else its diagnostic in words the harness's
-/// description fills in.
 pub fn snapshot_detail(description: &HarnessDescription, snapshot: &ProviderSnapshot) -> String {
     if let Some(message) = snapshot
         .message
@@ -100,9 +92,6 @@ pub fn snapshot_detail(description: &HarnessDescription, snapshot: &ProviderSnap
 mod tests {
     use super::*;
 
-    /// The advice for each probe outcome comes from what the harness's
-    /// description says about it, so an endpoint profile without its key is
-    /// told about the key, not about signing in.
     #[test]
     fn probe_details_follow_the_harness_description() {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();

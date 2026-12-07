@@ -149,7 +149,6 @@ fn has_children(pid: u32) -> Option<bool> {
 
 #[cfg(target_os = "macos")]
 fn has_children(pid: u32) -> Option<bool> {
-    // libproc's PROC_PPID_ONLY selector is 6. A one-pid buffer suffices: any child blocks closure.
     let mut child: libc::pid_t = 0;
     let bytes = unsafe {
         *libc::__error() = 0;

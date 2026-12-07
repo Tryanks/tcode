@@ -1,14 +1,3 @@
-//! Shared spaces: named sets of projects this machine shares with
-//! collaborators, each behind a reusable link.
-//!
-//! [`Spaces`] is the one owner of a machine's hosting state on this client —
-//! its spaces, its paired devices and its machine group: the window's own
-//! machine through [`RemoteController`] while it hosts, or a machine this
-//! window is attached to as a full device through the hosting topic and
-//! `Query::Hosting`. Every surface — Settings → Remote, the Machines page and
-//! the sidebar's share items — reads and changes that state through it, so a
-//! change made on one repaints the others.
-
 use crate::widgets::TooltipTrigger as _;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -45,21 +34,17 @@ use crate::widgets::menu::PopupMenu;
 #[cfg(feature = "remote-hosting")]
 use super::RemoteController;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Add a project to a space, or take it out again.
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_spaces, no_json)]
 pub(crate) struct ToggleShare {
@@ -67,7 +52,6 @@ pub(crate) struct ToggleShare {
     pub project_id: String,
 }
 
-/// Create a space holding a host's project, then show its link.
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_spaces, no_json)]
 pub(crate) struct NewSpaceAndShare(pub HostKey, pub String);
@@ -75,7 +59,6 @@ pub(crate) struct NewSpaceAndShare(pub HostKey, pub String);
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 use crate::store::AgentChoice;
 
-/// Replace a space's policy.
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_spaces, no_json)]
 pub(crate) struct SetSpacePolicy {
@@ -83,8 +66,6 @@ pub(crate) struct SetSpacePolicy {
     pub policy: tcode_protocol::SpacePolicy,
 }
 
-/// Set whether the machine's own screens list a space's projects in the
-/// threads view.
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_spaces, no_json)]
 pub(crate) struct SetHiddenFromThreads {
@@ -92,7 +73,6 @@ pub(crate) struct SetHiddenFromThreads {
     pub hidden: bool,
 }
 
-/// Which machine a [`Spaces`] manages.
 enum SpacesHost {
     #[cfg(feature = "remote-hosting")]
     Local,
@@ -102,24 +82,17 @@ enum SpacesHost {
 pub(crate) struct Spaces {
     host: SpacesHost,
     state: Option<HostingState>,
-    /// When `state` was read: its invitation's lifetime counts down from then.
     read_at: Instant,
     /// Bumped by every change made here, so a read that was in flight across
     /// it cannot put back what the change replaced.
     generation: u64,
     refreshing: bool,
-    /// This machine's projects by the last local window that showed them: a
-    /// window attached elsewhere still names the projects of the spaces this
-    /// machine hosts.
     #[cfg(feature = "remote-hosting")]
     local_projects: Option<Vec<Project>>,
     #[cfg(feature = "remote-hosting")]
     projects_from: Option<(EntityId, Subscription)>,
-    /// The local window's store, for this machine's agents.
     #[cfg(feature = "remote-hosting")]
     local_store: Option<WeakEntity<WorkspaceStore>>,
-    /// Members come and go and other clients change spaces too: the machine
-    /// tells this client of every change while this is held.
     _follow: Option<Subscription>,
 }
 
@@ -133,15 +106,11 @@ impl Spaces {
                     .and_then(RemoteController::hosting_events)
                     .map(|events| {
                         let task = cx.spawn(async move |this, cx| {
-                            // An event says something changed, as of a read
-                            // made a moment ago: a change made here since
-                            // would be put back by its copy of the state.
                             while events.recv().await.is_ok() {
                                 if this.update(cx, |spaces, cx| spaces.refresh(cx)).is_err() {
                                     return;
                                 }
                             }
-                            // Hosting stopped: a later start is followed afresh.
                             let _ = this.update(cx, |spaces, cx| {
                                 spaces.set_state(None, cx);
                                 let this = cx.entity_id();
@@ -157,11 +126,8 @@ impl Spaces {
                         });
                         Subscription::new(move || drop(task))
                     });
-                // Read once following, so no change falls between the two.
                 (follow, local_hosting(HostingAction::State, cx).ok())
             }
-            // The subscription's reply is the state as it stands, and a
-            // reconnect subscribes again.
             SpacesHost::Remote(store) => (
                 store.upgrade().map(|store| {
                     store.read(cx).follow_hosting(true);
@@ -188,8 +154,6 @@ impl Spaces {
         }
     }
 
-    /// The name of the machine whose spaces these are, which members reach
-    /// and which this client may be another device than.
     pub(crate) fn machine_name(&self, cx: &App) -> String {
         let name = match &self.host {
             #[cfg(feature = "remote-hosting")]
@@ -213,12 +177,10 @@ impl Spaces {
         self.spaces().iter().find(|space| space.id == id)
     }
 
-    /// The machine's group, when it is in one.
     pub(crate) fn group(&self) -> Option<&GroupInfo> {
         self.state.as_ref()?.group.as_ref()
     }
 
-    /// The devices paired with the machine, as it last reported them.
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn devices(&self) -> &[HostedDevice] {
         self.state
@@ -233,20 +195,15 @@ impl Spaces {
         self.state.as_ref().is_some_and(|state| state.enabled)
     }
 
-    /// The machine's name while it accepts no new devices, which leaves every
-    /// link of its spaces unusable.
     fn refusing(&self, cx: &App) -> Option<String> {
         (!self.accepting()).then(|| self.machine_name(cx))
     }
 
-    /// Whether the machine has answered at least once.
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn loaded(&self) -> bool {
         self.state.is_some()
     }
 
-    /// The machine's invitation link and the seconds it has left, or `None`
-    /// once it has expired.
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn invitation(&self, cx: &App) -> Option<(String, u64)> {
         let state = self.state.as_ref()?;
@@ -259,7 +216,6 @@ impl Spaces {
         (remaining > 0).then_some((link, remaining))
     }
 
-    /// The names of the spaces sharing `project_id`.
     pub(crate) fn sharing(&self, project_id: &str) -> Vec<String> {
         self.spaces()
             .iter()
@@ -268,7 +224,6 @@ impl Spaces {
             .collect()
     }
 
-    /// The projects a space hides from the threads view.
     pub(crate) fn hidden_from_threads(&self) -> HashSet<String> {
         self.spaces()
             .iter()
@@ -277,7 +232,6 @@ impl Spaces {
             .collect()
     }
 
-    /// The managed machine's projects, when this client knows them.
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn projects(&self, cx: &App) -> Option<Vec<Project>> {
         match &self.host {
@@ -287,8 +241,6 @@ impl Spaces {
         }
     }
 
-    /// The managed machine's agents a space may allow: every enabled account
-    /// profile with its models, and its ACP agents.
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn agent_choices(&self, cx: &App) -> Vec<AgentChoice> {
         let store = match &self.host {
@@ -349,8 +301,6 @@ impl Spaces {
                     let result = task.await;
                     let _ = this.update(cx, |spaces, cx| {
                         spaces.refreshing = false;
-                        // A failed read keeps what was last known: an offline
-                        // link is the connection banner's to report.
                         if let Ok(state) = result
                             && spaces.generation == generation
                         {
@@ -395,7 +345,6 @@ impl Spaces {
         self.run(actions.into_iter().map(HostingAction::Spaces).collect(), cx)
     }
 
-    /// Change the machine's group.
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn act_group(
         &mut self,
@@ -405,8 +354,6 @@ impl Spaces {
         self.act_hosting(HostingAction::Group(action), cx)
     }
 
-    /// Change how the machine admits devices: pairing, its invitation, a
-    /// device's access.
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn act_hosting(
         &mut self,
@@ -426,8 +373,6 @@ impl Spaces {
         match &self.host {
             #[cfg(feature = "remote-hosting")]
             SpacesHost::Local if actions.iter().any(dials_out) => {
-                // Joining or leaving a group waits on other machines, so it
-                // runs off the UI thread.
                 let Some(handle) = cx
                     .try_global::<RemoteController>()
                     .and_then(RemoteController::hosting_handle)
@@ -500,8 +445,6 @@ impl Spaces {
         }
     }
 
-    /// Create a space and, given a project, share it there. Answers with the
-    /// new space as the machine reports it.
     pub(crate) fn create(
         &mut self,
         name: String,
@@ -582,7 +525,6 @@ impl Spaces {
     }
 }
 
-/// Whether an action waits on another machine.
 #[cfg(feature = "remote-hosting")]
 fn dials_out(action: &HostingAction) -> bool {
     matches!(
@@ -608,7 +550,6 @@ struct Registry {
 
 impl Global for Registry {}
 
-/// This machine's spaces, while it hosts.
 #[cfg(feature = "remote-hosting")]
 pub(crate) fn local(cx: &mut App) -> Option<Entity<Spaces>> {
     if !cx
@@ -625,8 +566,6 @@ pub(crate) fn local(cx: &mut App) -> Option<Entity<Spaces>> {
     Some(spaces)
 }
 
-/// This machine's spaces, for its own hosting settings in any window: the
-/// window's store names the projects while it shows this machine.
 #[cfg(feature = "remote-hosting")]
 pub(crate) fn this_machine(store: &Entity<WorkspaceStore>, cx: &mut App) -> Option<Entity<Spaces>> {
     if store.read(cx).is_remote() {
@@ -636,9 +575,6 @@ pub(crate) fn this_machine(store: &Entity<WorkspaceStore>, cx: &mut App) -> Opti
     }
 }
 
-/// The spaces of the machine `store` shows, where this client may manage
-/// them: this machine while it hosts, or a machine attached as a full device.
-/// A device that joined through a space link manages nothing.
 pub(crate) fn for_store(store: &Entity<WorkspaceStore>, cx: &mut App) -> Option<Entity<Spaces>> {
     if !store.read(cx).is_remote() {
         #[cfg(feature = "remote-hosting")]
@@ -680,7 +616,6 @@ pub(crate) fn for_store(store: &Entity<WorkspaceStore>, cx: &mut App) -> Option<
     Some(spaces)
 }
 
-/// Repaint a view whenever the spaces it shows change.
 #[derive(Default)]
 pub(crate) struct SpacesObserver(Option<(Entity<Spaces>, Subscription)>);
 
@@ -699,7 +634,6 @@ impl SpacesObserver {
         }
     }
 
-    /// The spaces last watched.
     pub(crate) fn watched(&self) -> Option<&Entity<Spaces>> {
         self.0.as_ref().map(|(spaces, _)| spaces)
     }
@@ -709,7 +643,6 @@ fn quoted(key: &str, name: &str) -> String {
     crate::tr!(key, name = name).into_owned()
 }
 
-/// A project as the sidebar's share items name it.
 #[derive(Clone)]
 pub(crate) struct ShareTarget {
     pub spaces: Entity<Spaces>,
@@ -718,9 +651,6 @@ pub(crate) struct ShareTarget {
     pub project_name: String,
 }
 
-/// The share items ending a project's or thread's context menu: one check
-/// item per space, then a new space. A thread's items share its whole
-/// project, so they sit under a header naming it.
 pub(crate) fn share_items(
     menu: PopupMenu,
     target: &ShareTarget,
@@ -774,7 +704,6 @@ pub(crate) fn toggle_share(
     report("spaces.failed", task, window, cx);
 }
 
-/// The mark on a project shared in at least one space, naming them.
 pub(crate) fn shared_badge(project_id: &str, names: &[String], cx: &App) -> AnyElement {
     let tooltip =
         crate::tr!("spaces.share.badge", names = crate::i18n::join_list(names)).into_owned();
@@ -868,8 +797,6 @@ pub(crate) fn open_create(
     name.update(cx, |name, cx| name.focus(window, cx));
 }
 
-/// From a project's or thread's menu: a new space holding the project, and
-/// then its link to send.
 pub(crate) fn new_space_and_share(
     spaces: Entity<Spaces>,
     project_id: String,
@@ -918,7 +845,6 @@ fn open_shared(
         dialog
             .title(title)
             .content(move |content, window, cx| {
-                // The dialog is drawn under the same parent at both widths.
                 let reflow = crate::motion::reflow("space-shared-link", window, cx);
                 content.child(link_block(
                     &space,
@@ -971,7 +897,6 @@ fn link_unavailable(space: &SpaceInfo, refusing: Option<&str>) -> Option<SharedS
     )
 }
 
-/// Retire a space's link for a new one.
 type Regenerate = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// A space's link: its QR beside `description`, with Copy where `copy` and
@@ -1091,7 +1016,6 @@ fn link_block(
         .into_any_element()
 }
 
-/// "2 projects · 3 members · 1 online".
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 fn summary(space: &SpaceInfo) -> String {
     let counted = |one: &str, many: &str, count: usize| {
@@ -1124,8 +1048,6 @@ fn summary(space: &SpaceInfo) -> String {
     parts.join(" · ")
 }
 
-/// Which machine a hosting view manages, given the window's attachment:
-/// [`this_machine`] or [`for_store`].
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 pub(crate) type Resolve = fn(&Entity<WorkspaceStore>, &mut App) -> Option<Entity<Spaces>>;
 
@@ -1147,7 +1069,6 @@ mod section {
     use crate::widgets::menu::DropdownMenu as _;
     use gpui::StatefulInteractiveElement as _;
 
-    /// Move a member to another space.
     #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
     #[action(namespace = tcode_spaces, no_json)]
     struct MoveMember {
@@ -1155,8 +1076,6 @@ mod section {
         space_id: String,
     }
 
-    /// Settings → Shared spaces: one row per space, which opens the space's
-    /// dialog.
     pub(crate) struct SpacesSection {
         store: Entity<WorkspaceStore>,
         resolve: Resolve,
@@ -1164,8 +1083,6 @@ mod section {
     }
 
     impl SpacesSection {
-        /// `resolve` names the machine: this one for the desktop's settings,
-        /// the attached one for the browser's.
         pub(crate) fn new(store: Entity<WorkspaceStore>, resolve: Resolve) -> Self {
             Self {
                 store,
@@ -1318,8 +1235,6 @@ mod section {
                 Loading,
                 New,
             }
-            // A space made or deleted folds in or out where it is; the way to
-            // make one is the last row.
             let spaces = spaces.read(cx);
             let list = spaces
                 .spaces()
@@ -1377,8 +1292,6 @@ mod section {
         }
     }
 
-    /// One space as its dialog shows it: the link, the projects and the
-    /// members. It follows the space, so a change made anywhere shows here.
     struct SpaceDialog {
         spaces: Entity<Spaces>,
         space_id: String,
@@ -1434,9 +1347,6 @@ mod section {
             );
         }
 
-        /// What the space's members may do: which agents and models, how
-        /// approvals are settled, and what beyond threads they reach. A
-        /// change reconnects the members; a running turn finishes as it began.
         fn permissions_section(
             &self,
             space: &SpaceInfo,
@@ -1836,7 +1746,6 @@ mod section {
                     report("spaces.failed", task, window, cx);
                 }
             });
-            // The space's dialog is drawn under the same parent at both widths.
             let reflow = crate::motion::reflow("space-dialog-link", window, cx);
             let link = link_block(
                 space,
@@ -1887,8 +1796,6 @@ mod section {
                         .find(|project| &project.id == project_id)
                         .map(|project| project.name.clone())
                 });
-                // Without a project list there is nothing to tell a removed
-                // project from one this client has not seen.
                 let (label, removed) = match known {
                     Some(Some(name)) => (name, false),
                     Some(None) => (crate::tr!("spaces.projects.removed").into_owned(), true),
@@ -1938,8 +1845,6 @@ mod section {
                     )
                     .into_any_element()
             };
-            // The text saying there are none is one more row: it folds away
-            // as the first project is shared, the chips fold in, and back.
             let shared = if space.project_ids.is_empty() {
                 vec![(SharedString::from("space-projects-empty"), None)]
             } else {
@@ -1976,8 +1881,6 @@ mod section {
                     }
                 },
             );
-            // Without projects to offer the button stays, disabled, so the
-            // empty text's "add one here" names a control that is there.
             let options: Vec<(String, String, bool)> = projects
                 .unwrap_or_default()
                 .iter()
@@ -2019,8 +1922,6 @@ mod section {
             .into_any_element()
         }
 
-        /// Whether this machine's own screens leave the space's projects out
-        /// of the threads view; the project view lists them either way.
         fn hidden_from_threads_row(&self, space: &SpaceInfo, compact: bool) -> AnyElement {
             let hidden = space.hidden_from_threads;
             let action = SetHiddenFromThreads {
@@ -2046,8 +1947,6 @@ mod section {
             window: &mut Window,
             cx: &mut Context<Self>,
         ) -> AnyElement {
-            // The empty row is one more row, which leaves as the first member
-            // joins and comes back once the last is removed.
             let members = if space.members.is_empty() {
                 vec![(SharedString::from("space-members-empty"), None)]
             } else {
@@ -2062,7 +1961,6 @@ mod section {
                     })
                     .collect()
             };
-            // On a compact window a member's controls go under its name.
             let reflow = crate::motion::reflow(
                 SharedString::from(format!("space-members-{}", space.id)),
                 window,
@@ -2232,8 +2130,6 @@ mod section {
         }
     }
 
-    /// A space's dialog: its link, projects and members, with Rename and
-    /// Delete.
     pub(crate) fn open_space(
         spaces: Entity<Spaces>,
         space_id: String,
@@ -2350,7 +2246,6 @@ mod section {
                     spaces.act(vec![SpaceAction::Delete { id: id.clone() }], cx)
                 });
                 report("spaces.failed", task, window, cx);
-                // The space's own dialog goes with it.
                 window.close_all_dialogs(cx);
             },
             window,
@@ -2358,8 +2253,6 @@ mod section {
         );
     }
 
-    /// Removing a member unpairs the device. The link it joined by still
-    /// works for anyone holding it, so retiring that link is the default.
     pub(crate) fn open_remove_member(
         spaces: Entity<Spaces>,
         space_name: String,
@@ -2436,10 +2329,7 @@ mod section {
         });
     }
 
-    /// A member's space, as the Connected devices list marks it.
     pub(crate) fn member_badge(name: &str, cx: &App) -> AnyElement {
-        // A `semantic_chip` with a leading icon, which that owner has no slot
-        // for; its fill, inset, radius and text are the owner's.
         h_flex()
             .flex_none()
             // The longest a space name runs in a device row before it truncates.
@@ -2467,11 +2357,6 @@ mod machines {
     use super::*;
     use crate::icon::IconName;
 
-    /// This machine's spaces on the Machines page, one group row each:
-    /// the link's state, its QR on demand and Copy. A paused or dead link
-    /// says so and offers the one action that brings it back.
-    /// `motion` is the page's, which the window draws under another parent
-    /// as it turns compact or wide.
     pub(in crate::remote) fn machine_links<V: 'static>(
         spaces: &Entity<Spaces>,
         motion: &crate::motion::owned::Owned,
@@ -2510,9 +2395,6 @@ mod machines {
                         .into_any_element()
                 },
             );
-            // The link's QR and Copy and the Regenerate or Resume that brings
-            // it back trade places: one set narrows away as the other widens
-            // in.
             #[derive(Clone)]
             enum Control {
                 Qr,
@@ -2662,7 +2544,6 @@ mod tests {
     use gpui::{BorrowAppContext as _, Render, TestAppContext, VisualTestContext, px};
     use tcode_traverse::{DeviceIdentity, HostMux};
 
-    /// Hosting that publishes to no Traverse instance.
     fn no_traverse() -> tcode_core::settings::TraverseSetting {
         tcode_core::settings::TraverseSetting {
             sources: Vec::new(),
@@ -2688,7 +2569,6 @@ mod tests {
     }
 
     fn click(selector: String, cx: &mut VisualTestContext) {
-        // Debug selectors are looked up by `'static` name.
         let selector: &'static str = selector.leak();
         let bounds = cx
             .debug_bounds(selector)
@@ -2760,13 +2640,10 @@ mod tests {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
         crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
         cx.update(crate::test_client::init);
-        // The machine's host runs on its own threads and tells the window
-        // of hosting changes from there, as it does in the app.
         cx.executor().allow_parking();
         let root = crate::store::tests::scratch_root("spaces-remove");
         let member_dir = root.join("member");
         std::fs::create_dir_all(&member_dir).unwrap();
-        // Idle pipes: no client attaches through the mux here.
         let (to_host, _host_rx) = async_channel::unbounded::<String>();
         let (_host_tx, from_host) = async_channel::unbounded::<String>();
         let (attachments, _attachment_rx) = async_channel::unbounded();

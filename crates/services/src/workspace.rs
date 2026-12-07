@@ -8,9 +8,6 @@ use std::collections::{BTreeSet, VecDeque};
 use std::path::Path;
 pub use tcode_protocol::{PathEntry, WorkspaceListing};
 
-/// Entry cap for both listing paths: the listing is one reply, which is one
-/// line of the transport, and a large tree's names would not fit in it. A
-/// listing that reaches it says so.
 const MAX_ENTRIES: usize = 8000;
 /// Directories the fallback walk never descends into.
 const SKIP_DIRS: &[&str] = &[
@@ -47,9 +44,6 @@ pub fn list_workspace(cwd: &Path) -> Result<WorkspaceListing, String> {
     list_from_walk(cwd)
 }
 
-/// Parse NUL-separated relative file paths (`-z`, which leaves a path with
-/// non-ASCII or special characters unquoted) into file + derived-folder
-/// entries.
 fn entries_from_relpaths(text: &str) -> WorkspaceListing {
     let mut files: Vec<PathEntry> = Vec::new();
     let mut dirs: BTreeSet<String> = BTreeSet::new();
@@ -60,7 +54,6 @@ fn entries_from_relpaths(text: &str) -> WorkspaceListing {
             truncated = true;
             break;
         }
-        // Accumulate every ancestor directory of this file.
         let mut acc = String::new();
         let parts: Vec<&str> = rel.split('/').collect();
         for part in &parts[..parts.len().saturating_sub(1)] {
@@ -84,7 +77,6 @@ fn entries_from_relpaths(text: &str) -> WorkspaceListing {
     }
 }
 
-/// Walk a workspace that is not a git work tree, shallowest folders first.
 fn list_from_walk(cwd: &Path) -> Result<WorkspaceListing, String> {
     let mut listing = WorkspaceListing {
         entries: Vec::new(),

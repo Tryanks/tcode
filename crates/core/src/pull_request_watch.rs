@@ -1,5 +1,3 @@
-//! What a pull request watch has told its agent, and what a fresh read adds to it.
-
 use serde::{Deserialize, Serialize};
 
 use crate::pull_request::{Mergeability, PullRequestState};
@@ -10,13 +8,10 @@ pub const WAKE_LIMIT: u32 = 10;
 /// Reads in a row that failed for a reason other than a rate limit before the watch ends.
 pub const READ_FAILURE_LIMIT: u32 = 8;
 
-/// A watch on one linked pull request. `started_at` names the generation: a stop and a new
-/// start make a new one, and a read begun for an older generation is discarded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestWatch {
     pub started_at: String,
     pub head_sha: Option<String>,
-    /// Checks the agent was last told failed on `head_sha`.
     pub failed_checks: Vec<String>,
     pub passed: bool,
     pub passed_checks: Vec<String>,
@@ -26,8 +21,6 @@ pub struct PullRequestWatch {
     pub conflicting: bool,
     /// Comment-only wakes in a row.
     pub wakes: u32,
-    /// Written with the watermark it reports and cleared when the provider accepts it, so a
-    /// restart in between delivers it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_wake: Option<PendingWake>,
 }
@@ -79,7 +72,6 @@ pub enum CheckStatus {
 }
 
 impl CheckStatus {
-    /// "action-required" is a finished check that needs someone, so the agent hears about it.
     pub fn failed(self) -> bool {
         matches!(self, Self::Failure | Self::Cancelled | Self::ActionRequired)
     }
@@ -107,13 +99,11 @@ pub struct PullRequestRemark {
 }
 
 impl PullRequestRemark {
-    /// An edit counts as new activity, so a bot that rewrites one summary still wakes the agent.
     fn active_at(&self) -> &str {
         self.edited_at.as_deref().unwrap_or(&self.created_at)
     }
 }
 
-/// The detail read a pass compares against the watch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestWatchRead {
     pub state: PullRequestState,
@@ -156,9 +146,7 @@ impl WatchChange {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WatchReport {
-    /// What the agent has not been told yet. Empty means no wake.
     pub changes: Vec<WatchChange>,
-    /// The watch to record, whether or not anything is reported.
     pub next: PullRequestWatch,
     /// This report spends the last wake before the limit, so watching stops after it.
     pub exhausted: bool,
@@ -170,8 +158,6 @@ fn millis(at: &str) -> Option<i64> {
         .map(|at| at.timestamp_millis())
 }
 
-/// The checks that decide "passed": the required ones, or all of them where none is required;
-/// and whether they are the required ones.
 fn gate(checks: &[PullRequestCheck]) -> (Vec<&PullRequestCheck>, bool) {
     let required: Vec<_> = checks
         .iter()
@@ -218,7 +204,6 @@ pub fn evaluate(
     } else {
         watch.passed_checks.clone()
     };
-    // An empty list keeps the last state: a host can answer with one when its check read fails.
     if !read.checks.is_empty() {
         let failed: Vec<_> = read
             .checks
@@ -234,7 +219,6 @@ pub fn evaluate(
         if !newly_failed.is_empty() {
             changes.push(WatchChange::ChecksFailed(newly_failed));
         }
-        // A check that runs again leaves the list, so a rerun that fails again is reported.
         failed_checks = failed.into_iter().map(|check| check.name).collect();
 
         let (gate, required) = gate(&read.checks);
@@ -265,7 +249,6 @@ pub fn evaluate(
         .or(read.author.as_ref())
         .map(|login| login.to_lowercase());
     let through = millis(&watch.remarks_through);
-    // GitHub times are per second, so remarks at the boundary time are told apart by id.
     let fresh: Vec<_> = remarks
         .unwrap_or_default()
         .iter()
@@ -348,7 +331,6 @@ const MERGED_SUFFIX: &str = "was merged, so Tcode stopped watching it.";
 fn comment_text(body: &str) -> String {
     let mut text = String::new();
     let mut rest = body;
-    // An unclosed `<!--` is no comment, so the rest of the body stays.
     while let Some((start, end)) = rest
         .find("<!--")
         .and_then(|start| Some((start, start + rest[start..].find("-->")? + 3)))
@@ -361,7 +343,6 @@ fn comment_text(body: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The wake the agent reads.
 pub fn update_message(number: u64, url: &str, base_branch: &str, report: &WatchReport) -> String {
     let commit = report
         .next
@@ -459,7 +440,6 @@ pub fn unreadable_message(number: u64, url: &str) -> String {
     )
 }
 
-/// What a watch message tells, for the user's notices.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WatchNotice {
@@ -473,7 +453,6 @@ pub enum WatchNotice {
     Unreadable,
 }
 
-/// The pull request number and notice of a message a watch delivered.
 pub fn parse_message(text: &str) -> Option<(u64, WatchNotice)> {
     let number = |rest: &str| -> Option<u64> {
         rest.split_once(' ')

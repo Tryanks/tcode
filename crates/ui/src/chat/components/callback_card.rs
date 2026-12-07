@@ -34,56 +34,37 @@ const PREVIEW_LINES: usize = 4;
 /// is laid out, so past this it offers the rest.
 const PREVIEW_CHARS: usize = 100;
 
-/// The child thread a callback reports on, as this client knows it.
 pub(crate) struct CallbackChild {
-    /// Its vendor's glyph, `None` once it has gone from the host.
     pub(crate) glyph: Option<Icon>,
-    /// Its vendor and model.
     pub(crate) detail: Option<String>,
-    /// Opens it, `None` once it has gone.
     pub(crate) on_open: Option<ClickHandler>,
 }
 
-/// Where the request a callback carries stands, as the lead's card answers it.
 pub(crate) enum CallbackRequest {
-    /// The lead's status has not reached this client yet.
     Unknown,
-    /// The child waits on this approval now.
     Approval {
         request: ApprovalRequest,
-        /// This client's user may answer it ([`crate::composer::approval_answerable`]).
         answerable: bool,
         /// Why it cannot be answered here, while it cannot.
         refusal: SharedString,
         enabled: bool,
         decide: crate::composer::Decide,
     },
-    /// The child waits on these questions now.
     Question(QuestionForm),
-    /// How it was settled, as the lead's log records it: a first line, then
-    /// the answer to each question.
     Settled(Vec<String>),
-    /// No longer pending, and the lead's log does not say how it went.
     Gone,
     /// The child waits on it in its own thread on another machine of the
     /// group, where it is answered; why, in words.
     Elsewhere(SharedString),
 }
 
-/// A step the reader takes in a [`QuestionForm`].
 pub(crate) enum QuestionAction {
-    /// An option's label chosen for the question shown.
     Choose(String),
-    /// Move this many questions on, or back.
     Go(isize),
-    /// What is typed is the answer to the question shown.
     SendTyped,
-    /// The multi-select question shown is answered.
     Confirm,
 }
 
-/// The questions a child asks, one at a time as the composer asks them, with
-/// the answers chosen so far.
 pub(crate) struct QuestionForm {
     pub(crate) questions: Vec<UserInputQuestion>,
     pub(crate) index: usize,
@@ -93,7 +74,6 @@ pub(crate) struct QuestionForm {
     pub(crate) act: Act,
 }
 
-/// Takes a reader's step in a [`QuestionForm`].
 pub(crate) type Act = Rc<dyn Fn(QuestionAction, &mut Window, &mut App)>;
 
 /// A child thread's callback to the thread that dispatched it. What the
@@ -127,7 +107,6 @@ pub(crate) fn callback_card(
             .join(" · ")
             .into();
     let (full, preview) = texts(callback);
-    // The form shows a question in the preview's place.
     let form_shown = matches!(request, Some(CallbackRequest::Question(_)));
     let long = request.is_some()
         || full.lines().count() > PREVIEW_LINES
@@ -328,8 +307,6 @@ pub(crate) fn callback_card(
     .into_any_element()
 }
 
-/// How a request was settled: its first line marked done, then each
-/// question's answer.
 fn settled(key: &str, lines: Vec<String>, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let mut lines = lines.into_iter();
@@ -356,10 +333,6 @@ fn settled(key: &str, lines: Vec<String>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The question shown, its options and a typed answer, as the composer's
-/// question card offers them: a single-select choice answers it and moves
-/// on, a multi-select one is confirmed, and an optional one may be passed
-/// over.
 fn question_form(
     key: &str,
     form: QuestionForm,
@@ -519,7 +492,6 @@ fn question_form(
     }
 
     let typed = !input.read(cx).value().trim().is_empty();
-    // Sent empty, an optional question is passed over unanswered.
     let skips = question.optional && !typed;
     let typed_answer = h_flex()
         .debug_selector({
@@ -612,9 +584,6 @@ fn question_form(
         .into_any_element()
 }
 
-/// Reports record, a fallback for a missing report went wrong without
-/// stopping anything, a failure stopped the child, and a request waits on
-/// whoever answers it.
 fn tone(event: &CallbackEvent) -> CardTone {
     match event {
         CallbackEvent::Ended(state) => match state.as_str() {
@@ -626,8 +595,6 @@ fn tone(event: &CallbackEvent) -> CardTone {
     }
 }
 
-/// What the callback says of the child; a request no longer waited on is
-/// told in the past.
 fn event_phrase(event: &CallbackEvent, waiting: bool) -> Cow<'static, str> {
     match event {
         CallbackEvent::Ended(state) => match state.as_str() {
@@ -645,8 +612,6 @@ fn event_phrase(event: &CallbackEvent, waiting: bool) -> Cow<'static, str> {
     }
 }
 
-/// How a settled request went, in the lines [`CallbackRequest::Settled`]
-/// shows: what was chosen, or each question with its answer.
 pub(crate) fn settled_lines(
     answer: &agent::ChildRequestAnswer,
     callback: &OrchestrateCallback,
@@ -710,9 +675,6 @@ pub(crate) fn settled_lines(
     }
 }
 
-/// The body whole, and what stands for it while it is folded when that is
-/// not its first lines: a request's one-line summary, its raw text being
-/// instructions to the parent's model.
 fn texts(callback: &OrchestrateCallback) -> (String, Option<String>) {
     match callback.report() {
         Some(report) => (report.trim().to_owned(), None),

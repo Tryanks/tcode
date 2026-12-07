@@ -82,31 +82,22 @@ pub enum ProviderKind {
     Cursor,
     Grok,
     Antigravity,
-    /// Any agent speaking the Agent Client Protocol. Which one is carried
-    /// separately ([`SessionOptions::acp`]) so this stays `Copy`: the native
-    /// providers keep their own clients, and ACP covers the rest of the
-    /// ecosystem.
     Acp,
 }
 
-/// Work a harness runs in the background of a thread, as it names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackgroundTask {
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub kind: BackgroundKind,
-    /// The call that started it, when the harness says which.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item_id: Option<String>,
-    /// When it started (unix ms): as the harness reports it when
-    /// `started_reported`, else when the adapter first saw it running.
     pub started_at: u64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub started_reported: bool,
 }
 
-/// What a piece of background work is.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BackgroundKind {
@@ -116,24 +107,17 @@ pub enum BackgroundKind {
     Other,
 }
 
-/// What a harness lets a client do with the background work it lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackgroundControl {
     pub stop: BackgroundStop,
-    /// The harness moves a running command or agent call into the
-    /// background on request ([`SessionCommand::MoveToBackground`]).
     pub move_running: bool,
 }
 
-/// Which of its background work a harness stops on request
-/// ([`SessionCommand::StopBackgroundTask`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BackgroundStop {
     None,
-    /// One piece at a time; a stop for all of it is one stop for each.
     Each,
-    /// One piece at a time, or all of it in one request of its own.
     EachAndAll,
 }
 
@@ -151,14 +135,8 @@ pub struct Caps {
     /// ([`ForkPoint::Before`] the next prompt, [`ForkPoint::Tail`] from the
     /// last turn).
     pub fork_at: bool,
-    /// What the harness's own rewind does ([`SessionCommand::Rewind`]), when
-    /// it has one. A thread can withdraw it ([`AgentEvent::RewindAvailability`])
-    /// and a preview narrows it for one message ([`AgentEvent::RewindPreviewed`]).
     pub rewind: Option<RewindControl>,
-    /// The harness compacts its context on request ([`SessionCommand::Compact`]).
     pub manual_compaction: bool,
-    /// How the harness's standing goal is driven ([`SessionCommand::SetGoal`]),
-    /// when it has one.
     pub goals: Option<GoalControl>,
     pub per_turn_effort: bool,
     pub options_apply_live: bool,
@@ -167,37 +145,22 @@ pub struct Caps {
     /// ([`AgentEvent::ProviderOptions`]'s selections); of the others a client
     /// knows only what Tcode sent.
     pub confirmed_options: OptionIds,
-    /// The harness lists its background work ([`AgentEvent::BackgroundTaskList`]),
-    /// and what it lets a client do with it.
     pub background: Option<BackgroundControl>,
-    /// The running process can be asked to take a new model and options
-    /// ([`SessionCommand::ApplySettings`]) rather than restart for them.
     pub live_settings: bool,
-    /// Whether this adapter can attach tcode's HTTP MCP servers to a session.
-    /// Preview attachment rides the same capability as every other MCP server.
     pub mcp_servers: bool,
     /// The harness gives the model the `instructions` of the MCP servers it
     /// connects. Otherwise Tcode adds its servers' to
     /// [`SessionOptions::instructions`].
     pub mcp_server_instructions: bool,
-    /// The harness drives the desktop itself, so tcode's computer-use MCP
-    /// server is not attached to its sessions.
     pub native_computer_use: bool,
     pub launch_args: bool,
     pub option_descriptors: OptionDescriptors,
     pub home_path: bool,
     pub trust_project_extensions: bool,
     pub plugin_management: PluginManagement,
-    /// Where [`SessionOptions::instructions`] reach the model.
     pub instruction_channel: InstructionChannel,
-    /// The CLI signs a profile in and out of its native account itself.
     pub account_login: bool,
-    /// A session resumes under another account profile of this provider once
-    /// [`transfer_session`] has copied its native files into that profile's home.
     pub session_transfer: bool,
-    /// The same native session goes on in another working directory: resumed
-    /// there ([`SessionOptions::cwd`]), or sent there while it runs
-    /// ([`SessionCommand::MoveTo`]).
     pub session_move: bool,
     /// The harness is maintained natively and has only what standard ACP
     /// carries, which can neither cut nor copy a conversation, so Tcode makes
@@ -210,9 +173,6 @@ pub struct Caps {
     pub relayed_history: bool,
 }
 
-/// What Tcode's own rewind does ([`Caps::relayed_history`]). The files are
-/// those the sessions reported writing, each put back as its turn's first
-/// write found it; one changed outside the sessions since is listed first.
 const RELAYED_REWIND: RewindControl = RewindControl {
     modes: &[
         RewindMode::FilesAndConversation,
@@ -232,28 +192,23 @@ const RELAYED_REWIND: RewindControl = RewindControl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ForkPoint {
-    /// A new session holding all of the resumed one ([`Caps::supports_fork`],
-    /// and [`Caps::fork_at`] from its last turn).
     Tail,
     /// A new session holding what came before the message of the restore
     /// point `checkpoint_id` ([`Caps::fork_at`]).
-    Before { checkpoint_id: String },
-    /// Not a fork: the branch a rewind left, by the `undo_token` of its
-    /// [`AgentEvent::RewindCompleted`] ([`LaterHistory::Branch`]).
-    Branch { token: String },
+    Before {
+        checkpoint_id: String,
+    },
+    Branch {
+        token: String,
+    },
 }
 
-/// What a rewind does in a thread of the harness: the harness's own, of which
-/// Tcode offers exactly this and emulates no missing part, or Tcode's for a
-/// harness that has none ([`Caps::relayed_history`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RewindControl {
     /// The scopes it restores, in the order the panel offers them.
     pub modes: &'static [RewindMode],
     /// The conversation can be restored to before the thread's first turn.
     pub first_turn_conversation: bool,
-    /// A steer (a message added to a running turn) is a target for the
-    /// conversation alone; it has no restore point for files.
     pub steer_targets: bool,
     pub later_history: LaterHistory,
     pub preview: RewindPreviewKind,
@@ -263,8 +218,6 @@ pub struct RewindControl {
 }
 
 impl RewindControl {
-    /// Whether `mode` can restore turn `turn`, counted from the thread's first,
-    /// or a steer inside it.
     pub fn offers(self, mode: RewindMode, turn: usize, steer: bool) -> bool {
         self.modes.contains(&mode)
             && (!steer || (self.steer_targets && mode == RewindMode::Conversation))
@@ -276,14 +229,11 @@ impl RewindControl {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LaterHistory {
-    /// The later turns leave the harness's conversation for good.
     #[default]
     Truncated,
     /// The later turns are hidden, and the rewind can be undone until the
     /// next message is sent, which makes it final.
     HiddenUntilNextSend,
-    /// The conversation goes on in a new branch; the original is kept and can
-    /// be returned to.
     Branch,
 }
 
@@ -292,24 +242,18 @@ pub enum LaterHistory {
 #[serde(rename_all = "snake_case")]
 pub enum RewindPreviewKind {
     None,
-    /// The files a restore would change, with line counts where it has them.
     Files,
-    /// The files a restore would change, and those changed outside the agent
-    /// since, which the restore would overwrite.
     Conflicts,
 }
 
-/// What a harness lets a client do with its standing goal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GoalControl {
-    /// The goal can be paused and resumed without clearing it.
     pub pause: bool,
     /// A change applies out of band, even while a turn runs. Otherwise the
     /// change is a turn of its own, as Claude Code's `/goal` slash command is.
     pub live: bool,
 }
 
-/// The provider's own channel for instructions a host gives the model alongside the conversation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InstructionChannel {
@@ -325,7 +269,6 @@ pub enum InstructionChannel {
     None,
 }
 
-/// A set of option ids, as a provider fact names them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptionIds {
     All,
@@ -364,17 +307,11 @@ impl ProviderKind {
         ProviderKind::Antigravity,
     ];
 
-    /// Provider behavior consumed by runtime and UI policy.
-    ///
-    /// This is deliberately one exhaustive table so adding a provider forces a
-    /// review of every capability fact in one place.
     pub fn caps(&self) -> Caps {
         match self {
             ProviderKind::ClaudeCode => Caps {
                 supports_steering: true,
                 supports_fork: true,
-                // `--resume-session-at` keeps the entries up to the message the
-                // prompt was answering; the first prompt has none.
                 fork_at: true,
                 rewind: Some(RewindControl {
                     modes: &[
@@ -386,10 +323,8 @@ impl ProviderKind {
                     // `last-prompt` entry, which a resume reads as an empty
                     // conversation (2.1.318).
                     first_turn_conversation: true,
-                    // A steer has no file checkpoint ("No code restore").
                     steer_targets: true,
                     later_history: LaterHistory::Truncated,
-                    // `rewind_files` with `dry_run`.
                     preview: RewindPreviewKind::Files,
                     // `rewind_conversation`'s `interrupt_if_running`.
                     // File history tracks the edit tools' writes only.
@@ -526,12 +461,9 @@ impl ProviderKind {
                 per_turn_effort: false,
                 options_apply_live: true,
                 live_option_push: OptionIds::All,
-                // Every option is the agent's own, with its `currentValue`.
                 confirmed_options: OptionIds::All,
                 background: None,
                 live_settings: true,
-                // ACP support is negotiated per agent; capable agents receive
-                // every tcode HTTP MCP registration in session/new or load.
                 mcp_servers: true,
                 mcp_server_instructions: true,
                 native_computer_use: false,
@@ -549,8 +481,6 @@ impl ProviderKind {
             ProviderKind::Pi => Caps {
                 supports_steering: true,
                 supports_fork: false,
-                // RPC `fork`, in a process of the fork's own so the source's
-                // running turn, which that request aborts, is left alone.
                 fork_at: true,
                 // RPC `fork` goes on in a new session file from before a user
                 // message and keeps the old one, which `switch_session` returns
@@ -573,8 +503,6 @@ impl ProviderKind {
                 confirmed_options: OptionIds::Only(&[EFFORT_OPTION_ID]),
                 background: None,
                 live_settings: true,
-                // An extension Tcode passes with `--extension` registers
-                // them (`pi.registerMcpServer`).
                 mcp_servers: true,
                 // pi declares a `direct` server's tools alone; its instructions
                 // reach only codemode's `describeNamespace()` (`docs/mcp.md`).
@@ -669,8 +597,6 @@ impl ProviderKind {
                 per_turn_effort: false,
                 options_apply_live: true,
                 live_option_push: OptionIds::All,
-                // The approval mode is how Tcode launched the agent, which
-                // reports none.
                 confirmed_options: OptionIds::AllBut(&["approvalMode"]),
                 background: None,
                 live_settings: false,
@@ -696,11 +622,7 @@ impl ProviderKind {
             ProviderKind::Grok => Caps {
                 supports_steering: true,
                 supports_fork: true,
-                // `_x.ai/session/fork` with the prompt's number.
                 fork_at: true,
-                // `_x.ai/rewind/execute`: a prompt's number, in every mode its
-                // /rewind offers. The files are the snapshots its own tools
-                // took; a dry run lists them and those changed since.
                 rewind: Some(RewindControl {
                     modes: &[
                         RewindMode::FilesAndConversation,
@@ -721,7 +643,6 @@ impl ProviderKind {
                 // `--permission-mode` is a launch argument the agent does not
                 // report back.
                 confirmed_options: OptionIds::AllBut(&["permissionMode"]),
-                // `background_tasks` lists them; nothing stops one.
                 background: Some(BackgroundControl {
                     stop: BackgroundStop::None,
                     move_running: false,
@@ -752,8 +673,6 @@ impl ProviderKind {
                 relayed_history: false,
             },
             ProviderKind::Antigravity => Caps {
-                // `agy acp` steers a running turn when a second `session/prompt`
-                // arrives on the same session.
                 supports_steering: true,
                 supports_fork: true,
                 fork_at: true,
@@ -764,8 +683,6 @@ impl ProviderKind {
                 options_apply_live: true,
                 live_option_push: OptionIds::All,
                 confirmed_options: OptionIds::All,
-                // Daemon commands (`IsDaemon: true`) and `schedule` timers
-                // outlive `end_turn` as open tool calls; `agy acp` has no stop RPC.
                 background: Some(BackgroundControl {
                     stop: BackgroundStop::None,
                     move_running: false,
@@ -791,9 +708,6 @@ impl ProviderKind {
                     unmanaged: None,
                 },
                 instruction_channel: InstructionChannel::SessionAppend,
-                // `agy acp --login` and ACP `logout`. Every `agy` shares the
-                // one sign-in: it has no config directory to keep another
-                // account in.
                 account_login: true,
                 session_transfer: false,
                 session_move: false,
@@ -816,21 +730,12 @@ impl ProviderKind {
     }
 }
 
-/// Which native plugin operations an adapter drives. Whether one is offered
-/// for a given entry is computed per catalog ([`ProviderPluginEntry::actions`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PluginManagement {
     pub actions: &'static [PluginActionKind],
     pub marketplaces: bool,
-    /// The native scopes plugins are installed or enabled in. User scope is
-    /// each account's own configuration directory; project and local scopes
-    /// are files in the project, shared by every account.
     pub scopes: &'static [PluginScope],
-    /// There is no catalog: an install takes a package source a person
-    /// types.
     pub source_install: bool,
-    /// Set for a harness that extends itself natively in a way Tcode does
-    /// not manage.
     pub unmanaged: Option<UnmanagedPlugins>,
 }
 
@@ -843,7 +748,6 @@ impl PluginManagement {
         unmanaged: None,
     };
 
-    /// Whether Tcode lists and changes this harness's plugins.
     pub fn manages(&self) -> bool {
         !self.actions.is_empty() || self.marketplaces
     }
@@ -853,7 +757,6 @@ impl PluginManagement {
     }
 }
 
-/// How a harness Tcode does not manage plugins for extends itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnmanagedPlugins {
     pub kind: UnmanagedPluginsKind,
@@ -876,7 +779,6 @@ pub enum PluginActionKind {
     Update,
 }
 
-/// A native settings scope a plugin is installed or enabled in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginScope {
@@ -887,7 +789,6 @@ pub enum PluginScope {
     Session,
 }
 
-/// A yes/no fact the native CLI may not report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tri {
@@ -903,8 +804,6 @@ impl From<bool> for Tri {
     }
 }
 
-/// One native operation the host computed as available for an entry in the
-/// catalog's context.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PluginAction {
@@ -937,7 +836,6 @@ impl PluginAction {
     }
 }
 
-/// A marketplace-level native operation available in the catalog's context.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum MarketplaceAction {
@@ -972,31 +870,22 @@ pub struct PluginSource {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginInstallation {
     pub scope: PluginScope,
-    /// Where the installed copy lives on the host.
     #[serde(default)]
     pub location: Option<PathBuf>,
     #[serde(default)]
     pub version: Option<String>,
-    /// The scope's own enablement where the native CLI reports it; the
-    /// effective value is [`ProviderPluginEntry::enabled`].
     #[serde(default)]
     pub scope_enabled: Option<bool>,
-    /// A project or local installation of another project than the one the
-    /// catalog was listed from: the CLI lists those home-wide, but this
-    /// project's scope does not hold it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub other_project: bool,
 }
 
-/// Components a plugin declares, by name. A `None` field was not enumerated,
-/// which is not the same as declaring none.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeclaredComponents {
     #[serde(default)]
     pub skills: Option<Vec<String>>,
     #[serde(default)]
     pub agents: Option<Vec<String>>,
-    /// Hook event names.
     #[serde(default)]
     pub hooks: Option<Vec<String>>,
     #[serde(default)]
@@ -1012,11 +901,8 @@ pub struct DeclaredComponents {
     pub apps: Option<Vec<String>>,
 }
 
-/// One plugin in a provider's native catalog: installed in any scope, offered
-/// by a marketplace, or both.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderPluginEntry {
-    /// The native id the CLI accepts, `name@marketplace`.
     pub id: String,
     pub name: String,
     #[serde(default)]
@@ -1030,13 +916,10 @@ pub struct ProviderPluginEntry {
     pub source: PluginSource,
     #[serde(default)]
     pub installations: Vec<PluginInstallation>,
-    /// Effective enablement for the catalog's context directory.
     #[serde(default)]
     pub enabled: Tri,
     #[serde(default)]
     pub declared: Option<DeclaredComponents>,
-    /// The native estimate of what the plugin adds to every session's
-    /// context, as the CLI prints it (`~32 tok`).
     #[serde(default)]
     pub always_on: Option<String>,
     #[serde(default)]
@@ -1052,26 +935,20 @@ pub struct ProviderPluginEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderPluginMarketplace {
     pub name: String,
-    /// The repository, URL or path the marketplace was added from.
     pub source: String,
     pub kind: PluginSourceKind,
     #[serde(default)]
     pub location: Option<PathBuf>,
 }
 
-/// A provider's native plugin catalog as seen from one directory.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PluginListing {
     pub entries: Vec<ProviderPluginEntry>,
     pub marketplaces: Vec<ProviderPluginMarketplace>,
     pub marketplace_actions: Vec<MarketplaceAction>,
-    /// Native errors for parts of the catalog that could not be read, such
-    /// as a marketplace that failed to load.
     pub errors: Vec<String>,
 }
 
-/// Where and as whom a plugin-management command runs: the profile's CLI and
-/// environment, and the directory whose project scopes it addresses.
 #[derive(Debug, Clone)]
 pub struct PluginContext {
     pub binary_path: Option<PathBuf>,
@@ -1082,14 +959,11 @@ pub struct PluginContext {
     pub project: bool,
 }
 
-/// One native plugin mutation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginOp {
     Install {
         id: String,
         scope: PluginScope,
-        /// The `sha256` of a command the user accepted from an earlier
-        /// [`PluginOpOutcome::AcceptCommand`].
         accept_command: Option<String>,
     },
     Uninstall {
@@ -1114,7 +988,6 @@ pub enum PluginOp {
     },
 }
 
-/// What a native plugin mutation reported. Native failures are errors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginOpOutcome {
     Done {
@@ -1131,11 +1004,9 @@ pub struct CommandAcceptance {
     pub sha256: String,
     #[serde(default)]
     pub mode: Option<String>,
-    /// The CLI's own explanation.
     pub native_text: String,
 }
 
-/// List a provider's native plugins and marketplaces as seen from `context`.
 #[cfg(feature = "process")]
 pub async fn list_plugins(
     provider: ProviderKind,
@@ -1152,7 +1023,6 @@ pub async fn list_plugins(
     }
 }
 
-/// Run one native plugin mutation in `context`.
 #[cfg(feature = "process")]
 pub async fn run_plugin_op(
     provider: ProviderKind,
@@ -1199,7 +1069,6 @@ pub fn transfer_session(
     }
 }
 
-/// A native failure in the CLI's own words.
 #[cfg(feature = "process")]
 fn native_message(error: &AgentError) -> String {
     match error {
@@ -1229,7 +1098,6 @@ pub const HIDDEN_ACP_AGENT_IDS: [&str; 8] = [
     "antigravity-acp",
 ];
 
-/// One ACP agent a session can run: its registry identity plus how to launch it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AcpAgent {
     /// Registry id (`"gemini"`, `"cursor"`, …), or a user-chosen id for a custom agent.
@@ -1238,9 +1106,6 @@ pub struct AcpAgent {
     pub launch: AcpLaunch,
 }
 
-/// What an ACP agent offers a new session, as its `session/new` answered: the
-/// models of its model config option, and its other modes and config options,
-/// each defaulting to the value a session starts at.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AcpCatalog {
     #[serde(default)]
@@ -1250,7 +1115,6 @@ pub struct AcpCatalog {
 }
 
 impl AcpCatalog {
-    /// The model a new session starts on.
     pub fn default_model(&self) -> Option<&str> {
         self.models
             .iter()
@@ -1259,11 +1123,9 @@ impl AcpCatalog {
     }
 }
 
-/// How to start an ACP agent process (ACP is JSON-RPC over the child's stdio).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AcpLaunch {
-    /// Registry `npx` distribution: `npm exec --yes -- <package> <args…>`.
     Npx {
         package: String,
         #[serde(default)]
@@ -1271,7 +1133,6 @@ pub enum AcpLaunch {
         #[serde(default)]
         env: Vec<(String, String)>,
     },
-    /// Registry `binary` distribution, already downloaded and extracted.
     Binary {
         command: PathBuf,
         #[serde(default)]
@@ -1360,45 +1221,28 @@ pub(crate) fn complete_mapped_turn(
 #[derive(Debug, Clone)]
 pub struct SessionOptions {
     pub cwd: PathBuf,
-    /// Provider-native model id; `None` = provider default.
     pub model: Option<String>,
     pub resume: Option<ResumeCursor>,
     /// Go on somewhere other than where the resumed session stands. This is
     /// meaningful only when `resume` is present.
     pub fork: Option<ForkPoint>,
-    /// Override for the CLI binary; `None` = resolve from PATH.
     pub binary_path: Option<PathBuf>,
     /// Chosen values for the provider's [`OptionDescriptor`]s (permission,
     /// reasoning effort,
     /// context window, service tier, fast mode, thinking, …). Each provider
     /// reads the ids it understands and ignores the rest.
     pub option_selections: Vec<OptionSelection>,
-    /// Enabled tcode HTTP MCP servers to register with this session.
     pub mcp_servers: Vec<McpRegistration>,
-    /// Per-provider environment (Settings → Harnesses): extra variables merged
-    /// into the child's environment, plus the config-directory override. See
-    /// [`LaunchEnv`].
     pub launch_env: LaunchEnv,
-    /// Extra CLI arguments appended at spawn for providers whose settings card
-    /// exposes "Launch arguments".
     pub extra_args: Vec<String>,
-    /// Which ACP agent to launch. Required when `provider == ProviderKind::Acp`,
-    /// ignored (and `None`) for native providers.
     pub acp: Option<AcpAgent>,
     /// Tcode's instructions for the model, delivered through the provider's
     /// [`Caps::instruction_channel`]; never part of a user turn's text.
     pub instructions: Option<String>,
-    /// Where the session's harness processes are held, so its starter can
-    /// stop them whatever the session is waiting on.
     #[cfg(feature = "process")]
     pub processes: SessionProcesses,
-    /// The worktrees Tcode made for the thread, which a resumed session may
-    /// report it works in.
     pub worktrees: Vec<PathBuf>,
-    /// The directory of the thread's [`write_journal::WriteJournal`], for a
-    /// harness whose rewind Tcode makes ([`Caps::relayed_history`]).
     pub write_journal: Option<PathBuf>,
-    /// The host's time, which the session's waits on its harness read.
     #[cfg(feature = "process")]
     pub clock: Clock,
 }
@@ -1408,8 +1252,6 @@ pub struct SessionOptions {
 /// version/auth probes alike).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LaunchEnv {
-    /// Extra `KEY=VALUE` pairs merged into the child's environment. Later
-    /// entries win, and these override anything inherited from the parent.
     pub env: Vec<(String, String)>,
     /// Config-directory override. Provider-specific: Claude gets
     /// `CLAUDE_CONFIG_DIR`, Codex gets `CODEX_HOME`, pi gets
@@ -1424,9 +1266,6 @@ pub struct LaunchEnv {
 }
 
 impl LaunchEnv {
-    /// The complete list of variables to set on a child of `provider`: the
-    /// configured pairs, plus the provider's home variable when an override is
-    /// set (appended last, so it wins over an equivalent hand-written pair).
     pub fn pairs(&self, provider: ProviderKind) -> Vec<(String, String)> {
         let mut pairs = self.env.clone();
         if let Some(home) = &self.home {
@@ -1437,8 +1276,6 @@ impl LaunchEnv {
                 ProviderKind::Cursor => &["CURSOR_CONFIG_DIR", "CURSOR_DATA_DIR"],
                 ProviderKind::Grok => &["GROK_HOME"],
                 ProviderKind::OpenCode | ProviderKind::Antigravity => &[],
-                // ACP agents carry their own env in the launch recipe; there is
-                // no protocol-level home concept to override.
                 ProviderKind::Acp => &[],
             };
             for key in keys {
@@ -1448,8 +1285,6 @@ impl LaunchEnv {
         pairs
     }
 
-    /// The path `key` names in a child of `provider` launched with this
-    /// environment: the last pair that sets it, else this process's own.
     pub fn child_path(&self, provider: ProviderKind, key: &str) -> Option<PathBuf> {
         self.pairs(provider)
             .into_iter()
@@ -1475,7 +1310,6 @@ impl LaunchEnv {
 /// provider maps it onto its native MCP-server config shape.
 #[derive(Debug, Clone)]
 pub struct McpRegistration {
-    /// MCP server name (and tool namespace).
     pub name: String,
     /// Streamable-HTTP endpoint, e.g. `http://127.0.0.1:53211/mcp`.
     pub url: String,
@@ -1489,8 +1323,6 @@ impl McpRegistration {
     pub const SERVER_NAME_PULL_REQUESTS: &'static str = "tcode_pull_requests";
     pub const SERVER_NAME_CONTROL: &'static str = "tcode_control";
     pub const SERVER_NAME_VISUALIZE: &'static str = "tcode_visualize";
-    /// The largest page `tcode_visualize` takes, inline or in a file, and so the most its
-    /// card reads of a file.
     pub const VISUALIZE_MAX_HTML_BYTES: usize = 512 * 1024;
 
     /// Codex `-c` override value: an inline TOML table for a streamable-HTTP MCP
@@ -1529,7 +1361,6 @@ pub fn claude_mcp_config_json<'a>(
     serde_json::json!({ "mcpServers": servers }).to_string()
 }
 
-/// One model a provider offers, with its selectable options.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelSpec {
     pub id: String, // provider-native id sent on the wire
@@ -1554,8 +1385,6 @@ pub enum OptionDescriptor {
         recommended: Option<String>,
         #[serde(default)]
         permissive: Option<String>,
-        /// The smallest value the harness takes beyond the presets, for a
-        /// select that also takes one of its own (a context window).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         minimum: Option<u64>,
     },
@@ -1579,25 +1408,15 @@ pub enum OptionDescriptor {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OptionRole {
-    /// A trait of the model with nothing more said about it.
     #[default]
     Model,
-    /// What runs without asking the user.
     Permission,
-    /// How hard the model reasons: a select of levels, least first.
     Effort,
-    /// The context window the session runs at: a select of presets whose
-    /// values follow [`context_window::parse_tokens`], which also takes a
-    /// custom size up to the largest preset.
     ContextWindow,
-    /// Fast mode: a boolean that is on when fast, or a select whose fast
-    /// choices name their [`Speed`].
     Speed,
-    /// Extended thinking, on or off.
     Thinking,
 }
 
-/// How fast a choice of an [`OptionRole::Speed`] select runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Speed {
@@ -1662,8 +1481,6 @@ pub struct SelectOption {
     /// Present when this value cannot be selected; explains why.
     #[serde(default)]
     pub unavailable: Option<String>,
-    /// How fast this choice of an [`OptionRole::Speed`] select runs; `None`
-    /// for a choice that is not fast.
     #[serde(default)]
     pub speed: Option<Speed>,
     /// The parts of a permission value the harness reported as parts, in
@@ -1682,7 +1499,6 @@ pub struct SelectOption {
 }
 
 impl OptionDescriptor {
-    /// The option's default value as JSON, when it defines one.
     pub fn default_value(&self) -> Option<serde_json::Value> {
         match self {
             OptionDescriptor::Select { default_value, .. } => {
@@ -1694,8 +1510,6 @@ impl OptionDescriptor {
         }
     }
 
-    /// When a change involving `value` takes effect: a choice's own
-    /// [`SelectOption::apply`] override if set, else the option's timing.
     pub fn value_apply(&self, value: Option<&serde_json::Value>) -> ApplyTiming {
         match self {
             OptionDescriptor::Select { options, apply, .. } => value
@@ -1713,8 +1527,6 @@ impl OptionDescriptor {
         self.value_apply(value) == ApplyTiming::Restart
     }
 
-    /// Whether switching this option between `live` and `selected` requires
-    /// restarting the provider process rather than applying live.
     pub fn requires_restart(
         &self,
         live: Option<&serde_json::Value>,
@@ -1933,7 +1745,6 @@ fn permission_table(provider: ProviderKind) -> Option<PermissionTable> {
 /// rather than in `antigravity` because that module is gated on `process`.
 pub(crate) const ANTIGRAVITY_FULL_ACCESS_MODE: &str = "full-access";
 
-/// Pre-session controls; a session's ProviderOptions is authoritative.
 pub fn permission_control(provider: ProviderKind) -> Option<OptionDescriptor> {
     let (id, apply, default, recommended, permissive, values) = permission_table(provider)?;
     Some(OptionDescriptor::Select {
@@ -1963,14 +1774,8 @@ pub fn permission_control(provider: ProviderKind) -> Option<OptionDescriptor> {
     })
 }
 
-/// The id every adapter gives the option of [`OptionRole::Effort`], an ACP
-/// agent's thought level included. A stored [`OptionSelection`] carries no
-/// role, so the host knows a thread's effort, to inherit it, mirror it and
-/// send it with each turn, by this id.
 pub const EFFORT_OPTION_ID: &str = "reasoningEffort";
 
-/// The ACP session option that carries the agent's mode, which ACP agents use for their
-/// approval modes.
 pub const ACP_MODE_OPTION_ID: &str = "acp:mode";
 
 /// The ACP session option that carries the agent's model. The model picker
@@ -2001,12 +1806,8 @@ pub fn permission_notice(provider: ProviderKind) -> Option<&'static str> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalClass {
-    /// The person driving the turn answers.
     Manual,
-    /// The harness settles it itself: a reviewer or classifier decides, or
-    /// the request is denied.
     Reviewed,
-    /// It runs without anyone deciding.
     Unrestricted,
 }
 
@@ -2182,8 +1983,6 @@ pub fn find_on_path(name: &str) -> Option<PathBuf> {
     )
 }
 
-/// Text without its ECMA-48 control sequences (`ESC [`) and operating
-/// system commands (`ESC ]`).
 pub fn strip_ansi(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -2193,7 +1992,6 @@ pub fn strip_ansi(text: &str) -> String {
             continue;
         }
         match chars.next() {
-            // A control sequence ends at its final byte, 0x40..=0x7E.
             Some('[') => {
                 for next in chars.by_ref() {
                     if ('\u{40}'..='\u{7e}').contains(&next) {
@@ -2201,8 +1999,6 @@ pub fn strip_ansi(text: &str) -> String {
                     }
                 }
             }
-            // An operating system command, such as an OSC 8 hyperlink,
-            // ends at BEL or at the string terminator ESC \.
             Some(']') => {
                 while let Some(next) = chars.next() {
                     if next == '\u{7}' {
@@ -2267,9 +2063,6 @@ fn candidate_names(name: &str, pathext: &[String]) -> Vec<String> {
     names
 }
 
-/// The PATH walk itself, parameterized on the directories, the extension list
-/// and the "is this executable" predicate so both platform branches are testable
-/// from any host (see `resolve_binary_tests`).
 fn find_in_dirs(
     dirs: impl IntoIterator<Item = PathBuf>,
     name: &str,
@@ -2278,8 +2071,6 @@ fn find_in_dirs(
 ) -> Option<PathBuf> {
     let candidates = candidate_names(name, pathext);
     for dir in dirs {
-        // Skip unexpanded/relative entries — they are meaningless to us and
-        // would resolve against the child's cwd.
         if !dir.is_absolute() {
             continue;
         }
@@ -2308,7 +2099,6 @@ fn is_executable(path: &std::path::Path) -> bool {
     path.is_file()
 }
 
-/// A chosen option value, persisted per session as a select string or boolean.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OptionSelection {
     pub id: String,
@@ -2367,7 +2157,6 @@ pub struct UserInputQuestion {
     pub multi_select: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefill: Option<String>,
-    /// The asker accepts this question left unanswered.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub optional: bool,
 }
@@ -2387,9 +2176,7 @@ pub struct UserInputOption {
 /// ([`fold_attachments`]), the way the model reads a file nobody attached.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attachment {
-    /// MIME type, e.g. `image/png`, `application/pdf`, `text/plain`.
     pub media_type: String,
-    /// Standard-base64 of the raw bytes (no `data:...;base64,` prefix).
     pub data_base64: String,
     /// Local path of the persisted copy backing this attachment, when one
     /// exists. The runtime threads it into the recorded user-message event so
@@ -2399,13 +2186,10 @@ pub struct Attachment {
     pub source_path: Option<String>,
 }
 
-/// What an [`Attachment`] is to a model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttachmentKind {
-    /// A raster image every provider's image input decodes.
     Image,
     Pdf,
-    /// UTF-8 text: prose, source code, data.
     Text,
     Audio,
     Other,
@@ -2430,7 +2214,6 @@ impl Attachment {
         }
     }
 
-    /// The file's name, from the copy backing it.
     pub fn file_name(&self) -> Option<&str> {
         self.source_path
             .as_deref()
@@ -2438,7 +2221,6 @@ impl Attachment {
             .and_then(|name| name.to_str())
     }
 
-    /// The file's text, for a [`AttachmentKind::Text`] attachment.
     pub fn text(&self) -> Option<String> {
         use base64::Engine as _;
         let bytes = base64::engine::general_purpose::STANDARD
@@ -2480,9 +2262,6 @@ pub fn fold_attachments<'a>(
     (text, taken)
 }
 
-/// A provider-native command or skill surfaced to the composer's `/` and `$`
-/// menus. Each native provider contributes what its command/skill discovery
-/// surface exposes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderCommand {
     pub name: String,
@@ -2516,22 +2295,12 @@ pub struct TurnOptions {
 /// their models from the CLI and ignore those.
 #[derive(Debug, Clone, Default)]
 pub struct CatalogRefresh {
-    /// Directory holding the last good remote manifest (the tcode data dir).
     pub cache_dir: Option<PathBuf>,
-    /// Whether a network fetch is allowed (the provider update-check setting).
     pub network: bool,
-    /// Whether to read the account's usage too, where the process started
-    /// for the models can ([`listing_reads_account_usage`]).
     pub account_usage: bool,
 }
 
-/// List the provider's models (spawn, query, teardown). `launch_env` carries the
-/// provider's configured environment/home so the catalog reflects the same CLI
-/// (and account) a session would actually run against.
 #[cfg(feature = "process")]
-///
-/// The harness processes the listing starts are held in `processes`, which
-/// stops them, and so ends the listing, whatever it is waiting on.
 pub async fn list_models(
     provider: ProviderKind,
     binary_path: Option<PathBuf>,
@@ -2560,7 +2329,6 @@ pub async fn list_models(
         ProviderKind::Antigravity => {
             antigravity::list_models(binary_path, launch_env, processes).await
         }
-        // Each ACP agent has its own models, which `acp::probe_catalog` lists.
         ProviderKind::Acp => Ok(Vec::new()),
     }?;
     Ok(ModelListing {
@@ -2570,15 +2338,10 @@ pub async fn list_models(
     })
 }
 
-/// Whether listing `provider`'s models reads its account's usage in the same
-/// process ([`ModelListing::account_usage`]), which then needs no process of
-/// its own.
 pub fn listing_reads_account_usage(provider: ProviderKind) -> bool {
     provider == ProviderKind::Codex
 }
 
-/// A provider's models, and what of the catalog they came from could not be
-/// read and was left out, in Tcode's words.
 #[cfg(feature = "process")]
 #[derive(Debug, Clone, Default)]
 pub struct ModelListing {
@@ -2635,7 +2398,6 @@ impl From<std::io::Error> for AgentError {
     }
 }
 
-/// Commands the UI sends into a live session's actor loop.
 #[derive(Debug, Clone)]
 pub enum SessionCommand {
     SendTurn {
@@ -2675,7 +2437,6 @@ pub enum SessionCommand {
     /// Only providers whose [`ProviderKind::caps`] reports steering accept
     /// this; the others log and ignore it (the UI must not offer it there).
     Steer {
-        /// Stable id correlating the persisted request with provider acceptance.
         request_id: String,
         text: String,
         attachments: Vec<Attachment>,
@@ -2688,9 +2449,6 @@ pub enum SessionCommand {
         id: String,
         value: serde_json::Value,
     },
-    /// Stop one piece of background work, or all of it with `None`, on a
-    /// harness whose [`Caps::background`] stops it. Its next
-    /// [`AgentEvent::BackgroundTaskList`] shows the result.
     StopBackgroundTask {
         task_id: Option<String>,
     },
@@ -2701,44 +2459,25 @@ pub enum SessionCommand {
     MoveTo {
         cwd: PathBuf,
     },
-    /// Answer the harness's [`AgentEvent::WorktreeRequested`]; the adapter
-    /// confirms it with [`AgentEvent::WorktreeResolved`].
     RespondWorktree {
         request_id: String,
         answer: WorktreeAnswer,
     },
-    /// Move the running call `item_id` into the background, on a harness
-    /// whose [`Caps::background`] can: the call returns to the model and its
-    /// work goes on ([`AgentEvent::ItemBackgrounded`]).
     MoveToBackground {
         item_id: String,
     },
-    /// Bring the running process to these settings where it stands, on a
-    /// harness whose [`Caps::live_settings`] says it can be asked. Answered by
-    /// [`AgentEvent::SettingsApplied`].
     ApplySettings {
         model: Option<String>,
         option_selections: Vec<OptionSelection>,
     },
-    /// Ask the provider to restore one of its own message checkpoints. The
-    /// provider remains the sole owner of both the checkpoint and the restore
-    /// semantics; adapters without a native implementation reject this. The
-    /// adapter stops a running turn first the way its harness does. Answered by
-    /// [`AgentEvent::RewindCompleted`] or [`AgentEvent::RewindFailed`].
     Rewind {
         checkpoint_id: String,
         mode: RewindMode,
     },
-    /// Ask what [`Self::Rewind`] would restore, without restoring anything,
-    /// where [`RewindControl::preview`] says the harness can tell. Answered by
-    /// [`AgentEvent::RewindPreviewed`].
     PreviewRewind {
         checkpoint_id: String,
         mode: RewindMode,
     },
-    /// Undo a rewind the harness keeps undoable: the `undo_token` of its
-    /// [`AgentEvent::RewindCompleted`]. Answered by
-    /// [`AgentEvent::RewindUndone`] or [`AgentEvent::RewindUndoFailed`].
     UndoRewind {
         checkpoint_id: String,
         undo_token: String,
@@ -2774,16 +2513,11 @@ pub enum SessionCommand {
     Shutdown,
 }
 
-/// A live provider session: send commands in, read canonical events out.
-/// Dropping both channels (or sending `Shutdown`) tears the child process down.
 #[cfg(feature = "process")]
 pub struct SessionHandle {
     pub provider: ProviderKind,
     pub commands: Sender<SessionCommand>,
     pub events: Receiver<AgentEvent>,
-    /// The harness could not go on in the session it was asked to resume and
-    /// started one anew, which holds none of the thread's conversation: the
-    /// next message hands it over ([`AgentEvent::ProviderRelay`]).
     pub started_anew: bool,
 }
 
@@ -2826,7 +2560,6 @@ where
     })
 }
 
-/// Start a new (or resumed) session with the given provider.
 #[cfg(feature = "process")]
 pub async fn start_session(
     provider: ProviderKind,
@@ -2853,7 +2586,6 @@ pub async fn start_session(
     }
 }
 
-/// A failed native turn can be continued without adding user input.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TurnRetry {
     pub turn_id: String,
@@ -2861,18 +2593,13 @@ pub struct TurnRetry {
     pub retry_at: Option<u64>,
 }
 
-/// The native session a [`AgentEvent::ProviderRelay`] left behind, with what
-/// starts its harness on it again.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LeftSession {
-    /// Names the handoff in [`AgentEvent::RelayUndone`].
     pub id: String,
-    /// The provider profile whose home holds it; `None` is the built-in one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acp_agent: Option<String>,
-    /// The option values the thread had chosen there.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<OptionSelection>,
     pub resume: ResumeCursor,
@@ -2896,8 +2623,6 @@ pub enum AgentEvent {
         /// before it was kept carry `None`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
-        /// Set when the handoff follows the thread's move to another directory: the
-        /// directory the native session it replaces belonged to.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         moved_from: Option<PathBuf>,
         /// The native session `from_provider` held, where the thread can go
@@ -2915,15 +2640,6 @@ pub enum AgentEvent {
     RelayUndone {
         relay: String,
     },
-    /// The agent's self-described options (ACP `modes` / `models` /
-    /// `configOptions`), pushed at session start and on every change. Reuses
-    /// [`OptionDescriptor`] so the composer's existing picker renders them
-    /// verbatim; answer with [`SessionCommand::SetOption`].
-    ///
-    /// `selections` are the values in effect as the harness reported them,
-    /// for the options its [`Caps::confirmed_options`] names; a `null` value
-    /// is the harness saying it has none to report for that option now.
-    /// Transient: the runtime keeps them on the session, not in its history.
     ProviderOptions {
         descriptors: Vec<OptionDescriptor>,
         selections: Vec<OptionSelection>,
@@ -2945,8 +2661,6 @@ pub enum AgentEvent {
     SessionModel {
         model: String,
     },
-    /// The model that actually served the response. Providers may reroute away
-    /// from the model selected when the session started.
     ServedModel {
         model: String,
         /// The model the harness named before this one in the same session:
@@ -2966,9 +2680,6 @@ pub enum AgentEvent {
     TurnAccepted {
         delivery_id: u64,
     },
-    /// The agent took none of [`SessionOptions::mcp_servers`] (an ACP agent without HTTP MCP),
-    /// so neither the tools nor [`SessionOptions::instructions`] reach the model. Transient, like
-    /// [`Self::TurnAccepted`].
     McpServersNotAttached,
     /// Claude-owned background work which must keep its provider process alive
     /// after the model turn itself has completed. Other adapters currently do
@@ -2976,24 +2687,12 @@ pub enum AgentEvent {
     BackgroundTasksChanged {
         count: usize,
     },
-    /// The background work a harness with [`Caps::background`] is running
-    /// now, replacing the last list. Transient, like
-    /// [`Self::BackgroundTasksChanged`], which goes on carrying the liveness a
-    /// list that just emptied may not yet mean.
     BackgroundTaskList {
         tasks: Vec<BackgroundTask>,
     },
-    /// The answer to [`SessionCommand::ApplySettings`]; `false` when the change
-    /// takes a restart. Transient, like [`Self::TurnAccepted`].
     SettingsApplied {
         applied: bool,
     },
-    /// The provider's current net file changes for one turn. Unlike the
-    /// per-tool [`ItemContent::FileChange`] stream, this is a replacement
-    /// snapshot: later events with the same `turn_id` supersede earlier ones.
-    /// Providers that supply the exact net result of their tracked mutations
-    /// mark it [`ChangeCompleteness::Exact`]; adapters built from structured
-    /// edit fragments use [`ChangeCompleteness::Partial`].
     TurnChangesUpdated {
         turn_id: String,
         changes: Vec<FileChange>,
@@ -3026,8 +2725,6 @@ pub enum AgentEvent {
         /// Why it cannot; `None` once it can.
         unavailable: Option<RewindFailureReason>,
     },
-    /// What a [`SessionCommand::PreviewRewind`] found. Transient, like
-    /// [`Self::TurnAccepted`]: the runtime answers the client that asked.
     RewindPreviewed {
         checkpoint_id: String,
         mode: RewindMode,
@@ -3042,29 +2739,22 @@ pub enum AgentEvent {
         checkpoint_id: String,
         mode: RewindMode,
         prefill: Option<String>,
-        /// Local paths of the images the restored prompt carried.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         prefill_attachments: Vec<String>,
         #[serde(default)]
         later_history: LaterHistory,
-        /// The files the restore changed, when the harness said.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         files: Option<RewindFiles>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         incomplete: Option<RewindIncomplete>,
-        /// Present while the harness keeps this rewind undoable; returned in
-        /// [`SessionCommand::UndoRewind`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         undo_token: Option<String>,
     },
-    /// A native restore request was rejected without changing anything.
     RewindFailed {
         checkpoint_id: String,
         mode: RewindMode,
         failure: RewindFailure,
     },
-    /// The harness undid the rewind to `checkpoint_id`: the later turns are
-    /// its conversation again.
     RewindUndone {
         checkpoint_id: String,
     },
@@ -3094,8 +2784,6 @@ pub enum AgentEvent {
     SteerRequested {
         request_id: String,
         text: String,
-        /// Local paths of the image attachments steered with the text (see
-        /// [`ItemContent::UserMessage::attachments`]).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
     },
@@ -3117,54 +2805,32 @@ pub enum AgentEvent {
     SteerRejected {
         request_id: String,
     },
-    /// Streaming text growth for an in-progress item. The item may not have
-    /// been announced via `ItemStarted` yet (providers differ); the UI creates
-    /// the item lazily on first delta.
     Delta {
         item_id: String,
         kind: DeltaKind,
         text: String,
     },
-    /// A turn ending does not settle it; [`AgentEvent::ApprovalResolved`] does.
     ApprovalRequested(ApprovalRequest),
-    /// A pending approval has been settled: the user's decision, or
-    /// [`ApprovalDecision::Cancel`] when it ended without one (the harness
-    /// withdrew it, or an interrupt cancelled it).
     ApprovalResolved {
         request_id: String,
         decision: ApprovalDecision,
     },
-    /// The agent is asking the user one or more structured questions.
-    /// `delivery` says whether it waits for the matching
-    /// [`SessionCommand::RespondUserInput`] or keeps working meanwhile. A turn
-    /// ending does not settle it; [`AgentEvent::UserInputResolved`] does.
     UserInputRequested {
         request_id: String,
-        /// Spawn item of the subagent that asks, as on [`ApprovalRequest`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent_item_id: Option<String>,
         questions: Vec<UserInputQuestion>,
         #[serde(default, skip_serializing_if = "UserInputDelivery::is_blocking")]
         delivery: UserInputDelivery,
     },
-    /// A pending user-input request has been settled: answered, or ended
-    /// without an answer (the harness withdrew it, an interrupt or teardown
-    /// cancelled it), in which case `answers` is empty.
     UserInputResolved {
         request_id: String,
         answers: serde_json::Map<String, serde_json::Value>,
     },
     TokenUsage(TokenUsage),
-    /// Provider-native commands / skills discovered for this session. The
-    /// composer's `/` and `$` menus consume these. Session metadata — not folded
-    /// into the timeline / persisted to the JSONL log.
     ProviderCommands {
         commands: Vec<ProviderCommand>,
     },
-    /// The models the harness offers, as a running session learned them: at
-    /// its start, or when the harness announced that its list changed.
-    /// Session metadata like [`Self::ProviderCommands`], and what the next
-    /// thread's model picker shows.
     ProviderModels {
         models: Vec<ModelSpec>,
     },
@@ -3208,7 +2874,6 @@ pub enum AgentEvent {
         request_id: String,
         request: WorktreeRequest,
     },
-    /// The harness was given `answer` to its [`Self::WorktreeRequested`].
     WorktreeResolved {
         request_id: String,
         request: WorktreeRequest,
@@ -3259,13 +2924,9 @@ pub enum AgentEvent {
     Warning {
         message: String,
     },
-    /// The harness tries a failed request again inside its open turn.
-    /// `message` is its account of this attempt; a request that fails for
-    /// good is an [`Self::Error`] or ends the turn.
     RequestRetry {
         message: String,
     },
-    /// A runtime-synthesized fatal provider startup failure persisted for replay.
     #[rustfmt::skip]
     ProviderStartFailed { error: String },
     Error {
@@ -3308,10 +2969,8 @@ pub struct Goal {
     pub token_budget: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_used_secs: Option<u64>,
-    /// How many times the harness has checked the objective against the work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks: Option<u32>,
-    /// The latest check's verdict, when the harness explains it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_check: Option<String>,
 }
@@ -3381,24 +3040,16 @@ impl SessionCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RewindFailureReason {
-    /// A turn is running and the harness does not stop it for a rewind.
     TurnRunning,
-    /// Input the harness has not taken yet is waiting.
     Busy,
-    /// The target is no longer in the harness's conversation (compacted,
-    /// forked away, already rewound).
     TargetNotFound,
-    /// The conversation changed since the target was chosen.
     ConversationChanged,
     /// The harness cannot cut the conversation at that point.
     CannotCutHere,
-    /// There was nothing to restore.
     NothingToRestore,
-    /// Files changed outside the agent since; restoring would overwrite them.
     Conflicts,
     UsageLimited,
     Expired,
-    /// The harness could not save the result.
     SaveFailed,
     /// This thread's session cannot be rewound.
     Unsupported,
@@ -3408,7 +3059,6 @@ pub enum RewindFailureReason {
     Other,
 }
 
-/// A refusal or failure, with the harness's own words for the log.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RewindFailure {
     pub reason: RewindFailureReason,
@@ -3432,7 +3082,6 @@ pub struct RewindIncomplete {
     pub failure: RewindFailure,
 }
 
-/// Files a rewind restores or would restore.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RewindFiles {
     pub files: Vec<RewindFile>,
@@ -3441,7 +3090,6 @@ pub struct RewindFiles {
     pub insertions: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deletions: Option<u64>,
-    /// Paths the harness leaves alone for link safety.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub skipped_links: u64,
 }
@@ -3510,16 +3158,10 @@ impl RewindMode {
     }
 }
 
-/// How strongly a provider can attribute a turn's reported file changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeCompleteness {
-    /// The provider supplied the exact turn-scoped net result of the file
-    /// mutations it tracks, rather than inferring it from the ambient working
-    /// tree. Uninstrumented command writes are outside that claim.
     Exact,
-    /// The listed paths came from structured edit operations, but arbitrary
-    /// commands or external writers may have changed additional files.
     Partial,
 }
 
@@ -3543,9 +3185,7 @@ pub enum ItemStatus {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThreadItem {
-    /// Provider-scoped stable id; deltas and later lifecycle events reference it.
     pub id: String,
-    /// Spawn item that owns this child activity, when the item came from a subagent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_item_id: Option<String>,
     pub content: ItemContent,
@@ -3627,12 +3267,9 @@ pub enum ItemContent {
         agent_type: String,
         description: String,
         status: ItemStatus,
-        /// Final one-line summary when finished.
         summary: Option<String>,
-        /// Model the provider ran the subagent on, once known.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
-        /// Reasoning effort the subagent ran with, once known.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
     },
@@ -3645,14 +3282,12 @@ pub enum ItemContent {
     WebSearch {
         query: String,
     },
-    /// Anything canonicalization doesn't model yet; `summary` is displayable.
     Other {
         provider_kind: String,
         summary: String,
     },
 }
 
-/// A tool call as its adapter read it from the harness's own tool.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToolFamily {
@@ -3660,8 +3295,6 @@ pub enum ToolFamily {
     /// numbers a harness put before its lines.
     Read {
         path: String,
-        /// The number of the output's first line, when the harness said
-        /// which line the read began at.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         first_line: Option<u64>,
         /// The harness's own words after the lines it read: that the file
@@ -3669,71 +3302,53 @@ pub enum ToolFamily {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
     },
-    /// A search of the workspace. The call's `output` stays the harness's
-    /// whole answer, `hits` what its adapter read out of it.
     Search {
         scope: SearchScope,
-        /// What it looked for: a pattern of text, or of file names.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pattern: Option<String>,
-        /// Where it looked, as the harness was asked.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<String>,
-        /// The files it looked in, when it was narrowed to some.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         glob: Option<String>,
-        /// What it found, once it finished and its result could be read.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hits: Option<Vec<SearchHit>>,
     },
-    /// Questions the model put to the user, and the answers each got.
-    Question { questions: Vec<AskedQuestion> },
-    /// A page fetched from the web. The call's `output` is what came back.
+    Question {
+        questions: Vec<AskedQuestion>,
+    },
     Fetch {
         url: String,
-        /// What the harness was asked to make of the page.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
     },
-    /// A search of the web. The call's `output` stays the harness's whole
-    /// answer, `links` the pages its adapter read out of it.
     WebSearch {
         query: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         links: Option<Vec<WebLink>>,
     },
-    /// A search of the harness's own deferred tools, which loads those it
-    /// finds for the model.
     LoadTools {
         query: String,
-        /// The tools it loaded, once it finished.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tools: Option<Vec<String>>,
     },
-    /// A skill the harness launched or loaded.
-    Skill { name: String },
-    /// A pause the model asked for, of the length it asked.
-    Wait { duration_ms: u64 },
-    /// A picture the harness generated. The call's images are the picture.
+    Skill {
+        name: String,
+    },
+    Wait {
+        duration_ms: u64,
+    },
     ImageGeneration {
-        /// The prompt the picture was generated from, as the harness
-        /// rewrote it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
     },
-    /// The harness's automatic reviewer's verdict on an action the model
-    /// took. The call's output is its rationale.
     Review {
-        /// The action reviewed.
         action: String,
-        /// The risk it rated the action, when it rated one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         risk: Option<String>,
     },
 }
 
 impl ToolFamily {
-    /// What the call is about, as its family names it.
     pub fn subject(&self) -> Option<&str> {
         match self {
             Self::Read { path, .. } => Some(path),
@@ -3749,15 +3364,12 @@ impl ToolFamily {
     }
 }
 
-/// A page a web search found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebLink {
     pub title: String,
     pub url: String,
 }
 
-/// A question as the model asked it, with what the user answered: the
-/// labels of the options chosen, or the user's own words.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskedQuestion {
     pub question: String,
@@ -3767,26 +3379,19 @@ pub struct AskedQuestion {
     pub answers: Vec<String>,
 }
 
-/// What a search looked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchScope {
-    /// Lines of files matching a pattern.
     Content,
-    /// Files whose names match a pattern.
     Files,
-    /// What a directory holds.
     Entries,
 }
 
-/// One thing a search found: a file or directory, or a line of a file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchHit {
-    /// Absolute, or relative to the directory the session works in.
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u64>,
-    /// The matching line's text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
 }
@@ -3795,7 +3400,6 @@ pub struct SearchHit {
 pub struct FileChange {
     pub path: String,
     pub kind: FileChangeKind,
-    /// Unified diff for this file when the provider supplies one.
     pub diff: Option<String>,
 }
 
@@ -3806,16 +3410,11 @@ pub enum FileChangeKind {
     Modify,
     Delete,
     Rename,
-    /// The harness reports the file changed and does not say how.
     Changed,
 }
 
-/// A provider-supplied, multi-file Git-style unified diff, split into the
-/// files it changes.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct UnifiedDiff {
-    /// One change per `diff --git` section whose file could be read, each
-    /// keeping its whole section for rendering.
     pub changes: Vec<FileChange>,
     /// What could not be read as a file's section, exactly as the provider
     /// wrote it: text before the first section, or a section naming no file.
@@ -3855,7 +3454,6 @@ pub fn file_changes_from_unified_diff(diff: &str) -> UnifiedDiff {
     read
 }
 
-/// The file a `diff --git` section changes, and how.
 fn diff_section(section: &str) -> Option<(String, FileChangeKind)> {
     let header = section.lines().next()?.strip_prefix("diff --git a/")?;
     let mut old_path = None;
@@ -3904,8 +3502,6 @@ fn diff_section(section: &str) -> Option<(String, FileChangeKind)> {
 pub struct ApprovalRequest {
     pub id: String,
     pub turn_id: Option<String>,
-    /// Spawn item of the subagent that asked. A background subagent outlives
-    /// the turn that spawned it, so its request stays open past that turn's end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_item_id: Option<String>,
     pub kind: ApprovalKind,
@@ -3914,8 +3510,6 @@ pub struct ApprovalRequest {
     /// rule, a hook), Codex's justification, OpenCode's or pi's message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// The path a harness's path check stopped at, which may not appear in
-    /// the request itself (where a symlink or redirection lands).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked_path: Option<String>,
     /// The provider's native choices for this request, in provider order.
@@ -3926,13 +3520,11 @@ pub struct ApprovalRequest {
 /// One choice offered by a provider's permission request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApprovalOption {
-    /// Opaque id echoed back in [`ApprovalDecision::Option`].
     pub id: String,
     pub label: String,
     pub kind: ApprovalOptionKind,
 }
 
-/// Native scope and disposition, for presentation and orchestration routing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalOptionKind {
@@ -3948,7 +3540,6 @@ pub enum ApprovalKind {
     ExecCommand {
         command: String,
         cwd: Option<String>,
-        /// What the command does, in the agent's words.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         description: Option<String>,
     },
@@ -3960,44 +3551,29 @@ pub enum ApprovalKind {
     FileChange {
         changes: Vec<FileChange>,
     },
-    /// Dynamic fallback for any tool that doesn't classify as command / file
-    /// read / file change (agent, mcp, image, …). `detail` is the pre-rendered
-    /// summary.
     ToolUse {
         name: String,
         input: serde_json::Value,
         detail: String,
     },
-    /// Leave the harness's plan mode on the plan in [`ItemContent::Plan`]
-    /// item `item_id`. A reply in the user's own words is
-    /// [`ApprovalDecision::Feedback`]: the harness keeps planning from it.
     Plan {
         item_id: String,
         markdown: String,
     },
 }
 
-/// What a harness asks of the host's worktrees ([`AgentEvent::WorktreeRequested`]).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WorktreeRequest {
-    /// A git worktree called `name` of the checkout `cwd` is in, for the session
-    /// or one of its native subagents; `cwd` is the directory asking.
     Create { cwd: PathBuf, name: String },
-    /// Remove the worktree at `path`, which an earlier `Create` was answered with.
     Remove { path: PathBuf },
 }
 
-/// The host's answer to a [`WorktreeRequest`] ([`SessionCommand::RespondWorktree`]).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WorktreeAnswer {
-    /// The worktree is at `path`: made for this request, or `reused` when the
-    /// session asked again for a name it was given this worktree for.
     Ready { path: PathBuf, reused: bool },
-    /// The worktree was removed.
     Removed,
-    /// Nothing was made or removed, for `error`.
     Refused { error: String },
 }
 
@@ -4007,7 +3583,6 @@ pub enum ApprovalDecision {
     /// Codex aborts (`cancel`); Claude denies with "User cancelled tool execution";
     /// ACP reports cancelled; OpenCode replies reject.
     Cancel,
-    /// Pick one of the provider's own [`ApprovalOption`]s.
     Option(String),
     /// Decline in the user's own words, which the agent continues from:
     /// Claude denies with them as the message, Grok and Cursor return them as
@@ -4018,7 +3593,6 @@ pub enum ApprovalDecision {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContextFreshness {
-    /// Older logs lack provenance; their counts may be turn aggregates.
     #[default]
     Unknown,
     Current,
@@ -4027,32 +3601,25 @@ pub enum ContextFreshness {
     AwaitingObservation,
 }
 
-/// How a child's request ([`AgentEvent::ChildRequestSettled`]) was settled.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChildRequestAnswer {
-    /// `label` is the chosen [`ApprovalOption`]'s, for an option.
     Approval {
         decision: ApprovalDecision,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
     },
-    /// Keyed by question id, as [`AgentEvent::UserInputResolved`]'s; empty
-    /// when it ended unanswered.
     Input {
         answers: serde_json::Map<String, serde_json::Value>,
     },
 }
 
-/// One `tcode_control` write, as the target thread records it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControlAction {
     pub actor_thread_id: String,
     pub actor_title: String,
-    /// The machine of the group the actor thread is on, when it is not this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor_machine: Option<String>,
-    /// A semantic key from `tcode_core::control::action`, which clients put in words.
     pub action: String,
     /// Data only (a title, an id, a name, a count, someone's own words), never a sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4065,7 +3632,6 @@ pub struct Compaction {
     pub in_progress: bool,
     pub trigger: Option<String>,
     pub pre_tokens: Option<u64>,
-    /// Provider-reported compaction output size; not a new request observation.
     pub post_tokens: Option<u64>,
     pub dropped_tokens: Option<u64>,
     pub duration_ms: Option<u64>,
@@ -4075,21 +3641,17 @@ pub struct Compaction {
 #[serde(default)]
 pub struct TokenUsage {
     pub freshness: ContextFreshness,
-    /// Main-loop traffic for the completed turn, separate from occupancy.
     pub turn_processed_tokens: Option<u64>,
     pub input_tokens: Option<u64>,
     pub cached_input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
-    /// Total context currently in use, if the provider reports it.
     pub used_tokens: Option<u64>,
     pub context_window: Option<u64>,
     /// Cumulative tokens processed over the session's lifetime, if known (Codex
     /// `thread/tokenUsage` running total; timeline accumulation of Claude turns).
     /// Shown as "Total processed" in the context-meter popover.
     pub total_processed_tokens: Option<u64>,
-    /// Provider-reported cost for this turn/message, in US dollars.
     pub cost_usd: Option<f64>,
-    /// Provider-reported turn duration, in milliseconds.
     pub duration_ms: Option<u64>,
 }
 
@@ -4139,8 +3701,6 @@ fn json_u64(value: Option<&serde_json::Value>) -> Option<u64> {
 mod launch_env_tests {
     use super::*;
 
-    /// A profile's home reaches each CLI as the variable that CLI reads its
-    /// state directory from, over a configured pair of the same name.
     #[test]
     fn home_override_is_provider_specific_and_wins_over_configured_pairs() {
         for (provider, variables) in [

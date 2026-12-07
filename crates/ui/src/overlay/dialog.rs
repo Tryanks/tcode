@@ -19,10 +19,6 @@ use gpui_base::StyledExt as _;
 
 use super::OverlayExt as _;
 
-/// gpui-base's `Dialog` is an unstyled host with no width; these two widths
-/// are Tcode's, named here once. Forms take the default; content dialogs take
-/// [`Dialog::wide`], which matches the palette so the app has one wide
-/// overlay width.
 const DIALOG_WIDTH: f32 = 448.;
 const DIALOG_WIDE_WIDTH: f32 = 640.;
 
@@ -36,12 +32,8 @@ type Closed = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type ContentBuilder = Rc<dyn Fn(DialogContent, &mut Window, &mut App) -> DialogContent>;
 
 pub(crate) struct ActiveDialog {
-    /// Unique per opening: a dialog opened again is a new one with its own
-    /// motion.
     pub id: usize,
     pub closing: bool,
-    /// The open dialogs below this one when it opened, fixed so its offset
-    /// and element ids hold while dialogs beneath it leave.
     pub layer: usize,
     pub focus_handle: FocusHandle,
     pub previous_focus_handle: Option<WeakFocusHandle>,
@@ -137,8 +129,6 @@ impl Styled for DialogContent {
 
 impl RenderOnce for DialogContent {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        // Its basis is the height a builder sets: under an auto-height
-        // dialog a zero basis would size it by its content alone.
         self.base.flex_auto().min_h_0().children(self.children)
     }
 }
@@ -212,8 +202,6 @@ enum DialogBase {
 }
 
 impl DialogBase {
-    // Internal fan-out straight into the base builder calls; a params struct
-    // would be used exactly once.
     #[allow(clippy::too_many_arguments)]
     fn render(
         self,
@@ -428,7 +416,6 @@ impl Dialog {
     pub fn width(self, width: impl Into<Pixels>) -> Self {
         self.w(width)
     }
-    /// The content-dialog width; forms keep the default.
     pub fn wide(self) -> Self {
         self.w(px(DIALOG_WIDE_WIDTH))
     }
@@ -474,7 +461,6 @@ impl Dialog {
         self.focus_handle = focus;
         self
     }
-    /// The open/close motion the overlay host sampled for this dialog.
     pub(crate) fn presence(mut self, presence: PresenceSample) -> Self {
         self.presence = Some(presence);
         self
@@ -510,8 +496,6 @@ impl RenderOnce for Dialog {
             .is_some_and(|presence| presence.phase == PresencePhase::Exiting);
         let y = viewport.height / 10. + inset * self.layer as f32;
         let as_sheet = self.sheet && crate::window_seam::window_is_compact(window, cx);
-        // Turning compact or wide, the surface glides from where the other
-        // form drew it; each form is placed against the window.
         let place = self.sheet.then(|| {
             window
                 .use_keyed_state("tcode-dialog-place", cx, |_, _| {
@@ -544,7 +528,6 @@ impl RenderOnce for Dialog {
         let content = self
             .content
             .map(|builder| builder(DialogContent::new(), window, cx));
-        // gpui-base's backdrop parent dismisses but does not block; the scrim stops wheels without occluding it.
         let backdrop = div()
             .absolute()
             .size_full()
@@ -559,9 +542,6 @@ impl RenderOnce for Dialog {
                     return el.inset_0().overflow_hidden();
                 }
                 if let Some(sheet) = &sheet {
-                    // The sheet reaches the screen's bottom edge, under the
-                    // home indicator and behind the keyboard; what it holds
-                    // stays above them.
                     return crate::material::sheet_chrome(el, cx)
                         .relative()
                         .w(viewport.width)
@@ -597,7 +577,6 @@ impl RenderOnce for Dialog {
                     .child(crate::material::sheet_grabber(cx))
             })
             .when_some(self.title, |el, title| {
-                // `pr_8` keeps a long title clear of the close button.
                 el.child(
                     div()
                         .pr_8()

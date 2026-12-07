@@ -20,8 +20,6 @@ fn merge_or_close_detection_matches_words_in_the_raw_command() {
     }
 }
 
-/// The model reads this text once per registration: a configured host adds its name, and its
-/// CLI where it has one, once for the hosts that share it.
 #[test]
 fn the_model_reads_the_hosts_settings_configure() {
     let github = hosts_in([HostKind::Github]);
@@ -36,11 +34,9 @@ fn the_model_reads_the_hosts_settings_configure() {
     assert!(
         linking_instructions(&gitlab).contains("This applies to gh, gh stack, glab, other CLIs")
     );
-    // Bitbucket has no CLI to name, so the list stays GitHub's.
     let bitbucket = hosts_in([HostKind::Bitbucket]);
     assert_eq!(host_names(&bitbucket), "GitHub or Bitbucket");
     assert!(linking_instructions(&bitbucket).contains("This applies to gh, gh stack, other CLIs"));
-    // `az repos pr` has no merge or close verb, so no command of it is taken for one.
     let azure = hosts_in([HostKind::Azure]);
     assert_eq!(host_names(&azure), "GitHub or Azure DevOps");
     assert!(
@@ -51,8 +47,6 @@ fn the_model_reads_the_hosts_settings_configure() {
     ));
 }
 
-/// What Add host accepts, and what the host's validation of a settings write accepts: a
-/// GitHub host is a host name alone; a Forgejo or Gitea server may carry a port and a mount.
 #[test]
 fn each_kind_names_its_hosts_by_its_own_rule() {
     assert_eq!(
@@ -90,7 +84,6 @@ fn each_kind_names_its_hosts_by_its_own_rule() {
         Some(HostKind::Gitea)
     );
     assert_eq!(HostKind::detect("ghost.acme.test"), None);
-    // Bitbucket Cloud is bitbucket.org alone; a `bitbucket` label is Data Center's.
     assert_eq!(
         HostKind::Bitbucket.authority("https://Bitbucket.org/"),
         Ok("bitbucket.org".to_owned())
@@ -108,7 +101,6 @@ fn each_kind_names_its_hosts_by_its_own_rule() {
     }
     assert_eq!(HostKind::detect("bitbucket.org"), Some(HostKind::Bitbucket));
     assert_eq!(HostKind::detect("bitbucket.acme.test"), None);
-    // An Azure DevOps host is an organization, however it is written.
     for organization in [
         "Fabrikam",
         "https://dev.azure.com/Fabrikam/",

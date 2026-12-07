@@ -17,7 +17,6 @@ pub trait OriginalThread {}
 #[cfg(target_family = "wasm")]
 impl<T> OriginalThread for T {}
 
-/// Reads at most 64 KiB per call. `None` certifies successful completion.
 pub trait OriginalReader: OriginalThread {
     fn read(&mut self) -> OriginalFuture<'_, Option<Vec<u8>>>;
     fn cancel(&mut self);
@@ -32,7 +31,6 @@ pub trait OriginalOpener: Send + Sync {
     fn open(&self, target: OriginalTarget) -> OriginalFuture<'static, OpenedOriginal>;
 }
 
-/// Process-local ingress; the adapter supplies the authenticated principal.
 pub trait OriginalBackend: Send + Sync {
     fn open(
         &self,
@@ -41,9 +39,6 @@ pub trait OriginalBackend: Send + Sync {
     ) -> OriginalFuture<'static, OriginalSource>;
 }
 
-/// Bounded runtime output. An empty block certifies final identity and
-/// authorization checks; closing without it is failure. Dropping the receiver
-/// cancels a worker blocked on delivery.
 pub struct OriginalSource {
     pub metadata: OriginalMetadata,
     pub blocks: async_channel::Receiver<Result<Vec<u8>, ProtocolError>>,

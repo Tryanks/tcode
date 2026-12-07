@@ -1,19 +1,13 @@
 use super::super::*;
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Where the checkout row stands, which is the way its pickers open.
 #[derive(Clone, Copy)]
 pub(crate) enum CheckoutRowAt {
-    /// Under the composer's card, at the foot of the thread: they open upward.
     ComposerFoot,
-    /// At the head of a compact window's Panels page: they open downward.
     PanelsHead,
 }
 
-/// The thread's workspace on the left and its branch on the right, each a
-/// picker where it can be changed.
 pub(crate) fn checkout_row(
     store: &Entity<WorkspaceStore>,
     session_id: Option<&str>,
@@ -30,8 +24,6 @@ pub(crate) fn checkout_row(
     let worktree_base = checkout.worktree_base;
     let worktree = checkout.worktree;
     let muted = cx.theme().muted_foreground;
-    // In worktree draft mode the right-hand picker chooses the *base* branch
-    // (its current value is the chosen base, defaulting to the live branch).
     let picker_current = worktree_base.clone().unwrap_or_else(|| branch.clone());
     let worktree_mode = worktree_base.is_some();
     let picker_label = if worktree_mode {
@@ -114,7 +106,6 @@ pub(crate) fn checkout_row(
                     .max_h(px(280.))
                     .pt_1()
                     .px_1()
-                    // The last branch row carries its gap.
                     .pb(if branches.is_empty() {
                         spacing.xs
                     } else {
@@ -126,8 +117,6 @@ pub(crate) fn checkout_row(
                         crate::widgets::fade_text(crate::tr!("composer.worktree_base")),
                     ));
                 }
-                // "Loading…" gives way to the branches, fading out under
-                // them.
                 let fade = crate::motion::CrossFade::new(
                     "branch-states",
                     usize::from(!branches.is_empty()),
@@ -216,8 +205,6 @@ pub(crate) fn checkout_row(
         cx,
     );
 
-    // Each side gives way as the column narrows, its name fading; a
-    // button keeps its own width in a row, so each is boxed.
     h_flex()
         .w_full()
         .gap_2()
@@ -229,8 +216,6 @@ pub(crate) fn checkout_row(
         .into_any_element()
 }
 
-/// The left-hand workspace chip: a draft can pick current checkout vs a new
-/// dedicated worktree; a started session shows its locked workspace.
 #[allow(clippy::too_many_arguments)]
 fn workspace_chip(
     store: &Entity<WorkspaceStore>,
@@ -364,7 +349,6 @@ fn workspace_chip(
         .into_any_element()
 }
 
-/// A label that fades out at its end when its side of the bar is narrow.
 fn fading(label: impl Into<gpui::SharedString>) -> gpui::Div {
     div()
         .min_w_0()

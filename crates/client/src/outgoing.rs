@@ -17,7 +17,6 @@ struct Queue {
     subscriptions: VecDeque<(String, String)>,
     count: usize,
     bytes: usize,
-    /// A line was refused since the adapter last took one.
     refused: bool,
     /// Told once the adapter takes a line after a refusal.
     space: Option<Sender<()>>,
@@ -137,7 +136,6 @@ impl Outgoing {
             queue.bytes += line.len();
             queue.lines.push_back(line);
         }
-        // A single notification covers all queued work, including coalesced topics.
         let _ = self.sender.try_send(String::new());
         Ok(())
     }

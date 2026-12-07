@@ -1,6 +1,3 @@
-//! Two machines of a group, each a host as `spawn_host` starts it on a store of its own,
-//! with `tcode_control` served and its harness played, joined over the group's real
-//! transport on loopback (`real_group`).
 use agent::{ItemContent, ItemStatus, SessionCommand, SessionOptions, ThreadItem};
 use tcode_client::machines::MACHINE_REFUSES;
 use tcode_core::control::RemoteChildOp;
@@ -20,7 +17,6 @@ struct Index {
 }
 
 impl Index {
-    /// What client `link` shows of its host's index.
     fn of(link: tcode_client::HostLink) -> Self {
         let events = link.events();
         link.subscribe(Subscription {
@@ -36,13 +32,11 @@ impl Index {
         }
     }
 
-    /// The thread `id` once it is listed as `check` wants it.
     fn thread(&mut self, id: &str, check: impl Fn(&SessionMeta) -> bool) -> SessionMeta {
         self.until(|threads| threads.get(id).is_some_and(&check));
         self.threads[id].clone()
     }
 
-    /// Show thread `id`, as a client that selects it does, once its log has come.
     fn show(&mut self, id: &str) {
         for topic in [
             Topic::SessionStatus {
@@ -103,8 +97,6 @@ impl Index {
     }
 }
 
-/// The next command the played harness is sent that a test plays; the usage reads a
-/// harness answers on its own are answered on the way.
 fn next_command(provider: &ScriptedProvider) -> SessionCommand {
     loop {
         match provider
@@ -120,7 +112,6 @@ fn next_command(provider: &ScriptedProvider) -> SessionCommand {
     }
 }
 
-/// The next turn the harness is sent, taken and begun as an adapter does: its text.
 fn begin_turn(provider: &ScriptedProvider, turn_id: &str) -> String {
     loop {
         if let SessionCommand::SendTurn {
@@ -155,7 +146,6 @@ fn completed(turn_id: &str) -> AgentEvent {
     }
 }
 
-/// The subagent's `report_result` call as its transcript records it.
 fn reported(id: &str, text: &str) -> AgentEvent {
     AgentEvent::ItemCompleted(ThreadItem {
         id: id.into(),
@@ -171,8 +161,6 @@ fn reported(id: &str, text: &str) -> AgentEvent {
     })
 }
 
-/// The `tcode_control` server a thread's harness was given at launch, as the harness
-/// reaches it.
 struct Tools {
     url: String,
     token: String,
@@ -243,8 +231,6 @@ impl Tools {
     }
 }
 
-/// A machine of a real group over loopback, its host given `tcode_control` and a played
-/// harness, and what its client shows of its index.
 struct Site {
     machine: super::real_group::Machine,
     harness: ScriptedProvider,
@@ -267,8 +253,6 @@ fn site(dir: &super::real_group::TestDir, name: &str) -> Site {
     }
 }
 
-/// A project `project` on the store a machine in `dir` opens, with thread `thread` in it
-/// when one is named.
 fn seed_real(dir: &super::real_group::TestDir, project: &str, thread: Option<&str>) {
     let store = tcode_services::store::SessionStore::open_at(dir.0.join("store")).unwrap();
     let root = dir.0.join(project);
@@ -285,9 +269,6 @@ fn seed_real(dir: &super::real_group::TestDir, project: &str, thread: Option<&st
     }
 }
 
-/// The desk, whose thread `lead` works with the laptop, and the laptop, with a project and
-/// a thread of its own, in one group over the real transport; the lead's harness has run
-/// one turn and was given its tools.
 struct Pair {
     desk: Site,
     laptop: Site,
@@ -356,7 +337,6 @@ fn start_subagent(pair: &Pair, request_id: &str) -> Result<serde_json::Value, St
     )
 }
 
-/// The desk's lead as its own `get_thread` shows it.
 fn lead_lineage(tools: &Tools) -> serde_json::Value {
     tools
         .call("get_thread", serde_json::json!({ "thread_id": "self" }))
@@ -371,10 +351,6 @@ fn children(tools: &Tools) -> Vec<serde_json::Value> {
         .unwrap_or_default()
 }
 
-/// A thread started on another machine is an ordinary root thread there that names its
-/// starter, once per request; a machine whose threads may not reach the group is not
-/// offered the tool and is refused, and a machine that takes no threads leaves nothing on
-/// the caller's side.
 #[test]
 fn a_thread_started_on_another_machine_is_a_root_thread_there_once_per_request() {
     use tcode_protocol::GroupAction;
@@ -503,8 +479,6 @@ fn a_report_made_while_the_lead_s_machine_is_unreachable_reaches_the_lead_when_i
     assert_eq!(lead.remote_children[0].state, RemoteChildState::Reported);
 }
 
-/// A thread on another machine may not ask for what is not a machine's to ask, nor answer
-/// the approvals of a thread it did not start.
 #[test]
 fn a_machine_is_refused_what_lies_outside_what_machines_may_ask() {
     let pair = pair("refused");
@@ -649,8 +623,6 @@ fn a_cancel_issued_while_the_machine_is_unreachable_reaches_it_when_it_returns()
     });
 }
 
-/// A client stops or cancels a lead's subagent on another machine through the lead's
-/// host, and is refused for a thread the lead did not start there.
 #[test]
 fn a_client_reaches_a_subagent_on_another_machine_through_its_lead_s_host() {
     let mut pair = pair("client-op");

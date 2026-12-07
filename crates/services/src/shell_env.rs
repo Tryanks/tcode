@@ -15,8 +15,6 @@ const MARKER: &str = "__TCODE_LOGIN_SHELL_ENV__";
 #[cfg(unix)]
 const SHELL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Session-local vars the shell reports that describe *its* session, not the
-/// user's configuration; importing them would be meaningless or misleading.
 #[cfg(unix)]
 const SKIP_VARS: &[&str] = &["PWD", "OLDPWD", "SHLVL", "_", "PS1", "PROMPT"];
 
@@ -46,12 +44,6 @@ pub fn import_login_shell_environment() -> Result<(), String> {
     Ok(())
 }
 
-/// Run `$SHELL -l -i -c 'echo MARKER; command env -0'` and return its stdout.
-///
-/// Both `-l` and `-i` matter: PATH edits commonly live in the interactive rc
-/// file (`.zshrc`, `config.fish`), not just the login profile. The command
-/// string is deliberately the POSIX/fish common subset — fish is not
-/// sh-compatible, but `echo`, `;` and `command env` mean the same thing there.
 #[cfg(unix)]
 fn capture_login_shell_env() -> Result<String, String> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| default_shell().to_string());
@@ -71,11 +63,8 @@ fn capture_login_shell_env() -> Result<String, String> {
     });
     let output = match rx.recv_timeout(SHELL_TIMEOUT) {
         Ok(result) => result.map_err(|err| format!("`{shell}` failed: {err}"))?,
-        // Abandon the import; the detached waiter still owns the shell process.
         Err(_) => return Err(format!("`{shell}` did not exit within {SHELL_TIMEOUT:?}")),
     };
-    // The thread has sent already; join so no second thread is alive while the
-    // caller mutates the process environment.
     let _ = waiter.join();
     if !output.status.success() {
         return Err(format!("`{shell}` exited with {}", output.status));

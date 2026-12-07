@@ -8,15 +8,12 @@ struct TitleRequest {
     space: Option<String>,
 }
 
-/// A title being generated in a scratch session of its own.
 pub(super) struct TitleGeneration {
     run: RuntimeOperationId,
-    /// The scratch session's harness, killed when the user stops it.
     processes: agent::SessionProcesses,
 }
 
 impl AppState {
-    /// Handle one canonical event from the live provider.
     pub(super) fn on_event(&mut self, session_id: &str, event: AgentEvent, cx: &mut HostCx) {
         let mut handed_over = Vec::new();
         if matches!(
@@ -97,8 +94,6 @@ impl AppState {
                 if should_mark_idle {
                     self.mark_resident_idle(session_id, cx);
                 }
-                // Background work ending without a follow-up turn is the
-                // child's last chance to have gone quiet owing a report.
                 if *count == 0 {
                     if self.resident(session_id).is_some_and(|session| {
                         !session.queue.is_empty() || session.requested_command.is_some()
@@ -129,9 +124,6 @@ impl AppState {
                 self.close_orchestrator_children(session_id, cx);
                 let is_active = self.residents.live.contains_key(session_id);
                 if !is_active {
-                    // A parked session's process died on its own. Record the close,
-                    // but retain any unaccepted/queued text on an Idle session so
-                    // reopening it can resume delivery.
                     if self.resident(session_id).is_some() {
                         self.record_event(session_id, &event, cx);
                         let has_queued = self.resident_mut(session_id).is_some_and(|parked| {
@@ -298,9 +290,6 @@ impl AppState {
                                 || descriptor.value_requires_restart(incoming.as_ref()))
                             .then_some(id)
                         });
-                    // An agent's own option is set by the agent, and the thread
-                    // follows it. A catalog option is the user's choice, which
-                    // Tcode sends; what the harness reports does not replace it.
                     let wire = matches!(
                         active.meta.provider.caps().option_descriptors,
                         OptionDescriptors::Wire
@@ -354,7 +343,6 @@ impl AppState {
                 }
             }
 
-            // Session bookkeeping side effects.
             AgentEvent::TurnStarted { .. } => {
                 if let Some(resident) = self.resident_mut(session_id) {
                     resident.turn_in_flight = true;
@@ -363,7 +351,6 @@ impl AppState {
             }
             AgentEvent::SessionStarted { resume, model, .. } => {
                 let mut filled_default_model = false;
-                // A session carried from another account now lives in this one's home.
                 let carried = self
                     .resident(session_id)
                     .is_some_and(|resident| resident.live_profile_id == resident.meta.profile_id);
@@ -494,7 +481,6 @@ impl AppState {
                     .origin
                     .is_some_and(|origin| origin != MessageOrigin::Human)
                 {
-                    // Not a person's send: it does not ask for a relay's confirmation.
                     self.queue_automatic_turn(
                         session_id,
                         |session| session.requeue_steer(steer),
@@ -626,11 +612,7 @@ impl AppState {
                 resident.interrupt_requested_at = None;
             }
             self.refresh_session_usage_if_stale(session_id, cx);
-            // The turn is over, however it ended, a stop included: the next
-            // queued message (if any) now goes out as an ordinary turn, FIFO,
-            // one at a time.
             let mut restart = false;
-            // A restart would drop the answer of a rewind that stopped this turn.
             let rewinding = self.rewind_requests.contains_key(session_id);
             let native_subagents_running = self.has_running_native_subagents(session_id);
             let is_active = if let Some(active) = self
@@ -646,8 +628,6 @@ impl AppState {
                     && !active.queue.is_empty()
                     && !active.queue_held
                     && active.restart_required();
-                // A thread that moved during this turn leaves the old directory now,
-                // whether or not anything waits to go.
                 let moved = restartable && active.cwd_changed_while_live();
                 if restart || moved {
                     active.restart_to_idle();
@@ -690,9 +670,6 @@ impl AppState {
         }
     }
 
-    /// Append to the event log + fold into the matching active or background timeline.
-    /// The same wall-clock timestamp is persisted and folded exactly once so
-    /// the on-disk log and the loaded timeline agree.
     pub(super) fn record_event(&mut self, session_id: &str, event: &AgentEvent, cx: &mut HostCx) {
         self.record_event_at(session_id, cx.clock().unix_millis(), event, Vec::new(), cx);
     }
@@ -806,9 +783,6 @@ impl AppState {
                     .push(record),
             );
         } else {
-            // A session nobody holds needs no row named: the append alone
-            // keeps the record, and any later read of the log is queued
-            // behind it.
             if self.log_hydrations.contains_key(session_id)
                 || self.resident(session_id).is_some()
                 || self.subscriptions.contains(&topic)
@@ -840,7 +814,6 @@ impl AppState {
         }
         if let Some(session) = self.resident_mut(session_id) {
             session.timeline.apply_at(Some(ts), event);
-            // What closes a rewind's undo may close the one leaving a branch.
             if matches!(
                 event,
                 AgentEvent::ItemCompleted(ThreadItem {
@@ -902,8 +875,6 @@ impl AppState {
         }
     }
 
-    /// A missing first message requests regeneration from the stored conversation.
-    /// The host owns the pending state so repeated clicks from any client coalesce.
     fn spawn_title_generation(
         &mut self,
         meta: SessionMeta,
@@ -952,8 +923,6 @@ impl AppState {
         let session_id = meta.id;
         let previous_title = meta.title;
         let regenerate = first_message.is_none();
-        // The cache includes accepted messages whose writes are still queued;
-        // without it the store is read once they are written.
         let records = regenerate
             .then(|| self.event_records.get(&session_id))
             .flatten()
@@ -975,8 +944,6 @@ impl AppState {
             let input = host_cx
                 .unblock(move || {
                     if let Some((source, mut attachments)) = first_message {
-                        // A title reads a message's pictures; its other files
-                        // are long, and its words already name them.
                         attachments
                             .retain(|attachment| attachment.kind() == agent::AttachmentKind::Image);
                         return Ok((
@@ -1110,8 +1077,6 @@ impl AppState {
         Ok(())
     }
 
-    /// Whether `run` was still the thread's title generation, which ends with
-    /// this; a generation the user stopped has nothing left to report.
     fn title_generation_ended(&mut self, session_id: &str, run: RuntimeOperationId) -> bool {
         if self
             .title_generating
@@ -1124,8 +1089,6 @@ impl AppState {
         true
     }
 
-    /// Stop generating the thread's title: the scratch session's harness is
-    /// killed and the title stays as it is.
     pub(crate) fn cancel_title_generation(&mut self, session_id: &str) {
         if let Some(generation) = self.title_generating.remove(session_id) {
             generation.processes.stop();
@@ -1150,7 +1113,6 @@ impl AppState {
         else {
             return;
         };
-        // Naming is metadata, not activity; keep the thread's current timestamp.
         meta.title = generated.to_string();
         if let Some(session) = self.resident_mut(session_id) {
             session.meta.title = meta.title.clone();
@@ -1161,8 +1123,6 @@ impl AppState {
 
 pub(super) const AI_TITLE_REASONING_EFFORT: &str = "low";
 
-/// The small models each harness offers, newest first. A harness missing here
-/// has model ids that depend on how the user configured it.
 fn small_models(provider: ProviderKind) -> &'static [&'static str] {
     match provider {
         ProviderKind::Codex => &["gpt-6-luna", "gpt-5.6-luna"],
@@ -1172,9 +1132,6 @@ fn small_models(provider: ProviderKind) -> &'static [&'static str] {
 }
 
 impl AppState {
-    /// The scratch session that names `thread`: the account and model the
-    /// user chose for titles, or else the thread's own account, on the first
-    /// small model it lists and `policy` allows, or else on the thread's model.
     pub(super) fn title_session_meta(
         &self,
         thread: &SessionMeta,
@@ -1350,8 +1307,6 @@ async fn generate_ai_title_inner(
             _ => {}
         }
     };
-    // The scratch session has nothing left to keep: its harness is killed
-    // rather than waited on, and its directory goes once the session closed.
     let _ = handle.commands.try_send(SessionCommand::Shutdown);
     processes.stop();
     while let Ok(event) = handle.events.recv().await {
@@ -1369,8 +1324,6 @@ pub(super) fn title_turn_generated_output(
     status == TurnStatus::Completed && usage.is_none_or(|usage| usage.output_tokens != Some(0))
 }
 
-/// Keep the original user goal and the recent conversation, excluding tool output
-/// and reasoning. Attachment paths stay host-local.
 pub(super) fn title_regeneration_context(timeline: &Timeline) -> (String, Vec<PathBuf>) {
     let sections: Vec<_> = timeline
         .entries
@@ -1449,7 +1402,6 @@ pub(super) fn title_regeneration_context(timeline: &Timeline) -> (String, Vec<Pa
         context
     };
 
-    // Reserve one image from the opening request, then prefer recent retained images.
     let mut attachments = Vec::new();
     if let Some(index) = first_user
         && let Some(path) = sections[index].2.first()

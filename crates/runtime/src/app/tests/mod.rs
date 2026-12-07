@@ -31,7 +31,6 @@ fn published_activity(
         .collect()
 }
 
-/// Whether the client holds a record of `id`'s log that `matches`.
 fn has_record(view: &ClientView, id: &str, matches: impl Fn(&AgentEvent) -> bool) -> bool {
     view.records(id).iter().any(|record| matches(&record.event))
 }
@@ -54,8 +53,6 @@ fn is_turn_end(event: &AgentEvent) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum MirrorEnd {
     SubagentCompleted,
-    /// Parent turn completes first (background subagent), then a child item
-    /// arrives, then the Subagent item completes.
     ParentTurnThenSubagentCompleted,
     SessionClosed,
 }
@@ -88,9 +85,6 @@ fn assert_native_mirror_turn_lifecycle(
     let mirror_id = mirror_of(cx.seen()).unwrap();
     for i in 0..3 {
         if evict && i == 1 {
-            // The user looked at the subagent's thread and went on to
-            // others; the host lets it go from memory once more recent ones
-            // are left too.
             state.open(cx, &mirror_id);
             cx.run_until_seen(|view| view.timeline(&mirror_id).entries.len() == 1);
             cx.clock.advance(Duration::from_secs(1));
@@ -329,13 +323,11 @@ impl Fleet {
             .collect()
     }
 
-    /// The subagent's report as the index gives it.
     fn report(&self, cx: &TestAppContext, child: &str) -> tcode_core::settlement::AgentReport {
         cx.seen().activity(child).unwrap().agent.unwrap().report
     }
 }
 
-/// The child's `report_result` call as its transcript records it.
 fn report_result_event(id: &str, text: &str) -> AgentEvent {
     AgentEvent::ItemCompleted(ThreadItem {
         id: id.into(),
@@ -460,7 +452,6 @@ fn rewind_handed(state: &TestEntity, cx: &mut TestAppContext, turn: usize) {
     state.command(cx, command).unwrap();
 }
 
-/// The harness and model the thread is on, as its status says.
 fn backend(cx: &TestAppContext) -> (ProviderKind, Option<String>) {
     let status = cx.seen().status(HANDED);
     (status.provider, status.requested_model.clone())
@@ -474,8 +465,6 @@ fn has_relay(cx: &TestAppContext) -> bool {
         .any(|entry| matches!(entry.content, EntryContent::ProviderRelay { .. }))
 }
 
-/// One provider process a test launched: the options it started with, and its command and
-/// event channels.
 type Launch = (
     SessionOptions,
     smol::channel::Receiver<SessionCommand>,
@@ -484,7 +473,6 @@ type Launch = (
 
 type Launches = Arc<std::sync::Mutex<Vec<Launch>>>;
 
-/// A launcher that records every start and gives each its own channels.
 fn recording_launcher() -> (ProviderLauncher, Launches) {
     let launches = Arc::new(std::sync::Mutex::new(Vec::<Launch>::new()));
     let recorded = launches.clone();
@@ -507,7 +495,6 @@ fn recording_launcher() -> (ProviderLauncher, Launches) {
     (launcher, launches)
 }
 
-/// Run `command` through the pipe as a client would, and return its acknowledgement.
 fn acked(
     state: &TestEntity,
     cx: &mut TestAppContext,
@@ -556,7 +543,6 @@ fn next_turn(
     }
 }
 
-/// The next command the provider of `launch` is sent that is not a turn.
 fn next_worktree_answer(
     cx: &mut TestAppContext,
     launches: &Launches,
@@ -586,8 +572,6 @@ struct AccountSwitch {
     work_home: PathBuf,
 }
 
-/// The project directory the CLI keeps the thread's sessions under: its own encoding of the
-/// working directory, which Tcode reuses rather than derives.
 const CLI_PROJECT_DIR: &str = "-tmp-release-project-3f2a";
 
 impl AccountSwitch {
@@ -854,14 +838,10 @@ fn settings_scene(
     (state, providers, provider)
 }
 
-/// Whether a lead's agents hold it: one still runs, or a dispatched one
-/// finished and awaits its settle.
 fn children_hold(activity: &tcode_protocol::SessionActivity) -> bool {
     activity.background.agents > 0 || activity.unsettled > 0
 }
 
-/// A stored thread whose working directory exists, so a terminal can start in
-/// it.
 fn stored_terminal_thread(store: &SessionStore) -> String {
     let cwd = store.root().join("project");
     std::fs::create_dir_all(&cwd).unwrap();
@@ -880,8 +860,6 @@ fn session_status_topic(session_id: &str) -> Subscription {
     }
 }
 
-/// Show the conversation on a client's screen, as client message `id`, and
-/// return the status the host answered with.
 fn load_conversation(
     state: &TestEntity,
     cx: &mut TestAppContext,
@@ -953,7 +931,6 @@ fn persisted_assistant_event(text: &str) -> AgentEvent {
     })
 }
 
-/// A repository at `root` on `main` with one commit of `tracked.txt`.
 fn init_git_repo(root: &Path) {
     std::fs::create_dir_all(root).unwrap();
     run_git(root, &["init", "-b", "main"]).unwrap();
@@ -970,8 +947,6 @@ fn init_git_repo(root: &Path) {
     run_git(root, &["commit", "-m", "initial"]).unwrap();
 }
 
-/// Persist `turns` streamed turns for `id` and return the records as the
-/// store replays them.
 fn persist_streamed_turns(store: &SessionStore, id: &str, turns: u64) -> Vec<StoredEvent> {
     for turn in 0..turns {
         let mut events = vec![
@@ -1035,7 +1010,6 @@ fn tool_call(id: &str, output: String) -> StoredEvent {
     }
 }
 
-/// A stored turn-changes snapshot: the whole diff of `turn` so far.
 fn stored_snapshot(ts: u64, turn: &str, diff: &str) -> String {
     format!(
         "{{\"ts\":{ts},\"event\":{{\"type\":\"turn_changes_updated\",\"turn_id\":\"{turn}\",\
@@ -1045,7 +1019,6 @@ fn stored_snapshot(ts: u64, turn: &str, diff: &str) -> String {
     )
 }
 
-/// A log as a read of densely numbered rows would load it.
 fn session_log(records: impl IntoIterator<Item = StoredEvent>) -> SessionLog {
     let records: Vec<_> = records.into_iter().collect();
     let rows = (0..records.len() as u64).collect();
@@ -1056,7 +1029,6 @@ fn session_log(records: impl IntoIterator<Item = StoredEvent>) -> SessionLog {
     })
 }
 
-/// The reply a subscription to a session whose log is resident gets.
 fn events_reply(state: &AppState, subscription: &Subscription) -> EventEnvelope {
     let Topic::SessionEvents { session_id } = &subscription.topic else {
         panic!("a subscription to a session's events")
@@ -1068,8 +1040,6 @@ fn events_reply(state: &AppState, subscription: &Subscription) -> EventEnvelope 
     }
 }
 
-/// Hand `payload` to the host as client message `id`, without running
-/// anything it queues.
 fn send_to_host(
     state: &TestEntity,
     cx: &mut TestAppContext,
@@ -1089,9 +1059,6 @@ fn answered(cx: &mut TestAppContext, id: u64) -> Vec<HostMessage> {
     .1
 }
 
-/// Send `payload` through the host pipe as client message `id`, and return
-/// every message the host serialized since the last drain, once the host
-/// answered it and parked.
 fn through_pipe(
     state: &TestEntity,
     cx: &mut TestAppContext,
@@ -1130,7 +1097,6 @@ fn history_page(session_id: &str, before: u64) -> tcode_protocol::ClientPayload 
     })
 }
 
-/// A session window as the host sent it.
 #[derive(Debug, Clone, PartialEq)]
 struct Window {
     from: u64,
@@ -1160,7 +1126,6 @@ fn window_of(event: &ServerEvent) -> Option<Window> {
     }
 }
 
-/// The window answering subscription request `id`.
 fn window_reply(messages: &[HostMessage], id: u64) -> Window {
     messages
         .iter()
@@ -1232,7 +1197,6 @@ fn a_message_after_its_process_went_mid_turn_runs_a_turn_of_its_own(restarted: b
     let stopped = test_clock().host_clock().unix_millis();
     test_store.upsert_meta(&meta).unwrap();
     if restarted {
-        // A host whose turn was running when it stopped.
         let cx = &mut TestAppContext::default();
         let (state, providers) = played_host(cx, &test_store);
         state.open(cx, "thread");
@@ -1253,17 +1217,12 @@ fn a_message_after_its_process_went_mid_turn_runs_a_turn_of_its_own(restarted: b
         state
     });
     state.update(&mut cx, |state, cx| state.select_session("thread", cx));
-    // The reader writes once the thread they reopened is on screen, and a
-    // provider's process takes far longer to start than the host takes to
-    // load the thread; the scripted one starts at once.
     cx.run_until(|state| {
         !restarted
             || state
                 .resident("thread")
                 .is_some_and(|session| !session.timeline.turns.is_empty())
     });
-    // The host runs the turn the message opened once the provider's events,
-    // which reach it off the host, have.
     let send = |cx: &mut TestAppContext, id, text: &str, turn: usize| {
         state.dispatch_command(
             cx,
@@ -1312,7 +1271,6 @@ fn a_message_after_its_process_went_mid_turn_runs_a_turn_of_its_own(restarted: b
     }
     send(&mut cx, 2, "continue", 1);
 
-    // The turns a client folds from the log, and the one the host runs.
     let turns = |state: &TestEntity| {
         let log = Timeline::fold_stored(&test_store.read_events("thread").unwrap());
         let opening = |index| {

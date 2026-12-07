@@ -350,9 +350,6 @@ fn parse_marketplaces(stdout: &str) -> Result<Vec<ProviderPluginMarketplace>, Ag
         .collect())
 }
 
-/// Which installations the context directory's scopes address. `list` is
-/// home-wide, so a project installation of another project is reported too,
-/// but `--scope project` would act on this directory's project instead.
 struct InContext {
     project: Option<PathBuf>,
 }
@@ -399,7 +396,6 @@ fn listing(
             .unwrap_or(PluginSourceKind::Unknown)
     };
     let mut entries: Vec<ProviderPluginEntry> = Vec::new();
-    // Per entry: the in-context installed scopes.
     let mut here: Vec<Vec<PluginScope>> = Vec::new();
     for installed in listed.installed {
         let Some(scope) = scope_from_native(&installed.scope) else {
@@ -452,10 +448,6 @@ fn listing(
                 }
             }
         }
-        // Each listed `enabled` is the effective value in the listing's
-        // directory, which is the scope's own where nothing narrower
-        // overrides it: a local setting, or a user one listed outside any
-        // project. `projectEnabled` is the project's own setting.
         let scope_enabled = match scope {
             PluginScope::Project if in_this_context => installed.project_enabled,
             PluginScope::Local if in_this_context => installed.enabled,
@@ -567,9 +559,6 @@ fn source_kind(source: &Value, marketplace: PluginSourceKind) -> PluginSourceKin
     }
 }
 
-/// Native operations offered for one entry in this context. A scope whose
-/// own enablement is not reported goes by the effective value, and both
-/// directions are offered when that is unknown too.
 fn actions(
     entry: &ProviderPluginEntry,
     here: &[PluginScope],
@@ -606,8 +595,6 @@ fn actions(
     actions
 }
 
-/// `plugin details` has no `--json`; its "Component inventory" section lists
-/// `Label (count)  name, name  (note)` rows.
 fn apply_details(entry: &mut ProviderPluginEntry, text: &str) {
     let mut complete = true;
     let mut declared = entry.declared.clone().unwrap_or_default();
@@ -734,8 +721,6 @@ mod tests {
         assert_eq!(alpha.name, "alpha");
         assert_eq!(alpha.version.as_deref(), Some("1.0.0"));
         assert_eq!(alpha.enabled, Tri::Yes);
-        // An installed plugin's listing names no source; its marketplace,
-        // a directory, stands for it.
         assert_eq!(
             alpha.source,
             PluginSource {
@@ -900,7 +885,6 @@ mod tests {
             acceptance.native_text
         );
 
-        // The preamble is printed on success too; the result is still the last line.
         assert_eq!(
             json_outcome(&output(
                 &fixture("install-command-source-accepted.json"),
@@ -911,7 +895,6 @@ mod tests {
                 diagnostics: Vec::new()
             }
         );
-        // A hash that no longer names the shown command is shown again.
         let PluginOpOutcome::AcceptCommand(again) = json_outcome(&output(
             &fixture("install-command-source-wrong-hash.json"),
             false,

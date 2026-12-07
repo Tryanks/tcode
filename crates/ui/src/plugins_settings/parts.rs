@@ -1,8 +1,5 @@
 use super::*;
 
-/// The install popover's body: the accounts to install to, the scope, and
-/// the command each account runs. `marketplace` is where the plugin browsed
-/// comes from, named for an account whose own listing does not offer it.
 pub(super) fn install_body(
     panel: &Entity<PluginsSettingsPanel>,
     kind: ProviderKind,
@@ -274,7 +271,6 @@ pub(super) fn note_row(text: String, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A card holding one muted line, for a section with nothing to list.
 pub(super) fn stopped(catalog: &ProviderPluginCatalog) -> bool {
     catalog.state
         == PluginCatalogState::Stale {
@@ -296,7 +292,6 @@ pub(super) fn source_chip(entry: &ProviderPluginEntry, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The counts of what a plugin declares, and what it adds to every session.
 pub(super) fn components_line(
     entry: &ProviderPluginEntry,
     compact: bool,
@@ -344,7 +339,6 @@ pub(super) fn components_line(
     })
 }
 
-/// A plugin's details: what it declares by name, and each account's copy.
 pub(super) fn details(
     columns: &[Account],
     row: &Row,
@@ -521,15 +515,12 @@ pub(super) fn challenge_body(challenge: &PluginChallenge, cx: &App) -> AnyElemen
     div()
         .id("plugin-challenge-body")
         .w_full()
-        // An alert's description does not shrink with the window, so the body
-        // caps itself to keep the alert's actions on screen.
         .max_h(px(360.))
         .overflow_y_scroll_area()
         .child(body)
         .into_any_element()
 }
 
-/// Native text exactly as the CLI printed it, in the monospace face.
 pub(super) fn verbatim(text: String, cx: &App) -> AnyElement {
     div()
         .w_full()
@@ -565,8 +556,6 @@ pub(super) fn source_kind_label(kind: PluginSourceKind) -> String {
     .into_owned()
 }
 
-/// Diagnostics are keyed by stable identifiers; one this client does not
-/// know yet is shown as its key.
 pub(super) fn diagnostic_label(key: &str) -> String {
     match key {
         "details" | "details_error" | "message" | "update_outcome" | "old_version"
@@ -586,8 +575,6 @@ pub(super) fn plugins_of(
         .unwrap_or_default()
 }
 
-/// Whether the host says each of `kind`'s accounts keeps its plugins in its
-/// own home.
 pub(super) fn home_path_of(store: &WorkspaceStore, kind: ProviderKind) -> bool {
     crate::harness_dialog::describe(store, &crate::harness_dialog::HarnessId::Native(kind))
         .is_some_and(|description| description.home_path)

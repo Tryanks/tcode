@@ -11,8 +11,6 @@ impl SessionsSidebar {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> Rc<CompactListModel> {
-        // The list is drawn again as this client's minute turns; each row
-        // tells its time by its own host's clock.
         let now = now_secs(cx);
         let host_nows: Vec<(HostKey, u64)> = self
             .hosts
@@ -40,7 +38,6 @@ impl SessionsSidebar {
                     .iter()
                     .any(|thread| thread.host == *host && thread.session_id == meta.id)
             };
-            // Each host's threads and groups, less those swiped off.
             let hosts: Vec<(HostKey, Vec<SessionMeta>, Vec<ProjectGroup>)> = lists
                 .iter()
                 .map(|lists| {
@@ -182,7 +179,6 @@ impl SessionsSidebar {
                     .sum::<usize>()
                     .max(settled.len());
                 let pinned_and_active_empty = pinned.is_empty() && active.is_empty();
-                // A phone has no hover to reveal section labels, so they stay.
                 if !pinned.is_empty() {
                     rows.push(CompactListRow::Caption {
                         key: format!("{key}-pinned"),
@@ -395,7 +391,6 @@ impl SessionsSidebar {
                         _ => None,
                     })
                     .map(|(index, pinned)| {
-                        // The PINNED caption above the row comes into view with it.
                         let caption =
                             index > 0 && matches!(rows[index - 1], CompactListRow::Caption { .. });
                         (index - usize::from(caption), pinned)
@@ -561,7 +556,6 @@ impl SessionsSidebar {
         let layout = DevicePreferences::sidebar_layout(cx);
         let body = self.loading_body(
             move |this, window, cx| {
-                // The empty page fades in where the last project's list was.
                 let empty = crate::motion::shown(
                     "threads-empty",
                     (!model.has_rows).then_some(()),
@@ -664,7 +658,6 @@ impl SessionsSidebar {
                                         this.render_compact_row(&model.rows[index], window, cx)
                                     });
                                     let key = presence::row_key(name);
-                                    // The row's content glides to its new place; what folds away against it stays with its layout.
                                     let folded = this.compact_flip.row(
                                         index,
                                         SharedString::from(format!("compact-{name}")),
@@ -773,8 +766,6 @@ impl SessionsSidebar {
             ))
     }
 
-    /// A host's heading in the phone's list over several hosts: a section's
-    /// caption, at body size since projects are captions under it.
     pub(super) fn render_compact_host_heading(
         &self,
         row: &CompactHostRow,
@@ -862,9 +853,6 @@ impl SessionsSidebar {
         )
         .aria_expanded(!collapsed)
         .debug_selector(|| "compact-group-header".into())
-        // A project is a section of the thread list, so its header is a list
-        // caption that also carries the collapse affordance; a clickable row
-        // rather than a `Button`, which centres its content.
         .w_full()
         .px(px(COMPACT_PAGE_INSET))
         .pt(spacing.lg)
@@ -911,7 +899,6 @@ impl SessionsSidebar {
         v_flex().w_full().child(header).children(move_line)
     }
 
-    /// One thread row. Long press opens the shared thread context menu.
     pub(super) fn render_compact_thread(
         &self,
         cached: &CompactThreadRow,
@@ -919,7 +906,6 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let meta = &cached.meta;
-        // A rename does not rebuild the list's model: the row reads it live.
         let state = &ThreadRowState {
             renaming: self
                 .renaming
@@ -949,7 +935,6 @@ impl SessionsSidebar {
             window,
             cx,
         );
-        // The row is the touch target, so it speaks for its badge too.
         let label = crate::i18n::join_list(
             std::iter::once(crate::tr!("sidebar.thread", title = meta.title.clone()).into_owned())
                 .chain(shows.details())

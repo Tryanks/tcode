@@ -52,8 +52,6 @@ impl AttachmentRuntime {
                     pump.pump().await;
                     let _ = finished.try_send(());
                 }),
-                // A local transport has no state channel behind it; the closed
-                // receiver ends this task on its first poll.
                 cx.background_spawn(async move {
                     while let Ok(state) = states.recv().await {
                         state_link.set_connection_state(state);
@@ -64,9 +62,6 @@ impl AttachmentRuntime {
         }
     }
 
-    /// Close the transport and hand back whether its pump finished. The tasks
-    /// ride along with the watcher so they can drain, and the closed link keeps
-    /// them from delivering anything into the attachment that replaced this one.
     fn close(self, cx: &mut App) -> async_channel::Receiver<bool> {
         self.link.close();
         let (done, observed) = async_channel::bounded(1);
@@ -85,7 +80,6 @@ impl AttachmentRuntime {
     }
 }
 
-/// One live attachment: where it points, how it talks, and what it replicates.
 pub struct Attachment {
     pub target: AttachmentTarget,
     pub store: Entity<WorkspaceStore>,
@@ -170,10 +164,6 @@ impl Attachment {
     }
 }
 
-/// Whether two targets name the same pairing: the machine by its id, not by
-/// the address a particular record happens to carry, and the space it was
-/// joined through, since a full pairing and a space membership of the same
-/// machine are different links.
 pub fn same_target(left: &AttachmentTarget, right: &AttachmentTarget) -> bool {
     match (left, right) {
         (AttachmentTarget::Local, AttachmentTarget::Local) => true,
@@ -221,8 +211,6 @@ mod tests {
         }
     }
 
-    /// Leaving a host is not stopping it: the client's own pump ends, its
-    /// transport refuses late events, and no shutdown command is ever sent.
     #[gpui::test]
     fn closing_an_attachment_finishes_its_pump_without_shutting_down_the_host(
         cx: &mut TestAppContext,
@@ -269,7 +257,6 @@ mod tests {
     }
 }
 
-/// Where this window's workspace comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AttachmentTarget {
     Local,
@@ -285,24 +272,22 @@ impl AttachmentTarget {
     }
 }
 
-/// What the window is asked to do with a host or machine group.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostRequest {
-    /// Switch this window to `target` alone (this machine, a standalone
-    /// machine, a group member viewed on its own, or a space).
     Open(AttachmentTarget),
-    /// Switch this window to the multi-host view of the machine group
-    /// `group_id`.
     OpenGroup(String),
     /// Switch this window to a newly paired machine: its group's multi-host
     /// view when it belongs to one, otherwise that machine alone.
     Paired(Box<PairedHost>),
-    /// Show a previously hidden member again inside its group's view.
-    IncludeInGroup { group_id: String, host_id: String },
-    /// Take `host` out of the current view, keeping its saved record.
+    IncludeInGroup {
+        group_id: String,
+        host_id: String,
+    },
     Leave(HostKey),
-    /// Move the host one place earlier, or later, within the current group view.
-    Move { host: HostKey, earlier: bool },
+    Move {
+        host: HostKey,
+        earlier: bool,
+    },
 }
 
 pub type RequestHost = Rc<dyn Fn(HostRequest, &mut Window, &mut App)>;
@@ -320,9 +305,6 @@ pub struct ClientAttachment {
 impl Global for ClientAttachment {}
 
 impl ClientAttachment {
-    /// `local` is whether bootstrap gave this window a host inside its own
-    /// process. A phone or browser has none, so "back to local" is not a thing
-    /// it can be offered.
     pub fn new(
         host: Rc<dyn ClientHost>,
         local: bool,
@@ -335,7 +317,6 @@ impl ClientAttachment {
         }
     }
 
-    /// Whether [`AttachmentTarget::Local`] is reachable from this window.
     pub fn can_attach_local(&self) -> bool {
         self.local
     }

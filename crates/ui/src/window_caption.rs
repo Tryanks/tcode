@@ -31,11 +31,8 @@ use tcode_core::ui::RightTab;
 
 use crate::window_state::Route;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Height of a caption strip. Matches the shell's 52px top rows so the cluster
-/// sits flush with the window top on every host surface.
 pub(crate) const CAPTION_STRIP_HEIGHT: f32 = 52.;
 /// Width of one button — the width Windows uses for its own caption buttons.
 const CAPTION_BUTTON_WIDTH: f32 = 46.;
@@ -44,16 +41,12 @@ const CAPTION_BUTTON_WIDTH: f32 = 46.;
 pub(crate) const CAPTION_CLUSTER_WIDTH: f32 = CAPTION_BUTTON_WIDTH * 3.;
 /// Whether this build owns its window chrome and must draw caption buttons.
 const CLIENT_DECORATED: bool = cfg!(target_os = "windows");
-/// What the caption cluster takes from an open right panel's top strip. With
-/// the panel open the workspace's top-right corner is the panel's, so on a
-/// build that draws its own caption buttons they sit in its strip.
 pub(crate) const RIGHT_PANEL_CAPTION_WIDTH: f32 = if CLIENT_DECORATED {
     CAPTION_CLUSTER_WIDTH
 } else {
     0.
 };
 
-/// What [`traffic_light_inset`] reserves, for width budgets with no window to ask.
 pub(crate) const TRAFFIC_LIGHT_INSET: f32 = 80.;
 
 /// Whether the system draws traffic lights over the top-left of this app's
@@ -74,23 +67,15 @@ pub(crate) fn traffic_light_inset(window: &Window, cx: &App) -> Pixels {
     }
 }
 
-/// A top strip that can host the caption cluster.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CaptionSurface {
-    /// The chat header — rightmost when no right panel is open.
     Chat,
-    /// The Diff/Plan panel's tab strip.
     RightPanel,
-    /// The Preview panel's chrome row.
     Preview,
-    /// The settings content header (the settings route replaces the workspace).
     Settings,
-    /// The hosts content header (the hosts route keeps the sidebar beside it).
     Hosts,
 }
 
-/// The compact layout has exactly one top strip, so it always owns the corner
-/// where this platform expects its caption buttons.
 pub(crate) fn compact_hosts_caption() -> bool {
     CLIENT_DECORATED
 }
@@ -168,11 +153,6 @@ pub(crate) fn drag_region<E: InteractiveElement>(el: E) -> E {
     }
 }
 
-/// Where a page's own close goes on a strip that hosts the caption cluster:
-/// on a row of its own under the strip, a gap below the cluster, its right
-/// end as far from the window edge as on a strip without the cluster — over
-/// the cluster's Close. Beside the cluster it would read as a fourth window
-/// control.
 pub(crate) fn below_caption(close: impl IntoElement, cx: &App) -> gpui::Div {
     let spacing = &cx.theme().tokens.spacing;
     div()

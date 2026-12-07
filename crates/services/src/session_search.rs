@@ -21,7 +21,6 @@ use crate::thread_index::IndexedLog;
 /// again.
 const EXTRACTION_VERSION: u32 = 7;
 
-/// The kind of entry a search hit comes from, as a filter names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchKind {
@@ -43,7 +42,6 @@ impl SearchKind {
             .unwrap_or_default()
     }
 
-    /// A stored name; one this build does not know reads as `Other`.
     fn parse(name: &str) -> Self {
         use serde::de::IntoDeserializer;
         let name: serde::de::value::StrDeserializer<'_, serde::de::value::Error> =
@@ -52,7 +50,6 @@ impl SearchKind {
     }
 }
 
-/// One final, folded timeline entry that contributes to content search.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchableEntry {
     pub entry_id: String,
@@ -62,7 +59,6 @@ pub struct SearchableEntry {
     pub text: String,
 }
 
-/// What a scoped search is narrowed to and which page of it is wanted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchFilter {
     pub kinds: Option<Vec<SearchKind>>,
@@ -90,7 +86,6 @@ pub struct SearchResults {
     pub unreadable: Vec<String>,
 }
 
-/// How many hits one thread holds, and in which of its turns.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ThreadHits {
     pub thread_id: String,
@@ -103,12 +98,8 @@ fn unreadable_session(meta: &SessionMeta, error: &std::io::Error) -> String {
     format!("{} ({}): {error}", meta.title, meta.id)
 }
 
-/// Content search over one [`SessionStore`].
 pub struct SessionSearch {
     store: SessionStore,
-    /// The store's event generation of each thread whose entries were last
-    /// found current, so a search compares a log's stored identity once per
-    /// change to it in this process rather than on every query.
     verified: Mutex<HashMap<String, u64>>,
 }
 
@@ -136,7 +127,6 @@ impl SessionSearch {
         }
         let folded = query.to_lowercase();
         let hits = &mut answer.hits;
-        // One hit past `limit` says that more matched; it is not returned.
         for meta in sessions {
             if let Err(error) = self.refresh(&meta.id) {
                 answer.unreadable.push(unreadable_session(meta, &error));
@@ -162,8 +152,6 @@ impl SessionSearch {
         answer
     }
 
-    /// [`SessionSearch::search`] narrowed by `filter`, counting every hit it
-    /// admits and returning the page `filter` asks for.
     pub fn search_filtered(
         &self,
         sessions: &[SessionMeta],
@@ -185,7 +173,6 @@ impl SessionSearch {
                 thread_id: meta.id.clone(),
                 ..ThreadHits::default()
             };
-            // Where each of this thread's turns sits in `thread.turns`.
             let mut turn_rows: HashMap<usize, usize> = HashMap::new();
             let visited = self
                 .store
@@ -243,8 +230,6 @@ impl SessionSearch {
         results
     }
 
-    /// Extract the entries of each thread in `ids` whose log changed since,
-    /// stopping at the first store failure, which a search meets again.
     pub fn index(&self, ids: &[String]) {
         let started = std::time::Instant::now();
         let mut extracted = 0;
@@ -330,16 +315,10 @@ fn protocol_hit(
     }
 }
 
-/// Whitespace collapsed as in a snippet ([`match_snippet`]), which is all of
-/// an entry a hit shows.
 fn collapse(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Fold persisted events and extract the final searchable representation.
-///
-/// Folding first deduplicates streaming deltas and item lifecycle updates, so
-/// callers index what the chat ultimately displays rather than every wire event.
 pub fn extract_searchable_entries(log: &EventLog) -> Vec<SearchableEntry> {
     let indexed = IndexedLog::build(log);
     let mut entries = Vec::new();
@@ -361,8 +340,6 @@ pub fn extract_searchable_entries(log: &EventLog) -> Vec<SearchableEntry> {
     entries
 }
 
-/// Tool and command output are not indexed: they dominate a log's bytes and
-/// are searched inside one item instead.
 fn searchable_text(content: &EntryContent) -> Option<(SearchKind, String)> {
     let item = match content {
         EntryContent::Item(item) => item,
@@ -436,7 +413,6 @@ fn join_parts<'a>(parts: impl Iterator<Item = &'a str>) -> String {
         .join(" ")
 }
 
-/// Return a compact, whitespace-normalized snippet for a case-insensitive hit.
 pub fn match_snippet(text: &str, query: &str, max_chars: usize) -> Option<String> {
     let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let query = query.trim().to_lowercase();
@@ -466,9 +442,6 @@ pub fn match_snippet(text: &str, query: &str, max_chars: usize) -> Option<String
     Some(snippet)
 }
 
-/// Where `text` matches `lower_query` lowercased: the match the stored folded
-/// text holds, at the first character of `text` it begins on, through the last
-/// character it reaches. Linear in `text`, which may be a long tool input.
 fn case_insensitive_range(text: &str, lower_query: &str) -> Option<(usize, usize)> {
     let folded = text.to_lowercase();
     // Where each character starts in `folded`, and in `text`. `to_lowercase`
@@ -516,8 +489,6 @@ mod tests {
         .into()
     }
 
-    /// A query matches an entry as the entry's text lowercased the Unicode
-    /// way with its whitespace collapsed, whatever is stored to answer it.
     #[test]
     fn a_query_matches_what_the_entry_shows_lowercased() {
         let root = std::env::temp_dir().join(format!("tcode-search-{}", uuid::Uuid::new_v4()));
@@ -696,8 +667,6 @@ mod tests {
         assert_eq!(updated.len(), 5);
         assert_eq!(updated[4].entry_id, "next");
         assert_eq!(updated[4].turn, 1);
-        // A replaced log of the same shape (line count, length) is still seen
-        // as changed.
         let replaced = String::from_utf8(store.read_event_log(&meta.id).unwrap())
             .unwrap()
             .replace("auth.rs", "xyzw.rs");

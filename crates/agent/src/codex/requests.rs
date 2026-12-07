@@ -325,9 +325,6 @@ pub(super) fn request_id_string(id: &Value) -> String {
         .unwrap_or_else(|| id.to_string())
 }
 
-/// Normalize a canonical answer value into the wire array shape. A single
-/// string becomes a 1-element array; an array of strings is kept; anything
-/// else yields an empty array.
 pub(super) fn strings(value: Option<&Value>) -> Vec<String> {
     let Some(value) = value else {
         return Vec::new();
@@ -405,8 +402,6 @@ pub(super) fn elicitation_result(
         }
     }
 
-    // No answers at all is the user dismissing the form; a form whose
-    // optional fields were all left empty is still accepted.
     if answers.is_empty() {
         Ok(json!({ "action": "decline" }))
     } else if unusable.is_empty() {
@@ -416,7 +411,6 @@ pub(super) fn elicitation_result(
     }
 }
 
-/// The wire values of the chosen labels, or `None` when one is not offered.
 pub(super) fn elicitation_enum_values(field: &ElicitField, answer: &Value) -> Option<Vec<Value>> {
     strings(Some(answer))
         .into_iter()

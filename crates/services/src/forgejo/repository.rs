@@ -1,6 +1,3 @@
-//! Where a Forgejo or Gitea repository lives: its server's authority, which may carry a port and
-//! a mount path, and `owner/name` below it.
-
 use crate::forge::Repository;
 use tcode_core::pull_request::{HostKind, PullRequestKey};
 
@@ -13,7 +10,6 @@ fn component(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 
-/// `owner/name` below `authority`, lowercased as keys hold it.
 pub(super) fn repository(authority: &str, owner: &str, name: &str) -> Option<Repository> {
     let name = name.strip_suffix(".git").unwrap_or(name);
     (component(owner) && component(name)).then(|| Repository {
@@ -38,9 +34,6 @@ pub(super) fn file_url(key: &PullRequestKey, revision: &str, path: &str) -> Stri
     )
 }
 
-/// The authority among `known` that a URL's host, port and path start with, longest mount
-/// first; else the host and port alone when its name says Forgejo or Gitea. A host and port
-/// that is not one, such as one with userinfo, names no server.
 fn authority_of(known: &[String], host_port: &str, path: &[&str]) -> Option<(String, usize)> {
     if HostKind::Gitea.authority(host_port).ok().as_deref() != Some(host_port) {
         return None;
@@ -90,7 +83,6 @@ pub(super) fn pull_request_url(known: &[String], value: &str) -> Option<(PullReq
     Some((key, url))
 }
 
-/// A repository named `owner/name`, `authority/owner/name` or by its web URL.
 pub(super) fn selector(known: &[String], value: &str, host: &str) -> Option<Repository> {
     let value = value.trim().trim_end_matches('/');
     let value = value
@@ -111,8 +103,6 @@ pub(super) fn selector(known: &[String], value: &str, host: &str) -> Option<Repo
     }
 }
 
-/// The repository a remote URL names: HTTP(S) with any port and mount, or SSH, whose port is
-/// the SSH server's and so says nothing of the web authority.
 pub(super) fn remote(known: &[String], value: &str) -> Option<Repository> {
     let value = value.trim();
     if let Some(rest) = value
@@ -171,8 +161,6 @@ pub(super) fn resolve(
 mod tests {
     use super::*;
 
-    /// A server with a port and a mount keeps both in its authority, and the mount is not
-    /// read as the owner; an SSH remote of that server finds it by name alone.
     #[test]
     fn urls_and_remotes_find_the_server_by_port_and_mount() {
         let known = vec!["git.acme.test:3000/forge".to_owned()];

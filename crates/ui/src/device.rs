@@ -1,7 +1,3 @@
-//! This device's own preferences. One owner above every host's store reads
-//! them from the client's [`ClientHost`] and writes each change through it;
-//! no store keeps a copy.
-
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity, EventEmitter, Global, Window};
@@ -19,7 +15,6 @@ pub(crate) struct DevicePreferences {
     unreadable: Option<FileFailure>,
 }
 
-/// What the window tells the user about this device's preferences.
 pub(crate) enum PreferencesFailure {
     Unreadable(FileFailure),
     Unsaved(FileFailure),
@@ -32,7 +27,6 @@ struct Installed(Entity<DevicePreferences>);
 impl Global for Installed {}
 
 impl DevicePreferences {
-    /// Make what `client` saved the preferences every view reads.
     pub(crate) fn install(client: Rc<dyn ClientHost>, cx: &mut App) {
         let loaded = client.load_preferences();
         Self::entity(cx).update(cx, |this, cx| {
@@ -129,7 +123,6 @@ impl DevicePreferences {
         crate::theme::apply_theme(mode, window, cx);
     }
 
-    /// The language this device asks for; `None` is the system's.
     pub(crate) fn language(cx: &App) -> Option<String> {
         Self::saved(cx).and_then(language).map(str::to_owned)
     }
@@ -175,7 +168,6 @@ impl DevicePreferences {
         Self::update(cx, |saved| change(&mut saved.workspace));
     }
 
-    /// Whether this device folded `host`'s section away.
     pub(crate) fn host_collapsed(host: &HostKey, cx: &App) -> bool {
         Self::saved(cx)
             .and_then(|saved| saved.workspace.as_ref())
@@ -197,7 +189,6 @@ impl DevicePreferences {
         });
     }
 
-    /// The name this device shows the machines it connects to.
     pub(crate) fn device_name(cx: &App) -> String {
         let this = cx
             .try_global::<Installed>()
@@ -215,8 +206,6 @@ impl DevicePreferences {
         Self::update(cx, |saved| saved.device_name = name);
     }
 
-    /// The per-image ceiling, in bytes, for attachments this device sends
-    /// across the internet.
     pub(crate) fn remote_attachment_limit_bytes(cx: &App) -> u64 {
         Self::remote_attachment_limit_mib(cx)
             .map_or(tcode_core::attachments::DEFAULT_REMOTE_BYTES, |mib| {
@@ -240,7 +229,6 @@ impl DevicePreferences {
         Self::update(cx, |saved| saved.system_notifications = enabled);
     }
 
-    /// The width the user dragged a right panel to, in points.
     pub(crate) fn right_panel_width(cx: &App) -> Option<u32> {
         Self::saved(cx)?.right_panel_width
     }
@@ -252,8 +240,6 @@ impl DevicePreferences {
         }
     }
 
-    /// Keep how the desktop window closed for the next time it opens. With
-    /// no `size`, the one already kept stays.
     pub(crate) fn set_window(size: Option<(u32, u32)>, maximized: bool, cx: &mut App) {
         Self::update(cx, |saved| {
             if size.is_some() {
@@ -263,7 +249,6 @@ impl DevicePreferences {
         });
     }
 
-    /// Whether this device folded the stack map's note about GitHub stacks away.
     pub(crate) fn stack_note_collapsed(cx: &App) -> bool {
         Self::saved(cx)
             .and_then(|saved| saved.navigation.as_ref())
@@ -322,7 +307,6 @@ impl DevicePreferences {
         Self::saved(cx)?.navigation.clone()
     }
 
-    /// Save the window's navigation, keeping what others keep beside it.
     pub(crate) fn save_navigation(snapshot: serde_json::Value, cx: &mut App) {
         Self::update(cx, |saved| {
             let mut navigation = snapshot;
@@ -343,9 +327,6 @@ impl DevicePreferences {
         });
     }
 
-    /// Restore this device's theme, language, name, attachment limit,
-    /// notifications and panel width to their defaults; its sidebar, workspace and window are
-    /// kept.
     pub(crate) fn restore_defaults(window: &mut Window, cx: &mut App) {
         Self::update(cx, |saved| {
             *saved = ClientPreferences {
@@ -366,7 +347,6 @@ impl DevicePreferences {
     }
 }
 
-/// The language `preferences` ask for; `None` is the system's.
 pub(crate) fn language(preferences: &ClientPreferences) -> Option<&str> {
     preferences
         .language

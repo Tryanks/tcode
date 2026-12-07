@@ -1,5 +1,3 @@
-//! Transport-agnostic client endpoint for a tcode host.
-
 pub mod attachment;
 pub mod heartbeat;
 pub mod host;
@@ -24,9 +22,6 @@ use tcode_protocol::{
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionState {
-    /// Up, and how the link is carried when the transport can tell. A path
-    /// change is a new `Connected` value, so it reaches every consumer
-    /// through the state channel like any other change.
     Connected {
         path: Option<tcode_protocol::PathInfo>,
     },
@@ -51,7 +46,6 @@ impl ConnectionState {
     }
 }
 
-/// Transport-neutral cause of a connection failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionFailure {
     /// The transport's own account of why, when it can tell; a browser does
@@ -61,8 +55,6 @@ pub enum ConnectionFailure {
     AuthenticationRejected,
     ProtocolMismatch,
     HostClosed,
-    /// The device is still paired, but the machine admits none of its
-    /// group's other devices now.
     AccessClosed,
 }
 
@@ -77,7 +69,6 @@ impl ConnectionFailure {
         )
     }
 
-    /// Older hosts did not send machine-readable rejection reasons.
     pub fn hello_rejected(reason: Option<&str>) -> Self {
         match reason {
             Some("token") => Self::AuthenticationRejected,
@@ -108,8 +99,6 @@ struct Write {
     /// link without storage). Only a durable write goes on the wire, so a
     /// write the host may have seen is always one a relaunch would redeliver.
     durable: bool,
-    /// What this write adds to the saved snapshot and to the wire, measured
-    /// once at admission so the outbox bound costs nothing per enqueue.
     stored_bytes: usize,
     wire_bytes: usize,
 }
@@ -146,7 +135,6 @@ impl Write {
 struct Delivery {
     writes: VecDeque<Write>,
     storage: Option<Arc<dyn outbox::Storage>>,
-    /// The saved snapshot no longer matches `writes`.
     dirty: bool,
     failed: VecDeque<(outbox::Entry, ProtocolError)>,
     acknowledged: VecDeque<outbox::Entry>,
@@ -166,8 +154,6 @@ struct HostLinkInner {
     events_tx: async_channel::Sender<EventEnvelope>,
     events_rx: async_channel::Receiver<EventEnvelope>,
     delivery_changes: (async_channel::Sender<()>, async_channel::Receiver<()>),
-    /// Work for the pump from outside it: a write to save or send, a new
-    /// deadline to arm.
     pump_work: (async_channel::Sender<()>, async_channel::Receiver<()>),
     next_id: AtomicU64,
     // Keep intent changes and recovery replay atomic: a cloned recovery intent
@@ -186,7 +172,6 @@ pub struct HostLink {
     inner: Arc<HostLinkInner>,
 }
 
-/// A request owns its waiter, including when its future is cancelled.
 struct PendingRequest {
     link: HostLink,
     id: u64,
@@ -207,7 +192,6 @@ impl HostLink {
         let (connection_state_tx, connection_state_rx) = async_channel::unbounded();
         let to_host: outgoing::Outgoing = to_host.into();
         let pump_work = async_channel::bounded(1);
-        // A write the transport refused goes out as soon as it takes a line.
         to_host.on_space(pump_work.0.clone());
         Self {
             inner: Arc::new(HostLinkInner {
@@ -803,7 +787,6 @@ impl HostLink {
             .map(|request| request.id)
     }
 
-    /// One correlated snapshot per request, including an empty continuation.
     pub fn consume_session_snapshot(
         &self,
         topic: &Topic,
@@ -845,13 +828,11 @@ impl HostLink {
         self.send_payload(id, ClientPayload::Unsubscribe(subscription))
     }
 
-    /// Advance recovery memory without asking the host to resend an empty tail.
     pub fn remember_after(&self, topic: &Topic, after: u64) {
         let _transition = self.inner.subscription_transition.lock().unwrap();
         let Some(subscription) = self.advance_after(topic, after) else {
             return;
         };
-        // Supersede already queued replies without creating another wire request.
         let id = self.next_id();
         self.inner.subscription_requests.lock().unwrap().insert(
             subscription.topic.clone(),
@@ -863,7 +844,6 @@ impl HostLink {
         );
     }
 
-    /// Remember the applied index fingerprint for recovery without sending a request.
     pub fn remember_known_index(&self, topic: &Topic, fingerprint: Option<String>) {
         let _transition = self.inner.subscription_transition.lock().unwrap();
         if let Some(subscription) = self.inner.subscribed_topics.lock().unwrap().get_mut(topic) {
@@ -965,9 +945,6 @@ impl HostLink {
             _ => false,
         };
         if restores_subscriptions {
-            // Scope is answered synchronously by the host. Keep it ahead of the
-            // other baselines so the store can recognize this recovery even if
-            // its separate connection-state queue is delayed.
             let mut subscriptions = self.subscriptions();
             subscriptions.sort_by_key(|subscription| subscription.topic != Topic::Scope);
             for subscription in subscriptions {
@@ -987,11 +964,6 @@ impl HostLink {
         self.inner.connection_state_rx.clone()
     }
 
-    /// Close this client attachment without asking the host to shut down.
-    ///
-    /// Closing both transport directions wakes [`Self::pump`], fails pending
-    /// requests, and tells reconnecting adapters to stop. The host and any
-    /// other links attached to it keep running.
     pub fn close(&self) {
         self.inner.to_host.close();
         self.inner.from_host.close();
@@ -1055,8 +1027,6 @@ fn snapshot(delivery: &Delivery) -> Vec<outbox::Entry> {
         .collect()
 }
 
-/// The larger of the saved snapshot's size and the queue's size on the
-/// wire, as `serde_json` writes the snapshot: `[`, the entries joined by `,`, `]`.
 fn outbox_bytes(delivery: &Delivery) -> usize {
     let (stored, entries, wire) = delivery.writes.iter().fold(
         (0_usize, 0_usize, 0_usize),
@@ -1078,7 +1048,6 @@ mod tests {
     use super::*;
     use tcode_protocol::ServerEvent;
 
-    /// Platform storage; the flag makes every save fail, as a full disk does.
     #[derive(Default)]
     struct MemoryStorage(Mutex<Vec<outbox::Entry>>, std::sync::atomic::AtomicBool);
     impl outbox::Storage for MemoryStorage {
@@ -1212,8 +1181,6 @@ mod tests {
         assert!(pump.as_mut().poll(&mut cx).is_ready());
     }
 
-    /// Typing into a terminal while the link is down neither evicts a
-    /// message waiting to be sent nor leaves keys for a relaunch to replay.
     #[test]
     fn terminal_input_while_offline_keeps_pending_messages_and_saves_nothing() {
         let storage = Arc::new(MemoryStorage::default());
@@ -1280,7 +1247,6 @@ mod tests {
         assert!(
             matches!(first.as_mut().poll(&mut cx), std::task::Poll::Ready(Err(error)) if error.code == "outbox_full")
         );
-        // The link's pump saves what was admitted, as it runs in the app.
         let mut saving = std::pin::pin!(link.pump());
         assert!(saving.as_mut().poll(&mut cx).is_pending());
         let entries = storage.0.lock().unwrap().clone();
@@ -1361,7 +1327,6 @@ mod tests {
         let mut futures: Vec<_> = (0..3)
             .map(|title| Box::pin(link.command(rename(title))))
             .collect();
-        // The request is admitted on first poll.
         for future in &mut futures {
             assert!(future.as_mut().poll(&mut cx).is_pending());
         }
@@ -1452,7 +1417,6 @@ mod tests {
         }
         assert_eq!(pending_titles(&link), ["0", "1", "2", "3"]);
         let first = request(&outgoing);
-        // The Ack frees one slot; the flush it triggers sends exactly the next write.
         incoming
             .try_send(ack(first.id, Ok(CommandResponse::Unit)))
             .unwrap();
@@ -1477,8 +1441,6 @@ mod tests {
         assert!(pump.as_mut().poll(&mut cx).is_ready());
     }
 
-    /// With no periodic tick, a write the transport's queue refused goes out
-    /// as soon as the transport takes a line, with no host line to prompt it.
     #[test]
     fn a_write_the_transport_refused_goes_out_when_it_takes_a_line() {
         let (to_host, transport) = outgoing::channel();
@@ -1573,9 +1535,6 @@ mod tests {
         assert_eq!(error.code, "queue_full");
     }
 
-    /// A path change while the baseline loads is a new `Syncing` value for
-    /// the screen, not a lost link: nothing is resubscribed, so the reply
-    /// already in flight stays current.
     #[test]
     fn a_path_change_while_syncing_does_not_restart_the_sync() {
         let (to_host, outgoing) = async_channel::unbounded();

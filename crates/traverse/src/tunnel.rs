@@ -1,6 +1,3 @@
-//! One tunnel on a `tcode/1` connection: for a Preview tunnel the machine
-//! side dials and pumps; the device side opens either kind and hands back a
-//! [`Tunnel`] whose halves are polled from whichever executor reads them.
 use std::{
     io,
     pin::Pin,
@@ -128,7 +125,6 @@ pub(crate) async fn open(connection: &Connection, target: StreamTarget) -> io::R
     }
 }
 
-/// The read half: bytes the line reader had already buffered, then the stream.
 struct TunnelRead {
     pending: Vec<u8>,
     consumed: usize,
@@ -158,8 +154,6 @@ impl futures_lite::AsyncRead for TunnelRead {
     }
 }
 
-/// The write half; closing it finishes the stream, which the machine turns
-/// into a write shutdown towards the service.
 struct TunnelWrite(SendStream);
 
 impl futures_lite::AsyncWrite for TunnelWrite {

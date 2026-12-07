@@ -15,7 +15,6 @@ use tcode_ui::overlay::{DialogActions, OverlayExt as _};
 use tcode_ui::theme::{self, ActiveTheme as _, ThemeMode};
 use tcode_ui::widgets::{Button, Progress};
 
-/// What the dialog shows.
 enum Status {
     Running(Option<MigrationProgress>),
     /// Quit was asked for: the migration stops at its next chunk, and the
@@ -34,7 +33,6 @@ struct MigrationView {
 struct Running(Entity<MigrationView>);
 impl Global for Running {}
 
-/// Behind the dialog; the window shows nothing else.
 struct Backdrop;
 
 impl Render for Backdrop {
@@ -206,7 +204,6 @@ fn finish(
     }
 }
 
-/// Show `reason` in the dialog; the process exits non-zero once it quits.
 fn fail(view: &Entity<MigrationView>, reason: String, cx: &mut App) {
     // gpui ends a quit with status 0; this observer is the last code that
     // runs before it.

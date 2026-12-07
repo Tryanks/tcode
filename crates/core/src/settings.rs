@@ -1,5 +1,3 @@
-//! Persisted application settings domain data.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
@@ -19,8 +17,6 @@ pub struct SourceControlSettings {
 }
 
 impl SourceControlSettings {
-    /// The kind a host is read as: the one settings give it, configured or found, else the one
-    /// its name says; `None` for a host of no kind Tcode knows.
     pub fn kind(&self, host: &str) -> Option<HostKind> {
         HostKind::of(
             self.hosts
@@ -37,7 +33,6 @@ pub struct HostSettings {
     pub kind: HostKind,
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// The chosen account when the host's CLI has several.
     #[serde(default)]
     pub account: Option<String>,
 }
@@ -79,23 +74,21 @@ pub enum CredentialSource {
     },
     /// A saved token sent alone, as the host's access tokens are.
     SavedBearer,
-    /// The environment variable's name.
     Env {
         name: String,
     },
-    /// The CLI whose stored login supplies it.
     Cli {
         tool: String,
     },
 }
 
-/// What keeps a host from being read, when something does.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HostProblem {
     /// Nothing resolved: no token saved or in the environment, and these CLIs were not found.
-    NoCredential { tools_missing: Vec<String> },
-    /// The CLI exists and has no login for the host; `command` signs it in.
+    NoCredential {
+        tools_missing: Vec<String>,
+    },
     NotSignedIn {
         tool: String,
         command: Option<String>,
@@ -105,12 +98,18 @@ pub enum HostProblem {
     Unverified,
     /// The host refused the token in use, saved or from the environment, with `status` at
     /// `at` (seconds since the Unix epoch). It stays refused until the token changes.
-    Rejected { status: u16, at: u64 },
+    Rejected {
+        status: u16,
+        at: u64,
+    },
     /// The machine's saved tokens could not be read, so no request is sent with any token.
-    CredentialsUnreadable { error: String },
-    /// The CLI failed when asked for its login, saying `error`, so whether it has one for the
-    /// host is unknown.
-    CliFailed { tool: String, error: String },
+    CredentialsUnreadable {
+        error: String,
+    },
+    CliFailed {
+        tool: String,
+        error: String,
+    },
 }
 
 /// The account a token signs in as. Only names cross to clients, never the token.
@@ -147,9 +146,7 @@ pub struct HostStatus {
     /// Only the user's settings name it: no CLI login, environment variable or default does.
     pub added: bool,
     pub token_set: bool,
-    /// The source in use now; `None` when nothing resolved.
     pub source: Option<CredentialSource>,
-    /// The CLI's accounts for the host, for choosing one.
     pub accounts: Vec<String>,
     pub env_overrides_account: bool,
     /// The host's resolution order: the first that works is used.
@@ -176,22 +173,17 @@ pub enum ThemeMode {
     System,
 }
 
-/// How the sidebar's PROJECTS groups are ordered. Cycled by the sort button
-/// next to the "PROJECTS" header and persisted in settings.json.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectSort {
-    /// Newest session activity first (default; the original behavior).
     #[default]
     RecentActivity,
-    /// Project name, case-insensitive A-Z.
     NameAsc,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SidebarLayout {
-    /// One flat list of threads sorted by attention then recency (default).
     #[default]
     Flat,
     /// Threads grouped under project headers (the legacy layout).
@@ -199,7 +191,6 @@ pub enum SidebarLayout {
 }
 
 impl ProjectSort {
-    /// The next mode in the cycle (RecentActivity → NameAsc → RecentActivity).
     pub fn next(self) -> Self {
         match self {
             ProjectSort::RecentActivity => ProjectSort::NameAsc,
@@ -208,9 +199,6 @@ impl ProjectSort {
     }
 }
 
-/// The stable settings-file key for a provider: its entry in `settings.json`'s
-/// `providers` map. Profile-keyed data such as `secrets.json` uses
-/// [`Settings::builtin_profile_id`].
 pub fn provider_key(provider: ProviderKind) -> &'static str {
     match provider {
         ProviderKind::Codex => "codex",
@@ -227,15 +215,10 @@ pub fn provider_key(provider: ProviderKind) -> &'static str {
     }
 }
 
-/// The provider color key of an ACP agent: agents share `ProviderKind::Acp`,
-/// so the registry id is what tells them apart.
 pub fn acp_color_key(agent_id: &str) -> String {
     format!("acp:{agent_id}")
 }
 
-/// The provider's product name used for card titles and picker labels. ACP
-/// agents are named by their own registry entry, so their kind reads as the
-/// protocol alone.
 pub fn provider_label(provider: ProviderKind) -> &'static str {
     match provider {
         ProviderKind::Acp => "ACP",
@@ -251,26 +234,20 @@ pub fn provider_label(provider: ProviderKind) -> &'static str {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnvVar {
     pub name: String,
-    /// Plaintext value for non-sensitive rows; always empty when `sensitive`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub value: String,
     #[serde(default)]
     pub sensitive: bool,
 }
 
-/// Per-provider configuration (Settings → Harnesses card).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderSettings {
-    /// Whether this account may accept new model input.
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Optional label shown in the provider list (falls back to the driver name).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
-    /// `#rrggbb` accent tinting the provider glyph in picker rails / model lists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accent_color: Option<String>,
-    /// Environment variables merged into every child process for this provider.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub env: Vec<EnvVar>,
     /// On a built-in card, the variables every account and endpoint profile
@@ -296,24 +273,18 @@ pub struct ProviderSettings {
     /// starts with where its project names none (`None` = the recommended one).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_permission: Option<String>,
-    /// Model slugs added by hand in the Models section.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_models: Vec<String>,
-    /// Model ids hidden from the composer's model picker.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_models: Vec<String>,
 }
 
-/// Serializable edits the UI can make to one provider profile, one field at
-/// a time. The harness-wide fields (binary, launch arguments, shared
-/// environment, switches) are edits of its built-in profile.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum ProfileSettingsPatch {
     SetEnabled {
         enabled: bool,
     },
-    /// Every profile of the harness at once.
     SetHarnessEnabled {
         enabled: bool,
     },
@@ -337,7 +308,6 @@ pub enum ProfileSettingsPatch {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PiProviderSettings {
-    /// Whether pi should trust and load the project's local `.pi` configuration.
     #[serde(default, rename = "pi_trust_project_extensions")]
     pub trust_project_extensions: bool,
 }
@@ -366,8 +336,6 @@ impl Default for ProviderSettings {
 }
 
 impl ProviderSettings {
-    /// The card's `accent_color` as `0xRRGGBB`, `None` when unset or not a
-    /// six-digit hex string.
     pub fn accent_rgb(&self) -> Option<u32> {
         let hex = self.accent_color.as_deref()?.trim().trim_start_matches('#');
         (hex.len() == 6 && hex.chars().all(|ch| ch.is_ascii_hexdigit()))
@@ -375,7 +343,6 @@ impl ProviderSettings {
             .flatten()
     }
 
-    /// The state of a harness switch by its [`agent::HarnessFacts::toggles`] id.
     pub fn toggle(&self, id: &str) -> bool {
         match id {
             agent::harness::TRUST_PROJECT_EXTENSIONS => self.pi.trust_project_extensions,
@@ -389,7 +356,6 @@ impl ProviderSettings {
         }
     }
 
-    /// A native provider's `Launch arguments` field, as arguments.
     pub fn extra_args(&self) -> Result<Vec<String>, String> {
         self.launch_args
             .as_deref()
@@ -397,8 +363,6 @@ impl ProviderSettings {
     }
 }
 
-/// Arguments the user typed on one line, split the way a POSIX shell splits
-/// them, so a quoted path with spaces stays one argument.
 pub fn split_args(text: &str) -> Result<Vec<String>, String> {
     shell_words::split(text).map_err(|error| error.to_string())
 }
@@ -417,29 +381,16 @@ pub fn split_args(text: &str) -> Result<Vec<String>, String> {
 /// user-created profiles live in [`Settings::profiles`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderProfile {
-    /// The protocol this profile drives. Determines which native adapter
-    /// spawns it and how its native protocol is normalized.
     pub kind: ProviderKind,
-    /// The card configuration (env, binary, home, models, display name, …).
-    /// Flattened so a profile's JSON is a superset of a provider card's.
     #[serde(flatten)]
     pub settings: ProviderSettings,
 }
 
-/// A profile resolved to the two things the launch path needs: which protocol
-/// to speak, and the effective card settings to spawn with. Produced by
-/// [`Settings::resolved_profile`] for both built-in and user profiles.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedProfile {
-    /// Stable profile id: a built-in [`provider_key`] or a user-chosen slug.
     pub id: String,
-    /// The protocol this profile drives.
     pub kind: ProviderKind,
-    /// The effective card settings: a user profile's binary and launch
-    /// arguments fall back to its harness's, and its switches are the
-    /// harness's.
     pub settings: ProviderSettings,
-    /// The harness's shared variables, which `settings.env` follows.
     pub shared_env: Vec<EnvVar>,
 }
 
@@ -448,8 +399,6 @@ impl ResolvedProfile {
         Settings::is_builtin_profile_id(&self.id) || self.supports_account_usage()
     }
 
-    /// Whether Tcode signs this profile in and out of its native account
-    /// through the CLI.
     pub fn supports_account_login(&self) -> bool {
         self.kind.caps().account_login && self.supports_account_usage()
     }
@@ -463,7 +412,6 @@ impl ResolvedProfile {
         // Secret presence is enough to classify API-key auth; never inspect or
         // replicate secret values. Missing native sign-in remains a probe error.
         !env.iter().enumerate().any(|(index, var)| {
-            // LaunchEnv uses the last occurrence of a repeated environment key.
             if env[index + 1..].iter().any(|later| later.name == var.name) {
                 return false;
             }
@@ -481,8 +429,6 @@ impl ResolvedProfile {
         })
     }
 
-    /// Whether this profile is an endpoint profile: one that reaches a model
-    /// API through its own variables rather than an account.
     pub fn is_endpoint_profile(&self) -> bool {
         let Some(endpoint) = self.kind.harness().endpoint else {
             return false;
@@ -507,13 +453,10 @@ pub enum ChildApprovalMode {
     Auto,
 }
 
-/// How `tcode_control` starts a subagent.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SubagentSettings {
     pub child_approval: ChildApprovalMode,
-    /// Give subagents dedicated Git worktrees when their resolved cwd is itself a
-    /// repository root. `start_thread`'s `workspace` overrides this.
     pub child_worktrees: bool,
 }
 
@@ -523,13 +466,9 @@ impl SubagentSettings {
     }
 }
 
-/// A star in the model picker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum FavoriteModel {
-    /// One model under one account or installed ACP agent: `profile_id` is
-    /// `None` on the provider's built-in profile and on ACP agents, and
-    /// `acp_agent_id` is `Some` on ACP agents, as on a thread.
     Row {
         provider: ProviderKind,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -545,7 +484,6 @@ pub enum FavoriteModel {
 }
 
 impl FavoriteModel {
-    /// The model id this star lights on an account or ACP agent, if any.
     fn id_on(
         &self,
         provider: ProviderKind,
@@ -567,17 +505,10 @@ impl FavoriteModel {
     }
 }
 
-/// The account and model the user chose for the isolated, background request
-/// that names a thread, initially or on request. Unset, the host names each
-/// thread on that thread's own account. Reasoning effort is intentionally
-/// fixed to `low` by the runtime: title generation is a small,
-/// latency-sensitive task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TitleGenerationSettings {
     pub provider: ProviderKind,
     pub model: String,
-    /// Which provider profile (endpoint config) the dispatch launches against;
-    /// `None` = the kind's built-in profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
 }
@@ -591,19 +522,15 @@ pub enum ImageMode {
     /// Screenshot only when the outline looks too sparse to act on (default).
     #[default]
     Auto,
-    /// Always attach a screenshot.
     Always,
     /// Never attach a screenshot (outline only).
     Never,
 }
 
-/// Global configuration for desktop computer-use tools.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComputerUseSettings {
-    /// Whether newly spawned provider sessions receive the computer-use MCP server.
     #[serde(default)]
     pub enabled: bool,
-    /// When observations include a screenshot.
     #[serde(default)]
     pub image_mode: ImageMode,
     /// When false the tools are observe-only (`act_ui` rejects every action).
@@ -625,15 +552,12 @@ impl Default for ComputerUseSettings {
     }
 }
 
-/// Settings for the embedded preview browser (Settings → Preview) and the
-/// `tcode_preview` MCP server it backs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BrowserSettings {
     /// Whether the embedded browser and its preview MCP tools are available.
     /// Defaults to TRUE; absent in legacy files → enabled.
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Initial page opened when the preview panel is shown without a target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_url: Option<String>,
     /// Whether the `preview_evaluate` MCP tool may run JavaScript. Defaults to
@@ -642,10 +566,6 @@ pub struct BrowserSettings {
     pub allow_evaluate: bool,
 }
 
-/// A field-scoped mutation of persisted application settings.
-///
-/// Keeping nested settings mutations field-scoped prevents a writer holding a
-/// stale snapshot from replacing unrelated fields changed by another writer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum SettingsPatch {
@@ -692,17 +612,13 @@ pub enum SettingsPatch {
     BrowserHomeUrl(Option<String>),
     BrowserAllowEvaluate(bool),
     ControlEnabled(bool),
-    /// Whether this machine's threads may start threads on the other machines of its group.
     ControlMachines(bool),
-    /// The accounts and models a thread `tcode_control` starts may run.
     ControlAgents(crate::control::AgentScope),
     VisualizeEnabled(bool),
-    /// Add the collaboration, or replace the one of its id.
     SaveCollaboration(crate::collaboration::Collaboration),
     RemoveCollaboration {
         id: String,
     },
-    /// Write a model's usage guide; an empty text with no thread removes it.
     ModelGuide(crate::collaboration::ModelGuide),
     SettlementAutomation(crate::control::SettlementAutomation),
     TitleGeneration(Option<TitleGenerationSettings>),
@@ -716,11 +632,8 @@ pub enum SettingsPatch {
     ProjectStartCustom(Option<String>),
 }
 
-/// Where Create puts a new project when Settings names no folder.
 pub const DEFAULT_NEW_PROJECT_DIR: &str = "~/TcodeProjects";
 
-/// A folder Settings name on the host: `~` (its home) or a path under it, or
-/// an absolute path by this host's rules. A blank one is no folder.
 fn host_folder(value: Option<String>) -> Result<Option<String>, &'static str> {
     let Some(value) = value.filter(|dir| !dir.trim().is_empty()) else {
         return Ok(None);
@@ -733,16 +646,12 @@ fn host_folder(value: Option<String>) -> Result<Option<String>, &'static str> {
     }
 }
 
-/// Where Add Project's folder list opens.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectStart {
-    /// The host's home.
     #[default]
     Home,
-    /// Where Create puts a new project.
     NewProjectDir,
-    /// The folder `Settings.project_start_custom` names.
     Custom,
 }
 
@@ -775,10 +684,7 @@ pub struct TraverseSource {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TraverseInstance {
     Official,
-    /// A self-hosted instance, by the base URL its manifest is served from.
-    Custom {
-        url: String,
-    },
+    Custom { url: String },
 }
 
 /// Every shape a settings file has held: the source list, or the single
@@ -808,8 +714,6 @@ impl From<TraverseSettingFile> for TraverseSetting {
             TraverseSettingFile::Sources { sources } => sources,
             TraverseSettingFile::Mode(TraverseMode::Official) => vec![official(true)],
             TraverseSettingFile::Mode(TraverseMode::Off) => vec![official(false)],
-            // The old choice was either-or: a self-hosted instance replaced
-            // the official one.
             TraverseSettingFile::Mode(TraverseMode::Custom { url }) => vec![
                 official(false),
                 TraverseSource {
@@ -834,10 +738,6 @@ impl Default for TraverseSetting {
 }
 
 impl TraverseSetting {
-    /// `sources` with the official service first exactly once, keeping the
-    /// first official entry's switch, and each self-hosted URL once. A list
-    /// that names no official entry leaves it off, as a self-hosted choice
-    /// always has.
     pub fn new(sources: Vec<TraverseSource>) -> Self {
         let official = sources
             .iter()
@@ -888,8 +788,6 @@ impl BrowserSettings {
     }
 }
 
-/// Whether a thread's model is given `tcode_visualize`, whose calls draw as cards in the
-/// thread.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VisualizeSettings {
     #[serde(default = "default_true")]
@@ -917,11 +815,8 @@ pub struct Settings {
     /// Legacy input: moved into `source_control` on load; never written back.
     #[serde(default, skip_serializing)]
     pub github: Option<LegacyGitHubSettings>,
-    /// None follows the operating-system language.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
-    /// Per-provider cards (Settings → Harnesses), keyed by [`provider_key`].
-    /// These are the built-in native-provider profiles.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub providers: BTreeMap<String, ProviderSettings>,
     /// User-created provider profiles, keyed by a stable slug id. Each carries
@@ -963,12 +858,8 @@ pub struct Settings {
     /// the throttle defaults to on even for legacy settings files that lack the field.
     #[serde(default)]
     pub inactive_frame_throttle_disabled: bool,
-    /// Whether a conversation scrolled back from its end goes to it once a
-    /// message sent from it reaches the host.
     #[serde(default = "default_true")]
     pub scroll_to_latest_on_send: bool,
-    /// Whether a command of more than five rows shows its first four in the
-    /// conversation. Copying it gives the whole command either way.
     #[serde(default = "default_true")]
     pub shorten_long_commands: bool,
     #[serde(default = "default_true")]
@@ -988,11 +879,8 @@ pub struct Settings {
     /// set from the merge confirmation.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_merge_methods: BTreeMap<String, crate::pull_request::PullRequestMergeMethod>,
-    /// Whether a merge leaves agents' credit lines out of GitHub's merge message by default.
     #[serde(default)]
     pub remove_agent_credits_on_merge: bool,
-    /// Stored under the name of the removed Orchestrate page, so files that
-    /// page wrote keep these values; its model lists there are ignored.
     #[serde(
         default,
         rename = "orchestrate",
@@ -1007,20 +895,15 @@ pub struct Settings {
     /// `subagents`), so legacy files stay clean and load with the defaults.
     #[serde(default, skip_serializing_if = "BrowserSettings::is_default")]
     pub browser: BrowserSettings,
-    /// Whether a thread's model is given `tcode_control`.
     #[serde(
         default,
         skip_serializing_if = "crate::control::ControlSettings::is_default"
     )]
     pub control: crate::control::ControlSettings,
-    /// Whether a thread's model is given `tcode_visualize`.
     #[serde(default, skip_serializing_if = "VisualizeSettings::is_default")]
     pub visualize: VisualizeSettings,
-    /// The collaborations a thread can be run under, each a row of the model picker.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub collaborations: Vec<crate::collaboration::Collaboration>,
-    /// What is known of how each model is best used, given to a decision model with the
-    /// collaborators it may start.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub model_guides: Vec<crate::collaboration::ModelGuide>,
     #[serde(
@@ -1028,17 +911,12 @@ pub struct Settings {
         skip_serializing_if = "crate::control::SettlementAutomation::is_default"
     )]
     pub settlement_automation: crate::control::SettlementAutomation,
-    /// Provider/model used to generate a concise title for new threads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_generation: Option<TitleGenerationSettings>,
-    /// Ids of project groups the user has collapsed in the sidebar.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub collapsed_projects: Vec<String>,
-    /// Models the user has starred in the model picker (favorites float to
-    /// the top and are shown first under the star filter).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub favorite_models: Vec<FavoriteModel>,
-    /// Sidebar PROJECTS ordering (cycled by the sort button).
     #[serde(default)]
     pub project_sort: ProjectSort,
     /// Sidebar thread layout (flat by default; grouped keeps the legacy view).
@@ -1052,8 +930,6 @@ pub struct Settings {
     /// official.
     #[serde(default, skip_serializing_if = "TraverseSetting::is_default")]
     pub traverse: TraverseSetting,
-    /// Name this host advertises while pairing and on the discovery beacon.
-    /// None uses the machine name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_host_name: Option<String>,
     /// Per-session last-visited time (unix secs), keyed by session id. A session
@@ -1077,29 +953,16 @@ pub struct Settings {
     /// Where Add Project's folder list opens; absent in legacy files.
     #[serde(default, skip_serializing_if = "ProjectStart::is_default")]
     pub project_start: ProjectStart,
-    /// The folder [`ProjectStart::Custom`] opens on, kept while another choice
-    /// is made so choosing Custom again brings it back. `~` stands for the
-    /// host's home.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_start_custom: Option<String>,
-    /// ACP agents the user installed from the marketplace (or defined by hand),
-    /// keyed by registry id. Each carries its resolved launch recipe, so a
-    /// session can start without consulting the registry again.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub acp_agents: BTreeMap<String, InstalledAcpAgent>,
-    /// Keys this build does not know about, preserved verbatim on save.
-    ///
-    /// Without this, an older build (or any build predating a field) would drop
-    /// the unknown key on load and silently destroy it on the next save — one
-    /// downgrade, and your installed ACP agents or provider config are gone.
     #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
     pub unknown: serde_json::Map<String, serde_json::Value>,
 }
 
-/// How many idle days auto-settle waits when it is turned on.
 pub const AUTO_SETTLE_DEFAULT_DAYS: f64 = 3.0;
 
-/// The idle days auto-settle may wait.
 pub const AUTO_SETTLE_DAYS: std::ops::RangeInclusive<f64> = 1.0..=90.0;
 
 const fn default_auto_settle_after_days() -> Option<f64> {
@@ -1188,7 +1051,6 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Where Create puts a new project, `~` standing for the host's home.
     pub fn new_project_dir(&self) -> &str {
         self.new_project_dir
             .as_deref()
@@ -1208,8 +1070,6 @@ impl Settings {
             .find(|collaboration| collaboration.id == id)
     }
 
-    /// The folder Add Project's list opens on, `~` standing for the host's
-    /// home: a Custom choice with no folder named yet opens on the home.
     pub fn project_start_dir(&self) -> &str {
         match self.project_start {
             ProjectStart::Home => "~",
@@ -1218,8 +1078,6 @@ impl Settings {
         }
     }
 
-    /// Apply one field-scoped mutation without replacing sibling fields. A
-    /// value outside its field's range is refused and changes nothing.
     pub fn apply(&mut self, patch: SettingsPatch) -> Result<(), &'static str> {
         match patch {
             SettingsPatch::SourceControlHost {
@@ -1362,7 +1220,6 @@ impl Settings {
             .unwrap_or_default()
     }
 
-    /// Mutable access, inserting defaults on first write.
     pub fn provider_mut(&mut self, provider: ProviderKind) -> &mut ProviderSettings {
         self.providers
             .entry(provider_key(provider).to_string())
@@ -1389,7 +1246,6 @@ impl Settings {
         }
     }
 
-    /// The model ids starred on one account.
     pub fn favorite_ids(&self, provider: ProviderKind, profile_id: &str) -> Vec<String> {
         let profile_id = Some(profile_id).filter(|id| !Self::is_builtin_profile_id(id));
         self.favorite_models
@@ -1399,7 +1255,6 @@ impl Settings {
             .collect()
     }
 
-    /// The model ids starred on one installed ACP agent.
     pub fn acp_favorite_ids(&self, agent_id: &str) -> Vec<String> {
         self.favorite_models
             .iter()
@@ -1408,8 +1263,6 @@ impl Settings {
             .collect()
     }
 
-    /// Star a model on one account or ACP agent, or take the star off. Taking
-    /// off a star saved as a bare id takes it off every account it lit.
     pub fn toggle_favorite_model(
         &mut self,
         provider: ProviderKind,
@@ -1433,13 +1286,10 @@ impl Settings {
         }
     }
 
-    /// Whether `id` names a built-in provider profile.
     pub fn is_builtin_profile_id(id: &str) -> bool {
         Self::builtin_kind_from_id(id).is_some()
     }
 
-    /// The protocol kind of a built-in profile id, if it is one. Used to route a
-    /// mutation of a built-in profile back to its `providers` card.
     pub fn builtin_kind_from_id(id: &str) -> Option<ProviderKind> {
         ProviderKind::NATIVE
             .into_iter()
@@ -1447,9 +1297,6 @@ impl Settings {
             .find(|kind| Self::builtin_profile_id(*kind) == id)
     }
 
-    /// Resolve a profile id to its protocol kind and effective card settings.
-    /// Built-in ids resolve to the matching `providers` card; anything else to
-    /// a user-created `profiles` entry. `None` for an unknown id.
     pub fn resolved_profile(&self, id: &str) -> Option<ResolvedProfile> {
         if let Some(kind) = Self::builtin_kind_from_id(id) {
             let settings = self.provider(kind);
@@ -1482,18 +1329,14 @@ impl Settings {
         }
     }
 
-    /// The secrets key of a harness's shared variables.
     pub fn harness_secret_id(kind: ProviderKind) -> String {
         format!("harness:{}", provider_key(kind))
     }
 
-    /// The secrets key of an installed ACP agent's variables.
     pub fn acp_secret_id(agent_id: &str) -> String {
         acp_color_key(agent_id)
     }
 
-    /// Whether `id` keys secrets: a profile, a harness's shared variables or
-    /// an installed ACP agent's.
     pub fn owns_secrets(&self, id: &str) -> bool {
         self.resolved_profile(id).is_some()
             || ProviderKind::NATIVE
@@ -1545,9 +1388,6 @@ impl Settings {
         }
     }
 
-    /// What tells the profile apart from its harness's others in
-    /// [`Self::profile_display_name_as`]: its name, the account it is signed
-    /// in as, or its id. `None` is a profile named by its product alone.
     pub fn profile_qualifier_as(&self, id: &str, signed_in_as: Option<&str>) -> Option<String> {
         let profile = self.resolved_profile(id)?;
         let builtin = Self::is_builtin_profile_id(id);
@@ -1573,9 +1413,6 @@ impl Settings {
             .map(str::to_owned)
     }
 
-    /// The ids a new profile named `name` may take, best first: the name as a
-    /// slug, then `<slug>-2`, `<slug>-3`, …, skipping built-in ids and the ids
-    /// of these settings' profiles.
     pub fn profile_id_candidates(&self, name: &str) -> impl Iterator<Item = String> + use<> {
         let base: String = name
             .trim()
@@ -1618,7 +1455,6 @@ impl Settings {
         crate::provider_colors::palette_color(key, &known)
     }
 
-    /// One installed ACP agent, by registry id.
     pub fn acp_agent(&self, id: &str) -> Option<&InstalledAcpAgent> {
         self.acp_agents.get(id)
     }
@@ -1629,8 +1465,6 @@ impl Settings {
         self.acp_agents.values().collect()
     }
 
-    /// Fold the pre-`providers` binary overrides into the map (once, on load)
-    /// and drop the port of the retired HTTP listener, which no build reads.
     pub fn migrate_legacy(&mut self) {
         self.unknown.remove("remote_port");
         for (host, legacy) in self.github.take().unwrap_or_default().hosts {
@@ -1678,8 +1512,6 @@ impl Settings {
 mod tests {
     use super::*;
 
-    /// Files written while an app could be brought to the front for typing
-    /// still load, keeping the rest of what they say.
     #[test]
     fn computer_use_settings_from_the_foreground_typing_era_still_load() {
         for file in [
@@ -2053,12 +1885,10 @@ mod tests {
             },
         );
 
-        // Built-in id resolves to the provider card.
         let builtin = settings.resolved_profile("claude").unwrap();
         assert_eq!(builtin.kind, ProviderKind::ClaudeCode);
         assert!(Settings::is_builtin_profile_id("claude"));
 
-        // User id resolves to its profile, tagged with the shared protocol.
         let custom = settings.resolved_profile(&id).unwrap();
         assert_eq!(custom.kind, ProviderKind::ClaudeCode);
         assert_eq!(custom.settings.env[0].value, "https://api.kimi.com/coding/");
@@ -2069,7 +1899,6 @@ mod tests {
         assert_eq!(claude_profiles.len(), 2);
         assert_eq!(claude_profiles[0].id, "claude");
         assert_eq!(claude_profiles[1].id, id);
-        // Every other native provider still resolves to exactly its built-in.
         assert_eq!(settings.profiles_for_kind(ProviderKind::Codex).len(), 1);
         assert_eq!(settings.profiles_for_kind(ProviderKind::Pi).len(), 1);
         assert_eq!(settings.profiles_for_kind(ProviderKind::OpenCode).len(), 1);
@@ -2082,7 +1911,6 @@ mod tests {
             ProviderKind::OpenCode
         );
 
-        // Display names: the product name, then the display name in parentheses.
         assert_eq!(
             settings.profile_display_name("claude"),
             "Claude Code (Claude)"
@@ -2093,7 +1921,6 @@ mod tests {
         );
         assert_eq!(settings.resolved_profile("nope"), None);
 
-        // A second profile of the same name gets a distinct id.
         assert_eq!(
             settings
                 .profile_id_candidates("Klaude Kode")
@@ -2180,10 +2007,6 @@ mod tests {
         assert_eq!(written.get("traverse"), None, "the default is not written");
     }
 
-    /// Every Traverse setting a settings file has held loads as the source
-    /// list it meant: the single choice of earlier builds keeps its
-    /// either-or meaning, and a hand-edited list gets the official source
-    /// first exactly once. What is written back is the list.
     #[test]
     fn traverse_settings_load_as_a_source_list_with_the_official_source_first() {
         let official = |enabled| serde_json::json!({"kind": "official", "enabled": enabled});
@@ -2259,10 +2082,6 @@ mod harness_settings_tests {
     use super::*;
     use std::path::Path;
 
-    /// Earlier builds copied the built-in binary and launch arguments into
-    /// each new account. A settings file from then loads with the copies
-    /// dropped, so the account follows its harness, while a binary or
-    /// arguments of the account's own stay its override.
     #[test]
     fn account_copies_of_the_harness_binary_are_dropped_and_their_own_kept() {
         let mut settings: Settings = serde_json::from_str(
@@ -2287,7 +2106,6 @@ mod harness_settings_tests {
         );
         assert_eq!(own("kimi").launch_args, None);
 
-        // The harness's binary moves, and the account without its own moves with it.
         settings.provider_mut(ProviderKind::ClaudeCode).binary_path = Some("/c/claude".into());
         let work = settings.resolved_profile("work").unwrap().settings;
         assert_eq!(work.binary_path.as_deref(), Some(Path::new("/c/claude")));

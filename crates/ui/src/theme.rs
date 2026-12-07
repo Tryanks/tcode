@@ -45,7 +45,6 @@ impl From<WindowAppearance> for ThemeMode {
     }
 }
 
-/// The application-owned visual values used directly by tcode render code.
 #[derive(Debug, Clone)]
 pub struct Theme {
     pub accent: Hsla,
@@ -63,12 +62,8 @@ pub struct Theme {
     pub link: Hsla,
     pub list_active: Hsla,
     pub list_hover: Hsla,
-    /// A merged pull request.
     pub merged: Hsla,
     pub mode: ThemeMode,
-    /// How far this palette is from the light theme toward the dark one: 0
-    /// or 1 at rest, in between while the theme glides from one mode to the
-    /// other. See [`Theme::by_mode`].
     pub darkness: f32,
     pub mono_font_family: SharedString,
     pub muted: Hsla,
@@ -95,7 +90,6 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// Connection severity shared by the sidebar and attached machine row.
     pub(crate) fn connection_color(&self, state: &tcode_client::ConnectionState) -> Hsla {
         match state {
             tcode_client::ConnectionState::Connected { .. }
@@ -170,7 +164,6 @@ struct ThemeConfig {
     mode: String,
     #[serde(rename = "font.family")]
     font_family: String,
-    /// Absent, the platform's monospace family gpui-base defaults to.
     #[serde(rename = "mono_font.family", default)]
     mono_font_family: Option<String>,
     colors: HashMap<String, String>,
@@ -314,9 +307,6 @@ impl TryFrom<ThemeConfig> for Theme {
     }
 }
 
-/// Tcode's corner radii: chips, badges and inline code at `sm`; controls,
-/// buttons, inputs and code blocks at `md`; overlays at `lg`; the phone's
-/// sheet at `xl`.
 fn radius_scale() -> RadiusTokens {
     let mut radius = RadiusTokens::default();
     radius.none = px(0.);
@@ -359,15 +349,10 @@ fn type_scale(sans: SharedString, mono: SharedString) -> TypographyTokens {
     typography
 }
 
-/// Initialize gpui-base behavior and tcode's application-owned theme.
 pub fn init(cx: &mut App) {
     init_with_json(TCODE_THEME, cx);
 }
 
-/// Initialize from a caller-supplied copy of the embedded theme.
-///
-/// The desktop app uses this to flatten its translucent canvas colors when
-/// the platform window is opaque.
 pub fn init_with_json(theme_json: &str, cx: &mut App) {
     gpui_base::init(cx);
     crate::overlay::init(cx);
@@ -379,7 +364,6 @@ pub fn init_with_json(theme_json: &str, cx: &mut App) {
     change_mode(ThemeMode::Light, None, cx);
 }
 
-/// Switch to `mode` at once. A glide under way stops where it is replaced.
 pub fn change_mode(mode: ThemeMode, window: Option<&mut Window>, cx: &mut App) {
     glide::stop(cx);
     install(themes(mode, cx), cx);
@@ -390,12 +374,10 @@ pub fn change_mode(mode: ThemeMode, window: Option<&mut Window>, cx: &mut App) {
     }
 }
 
-/// The parsed theme for `mode`.
 fn themes(mode: ThemeMode, cx: &App) -> Theme {
     palette(mode, cx).clone()
 }
 
-/// `mode`'s palette at rest: the one a glide toward `mode` ends on.
 pub(crate) fn palette(mode: ThemeMode, cx: &App) -> &Theme {
     match mode {
         ThemeMode::Light => &cx.global::<Themes>().light,
@@ -403,8 +385,6 @@ pub(crate) fn palette(mode: ThemeMode, cx: &App) -> &Theme {
     }
 }
 
-/// Make `theme` the one every view reads: Tcode's own and gpui-base's, built
-/// from it.
 fn install(theme: Theme, cx: &mut App) {
     let look = crate::widgets::scrollbar::Look::of(&theme);
     let mut base_theme = gpui_base::Theme::default();
@@ -420,9 +400,6 @@ fn install(theme: Theme, cx: &mut App) {
     };
     base_theme.scrollbar = ScrollbarTheme::new()
         .with_mode(mode)
-        // gpui-base ships no scrollbar motion; this is the one gpui-kit's
-        // styled layer projects onto it (gpui-component's `scrollbar_motion`),
-        // which keeps it private.
         .with_motion(
             ScrollbarMotion::default()
                 .with_enter(Duration::from_millis(300))
@@ -454,8 +431,6 @@ pub fn sync_system_appearance(window: Option<&mut Window>, cx: &mut App) {
     change_mode(appearance.into(), window, cx);
 }
 
-/// Apply a settings theme mode to the live window (shared with the palette's
-/// "Toggle theme" action), its colours gliding to the new palette.
 pub(crate) fn apply_theme(mode: crate::settings::ThemeMode, window: &mut Window, cx: &mut App) {
     let mode = match mode {
         crate::settings::ThemeMode::Light => ThemeMode::Light,

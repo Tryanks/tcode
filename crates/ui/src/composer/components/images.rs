@@ -7,20 +7,14 @@ use image::GenericImageView as _;
 use std::cell::RefCell;
 use tcode_core::attachments::{AttachError, MAX_EDGE_PX};
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a picture drawn here takes to fade in once it has decoded.
 const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Clone)]
-/// A pending image attachment: validated, persisted to the session attachments
-/// dir, and shown in the composer thumbnail strip. Kept per active session.
 pub(in super::super) struct PendingImage {
-    /// On-disk path of the persisted copy (also the thumbnail image source).
     pub(in super::super) path: PathBuf,
     pub(in super::super) name: String,
-    /// Set when fitting shrank the picture the user attached.
     pub(in super::super) scaled: Option<Scaled>,
     /// Where the user added it among the others: loads finish in any order,
     /// and the strip and the message keep the order they were given in.
@@ -34,7 +28,6 @@ pub(in super::super) struct Scaled {
     to: (u32, u32),
 }
 
-/// An image as the wire and the model take it.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Fitted {
     mime: String,
@@ -42,7 +35,6 @@ pub(crate) struct Fitted {
     scaled: Option<Scaled>,
 }
 
-/// One slot of the strip under the field.
 #[derive(Clone)]
 enum StripItem {
     Image(usize, PendingImage),
@@ -68,7 +60,6 @@ pub(in super::super) enum AddImageError {
     Persist(std::io::Error),
 }
 
-/// Fitted bytes waiting for the host to store them.
 struct PreparedImage {
     dir: PathBuf,
     bytes: Vec<u8>,
@@ -78,8 +69,6 @@ struct PreparedImage {
     order: u64,
 }
 
-/// Guess a file extension for a persisted attachment from its MIME type,
-/// falling back to the source name's extension, then `png`.
 fn image_extension(mime: &str, name: &str) -> String {
     let from_mime = match mime {
         "image/png" => "png",
@@ -136,7 +125,6 @@ pub(crate) fn fit_for_upload(mime: &str, bytes: Vec<u8>) -> image::ImageResult<F
         (decoded, None)
     };
     let mut out = std::io::Cursor::new(Vec::new());
-    // Photos stay JPEG; anything else becomes PNG, which keeps transparency.
     let mime = if mime == "image/jpeg" {
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
         image.to_rgb8().write_with_encoder(encoder)?;
@@ -164,7 +152,6 @@ pub(super) fn confirm_large_transfer(
     proceed: impl FnOnce(&mut Composer, &mut Window, &mut Context<Composer>) + 'static,
     release: impl FnOnce(&mut Composer, &mut Context<Composer>) + 'static,
 ) {
-    // Taken by whichever button fires.
     let outcome = Rc::new(RefCell::new(Some((proceed, release))));
     window.open_alert_dialog(cx, move |alert, _, _| {
         let confirmed = composer.clone();
@@ -207,8 +194,6 @@ pub(super) fn confirm_large_transfer(
 }
 
 impl Composer {
-    /// Reset the thumbnail strip when the active session changes (its pending
-    /// images belong to a specific session).
     pub(in super::super) fn sync_images_session(&mut self, cx: &mut App) {
         if self.session_id != self.images_session {
             let previous = std::mem::replace(&mut self.images_session, self.session_id.clone());
@@ -230,8 +215,6 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> bool {
         self.sync_images_session(cx);
-        // The type is known now; the size is checked once the image is
-        // fitted, since a phone photo starts far larger than it is sent.
         if let Err(err) = validate_attachment(&name, &mime, 0) {
             window.push_notification(Notification::error(attach_error_message(&err)), cx);
             return false;
@@ -259,8 +242,6 @@ impl Composer {
                             })?
                         }
                     };
-                    // How much memory decoding may take is the decoder's
-                    // own limit; when it is reached, its error says so.
                     let Fitted {
                         mime,
                         bytes,
@@ -359,14 +340,12 @@ impl Composer {
         true
     }
 
-    /// The place of the next image the user adds.
     pub(in super::super) fn next_image_order(&mut self) -> u64 {
         let order = self.next_image_order;
         self.next_image_order += 1;
         order
     }
 
-    /// Put an image in its place among the pending ones.
     pub(in super::super) fn insert_pending_image(&mut self, image: PendingImage) {
         let at = self
             .pending_images
@@ -374,8 +353,6 @@ impl Composer {
         self.pending_images.insert(at, image);
     }
 
-    /// Whether a load started under `generation` for `session_id` still
-    /// belongs to the strip on screen.
     pub(super) fn owns_image_load(&self, generation: u64, session_id: &Option<String>) -> bool {
         self.image_load_generation == generation
             && &self.images_session == session_id
@@ -403,7 +380,6 @@ impl Composer {
         window.push_notification(Notification::error(message), cx);
     }
 
-    /// Send fitted bytes to the host and, once saved, show the thumbnail.
     fn persist_image(
         &mut self,
         session_id: Option<String>,
@@ -447,7 +423,6 @@ impl Composer {
         .detach();
     }
 
-    /// Open the platform's media picker (phones) and add what it returns.
     pub(in super::super) fn pick_images_from_library(
         &mut self,
         window: &mut Window,
@@ -514,7 +489,6 @@ impl Composer {
         accepted
     }
 
-    /// Add an image from a dropped file path.
     pub(in super::super) fn add_image_path(
         &mut self,
         path: PathBuf,
@@ -529,8 +503,6 @@ impl Composer {
         self.add_image(name, mime, PendingImageSource::Path(path), window, cx)
     }
 
-    /// Pull an image off the clipboard (⌘V with image content), if present.
-    /// Returns whether an image was accepted.
     pub(in super::super) fn paste_clipboard_image(
         &mut self,
         window: &mut Window,
@@ -546,8 +518,6 @@ impl Composer {
         accepted_image
     }
 
-    /// Attach the images of a pasted clipboard item. Returns whether an image
-    /// was accepted.
     pub(in super::super) fn paste_images(
         &mut self,
         item: &gpui::ClipboardItem,
@@ -662,8 +632,6 @@ impl Composer {
         .render(v_flex().w_full())
     }
 
-    /// The thumbnail of the pending image at `index`; `key` names it for as
-    /// long as it is pending, wherever it moves in the strip.
     fn render_thumb(
         &self,
         key: &gpui::SharedString,
@@ -673,7 +641,6 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let path = image.path.clone();
-        // The picture fades in once it decodes.
         let preview: gpui::ImageSource = crate::store::image_preview(
             self.workspace_store.read(cx).image_host(),
             path.clone(),
@@ -699,7 +666,6 @@ impl Composer {
             .small()
             .chip()
             .aria_label(name.clone())
-            // A long file name truncates rather than taking the strip.
             .max_w(px(if image.scaled.is_some() { 360. } else { 220. }))
             .overflow_hidden()
             .when_some(image.scaled, |chip, scaled| {
@@ -709,8 +675,6 @@ impl Composer {
                     to = size(scaled.to)
                 ))
             })
-            // The thumbnail is decoded at the size it draws, inside the
-            // chip's height; no owner sizes a chip's leading image.
             .child(
                 img(preview)
                     .opacity(arrival)
@@ -768,8 +732,6 @@ impl Composer {
             .into_any_element()
     }
 
-    /// Open the clicked thumbnail as a window-level lightbox (see
-    /// [`crate::image_viewer::open`]).
     pub(in super::super) fn open_image_preview(
         &self,
         index: usize,

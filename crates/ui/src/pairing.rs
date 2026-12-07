@@ -1,4 +1,3 @@
-//! Shared pairing form; generation stamps discard superseded pairing results.
 use std::net::IpAddr;
 
 use gpui::{App, AppContext as _, Entity, Window};
@@ -13,21 +12,15 @@ use crate::widgets::input::InputState;
 /// path to the machine does the form ask for one more thing: the machine's
 /// IP address, dialed at the port the link names.
 pub struct PairForm {
-    /// The `tcode://pair?…` link.
     pub invitation: Entity<InputState>,
-    /// The machine's IP address, asked for once a link found no path.
     pub address: Entity<InputState>,
     pub busy: bool,
     pub error: Option<String>,
-    /// Bumped whenever the form is retargeted; stamps in-flight results.
     pub generation: u64,
-    /// The link of the attempt in flight or the one that last failed. A field
-    /// that still holds it is not submitted again on every keystroke.
     attempted: Option<String>,
     /// The link whose last attempt opened no path to the machine. Its
     /// secret was never sent, so it may be tried again at a typed address.
     unreachable: Option<String>,
-    /// The typed address of the attempt in flight or the last one.
     attempted_address: Option<IpAddr>,
     /// Why the typed address did not reach the machine either. A first
     /// attempt that found no path reports nothing here or in [`Self::error`]:
@@ -51,7 +44,6 @@ impl PairForm {
         }
     }
 
-    /// The invite in the field, once it is one.
     pub fn request(&self, cx: &App) -> Option<PairInvite> {
         parse_pair_url(&self.invitation.read(cx).value())
     }
@@ -63,8 +55,6 @@ impl PairForm {
         !value.trim().is_empty() && parse_pair_url(&value).is_none()
     }
 
-    /// Whether the field holds an invitation that has not been tried yet: the
-    /// signal to submit without waiting for a button.
     pub fn should_submit(&self, cx: &App) -> bool {
         if self.busy {
             return false;
@@ -73,8 +63,6 @@ impl PairForm {
         parse_pair_url(&value).is_some() && self.attempted.as_deref() != Some(value.trim())
     }
 
-    /// Whether to ask for the machine's address: the link in the field is
-    /// the one whose last attempt found no path to the machine.
     pub fn needs_address(&self, cx: &App) -> bool {
         self.unreachable
             .as_deref()
@@ -89,9 +77,6 @@ impl PairForm {
             .filter(|_| self.needs_address(cx))
     }
 
-    /// The address to dial besides what the link names: `Ok(None)` when none
-    /// is asked for or the field is empty, `Err` when it is not an IPv4 or
-    /// IPv6 address.
     pub fn typed_address(&self, cx: &App) -> Result<Option<IpAddr>, std::net::AddrParseError> {
         if !self.needs_address(cx) {
             return Ok(None);
@@ -104,8 +89,6 @@ impl PairForm {
         value.parse().map(Some)
     }
 
-    /// Reset for a fresh attempt and stamp it. Any in-flight pairing result
-    /// from the previous generation is discarded when it lands.
     pub fn restart(&mut self) -> u64 {
         self.error = None;
         self.busy = false;
@@ -116,9 +99,6 @@ impl PairForm {
         self.generation
     }
 
-    /// Mark a submission in flight. Returns the request, the typed address
-    /// to dial with it and the attempt's stamp; nothing while the typed
-    /// address is not one.
     pub fn begin_pair(&mut self, cx: &App) -> Option<(PairInvite, Option<IpAddr>, u64)> {
         if self.busy {
             return None;
@@ -134,9 +114,6 @@ impl PairForm {
         Some((request, address, self.generation))
     }
 
-    /// Apply a pairing result. The paired machine is returned so the caller
-    /// connects to it; `None` when the attempt failed (the error is kept for
-    /// the page) or belongs to a superseded attempt and was dropped.
     pub fn finish_pair(
         &mut self,
         generation: u64,
@@ -165,8 +142,6 @@ impl PairForm {
         }
     }
 
-    /// Adopt a scanned or pasted `tcode://pair?…` link. Returns `false`, and
-    /// leaves the field alone, when it is not one.
     pub fn fill_invite(&mut self, value: &str, window: &mut Window, cx: &mut App) -> bool {
         if parse_pair_url(value).is_none() {
             return false;
@@ -177,16 +152,12 @@ impl PairForm {
         true
     }
 
-    /// Empty the fields for a fresh invitation.
     pub fn clear(&mut self, window: &mut Window, cx: &mut App) {
         self.empty(window, cx);
         self.invitation
             .update(cx, |state, cx| state.focus(window, cx));
     }
 
-    /// The paste page was left. An attempt that has ended leaves nothing
-    /// behind, so its failure does not follow the user back to Machines; one
-    /// still in flight keeps running and reports there.
     pub fn leave(&mut self, window: &mut Window, cx: &mut App) {
         if !self.busy {
             self.empty(window, cx);
@@ -288,7 +259,6 @@ mod tests {
         });
         for rejected in [
             "tcode://pair?v=1&id=abc&code=123456",
-            // The previous release's link.
             &format!(
                 "tcode://pair?v=2&id={}&secret=AAECAwQFBgcICQoLDA0ODw&name=Studio&addr=10.0.0.4%3A47420",
                 "ab".repeat(32)

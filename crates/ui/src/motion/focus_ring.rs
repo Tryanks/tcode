@@ -30,14 +30,10 @@ use gpui::{
     LayoutId, Pixels, WeakEntity, WeakFocusHandle, Window,
 };
 
-/// How long a focus ring takes to fade in or out.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// A ring's fade: from where, to where, since when.
 type Fade = (f32, f32, Instant);
 
-/// The rings that are shown or on their way in or out, by whose they are. A
-/// few at most, so a list.
 #[derive(Default)]
 struct FocusRings(RefCell<Vec<(WeakFocusHandle, Fade)>>);
 
@@ -56,11 +52,9 @@ fn reveal(handle: &FocusHandle, window: &mut Window, cx: &mut App) -> f32 {
     let reduce = cx.reduce_motion();
     let rings = cx.default_global::<FocusRings>();
     let mut rings = rings.0.borrow_mut();
-    // A ring whose control has gone goes with it.
     rings.retain(|(weak, _)| weak.upgrade().is_some());
     let index = rings.iter().position(|(weak, _)| handle == weak);
     let value = |(from, to, at): Fade| {
-        // A ring that turns back part way runs the part it has left.
         let span = GLIDE.mul_f32((to - from).abs().max(0.01));
         let elapsed = now.saturating_duration_since(at);
         if elapsed >= span {
@@ -194,15 +188,10 @@ thread_local! {
 #[derive(Default)]
 struct Claims {
     places: HashMap<(EntityId, ElementId), Vec<Place>>,
-    /// Counts the draws that asked for handles: it moves on once the draw
-    /// asking for one now is done.
     frame: u64,
     counting: bool,
 }
 
-/// One place a control was drawn in: the element state holding its handle,
-/// the handle, the draw it last asked in, and the draw it took over another
-/// place's handle in.
 struct Place {
     slot: WeakEntity<FocusHandle>,
     handle: WeakFocusHandle,
@@ -211,7 +200,6 @@ struct Place {
 }
 
 impl Handles {
-    /// The draw under way.
     fn frame(cx: &mut App) -> u64 {
         let (frame, started) = CLAIMS.with_borrow_mut(|claims| {
             let started = !claims.counting;
@@ -223,7 +211,6 @@ impl Handles {
                 CLAIMS.with_borrow_mut(|claims| {
                     claims.frame += 1;
                     claims.counting = false;
-                    // A place no longer drawn goes, and a control with it.
                     claims.places.retain(|_, places| {
                         places.retain(|place| place.slot.upgrade().is_some());
                         !places.is_empty()
@@ -301,9 +288,6 @@ fn claim(key: (EntityId, ElementId), slot: &Entity<FocusHandle>, frame: u64, cx:
     }
 }
 
-/// `child`, a control that tracks `handle`, with its keyboard focus ring
-/// painted over it ([`paint`]), rounded by `corners`. It lays out as `child`
-/// does and adds nothing to the element path.
 pub(crate) struct Ringed {
     child: Option<AnyElement>,
     handle: FocusHandle,
@@ -326,20 +310,16 @@ impl Ringed {
         }
     }
 
-    /// The ring at `opacity` of its colour: a control dimmed as a whole
-    /// dims its ring with it.
     pub(crate) fn opacity(mut self, opacity: f32) -> Self {
         self.ring.color = self.ring.color.opacity(opacity);
         self
     }
 }
 
-/// The same radius at every corner.
 pub(crate) fn corners(radius: Pixels) -> CornersRefinement<AbsoluteLength> {
     corners_of(Corners::all(radius))
 }
 
-/// A radius per corner.
 pub(crate) fn corners_of(corners: Corners<Pixels>) -> CornersRefinement<AbsoluteLength> {
     let radius = |radius: Pixels| Some(AbsoluteLength::Pixels(radius));
     CornersRefinement {

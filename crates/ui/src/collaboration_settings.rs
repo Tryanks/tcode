@@ -1,6 +1,3 @@
-//! Settings → Collaboration: the collaborations, what is known of each model they hand
-//! work to, and the templates their mandates are written from.
-
 use std::rc::Rc;
 
 use crate::overlay::{DialogActions, Notification, OverlayExt as _};
@@ -30,7 +27,6 @@ use tcode_protocol::CommandResponse;
 use crate::provider_card::profile_glyph;
 use crate::provider_model_picker::{ModelOption, ModelSelected, ProviderModelPicker};
 
-/// A model's name, as the account's catalog gives it.
 fn model_name(store: &WorkspaceStore, model: &ModelRef) -> String {
     store
         .picker_models_for_profile(model.profile())
@@ -39,8 +35,6 @@ fn model_name(store: &WorkspaceStore, model: &ModelRef) -> String {
         .map_or_else(|| model.model.clone(), |row| row.name)
 }
 
-/// A model as a capsule: its account's glyph and its name. The decision model wears the
-/// accent.
 fn model_pill(
     store: &WorkspaceStore,
     model: &ModelRef,
@@ -74,7 +68,6 @@ fn model_pill(
         .child(model_name(store, model))
 }
 
-/// "Researched 3 days ago", "Written" or "None yet", as a line.
 fn guide_state(guide: Option<&ModelGuide>, now_secs: u64, compact: bool, cx: &App) -> gpui::Div {
     let line = div().flex_none().text_secondary(compact, cx);
     match guide {
@@ -126,9 +119,6 @@ pub(crate) fn open_plan(
 /// What a dialog left behind does before the window shows something else.
 type Leaving = Rc<dyn Fn(&mut App)>;
 
-/// Show the new thread that researches `model`'s guide on `lead`, the request for it in
-/// its composer: the user reads it, changes it and sends it, and the thread writes the
-/// guide when it is done. `leaving` runs first, for what the dialogs closed would lose.
 fn research(
     store: &Entity<WorkspaceStore>,
     model: ModelRef,
@@ -168,13 +158,9 @@ fn research(
         .detach();
 }
 
-// ---- The page ----
-
 pub struct CollaborationsPanel {
     store: Entity<WorkspaceStore>,
-    /// The templates the host holds, once it has answered.
     templates: Option<Templates>,
-    /// A fetch of the templates from the repository is on its way.
     refreshing: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -341,9 +327,6 @@ impl CollaborationsPanel {
             .into_any_element()
     }
 
-    /// The models collaborations hand work to, each with what is known of how it is best
-    /// used, and the decision model that would research it: that of the first
-    /// collaboration it works in.
     fn guides(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let store = self.store.read(cx);
         let settings = store.settings_ref();
@@ -539,7 +522,6 @@ impl CollaborationsPanel {
 impl Render for CollaborationsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = crate::window_seam::window_is_compact(window, cx);
-        // A decision model starts its collaborators through `tcode_control`.
         let needs_control = (!self.store.read(cx).settings_ref().control.enabled).then(|| {
             crate::material::notice(cx.theme().warning, cx)
                 .child(crate::tr!("collaborations.needs_control"))
@@ -554,17 +536,13 @@ impl Render for CollaborationsPanel {
     }
 }
 
-// ---- A collaboration, being written ----
-
 struct MemberDraft {
     id: String,
     model: ModelRef,
     mandate: Entity<TextareaState>,
-    /// The reasoning efforts it may be started at, least first.
     efforts: Vec<String>,
 }
 
-/// What a button that opens a list reads: its label, then the chevron.
 fn menu_label(label: impl Into<SharedString>, cx: &App) -> gpui::Div {
     h_flex()
         .items_center()
@@ -575,15 +553,11 @@ fn menu_label(label: impl Into<SharedString>, cx: &App) -> gpui::Div {
         .child(Icon::new(IconName::ChevronDown).text_color(cx.theme().muted_foreground))
 }
 
-/// The reasoning efforts a model takes.
 struct Efforts {
-    /// Each with its label, least first.
     levels: Vec<(String, String)>,
-    /// The one the model starts at.
     default: Option<String>,
 }
 
-/// The reasoning efforts `model` takes: nothing for a model that takes none.
 fn effort_levels(store: &WorkspaceStore, model: &ModelRef) -> Option<Efforts> {
     let spec = store
         .profile_catalog(model.profile())
@@ -619,8 +593,6 @@ impl Efforts {
     }
 }
 
-/// The efforts a collaborator is held to, as its card reads them: one by its label, a
-/// run of neighbouring ones by its ends, and others one by one.
 fn efforts_label(levels: &[(String, String)], efforts: &[String]) -> String {
     let held: Vec<usize> = levels
         .iter()
@@ -638,7 +610,6 @@ fn efforts_label(levels: &[(String, String)], efforts: &[String]) -> String {
     }
 }
 
-/// The model the picker gave.
 fn model_ref(option: &ModelOption) -> ModelRef {
     ModelRef {
         provider: option.provider,
@@ -647,7 +618,6 @@ fn model_ref(option: &ModelOption) -> ModelRef {
     }
 }
 
-/// The collaborators' models, as the picker that adds them leaves them out.
 fn taken(members: &[MemberDraft]) -> Vec<(agent::ProviderKind, String, Option<String>)> {
     members
         .iter()
@@ -666,9 +636,7 @@ fn taken(members: &[MemberDraft]) -> Vec<(agent::ProviderKind, String, Option<St
 pub(crate) struct PlanDialog {
     store: Entity<WorkspaceStore>,
     id: String,
-    /// The collaboration is one the settings hold, not a new one.
     existing: bool,
-    /// Whether the model picker lists it among the favorites, which the picker decides.
     favorite: bool,
     name: Entity<InputState>,
     lead: Option<ModelRef>,
@@ -676,9 +644,7 @@ pub(crate) struct PlanDialog {
     members: Vec<MemberDraft>,
     templates: Templates,
     lead_picker: Entity<ProviderModelPicker>,
-    /// Adds collaborators, from what Settings → Control lets a thread be started on.
     member_picker: Entity<ProviderModelPicker>,
-    /// The models picked since the dialog last drew, which become collaborators there.
     joining: Vec<ModelRef>,
     _subscriptions: Vec<Subscription>,
 }
@@ -701,7 +667,6 @@ impl PlanDialog {
                         .unwrap_or_default(),
                 )
             });
-            // A new collaboration starts with the decision model's template.
             let lead_mandate = collaboration.as_ref().map_or_else(
                 || templates.lead.clone(),
                 |collaboration| collaboration.lead_mandate.clone(),
@@ -742,13 +707,10 @@ impl PlanDialog {
                         cx.notify();
                     },
                 ),
-                // A pick reaches here without the window its mandate's field is made
-                // in, so the collaborator joins when the dialog next draws.
                 cx.subscribe(
                     &member_picker,
                     |dialog: &mut PlanDialog, _, picked: &ModelSelected, cx| {
                         let model = model_ref(&picked.0);
-                        // A model is a collaborator once.
                         if dialog.joining.contains(&model)
                             || dialog.members.iter().any(|member| member.model == model)
                         {
@@ -814,7 +776,6 @@ impl PlanDialog {
         });
     }
 
-    /// The collaborators changed: the picker that adds them offers what is left.
     fn members_changed(&mut self, cx: &mut Context<Self>) {
         let mut taken = taken(&self.members);
         taken.extend(self.joining.iter().map(|model| {
@@ -896,7 +857,6 @@ impl PlanDialog {
                     id: member.id.clone(),
                     model: member.model.clone(),
                     mandate: member.mandate.read(cx).value().trim().to_owned(),
-                    // What its card shows is what it is held to.
                     efforts: match effort_levels(self.store.read(cx), &member.model) {
                         Some(efforts) => efforts.held(&member.efforts),
                         None => member.efforts.clone(),
@@ -923,10 +883,6 @@ impl PlanDialog {
             .child(div().text_secondary(false, cx).child(hint.into()))
     }
 
-    /// The list of role templates beside a collaborator: one fills its mandate.
-    /// The efforts collaborator `index` may be started at, of those its model takes: a
-    /// list that stays open as levels are put in and taken out. Nothing for a model that
-    /// takes no effort.
     fn effort_menu(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let member = self.members.get(index)?;
         let efforts = Rc::new(effort_levels(self.store.read(cx), &member.model)?);
@@ -987,14 +943,12 @@ impl PlanDialog {
                             .when(on, |row| row.child(Icon::new(IconName::Check)))
                             .on_click(move |_, _, cx| {
                                 dialog.update(cx, |dialog, cx| {
-                                    // Kept least first, as the model lists them.
                                     let chosen: Vec<String> = levels
                                         .iter()
                                         .map(|(level, _)| level)
                                         .filter(|level| held.contains(level) != (**level == value))
                                         .cloned()
                                         .collect();
-                                    // It runs at some effort: the last one stays.
                                     if let Some(member) = dialog.members.get_mut(index)
                                         && !chosen.is_empty()
                                     {
@@ -1090,7 +1044,6 @@ impl Render for PlanDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         for model in std::mem::take(&mut self.joining) {
             let mandate = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8));
-            // It starts at the effort its model starts at.
             let efforts = effort_levels(self.store.read(cx), &model)
                 .and_then(|efforts| efforts.default)
                 .into_iter()
@@ -1167,7 +1120,6 @@ impl Render for PlanDialog {
                 let guide = store.settings_ref().model_guide(&member.model).cloned();
                 let (entity, model, lead) =
                     (self.store.clone(), member.model.clone(), self.lead.clone());
-                // A research leaves this dialog: what it holds is saved first.
                 let saving: Leaving = {
                     let dialog = cx.entity();
                     Rc::new(move |cx: &mut App| dialog.update(cx, |dialog, cx| dialog.save(cx)))
@@ -1290,18 +1242,13 @@ impl Render for PlanDialog {
     }
 }
 
-// ---- What is known of a model ----
-
-/// A model's usage guide: read, written by hand, or asked of a thread.
 pub(crate) struct GuideDialog {
     store: Entity<WorkspaceStore>,
     model: ModelRef,
-    /// The decision model a research would run on, where one is known.
     lead: Option<ModelRef>,
     /// What the dialog under this one does before a research leaves both.
     leaving: Option<Leaving>,
     text: Entity<TextareaState>,
-    /// What the field last wrote: the settings come back later than the keys.
     written: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -1378,7 +1325,6 @@ impl GuideDialog {
             .cloned()
     }
 
-    /// Write the field's text as the guide, keeping who researched it and when.
     fn commit(&mut self, value: String, cx: &mut Context<Self>) {
         let stored = self.stored(cx);
         let held = stored
@@ -1399,8 +1345,6 @@ impl GuideDialog {
             .update(cx, |store, _| store.set_model_guide(guide));
     }
 
-    /// Show what the settings hold, where the field is not being typed in: a thread may
-    /// have written the guide meanwhile.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let held = self.stored(cx).map(|guide| guide.text).unwrap_or_default();
         let input = self.text.read(cx);

@@ -15,9 +15,6 @@ pub(crate) fn policy_error(message: impl Into<String>) -> ProtocolError {
 }
 
 impl AppState {
-    /// The thread's current setup: the resident copy, which a live change
-    /// reaches first, or the stored one ([`Self::find_meta`] prefers the
-    /// stored copy).
     pub(super) fn current_meta(&self, session_id: &str) -> Option<&SessionMeta> {
         self.resident(session_id)
             .map(|session| &session.meta)
@@ -59,9 +56,6 @@ impl AppState {
         Ok(())
     }
 
-    /// Whether `policy` lets a turn go out on `session` now: its setup, and
-    /// while a restart waits (on background work or a rewind), the setup its
-    /// live process still runs, which a message sent meanwhile would get.
     pub(super) fn session_runs_under(
         &self,
         policy: &SpacePolicy,
@@ -78,8 +72,6 @@ impl AppState {
         Ok(())
     }
 
-    /// [`Self::session_runs_under`] for one thread, by id; a thread that is
-    /// not resident runs on its stored setup.
     pub(super) fn session_setup_allowed(
         &self,
         policy: &SpacePolicy,
@@ -96,8 +88,6 @@ impl AppState {
         }
     }
 
-    /// Whether `policy` lets members run `provider`'s `profile_id` on `model`
-    /// (the provider's default model when `None`).
     pub(super) fn model_allowed(
         &self,
         policy: &SpacePolicy,
@@ -128,8 +118,6 @@ impl AppState {
         }
     }
 
-    /// Whether a member may set option `id` of a thread on `provider` to
-    /// `value` (its default when `None`).
     pub(super) fn option_allowed(
         &self,
         policy: &SpacePolicy,
@@ -157,9 +145,6 @@ impl AppState {
         }
     }
 
-    /// Hold every queued message of `session_id` whose space's policy refuses
-    /// the thread as it stands, and release the rest. A held message keeps its
-    /// place and goes once the thread or the space allows it.
     pub(super) fn refresh_policy_holds(&mut self, session_id: &str) {
         let Some(session) = self.resident(session_id) else {
             return;
@@ -197,8 +182,6 @@ impl AppState {
         }
     }
 
-    /// The space `message` goes under: its own, or for one the host or an
-    /// agent wrote without one, the thread's latest turn's.
     fn message_space<'a>(
         session: &'a ActiveSession,
         message: &'a QueuedMessage,
@@ -272,8 +255,6 @@ impl AppState {
         }
     }
 
-    /// The policy the thread's current turn runs under, when a member's: the
-    /// space's policy as it stood when the turn started.
     pub(super) fn turn_policy(&self, session_id: &str) -> Option<&SpacePolicy> {
         self.resident(session_id)?.turn_policy.as_ref()
     }
@@ -309,7 +290,6 @@ impl AppState {
         }
     }
 
-    /// The space whose member's turn `thread_id` is working in, if any.
     pub(super) fn turn_space_of(&self, thread_id: &str) -> Option<String> {
         self.resident(thread_id)?.turn_space.clone()
     }

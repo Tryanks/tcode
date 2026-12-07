@@ -1,6 +1,3 @@
-//! Fan one host pipe out to many client attachments. Transport-agnostic: the
-//! host side of any transport attaches one [`Connection`] per client stream
-//! and pumps NDJSON lines through it.
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,7 +9,6 @@ use tcode_protocol::{Principal, encode_line};
 mod outbox;
 use outbox::Outbox;
 
-/// One logical client endpoint attached to a [`HostMux`].
 pub struct Connection {
     pub to_host: Sender<String>,
     pub from_host: Receiver<String>,
@@ -27,10 +23,8 @@ struct Inner {
     ingress: Sender<Ingress>,
     next_connection: AtomicU64,
     originals: Option<Arc<dyn tcode_client::original::OriginalBackend>>,
-    /// Served by the machine while it hosts; see [`HostMux::with_machine_link`].
     machines: Option<tcode_client::machines::MachineLink>,
     original_slots: std::sync::Mutex<HashMap<String, usize>>,
-    /// Woken whenever an original gives its slot back.
     original_released: tokio::sync::Notify,
 }
 
@@ -74,8 +68,6 @@ impl HostMux {
         self
     }
 
-    /// The host's way to the other machines of its group, which the machine
-    /// started on this mux serves for as long as it runs.
     pub fn with_machine_link(mut self, link: tcode_client::machines::MachineLink) -> Self {
         Arc::get_mut(&mut self.inner).unwrap().machines = Some(link);
         self
@@ -97,9 +89,6 @@ impl HostMux {
                 "attachment has no bulk stream",
             ));
         }
-        // The limits bound how many originals stream at once, not how many
-        // are asked for: a read past them waits for a slot. Dropping the
-        // waiting future gives up its place without taking one.
         let permit = loop {
             let released = self.inner.original_released.notified();
             let mut released = std::pin::pin!(released);
@@ -131,9 +120,6 @@ impl HostMux {
         })
     }
 
-    /// Show the host `principal` as it stands now, without a request of its
-    /// own: a space's members' turns follow its scope and policy from then
-    /// on, whether or not a member is connected.
     pub fn observe(&self, principal: Principal) {
         let _ = self
             .inner
@@ -236,7 +222,6 @@ async fn pump(
                 subscriptions.insert(id, HashSet::new());
             }
             Input::Client(Ok(Ingress::Observe(principal))) => {
-                // Id 0 has no route, so the host's answer goes nowhere.
                 let line = encode_line(&serde_json::json!({
                     "id": 0, "principal": principal,
                     "payload": {"type": "query", "content": {"type": "ping"}},
@@ -706,7 +691,6 @@ mod tests {
             approve(client);
         }
         drop(one.to_host);
-        // The closed output proves the mux processed the first detach.
         assert!(one.from_host.recv_blocking().is_err());
         let index_event = r#"{"type":"event","content":{"topic":{"type":"index"},"event":{"type":"index_snapshot","content":{"sessions":[],"projects":[],"worktree_shared":[],"archived_revision":0}}}}"#;
         host_tx.send_blocking(index_event.into()).unwrap();
@@ -987,7 +971,6 @@ mod tests {
             tcode_protocol::decode_host_line(&one.from_host.recv_blocking().unwrap()).unwrap(),
             broadcast
         );
-        // A later correlated reply proves the mux has routed the preceding broadcast.
         two.to_host
             .send_blocking(
                 encode_line(&ClientMessage {
@@ -1106,8 +1089,6 @@ mod tests {
         }
     }
 
-    /// A network connection closes on a line longer than it carries, so a reply that long
-    /// fails its request with the reply's size, and the connection stays open.
     #[test]
     fn a_reply_longer_than_the_line_fails_its_request_and_the_connection_stays() {
         let (to_host, host_rx) = async_channel::unbounded();

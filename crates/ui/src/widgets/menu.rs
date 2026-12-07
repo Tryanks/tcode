@@ -23,16 +23,12 @@ use crate::{
     theme::ActiveTheme as _,
 };
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a surface drawn here takes to appear, and to leave.
 const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CONTEXT: &str = "TcodePopupMenu";
 
-/// The actions every context menu can offer without its surface wiring a
-/// handler: [`PopupMenu`] handles them for both context and dropdown menus.
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_menu, no_json)]
 pub struct CopyText(pub String);
@@ -56,9 +52,6 @@ pub struct OpenPathInZed {
 #[action(namespace = tcode_menu, no_json)]
 pub struct RevealPath(pub String);
 
-/// Launching an editor is the client's own process work, so it is injected
-/// through the client host rather than linked here. A client without one (a
-/// phone, a browser) reports that plainly.
 pub fn open_in_zed(path: &Path, window: &mut Window, cx: &mut App) {
     if !matches!(crate::remote::open_in_editor(path, cx), Some(Ok(()))) {
         window.push_notification(
@@ -96,9 +89,6 @@ pub struct PopupMenu {
     items: Vec<MenuItem>,
     selected: Option<usize>,
     scroll: ScrollHandle,
-    /// The keyboard's item scrolling into view: from and to which offset,
-    /// since when. gpui's `scroll_to_item` jumps, and `ListScroll` glides a
-    /// list, not a scrolled div, so the menu eases its own offset.
     reveal: Option<(Point<Pixels>, Point<Pixels>, Instant)>,
     after_choose: Option<AfterChoose>,
 }
@@ -201,7 +191,6 @@ impl PopupMenu {
         });
         self
     }
-    /// Disable every item whose action `keep` does not take.
     pub fn disable_items_except(mut self, keep: impl Fn(&dyn Action) -> bool) -> Self {
         for item in &mut self.items {
             if let MenuItem::Item {
@@ -214,8 +203,6 @@ impl PopupMenu {
         }
         self
     }
-    /// Run `then` once a chosen row's action has run and the menu has
-    /// handed the focus back to where it opened from.
     pub fn after_choose(mut self, then: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.after_choose = Some(Rc::new(then));
         self
@@ -280,8 +267,6 @@ impl PopupMenu {
             self.items.pop();
         }
     }
-    /// What a file path offers wherever one appears: open it, open it in
-    /// Zed, reveal it, and copy it absolute or relative to `base_dir`.
     pub fn path_items(self, path: &str, base_dir: Option<&Path>) -> Self {
         let relative = base_dir
             .map(|base_dir| crate::workspace_walk::relativize_to_workspace(path, base_dir))
@@ -395,8 +380,6 @@ impl PopupMenu {
     }
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
         self.selected = Some(index);
-        // The item glides into view: as far as brings it in, from wherever
-        // the menu is now, mid-glide too.
         let viewport = self.scroll.bounds();
         match self.scroll.bounds_for_item(index) {
             Some(item) if !cx.reduce_motion() => {
@@ -443,8 +426,6 @@ impl Render for PopupMenu {
             }
         }
         if self.is_empty() {
-            // An empty menu is being dismissed by menu_popover; render nothing
-            // rather than a bare strip for its final frame.
             return crate::material::raised(div()).id("tcode-popup-menu");
         }
         let root = crate::material::overlay_contour(div(), cx)
@@ -479,14 +460,10 @@ impl Render for PopupMenu {
             .on_action(|action: &RevealPath, _, cx| cx.reveal_path(Path::new(&action.0)))
             .flex()
             .flex_col()
-            // The menu's own width bounds: wide enough for a label and its
-            // shortcut, narrow enough to stay a menu beside its anchor.
             .min_w(px(160.))
             .max_w(px(420.))
             .occlude();
         let insets = crate::window_seam::content_insets(window);
-        // Both anchors keep up to 8px from each window edge; the border is
-        // outside the scrolled items.
         let max_height =
             (window.viewport_size().height - insets.top - insets.bottom - px(18.)).max(px(0.));
         let mut items = div()
@@ -514,7 +491,6 @@ impl Render for PopupMenu {
                     let selected = self.selected == Some(index);
                     let disabled = *disabled;
                     let content = render.as_ref().map(|render| render(window, cx));
-                    // A touch menu has no keyboard to hint at.
                     let key = (!self.touch)
                         .then(|| super::Kbd::binding_for_action(action.as_ref(), None, window))
                         .flatten();
@@ -594,8 +570,6 @@ where
         .appearance(false)
         .mouse_button(button)
         .overlay_closable(true)
-        // Each opening builds a fresh menu; a closing one keeps its menu, so
-        // the leaving popover draws it again without building or focusing.
         .on_open_change({
             let menu_state = menu_state.clone();
             move |open, _, cx| {
@@ -685,8 +659,6 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Con
         self
     }
 
-    /// A trigger that is `item` of the list `hover`: what it reveals stays
-    /// for as long as the menu holds its hover fill.
     pub(crate) fn reveals(
         mut self,
         hover: &crate::motion::ListHover,
@@ -776,8 +748,6 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
                 // settles so the builder reads their state.
                 window.defer(cx, move |window, cx| {
                     let menu = build(window, cx);
-                    // A builder can decide there is nothing to offer (e.g. a
-                    // right-click on non-link Markdown text): open nothing.
                     if !menu.read(cx).is_empty() {
                         present(menu, position, state, window, cx);
                     }
@@ -798,10 +768,6 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
                                 {
                                     return;
                                 }
-                                // Built now, ahead of what lies under the
-                                // finger: a menu with nothing to offer leaves
-                                // the press to it (a long press on Markdown
-                                // text selects the word).
                                 let menu = build(window, cx);
                                 if menu.read(cx).is_empty() {
                                     return;
@@ -834,8 +800,6 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
                 window,
                 cx,
             );
-            // A finger lifts and a pointer moves on to the menu, and nothing
-            // else marks which row the menu acts on.
             let held = !closing;
             crate::motion::hold_hover_layer(self.id, held, window, cx);
             if let Some((hover, item)) = reveal {
@@ -862,7 +826,6 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
                 .top(crate::motion::lift(progress))
                 .child(crate::motion::faded::faded(progress, menu.clone()));
             let surface = if closing {
-                // Above the menu: a leaving menu takes no hover or press.
                 surface.child(div().absolute().inset_0().occlude())
             } else {
                 surface.on_mouse_down_out(move |_, window, cx| {
@@ -870,14 +833,9 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
                     menu.update(cx, |_, cx| cx.emit(DismissEvent));
                 })
             };
-            // The menu stays a child of the trigger so its actions dispatch
-            // through the trigger's ancestor chain, where on_action handlers
-            // (on the trigger itself or above it) live.
             trigger = trigger.child(
                 deferred(
                     gpui_base::Positioner::corner(Anchor::TopLeft, position)
-                        // The window margin base's own Popup keeps, which it
-                        // does not export.
                         .margin(px(8.))
                         .occlude()
                         .child(surface),
@@ -947,7 +905,6 @@ mod tests {
     use super::*;
     use gpui::{TestAppContext, VisualTestContext, size};
 
-    /// Text a view has selected, offered by its context menu.
     struct SelectionHarness;
     impl Render for SelectionHarness {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -959,8 +916,6 @@ mod tests {
         }
     }
 
-    /// The menu's Copy puts the selection on the clipboard as it was
-    /// selected, its leading indentation and trailing newline included.
     #[gpui::test]
     fn the_selection_menu_copies_the_selection_as_selected(cx: &mut TestAppContext) {
         cx.update(crate::test_client::init);
@@ -1082,7 +1037,6 @@ mod tests {
         assert!(cx.debug_bounds("tcode-popup-menu").is_some());
     }
 
-    /// A phone row's "more" button: a dropdown opened by touch.
     struct MoreMenu;
     impl Render for MoreMenu {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {

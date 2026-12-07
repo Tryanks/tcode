@@ -23,7 +23,6 @@ use tcode_protocol::CommandResponse;
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Whether this build can put up a directory picker at all.
 const NATIVE_DIRECTORY_PICKER: bool = cfg!(feature = "native-dialogs");
 
 pub(super) struct ChangeProjectRootDialog {
@@ -32,9 +31,7 @@ pub(super) struct ChangeProjectRootDialog {
     current_root: PathBuf,
     path_input: Entity<InputState>,
     move_files: bool,
-    /// A change is in flight on the host; a move may take a while.
     busy: bool,
-    /// The last failure, host-authored where the host produced it.
     error: Option<String>,
 }
 
@@ -70,7 +67,6 @@ pub(super) fn open(
             .footer(render_footer(&footer))
             .on_ok(move |_, window, cx| {
                 confirm.update(cx, |dialog, cx| dialog.submit(window, cx));
-                // The host result owns dismissal, including validation failures.
                 false
             })
     });
@@ -177,8 +173,6 @@ impl ChangeProjectRootDialog {
         }
     }
 
-    /// The platform picker browses this machine, so a remote attachment types
-    /// a host path instead.
     fn can_browse(&self, cx: &App) -> bool {
         NATIVE_DIRECTORY_PICKER && !self.store.read(cx).is_remote()
     }
@@ -211,8 +205,6 @@ impl ChangeProjectRootDialog {
     #[cfg(not(feature = "native-dialogs"))]
     fn browse(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
 
-    /// Send the typed path to the host as-is; the host decides whether it is
-    /// absolute, whether it exists, and what to say when it is refused.
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;

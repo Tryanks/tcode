@@ -1,6 +1,3 @@
-//! The commands of the thread's agent: those running in the background,
-//! whichever turn started them, then those its latest turn ran.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -27,25 +24,17 @@ use crate::typography::TextRole as _;
 use crate::widgets::spinner::Spinner;
 use crate::widgets::tooltip::{Tooltip, TooltipTrigger as _};
 
-/// How long a row takes to fold in or out, or to move to a new place.
 const ROWS: Duration = Duration::from_millis(200);
 
-/// How long a row's mark takes to cross-fade to another state's.
 const CHANGE: Duration = Duration::from_millis(200);
 
-/// How a command stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mark {
     Running,
-    /// With the code it exited with when that was not 0: a harness may
-    /// count a command that exited non-zero as done.
     Passed(Option<i32>),
-    /// With the code it exited with, when its harness reported one.
     Failed(Option<i32>),
     Interrupted,
     Declined,
-    /// Running in the background, as the piece of its harness's background
-    /// work its row shows.
     Background,
 }
 
@@ -61,46 +50,27 @@ impl Mark {
     }
 }
 
-/// One command as its row shows it.
 #[derive(Clone, Debug, PartialEq)]
 struct Line {
-    /// Its call's id, or the piece's when the harness names no call.
     key: String,
-    /// Where its call is in the timeline, by turn.
     call: Option<(usize, String)>,
-    /// The command line on one line, or what the harness names the piece.
     command: String,
-    /// Whether that is a command line, set in the monospace face.
     mono: bool,
     mark: Mark,
-    /// When it started (unix ms), when that was seen.
     started_ms: Option<u64>,
-    /// The piece of background work it is.
     background: Option<BackgroundTaskStatus>,
 }
 
-/// The commands the card lists, worked out once each time the thread
-/// changes rather than every frame the rail is drawn.
 #[derive(Default)]
 pub(in crate::chat) struct Commands {
-    /// Those in the background first, then the running ones, newest first
-    /// within each group.
     lines: Rc<[Line]>,
-    /// The latest turn's commands that ran in the foreground.
     total: usize,
     running: usize,
     failed: usize,
-    /// The pieces still running in the background.
     background: usize,
 }
 
 impl Commands {
-    /// Lists again the thread's background work that is not an agent, from
-    /// `tasks`, and the commands of `timeline`'s latest turn that are not
-    /// part of it. A piece is an agent when its harness says so, whether or
-    /// not it has named the call yet, or when its call is a subagent's: the
-    /// Agents card lists the thread's own, and one a subagent started stands
-    /// in that subagent's thread.
     pub(in crate::chat) fn sync(&mut self, timeline: &Timeline, tasks: &[BackgroundTaskStatus]) {
         let mut background = Vec::new();
         for row in tasks.iter().rev() {
@@ -186,14 +156,10 @@ impl Commands {
     }
 }
 
-/// Whether the card has something to show for `rail`'s thread now.
 pub(super) fn present(rail: &RailView, _cx: &App) -> bool {
     !rail.commands.lines.is_empty()
 }
 
-/// The line the card's header shows beside its title: how many commands
-/// run, or else how many ran; how many run in the background; and how many
-/// failed.
 pub(super) fn summary(rail: &RailView, _cx: &App) -> Option<SharedString> {
     let commands = &rail.commands;
     let mut parts = Vec::new();
@@ -215,8 +181,6 @@ pub(super) fn summary(rail: &RailView, _cx: &App) -> Option<SharedString> {
     (!parts.is_empty()).then(|| parts.join(" · ").into())
 }
 
-/// The commands the card lists: the thread's, or while the card leaves,
-/// those it listed last.
 fn listed(rail: &RailView) -> Rc<[Line]> {
     let last = rail
         .motion
@@ -247,12 +211,6 @@ pub(super) fn fit(rail: &RailView, cx: &App) -> Fit {
     }
 }
 
-/// What the card shows below its header, laid out at the rail's width: a
-/// row for each command that fits the card's height, those in the
-/// background first, then the running ones, each with how it stands at its
-/// right, bringing its place in the timeline into view on a click; then how
-/// many more. Commands that leave the list, or no longer fit, fold away as
-/// they stood.
 pub(super) fn body(
     rail: &RailView,
     window: &mut Window,
@@ -283,8 +241,6 @@ pub(super) fn body(
         cx,
         |key, line, window, cx| {
             let (fitted, noted) = (fitted.clone(), key.clone());
-            // Folding, a row is laid out whole and clipped: this is its
-            // height at rest.
             div()
                 .w_full()
                 .on_children_prepainted(move |bounds, _, _| {
@@ -372,7 +328,6 @@ fn row(
     let ended = standing == Some(Standing::Ended);
     let mark = mark(key, line.mark, ended, window, cx);
     let trailing = match line.mark {
-        // A piece of background work says how it stands, with its stop.
         Mark::Background => {
             line.background
                 .as_ref()
@@ -504,7 +459,6 @@ fn row(
     .into_any_element()
 }
 
-/// What the mark shows.
 #[derive(Clone, Copy, PartialEq)]
 enum Glyph {
     Spinner,
@@ -512,10 +466,6 @@ enum Glyph {
     Settled,
 }
 
-/// A spinner while the command runs, a breathing dot while it runs in the
-/// background, as its call's window has, then a check, or a cross when it
-/// failed, or a question mark when background work ended without saying
-/// how; one cross-fades into the next.
 fn mark(
     key: &SharedString,
     mark: Mark,
@@ -554,7 +504,6 @@ fn mark(
                 Mark::Failed(_) => (IconName::CircleX, theme.danger),
                 Mark::Interrupted => (IconName::CircleAlert, theme.warning),
                 Mark::Declined => (IconName::Ban, theme.muted_foreground),
-                // Ended with no outcome reported: how it went is unknown.
                 Mark::Background => (IconName::CircleQuestionMark, theme.muted_foreground),
             };
             crate::motion::status_icon(
@@ -575,9 +524,6 @@ mod tests {
 
     use super::*;
 
-    /// A command stands as its harness reported it: one its harness counted
-    /// as done is not a failure for exiting non-zero, and the code it exited
-    /// with stays on its row; one its harness counted as failed is.
     #[test]
     fn a_command_stands_as_its_harness_reported_it() {
         let command = |id: &str, exit_code, status| {

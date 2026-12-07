@@ -23,7 +23,6 @@ fn io_refusal(error: std::io::Error) -> ProtocolError {
 }
 
 impl AppState {
-    /// One step of a move from `peer` to this machine.
     pub(super) fn machine_move(
         &mut self,
         peer: &MachinePeer,
@@ -157,7 +156,6 @@ impl AppState {
         }
     }
 
-    /// None of `ids` is a thread here.
     fn arriving_threads(&self, ids: &[String]) -> Result<(), ProtocolError> {
         if let Some(id) = ids.iter().find(|id| !disk::safe_name(id)) {
             return Err(refusal(
@@ -174,8 +172,6 @@ impl AppState {
         }
     }
 
-    /// `root` as a project root here: absolute once `~` is this machine's
-    /// home, absent or an empty directory, and inside no project.
     fn arrival_root(&self, root: &str) -> Result<PathBuf, ProtocolError> {
         let invalid = |message: String| refusal("invalid_move_root", message);
         let path = self
@@ -201,7 +197,6 @@ impl AppState {
         }
     }
 
-    /// Make the project staged by `move_id` and every thread it brings, once.
     fn commit_arrival(
         &mut self,
         peer: &MachinePeer,
@@ -260,8 +255,6 @@ impl AppState {
             let arrived = {
                 let (project, move_id) = (project.clone(), move_id.clone());
                 host.unblock(move || {
-                    // A thread keeps its profile where this machine has it for
-                    // the same harness, and else takes the harness's own.
                     let profile = |meta: &SessionMeta| {
                         meta.profile_id.clone().filter(|id| {
                             settings
@@ -318,8 +311,6 @@ impl AppState {
     }
 }
 
-/// `parent/name`, or `parent/name-2` and on when that is taken by a file or
-/// a project.
 fn unique_root(parent: &Path, name: &str, taken: &[PathBuf]) -> PathBuf {
     let name = Path::new(name)
         .file_name()

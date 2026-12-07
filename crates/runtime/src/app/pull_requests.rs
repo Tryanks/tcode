@@ -20,9 +20,7 @@ pub(super) struct PullRequestRuntime {
     sync_scheduled: bool,
     merge_commands: HashSet<String>,
     pub(super) workers: Vec<HostTask<()>>,
-    /// Stacks with a write submitted and not yet answered.
     pub(super) stack_writes: HashSet<super::pull_request_stacks::StackKey>,
-    /// Each running rebase's stop: dropping it stops the rebase.
     pub(super) rebase_stops:
         HashMap<super::pull_request_stacks::StackKey, smol::channel::Sender<()>>,
     /// Counts the review submissions that have landed, so a conversation read clears an
@@ -61,8 +59,6 @@ pub(super) fn failure(message: impl Into<String>) -> ProtocolError {
         message: message.into(),
     }
 }
-/// Codes a client localizes; the message is the transport's display, which carries no request
-/// values.
 fn read_error(error: ForgeError) -> ProtocolError {
     let code = match &error.kind {
         ForgeErrorKind::HostDisabled => "pull_request_host_disabled",
@@ -92,7 +88,6 @@ fn resolve_reference(
     if let Some(target) = forge.pull_request_url(reference) {
         return Ok(target);
     }
-    // A URL on a host of no kind Tcode knows is read once the user says which kind it is.
     let reference_url = reference.trim();
     if let Some(host) = reference_url
         .strip_prefix("https://")
@@ -181,12 +176,9 @@ impl AppState {
         );
         Some(registration)
     }
-    /// Whether a provider of this kind receives the pull request tools when it starts.
     pub(super) fn pull_request_tools_offered(&self, provider: ProviderKind) -> bool {
         provider.caps().mcp_servers && self.mcp.pull_request_url.is_some()
     }
-    /// The linking instructions the thread's provider is given: its registration's, else the
-    /// ones a registration made now would have.
     pub(super) fn pull_request_instructions(&self, session_id: &str) -> String {
         self.mcp
             .pull_request_registrations
@@ -194,8 +186,6 @@ impl AppState {
             .map(|existing| existing.instructions.clone())
             .unwrap_or_else(|| pull_request::linking_instructions(&self.pull_request_hosts()))
     }
-    /// The host names the thread's pull request tools are described with: its registration's,
-    /// else the ones a registration made now would have.
     pub(super) fn pull_request_tool_hosts(&self, session_id: &str) -> String {
         self.mcp
             .pull_request_registrations
@@ -203,8 +193,6 @@ impl AppState {
             .map(|existing| existing.hosts.clone())
             .unwrap_or_else(|| pull_request::host_names(&self.pull_request_hosts()))
     }
-    /// The hosts whose terms Tcode's text to the model names: GitHub's, and every configured
-    /// host's kind.
     pub(super) fn pull_request_hosts(&self) -> Vec<&'static pull_request::HostTerms> {
         pull_request::hosts_in(
             self.settings
@@ -298,7 +286,6 @@ impl AppState {
                 .try_send(Ok(serde_json::json!({"pullRequests":rows,"chains":chains})));
             return;
         }
-        // `Some(linking)` links or unlinks; `None(watching)` starts or stops a watch.
         let (target, linking, watching) = match request.operation {
             Operation::Link(target) => (target, Some(true), false),
             Operation::Unlink(target) => (target, Some(false), false),
@@ -444,7 +431,6 @@ impl AppState {
                 })
         })
     }
-    /// A manual refresh: the host's answers about the pull request go, and the sync reads it.
     pub fn refresh_pull_request(
         &mut self,
         session_id: &str,
@@ -749,8 +735,6 @@ impl AppState {
                 let Some(mut meta) = state.find_meta(&id) else {
                     return Ok(());
                 };
-                // A comment read at another head than the draft's would be sent where its lines
-                // may read differently; the draft moves to the new head first.
                 if let Edit::AddComment { head, .. } = &edit
                     && pull_request::review_draft(&meta.pull_request_reviews, &key, &account)
                         .is_some_and(|draft| !draft.comments.is_empty() && draft.head != *head)
@@ -912,7 +896,6 @@ impl AppState {
         if self.pull_requests.syncing || self.pull_requests.sync_scheduled {
             return;
         }
-        // Every request the current step makes is read by the one sweep.
         self.pull_requests.sync_scheduled = true;
         cx.enqueue(|state, cx| {
             state.pull_requests.sync_scheduled = false;
@@ -921,7 +904,6 @@ impl AppState {
     }
     pub(super) fn stop_pull_request_workers(&mut self) {
         self.pull_requests.workers.clear();
-        // A rebase's Git runs on a thread of its own, which dropping its worker leaves running.
         self.pull_requests.rebase_stops.clear();
         self.stop_pull_request_watch_worker();
     }

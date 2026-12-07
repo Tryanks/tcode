@@ -27,19 +27,15 @@ use agent::ProviderKind;
 use tcode_core::provider_status::{AuthStatus, ProviderProbeDiagnostic, ProviderStatusKind};
 use tcode_core::settings::{ResolvedProfile, builtin_provider_color};
 
-/// What is wrong with a harness, as its row's chip says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Trouble {
     NotInstalled,
     Failed,
     SignedOut,
     NeedsAttention,
-    /// Older than the oldest release Tcode supports.
     Outdated,
 }
 
-/// A harness row's second line and its chip, from the host's description
-/// of the harness and what was probed of each of its profiles.
 pub(crate) fn row_summary(
     harness: &HarnessId,
     profiles: &[(ResolvedProfile, Option<ProviderSnapshot>)],
@@ -103,7 +99,6 @@ pub(crate) fn row_summary(
     (line, trouble)
 }
 
-/// The row of `harness` in Settings → Harnesses.
 pub(crate) fn harness_row(
     store: &Entity<WorkspaceStore>,
     harness: &HarnessId,
@@ -280,10 +275,6 @@ pub fn provider_glyph(provider: ProviderKind) -> Icon {
         .when_some(tint, |icon, tint| icon.text_color(rgb(tint)))
 }
 
-/// The glyph a provider profile is drawn with wherever that profile, rather
-/// than its CLI, is meant: the kind's [`provider_glyph`] in the profile's color,
-/// the one its sidebar threads are marked with. `None` is the kind's built-in
-/// profile. An ACP agent has no profile, so its glyph keeps the text color.
 pub fn profile_glyph(
     store: &WorkspaceStore,
     provider: ProviderKind,
@@ -302,8 +293,6 @@ mod tests {
     use super::*;
     use tcode_core::provider_status::ProviderAuth;
 
-    /// A harness whose CLI is older than Tcode supports says so on its row
-    /// when nothing more pressing is wrong; a signed-out account still is.
     #[test]
     fn an_older_cli_marks_its_row_unless_something_else_is_wrong() {
         let settings = tcode_core::settings::Settings::default();

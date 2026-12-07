@@ -179,8 +179,6 @@ fn parse_pi_list(stdout: &str) -> Listed<'_, (String, PluginScope, Option<PathBu
     listed
 }
 
-/// What a CLI's listing held: the rows read from it, and the lines laid out
-/// in no way its reader knows, as the CLI printed them.
 struct Listed<'a, T> {
     rows: Vec<T>,
     unread: Vec<&'a str>,
@@ -196,7 +194,6 @@ impl<T> Default for Listed<'_, T> {
 }
 
 impl<T> Listed<'_, T> {
-    /// The rows, with what could not be read told in `errors` as printed.
     fn rows(self, command: &str, errors: &mut Vec<String>) -> Vec<T> {
         if !self.unread.is_empty() {
             errors.push(format!(
@@ -226,7 +223,6 @@ pub(crate) async fn list_pi(context: &PluginContext) -> Result<PluginListing, Ag
 fn pi_entries(stdout: &str, project: bool, errors: &mut Vec<String>) -> Vec<ProviderPluginEntry> {
     let mut entries: Vec<ProviderPluginEntry> = Vec::new();
     for (source, scope, location) in parse_pi_list(stdout).rows("pi list", errors) {
-        // A listing away from a project addresses no project package.
         if scope == PluginScope::Project && !project {
             continue;
         }
@@ -382,7 +378,6 @@ fn parse_opencode_check(stdout: &str) -> Listed<'_, (String, String)> {
             continue;
         }
         if !line.starts_with(' ') {
-            // A section's heading.
             continue;
         }
         let read = line
@@ -544,8 +539,6 @@ mod tests {
         );
     }
 
-    /// A listing laid out in a way Tcode does not know is told as pi printed
-    /// it, not passed over.
     #[test]
     fn a_pi_listing_tcode_cannot_read_is_told_as_printed() {
         let mut errors = Vec::new();

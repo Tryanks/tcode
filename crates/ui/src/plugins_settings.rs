@@ -46,23 +46,16 @@ use crate::widgets::tooltip::{Tooltip, TooltipTrigger as _};
 use crate::widgets::{Collapsible, Popover, Spinner};
 use crate::window_state::WindowState;
 
-/// More accounts than this get one column and a switcher between them.
 const MAX_COLUMNS: usize = 4;
 
-/// The width of one account's column.
 const CELL_WIDTH: f32 = 120.;
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// The window width below which a plugin's accounts stack under it.
 const STACKED_BELOW: f32 = 1000.;
 
-/// The width of a row's trailing menu.
 const MENU_WIDTH: f32 = 28.;
 
-/// Which page of Settings → Plugins shows. A compact window starts at the
-/// list of Harnesses; a wide one at the Harness picked.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
     Overview,
@@ -70,21 +63,18 @@ enum Page {
     Browse,
 }
 
-/// The install a person is composing for one plugin.
 struct InstallDraft {
     entry_id: String,
     accounts: BTreeSet<String>,
     scope: PluginScope,
 }
 
-/// What the source dialog adds.
 #[derive(Clone, Copy, PartialEq)]
 enum AddedSource {
     Marketplace,
     Package,
 }
 
-/// Run an action the host offered, chosen from a row's menu.
 #[derive(Action, Clone, PartialEq, serde::Deserialize)]
 #[action(namespace = plugins_settings, no_json)]
 struct RunPluginAction {
@@ -110,8 +100,6 @@ struct RemoveMarketplace {
 pub struct PluginsSettingsPanel {
     store: Entity<WorkspaceStore>,
     window_state: Entity<WindowState>,
-    /// The settings page's content scroll, returned to the top when the page
-    /// changes.
     page_scroll: ScrollHandle,
     /// Whether the page is on screen. Entering it lists every account again,
     /// and challenges are only presented while it shows.
@@ -121,43 +109,33 @@ pub struct PluginsSettingsPanel {
     /// The project whose scopes the page shows; until one is picked, the
     /// open thread's.
     project: Option<String>,
-    /// `(profile id, directory)` listings asked for since the page showed.
     listed: HashSet<(String, Option<PathBuf>)>,
-    /// Plugin ids whose details are open.
     expanded: HashSet<String>,
     search: Entity<InputState>,
     marketplace_filter: Option<String>,
     install: Option<InstallDraft>,
-    /// The account shown when there are too many for a column each.
     column: Option<String>,
     /// Whether the window is laid out for touch: larger text, a page per
     /// level and sheets instead of popovers.
     touch: bool,
     marketplace_source: Entity<InputState>,
     marketplace_accounts: BTreeSet<String>,
-    /// The package being added goes in the open project, not the account.
     package_in_project: bool,
-    /// The challenge whose dialog is open.
     challenge: Option<RuntimeOperationId>,
     /// Challenges this client already answered; the replica keeps showing
     /// them until the host's answer arrives.
     answered: HashSet<RuntimeOperationId>,
-    /// The page's size-class motion: the window draws it under another
-    /// parent when it turns compact or wide.
     motion: crate::motion::owned::Owned,
     _subscriptions: Vec<Subscription>,
 }
 
-/// One account of the Harness shown, with what the host listed for it.
 #[derive(Clone)]
 struct Account {
     id: String,
     name: String,
     color: Hsla,
     binary: Option<PathBuf>,
-    /// Listed from outside any project: its own user scope.
     user: Option<ProviderPluginCatalog>,
-    /// Listed from the project shown: the scopes it shares.
     project: Option<ProviderPluginCatalog>,
 }
 
@@ -211,8 +189,6 @@ impl Account {
     }
 }
 
-/// One plugin as the page draws it: what describes it, from whichever
-/// account listed it first, and each account's own entry.
 struct Row {
     entry: ProviderPluginEntry,
     cells: Vec<Option<ProviderPluginEntry>>,
@@ -230,8 +206,6 @@ impl Row {
     }
 }
 
-/// The installation of `entry` in `scope` that the listing's own context
-/// holds.
 fn installation(
     entry: &ProviderPluginEntry,
     scope: PluginScope,
@@ -246,8 +220,6 @@ fn offers(entry: &ProviderPluginEntry, action: PluginAction) -> bool {
     entry.actions.contains(&action)
 }
 
-/// The value a scope's switch shows: the scope's own where the CLI reports
-/// it, else the effective one.
 fn scope_enabled(entry: &ProviderPluginEntry, scope: PluginScope) -> bool {
     installation(entry, scope)
         .and_then(|installation| installation.scope_enabled)
@@ -339,13 +311,11 @@ impl PluginsSettingsPanel {
         }
     }
 
-    /// The page left the screen; entering it again lists the catalogs anew.
     pub fn hide(&mut self) {
         self.shown = false;
         self.listed.clear();
     }
 
-    /// Open the Harness of `profile_id`'s plugins.
     pub fn focus_profile(&mut self, profile_id: String, cx: &mut Context<Self>) {
         self.harness = self.store.read(cx).provider_profile_kind(&profile_id);
         self.page = Page::Harness;
@@ -358,7 +328,6 @@ impl PluginsSettingsPanel {
         self.window_state.read(cx).compact
     }
 
-    /// Harnesses whose plugins Tcode manages, with an enabled account.
     fn harnesses(&self, cx: &App) -> Vec<ProviderKind> {
         let store = self.store.read(cx);
         let profiles = store.enabled_profiles();
@@ -376,8 +345,6 @@ impl PluginsSettingsPanel {
             .or(harnesses.first().copied())
     }
 
-    /// The project whose scopes show: the one picked, else the open
-    /// thread's, else the one last worked in.
     fn project(&self, cx: &App) -> Option<tcode_core::project::Project> {
         let store = self.store.read(cx);
         let projects = store.projects();
@@ -418,8 +385,6 @@ impl PluginsSettingsPanel {
             .collect()
     }
 
-    /// The listings each account needs: its own scope, and the project's
-    /// where the Harness has project scopes.
     fn wanted(&self, cx: &App) -> Vec<(String, Option<PathBuf>)> {
         let root = self.project_root(cx);
         let store = self.store.read(cx);
@@ -487,8 +452,6 @@ impl PluginsSettingsPanel {
             .collect()
     }
 
-    /// Keep one dialog open for the first unanswered challenge in the
-    /// replica, and close it once the host no longer waits on it.
     fn sync_challenge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let challenges = self.pending_challenges(cx);
         if let Some(open) = self.challenge {
@@ -750,8 +713,6 @@ impl PluginsSettingsPanel {
         });
     }
 
-    /// The account an install or a marketplace starts ticked for: the open
-    /// thread's when it is one of these, else the first.
     fn default_account(&self, accounts: &[Account], cx: &App) -> Option<String> {
         let store = self.store.read(cx);
         let thread_profile = crate::shell::current_thread(cx)
@@ -767,7 +728,6 @@ impl PluginsSettingsPanel {
             .or_else(|| accounts.first().map(|account| account.id.clone()))
     }
 
-    /// Start composing an install of `entry_id`, ticking one account.
     fn begin_install(&mut self, entry_id: String, accounts: &[Account], cx: &mut Context<Self>) {
         let installable: Vec<Account> = accounts
             .iter()
@@ -831,8 +791,6 @@ impl PluginsSettingsPanel {
     }
 }
 
-/// The scopes `account` can install `entry_id` in: its own from its own
-/// listing, the project's from the project's.
 fn install_scopes(account: &Account, entry_id: &str) -> Vec<PluginScope> {
     let mut scopes = Vec::new();
     for (project, catalog) in [(false, &account.user), (true, &account.project)] {
@@ -863,8 +821,6 @@ impl Render for PluginsSettingsPanel {
         }
         let compact = self.compact(cx);
         self.touch = compact;
-        // Below this width the columns do not fit beside a plugin's name, so
-        // each plugin stacks its accounts under it as on a phone.
         let stacked = compact || window.viewport_size().width < px(STACKED_BELOW);
         let kind = self.harness_shown(cx);
         let page = match (self.page, kind) {

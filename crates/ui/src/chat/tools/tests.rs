@@ -1,10 +1,3 @@
-//! Tool windows driven the way the app shows them: a thread's stored log,
-//! read back by a host, folded into the timeline and drawn by the chat.
-//! Each log is tool items inside one turn (`fixtures/*.jsonl`): rows in the
-//! shape the current build writes to tcode.db (`EventEnvelopeRef` in
-//! `tcode_services::store`, items as the `agent` adapters map them now),
-//! with invented paths, ids and content.
-
 use std::sync::Arc;
 
 use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
@@ -17,14 +10,12 @@ use crate::store::WorkspaceStore;
 use crate::test_frames::draw_settled;
 use crate::window_state::WindowState;
 
-/// A chat open on a thread whose stored log is `log`.
 pub(in crate::chat) struct StoredThread {
     pub(in crate::chat) store: Entity<WorkspaceStore>,
     chat: Entity<ChatView>,
     pub(in crate::chat) driver: crate::store::tests::LocalHostDriver,
     host: tcode_runtime::pipe::SpawnedHost,
     scripts: tcode_runtime::app::Scripts,
-    /// The provider [`Self::provider`] started, held while it runs.
     scripted: Option<crate::chat::tests::ScriptedHandles>,
 }
 
@@ -39,7 +30,6 @@ impl StoredThread {
 
         cx.update(crate::test_client::init);
         cx.update(crate::markdown::init);
-        // Motion settles at once, so a running call's spinner rests.
         cx.update(|cx| cx.set_reduce_motion(true));
         let root = crate::store::tests::scratch_root("tool-window-test");
         let sessions = SessionStore::open_at(root.clone()).expect("test session store");
@@ -109,7 +99,6 @@ impl StoredThread {
         )
     }
 
-    /// The thread's entries, as the chat draws them.
     pub(in crate::chat) fn entries(&self, cx: &mut VisualTestContext) -> Vec<Arc<TimelineEntry>> {
         self.store.read_with(cx, |store, cx| {
             store
@@ -133,7 +122,6 @@ impl StoredThread {
             .unwrap_or_else(|| panic!("no entry {id}"))
     }
 
-    /// The window of `id`, as its header reads.
     pub(in crate::chat) fn header(&self, id: &str, cx: &mut VisualTestContext) -> Read {
         let entry = self.entry(id, cx);
         Read::of(&activity(
@@ -143,7 +131,6 @@ impl StoredThread {
         ))
     }
 
-    /// The card `id` stands as in the flow, as it reads.
     pub(in crate::chat) fn card(
         &self,
         id: &str,
@@ -158,14 +145,10 @@ impl StoredThread {
         })
     }
 
-    /// Opens the turn's folded Work Log, as a reader does.
     pub(in crate::chat) fn open_work_log(&self, first: &str, cx: &mut VisualTestContext) {
         click(cx, &format!("worklog-header-0-{first}"));
     }
 
-    /// The user sends `text`, and the thread's provider, a scripted one,
-    /// starts the turn and reports `events` while the window shows it, as a
-    /// running harness does; returns once the window has `last`.
     pub(in crate::chat) fn provider(
         &mut self,
         text: &str,
@@ -224,7 +207,6 @@ impl StoredThread {
     }
 }
 
-/// Clicks the element `selector` names and lets the window settle.
 pub(in crate::chat) fn click(cx: &mut VisualTestContext, selector: &str) {
     let bounds = cx
         .debug_bounds(selector.to_owned().leak())
@@ -233,12 +215,10 @@ pub(in crate::chat) fn click(cx: &mut VisualTestContext, selector: &str) {
     draw_settled(cx);
 }
 
-/// Whether the element `selector` names was painted in the last frame.
 pub(in crate::chat) fn shows(cx: &mut VisualTestContext, selector: &str) -> bool {
     cx.debug_bounds(selector.to_owned().leak()).is_some()
 }
 
-/// A header as text, the way it reads.
 #[derive(Debug, PartialEq)]
 pub(in crate::chat) struct Read {
     pub(in crate::chat) verb: Option<String>,
@@ -324,7 +304,6 @@ fn a_call_no_family_claims_names_its_server_tool_and_argument(cx: &mut TestAppCo
 
     thread.open_work_log(mcp, cx);
     assert!(!shows(cx, &format!("tool-error-{mcp}")));
-    // The connector's result reads as the text and payload it returned.
     click(cx, &format!("activity-row-{connector}"));
     assert!(shows(cx, &format!("tool-text-{connector}-output")));
     click(cx, &format!("activity-row-{connector}"));
@@ -406,13 +385,9 @@ fn a_command_reads_as_what_it_ran_and_how_it_exited(cx: &mut TestAppContext) {
     thread.shutdown(cx);
 }
 
-/// An edited file's window as its header reads: verb, path, line counts,
-/// and whether its diff is numbered.
 type FileRead = (String, String, Option<(u32, u32)>, bool);
 
 impl StoredThread {
-    /// The windows of the edit `id` made, one per file, as their headers
-    /// read.
     pub(in crate::chat) fn files(&self, id: &str, cx: &mut VisualTestContext) -> Vec<FileRead> {
         let entry = self.entry(id, cx);
         let cwd = std::path::PathBuf::from("/home/user/project");
@@ -496,7 +471,6 @@ fn an_edit_reads_as_its_files_and_opens_on_each_diff(cx: &mut TestAppContext) {
 
     thread.open_work_log("toolu_010000000000000000000001", cx);
     assert!(shows(cx, "tool-chip-toolu_010000000000000000000001-file-0"));
-    // A rename that changed no lines has nothing to open.
     click(
         cx,
         "activity-row-exec-00000005-0000-0000-0000-000000000005-file-0",
@@ -760,11 +734,6 @@ fn a_web_call_reads_as_its_url_or_query(cx: &mut TestAppContext) {
     thread.shutdown(cx);
 }
 
-/// A subagent stands as a card in the flow, outside the turn's folded work:
-/// its task over its agent's type and the model and effort it ran with,
-/// and how it stands, interrupted said in words. A completed agent's
-/// summary is its report, which reaches the lead as a message of its own,
-/// so the card does not repeat it.
 #[gpui::test]
 fn a_subagent_stands_as_a_card_of_its_task_and_agent(cx: &mut TestAppContext) {
     use crate::chat::timeline::thread_card::Standing;
@@ -881,8 +850,6 @@ fn a_call_whose_work_goes_on_in_the_background_says_so_until_it_ends(cx: &mut Te
     .map(|(index, event)| serde_json::json!({ "ts": 1_000 + index, "event": event }).to_string())
     .collect::<Vec<_>>()
     .join("\n");
-    // The work goes on in the background of a running harness: a log reopened
-    // with no process to finish it closes it as interrupted.
     let live: Vec<agent::AgentEvent> = [
         subagent(waited, "in_progress"),
         subagent(agent, "in_progress"),
@@ -895,8 +862,6 @@ fn a_call_whose_work_goes_on_in_the_background_says_so_until_it_ends(cx: &mut Te
         subagent(ended, "in_progress"),
         backgrounded(ended),
         subagent(ended, "completed"),
-        // The entry the wait below is for: once it is there, everything
-        // above it has arrived, the ended agent's completion included.
         serde_json::json!({ "type": "item_completed", "id": "said",
             "content": { "kind": "assistant_message", "text": "Started." } }),
     ]
@@ -916,9 +881,6 @@ fn a_call_whose_work_goes_on_in_the_background_says_so_until_it_ends(cx: &mut Te
     thread.shutdown(cx);
 }
 
-/// An output longer than the host sends with a record arrives as a preview:
-/// the window says how much there is and loads the rest when asked, then
-/// shows it whole behind the same bound.
 #[gpui::test]
 fn a_shortened_output_loads_whole_when_asked(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
@@ -965,7 +927,6 @@ fn a_shortened_output_loads_whole_when_asked(cx: &mut TestAppContext) {
     thread.shutdown(cx);
 }
 
-/// `lines` numbered lines, as a command prints them.
 fn numbered(lines: usize) -> String {
     (1..=lines)
         .map(|line| format!("line {line} of the run"))
@@ -973,8 +934,6 @@ fn numbered(lines: usize) -> String {
         .join("\n")
 }
 
-/// A log of one turn whose command `id` printed `lines` numbered lines, a
-/// command execution whose screen the host renders.
 fn shell_log(id: &str, lines: usize) -> String {
     let content = serde_json::json!({
         "kind": "command_execution",
@@ -999,8 +958,6 @@ fn shell_log(id: &str, lines: usize) -> String {
     .join("\n")
 }
 
-/// What `id`'s output grid shows, as the reader takes it: dragged across
-/// from its first cell to its last and copied.
 fn copied_output(id: &str, cx: &mut VisualTestContext) -> String {
     let output = cx
         .debug_bounds(format!("command-output-{id}").leak())
@@ -1026,9 +983,6 @@ fn step_until(
     thread.driver.settle_until(cx, what, done);
 }
 
-/// A command that printed more lines than its window has room for shows
-/// the last of them, with nothing to load: the 16-row window holds the
-/// command's row and the output's last 15.
 #[gpui::test]
 fn a_long_command_shows_its_last_lines(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
@@ -1050,8 +1004,6 @@ fn a_long_command_shows_its_last_lines(cx: &mut TestAppContext) {
     thread.shutdown(cx);
 }
 
-/// A command whose record holds a preview of its output copies all of it
-/// from its window's Copy output, loading it first.
 #[gpui::test]
 fn a_shortened_commands_copy_output_copies_whole(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
@@ -1081,9 +1033,6 @@ fn a_shortened_commands_copy_output_copies_whole(cx: &mut TestAppContext) {
     thread.shutdown(cx);
 }
 
-/// A selection runs from a reply's text into the page of the visualization
-/// under it, and Copy takes the page as it reads: a line's boxes spaced as
-/// the page spaces them, a table's cells apart by tabs.
 #[gpui::test]
 fn a_selection_runs_from_a_reply_through_a_visualization(cx: &mut TestAppContext) {
     let html = "<p>Build <a href=\"https://example.com\">status</a> <b>green</b></p>\
@@ -1188,11 +1137,6 @@ fn a_computer_use_script_reads_as_its_title_and_shows_what_it_got_back(cx: &mut 
     thread.shutdown(cx);
 }
 
-/// Tcode's own computer-use server reads in the formats it writes: an
-/// observation as the app it saw and how many elements, its outline folded
-/// to that count and its screenshot; a transaction as its steps with the
-/// outcome of each; a wait that timed out says so; a refusal is the
-/// server's message, not its JSON.
 #[gpui::test]
 fn a_desktop_call_reads_as_the_window_it_saw_and_the_steps_it_took(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
@@ -1287,20 +1231,15 @@ fn a_desktop_call_reads_as_the_window_it_saw_and_the_steps_it_took(cx: &mut Test
         assert!(shows(cx, &format!("{tree}-{row}")), "element {row}");
     }
     assert!(!shows(cx, &format!("{tree}-6")));
-    // The text the outline was read from is not printed again, but stays
-    // one click away.
     let raw = format!("tool-text-{observe}-output");
     assert!(!shows(cx, &raw));
     click(cx, &format!("tool-raw-{observe}-toggle"));
     assert!(shows(cx, &raw));
     click(cx, &format!("activity-row-{observe}"));
-    // With nothing to read a structure from, the text shows open.
     click(cx, &format!("activity-row-{roots}"));
     assert!(shows(cx, &format!("tool-text-{roots}-output")));
     assert!(!shows(cx, &format!("tool-raw-{roots}-toggle")));
     click(cx, &format!("activity-row-{roots}"));
-    // A transaction lists its one step; its successor diff is an outline
-    // of the element that changed.
     click(cx, &format!("activity-row-{act}"));
     assert!(shows(cx, &format!("tool-step-{act}-0")));
     assert!(!shows(cx, &format!("tool-step-{act}-1")));
@@ -1318,10 +1257,6 @@ fn a_desktop_call_reads_as_the_window_it_saw_and_the_steps_it_took(cx: &mut Test
     thread.shutdown(cx);
 }
 
-/// The preview browser reads as what the agent did to the page: the URL it
-/// opened, the selector it clicked, the text it typed and where, the keys,
-/// the scroll, the page a snapshot read and how many elements it found;
-/// a screenshot opens on the picture, a failed one on the browser's words.
 #[gpui::test]
 fn a_preview_call_reads_as_what_it_did_to_the_page(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
@@ -1425,8 +1360,6 @@ fn consecutive_computer_calls_share_one_window_with_the_latest_screenshot(cx: &m
     assert!(shows(cx, &format!("activity-row-run-{script}")));
     assert!(shows(cx, "activity-row-thought-after"));
     assert!(shows(cx, "activity-row-command-between"));
-    // Shut, the run tells its latest step and shows the observation's
-    // screenshot, the latest it got.
     assert!(shows(cx, &format!("image-read-{observe}-0")));
     assert!(!shows(cx, &format!("activity-row-{act}")));
     click(cx, &run);
@@ -1436,10 +1369,6 @@ fn consecutive_computer_calls_share_one_window_with_the_latest_screenshot(cx: &m
     thread.shutdown(cx);
 }
 
-/// A call about Tcode's threads reads as what it did to which thread, by
-/// the title the call gave it or the head of its id, and the entries it
-/// names: a refusal by its own words. Opened, every thread and entry it
-/// names is a link.
 #[gpui::test]
 fn a_thread_call_reads_as_what_it_did_to_which_thread(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
@@ -1523,7 +1452,6 @@ fn a_thread_call_reads_as_what_it_did_to_which_thread(cx: &mut TestAppContext) {
     }
 
     thread.open_work_log(outline, cx);
-    // The threads it started stand as cards between the runs.
     thread.open_work_log(refused, cx);
     click(cx, &format!("activity-row-{notify}"));
     for link in 0..2 {
@@ -1533,11 +1461,6 @@ fn a_thread_call_reads_as_what_it_did_to_which_thread(cx: &mut TestAppContext) {
     thread.shutdown(cx);
 }
 
-/// A thread a call started stands as a card in the flow: the task, the
-/// harness and model it runs on, and a press opens it. One of its own says
-/// it started and what it was asked; a subagent carries the bot on its
-/// harness's glyph, names the branch of its worktree, and opens beside its
-/// lead as an agent does. A call that started nothing stays a row (above).
 #[gpui::test]
 fn a_started_thread_stands_as_a_card(cx: &mut TestAppContext) {
     use crate::chat::timeline::thread_card::{Mark, Opens, Standing};

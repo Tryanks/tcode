@@ -1,5 +1,3 @@
-//! `remote.json`: the browser listener's password and the tokens it issued.
-//! Native devices live in `traverse.json`; nothing here is shared with them.
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -13,8 +11,6 @@ use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct AuthStore {
-    /// What a browser records this machine under; unrelated to the
-    /// Traverse `EndpointId`, which no browser ever dials.
     pub host_id: Uuid,
     pub host_name: String,
     #[serde(default)]
@@ -52,7 +48,6 @@ pub(crate) struct Device {
     pub platform: Option<String>,
 }
 
-/// What a client reports about itself while pairing, logging in or saying hello.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DeviceDetails {
     pub name: String,
@@ -94,8 +89,6 @@ impl AuthStore {
         self.password.is_some()
     }
 
-    /// Whether a password is set in `data_dir`, without creating a store
-    /// there.
     pub fn password_configured_at(data_dir: &Path) -> io::Result<bool> {
         match fs::read(data_dir.join("remote.json")) {
             Ok(bytes) => {
@@ -348,7 +341,6 @@ mod tests {
         let root = std::env::temp_dir().join(format!("tcode-refresh-{}", Uuid::new_v4()));
         let mut auth = AuthStore::open(&root, "host").unwrap();
         let token = auth.issue_token("phone-id".into(), phone("Phone")).unwrap();
-        // Removing the file makes any write observable.
         fs::remove_file(root.join("remote.json")).unwrap();
         auth.refresh_device(&token, phone("Phone")).unwrap();
         auth.refresh_device("not-a-token", phone("Intruder"))
@@ -374,8 +366,6 @@ mod tests {
         let root = std::env::temp_dir().join(format!("tcode-auth-write-{}", Uuid::new_v4()));
         let mut auth = AuthStore::open(&root, "host").unwrap();
         let token = auth.issue_token("phone-id".into(), phone("Phone")).unwrap();
-        // A directory in place of the temporary file deterministically fails
-        // save on every platform, without relying on writable-user permissions.
         fs::create_dir(root.join("remote.tmp")).unwrap();
         assert!(
             auth.issue_token("phone-id".into(), phone("Renamed"))
@@ -444,9 +434,6 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
-    /// A store whose hash was written with a single iteration: verification
-    /// uses the count stored with the hash, so the lockout below costs no
-    /// production-strength hashing.
     fn store_with_password(root: &Path, password: &str) -> AuthStore {
         let salt = [7; 16];
         let mut hash = [0; 32];

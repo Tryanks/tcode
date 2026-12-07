@@ -28,19 +28,11 @@ use crate::widgets::checkbox::Checkbox;
 use crate::widgets::progress::Progress;
 use crate::widgets::tooltip::{Tooltip, TooltipTrigger as _};
 
-/// HTML's own limit on `colspan`.
 const MAX_COLSPAN: usize = 1000;
-/// The most columns a table is laid out in.
 const MAX_COLUMNS: usize = 256;
-/// The most boxes the text of a page's lines is cut into, a box for a word.
-/// Past it a text is one box, which wraps inside itself and not around the
-/// boxes beside it.
 const MAX_WORDS: usize = 20_000;
-/// The most cells whose widths are measured for a page: each is laid out
-/// once more than it is drawn.
 const MAX_MEASURED: usize = 4000;
 
-/// A picture a frame had no drawing of.
 pub(crate) enum Wanted {
     Svg {
         node: NodeId,
@@ -53,13 +45,10 @@ pub(crate) enum Wanted {
     },
 }
 
-/// What a frame's elements need of the state once they are built.
 #[derive(Default)]
 pub(crate) struct Frame {
     pub(crate) wanted: Vec<Wanted>,
-    /// Every drawing the frame shows or waits for.
     pub(crate) used: HashSet<RasterKey>,
-    /// The text the frame draws.
     pub(crate) text: PageText,
 }
 
@@ -71,13 +60,11 @@ struct RenderCtx<'a> {
     viewport_width: f32,
     frame: Frame,
     text: TextSink,
-    /// The next box built fills the height of the grid area it is put in.
     stretch: bool,
     /// The next box built is in a column that does not stretch it across,
     /// where GPUI makes it as wide as what it holds: it is no wider than
     /// the column.
     capped: bool,
-    /// The boxes the text of lines has been cut into, of [`MAX_WORDS`].
     words: usize,
 }
 
@@ -116,7 +103,6 @@ pub(crate) fn render_document(
     (root.into_any_element(), ctx.frame)
 }
 
-/// What the visual was written with and is drawn without, said under it.
 fn left_out_notes(state: &HtmlState, computed: &Computed, cx: &App) -> Vec<AnyElement> {
     let notes = [
         (
@@ -210,7 +196,6 @@ fn render_children(
         match &ctx.doc.nodes[cid].kind {
             NodeKind::Text(t) => {
                 if is_flex_or_grid {
-                    // White space around the text of an item is not part of it.
                     let normalized = normalize_text(t, parent_style.white_space);
                     let text = normalized.trim();
                     if !text.is_empty() {
@@ -301,7 +286,6 @@ fn narrows(doc: &Document, computed: &Computed, id: NodeId, style: &ComputedStyl
         })
 }
 
-/// Whether the element at `id` holds any text that is drawn.
 fn has_text(doc: &Document, id: NodeId) -> bool {
     doc.nodes[id]
         .children
@@ -396,7 +380,6 @@ fn render_element(
 ) -> Option<AnyElement> {
     let stretch = std::mem::take(&mut ctx.stretch);
     let capped = std::mem::take(&mut ctx.capped);
-    // Specialized semantic & media elements.
     match el.tag.as_str() {
         "svg" => return render_svg_element(node_id, el, style, ctx, cx),
         "img" => return render_img_element(node_id, el, style, ctx, cx),
@@ -411,7 +394,6 @@ fn render_element(
         _ => {}
     }
 
-    // Non-uniform CSS Grid track lists (e.g. `160px 1fr` or `1fr 2fr`).
     if matches!(style.display, DisplayKind::Grid | DisplayKind::InlineGrid)
         && let Some(GridColumns::Tracks(tracks)) = &style.grid_columns
     {
@@ -433,8 +415,6 @@ fn render_element(
     if matches!(style.grid_columns, Some(GridColumns::AutoFit { .. }))
         && let Some(columns) = &mut container.style().grid_cols
     {
-        // `auto-fit` leaves no empty column: a row of three items is three
-        // columns wide however many would fit.
         let items = ctx.doc.nodes[node_id]
             .children
             .iter()
@@ -466,24 +446,20 @@ fn render_element(
         _ => None,
     };
 
-    if matches!(el.tag.as_str(), "ul" | "ol") && style.list_style == ListStyleType::None {
-        // Collapse UA list indentation when author explicitly disables bullets without setting padding.
-        if el
+    if matches!(el.tag.as_str(), "ul" | "ol")
+        && style.list_style == ListStyleType::None
+        && el
             .inline_style
             .as_deref()
             .is_none_or(|s| !s.contains("padding"))
-        {
-            container.style().padding.left = Some(DefiniteLength::Absolute(px(0.0).into()));
-        }
+    {
+        container.style().padding.left = Some(DefiniteLength::Absolute(px(0.0).into()));
     }
 
     let mut children = decorations(style);
     if let Some(before) = ctx.computed.before(node_id) {
         children.push(render_pseudo(before, ctx));
     }
-    // What the box holds is laid out in the width left inside its padding
-    // and border, which is what a nested grid counts its columns from and a
-    // nested picture is fitted to.
     let outer_width = ctx.viewport_width;
     ctx.viewport_width = (outer_width - horizontal_chrome(style, outer_width)).max(120.0);
     children.extend(render_children(
@@ -517,8 +493,6 @@ fn render_element(
             .children(children)
             .into_any_element(),
         (true, true) => {
-            // An area scrolls one way: the box scrolls down, and a strip
-            // inside it, laid out as the box is, scrolls sideways.
             let mut strip = div().id(("html-scroll-x", node_id)).w_full().min_w_0();
             style.apply_flow_to(strip.style(), ctx.viewport_width);
             container
@@ -633,7 +607,6 @@ fn render_link_element(
         .relative()
         .cursor_pointer()
         .on_click(move |_, _, cx| {
-            // A drag that selected the link's text ends on it too.
             if document
                 .as_ref()
                 .is_some_and(|document| document.read(cx).has_selection())
@@ -647,9 +620,6 @@ fn render_link_element(
         .into_any_element()
 }
 
-/// The address a link opens, when it is one a browser or a mail client
-/// opens. A visual is written by a model: it does not get to open a file, a
-/// thread or another application's scheme on the user's machine.
 fn safe_href(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     let lower = trimmed.to_ascii_lowercase();
@@ -693,8 +663,6 @@ fn render_meter(
     render_bar(node_id, (value - min) / (max - min), style, fill, ctx)
 }
 
-/// A `<progress>` or `<meter>`: Tcode's progress bar, as wide as the element
-/// is styled and filled with its `color` when it sets one.
 fn render_bar(
     node_id: NodeId,
     ratio: f32,
@@ -940,7 +908,6 @@ fn render_track_grid(
     if filled > 0 {
         outer = outer.child(room.close(row, filled));
     }
-    // What the grid positions itself is no item of it.
     for &cid in &ctx.doc.nodes[node_id].children {
         if let NodeKind::Element(el) = &ctx.doc.nodes[cid].kind
             && let Some(child) = ctx.computed.shown(cid)
@@ -960,18 +927,14 @@ fn make_track_row(style: &ComputedStyle) -> gpui::Div {
     row
 }
 
-/// The room each track of a grid has in every one of its rows.
 struct TrackRoom<'a> {
     tracks: &'a [GridTrack],
-    /// The width of each track's widest item, for the `auto` tracks.
     measured: Option<&'a [f32]>,
-    /// Some track takes a share of what is left; else the `auto` tracks do.
     shares: bool,
     gap: f32,
 }
 
 impl TrackRoom<'_> {
-    /// Give `cell` the room of the `span` tracks from `start`.
     fn apply(&self, cell: &mut gpui::StyleRefinement, start: usize, span: usize) {
         let end = (start + span).min(self.tracks.len());
         let slice = &self.tracks[start.min(end)..end];
@@ -1010,8 +973,6 @@ impl TrackRoom<'_> {
         }
     }
 
-    /// `row`, which has items in its first `filled` tracks, with the room of
-    /// the tracks it has none in left empty.
     fn close(&self, mut row: gpui::Div, filled: usize) -> gpui::Div {
         for start in filled..self.tracks.len() {
             let mut cell = div().min_w_0();
@@ -1022,8 +983,6 @@ impl TrackRoom<'_> {
     }
 }
 
-/// The rows of a table: each with its style, whether it is of the head, and
-/// its cells with the column each starts in and how many it spans.
 struct TableRows<'a> {
     caption: Option<NodeId>,
     rows: Vec<TableRow<'a>>,
@@ -1086,17 +1045,11 @@ fn table_rows<'a>(doc: &Document, computed: &'a Computed, node_id: NodeId) -> Ta
     table
 }
 
-/// The room a column of a table has in every row.
 #[derive(Clone, Copy)]
 enum ColumnRoom {
-    /// The width a cell of the column names, in pixels.
     Pixels(f32),
-    /// The share of the table a cell of the column names.
     Share(f32),
-    /// The width of the column's widest cell, which it gives and takes of
-    /// what the table has over or under in that measure.
     Content(f32),
-    /// An equal part of what is left.
     Even,
 }
 
@@ -1238,7 +1191,6 @@ fn render_table(
         row_div.style().display = Some(gpui::Display::Flex);
         row_div.style().flex_direction = Some(gpui::FlexDirection::Row);
 
-        // Subtle default row divider if author did not explicitly clear borders.
         if row.style.border_bottom_w.is_none() && (row.head || row_idx + 1 < row_count) {
             row_div = row_div
                 .border_b_1()
@@ -1296,7 +1248,6 @@ pub(crate) fn measure(
         let (Some(el), Some(style)) = (doc.element(node_id), computed.shown(node_id)) else {
             continue;
         };
-        // Each item to measure, with its column and whether it is a cell.
         let (count, items): (usize, Vec<(NodeId, usize, bool)>) = if el.tag == "table" {
             let parts = table_rows(doc, computed, node_id);
             let cells = parts
@@ -1369,8 +1320,6 @@ pub(crate) fn measure(
                 window,
                 cx,
             );
-            // A width in whole pixels and one over: a line as wide as its
-            // box to a fraction wraps.
             let natural = f32::from(natural.width).ceil() + 1.0;
             widths[column] = widths[column].max(natural);
             if computed
@@ -1384,12 +1333,6 @@ pub(crate) fn measure(
     }
 }
 
-/// Render a contiguous run of inline nodes.
-///
-/// Pure text + styled spans (`strong`, `em`, `span`, `mark`, `small`, `br`, etc.)
-/// flatten into one native `StyledText` for crisp wrapping and baseline alignment.
-/// Mixed runs that contain inline boxes (badges, pills, `<svg>`, links, `<progress>`)
-/// render in a wrapping flex flow.
 fn render_inline_run(
     nodes: &[NodeId],
     parent_style: &ComputedStyle,
@@ -1462,13 +1405,9 @@ fn render_inline_run(
 
 /// The boxes of a line as it is built, in order.
 struct InlineFlow<'a> {
-    /// The style of the block the line is in.
     block: &'a ComputedStyle,
     items: Vec<AnyElement>,
-    /// White space stands between the last box and the next, in text of this
-    /// style and background.
     space: Option<(&'a ComputedStyle, Option<Hsla>)>,
-    /// Nothing is on the line yet.
     fresh: bool,
 }
 
@@ -1528,7 +1467,6 @@ impl<'a> InlineFlow<'a> {
                 }
             }
             match style.white_space {
-                // A line of `pre` is one box, its spaces as written.
                 WhiteSpaceMode::Pre | WhiteSpaceMode::NoWrap => {
                     if !line.trim().is_empty() || (kept && !line.is_empty()) {
                         let line = if kept {
@@ -1650,7 +1588,6 @@ impl<'a> InlineFlow<'a> {
     }
 
     fn line_break(&mut self, ctx: &mut RenderCtx<'_>) {
-        // A line with nothing on it is still a line.
         let height = if self.fresh {
             line_height(self.block)
         } else {
@@ -1663,9 +1600,6 @@ impl<'a> InlineFlow<'a> {
         self.fresh = true;
     }
 
-    /// A box on the line, where the line's text puts it: the row sets every
-    /// box on its bottom edge, and a box whose own baseline is not as far
-    /// above that edge as the line's is drawn that much higher.
     fn on_line(
         &self,
         rendered: AnyElement,
@@ -1673,8 +1607,6 @@ impl<'a> InlineFlow<'a> {
         style: &ComputedStyle,
         ctx: &RenderCtx<'_>,
     ) -> AnyElement {
-        // A box as wide as a share of its line is given that width by the
-        // line, which a box around it would come between.
         if matches!(
             style.width,
             Some(Length::Definite(DefiniteLength::Fraction(_)))
@@ -1720,7 +1652,6 @@ impl<'a> InlineFlow<'a> {
     }
 }
 
-/// The height of a line of `style`'s text.
 fn line_height(style: &ComputedStyle) -> f32 {
     match style.line_height {
         Some(DefiniteLength::Fraction(share)) => share * style.font_size,
@@ -1747,7 +1678,6 @@ fn flows_as_text(
         && ctx.computed.after(nid).is_none()
 }
 
-/// Whether `c` closes a phrase, so that no line begins with it.
 fn closes_phrase(c: char) -> bool {
     matches!(
         c,
@@ -1850,7 +1780,6 @@ fn can_flatten_inline(nodes: &[NodeId], parent_style: &ComputedStyle, ctx: &Rend
                 if !style.display.is_pure_inline() || style.has_inline_box() {
                     return false;
                 }
-                // One run of text has one background shape: its lines'.
                 if style.background.is_some() && style.radius_tl.is_some() {
                     return false;
                 }
@@ -1871,8 +1800,6 @@ fn can_flatten_inline(nodes: &[NodeId], parent_style: &ComputedStyle, ctx: &Rend
     true
 }
 
-/// The text of an inline run and the ranges of it styled apart from `base`,
-/// the style the run's own box is drawn in.
 struct InlineRun<'a, 'c> {
     base: &'a ComputedStyle,
     ctx: &'a RenderCtx<'c>,
@@ -1897,7 +1824,6 @@ impl InlineRun<'_, '_> {
                     let norm = normalize_text(t, style.white_space);
                     let transformed = apply_text_transform(&norm, style.text_transform);
                     let start = out.len();
-                    // Collapse duplicate boundary space across adjacent inline nodes in normal mode.
                     if matches!(
                         style.white_space,
                         WhiteSpaceMode::Normal | WhiteSpaceMode::NoWrap
@@ -2004,7 +1930,6 @@ fn render_svg_element(
     })
 }
 
-/// What stands where a picture could not be drawn: the reason.
 fn picture_failed(reason: &str, cx: &App) -> AnyElement {
     div()
         .p_2()
@@ -2101,7 +2026,6 @@ fn render_raster_box(
     maybe_center_media(element, style)
 }
 
-/// The width a box's left and right padding and border take of `width`.
 fn horizontal_chrome(style: &ComputedStyle, width: f32) -> f32 {
     let padding = |length: Option<DefiniteLength>| match length {
         Some(DefiniteLength::Absolute(gpui::AbsoluteLength::Pixels(pixels))) => f32::from(pixels),
@@ -2218,7 +2142,6 @@ fn text_box(text: &str, font_size: f32) -> gpui::Div {
     div().min_w(px(longest * font_size))
 }
 
-/// Whether `text` has anywhere a line may break in it.
 fn can_wrap(text: &str) -> bool {
     text.trim().chars().any(|c| c.is_whitespace() || is_cjk(c))
 }

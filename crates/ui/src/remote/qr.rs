@@ -6,7 +6,6 @@ use qrcode::render::svg;
 
 use crate::theme::ActiveTheme as _;
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// A link's QR next to the text about it. Compact stacks the QR over the
@@ -85,7 +84,6 @@ pub(super) fn qr_element(payload: &str, compact: bool, cx: &App) -> Option<AnyEl
             .p(px(crate::material::CARD_INSET))
             .rounded(crate::material::radius_card(cx))
             .bg(gpui::white())
-            // On a light card the white would not show where the code ends.
             .border_1()
             .border_color(cx.theme().border)
             .child(graphic)

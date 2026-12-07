@@ -172,7 +172,6 @@ fn steered_notices_render_as_the_hosts_not_bubbles(cx: &mut TestAppContext) {
         "the pending message is not marked"
     );
 
-    // The request the parent's model was sent is shown whole on demand.
     let body = "callback-card-body-orchestrate-callback-request-0";
     assert!(cx.debug_bounds(body).is_none());
     let toggle = cx
@@ -186,9 +185,6 @@ fn steered_notices_render_as_the_hosts_not_bubbles(cx: &mut TestAppContext) {
     );
 }
 
-/// A running command's panel watches the host's screen at the panel's
-/// width, over one subscription per width that growth keeps and that
-/// collapsing the panel or leaving the thread releases.
 #[gpui::test]
 fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed(cx: &mut TestAppContext) {
     use gpui::{VisualTestContext, px, size};
@@ -196,7 +192,6 @@ fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed(cx: &mut
 
     let mut threads = seed_two_threads(cx, Timeline::default(), Timeline::default());
     cx.update(|cx| cx.set_reduce_motion(true));
-    // A provider runs the command, and its output grows.
     let turn = scripted_turn(
         &threads.scripts,
         &mut threads.driver,
@@ -286,7 +281,6 @@ fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed(cx: &mut
         |cx: &mut VisualTestContext, what: &str, ready: &dyn Fn(&mut VisualTestContext) -> bool| {
             driver.settle_until(cx, what, ready);
         };
-    // Open the command, as a reader would.
     settle(cx, "the command row", &|cx| {
         cx.debug_bounds("activity-row-run").is_some()
     });
@@ -383,7 +377,6 @@ fn the_rewind_panel_offers_exactly_the_harness_rewind_modes(cx: &mut TestAppCont
             at_turn(entry("user-1", user_item("second")), 1),
             at_turn(entry("assistant-1", assistant("Two.")), 1),
         ]);
-        // A preview the panel asks for starts a scripted provider.
         let (workspace_store, window_state, session_id, _driver, _scripted) =
             seed_chat_scripted(cx, log_of(&timeline), false, Some(provider), true);
         let (_view, window) =
@@ -391,11 +384,9 @@ fn the_rewind_panel_offers_exactly_the_harness_rewind_modes(cx: &mut TestAppCont
                 ChatView::new(workspace_store, window_state, Some(session_id), window, cx)
             });
         let window: &mut VisualTestContext = window;
-        // The preview's spinner turns while the Harness is asked.
         window.update(|_, cx| cx.set_reduce_motion(true));
         window.simulate_resize(size(px(1_024.), px(700.)));
         draw_settled(window);
-        // The bubble's actions show while the pointer is over it.
         let bubble = window
             .debug_bounds(["user-bubble-user-0", "user-bubble-user-1"][turn])
             .expect("the user bubble is drawn");
@@ -468,7 +459,6 @@ fn the_rewind_panel_drops_file_scopes_the_preview_finds_nothing_for(cx: &mut Tes
                 ChatView::new(store.clone(), window_state, Some(session_id), window, cx)
             });
         let window: &mut VisualTestContext = window;
-        // The preview's spinner turns while the Harness is asked.
         window.update(|_, cx| cx.set_reduce_motion(true));
         window.simulate_resize(size(px(1_024.), px(700.)));
         draw_settled(window);
@@ -522,8 +512,6 @@ fn the_rewind_panel_drops_file_scopes_the_preview_finds_nothing_for(cx: &mut Tes
             })
             .collect()
         };
-        // The spinner is the selected scope's preview alone; the scopes
-        // offered settle once the other scope's answer lands as well.
         driver.settle_until(window, "the previews' answers", |window| {
             window.debug_bounds("rewind-preview-checking").is_none() && shown(window) == offered
         });
@@ -535,9 +523,6 @@ fn the_rewind_panel_drops_file_scopes_the_preview_finds_nothing_for(cx: &mut Tes
     }
 }
 
-/// A plan the agent waits on is decided on its block, not in the
-/// composer: a choice there answers with that option. Words sent from
-/// the composer while one waits answer it instead, as feedback.
 #[gpui::test]
 fn a_plan_is_decided_on_its_block_and_answered_in_words_from_the_composer(cx: &mut TestAppContext) {
     use gpui::{Modifiers, VisualTestContext, px, size};
@@ -663,9 +648,6 @@ fn a_plan_is_decided_on_its_block_and_answered_in_words_from_the_composer(cx: &m
     );
 }
 
-/// A `tcode_control` child's approval and question are answered on its
-/// lead's cards for the callbacks, with what its harness offered, and each
-/// card then records how it was answered and offers nothing more.
 #[gpui::test]
 fn a_childs_requests_are_answered_on_its_leads_cards(cx: &mut TestAppContext) {
     use gpui::{Modifiers, VisualTestContext, px, size};
@@ -700,7 +682,6 @@ fn a_childs_requests_are_answered_on_its_leads_cards(cx: &mut TestAppContext) {
         agent::ProviderKind::ClaudeCode,
         cx,
     );
-    // The child runs where a client opened it.
     store.update(cx, |store, cx| store.open_thread(&child.id, cx));
     driver.wait_until(cx, "the child's status", |cx| {
         store.read_with(cx, |store, cx| {
@@ -754,7 +735,6 @@ fn a_childs_requests_are_answered_on_its_leads_cards(cx: &mut TestAppContext) {
     });
     let cx: &mut VisualTestContext = cx;
     cx.simulate_resize(size(px(1_024.), px(800.)));
-    // The key of the lead's `nth` callback card.
     let callback = |nth: usize, cx: &mut VisualTestContext| -> Option<&'static str> {
         store
             .read_with(cx, |store, cx| {
@@ -914,7 +894,6 @@ fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
         }
         let (store, window_state, session_id, mut driver, scripted) =
             seed_chat_scripted(cx, log_of(&timeline), false, Some(provider), running);
-        // The second turn runs: the user sent it and the provider answers.
         let mut user = "user-1".to_owned();
         if let Some((commands, events)) = &scripted {
             driver.command(
@@ -1134,7 +1113,6 @@ fn a_rewind_divider_offers_what_its_harness_keeps(cx: &mut TestAppContext) {
         let window: &mut VisualTestContext = window;
         window.simulate_resize(size(px(1_024.), px(700.)));
         draw_settled(window);
-        // The divider the client folded from the host's records.
         let divider = workspace_store
             .read_with(window, |store, cx| {
                 store.with_timeline_for(
@@ -1179,10 +1157,6 @@ fn a_rewind_divider_offers_what_its_harness_keeps(cx: &mut TestAppContext) {
         );
     }
 
-    /// A command still running in an earlier folded Work Log keeps a running
-    /// indicator on its collapsed header and appears below the turn's working
-    /// indicator; clicking it opens that Work Log and reveals the command, and
-    /// completing it clears both indicators.
     #[gpui::test]
     fn an_earlier_running_command_stays_visible_after_interim_prose_and_opens_on_click(
         cx: &mut TestAppContext,

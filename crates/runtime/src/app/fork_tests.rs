@@ -17,7 +17,6 @@ fn host(store: &TestStore, cx: &mut TestAppContext) -> TestEntity {
     cx.new_entity(TestClientState::new((**store).clone()))
 }
 
-/// A thread `id` of `provider`, persisted and resident.
 fn install(state: &mut AppState, id: &str, provider: ProviderKind, cwd: PathBuf, cx: &mut HostCx) {
     let mut meta = SessionMeta::new(provider, cwd, None);
     meta.id = id.into();
@@ -87,7 +86,6 @@ fn rewound(checkpoint: &str, later_history: agent::LaterHistory, undo: Option<&s
     }
 }
 
-/// The client's message, as it comes off the wire, and the host's answer.
 fn send(
     state: &TestEntity,
     cx: &mut TestAppContext,
@@ -109,7 +107,6 @@ fn fork_at(id: &str, turn: usize, checkpoint: &str) -> Value {
     }})
 }
 
-/// The thread a fork answers with.
 fn forked(response: Result<CommandResponse, ProtocolError>) -> String {
     match response {
         Ok(CommandResponse::SessionId(Some(id))) => id,
@@ -153,11 +150,6 @@ fn settled(cx: &mut TestAppContext, id: &str) {
     cx.run_until_parked();
 }
 
-/// Through a turn: the new thread holds exactly the turns through it, its
-/// answer included, with nothing for a composer; the source, with a turn
-/// running in it, is as it was; the Harness makes the fork at the first send,
-/// from the next prompt's restore point; and the thread says where it came
-/// from.
 #[test]
 fn a_fork_through_a_turn_holds_it_and_what_came_before_and_leaves_the_source_alone() {
     let cx = &mut TestAppContext::default();
@@ -238,10 +230,6 @@ fn a_fork_through_a_turn_holds_it_and_what_came_before_and_leaves_the_source_alo
     drop(events);
 }
 
-/// Where a fork is refused: a restore point other than the client saw, a
-/// Harness that has no fork through a turn, a turn still running, a turn
-/// whose next prompt has no restore point yet, and a last turn with a prompt
-/// on its way to the Harness.
 #[test]
 fn a_fork_through_a_turn_goes_only_where_the_harness_can() {
     #[derive(Clone, Copy)]
@@ -409,9 +397,6 @@ fn a_fork_after_a_rewind_holds_what_the_rewind_left() {
     }
 }
 
-/// A forked thread that has not started yet stands at the point it was made
-/// from: forking it again, whole or through its last turn, starts from there,
-/// not from the end of the session both resume.
 #[test]
 fn a_fork_of_a_fork_not_started_keeps_its_point() {
     let cx = &mut TestAppContext::default();
@@ -564,12 +549,6 @@ fn a_rewind_that_left_no_branch_opens_nothing() {
     }
 }
 
-/// Two rewinds with nothing sent between them: the log of the later branch
-/// ends on the earlier divider with its return still open. That return would
-/// move the branch's thread into a session that belongs to no thread, so it
-/// closes and the earlier branch opens like any other: as one thread, found
-/// again however it is asked for. A branch not started yet is not on its
-/// session yet, so nothing forks from it.
 #[test]
 fn a_branch_opened_after_two_rewinds_cannot_return_to_the_earlier_one() {
     const EARLIER: &str = "/sessions/earlier.jsonl";
@@ -653,10 +632,6 @@ fn a_branch_opened_after_two_rewinds_cannot_return_to_the_earlier_one() {
     );
 }
 
-/// A branch thread that rewinds and sends goes on in a session of its own,
-/// so the branch it was opened on is no longer its: the source's divider and
-/// its own both open that branch again, as one thread, which neither asks
-/// for twice.
 #[test]
 fn the_branch_a_branch_thread_left_opens_again_as_a_thread_of_its_own() {
     const LEFT: &str = "/sessions/left.jsonl";
@@ -749,9 +724,6 @@ fn the_branch_a_branch_thread_left_opens_again_as_a_thread_of_its_own() {
     );
 }
 
-/// Work the source left running in the background has no process in a fork:
-/// the fork ends it as interrupted, whichever way it was made, and the
-/// source's item and log stay as they were.
 #[test]
 fn background_work_open_at_a_fork_point_ends_as_interrupted_in_the_fork() {
     fn status(session: &ActiveSession) -> (ItemStatus, bool) {

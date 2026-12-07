@@ -1,7 +1,5 @@
 use super::*;
 
-/// The call that started `agent` on `host-b` as a subagent of the thread it
-/// is in, as the lead's harness reports it once it answered.
 const START: &str = "start-on-b";
 
 fn started_on_b() -> Vec<tcode_core::session::StoredEvent> {
@@ -51,12 +49,6 @@ fn started_on_b() -> Vec<tcode_core::session::StoredEvent> {
     ]
 }
 
-/// A subagent a lead started on another machine of its group is that
-/// machine's thread: while the window is linked to that machine it stands as
-/// that machine's store says, whatever the lead's host last heard; once that
-/// link is down it stands as out of reach, not as failed, since its machine
-/// may still be running it, and its card in the lead says so on a line of
-/// its own.
 #[gpui::test]
 fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
     cx: &mut TestAppContext,
@@ -86,7 +78,6 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
         meta.title = id.into();
         meta
     };
-    // The lead's host last heard its agent running.
     let mut lead = thread("lead");
     lead.remote_children = vec![RemoteChild {
         machine: "host-b".into(),
@@ -111,8 +102,6 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
         )
     };
     send_events(&hosts[&key_a].host, vec![index(vec![lead])]);
-    // Its own machine has it at rest: its turn ended, and says so as the host
-    // does for a thread with a lead.
     let at_rest = |execution| {
         let mut summary = tcode_protocol::IndexSummary::default();
         summary.activity.insert(

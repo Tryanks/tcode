@@ -1,6 +1,3 @@
-//! Where a Bitbucket Cloud repository lives: a workspace and a repository slug on
-//! bitbucket.org.
-
 use super::api::HOST;
 use crate::forge::Repository;
 use tcode_core::pull_request::PullRequestKey;
@@ -14,7 +11,6 @@ fn component(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 
-/// `workspace/slug`, lowercased as keys hold it.
 pub(super) fn repository(path: &[&str]) -> Option<Repository> {
     let [workspace, slug] = path else {
         return None;
@@ -61,7 +57,6 @@ pub(super) fn pull_request_url(value: &str) -> Option<(PullRequestKey, String)> 
     Some((key, url))
 }
 
-/// A repository named as `workspace/slug`, `bitbucket.org/workspace/slug`, or its web URL.
 pub(super) fn selector(value: &str) -> Option<Repository> {
     let value = value.trim().trim_end_matches('/');
     let value = value
@@ -75,8 +70,6 @@ pub(super) fn selector(value: &str) -> Option<Repository> {
     }
 }
 
-/// The repository a remote URL names on bitbucket.org: HTTPS, with or without a user, or SSH
-/// in either form.
 pub(super) fn remote(value: &str) -> Option<Repository> {
     let value = value.trim();
     let (host, path) = if let Some(rest) = value
@@ -106,9 +99,6 @@ pub(super) fn resolve(checkout: &crate::forge::Checkout<'_>) -> Option<Repositor
 mod tests {
     use super::*;
 
-    /// A pull request's URL names its repository on bitbucket.org whatever page of it is open;
-    /// a remote names the same repository over HTTPS, with Bitbucket's user prefix, or SSH; no
-    /// other host is Bitbucket's.
     #[test]
     fn urls_and_remotes_name_the_repository_on_bitbucket_org() {
         let (key, url) = pull_request_url(

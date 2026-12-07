@@ -37,8 +37,6 @@ const BUNDLED: &str = include_str!("claude_model_manifest.json");
 /// Only manifest version 1 is understood; `version` gates breaking changes.
 const SUPPORTED_VERSION: u64 = 1;
 
-/// The manifest calls the reasoning selector `effort`; everything in tcode
-/// keys on `reasoningEffort`. Translated once here, at the boundary.
 fn option_id(id: &str) -> &str {
     match id {
         "effort" => crate::EFFORT_OPTION_ID,
@@ -46,7 +44,6 @@ fn option_id(id: &str) -> &str {
     }
 }
 
-/// What the manifest's option `id` is.
 fn option_role(id: &str) -> crate::OptionRole {
     match id {
         "effort" => crate::OptionRole::Effort,
@@ -142,11 +139,8 @@ struct ProfileAdapterFile {
 #[derive(Deserialize, Default, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ClaudeCodeProfile {
-    /// Effort selection → `--effort` value; `None` means no flag at all.
     #[serde(default)]
     effort_map: HashMap<String, Option<String>>,
-    /// Option id → option value → suffix appended to the model slug
-    /// (`contextWindow` / `1m` / `[1m]`).
     #[serde(default)]
     model_suffixes: HashMap<String, HashMap<String, String>>,
     /// Context window option value → token count.
@@ -204,8 +198,6 @@ impl CatalogModel {
             && self.max_version_exclusive.is_none_or(|max| version < max)
     }
 
-    /// The `--effort` value for an accepted effort selection: the profile's
-    /// `effortMap` entry when present (`None` = no flag), else passthrough.
     pub(crate) fn cli_effort(&self, effort: &str) -> Option<String> {
         match self.runtime.effort_map.get(effort) {
             Some(mapped) => mapped.clone(),
@@ -224,7 +216,6 @@ impl CatalogModel {
         })
     }
 
-    /// Tokens of the window the bare slug opens with no selection.
     pub(crate) fn default_context_window(&self) -> Option<u64> {
         self.runtime.fixed_context_window_tokens.or_else(|| {
             match self.default_select("contextWindow")? {
@@ -234,7 +225,6 @@ impl CatalogModel {
         })
     }
 
-    /// The largest window this model can run with.
     pub(crate) fn largest_context_window(&self) -> Option<u64> {
         self.runtime
             .fixed_context_window_tokens
@@ -371,9 +361,6 @@ const AUTO_COMPACT_MINIMUM: u64 = 100_000;
 /// model near 400k, or the size `/autocompact` saved.
 pub(crate) const AUTO_WINDOW: &str = "auto";
 
-/// Make [`AUTO_WINDOW`] the default of a selector whose default sends no
-/// window, which is one whose default is the model's largest: naming that
-/// size as the default would claim a window the CLI may not run at.
 fn offer_auto_window(options: &mut [OptionDescriptor], runtime: &ClaudeCodeProfile) {
     let Some(OptionDescriptor::Select {
         options,
@@ -460,7 +447,6 @@ fn catalog_model(
         None => &no_profile,
     };
     let mut runtime = profile.adapter.claude_code.clone().unwrap_or_default();
-    // An effort without a name, or mapped to an empty flag, has no `--effort`.
     runtime.effort_map.retain(|effort, mapped| {
         non_empty(effort).is_some()
             && mapped
@@ -607,8 +593,6 @@ impl ClaudeCatalog {
             .collect()
     }
 
-    /// The selected context window in tokens, else the model's default (200k
-    /// when the manifest says nothing about it).
     pub(crate) fn resolved_context_window(
         &self,
         model_id: &str,
@@ -627,11 +611,8 @@ fn bundled() -> ClaudeCatalog {
     ClaudeCatalog::from_json(BUNDLED).expect("bundled Claude model manifest is valid")
 }
 
-/// In-memory manifest and when it was fetched.
 pub(crate) struct ManifestState {
     catalog: Arc<ClaudeCatalog>,
-    /// Wall-clock millis of the fetch that produced `catalog`; `None` for the
-    /// bundle. Persisted with the disk cache.
     fetched_at_ms: Option<u64>,
     /// Why Tcode's own cache of the manifest could not be read or written.
     cache_error: Option<String>,
@@ -653,8 +634,6 @@ pub(crate) fn current() -> Arc<ClaudeCatalog> {
     with_state(|state| state.catalog.clone())
 }
 
-/// What of the catalog in effect could not be read: the entries its
-/// manifest left out, and Tcode's cache of it.
 pub(crate) fn problems() -> Vec<String> {
     with_state(|state| {
         let mut problems = state.catalog.skipped.clone();
@@ -689,7 +668,6 @@ mod refresh {
 
     use super::{ClaudeCatalog, ManifestState, with_state};
 
-    /// Every maintained copy of the manifest; the newest by `updatedAt` wins.
     const MANIFEST_SOURCES: [(&str, &str); 2] = [
         (
             "t3code",
@@ -706,7 +684,6 @@ mod refresh {
     const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
     const MAX_RESPONSE_BYTES: u64 = 1024 * 1024;
 
-    /// On-disk shape of the last good remote manifest.
     #[derive(Serialize, Deserialize)]
     #[serde(rename_all = "camelCase")]
     pub(super) struct CacheFile {
@@ -759,18 +736,11 @@ mod refresh {
             }
         }
 
-        /// Whether a refresh fetches: the copy in effect is the bundle, or
-        /// was fetched [`TTL_MS`] or more from `now_ms`.
         fn fetch_due(&self, now_ms: u64) -> bool {
             self.fetched_at_ms
                 .is_none_or(|at| now_ms.abs_diff(at) >= TTL_MS)
         }
 
-        /// Adopt a fetched manifest when it is at least as new by `updatedAt`
-        /// as the catalog in effect; returns the adopted manifest. An
-        /// undecodable or invalid body leaves the catalog in place and is an
-        /// error. A valid but older manifest is `Ok(None)`: not adopted, but
-        /// it still counts as a fetch, so the next is a TTL later.
         pub(crate) fn install(
             &mut self,
             now_ms: u64,
@@ -798,8 +768,6 @@ mod refresh {
             request = request.header("If-None-Match", etag);
         }
         let response = request.call().map_err(|error| format!("{url}: {error}"))?;
-        // A 304 can retain Content-Encoding despite having no response body.
-        // Do not pass it through the decompressor.
         if response.status() == 304 {
             let (_, body) = cached.ok_or("304 without a cached manifest")?;
             return with_state(|state| state.install(now, &body));
@@ -1122,7 +1090,6 @@ mod tests {
                 permissive: None,
             }
         );
-        // A fixed window still gets a selector, defaulting to the CLI's own.
         assert_eq!(
             catalog.model("test-fixed").unwrap().spec.options[2],
             OptionDescriptor::Select {
@@ -1161,13 +1128,10 @@ mod tests {
                 minimum: Some(AUTO_COMPACT_MINIMUM),
             }
         );
-        // No window data at all offers no selector.
         assert_eq!(catalog.model("test-plain").unwrap().spec.options.len(), 1);
-        // Lookups tolerate whitespace and a context suffix.
         assert!(catalog.model(" test-plain ").is_some());
         assert!(catalog.model("test-narrow[1m]").is_some());
         assert!(catalog.model("test-missing").is_none());
-        // Aliases resolve case-insensitively to the canonical slug.
         assert_eq!(catalog.model("WIDE").unwrap().spec.id, "test-wide");
         assert_eq!(
             catalog.model("test-wide.0[1m]").unwrap().spec.id,
@@ -1186,7 +1150,6 @@ mod tests {
                 .map(|model| model.id)
                 .collect()
         };
-        // minVersion is inclusive; maxVersionExclusive is not.
         assert_eq!(
             ids(Some((2, 1, 256))),
             ["test-fixed", "test-narrow", "test-plain"]
@@ -1308,8 +1271,6 @@ mod tests {
 
         #[test]
         fn the_newest_manifest_wins_whatever_its_source() {
-            // The test catalog (the bundle) is dated 2030; a remote copy from
-            // 2029 is a valid manifest that predates it.
             let mut state = fresh_state();
             let stale = manifest_with("2029-12-31T23:59:59Z", "test-stale");
             let adopted = state.install(3_000, stale.to_string().as_bytes()).unwrap();
@@ -1317,7 +1278,6 @@ mod tests {
             assert_eq!(model_ids(&state)[0], "test-wide");
             assert_eq!(state.fetched_at_ms, Some(3_000), "still paced by the TTL");
 
-            // Same date as the current catalog: adopted.
             let same = manifest_with("2030-01-01T00:00:00Z", "test-same");
             assert!(
                 state
@@ -1382,21 +1342,18 @@ mod tests {
                 std::fs::write(&path, serde_json::to_vec(&cache).unwrap()).unwrap();
             };
 
-            // Older than the bundle (test catalog dated 2030): ignored.
             write("2029-12-31T23:59:59Z");
             let mut state = fresh_state();
             state.load_cache(&path);
             assert_eq!(model_ids(&state)[0], "test-wide");
             assert_eq!(state.fetched_at_ms, None);
 
-            // Same or newer: adopted, together with its fetch time.
             write("2030-01-01T00:00:00Z");
             let mut state = fresh_state();
             state.load_cache(&path);
             assert_eq!(model_ids(&state)[0], "test-cached");
             assert_eq!(state.fetched_at_ms, Some(42));
 
-            // Corrupt cache: bundle stays.
             std::fs::write(&path, b"{}").unwrap();
             let mut state = fresh_state();
             state.load_cache(&path);

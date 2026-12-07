@@ -1,6 +1,3 @@
-//! Mixed text, image and badge inline layout adapted from gpui-component's Apache-2.0
-//! `text/inline_flow.rs` implementation.
-
 use std::{
     ops::Range,
     rc::Rc,
@@ -24,7 +21,6 @@ use super::{
     state::{MarkdownState, PendingContextTarget},
 };
 
-/// How long a picture drawn here takes to fade in once it has decoded.
 const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ELEMENT_LEN: usize = 1;
@@ -47,7 +43,6 @@ impl InlineCodeStyle {
 
 pub(super) struct InlineFlow {
     id: ElementId,
-    /// The paragraph's render path, which its runs' origins are in.
     path: Rc<[u32]>,
     view: Entity<MarkdownState>,
     items: Vec<InlineFlowItem>,
@@ -57,13 +52,11 @@ pub(super) enum InlineFlowItem {
     Math {
         math: super::math_parse::MathSpan,
         state: Arc<Mutex<InlineState>>,
-        /// Where the formula starts in the paragraph's text.
         base: usize,
         path: String,
     },
     Text {
         state: Arc<Mutex<InlineState>>,
-        /// Where the text starts in the paragraph's text.
         base: usize,
         text: SharedString,
         links: Vec<(Range<usize>, LinkMark)>,
@@ -120,8 +113,6 @@ enum MeasureItem {
         highlights: Vec<(Range<usize>, HighlightStyle)>,
         font_overrides: Vec<(Range<usize>, SharedString)>,
         code_style: Option<InlineCodeStyle>,
-        /// Where the paragraph breaks its line inside this text: the byte
-        /// offsets of its line feeds, which `text` carries as spaces.
         breaks: Vec<usize>,
     },
     Image,
@@ -147,7 +138,6 @@ enum LineFragmentKind {
 }
 
 impl InlineFlow {
-    /// `id` is the paragraph's render path.
     pub(super) fn new(
         id: String,
         path: Rc<[u32]>,
@@ -182,7 +172,6 @@ impl InlineFlow {
         cx: &mut App,
     ) -> AnyElement {
         let source = view.read(cx).image_source(url);
-        // The picture fades in over the line once it decodes.
         let arrived = crate::motion::image_arrival(
             crate::motion::Clock::from(&view.read(cx).motion()),
             path.to_owned(),
@@ -749,8 +738,6 @@ fn line_ranges(
     window: &mut Window,
 ) -> Vec<Range<usize>> {
     let total_len = items.iter().map(MeasureItem::len).sum::<usize>();
-    // Each line the paragraph breaks into is wrapped on its own, ending
-    // just past its line feed.
     let mut segments = Vec::new();
     let mut segment_start = 0;
     let mut item_start = 0;

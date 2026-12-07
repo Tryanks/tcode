@@ -1,6 +1,3 @@
-//! What a client reads of a linked pull request: its files, file text at a revision, the
-//! conversation, the account's viewed files, and media the conversation points at.
-
 use super::{
     GitHubApi, GitHubError, RequestOptions, RestRequest,
     api::{Authentication, DEADLINE_CAP},
@@ -29,14 +26,12 @@ use tcode_protocol::{
 };
 
 pub(super) const READ_TTL: Duration = Duration::from_secs(60);
-/// A merged pull request changes no more, short of an edited comment.
 const MERGED_TTL: Duration = Duration::from_secs(600);
 const VIEWED_TTL: Duration = Duration::from_secs(15);
 /// Text at a commit never changes; the bound is only on how long it holds memory.
 const TEXT_TTL: Duration = Duration::from_secs(600);
 const FILE_BYTES: usize = 1024 * 1024;
 const FILES_PER_PAGE: usize = 100;
-/// Past this many requests a list is reported incomplete rather than read on.
 pub(super) const MAX_PAGES: usize = 10;
 const VIEWED_PAGES: usize = 5;
 const EMPTY_BLOB: &str = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
@@ -52,26 +47,20 @@ pub(super) struct Revisions {
     base: String,
     pub(super) head: String,
     changed_files: u64,
-    /// The pull request's GraphQL id, which the viewed mutation names.
     node_id: String,
 }
 
-/// The changed files between two commits: the whole diff, or a page of GitHub's files listing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Files {
     pub base: String,
     pub head: String,
     pub files: Vec<PullRequestFile>,
-    /// GitHub refused or cut the whole diff and pages its changed files instead.
     pub next_page: Option<u32>,
     /// Every changed file has been listed once the pages before this one were read too.
     pub complete: bool,
-    /// GitHub's count of changed files, which a listing may fall short of.
     pub changed_files: u64,
 }
 
-/// The one owner of what the host has read of pull requests; the writes in
-/// [`super::pull_request_actions`] drop what they change through it.
 pub struct PullRequestReads {
     pub(super) api: Arc<GitHubApi>,
     pub(super) revisions: ReadCache<Revisions>,
@@ -187,8 +176,6 @@ impl Reader<'_> {
         Ok((revisions, ttl))
     }
 
-    /// GitHub refuses a whole diff past its own limits; the files are then read a page at a
-    /// time instead. A failing page reports the original refusal.
     fn whole_diff(&self, revisions: &Revisions) -> Result<Files, GitHubError> {
         let path = self.rest_path(&format!("pulls/{}", self.key.number));
         let answer = self.api.rest(
@@ -340,7 +327,6 @@ impl Reader<'_> {
         let writes = matches!(role, "ADMIN" | "MAINTAIN" | "WRITE");
         let permissions = PullRequestPermissions {
             update: description.viewer_can_update,
-            // GitHub refuses an approval or a change request from the author.
             verdicts: if pr["viewerDidAuthor"].as_bool() == Some(true) {
                 vec![PullRequestReviewVerdict::Comment]
             } else {
@@ -490,8 +476,6 @@ impl Reader<'_> {
         })
     }
 
-    /// `assignableUsers` is the list GitHub's own picker offers; `collaborators` is refused to
-    /// anyone without push access.
     fn reviewer_candidates(&self) -> Result<PullRequestReviewerCandidates, GitHubError> {
         let response = self.query(
             "PullRequestReviewerCandidates",
@@ -554,7 +538,6 @@ impl PullRequestReads {
         })
     }
 
-    /// Captures the credential once, so every request of a read is the same account's.
     pub(super) fn reader<'a>(&'a self, key: &'a PullRequestKey) -> Result<Reader<'a>, GitHubError> {
         let repository = Repository::from_key(key).ok_or(GitHubError::InvalidInput)?;
         let credential = self.api.credentials().get(&key.host)?;
@@ -571,8 +554,6 @@ impl PullRequestReads {
         })
     }
 
-    /// The whole diff, or with `page` one page of the changed files once the whole diff was
-    /// refused.
     pub fn files(
         &self,
         key: &PullRequestKey,
@@ -584,7 +565,6 @@ impl PullRequestReads {
         let reader = self.reader(key)?;
         let revisions = self.revisions(&reader)?;
         self.files.read(
-            // Files are a head's: a moved head is a different read.
             reader.read_key(format!("files {} {page:?}", revisions.head)),
             || {
                 let files = match page {
@@ -632,7 +612,6 @@ impl PullRequestReads {
         Ok(revisions)
     }
 
-    /// The pull request's GraphQL id, from its REST read the first time it is needed.
     pub(super) fn node_id(&self, reader: &Reader<'_>) -> Result<String, GitHubError> {
         let held = self
             .node_ids
@@ -647,7 +626,6 @@ impl PullRequestReads {
         }
     }
 
-    /// A file's text at a commit of the pull request's repository.
     pub fn file_text(
         &self,
         key: &PullRequestKey,
@@ -680,7 +658,6 @@ impl PullRequestReads {
         )
     }
 
-    /// The account the host reads the pull request as, named as its conversation names it.
     pub fn account(&self, key: &PullRequestKey) -> Result<String, GitHubError> {
         Ok(self.reader(key)?.account_name())
     }
@@ -842,7 +819,6 @@ impl PullRequestReads {
         )
     }
 
-    /// Drops every answer about the pull request, for a change the sync observed.
     pub fn invalidate(&self, key: &PullRequestKey) {
         self.revisions.invalidate(key);
         self.files.invalidate(key);
@@ -876,7 +852,6 @@ fn conversation_bytes(conversation: &PullRequestConversation) -> usize {
     conversation_comments(conversation).map(comment_bytes).sum()
 }
 
-/// GitHub names a reviewer by login, and a team by its slug, in reads and writes alike.
 fn reviewer(login: String, kind: PullRequestReviewerKind) -> PullRequestReviewer {
     PullRequestReviewer {
         id: login.clone(),
@@ -885,8 +860,6 @@ fn reviewer(login: String, kind: PullRequestReviewerKind) -> PullRequestReviewer
     }
 }
 
-/// A requested reviewer: a user or bot by login, or a team by its slug, shown as GitHub
-/// mentions it, `@organization/team`.
 fn read_reviewer(raw: &Value) -> Option<PullRequestReviewer> {
     match text(raw, "slug") {
         Some(id) => Some(PullRequestReviewer {
@@ -905,7 +878,6 @@ pub(super) fn is_revision(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// A path the contents endpoint reads as a file in the repository; dot segments would leave it.
 fn is_repository_path(path: &str) -> bool {
     !path.is_empty()
         && path
@@ -1031,8 +1003,6 @@ fn thread_from(raw: &Value) -> Option<PullRequestReviewThread> {
             .as_u64()
             .and_then(|line| u32::try_from(line).ok())
     };
-    // A current thread sits on the lines of the commit its comments are positioned on; an
-    // outdated one keeps the lines as they were first commented on.
     let (end, start, commit) = match line("line") {
         Some(end) => (Some(end), line("startLine"), "commit"),
         None => (
@@ -1083,8 +1053,6 @@ fn thread_from(raw: &Value) -> Option<PullRequestReviewThread> {
     })
 }
 
-/// Requests lead, as GitHub's sidebar lists them; a latest review by someone not asked again
-/// follows with its verdict. A dismissed or pending review is no verdict.
 fn reviewer_states(pr: &Value) -> Vec<PullRequestReviewerState> {
     let mut reviewers: Vec<PullRequestReviewerState> = Vec::new();
     for node in nodes(&pr["reviewRequests"]) {
@@ -1129,7 +1097,6 @@ fn listed_file(row: &Value) -> Option<PullRequestFile> {
         "added" | "copied" => FileChangeKind::Create,
         "removed" => FileChangeKind::Delete,
         "renamed" => FileChangeKind::Rename,
-        // GitHub says the file changed without saying how (a mode change).
         "changed" => FileChangeKind::Changed,
         _ => FileChangeKind::Modify,
     };
@@ -1185,7 +1152,6 @@ pub(crate) fn diff_files(diff: &str) -> Option<Vec<PullRequestFile>> {
                 binary |= line.starts_with("Binary files ") || line == "GIT binary patch";
             }
             let hunks = hunks_at.map_or("", |at| &section[at..]);
-            // Git writes no line counts for a binary file.
             let count = |sign: char| {
                 (!binary).then(|| {
                     hunks
@@ -1280,14 +1246,11 @@ mod tests {
             (renamed.kind, renamed.previous_path.as_deref()),
             (FileChangeKind::Rename, Some("src/scanner.rs"))
         );
-        // Renamed alone, it has no hunks to show.
         assert_eq!(renamed.patch, PullRequestPatch::Hunks(String::new()));
-        // Changed lines and no patch: GitHub withheld it for size.
         assert_eq!(
             row("modified", 4000, None, "a4").patch,
             PullRequestPatch::Oversized
         );
-        // Neither lines nor patch: binary, or past GitHub's limits.
         assert_eq!(
             row("modified", 0, None, "a5").patch,
             PullRequestPatch::Withheld

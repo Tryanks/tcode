@@ -70,7 +70,6 @@ use crate::widgets::menu::DropdownMenu as _;
 use crate::window_caption;
 use crate::window_state::{Route, WindowState};
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[cfg(preview_backend)]
@@ -81,7 +80,6 @@ mod events;
 pub(crate) mod lifecycle;
 #[cfg(preview_backend)]
 mod page_agent;
-/// The reply channel a broker request is answered on.
 #[cfg(preview_backend)]
 type ReplyTx = async_channel::Sender<Result<PreviewResponse, String>>;
 
@@ -122,7 +120,6 @@ pub(crate) enum PreviewAction {
     DevServers,
 }
 
-/// Add a scheme to a bare host/port (so `localhost:5173` becomes a real URL).
 fn normalize_url(input: &str) -> String {
     let trimmed = input.trim();
     if trimmed.contains("://")
@@ -139,32 +136,18 @@ fn normalize_url(input: &str) -> String {
 pub struct PreviewPanel {
     store: Entity<WorkspaceStore>,
     window_state: Entity<WindowState>,
-    /// The thread whose page this panel shows. None on the attachment's
-    /// panel, which draws nothing and answers the preview tools.
     session_id: Option<String>,
-    /// Another pane is drawn over this one, under which a native page would
-    /// still show.
     covered: bool,
-    /// Whether the panel's pane reaches the window's top right corner.
     at_window_corner: bool,
-    /// The shared address-bar input (reflects the active session's URL).
     url_input: Entity<InputState>,
-    /// Session id whose URL is currently mirrored into `url_input`.
     mirrored: Option<String>,
     /// The last URL copied into the editor; preserve an unsent edit until the
     /// actual page URL or conversation changes.
     mirrored_url: Option<String>,
     compact_overflow_open: bool,
-    /// Pages the desktop panel let go of while their thread's turn was
-    /// running, by key, with that thread: let go once the turn ends.
     idle_releases: std::collections::HashMap<String, String>,
-    /// The client last shown rendering this panel's thread, for the note
-    /// saying so while it fades.
     rendered_on: String,
-    /// The panel's motion, kept here: the window draws the panel under
-    /// another parent as it turns compact or wide.
     motion: crate::motion::owned::Owned,
-    /// The thread whose dev servers on the host the panel shows as picks.
     dev_servers: Option<String>,
     #[cfg(preview_backend)]
     backend: backend::Backend,
@@ -172,7 +155,6 @@ pub struct PreviewPanel {
 }
 
 impl PreviewPanel {
-    /// The attachment's panel, owner of its pages.
     pub fn new(
         store: Entity<WorkspaceStore>,
         window_state: Entity<WindowState>,
@@ -206,7 +188,6 @@ impl PreviewPanel {
         panel
     }
 
-    /// A panel on this panel's pages, showing `session_id`'s in a pane.
     pub(crate) fn for_pane(
         &self,
         session_id: Option<String>,
@@ -303,11 +284,9 @@ impl PreviewPanel {
         panel
     }
 
-    /// Show `session_id`'s page, or none.
     pub(crate) fn set_session(this: &Entity<Self>, session_id: Option<String>, cx: &mut App) {
         if this.read(cx).session_id != session_id {
             this.update(cx, |panel, cx| {
-                // The picks shown follow the thread.
                 if let Some(shown) = panel.dev_servers.take() {
                     panel.store.update(cx, |store, cx| {
                         store.hide_dev_servers(&shown);
@@ -332,7 +311,6 @@ impl PreviewPanel {
         }
     }
 
-    /// Another pane is drawn over this panel's, or no longer.
     pub(crate) fn set_covered(this: &Entity<Self>, covered: bool, cx: &mut App) {
         if this.read(cx).covered != covered {
             this.update(cx, |panel, cx| {
@@ -343,26 +321,21 @@ impl PreviewPanel {
         }
     }
 
-    /// Keep the panel's motion in `scene`, its pane's drawer's: the page and
-    /// its address follow the thread it shows.
     pub(crate) fn share_scene(&mut self, scene: &crate::motion::Epoch) {
         self.motion = crate::motion::owned::Owned::in_scene(scene);
     }
 
-    /// The stable conversation key the chrome is currently addressing.
     fn active_key(&mut self, cx: &mut Context<Self>) -> Option<String> {
         let current = self.identity(cx);
         self.reconcile_active_key(current, cx)
     }
 
-    /// The panel's thread, and its preview's stable key.
     fn identity(&self, cx: &App) -> Option<(String, String)> {
         let session_id = self.session_id.as_deref()?;
         let key = self.store.read(cx).preview_key_for(session_id, cx)?;
         Some((session_id.to_owned(), key))
     }
 
-    /// Mirror a URL into the store, then navigate whatever backend exists.
     fn navigate(&mut self, key: &str, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         let url = normalize_url(url);
         self.store
@@ -372,8 +345,6 @@ impl PreviewPanel {
         cx.notify();
     }
 
-    /// The user sent the page to `url`: it shows here, taken from any
-    /// other client rendering it.
     fn navigate_here(&mut self, key: &str, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(session_id) = self.session_id.clone() {
             self.store
@@ -383,7 +354,6 @@ impl PreviewPanel {
         self.navigate(key, url, window, cx);
     }
 
-    /// Show the host's dev servers for this panel's thread as picks, or stop.
     fn toggle_dev_servers(&mut self, cx: &mut Context<Self>) {
         let shown = match self.dev_servers.take() {
             Some(shown) => {
@@ -401,8 +371,6 @@ impl PreviewPanel {
         cx.notify();
     }
 
-    /// The user acted on this panel's page, which the page the agent last
-    /// read no longer reflects.
     fn user_acted(&mut self, cx: &mut Context<Self>) {
         if let Some(session_id) = self.session_id.clone() {
             self.store
@@ -410,8 +378,6 @@ impl PreviewPanel {
         }
     }
 
-    /// Where this panel's thread's pages render. Shown here while no client
-    /// renders them, they become this client's.
     fn place(&mut self, cx: &mut Context<Self>) -> PreviewPlace {
         let Some(session_id) = self.session_id.clone().filter(|_| preview_backend()) else {
             return PreviewPlace::Here;
@@ -435,8 +401,6 @@ impl PreviewPanel {
         }
     }
 
-    /// The thread's page is on another client: say which, and offer to
-    /// bring it here.
     fn render_elsewhere(&self, cx: &mut Context<Self>) -> AnyElement {
         use crate::sizing::Sizable as _;
         material::empty_state(
@@ -477,9 +441,6 @@ impl PreviewPanel {
         self.store.read(cx).preview_url(&key)
     }
 
-    /// Hand the current URL to the OS browser. `cx.open_url` is gpui's
-    /// cross-platform launcher (`open` / `ShellExecute` / `xdg-open`, and the
-    /// browser's own `window.open`).
     fn open_in_system_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(all(preview_backend, any(target_os = "macos", target_os = "ios")))]
         let url = self.external_preview_url(cx);
@@ -502,8 +463,6 @@ impl PreviewPanel {
         }
     }
 
-    /// Release the conversation's browser and chrome without changing layout.
-    /// Desktop close additionally collapses the panel; compact close stays at URL entry.
     pub(crate) fn release_preview(&mut self, cx: &mut Context<Self>) {
         if let Some(key) = self.active_key(cx) {
             self.drop_webview(&key, cx);
@@ -561,7 +520,6 @@ impl PreviewPanel {
         cx.notify();
     }
 
-    /// The wide chrome's actions on the page, each its own button.
     fn render_inline_actions(&self, offer_ports: bool, cx: &mut Context<Self>) -> AnyElement {
         let expanded = self
             .store
@@ -638,7 +596,6 @@ impl PreviewPanel {
             .into_any_element()
     }
 
-    /// The compact chrome's one menu of the actions on the page.
     fn render_overflow_actions(&self, offer_ports: bool, cx: &mut Context<Self>) -> AnyElement {
         let panel = cx.entity().downgrade();
         let shows_dev_servers = self.dev_servers.is_some();
@@ -706,14 +663,8 @@ impl PreviewPanel {
                 panel.right_tab,
             )
         };
-        // The host's dev servers, wherever this client is: a picked one
-        // loads on the client rendering the page, through the Preview
-        // tunnels when that is not the host.
         let offer_ports =
             preview_backend() && self.store.read(cx).space_allows(|policy| policy.preview);
-        // Compact: one toolbar row on the page inset, with 44pt touch targets.
-        // Close is a right-panel affordance — the Panel page's Back leaves it —
-        // so it is not drawn here at all.
         let compact = self.window_state.read(cx).compact;
         let kind = if hosts_caption {
             material::Bar::Strip
@@ -722,9 +673,6 @@ impl PreviewPanel {
         };
         material::bar("preview-chrome", kind, compact, cx)
             .when(hosts_caption, |chrome| chrome.pr_0())
-            // Back / forward / reload drive a page. Without a backend, or
-            // with the page on another client, they are absent rather than
-            // present-but-dead.
             .children(
                 here.then(|| self.history_controls(window, cx))
                     .into_iter()
@@ -789,8 +737,6 @@ impl PreviewPanel {
 
 impl Render for PreviewPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // When the embedded browser is turned off in Settings → Preview, hide
-        // the chrome and webview entirely and show a quiet placeholder.
         if !self.store.read(cx).preview_browser_settings().enabled {
             return v_flex().size_full().child(material::empty_state(
                 crate::icon::Icon::new(IconName::EyeOff),
@@ -822,8 +768,6 @@ impl Render for PreviewPanel {
         for layer in (0..3).filter(|layer| fade.shows(*layer)) {
             let content = match layer {
                 0 if state == 0 => self.render_body(active.as_deref(), window, cx),
-                // A page leaving fades out natively once it is let go; drawn
-                // again, it would be made anew.
                 0 => continue,
                 1 => self.render_elsewhere(cx),
                 _ => material::empty_state(

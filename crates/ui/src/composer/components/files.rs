@@ -1,9 +1,3 @@
-//! Non-image attachments: each is a chip in the composer. A file up to
-//! [`MAX_BYTES`] goes with the message whole, for the harness to take in its
-//! own way or read by path; a folder or larger file is its path in the
-//! message text. A file this client shares a disk with the host stays where
-//! it is; any other is uploaded in chunks and the path is the host's copy.
-
 use super::super::*;
 use super::images::confirm_large_transfer;
 use crate::attachments::{TransferLink, TransferVerdict, transfer_verdict};
@@ -17,11 +11,9 @@ use tcode_core::attachments::{
     MAX_BYTES, MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BYTES, is_image_attachment,
 };
 
-/// Where a file's bytes come from.
 #[derive(Clone)]
 pub(in super::super) enum FileSource {
     Path(PathBuf),
-    /// A picker's result; there is no path this client could offer.
     Bytes(Arc<Vec<u8>>),
 }
 
@@ -41,7 +33,6 @@ impl ChunkReader {
         })
     }
 
-    /// The next chunk; empty at the end of the file.
     fn next_chunk(&mut self) -> std::io::Result<Vec<u8>> {
         match self {
             Self::File(file) => {
@@ -71,19 +62,14 @@ pub(in super::super) struct PendingFile {
     id: u64,
     name: String,
     directory: bool,
-    /// A file small enough to go with the message whole ([`MAX_BYTES`]).
     whole: bool,
-    /// The path the message carries, once the host has reserved it for an
-    /// upload.
     path: Option<PathBuf>,
-    /// What to upload; a file the host can reach itself has none.
     upload: Option<(FileSource, u64)>,
     state: FileState,
     transfer: Option<Task<()>>,
 }
 
 impl PendingFile {
-    /// Names the chip for as long as it is pending, wherever it moves.
     pub(in super::super) fn key(&self) -> gpui::SharedString {
         format!("file-{}", self.id).into()
     }
@@ -96,7 +82,6 @@ fn file_name_of(path: &Path) -> String {
     )
 }
 
-/// Send one source to the host, reporting each chunk to the chip.
 async fn upload(
     composer: WeakEntity<Composer>,
     store: Entity<WorkspaceStore>,
@@ -241,7 +226,6 @@ impl Composer {
         self.admit_upload(name, FileSource::Bytes(Arc::new(bytes)), size, window, cx);
     }
 
-    /// The size and link rules every upload passes.
     fn admit_upload(
         &mut self,
         name: String,
@@ -420,8 +404,6 @@ impl Composer {
         }
     }
 
-    /// Chips belong to one thread: leaving it drops them, and the host copies
-    /// no message will carry.
     pub(in super::super) fn discard_files_of(&mut self, session_id: Option<String>, cx: &mut App) {
         for file in self.pending_files.drain(..) {
             if let (Some(_), Some(path), Some(session_id)) = (file.upload, file.path, &session_id) {
@@ -434,16 +416,12 @@ impl Composer {
         }
     }
 
-    /// Whether a file has not reached the host yet, so sending now would
-    /// lose it.
     pub(in super::super) fn files_unsettled(&self) -> bool {
         self.pending_files
             .iter()
             .any(|file| !matches!(file.state, FileState::Ready))
     }
 
-    /// The paths of every attached file, as text that carries them all reads
-    /// them.
     pub(in super::super) fn file_paths(&self) -> Vec<String> {
         self.pending_files
             .iter()
@@ -452,8 +430,6 @@ impl Composer {
             .collect()
     }
 
-    /// The files the next message carries whole, and the paths of the rest,
-    /// which its text carries.
     pub(in super::super) fn carried_files(&self) -> (Vec<PathBuf>, Vec<String>) {
         let mut whole = Vec::new();
         let mut paths = Vec::new();
@@ -470,8 +446,6 @@ impl Composer {
         (whole, paths)
     }
 
-    /// Attach again a file a message carried whole, at the path the host
-    /// holds it at.
     pub(in super::super) fn restore_file(&mut self, path: PathBuf) {
         if self
             .pending_files
@@ -502,8 +476,6 @@ impl Composer {
         }
     }
 
-    /// Attach files delivered by a platform drop bridge (the browser), reporting
-    /// dropped folders and unreadable or oversized files beside accepted ones.
     pub(crate) fn add_dropped_entries(
         &mut self,
         entries: Vec<tcode_client::host::DroppedEntry>,
@@ -548,7 +520,6 @@ impl Composer {
         self.focus(window, cx);
     }
 
-    /// Open the platform's file picker and add what it returns.
     pub(in super::super) fn pick_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let host = cx.global::<crate::remote::ClientAttachment>().host();
         cx.spawn_in(window, async move |this, cx| {
@@ -574,8 +545,6 @@ impl Composer {
         .detach();
     }
 
-    /// Open the system's file picker and attach what is chosen as if it had
-    /// been dropped: images as images, any other file by its path.
     #[cfg(feature = "native-dialogs")]
     pub(in super::super) fn pick_paths(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
@@ -610,8 +579,6 @@ impl Composer {
         .detach();
     }
 
-    /// The chip of the pending file at `index`: its name and folder, and how
-    /// its upload stands.
     pub(in super::super) fn render_file_chip(
         &self,
         key: &gpui::SharedString,

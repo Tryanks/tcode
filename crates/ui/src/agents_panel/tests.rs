@@ -6,9 +6,6 @@ use tcode_protocol::{EventEnvelope, HostMessage, IndexSnapshot, ServerEvent, Top
 use super::Agents;
 use crate::store::{WorkspaceAttachment, WorkspaceStore};
 
-/// A settled child is not resident, so the host reports no activity for
-/// it: it is settled and the badge leaves it out, while an unsettled
-/// child the host has not reported yet is running.
 #[gpui::test]
 fn a_settled_child_without_reported_activity_is_settled(cx: &mut TestAppContext) {
     let (to_host, _requests) = async_channel::unbounded();
@@ -56,8 +53,6 @@ fn a_settled_child_without_reported_activity_is_settled(cx: &mut TestAppContext)
     link.close();
 }
 
-/// A child the host reports waiting on an approval says so on its line,
-/// ahead of how the lead's agents stand, and names its own branch.
 #[gpui::test]
 fn a_child_awaiting_approval_says_so_first(cx: &mut TestAppContext) {
     use tcode_core::project::WorktreeInfo;

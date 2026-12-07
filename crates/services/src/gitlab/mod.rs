@@ -1,6 +1,3 @@
-//! GitLab behind the pull request host boundary: gitlab.com and self-managed servers, whose
-//! merge requests Tcode calls pull requests. Call blocking entries via HostCx::unblock.
-
 mod actions;
 mod api;
 mod reads;
@@ -43,14 +40,11 @@ const READ_TTL: Duration = Duration::from_secs(60);
 const TEXT_TTL: Duration = Duration::from_secs(600);
 const FILE_BYTES: usize = 1024 * 1024;
 const ANONYMOUS: &str = "anonymous";
-/// The revision Tcode's viewed marks hold for a file the merge request deletes, as a diff's
-/// index line names a missing side.
 const DELETED: &str = "0000000000000000000000000000000000000000";
 
 pub struct GitLab {
     api: Arc<Api>,
     viewed: Arc<ViewedMarks>,
-    /// The servers known by settings, a glab login or the environment.
     known: RwLock<Vec<String>>,
     reads: Held<(PullRequestKey, String), PullRequestReadResponse>,
     conversations: Held<PullRequestKey, PullRequestConversation>,
@@ -89,7 +83,6 @@ impl GitLab {
             .as_secs()
     }
 
-    /// A read kept for `ttl`; a write drops every read of its merge request.
     fn cached(
         &self,
         key: &PullRequestKey,
@@ -104,8 +97,6 @@ impl GitLab {
         format!("{}:{}", key.host, viewer.unwrap_or(ANONYMOUS))
     }
 
-    /// The diffs from `page` on: one page past the first, else as many as [`MAX_PAGES`]
-    /// read, with where the next starts.
     fn files(
         &self,
         key: &PullRequestKey,
@@ -145,7 +136,6 @@ impl GitLab {
         })
     }
 
-    /// Every page of the diffs, for what has to find a file's lines wherever it is listed.
     fn all_files(&self, key: &PullRequestKey) -> Result<PullRequestFiles, ForgeError> {
         let mut files = self.files(key, None)?;
         while let Some(next) = files.next_cursor.take() {
@@ -226,7 +216,6 @@ impl GitLab {
         })
     }
 
-    /// Each changed path's blob at the head, a deleted one's as a missing side.
     fn revisions(
         &self,
         key: &PullRequestKey,
@@ -363,10 +352,8 @@ impl GitLab {
             .filter(|check| check.status == CheckStatus::Pending)
             .count() as u32;
         let merge_methods = reads::merge_methods(&project);
-        // GitLab keeps the field set on a merge request it has merged.
         let armed = reads::state(&read) == Some(tcode_core::pull_request::PullRequestState::Open)
             && read["merge_when_pipeline_succeeds"].as_bool() == Some(true);
-        // Whether GitLab will squash the scheduled merge, else the project's one method.
         let armed_with = if read["squash_on_merge"].as_bool() == Some(true) {
             PullRequestMergeMethod::Squash
         } else {
@@ -419,7 +406,6 @@ impl GitLab {
         if !own {
             return Ok(PullRequestMedia::Unsupported);
         }
-        // Bodies name their uploads in full (see reads::absolute_uploads).
         let (conversation, _) = self.conversation_read(key)?;
         let named = std::iter::once(&conversation.description)
             .chain(&conversation.comments)
@@ -520,7 +506,6 @@ impl Forge for GitLab {
             .map(|(host, added)| {
                 let enabled = configured.get(&host).is_none_or(|choice| choice.enabled);
                 let read = self.api.credential(&host);
-                // Without a login of its own, glab failing to list them leaves it unknown.
                 let failed = read
                     .as_ref()
                     .err()
@@ -661,7 +646,6 @@ impl Forge for GitLab {
                     )
                 })
             }
-            // A thread here carries all of its comments.
             PullRequestRead::ThreadReplies { .. } => Ok((
                 PullRequestReadResponse::ThreadReplies(PullRequestThreadReplies {
                     comments: Vec::new(),
@@ -683,7 +667,6 @@ impl Forge for GitLab {
                         .map(PullRequestReadResponse::ReviewerCandidates)
                 })
             }
-            // Read fresh: a merge or a rebase decides on it.
             PullRequestRead::ActionState => Ok((
                 PullRequestReadResponse::ActionState(self.action_state(key)?),
                 SystemTime::now(),

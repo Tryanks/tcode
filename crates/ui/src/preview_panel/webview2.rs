@@ -41,12 +41,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows_core::{HSTRING, Interface as _, PCWSTR};
 
-/// One WebView2 environment for every page of a lifecycle: the user-data
-/// folder and browser arguments wry was given, created on first use.
 pub(super) struct Environment {
     user_data: PathBuf,
     arguments: String,
-    /// Removed with the environment: a proxied attachment's own profile.
     _temporary: Option<tempfile::TempDir>,
     created: async_lock::Mutex<Option<ICoreWebView2Environment>>,
 }
@@ -127,8 +124,6 @@ impl Environment {
     }
 }
 
-/// The user's UI language, which wry gives WebView2 for its own UI (context
-/// menu, error pages).
 fn user_language() -> String {
     use windows::Win32::Globalization::{
         GetUserDefaultUILanguage, LCIDToLocaleName, LOCALE_ALLOW_NEUTRAL_NAMES, MAX_LOCALE_NAME,
@@ -172,7 +167,6 @@ pub(super) async fn create(
         .map_err(|error| error.to_string())
 }
 
-/// The page of a controller not installed yet.
 pub(super) fn core_webview(
     controller: &ICoreWebView2CompositionController,
 ) -> windows_core::Result<ICoreWebView2> {
@@ -186,8 +180,6 @@ pub(super) fn discard(controller: &ICoreWebView2CompositionController) {
     }
 }
 
-/// The WebView2 objects of one page: what navigation, scripts and load
-/// errors drive.
 pub struct RawWebView {
     controller: ICoreWebView2Controller,
     webview: ICoreWebView2,
@@ -228,7 +220,6 @@ impl RawWebView {
         unsafe { self.webview.Reload() }.map_err(|error| error.to_string())
     }
 
-    /// Run `script`; `callback` gets its JSON-encoded result.
     pub fn evaluate_script_with_callback(
         &self,
         script: &str,
@@ -249,11 +240,9 @@ impl Drop for RawWebView {
     }
 }
 
-/// What a page was last placed at, in the window's device pixels.
 #[derive(Clone, Copy, PartialEq)]
 struct Placed {
     document: Bounds<DevicePixels>,
-    /// The size WebView2 renders the page at: the document's, or larger.
     rendered: Size<DevicePixels>,
     portal: Bounds<DevicePixels>,
     shown: Bounds<DevicePixels>,
@@ -267,21 +256,16 @@ struct Page {
     composition: ICoreWebView2CompositionController,
     surface: WindowCompositionSurface,
     parent: HWND,
-    /// The page's bounds in the window, in logical pixels, as laid out.
     bounds: Cell<Bounds<Pixels>>,
     scale: Cell<f32>,
     placed: Cell<Option<Placed>>,
-    /// How much larger the page is about to be while its size glides.
     ahead: Cell<Size<Pixels>>,
-    /// Whether the surface is drawn: the page wanted and some of it unclipped.
     portal_shown: Cell<bool>,
     /// Whether GPUI last routed the pointer to the page.
     hovered: Cell<bool>,
     cursor: Cell<CursorStyle>,
     focused: Cell<bool>,
-    /// Whether the press being dispatched reached the page.
     pressed: Cell<bool>,
-    /// What a pixel scroll left below one wheel unit, per axis.
     wheel: Cell<Point<f32>>,
     /// Redraw the page's entity: a hover or cursor change.
     changed: RefCell<Option<Box<dyn Fn()>>>,
@@ -295,7 +279,6 @@ pub struct WebView {
     _moved: gpui::Subscription,
 }
 
-/// A page put on its surface, not yet owned by an entity.
 pub(super) struct Prepared(Rc<Page>);
 
 impl Prepared {
@@ -305,7 +288,6 @@ impl Prepared {
 }
 
 impl WebView {
-    /// Put `controller`'s page on a new native surface of `window`.
     pub(super) fn prepare(
         controller: ICoreWebView2CompositionController,
         window: &mut Window,
@@ -360,8 +342,6 @@ impl WebView {
                 })
                 .detach();
         }));
-        // WebView2 places its popups (menus, pickers, IME candidates) from
-        // the parent window's position, which moves without a layout.
         let moved = cx.observe_window_bounds(window, |view, _, _| {
             let _ = unsafe { view.page.raw.controller.NotifyParentWindowPositionChanged() };
         });
@@ -381,13 +361,10 @@ impl WebView {
         self.visible
     }
 
-    /// Where the page was last laid out, in window coordinates.
     pub fn bounds(&self) -> Bounds<Pixels> {
         self.page.bounds.get()
     }
 
-    /// Show or hide the page, keeping its document. A shown page is placed
-    /// when its element is next prepainted.
     pub fn set_visible(&mut self, visible: bool) -> Result<(), String> {
         if self.visible == visible {
             return Ok(());
@@ -401,8 +378,6 @@ impl WebView {
         unsafe { page.raw.controller.SetIsVisible(visible) }.map_err(|error| error.to_string())
     }
 
-    /// Give a hidden page the viewport it would have on screen, so a page
-    /// nobody is looking at still lays out at a real size.
     pub(super) fn stage(&self, size: Size<Pixels>) {
         let page = &self.page;
         let size = size.to_device_pixels(page.scale.get());
@@ -495,8 +470,6 @@ fn visual_from(handle: Box<dyn Any>) -> windows_core::Result<IDCompositionVisual
 }
 
 impl Page {
-    /// Make the surface's visual the page's root, and route input and the
-    /// page's own events back here.
     fn attach(self: &Rc<Self>, composition: &gpui::WindowComposition) -> Result<(), String> {
         let describe = |error: windows_core::Error| error.to_string();
         let surface = self
@@ -526,7 +499,6 @@ impl Page {
                 .SetRasterizationScale(f64::from(self.scale.get()))
                 .map_err(describe)?;
         }
-        // Device loss gives the surface a new visual: the page moves to it.
         let page = Rc::downgrade(self);
         surface
             .set_compositor_recreated_callback(Rc::new(move |handle| {
@@ -591,8 +563,6 @@ impl Page {
     fn recreated(&self, handle: Box<dyn Any>) -> windows_core::Result<()> {
         let visual = visual_from(handle)?;
         unsafe { self.composition.SetRootVisualTarget(&visual)? };
-        // The new visual is placed as the surface was; the clip this page
-        // set on the old one goes again.
         self.clip(
             &visual,
             self.placed.get().filter(|_| self.portal_shown.get()),
@@ -622,9 +592,6 @@ impl Page {
         }
     }
 
-    /// Place the page at `document`, of which `shown` is unclipped, both in
-    /// window coordinates. Called while the page's element is prepainted,
-    /// so the surface stacks with it.
     fn place(&self, document: Bounds<Pixels>, shown: Bounds<Pixels>, window: &Window) {
         let scale = window.scale_factor();
         if shown.is_empty() {
@@ -673,14 +640,10 @@ impl Page {
         if moved || !was_shown {
             self.apply(portal, Some(placed));
         } else if let Ok(surface) = self.surface.platform_surface() {
-            // Unchanged, but placed while this frame prepaints the page, so
-            // the surface keeps stacking with it.
             let _ = surface.set_bounds(portal);
         }
     }
 
-    /// Clip the surface's visual to `placed`'s part shown, or to nothing,
-    /// and move the surface to `portal`, committing both together.
     fn apply(&self, portal: Bounds<DevicePixels>, placed: Option<Placed>) {
         let Ok(surface) = self.surface.platform_surface() else {
             return;
@@ -733,7 +696,6 @@ impl Page {
         }
     }
 
-    /// A point in the window, in the page's client pixels.
     fn client_point(&self, position: Point<Pixels>) -> POINT {
         let origin = self.bounds.get().origin;
         let scale = self.scale.get();
@@ -904,8 +866,6 @@ enum Press {
     Up,
 }
 
-/// The WebView2 event for a button going down or up, and its mouse data.
-/// A second click is a double click, as Win32 reports it to a window.
 fn button_kind(button: MouseButton, press: Press) -> Option<(COREWEBVIEW2_MOUSE_EVENT_KIND, i32)> {
     let double = matches!(press, Press::Down(2));
     let down = matches!(press, Press::Down(_));
@@ -944,7 +904,6 @@ fn button_kind(button: MouseButton, press: Press) -> Option<(COREWEBVIEW2_MOUSE_
     Some((kind, data))
 }
 
-/// The keys and buttons Win32 would report held with a mouse event.
 fn virtual_keys(
     modifiers: &Modifiers,
     button: Option<MouseButton>,

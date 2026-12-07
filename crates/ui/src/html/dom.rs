@@ -1,17 +1,6 @@
-//! Tolerant, linear-time static HTML parser producing an arena DOM.
-//!
-//! Designed for self-contained visual cards: `<style>` blocks are extracted
-//! into `stylesheets`, inline `<svg>` subtrees keep their raw XML verbatim for
-//! SVG rasterization, and `<script>` / `<template>` / `<iframe>` / `<object>`
-//! subtrees are discarded safely.
-
 pub(crate) type NodeId = usize;
 
-/// The most nodes a document is drawn with; [`Document::left_out`] says so
-/// when there were more.
 pub(crate) const MAX_NODES: usize = 4096;
-/// The deepest an element nests; [`Document::flattened`] says so when one
-/// was written deeper and became a sibling of what should have held it.
 pub(crate) const MAX_DEPTH: usize = 64;
 
 #[derive(Debug, Default)]
@@ -31,13 +20,9 @@ pub(crate) struct Node {
     pub(crate) place: Place,
 }
 
-/// Where an element stands among its element siblings, counted once when the
-/// document is parsed: counting per selector is quadratic in a long run of
-/// siblings.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Place {
     pub(crate) previous: Option<NodeId>,
-    /// 1-based among element siblings, and among those of the same tag.
     pub(crate) index: u32,
     pub(crate) index_of_type: u32,
     pub(crate) last: bool,
@@ -57,7 +42,6 @@ pub(crate) struct ElementData {
     pub(crate) classes: Vec<String>,
     pub(crate) inline_style: Option<String>,
     pub(crate) attrs: Vec<(String, String)>,
-    /// Preserved raw `<svg ...>...</svg>` XML when `tag == "svg"`.
     pub(crate) raw_svg: Option<String>,
 }
 
@@ -176,7 +160,6 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                 }
                 let decoded = decode_entities(&self.input[start..self.pos], false);
-                // Text is not head content: it ends a head left open.
                 self.in_head &= decoded.trim().is_empty();
                 if !self.in_head && !decoded.is_empty() {
                     self.push_text(&decoded);
@@ -476,8 +459,6 @@ impl<'a> Parser<'a> {
         None
     }
 
-    /// Close what HTML has a `tag` start tag close, and open the table parts
-    /// it implies. False for a table part outside a table, which HTML drops.
     fn make_way_for(&mut self, tag: &str) -> bool {
         if is_table_part(tag) {
             let Some(table) = self.open_in_scope(&["table"]) else {
@@ -504,8 +485,6 @@ impl<'a> Parser<'a> {
         true
     }
 
-    /// Leave open what a `tag` of the table open at `table` is a child of,
-    /// opening the `tbody`, `tr` or `colgroup` it was written without.
     fn clear_to_table_parent(&mut self, tag: &str, table: usize) {
         let parents: &[&str] = match tag {
             "td" | "th" => &["tr"],
@@ -564,7 +543,6 @@ impl<'a> Parser<'a> {
             self.doc.left_out = true;
             return;
         }
-        // Coalesce adjacent text nodes under the same parent.
         let last_sibling = match parent {
             Some(p) => self.doc.nodes[p].children.last().copied(),
             None => self.doc.roots.last().copied(),
@@ -628,7 +606,6 @@ fn is_heading(tag: &str) -> bool {
     matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
 }
 
-/// Whether a start tag ends a paragraph left open.
 fn closes_p(tag: &str) -> bool {
     is_heading(tag)
         || matches!(
@@ -660,9 +637,6 @@ fn closes_p(tag: &str) -> bool {
         )
 }
 
-/// Whether an open `tag` ends the scope HTML looks in for an open `wanted`:
-/// a table and its parts are those of the nearest table, an item is one of
-/// the nearest list, and nothing else reaches out of a table or its cell.
 fn bounds_scope(tag: &str, wanted: &str) -> bool {
     if wanted == "table" || is_table_part(wanted) {
         return tag == "table";
@@ -704,8 +678,6 @@ fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
     h.windows(n.len()).position(|w| w.eq_ignore_ascii_case(n))
 }
 
-/// `input` with its character references decoded as HTML decodes them in
-/// text, or in an attribute's value.
 fn decode_entities(input: &str, in_attribute: bool) -> String {
     if !input.contains('&') {
         return input.to_string();
@@ -715,8 +687,6 @@ fn decode_entities(input: &str, in_attribute: bool) -> String {
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
         rest = &rest[amp + 1..];
-        // No reference is longer than this; looking further makes a run of
-        // ampersands quadratic.
         let head = &rest.as_bytes()[..rest.len().min(17)];
         let ended = head
             .iter()
@@ -741,7 +711,6 @@ const WINDOWS_1252: [char; 32] = [
     '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
 ];
 
-/// The character a reference written between `&` and `;` stands for.
 fn reference(name: &str) -> Option<char> {
     let Some(number) = name.strip_prefix('#') else {
         return named_reference(name);
@@ -776,8 +745,6 @@ fn legacy_reference(rest: &str, in_attribute: bool) -> Option<(usize, char)> {
     (!in_attribute || !joined).then_some((len, decoded))
 }
 
-/// The names of HTML 4 and, of those HTML5 added, the ones for ASCII
-/// punctuation and the few symbols models write.
 fn named_reference(name: &str) -> Option<char> {
     Some(match name {
         "AElig" => 'Æ',

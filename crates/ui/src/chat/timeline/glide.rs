@@ -1,10 +1,3 @@
-//! Which timeline rows rise from below: the timeline's stamp policy over
-//! [`crate::motion::list_rows`].
-//!
-//! While the reader follows the tail the list keeps its end on the
-//! viewport's bottom edge, so a row whose layout height grows carries the
-//! content above it upward: the row rises from below.
-
 use gpui::App;
 use tcode_core::session::EntryContent;
 
@@ -85,9 +78,6 @@ impl TimelineView {
 }
 
 impl TimelineView {
-    /// The rows of `old` a regroup took out, as they were drawn: a collapsed
-    /// Work Log's activities. An expanded live window is not among them: its
-    /// activities stay on screen in the run's own row.
     pub(super) fn rows_leaving(&self, old: &[TimelineRow], cx: &App) -> Leaving {
         let keys = |rows: &[TimelineRow]| rows.iter().map(|row| row.identity).collect::<Vec<_>>();
         let left = crate::motion::list_rows::changes(&keys(old), &keys(&self.rows)).left;
@@ -126,7 +116,6 @@ impl TimelineView {
         Leaving(rows)
     }
 
-    /// Fold the rows a regroup took out away against their survivors.
     pub(super) fn fold_away(&mut self, leaving: Leaving, cx: &App) {
         let at = cx.background_executor().now();
         for (key, row, attach) in leaving.0 {

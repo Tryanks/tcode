@@ -7,7 +7,6 @@ use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
 
-/// How long a diff row takes to come in, or to fold away as it leaves.
 const ROWS_IN: std::time::Duration = std::time::Duration::from_millis(200);
 
 use crate::icon::{Icon, IconName};
@@ -35,13 +34,10 @@ use super::parse::RowKind;
 use super::rows::{DisplayRow as DiffListItem, expand, project_file};
 use crate::motion::list_rows::{Arrival, Attach, Glide, ListRows, RowGlide, changes};
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a surface drawn here takes to appear, and to leave.
 const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// A code row's context-menu action on the line selection.
 #[derive(Action, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_diff, no_json)]
 pub(crate) enum DiffSelectionMenu {
@@ -49,14 +45,11 @@ pub(crate) enum DiffSelectionMenu {
     AddComment,
 }
 
-/// How a file sits in the list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum FileLayout {
     #[default]
     Rows,
-    /// Collapsed by the reader: the header alone.
     Header,
-    /// No rows to draw: the header and the view's notice.
     Notice,
 }
 
@@ -112,7 +105,6 @@ pub(crate) struct LineSelection {
     pub(crate) end_index: usize,
 }
 
-/// Rendered files laid out as list items for both the unified and the split view.
 pub(crate) struct DiffList {
     pub(crate) files: Vec<RenderedFile>,
     layouts: Vec<FileLayout>,
@@ -121,19 +113,13 @@ pub(crate) struct DiffList {
     width_candidates: Vec<String>,
     pub(crate) unified_list: ListState,
     pub(crate) split_list: ListState,
-    /// A scroll to a file on its way, in each list.
     unified_scroll: crate::motion::ListScroll,
     split_scroll: crate::motion::ListScroll,
-    /// Rows coming into and going out of each list.
     unified_motion: RowMotion,
     split_motion: RowMotion,
     pub(crate) selection: Option<LineSelection>,
-    /// Whether line numbers are being dragged over to select their lines, in
-    /// the split list or the unified one.
     line_drag: Option<bool>,
-    /// Scrolls the list while that drag is past its top or bottom.
     drag_scroll: gpui_base::AutoScroll,
-    /// The viewport that scrolls the rows sideways; a file header spans it and stays in it.
     horizontal: ScrollHandle,
     focus: FocusHandle,
 }
@@ -198,10 +184,6 @@ impl DiffList {
         self.remap_selection();
     }
 
-    /// Shows newer files in place of these with the reader kept on the same file and line.
-    /// Rows are identified by index, so an unchanged index can hold different text: unlike
-    /// [`Self::relayout`], no measured row is kept, and the gap expansions of the old text
-    /// are dropped.
     pub(crate) fn replace_files(&mut self, files: Vec<RenderedFile>) {
         let anchors = [
             row_anchor(&self.files, &self.unified_items, &self.unified_list),
@@ -285,7 +267,6 @@ impl DiffList {
         self.split_list.remeasure();
     }
 
-    /// Scrolls both lists so the file's header is at the top, gliding there.
     pub(crate) fn scroll_to_file(&self, file: usize, cx: &App) {
         for split in [false, true] {
             let items = if split {
@@ -302,7 +283,6 @@ impl DiffList {
         }
     }
 
-    /// Scrolls the unified or the split list so row `index` is at the top, gliding there.
     pub(crate) fn glide_to(&self, split: bool, index: usize, cx: &App) {
         let (list, scroll) = self.scrolled(split);
         scroll.scroll_to(
@@ -331,7 +311,6 @@ impl DiffList {
         }
     }
 
-    /// The file whose rows are at the top of the viewport.
     pub(crate) fn top_file(&self, split: bool) -> Option<usize> {
         let (items, state) = if split {
             (&self.split_items, &self.split_list)
@@ -374,10 +353,6 @@ impl DiffList {
         self.remeasure();
     }
 
-    /// One frame of a line drag held past the list's top or bottom: the
-    /// selection reaches the line at that edge as last laid out (rows
-    /// scrolled in this frame are not measured yet), and the list scrolls
-    /// `delta` on.
     fn drag_scroll_tick(&mut self, split: bool, delta: gpui::Pixels) {
         let Some(pointer) = self.drag_scroll.last_drag_position else {
             return;
@@ -389,8 +364,6 @@ impl DiffList {
         }
     }
 
-    /// The line on the selection's file and side in the row at `y`, clamped
-    /// into the list's viewport.
     fn selected_side_line_at(
         &self,
         split: bool,
@@ -459,17 +432,14 @@ impl DiffList {
     }
 }
 
-/// What a gap row offers.
 pub(crate) enum GapState {
     Expandable,
     Loading,
-    /// Not expandable, with the reason as a tooltip when there is one.
     Fixed(Option<String>),
 }
 
 pub(crate) type FileMenu = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
 
-/// The parts of the list a diff view decides.
 pub(crate) trait DiffListHost: Sized + 'static {
     fn diff_list(&self) -> Option<&DiffList>;
     fn diff_list_mut(&mut self) -> Option<&mut DiffList>;
@@ -489,7 +459,6 @@ pub(crate) trait DiffListHost: Sized + 'static {
             GapState::Fixed(None)
         }
     }
-    /// The header's path; by default the rendered path.
     fn header_title(&self, file: usize, cx: &mut Context<Self>) -> AnyElement {
         let path = self
             .diff_list()
@@ -514,9 +483,7 @@ pub(crate) trait DiffListHost: Sized + 'static {
     fn header_trailing(&self, _file: usize, _cx: &mut Context<Self>) -> Option<AnyElement> {
         None
     }
-    /// A click on the header's empty area.
     fn header_clicked(&mut self, _file: usize, _cx: &mut Context<Self>) {}
-    /// Rows drawn under the code row ending on these lines.
     fn row_extras(
         &self,
         _file: usize,
@@ -538,8 +505,6 @@ pub(crate) trait DiffListHost: Sized + 'static {
         };
         render_notice(message.into_owned(), cx).into_any_element()
     }
-    /// Whether the selection menu offers a comment on the selected lines, enabled or not, and
-    /// under what label.
     fn review_comment_menu(&self, _cx: &App) -> Option<(bool, gpui::SharedString)> {
         None
     }
@@ -571,7 +536,6 @@ pub(crate) fn selection_row(
         .into_any_element()
 }
 
-/// The scrolling list of files, horizontally scrollable when lines do not wrap.
 pub(crate) fn render_list<H: DiffListHost>(
     host: &H,
     id: &'static str,
@@ -580,9 +544,6 @@ pub(crate) fn render_list<H: DiffListHost>(
     window: &mut Window,
     cx: &mut Context<H>,
 ) -> AnyElement {
-    // The unified and the split list each keep their layer (and their own
-    // list), so switching the layout cross-fades one into the other; the
-    // list left takes no keyboard or scroll while it fades.
     let fade = crate::motion::CrossFade::new(
         gpui::SharedString::from(format!("{id}-layout")),
         usize::from(split),
@@ -682,8 +643,6 @@ fn render_layout<H: DiffListHost>(
             &list_state,
             rows,
         ))
-        // Draws again once the viewport's width or offset settles elsewhere than the headers
-        // were placed for.
         .child(
             canvas(
                 move |_, window, _| {
@@ -757,10 +716,8 @@ fn listen_for_line_drag<H: DiffListHost>(host: Entity<H>, split: bool, window: &
     });
 }
 
-/// The row at the top of a list, by what it shows rather than by its index.
 struct RowAnchor {
     path: String,
-    /// The code row's old and new line; none for a file's header.
     lines: Option<(Option<u32>, Option<u32>)>,
     offset: gpui::Pixels,
     item_ix: usize,
@@ -788,7 +745,6 @@ fn row_anchor(
     let (lines, offset) = match item {
         DiffListItem::Header(_) => (None, top.offset_in_item),
         DiffListItem::Code { .. } => (code_lines(file, item), top.offset_in_item),
-        // A hunk, gap or notice row is re-found by the first line under it.
         _ => (
             items[top.item_ix..]
                 .iter()
@@ -828,7 +784,6 @@ impl RowAnchor {
         let Some((old, new)) = self.lines else {
             return at(header, self.offset);
         };
-        // Compare on the side the anchor has: the new line, or the old one for a removed line.
         let key = |lines: (Option<u32>, Option<u32>)| if new.is_some() { lines.1 } else { lines.0 };
         let Some(wanted) = new.or(old) else {
             return at(header, px(0.));
@@ -948,9 +903,6 @@ fn render_item<H: DiffListHost>(
     let motion = diff.motion(split);
     let key = motion.keys.get(index).copied().unwrap_or_default();
     let (content, extras) = render_row(host, item, split, wrap, Some((key, scope)), cx);
-    // The lines wrapping or unwrapping, and something coming under a line
-    // or going, change the row's height; it glides to the new one. At rest
-    // it is laid out as itself, so a list of rows at rest costs what it did.
     let around = motion.rows.borrow().around(key, cx);
     around.draw(
         "diff-row",
@@ -964,10 +916,6 @@ fn render_item<H: DiffListHost>(
     )
 }
 
-/// One row of the list as `item` describes it, and whether something is
-/// drawn under its line. `glide` names the row (its key, and the viewport's
-/// scope) when what is under a line (comments, editors) glides to each new
-/// height it takes.
 fn render_row<H: DiffListHost>(
     host: &H,
     item: &DiffListItem,
@@ -1057,15 +1005,9 @@ fn render_row<H: DiffListHost>(
     (row, false)
 }
 
-/// The rows of one of the list's views coming and going, by row key.
-///
-/// A row is known by what it shows, not its index: a file's header by its
-/// path, a code row by its lines, a gap by the gap it was cut from, so a
-/// relayout that shifts the rows still knows which came and which went.
 struct RowMotion {
     keys: Vec<u64>,
     rows: std::cell::RefCell<ListRows<(), DiffListItem>>,
-    /// What the last relayout brought and took, for the next frame to stamp.
     pending: std::cell::RefCell<Option<Pending>>,
 }
 
@@ -1078,9 +1020,6 @@ impl RowMotion {
         }
     }
 
-    /// The rows are about to be `new` in place of `old`, which `list` still
-    /// lays out: note the rows that come in where the reader looks and those
-    /// that go while in view.
     fn change(
         &mut self,
         files: &[RenderedFile],
@@ -1096,8 +1035,6 @@ impl RowMotion {
                 bounds.top() < viewport.bottom() && bounds.bottom() >= viewport.top()
             })
         };
-        // As many arrivals as the view showed rows, from the top of the view:
-        // past them a file that opens is in place at once, out of view.
         let shown = (top.item_ix..old.len())
             .take_while(|index| in_view(*index))
             .count();
@@ -1118,8 +1055,6 @@ impl RowMotion {
         self.keys = keys;
     }
 
-    /// Stamps what the last relayout brought and took, now; and lets go of
-    /// what has come in and gone.
     fn stamp(&self, list: &ListState, window: &mut Window, cx: &App) {
         let now = cx.background_executor().now();
         if let Some((arrived, left)) = self.pending.borrow_mut().take()
@@ -1139,11 +1074,8 @@ impl RowMotion {
     }
 }
 
-/// What a relayout brought (by key) and took (by key, with what it was and
-/// the row it folds against).
 type Pending = (Vec<u64>, Vec<(u64, DiffListItem, Attach)>);
 
-/// The keys of `items`; a gap cut from one of `old`'s gaps keeps its key.
 fn row_keys(
     files: &[RenderedFile],
     items: &[DiffListItem],
@@ -1226,8 +1158,6 @@ fn render_file_header<H: DiffListHost>(
     let header = material::card_secondary(cx)
         .flex_row()
         .id(("diff-file-header", file_index))
-        // A header spans what the list shows and moves with it, not with its lines, so the path,
-        // the counts and the menu stay in view however far a long line reaches.
         .map(|header| {
             if viewport_width > px(0.) {
                 header.w(viewport_width).ml(scrolled)
@@ -1237,7 +1167,6 @@ fn render_file_header<H: DiffListHost>(
         })
         .items_center()
         .relative()
-        // The change kind's accent rail; no owner draws an accent edge on a card.
         .when_some(kind_rail(kind, cx), |this, color| {
             this.child(
                 div()
@@ -1284,7 +1213,6 @@ fn render_file_header<H: DiffListHost>(
         .children(host.header_trailing(file_index, cx))
         .on_click(cx.listener(move |host, _, _, cx| host.header_clicked(file_index, cx)))
         .context_menu(move |popup, window, cx| (menu)(popup, window, cx));
-    // A list item is laid out as its own root, so the header's offset is a margin inside it.
     div().min_w_full().child(header).into_any_element()
 }
 
@@ -1298,8 +1226,6 @@ fn render_gap<H: DiffListHost>(
 ) -> AnyElement {
     let row = h_flex()
         .min_w_full()
-        // A fold row is as tall as its small expand controls; no row owner
-        // is this dense.
         .h(px(24.))
         .px_3()
         .items_center()
@@ -1310,7 +1236,6 @@ fn render_gap<H: DiffListHost>(
     match host.gap_state(file_index, expandable) {
         GapState::Expandable => {}
         GapState::Loading => {
-            // The Loading line fades in where the expand controls were clicked.
             let id = gpui::SharedString::from(format!(
                 "diff-gap-loading-{file_index}-{}",
                 new_lines.start
@@ -1472,8 +1397,6 @@ fn render_code_row<H: DiffListHost>(
             .w(px(if split { 42. } else { 44. }))
             .px_1()
             .text_right()
-            // A five-digit line number overflows the split gutter at `xs`, so
-            // the gutter keeps the denser size.
             .text_size(px(11.))
             .text_color(cx.theme().muted_foreground)
             .child(line.map(|value| value.to_string()).unwrap_or_default())
@@ -1614,8 +1537,6 @@ mod tests {
         }
     }
 
-    /// Changed files, unified, with a card under the second line of the
-    /// file `card` names.
     struct Reviewed {
         list: DiffList,
         card: Option<usize>,
@@ -1679,8 +1600,6 @@ mod tests {
         )
     }
 
-    /// The row at the top of the view stays where the reader has it while a
-    /// row above the view or below it in the view glides to a new height.
     #[gpui::test]
     fn the_row_the_reader_is_at_stays_put_when_a_card_opens_above_or_below(
         cx: &mut TestAppContext,

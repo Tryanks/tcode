@@ -1,9 +1,5 @@
 use super::*;
 
-/// Same provider, another profile: a different backend. Choosing it waits
-/// for the user to confirm handing the conversation over, and binds the
-/// thread to that profile for its next launch; choosing the original back
-/// needs no handover.
 #[test]
 fn profile_switch_within_one_provider_requires_a_relay() {
     let cx = &mut TestAppContext::default();
@@ -130,7 +126,6 @@ fn provider_switch_mid_turn_relays_the_partial_answer() {
         cx.seen().status("mid-turn-relay").relay_confirmation,
         Some(("Codex".into(), "Claude Code".into()))
     );
-    // A message that comes due while the relay waits waits with it.
     assert_eq!(queued(cx), ["check the logs"]);
 
     // Claude Code takes the seconds a harness takes to start.
@@ -166,7 +161,6 @@ fn provider_switch_mid_turn_relays_the_partial_answer() {
     let prompt = prompt.clone().unwrap();
     assert!(prompt.contains("They differ in"));
     assert!(prompt.contains("still running when the conversation was handed over"));
-    // The timeline discloses the handoff exactly as it goes out.
     providers.let_go();
     let claude = providers.started(cx, 1);
     assert_eq!(claude.provider, ProviderKind::ClaudeCode);
@@ -299,9 +293,6 @@ fn a_rewind_to_a_message_before_a_handoff_is_made_by_the_harness_that_ran_it() {
     assert!(cx.seen().status(HANDED).relay_confirmation.is_none());
 }
 
-/// A rewind to the message a handoff carried undoes the handoff: the thread
-/// goes on in the session it left, as it stands, with no harness asked to
-/// rewind anything, and the next message is that session's, not a handoff.
 #[test]
 fn a_rewind_to_the_message_a_handoff_carried_returns_to_the_session_it_left() {
     let cx = &mut TestAppContext::default();
@@ -318,7 +309,6 @@ fn a_rewind_to_the_message_a_handoff_carried_returns_to_the_session_it_left() {
     assert!(!has_relay(cx));
     cx.run_until_seen(|view| view.status(HANDED).provider == ProviderKind::Codex);
     assert_eq!(backend(cx), (ProviderKind::Codex, Some("gpt-5".into())));
-    // The log says the handoff was undone, not that a harness rewound.
     let records = cx.seen().records(HANDED);
     assert!(
         records
@@ -331,8 +321,6 @@ fn a_rewind_to_the_message_a_handoff_carried_returns_to_the_session_it_left() {
             .any(|record| matches!(record.event, AgentEvent::RewindCompleted { .. }))
     );
 
-    // The first provider started since is the one the message goes to: none
-    // was started to rewind.
     state.send(cx, HANDED, "third again");
     let codex = providers.started(cx, 2);
     assert_eq!(codex.provider, ProviderKind::Codex);
@@ -342,10 +330,6 @@ fn a_rewind_to_the_message_a_handoff_carried_returns_to_the_session_it_left() {
     assert_eq!(codex.next_turn(cx).1, "third again");
 }
 
-/// A thread moved from a quick chat into a new project keeps its transcript, survives a
-/// restart of the host in its new place, and its next turn starts a fresh provider session
-/// in the new directory that is handed the conversation so far. A busy thread and a thread
-/// with its own worktree are refused with the reason.
 #[test]
 fn moved_thread_continues_in_the_new_project_with_a_handoff() {
     let cx = &mut TestAppContext::default();
@@ -356,7 +340,6 @@ fn moved_thread_continues_in_the_new_project_with_a_handoff() {
     std::fs::create_dir_all(demo.join("app")).unwrap();
     let quick_project = Project::from_root(quick.clone());
     test_store.upsert_project(&quick_project).unwrap();
-    // A thread of the same project that works in a worktree of its own.
     stored_thread(
         &test_store,
         "worktree-thread",
@@ -577,8 +560,6 @@ fn a_moved_threads_handoff_waits_for_its_log() {
         cx.seen().session("thread").unwrap().moved_from,
         Some(quick.clone())
     );
-    // The client opens the thread and sends at once: the host reads its log
-    // and starts its provider off the host, and either may land first.
     state.deliver(
         cx,
         1,
@@ -734,7 +715,6 @@ fn a_moved_thread_keeps_a_native_session_that_can_move() {
     let (delivery_id, text, events) = next_turn(cx, &launches, 0);
     assert_eq!(text, "and now?");
 
-    // The harness reports the move it was sent, then one its model makes during the turn.
     let elsewhere = test_store.root().join("elsewhere");
     std::fs::create_dir_all(&elsewhere).unwrap();
     for event in [
@@ -800,8 +780,6 @@ fn a_moved_thread_keeps_a_native_session_that_can_move() {
     }
 }
 
-/// A worktree made for a native subagent is where that subagent's mirror works, and the
-/// thread that asked owns it: deleting the thread removes it.
 #[test]
 fn a_subagents_claude_worktree_belongs_to_the_thread_and_goes_with_it() {
     use agent::{WorktreeAnswer, WorktreeRequest};
@@ -984,9 +962,6 @@ fn switching_accounts_carries_the_native_session() {
     assert!(switch.relays().is_empty());
 }
 
-/// When the session the thread switched accounts with is not where the old account keeps
-/// it, the new account starts a fresh session that the switching message hands the
-/// conversation to, as a relay does.
 #[test]
 fn an_account_switch_relays_when_the_session_cannot_be_copied() {
     let cx = &mut TestAppContext::default();

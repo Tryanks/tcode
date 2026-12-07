@@ -1,7 +1,6 @@
 use super::*;
 
 impl HarnessDialog {
-    /// Add the account or endpoint profile the page's form describes.
     pub(super) fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let value = |this: &Self, field: Field, cx: &App| {
             this.fields

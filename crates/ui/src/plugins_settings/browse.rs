@@ -21,7 +21,6 @@ impl PluginsSettingsPanel {
             }
         }
         let names_empty = names.is_empty();
-        // A listing still running has not said which marketplaces there are.
         let listing = names_empty
             && columns.iter().all(|account| {
                 account

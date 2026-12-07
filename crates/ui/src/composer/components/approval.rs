@@ -6,7 +6,6 @@ use gpui_base::StyledExt as _;
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How tall a request's detail grows before it scrolls inside the card, so the
@@ -14,8 +13,6 @@ const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 const DETAIL_MAX_HEIGHT: f32 = 240.;
 
 impl Composer {
-    /// The card for the first pending approval; when it is answered and the
-    /// next shows, the next cross-fades over it.
     pub(in super::super) fn render_approval_panel(
         &self,
         request: &ApprovalRequest,
@@ -179,8 +176,6 @@ impl Composer {
             .approval_delivery_pending_for(self.session_id.as_deref(), &request.id);
         let expanded = self.approval_expanded;
 
-        // The delivery line and the offline notice fold in and away; the
-        // gap under each is carried inside it, so it folds with them.
         let gap = cx.theme().tokens.spacing.sm;
         let connected = self
             .workspace_store
@@ -443,7 +438,6 @@ pub(crate) fn not_answerable(store: &Entity<WorkspaceStore>, cx: &App) -> gpui::
     .into()
 }
 
-/// Sends a decision on the approval with the given id.
 pub(crate) type Decide = Rc<dyn Fn(String, ApprovalDecision, &mut Window, &mut App)>;
 
 /// What a pending approval offers whoever answers it: the harness's own
@@ -518,8 +512,6 @@ mod tests {
     use super::*;
     use gpui::{TestAppContext, VisualTestContext, size};
 
-    /// A composer, phone or desktop, whose session awaits approval of a patch
-    /// to `paths`.
     fn composer_with_patch(
         cx: &mut TestAppContext,
         compact: bool,
@@ -541,8 +533,6 @@ mod tests {
         )
     }
 
-    /// A composer, phone or desktop, whose session awaits approval of `kind`,
-    /// asked for `reason`, with `options`.
     fn composer_with_request(
         cx: &mut TestAppContext,
         compact: bool,
@@ -578,7 +568,6 @@ mod tests {
                     .is_some_and(|status| !status.pending_approvals.is_empty())
             },
         );
-        // The provider waits on the answer for as long as the test runs.
         cx.on_quit(move || drop(provider));
         let (_composer, cx) = cx.add_window_view(|window, cx| {
             Composer::new_with_layout(store.clone(), Some(session_id), compact, window, cx)
@@ -589,8 +578,6 @@ mod tests {
             size(px(1280.), px(800.))
         });
         cx.update(|window, cx| _ = window.draw(cx));
-        // The first layout finds the list's width; the next frame lays out
-        // rows at it.
         cx.update(|window, cx| {
             window.simulate_next_frame(cx);
             _ = window.draw(cx);

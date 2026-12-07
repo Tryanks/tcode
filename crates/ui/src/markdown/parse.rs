@@ -15,7 +15,6 @@ pub(crate) struct ParsedDocument {
     /// The source defines a link reference, which a link in any of its
     /// blocks, before or after the definition, resolves against.
     pub(crate) defines_links: bool,
-    /// Parsing panicked and fell back to plain text.
     pub(crate) fallback: bool,
 }
 
@@ -74,8 +73,6 @@ fn parse_document_inner(source: &str) -> ParsedDocument {
     }
 }
 
-/// Whether a link reference definition sits in `container`, at any depth:
-/// rushdown keeps one where it was written, in a quote or a list item too.
 fn defines_links(arena: &Arena, container: NodeRef) -> bool {
     arena[container]
         .children(arena)
@@ -670,15 +667,11 @@ x&-y\\
         assert_eq!(paragraph("a  \nb").text(), "a\nb");
         assert_eq!(paragraph("a<br>b").text(), "a\nb");
         assert_eq!(paragraph("&#32;x\n&#9;y &amp; z").text(), " x\n\ty & z");
-        // Escaped punctuation loses its backslash (CommonMark).
         assert_eq!(paragraph(r"\*not italic\*").text(), "*not italic*");
         assert_eq!(paragraph(r"\\").text(), r"\");
         // `\` before a non-punctuation char is kept literally.
         assert_eq!(paragraph(r"\a").text(), r"\a");
-        // An escaped `&` does NOT start an entity reference: the emitted
-        // character is final, so `\&amp;` renders literally.
         assert_eq!(paragraph(r"\&amp\;").text(), "&amp;");
-        // Unescaped entities still decode alongside escapes.
         assert_eq!(paragraph(r"\*&#32;\*").text(), "* *");
         assert_eq!(paragraph("a<span>b</span>c").text(), "a<span>b</span>c");
     }

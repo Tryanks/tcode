@@ -1,5 +1,3 @@
-//! The host's time, as a session reads it for a wait on the harness.
-
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;

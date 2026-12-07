@@ -1,9 +1,3 @@
-//! A tool result as the timeline keeps it: the text the tool returned in
-//! [`ItemContent::ToolCall::output`](crate::ItemContent::ToolCall), and its
-//! inline images in `image_reads`, whatever shape the provider wrapped them
-//! in. That is what the harness got back, not necessarily what it gave the
-//! model: an MCP result's `structuredContent` is in the text too.
-
 use base64::Engine as _;
 use serde_json::Value;
 

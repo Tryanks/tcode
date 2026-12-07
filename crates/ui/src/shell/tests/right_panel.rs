@@ -46,7 +46,6 @@ fn opening_the_right_panel_keeps_the_reader_at_the_message_they_were_at(cx: &mut
         tcode_core::project::SessionMeta::new(agent::ProviderKind::ClaudeCode, root.clone(), None);
     meta.id = "thread-1".into();
     disk.upsert_meta(&meta).unwrap();
-    // Answers long enough to wrap again when the conversation narrows.
     let answer =
         "Each step of the migration checks what the one before it left behind. ".repeat(12);
     let message = |id: String, content: agent::ItemContent| {
@@ -87,7 +86,6 @@ fn opening_the_right_panel_keeps_the_reader_at_the_message_they_were_at(cx: &mut
     }
     let (_shell, store, host, mut driver, cx) = mount_on_host(cx, disk, None);
     resize(cx, 1100.);
-    // The reader goes to a turn halfway up, as the palette takes them.
     store.update(cx, |store, cx| {
         store.show_thread_at_turn("thread-1".into(), 20, cx)
     });
@@ -95,7 +93,6 @@ fn opening_the_right_panel_keeps_the_reader_at_the_message_they_were_at(cx: &mut
         cx.update(|_, cx| store.read(cx).pending_chat_turn("thread-1").is_none())
             && top_row(cx).is_some_and(|row| row > 0)
     });
-    // And scrolls up a little, into the middle of a message.
     let timeline = cx.debug_bounds("chat-timeline").unwrap();
     for (delta, phase) in [
         (0., gpui::TouchPhase::Started),
@@ -164,8 +161,6 @@ fn the_right_panel_keeps_the_width_the_user_dragged_it_to(cx: &mut TestAppContex
         draw(cx);
     };
 
-    // A drag of the panel's own edge chooses its width, which a narrower
-    // and a wider window keep.
     width_at(cx, 1600.);
     let panel = cx.debug_bounds("right-panel").unwrap();
     drag(cx, gpui::point(panel.left(), px(400.)), px(60.));
@@ -174,7 +169,6 @@ fn the_right_panel_keeps_the_width_the_user_dragged_it_to(cx: &mut TestAppContex
     width_at(cx, 900.);
     assert_eq!(width_at(cx, 1600.), chosen, "after the window narrowed");
 
-    // A double click on the edge gives the panel its own width back.
     let edge = gpui::point(cx.debug_bounds("right-panel").unwrap().left(), px(400.));
     for click_count in [1, 2] {
         cx.simulate_event(gpui::MouseDownEvent {
@@ -198,10 +192,6 @@ fn the_right_panel_keeps_the_width_the_user_dragged_it_to(cx: &mut TestAppContex
     );
 }
 
-/// A docked right panel leaves the keyboard where it was as it opens. A
-/// press in the panel takes it there, a press on the chat beside it takes
-/// it back with the panel left open, and closing the panel from inside
-/// gives it back to what had it.
 #[gpui::test]
 fn the_right_panel_gives_the_keyboard_back(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -269,7 +259,6 @@ fn a_narrow_chat_headers_overflow_menu_opens_the_diff(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, host, cx) = mount_crowded_thread(cx);
     let store = store_of(&shell, cx);
-    // Narrower than the header at its narrowest.
     resize(cx, SIDEBAR_WIDTH + crate::chat::HEADER_OVERFLOW_MIN_WIDTH);
     // The header glides into its overflow tier before a reader can
     // reach it.
@@ -285,7 +274,6 @@ fn a_narrow_chat_headers_overflow_menu_opens_the_diff(cx: &mut TestAppContext) {
     cx.simulate_click(toggle.center(), gpui::Modifiers::default());
     draw(cx);
     draw(cx);
-    // Terminal, tasks, then the diff.
     let diff = cx.debug_bounds("menu-item-2").expect("the diff's row");
     cx.simulate_click(diff.center(), gpui::Modifiers::default());
     draw_until(cx, &host, "diff-body", None);
@@ -322,8 +310,6 @@ fn a_wider_window_sends_the_host_no_terminal_height(cx: &mut TestAppContext) {
     assert!(heights.is_empty(), "{heights:?}");
 }
 
-/// A phone opening the terminal page tells the host no drawer height:
-/// the page has no drawer, and the height is the desktop's.
 #[gpui::test]
 fn the_compact_terminal_page_sends_the_host_no_terminal_height(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -349,10 +335,6 @@ fn the_compact_terminal_page_sends_the_host_no_terminal_height(cx: &mut TestAppC
     assert!(heights.is_empty(), "{heights:?}");
 }
 
-/// The working tree changes outside any turn — the user edits a file while
-/// another tab is showing. Choosing the Diff tab reads the tree again, as
-/// opening the panel does, and a tree with nothing to show draws the empty
-/// state rather than an empty list.
 #[gpui::test]
 fn diff_tab_reads_the_working_tree_again_when_chosen(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -425,8 +407,6 @@ fn working_tree_refresh_keeps_the_previous_diff_until_the_new_one_lands(cx: &mut
     );
 }
 
-/// Swapping in the new diff keeps the reader on the line they were reading, even when a
-/// file now listed above it pushes every row down.
 #[gpui::test]
 fn working_tree_refresh_keeps_the_reading_position(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -439,7 +419,6 @@ fn working_tree_refresh_keeps_the_reading_position(cx: &mut TestAppContext) {
     let body = cx
         .debug_bounds("diff-body")
         .expect("the diff body laid out");
-    // The reader scrolls into the file, a wheel turn at a time.
     for _ in 0..12 {
         cx.simulate_event(gpui::ScrollEvent {
             position: body.center(),
@@ -449,7 +428,6 @@ fn working_tree_refresh_keeps_the_reading_position(cx: &mut TestAppContext) {
         draw(cx);
     }
     crate::test_frames::draw_settled(cx);
-    // Debug selectors are looked up by `&'static str`.
     let selector = |line: u32| -> &'static str { format!("diff-line-new-long.rs-{line}").leak() };
     let top_line = |cx: &mut VisualTestContext| {
         (1..=100).find_map(|line| {
@@ -514,9 +492,6 @@ fn working_tree_refresh_ignores_a_superseded_read(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("diff-line-new-stale.rs-1").is_none());
 }
 
-/// The record of a call that linked a pull request to the thread stands in
-/// its flow, and its link opens that pull request in the thread's Pull
-/// requests panel. The answer is the runtime's `link_pull_request` object.
 #[gpui::test]
 fn a_pull_request_record_opens_its_pull_request_in_the_panel(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();

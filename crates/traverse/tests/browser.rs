@@ -1,5 +1,3 @@
-//! The browser listener over loopback: static bundle, password login and the
-//! `/ws` hello, as `crates/web` speaks them.
 #[path = "common/host.rs"]
 mod real_host;
 
@@ -54,9 +52,6 @@ fn silent_host() -> Silent {
     }
 }
 
-/// `remote.json` as `AuthStore` writes it, with `password` hashed in a
-/// single PBKDF2 iteration: a login verifies with the count stored beside the
-/// hash, so these tests pay for no production-strength hashing.
 fn configure_password(data_dir: &std::path::Path, password: &str) {
     let salt = [7_u8; 16];
     let mut hash = [0_u8; 32];
@@ -85,7 +80,6 @@ fn config(data_dir: PathBuf) -> BrowserConfig {
     }
 }
 
-/// One bounded HTTP/1.1 request; returns the status line and body.
 fn http(addr: SocketAddr, method: &str, path: &str, body: &str) -> (String, Vec<u8>) {
     let mut stream = TcpStream::connect(addr).unwrap();
     write!(
@@ -112,7 +106,6 @@ fn login(addr: SocketAddr, password: &str, device_name: &str) -> (String, Value)
 
 type Socket = WebSocketStream<tokio::net::TcpStream>;
 
-/// A browser's WebSocket: the upgrade, then JSON text frames each way.
 struct Browser(Socket);
 
 impl Browser {
@@ -224,9 +217,6 @@ fn setup_takes_the_password_alone_and_login_names_the_device() {
     server.shutdown();
 }
 
-/// An authenticated browser sends protocol lines of any size the protocol
-/// allows: one upload chunk, as the composer writes it, reaches the host and
-/// is answered on the same socket.
 #[test]
 fn an_upload_chunk_crosses_the_socket_after_the_hello() {
     let dir = TestDir::new("chunk");
@@ -266,8 +256,6 @@ fn an_upload_chunk_crosses_the_socket_after_the_hello() {
     real_host::stop(runtime, &mux);
 }
 
-/// A browser following the hosting state hears of another browser coming
-/// online without reading again.
 #[test]
 fn a_browser_following_hosting_hears_another_connect() {
     let dir = TestDir::new("follow");

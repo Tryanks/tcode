@@ -31,7 +31,6 @@ pub fn load_hosts(data_dir: &Path) -> io::Result<Vec<PairedHost>> {
         .collect())
 }
 
-/// The list is read on every render, so an ignored record is reported once.
 fn warn_once(host_id: &str, name: &str) {
     use std::collections::HashSet;
     use std::sync::{Mutex, OnceLock};
@@ -165,7 +164,6 @@ fn write_hosts(data_dir: &Path, hosts: &[PairedHost]) -> io::Result<()> {
     Ok(())
 }
 
-/// Who listens to each data directory's `hosts.json`.
 static WATCHERS: Mutex<Vec<(PathBuf, async_channel::Sender<()>)>> = Mutex::new(Vec::new());
 
 /// Wakes after every write to `data_dir`'s `hosts.json` from this process,
@@ -187,7 +185,6 @@ pub(crate) fn notify(data_dir: &Path) {
 fn changed(data_dir: &Path) {
     WATCHERS.lock().unwrap().retain(|(watched, sender)| {
         if watched == data_dir {
-            // Full: a wake is already waiting to be read.
             let _ = sender.try_send(());
         }
         !sender.is_closed()

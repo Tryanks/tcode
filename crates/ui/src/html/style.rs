@@ -19,22 +19,13 @@ use super::css::{
 use super::dom::{Document, ElementData, NodeId};
 use crate::theme::Theme;
 
-/// Default base font size in pixels for `rem` and root `em` units.
 pub(crate) const BASE_FONT_PX: f32 = 14.0;
 
-/// The longest length a declaration may give, in pixels either way. Past it
-/// a row's height stops being a number the timeline can add to the others.
 const MAX_PX: f32 = 100_000.0;
-/// The largest multiple of its container a percentage may give.
 const MAX_FRACTION: f32 = 100.0;
-/// The largest flex or `fr` factor: the factors of one line are summed.
 const MAX_FACTOR: f32 = 10_000.0;
-/// The most grid tracks a template or a placement may name; layout walks
-/// every track for every item.
 pub(crate) const MAX_GRID_TRACKS: u16 = 256;
-/// The most stops of a gradient that are read.
 const MAX_GRADIENT_STOPS: usize = 16;
-/// The most shadows one box is painted with.
 const MAX_SHADOWS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,13 +86,8 @@ pub(crate) enum GridTrack {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum GridColumns {
     Equal(u16),
-    AutoFit {
-        min_px: f32,
-    },
-    /// As `AutoFit`, keeping the columns no item fills.
-    AutoFill {
-        min_px: f32,
-    },
+    AutoFit { min_px: f32 },
+    AutoFill { min_px: f32 },
     Tracks(Vec<GridTrack>),
 }
 
@@ -115,21 +101,18 @@ pub(crate) enum ListStyleType {
     Decimal,
 }
 
-/// Where an inline box sits on its line.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum VerticalAlign {
     Baseline,
     Top,
     Middle,
     Bottom,
-    /// Raised by this many pixels from the baseline.
     Raised(f32),
 }
 
 /// A gradient of more stops than GPUI's two, along one axis of its box.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StopGradient {
-    /// Along the box's width, else down its height.
     pub(crate) horizontal: bool,
     /// Each stop's colour and where along the axis it is, from 0 to 1 and
     /// never before the stop it follows.
@@ -141,18 +124,12 @@ pub(crate) struct StopGradient {
 pub(crate) struct BorderPlan {
     /// The colour of the borders GPUI draws.
     pub(crate) color: Option<Hsla>,
-    /// Top, right, bottom, left: a border not drawn as one keeps its room as
-    /// padding of this width.
     pub(crate) padded: [f32; 4],
-    /// Borders of another colour than the box's, drawn as strips over the
-    /// room kept for them: the side, its width and its colour.
     pub(crate) strips: Vec<(usize, f32, Hsla)>,
 }
 
-/// Complete resolved style for one DOM element.
 #[derive(Clone, Debug)]
 pub(crate) struct ComputedStyle {
-    // Inherited typography & custom properties
     pub(crate) color: Hsla,
     pub(crate) font_size: f32,
     pub(crate) font_weight: FontWeight,
@@ -165,24 +142,20 @@ pub(crate) struct ComputedStyle {
     pub(crate) list_style: ListStyleType,
     pub(crate) vars: Rc<Vars>,
 
-    // Text decorations (not strictly inherited in CSS, carried on inline spans)
     pub(crate) underline: bool,
     pub(crate) line_through: bool,
     pub(crate) text_ellipsis: bool,
 
-    // Display & visibility
     pub(crate) display: DisplayKind,
     pub(crate) visibility: Visibility,
     pub(crate) opacity: Option<f32>,
 
-    // Positioning
     pub(crate) position: Position,
     pub(crate) top: Option<Length>,
     pub(crate) right: Option<Length>,
     pub(crate) bottom: Option<Length>,
     pub(crate) left: Option<Length>,
 
-    // Sizing
     pub(crate) width: Option<Length>,
     pub(crate) height: Option<Length>,
     pub(crate) min_width: Option<Length>,
@@ -191,7 +164,6 @@ pub(crate) struct ComputedStyle {
     pub(crate) max_height: Option<Length>,
     pub(crate) aspect_ratio: Option<f32>,
 
-    // Box model
     pub(crate) margin_top: Option<Length>,
     pub(crate) margin_right: Option<Length>,
     pub(crate) margin_bottom: Option<Length>,
@@ -220,7 +192,6 @@ pub(crate) struct ComputedStyle {
     pub(crate) radius_br: Option<AbsoluteLength>,
     pub(crate) radius_bl: Option<AbsoluteLength>,
 
-    // Flex & Grid
     pub(crate) flex_direction: Option<FlexDirection>,
     pub(crate) flex_wrap: Option<FlexWrap>,
     pub(crate) flex_grow: Option<f32>,
@@ -244,26 +215,19 @@ pub(crate) struct ComputedStyle {
     pub(crate) overflow_x: Option<Overflow>,
     pub(crate) overflow_y: Option<Overflow>,
 
-    // Pseudo-element static content
     pub(crate) content: Option<String>,
 
-    /// `box-sizing: border-box`: a size is the box's, not its content's.
     pub(crate) border_box: bool,
     pub(crate) justify_items: Option<AlignItems>,
     pub(crate) line_clamp: Option<usize>,
-    /// `transform: translate()`, in pixels.
     pub(crate) translate: (f32, f32),
     pub(crate) vertical_align: VerticalAlign,
     pub(crate) gradient: Option<Rc<StopGradient>>,
-    /// The paint an `<svg>` is styled with from outside itself, as
-    /// declarations.
     pub(crate) svg_paint: Option<Rc<str>>,
-    /// `table-layout: fixed`: columns are not sized by what they hold.
     pub(crate) table_fixed: bool,
 }
 
 impl ComputedStyle {
-    /// Root inherited style seeded from the active Tcode theme and stylesheet `:root` vars.
     fn root(theme: &Palette, vars: Rc<Vars>) -> Self {
         Self {
             color: theme.foreground,
@@ -461,17 +425,14 @@ impl ComputedStyle {
             || (self.background.is_some() && self.background_hsla.is_none())
     }
 
-    /// The width the box is given, where it is given in pixels.
     pub(crate) fn width_px(&self) -> Option<f32> {
         definite_to_px(self.width.and_then(definite), self.font_size)
     }
 
-    /// The height the box is given, where it is given in pixels.
     pub(crate) fn height_px(&self) -> Option<f32> {
         definite_to_px(self.height.and_then(definite), self.font_size)
     }
 
-    /// The room below the box's content that is its own: padding and border.
     pub(crate) fn chrome_below(&self) -> f32 {
         let padding = match self.padding_bottom {
             Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(pixels))) => f32::from(pixels),
@@ -490,7 +451,6 @@ impl ComputedStyle {
         self.apply_box_to(style);
     }
 
-    /// How the box lays out what it holds.
     pub(crate) fn apply_flow_to(&self, style: &mut StyleRefinement, viewport_width: f32) {
         match self.display {
             DisplayKind::None => style.display = Some(Display::None),
@@ -521,7 +481,6 @@ impl ComputedStyle {
                             });
                         }
                         GridColumns::Tracks(_) => {
-                            // Non-uniform track lists are synthesized as flex rows by the renderer.
                             style.display = Some(Display::Flex);
                             style.flex_direction = Some(FlexDirection::Column);
                         }
@@ -573,8 +532,6 @@ impl ComputedStyle {
         }
     }
 
-    /// The box itself: where it sits in its parent, its size, its edges and
-    /// the type it is set in.
     fn apply_box_to(&self, style: &mut StyleRefinement) {
         if self.visibility == Visibility::Hidden {
             style.visibility = Some(Visibility::Hidden);
@@ -783,7 +740,6 @@ impl ComputedStyle {
         }
     }
 
-    /// The type the box's text is set in.
     pub(crate) fn apply_text_to(&self, style: &mut StyleRefinement) {
         style.text.color = Some(self.color);
         style.text.font_size = Some(AbsoluteLength::Pixels(px(self.font_size)));
@@ -811,8 +767,6 @@ impl ComputedStyle {
         }
     }
 
-    /// The width and the height the box's padding and borders take, where
-    /// they are given in pixels.
     pub(crate) fn chrome(&self) -> (f32, f32) {
         let padding = |length: Option<DefiniteLength>| match length {
             Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(pixels))) => f32::from(pixels),
@@ -874,7 +828,6 @@ impl ComputedStyle {
                 }
             });
         let Some(main) = plan.color else {
-            // Every border is transparent: each keeps its room.
             plan.color = Some(Hsla::transparent_black());
             return plan;
         };
@@ -894,9 +847,6 @@ impl ComputedStyle {
     }
 }
 
-/// What of the active theme a cascade reads: the colours and fonts behind
-/// the UA defaults and the custom properties the tool documents to the
-/// model. Two themes with the same palette cascade alike.
 #[derive(Clone, PartialEq)]
 pub(crate) struct Palette {
     pub(crate) dark: bool,
@@ -914,8 +864,6 @@ pub(crate) struct Palette {
 
 impl Palette {
     pub(crate) fn of(theme: &Theme) -> Self {
-        // The theme has no palette for a chart's series; these are theirs,
-        // in the light theme and the dark one.
         let series =
             |light: u32, dark: u32| theme.by_mode(gpui::rgb(light).into(), gpui::rgb(dark).into());
         Self {
@@ -952,7 +900,6 @@ impl Palette {
         }
     }
 
-    /// What of the page an `<svg>` styled `style` is drawn with.
     pub(crate) fn svg_page<'a>(&'a self, style: &'a ComputedStyle) -> super::svg::SvgPage<'a> {
         super::svg::SvgPage {
             color: style.color,
@@ -963,7 +910,6 @@ impl Palette {
         }
     }
 
-    /// The custom properties `tcode_visualize` documents to the model.
     fn variables(&self) -> Rc<Vars> {
         let mut values: Vec<(&str, String)> = self
             .colors
@@ -981,14 +927,11 @@ impl Palette {
     }
 }
 
-/// One pass over a document's styles: every element's style from its
-/// parent's, within a [`Budget`].
 pub(crate) struct Cascade<'a> {
     pub(crate) doc: &'a Document,
     pub(crate) rules: ActiveRules<'a>,
     pub(crate) theme: &'a Palette,
     pub(crate) budget: Budget,
-    /// A value past one of this module's limits was drawn at the limit.
     pub(crate) clamped: bool,
 }
 
@@ -1007,7 +950,6 @@ impl Cascade<'_> {
         Vars::declare(inherited, declared)
     }
 
-    /// Resolve the computed style for `node_id`.
     pub(crate) fn element(
         &mut self,
         node_id: NodeId,
@@ -1033,7 +975,6 @@ impl Cascade<'_> {
             .collect();
         self.apply(&mut style, &ordered, parent.font_size);
 
-        // HTML presentation attributes on elements (width/height/align/bgcolor).
         apply_html_presentational_attrs(&mut style, el);
 
         style
@@ -1082,8 +1023,6 @@ impl Cascade<'_> {
     }
 }
 
-/// What a declaration of `value` costs a [`Budget`]: one unit, and one more
-/// for every sixteen bytes it has to be read through.
 fn cost(value: &str) -> usize {
     1 + value.len() / 16
 }
@@ -1499,7 +1438,6 @@ fn apply_declaration(
             style.border_collapse = val.eq_ignore_ascii_case("collapse");
         }
         "border-radius" => {
-            // Strip optional `/ ...` elliptical radii
             let main = val.split('/').next().unwrap_or(val).trim();
             if let Some([tl, tr, br, bl]) = all_unsigned(parse_four_radius(main, em)) {
                 style.radius_tl = Some(tl);
@@ -1513,7 +1451,6 @@ fn apply_declaration(
         "border-bottom-right-radius" => style.radius_br = parse_radius_value(val, em),
         "border-bottom-left-radius" => style.radius_bl = parse_radius_value(val, em),
 
-        // Flex
         "flex-direction" => {
             style.flex_direction = match val.to_ascii_lowercase().as_str() {
                 "row" => Some(FlexDirection::Row),
@@ -1558,7 +1495,6 @@ fn apply_declaration(
         "flex-basis" => style.flex_basis = unsigned(parse_length(val, em)),
         "flex" => apply_flex_shorthand(style, val, em),
 
-        // Alignment & gap
         "justify-content" => style.justify_content = parse_justify_content(val),
         "align-items" => style.align_items = parse_align_items(val),
         "align-self" => style.align_self = parse_align_self(val),
@@ -1592,7 +1528,6 @@ fn apply_declaration(
             };
         }
         "fill" | "stroke" | "stroke-width" | "stroke-linecap" | "stroke-linejoin" => {
-            // Put into the `<svg>`'s own `style`, which nothing in it may end.
             if !val.contains(['"', '<', '>', '&', ';', '{', '}']) {
                 let value = match parse_color_for_mode(val, dark) {
                     Some(color) => hsla_to_css(color.resolve(style.color)),
@@ -1622,7 +1557,6 @@ fn apply_declaration(
         "row-gap" => style.row_gap = unsigned(parse_definite(val, em)),
         "column-gap" => style.col_gap = unsigned(parse_definite(val, em)),
 
-        // Grid
         "grid-template-columns" => {
             style.grid_columns = parse_grid_columns(val, em, clamped);
         }
@@ -1642,7 +1576,6 @@ fn apply_declaration(
             }
         }
 
-        // Background & Shadows
         "background-color" => {
             if let Some(c) = parse_color_for_mode(val, dark) {
                 let resolved = c.resolve(style.color);
@@ -1703,7 +1636,6 @@ fn apply_declaration(
         "overflow-x" => style.overflow_x = parse_overflow(val),
         "overflow-y" => style.overflow_y = parse_overflow(val),
 
-        // Typography
         "color" => {
             if let Some(c) = parse_color_for_mode(val, dark) {
                 style.color = c.resolve(style.color);
@@ -1905,7 +1837,6 @@ fn parse_border_width(s: &str, em: f32) -> Option<AbsoluteLength> {
     }
 }
 
-/// A flex factor.
 fn factor(raw: &str) -> Option<f32> {
     number(raw).map(|n| n.clamp(0.0, MAX_FACTOR))
 }
@@ -1941,8 +1872,6 @@ impl Signed for Length {
     }
 }
 
-/// A length for a property CSS gives no negative value: a size, a padding,
-/// a border, a gap.
 fn unsigned<T: Signed>(length: Option<T>) -> Option<T> {
     length.filter(|length| !length.is_negative())
 }
@@ -1951,8 +1880,6 @@ fn all_unsigned<T: Signed, const N: usize>(lengths: Option<[T; N]>) -> Option<[T
     lengths.filter(|lengths| lengths.iter().all(|length| !length.is_negative()))
 }
 
-/// A length in pixels as layout can take it: `em` and `calc()` multiply, so
-/// a product may be out of range where each number read was not.
 fn bounded_px(value: f32) -> f32 {
     if value.is_nan() {
         0.0
@@ -2153,7 +2080,6 @@ pub(crate) fn parse_definite(raw: &str, em: f32) -> Option<DefiniteLength> {
     }
 }
 
-/// One length, which is not a `calc()`: a `calc()` holds terms, not itself.
 fn parse_term(s: &str, em: f32) -> Option<DefiniteLength> {
     if let Some(pct) = s.strip_suffix('%') {
         return number(pct).map(|n| DefiniteLength::Fraction(bounded_fraction(n)));
@@ -2216,7 +2142,6 @@ fn strip_calc(s: &str) -> Option<&str> {
     }
 }
 
-/// Evaluate simple `calc(a + b)` / `calc(a - b)` expressions.
 fn eval_calc(expr: &str, em: f32) -> Option<DefiniteLength> {
     let tokens: Vec<&str> = expr.split_whitespace().collect();
     if tokens.len() == 1 {
@@ -2247,7 +2172,6 @@ fn eval_calc(expr: &str, em: f32) -> Option<DefiniteLength> {
             };
             return Some(DefiniteLength::Fraction(bounded_fraction(res)));
         }
-        // Mixed `100% - 16px` fallback: preserve percentage fraction for container sizing.
         if let Some(a) = tokens[0].strip_suffix('%').and_then(number) {
             return Some(DefiniteLength::Fraction(bounded_fraction(a)));
         }
@@ -2334,15 +2258,12 @@ fn parse_four_radius(val: &str, em: f32) -> Option<[AbsoluteLength; 4]> {
     expand_four(&parsed)
 }
 
-/// A count of grid tracks, at most [`MAX_GRID_TRACKS`].
 fn track_count(raw: &str, clamped: &mut bool) -> Option<u16> {
     let count = raw.trim().parse::<u64>().ok().filter(|n| *n > 0)?;
     *clamped |= count > u64::from(MAX_GRID_TRACKS);
     Some(count.min(u64::from(MAX_GRID_TRACKS)) as u16)
 }
 
-/// Parse `grid-template-columns` supporting `repeat(N, 1fr)`,
-/// `repeat(auto-fit|auto-fill, minmax(Wpx, 1fr))`, and explicit track lists.
 fn parse_grid_columns(val: &str, em: f32, clamped: &mut bool) -> Option<GridColumns> {
     let s = val.trim();
     if s.eq_ignore_ascii_case("none") {
@@ -2443,8 +2364,6 @@ fn parse_single_track(tok: &str, em: f32) -> GridTrack {
     parse_track_size(t, em)
 }
 
-/// One track size, which is not a `minmax()`: a `minmax()` holds sizes, not
-/// itself.
 fn parse_track_size(tok: &str, em: f32) -> GridTrack {
     let t = tok.trim();
     if let Some(fr) = t.strip_suffix("fr").and_then(number) {
@@ -2483,7 +2402,6 @@ fn parse_grid_line_range(val: &str, clamped: &mut bool) -> Option<Range<GridPlac
             return GridPlacement::Span(n);
         }
         if let Ok(line) = t.parse::<i64>() {
-            // A grid of that many tracks has one more line than tracks.
             let last = i64::from(MAX_GRID_TRACKS) + 1;
             *clamped |= line.abs() > last;
             return GridPlacement::Line(line.clamp(-last, last) as i16);
@@ -2551,7 +2469,6 @@ fn parse_linear_gradient(
     if stops.len() < 2 {
         return None;
     }
-    // `transparent` fades the colour beside it out; it is not black.
     for index in 0..stops.len() {
         if stops[index].0.a <= 0.0 {
             let beside = [index.checked_sub(1), Some(index + 1)]
@@ -2608,7 +2525,6 @@ fn parse_linear_gradient(
     }
     let quarter = quarter.rem_euclid(4.0) as u8;
     if matches!(quarter, 0 | 3) {
-        // Up, or to the left: the same stops from the other end.
         placed.reverse();
         for stop in &mut placed {
             stop.1 = 1.0 - stop.1;
@@ -2623,7 +2539,6 @@ fn parse_linear_gradient(
     ))
 }
 
-/// `transform` as far as it moves a box by a length in pixels.
 fn parse_translate(val: &str, em: f32) -> (f32, f32) {
     let lower = val.to_ascii_lowercase();
     let mut moved = (0.0f32, 0.0f32);

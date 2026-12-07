@@ -17,8 +17,6 @@ impl SettingsPage {
         if section.advanced() {
             self.advanced_expanded = Some(true);
         }
-        // Which section is open is this page's business; *that* a detail is
-        // open is navigation, and belongs to the window's one history.
         self.window_state.update(cx, |state, cx| {
             if state.compact {
                 state.go(crate::window_state::Destination::SettingsSection, cx);
@@ -27,8 +25,6 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// The open section's name, which is also this page's compact nav-bar
-    /// title and the label its child's Back control carries.
     pub(crate) fn section_title(&self, cx: &App) -> SharedString {
         if self.section == Section::ProjectThreadRules
             && self.window_state.read(cx).destination()
@@ -47,8 +43,6 @@ impl SettingsPage {
                 _ => Section::SourceControl.label(),
             };
         }
-        // The phone page names just the project: the nav bar has no room for
-        // the dialog's sentence-long title.
         if self.section == Section::ProjectThreadRules
             && let Some(editor) = &self.project_rules_editor
         {
@@ -89,8 +83,6 @@ impl SettingsPage {
             }
             SectionGroup::Machine => {
                 let name = crate::machines::own_name(&self.store, cx);
-                // A member manages none of the machine's settings; what this
-                // group holds for it is the space's own threads.
                 let label = self.store.read(cx).space_label().unwrap_or_else(|| {
                     name.map_or_else(
                         || crate::tr!("settings.machine_settings_fallback").into_owned(),
@@ -105,8 +97,6 @@ impl SettingsPage {
             .into_any_element()
     }
 
-    /// The machine group's caption over several hosts: it names the host
-    /// whose settings the group holds and chooses another.
     pub(super) fn host_selector(&self, cx: &mut Context<Self>) -> AnyElement {
         let shown = self.store.read(cx).host_key();
         let options = self
@@ -159,7 +149,6 @@ impl SettingsPage {
             .into_any_element()
     }
 
-    /// Draw the rail at `opacity` from this frame on.
     pub(crate) fn fade_rail(this: &Entity<Self>, opacity: f32, cx: &mut App) {
         if this.read(cx).rail_opacity != opacity {
             this.update(cx, |page, _| page.rail_opacity = opacity);
@@ -171,12 +160,8 @@ impl SettingsPage {
             .unwrap_or(!self.capabilities.folds_advanced())
     }
 
-    /// The **Advanced** subgroup's disclosure, shared by the rail and the
-    /// compact section list: the same caption style as a group's, plus the
-    /// chevron that opens it.
     pub(super) fn advanced_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
         let spacing = &cx.theme().tokens.spacing;
-        // A row, so the button is as wide as its label, not the rail.
         gpui_base::h_flex()
             .pl(px(crate::material::CARD_INSET))
             .pt(spacing.sm)
@@ -191,8 +176,6 @@ impl SettingsPage {
             .into_any_element()
     }
 
-    /// The wide rail's way out of Settings. Compact has no such row: there, the
-    /// shell's nav bar carries Back like it does on every other page.
     pub(super) fn back_row(&self, cx: &mut Context<Self>) -> AnyElement {
         crate::material::bar(
             "settings-back-bar",
@@ -229,8 +212,6 @@ impl SettingsPage {
 
     pub(super) fn render_nav(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let spacing = cx.theme().tokens.spacing;
-        // One selection over the device, machine and advanced rails: its
-        // fill glides from a row of one to a row of another.
         let mark = Rc::new(crate::widgets::tabs::Glide::new(
             &"settings-rail".into(),
             Some(crate::widgets::tabs::item_key(&self.section.id().into())),
@@ -301,10 +282,6 @@ impl SettingsPage {
                 );
             }
         }
-        // Settings replaces the whole window, so this rail is the window's
-        // left column: it carries the wordmark and clears the platform's
-        // own window controls, exactly as the workspace sidebar does, and
-        // keeps its width beside a side cutout.
         let seam = crate::window_seam::insets_along(
             "settings-rail-seam",
             gpui::Edges {
@@ -343,10 +320,6 @@ impl SettingsPage {
             .into_any_element()
     }
 
-    /// Compact clients have no room for a 255px rail beside the content, so the
-    /// same sections become a full-width list that pushes to a detail page.
-    /// The page draws no header and no back row: in compact every page wears
-    /// the shell's one nav bar (`crate::shell`).
     pub(crate) fn render_compact_list(&self, cx: &mut Context<Self>) -> AnyElement {
         let advanced_expanded = self.advanced_expanded();
         let mut column = v_flex()
@@ -404,7 +377,6 @@ impl SettingsPage {
         .into_any_element()
     }
 
-    /// One tappable section row of the compact list.
     pub(super) fn compact_section_row(
         &self,
         section: Section,

@@ -3,18 +3,13 @@ use std::collections::HashMap;
 use agent::{AgentEvent, ContextFreshness, ItemContent};
 use serde::{Deserialize, Serialize};
 
-/// The part of a timeline needed to assign records to turns. Both the rendered
-/// fold and the append transaction advance this state through `apply`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnBoundaries {
     turns: Vec<Boundary>,
     users: HashMap<String, User>,
     compacting: bool,
-    /// Steer restore points, by checkpoint id: the steer's request id.
     steer_checkpoints: HashMap<String, String>,
-    /// The next message's [`User::seq`].
     next_seq: u64,
-    /// What the latest rewind removed while the harness can still undo it.
     undo: Option<Box<UndoState>>,
 }
 
@@ -32,7 +27,6 @@ struct Boundary {
     checkpoint: Option<String>,
     closed: bool,
     running: bool,
-    /// The handoff that opened the turn, by the name of the session it left.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relay: Option<String>,
 }
@@ -46,16 +40,12 @@ struct User {
     seq: u64,
 }
 
-/// Decisions the timeline consumes while applying the same event's payload.
 #[derive(Debug, Clone, Default)]
 pub struct TurnBoundaryChange {
     pub opened: bool,
     pub changed: bool,
     pub target: Option<usize>,
-    /// A conversation rewind cut here; the row opened the turn the cut
-    /// leaves for what comes next.
     pub rewind: Option<RewindCut>,
-    /// The latest rewind was undone: the turns it removed are back.
     pub undone: bool,
 }
 
@@ -290,8 +280,6 @@ impl TurnBoundaries {
         change
     }
 
-    /// Take the conversation from `cut` on out of the turns, and open the
-    /// turn of what comes next, which the cut's divider opens.
     fn cut_at(&mut self, cut: RewindCut, change: &mut TurnBoundaryChange) {
         let kept = match &cut.steer {
             Some(steer) => {
@@ -319,7 +307,6 @@ impl TurnBoundaries {
         change.target = self.current();
     }
 
-    /// Where the restore point `checkpoint` cuts the conversation.
     fn cut(&self, checkpoint: &str) -> Option<RewindCut> {
         if let Some(turn) = self
             .turns
@@ -426,7 +413,6 @@ impl TurnStarts {
         &self.rows
     }
 
-    /// Follow what the record at `row` did to the turns.
     pub fn apply(&mut self, change: &TurnBoundaryChange, row: u64) {
         if change.undone
             && let Some(rows) = self.before_rewind.take()

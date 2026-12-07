@@ -1,5 +1,3 @@
-//! Bounded immutable observations and independently bounded output pages.
-
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::sync::Arc;
@@ -113,7 +111,6 @@ pub struct OutputPage {
 static NEXT_STATE: AtomicU64 = AtomicU64::new(1);
 static NEXT_OUTPUT: AtomicU64 = AtomicU64::new(1);
 
-/// One session's observations and output pages.
 #[derive(Debug, Default)]
 pub struct StateStore {
     observations: HashMap<String, Arc<Observation>>,

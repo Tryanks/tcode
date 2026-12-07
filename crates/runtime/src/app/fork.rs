@@ -7,15 +7,10 @@ use tcode_services::store::CloneBound;
 use super::sessions::fork_refusal;
 use super::*;
 
-/// How [`AppState::make_fork`] makes a thread from another.
 pub(super) struct ForkPlan {
     point: ForkPoint,
     bound: Option<CloneBound>,
-    /// The branch the new thread takes up, which is the session the restore
-    /// points in its log came from. A fork is a new session.
     branch: Option<String>,
-    /// The session a handoff left, when the fork is of that one and not of
-    /// the session the source is in.
     left: Option<LeftBackend>,
 }
 
@@ -26,8 +21,6 @@ struct LeftBackend {
 }
 
 impl AppState {
-    /// Whether this thread can fork through a turn and whether one can start
-    /// now.
     pub(super) fn fork_status(&self, active: &ActiveSession) -> Option<ForkStatus> {
         if Self::conversation_read_only(&active.meta) {
             return None;
@@ -44,9 +37,6 @@ impl AppState {
         })
     }
 
-    /// How a fork through the finished turn `at` names can be made now: from
-    /// the next prompt's restore point, or as all of the session when no
-    /// prompt follows and none is on its way.
     pub(super) fn fork_plan(&self, active: &ActiveSession, at: &ForkAt) -> Option<ForkPlan> {
         let status = self.fork_status(active)?;
         if status.blocked {
@@ -87,7 +77,6 @@ impl AppState {
             }
             ForkEdge::LeftEnd { turn } => (ForkPoint::Tail, Some(CloneBound::BeforeTurn(turn))),
             ForkEdge::End if active.turn_in_flight => return None,
-            // A fork not started yet still names the point it was made from.
             ForkEdge::End => (
                 active.meta.pending_fork.clone().unwrap_or(ForkPoint::Tail),
                 None,
@@ -117,7 +106,6 @@ impl AppState {
             return Err(error);
         }
         let source = source.clone();
-        // A fork not started yet still names the point it was made from.
         let point = source.pending_fork.clone().unwrap_or(ForkPoint::Tail);
         Ok(self.make_fork(
             &source,
@@ -131,10 +119,6 @@ impl AppState {
         ))
     }
 
-    /// A new thread holding everything through the finished turn `at` names,
-    /// through the harness's own fork. The source goes on as it is, a later
-    /// turn running there included: the fork is made by a process of its own
-    /// at the new thread's first send.
     pub fn fork_thread_at(&mut self, id: &str, at: &ForkAt, cx: &mut HostCx) -> Option<String> {
         let active = self.resident(id)?;
         let plan = self.fork_plan(active, at)?;
@@ -248,8 +232,6 @@ impl AppState {
         fork.resume_cursor = source.resume_cursor.clone();
         fork.session_transfer_from = source.session_transfer_from.clone();
         if let Some(left) = plan.left {
-            // The fork is of the session that ran the turn, on the backend
-            // that holds it and with the options the thread had there.
             fork.provider = left.provider;
             fork.model = left.model;
             fork.option_selections = left.session.options;
@@ -259,9 +241,6 @@ impl AppState {
             fork.session_transfer_from = None;
         }
         if fork.provider.caps().relayed_history {
-            // A harness with no fork of its own is asked for none: the copy
-            // of the log is the fork, which its first message hands to a
-            // session started anew.
             fork.resume_cursor = None;
             fork.session_transfer_from = None;
             fork.handoff_due = true;
@@ -299,9 +278,6 @@ impl AppState {
                 .unwrap_or_else(|_| Err("session store writer stopped".into()));
             host_cx.enqueue(move |state, cx| match result {
                 Ok(()) => {
-                    // The parent's restore points do not address a new session.
-                    // A branch keeps them, but not the return from a rewind in
-                    // the rows it was copied with: that left another session.
                     let closing = if new_session {
                         AgentEvent::CheckpointsCleared
                     } else {
@@ -318,8 +294,6 @@ impl AppState {
                             },
                             after: None,
                         },
-                        // Every subscriber of the fork gets this window, so it
-                        // fits the line of any network connection.
                         Some(tcode_protocol::MAX_LINE_BYTES),
                         cx,
                     );

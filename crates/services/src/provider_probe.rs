@@ -1,5 +1,3 @@
-//! Provider CLI probing and process execution.
-
 use std::path::PathBuf;
 
 use agent::{LaunchEnv, ProviderKind};
@@ -12,7 +10,6 @@ use crate::provider_auth::{
     parse_opencode_auth,
 };
 
-/// Trimmed stdout of a run that succeeded.
 pub async fn run_capture_env(
     program: &str,
     args: &[&str],
@@ -180,7 +177,6 @@ pub async fn probe_provider(
             .as_deref()
             .and_then(parse_grok_models_auth),
         ProviderKind::Antigravity => probe_antigravity_auth(binary, launch_env, &env).await,
-        // Authentication over ACP is surfaced by the session protocol.
         ProviderKind::Acp => None,
     };
 

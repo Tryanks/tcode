@@ -139,7 +139,6 @@ fn succeeded(output: CliOutput) -> Result<String, AgentError> {
     }
 }
 
-/// A failed command in the CLI's own words.
 fn failure(output: &CliOutput) -> AgentError {
     let message = [output.stderr.trim(), output.stdout.trim()]
         .into_iter()
@@ -167,7 +166,6 @@ enum InstallStep {
     Trust,
 }
 
-/// What an install run without `--trust` leaves to do.
 fn install_step(untrusted: CliOutput, accepted: Option<&str>) -> Result<InstallStep, AgentError> {
     if untrusted.success {
         return message_outcome(untrusted).map(InstallStep::Finished);
@@ -181,9 +179,6 @@ fn install_step(untrusted: CliOutput, accepted: Option<&str>) -> Result<InstallS
     }
 }
 
-/// Without `--trust`, `install` explains what installing activates and prints
-/// the command that proceeds. That command is what a person accepts, bound to
-/// the whole explanation: if any of it changes, it is shown again.
 fn trust_challenge(stderr: &str) -> Option<CommandAcceptance> {
     let native_text = stderr.trim();
     let (_, proceed) = native_text.split_once("re-run with --trust:")?;
@@ -202,7 +197,6 @@ fn trust_challenge(stderr: &str) -> Option<CommandAcceptance> {
     })
 }
 
-/// `<repo>: updated (<old> -> <new>)`, one line per updated repository.
 fn update_outcome(stdout: &str) -> PluginOpOutcome {
     let message = stdout.trim();
     let parsed = message
@@ -237,7 +231,6 @@ struct Listed {
     description: Option<String>,
     #[serde(default)]
     marketplace: Option<String>,
-    /// The installed repository; one repository can hold several plugins.
     #[serde(default)]
     repo_key: Option<String>,
     #[serde(default)]
@@ -292,8 +285,6 @@ fn parse_marketplaces(stdout: &str) -> Result<Vec<ProviderPluginMarketplace>, Ag
 }
 
 fn listing(listed: Vec<Listed>, marketplaces: Vec<ProviderPluginMarketplace>) -> PluginListing {
-    // A plugin installed from a path or a URL takes its kind from its details
-    // ([`apply_details`]).
     let source_kind = |plugin: &Listed| {
         plugin
             .marketplace
@@ -328,12 +319,9 @@ fn listing(listed: Vec<Listed>, marketplaces: Vec<ProviderPluginMarketplace>) ->
         if !installed {
             actions.push(PluginAction::Install { scope });
         } else {
-            // A path install is a live link that `update` leaves as it is.
             if plugin.marketplace.is_some() {
                 actions.push(PluginAction::Update { scope });
             }
-            // Uninstalling one plugin of a multi-plugin repository needs
-            // `--confirm` and removes them all.
             let shared = plugin.repo_key.as_deref().is_some_and(|repository| {
                 repositories
                     .iter()
@@ -529,8 +517,6 @@ mod tests {
         assert_eq!(beta.description.as_deref(), Some("Skill only"));
         assert_eq!(beta.actions, [PluginAction::Install { scope: user }]);
 
-        // Removing a marketplace uninstalls its plugins, which the host asks
-        // about first.
         assert_eq!(
             listing.marketplace_actions,
             [

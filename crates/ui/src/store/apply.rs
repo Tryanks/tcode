@@ -1,10 +1,8 @@
 use super::*;
 
 impl WorkspaceStore {
-    /// Apply one envelope from the host and tell whoever it concerns.
     pub(super) fn receive(&mut self, envelope: EventEnvelope, cx: &mut Context<Self>) {
         let event = match envelope.event {
-            // Presented by whoever subscribes; nothing the store holds changes.
             ServerEvent::Runtime(event) => return cx.emit(event),
             event => event,
         };
@@ -20,7 +18,6 @@ impl WorkspaceStore {
                     }
                 }
             }
-            // Its grid and label revisions are moved on as it applies.
             Reach::Terminal(terminal_id) => cx.emit(TerminalChange { terminal_id }),
             Reach::Preview(session_ids) => {
                 for session_id in session_ids {
@@ -31,7 +28,6 @@ impl WorkspaceStore {
         cx.emit(change);
     }
 
-    /// Apply `envelope` to the replicas: what it reached.
     pub(super) fn apply_domain_event(
         &mut self,
         envelope: EventEnvelope,
@@ -136,7 +132,6 @@ impl WorkspaceStore {
             &envelope_topic
         };
         let mut reach = Reach::Store;
-        // What the replicas keep is moved into them rather than copied.
         let event = match (topic, event) {
             (
                 Topic::SessionEvents { session_id },
@@ -167,9 +162,6 @@ impl WorkspaceStore {
                 None
             }
             (Topic::SessionEvents { session_id }, ServerEvent::SessionEvent(record)) => {
-                // A turn's start and end change what reaches past the thread
-                // (its conversation state, its recovery card); a record in
-                // between changes the thread's log alone.
                 let within_turn = !matches!(
                     record.event,
                     agent::AgentEvent::TurnStarted { .. }
@@ -348,9 +340,6 @@ impl WorkspaceStore {
                         self.load_family(&session_id, cx);
                     }
                     self.close_unshown_pull_requests();
-                    // Client state for a conversation the index no longer lists has
-                    // nothing left to return to: a deleted project takes its draft's
-                    // state, a deleted or archived thread its own.
                     let (sessions, projects) = &self.index_replica;
                     self.conversation_ui
                         .retain(|destination, _| match destination {
@@ -493,9 +482,6 @@ impl WorkspaceStore {
                             let conversations = self.conversation_ui.len();
                             self.sync_terminal_topics(cx);
                             self.sync_conversation_ui(session_id);
-                            // A status that moves the thread's conversation
-                            // state, or first brings it, reaches past the
-                            // thread.
                             if !loaded
                                 && self.conversation_ui.len() == conversations
                                 && self.threads[session_id].destination == destination
@@ -637,8 +623,6 @@ impl WorkspaceStore {
             }
             _ => *held = Some(history::HeldHistory::new(from, end, records)),
         }
-        // The window reaches the end of the log: the replica is at the
-        // host's position, and live records continue it.
         thread.catching_up = false;
         self.host.remember_after(topic, end);
         thread.total_turns = Some(total_turns);
@@ -652,9 +636,6 @@ impl WorkspaceStore {
         true
     }
 
-    /// One record streamed live into an open thread: whether it applied.
-    /// Apply a record streamed into an open thread's log: `None` when it was
-    /// not, else whether it changed the fold's items ([`Part::Entries`]).
     pub(super) fn apply_live_record(
         &mut self,
         session_id: &str,
@@ -670,8 +651,6 @@ impl WorkspaceStore {
             return None;
         }
         let held = thread.history.as_ref()?;
-        // A record withheld live does not say its row: it is the one that
-        // takes the held log's end.
         if let agent::AgentEvent::RecordWithheld {
             row: row @ None, ..
         } = &mut record.event
@@ -682,8 +661,6 @@ impl WorkspaceStore {
         self.host.remember_after(topic, after);
         self.apply_conversation_event(session_id, &record.event);
         let thread = self.threads.get_mut(session_id).expect("open thread");
-        // Text streamed into an item it continues changes no item; a delta
-        // that brings its item first does.
         let mut items = !matches!(record.event, agent::AgentEvent::Delta { .. });
         if let Some(mut timeline) = thread.timeline.take() {
             let entries = timeline.entries.len();
@@ -702,8 +679,6 @@ impl WorkspaceStore {
     }
 }
 
-/// A draft has no title of its own: the lists name it by the first line of
-/// what its composer holds, or as the new thread it is while that is nothing.
 pub(super) fn title_draft(meta: &mut SessionMeta) {
     const SHOWN: usize = 120;
     if let Some(text) = &meta.draft_text {

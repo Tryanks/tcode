@@ -31,7 +31,6 @@ use tcode_protocol::CommandResponse;
 #[derive(Clone, Debug)]
 enum Answer {
     Checked(TokenCheck),
-    /// The host could not be asked at all.
     Failed(String),
 }
 
@@ -40,9 +39,7 @@ pub(crate) struct HostEditor {
     pub(crate) host: String,
     /// Opened to connect a platform with nothing in use: the steps to make a token.
     connect: bool,
-    /// Drawn as a phone's pushed page rather than in a dialog.
     page: bool,
-    /// Drawn for touch, at the phone's text sizes.
     compact: bool,
     token: Entity<InputState>,
     email: Entity<InputState>,
@@ -122,13 +119,11 @@ impl HostEditor {
         self.token.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    /// The editor of a host the user has just added as `kind`.
     pub(crate) fn chosen(mut self, kind: tcode_core::pull_request::HostKind) -> Self {
         self.chosen = Some(kind);
         self
     }
 
-    /// `None` once the host has no kind Tcode knows, as when its settings were removed.
     fn platform(&self, cx: &App) -> Option<Platform> {
         Platform::read(self.store.read(cx), &self.host, self.chosen)
     }
@@ -316,7 +311,6 @@ impl HostEditor {
         );
     }
 
-    /// The dialog's title: the platform's mark and address over its kind.
     pub(crate) fn title(&self, cx: &App) -> AnyElement {
         let Some(platform) = self.platform(cx) else {
             return div().into_any_element();
@@ -344,8 +338,6 @@ impl HostEditor {
             .into_any_element()
     }
 
-    /// The dialog's actions: disconnecting and removing to the left, and to the right the
-    /// check, or Done once there is nothing to check.
     pub(crate) fn footer(editor: &Entity<Self>, cx: &App) -> AnyElement {
         let this = editor.read(cx);
         let Some(platform) = this.platform(cx) else {
@@ -606,7 +598,6 @@ impl HostEditor {
             .into_any_element()
     }
 
-    /// The command that signs the platform's CLI in, with a copy button, under `lead`.
     fn command_card(&self, lead: String, command: String, warning: bool, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let compact = self.compact;
@@ -804,7 +795,6 @@ impl HostEditor {
             .into_any_element()
     }
 
-    /// A step of connecting: its number beside its title and content.
     fn step(number: usize, title: String, content: impl IntoElement, cx: &App) -> AnyElement {
         let theme = cx.theme();
         h_flex()
@@ -870,7 +860,6 @@ impl HostEditor {
             }))
     }
 
-    /// A field's name beside its value.
     fn field(label: String, value: impl IntoElement, compact: bool, cx: &App) -> AnyElement {
         h_flex()
             .w_full()
@@ -893,7 +882,6 @@ impl HostEditor {
             .into_any_element()
     }
 
-    /// The problem the platform has, when one is for the user to solve.
     fn problem(&self, platform: &Platform, cx: &App) -> Option<AnyElement> {
         let compact = self.compact;
         let theme = cx.theme();
@@ -958,7 +946,6 @@ impl HostEditor {
         }
     }
 
-    /// A CLI's accounts on the platform, to choose the one Tcode uses.
     fn accounts(&self, platform: &Platform, cx: &mut Context<Self>) -> Option<AnyElement> {
         let status = platform.status.as_ref()?;
         let Some(CredentialSource::Cli { tool }) = &status.source else {
@@ -1283,7 +1270,6 @@ impl Render for HostEditor {
     }
 }
 
-/// Opens the dialog that connects or manages `host`.
 pub(super) fn open(
     store: Entity<WorkspaceStore>,
     host: String,

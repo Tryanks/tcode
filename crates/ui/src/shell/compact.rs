@@ -1,9 +1,5 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Compact chrome
-// ---------------------------------------------------------------------------
-
 /// The least room a nav bar keeps on each side for its controls, so the
 /// centered title keeps the same box on every page whose controls fit it: two
 /// 44pt icon buttons. A wider back label ([`Destination::back_label`]), which
@@ -27,7 +23,6 @@ fn page_surface(window: &mut Window, cx: &mut App) -> Div {
     )
 }
 
-/// Navigation header with a centered title and at most two trailing actions.
 fn nav_bar(
     back: Option<AnyElement>,
     title: SharedString,
@@ -40,16 +35,9 @@ fn nav_bar(
         actions.len() <= 2,
         "navigation bar allows at most two trailing actions"
     );
-    // The compact layout previewed in a desktop window is still a window: it
-    // keeps the controls the platform draws out of the content and stays
-    // draggable by its top strip.
     let traffic_lights = window_caption::traffic_light_inset(window, cx);
     let hosts_caption = window_caption::compact_hosts_caption();
     let (dense, tight) = (cx.theme().tokens.spacing.sm, cx.theme().tokens.spacing.xs);
-    // The sides carry the strip's insets themselves, so their floor is
-    // measured from the window's edge (or the platform's controls). The 44pt
-    // controls keep their glyphs clear of the edge inside their own hit box,
-    // so the inset is the dense one, not the page inset.
     let strip = crate::material::bar("compact-nav", crate::material::Bar::Strip, false, cx)
         .px_0()
         .gap(Pixels::ZERO)
@@ -127,7 +115,6 @@ pub(super) fn back_button(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-/// A nav-bar icon button.
 fn nav_icon_button(
     id: impl Into<ElementId>,
     aria_label: impl Into<SharedString>,
@@ -138,8 +125,6 @@ fn nav_icon_button(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-/// The muted second line under a nav-bar title: how the machine a thread
-/// list belongs to is reached, the project a thread lives in.
 fn nav_subtitle(text: impl Into<SharedString>, cx: &App) -> AnyElement {
     div()
         .max_w_full()
@@ -172,10 +157,6 @@ impl AppShell {
         Some(page)
     }
 
-    /// Open the agent `thread` over the thread on the compact stack's
-    /// thread page, or the panels page standing on it, which goes: the thread
-    /// stays as it is on its page, open and held. False where no thread
-    /// page can take it, for the caller to show it.
     pub(super) fn open_over_lead(
         &mut self,
         thread: ThreadKey,
@@ -231,9 +212,6 @@ impl AppShell {
         true
     }
 
-    /// An agent on the compact stack's top page reached other than from its
-    /// lead has the lead put beneath it, for Back and the edge swipe to
-    /// uncover.
     pub(super) fn keep_lead_beneath(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(page) = self.top_thread_page(cx) else {
             return;
@@ -343,7 +321,6 @@ impl AppShell {
         self.sync_nav(NavMotion::Immediate, cx);
     }
 
-    /// A lead of `store`'s host that closed goes, with the pages above it.
     pub(super) fn reconcile_leads(
         &mut self,
         store: &Entity<WorkspaceStore>,
@@ -360,8 +337,6 @@ impl AppShell {
         }
     }
 
-    /// Going to `thread` from the compact stack: a lead is Back to it, as an
-    /// agent archived falls back to its lead; anywhere else leaves them all.
     pub(super) fn unwind_leads(&mut self, thread: &ThreadKey, cx: &mut Context<Self>) {
         let Some(column) = &self.column else {
             return;
@@ -378,7 +353,6 @@ impl AppShell {
         }
     }
 
-    /// Let go of the agents that have left.
     pub(super) fn release_leaving(&mut self, cx: &mut Context<Self>) {
         let Some(column) = &mut self.column else {
             return;
@@ -403,8 +377,6 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // Under the id and layer of a body at rest, so what the chat keeps by
-        // element is the same on either side of the page keeping it.
         if let Some(frame) = kept {
             return crate::motion::Scene::default()
                 .sample("compact-thread-body", ThreadBody::Chat, window, cx)
@@ -459,7 +431,6 @@ impl AppShell {
             .into_any_element()
     }
 
-    /// The lead thread of the open agent, when one is open.
     pub(super) fn agent_lead(&self, cx: &App) -> Option<(Entity<WorkspaceStore>, String)> {
         let page = self.column.as_ref()?.page().read(cx);
         let store = page.store().clone();
@@ -480,8 +451,6 @@ impl AppShell {
         Some((store, parent))
     }
 
-    /// Back to whatever is under this page, labelled with that destination's
-    /// short fixed label. `None` at the root, where the platform owns Back.
     pub(super) fn back_control(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let label = self.window_state.read(cx).parent()?.back_label();
         Some(self.back_action(label, cx))
@@ -549,8 +518,6 @@ impl AppShell {
             .into_any_element()
     }
 
-    /// The pairing form as its own page, so Back returns to whatever pushed it
-    /// — the Hosts list, or the Nearby row that prefilled the endpoint.
     pub(super) fn render_pair_page(
         &mut self,
         window: &mut Window,
@@ -571,8 +538,6 @@ impl AppShell {
             .into_any_element()
     }
 
-    /// Give the section a link elsewhere asked Settings to open to the page
-    /// of the host Settings shows.
     pub(super) fn open_requested_settings_section(&mut self, cx: &mut Context<Self>) {
         if self
             .window_state
@@ -596,8 +561,6 @@ impl AppShell {
         }
     }
 
-    /// Settings, as two pages of the same stack: the section list, then one
-    /// section's detail. Both wear the same nav bar as every other page.
     pub(super) fn render_settings_page(
         &mut self,
         destination: Destination,
@@ -701,9 +664,6 @@ impl AppShell {
                 .into_any_element();
         };
         let store = link.store.read(cx);
-        // A single remote machine's list is headed by that machine and its link
-        // state; a machine group's list is headed by the group's name; the
-        // local list alone is Threads.
         let (title, subtitle): (SharedString, Option<SharedString>) =
             match self.active_group_name(cx) {
                 Some(group_name) => (group_name.into(), None),
@@ -725,11 +685,8 @@ impl AppShell {
                 },
             };
         let sidebar = self.sidebar.clone();
-        // The root's leading control leads to Machines.
         let back = back.or_else(|| Some(self.machines_action(cx)));
         let new_thread_label = compact_label("new_thread");
-        // Over several hosts the user picks the host with the project: none
-        // is the window's to guess.
         let new_thread = if self.links.len() > 1 {
             let trigger = crate::material::toolbar_icon_button(
                 "compact-new-thread",
@@ -790,7 +747,6 @@ impl AppShell {
             .into_any_element()
     }
 
-    /// What the threads are while the window has no host: the ways to one.
     pub(super) fn no_hosts(&self, cx: &mut Context<Self>) -> AnyElement {
         use crate::widgets::button::{Button, ButtonVariants as _};
         let pairs = !self.client.fixed_machine();
@@ -837,7 +793,6 @@ impl AppShell {
             .into_any_element()
     }
 
-    /// A new thread in a project starts on the project's host.
     pub(super) fn on_start_draft_for_project(
         &mut self,
         action: &StartDraftForProject,
@@ -867,11 +822,6 @@ impl AppShell {
         }
     }
 
-    /// New thread over one host: one project starts a draft directly, several
-    /// go through the palette, which already owns "new thread in <project>"
-    /// and can search.
-    /// On a phone the palette opens without the keyboard: the projects are
-    /// there to tap, and the search pill still raises it on demand.
     pub(super) fn start_thread(&mut self, cx: &mut Context<Self>) {
         let Some(link) = self.current_link(cx) else {
             return;
@@ -904,8 +854,6 @@ impl AppShell {
             .as_ref()
             .and_then(|column| column.thread_page(page))
             .cloned();
-        // By the page's own place: a lead's page keeps the label it lands
-        // with, and one sliding off, which has no place, was over a thread.
         let beneath = self
             .nav
             .read(cx)
@@ -942,7 +890,6 @@ impl AppShell {
                     .find(|project| project.root == *cwd)
             })
             .map(|project| project.name);
-        // Over a remote link the project shares its line with the link's state.
         let subtitle = if !store.scope().is_full() {
             Some(store.machine_label())
         } else if self.links.len() > 1 {
@@ -1015,9 +962,6 @@ impl AppShell {
             .into_any_element()
     }
 
-    /// The terminal, diff/plan and preview at full width. They are the same
-    /// entities the wide layout puts in the split — a compact window has no
-    /// room beside the timeline, not less of a product.
     pub(super) fn render_panel_page(
         &mut self,
         window: &mut Window,
@@ -1119,8 +1063,6 @@ impl AppShell {
             .compact(true)
             .items(segments);
 
-        // Each body keeps its own layer, so the one left fades out under the
-        // one chosen; a page leaving the Preview fades natively as it is let go.
         let current = if self.pending_navigation_restore.is_some() {
             0
         } else if terminal {
@@ -1153,8 +1095,6 @@ impl AppShell {
             })
             .collect();
         let body = fade.fill().render(layers).size_full();
-        // The thread's workspace and branch, which a compact window's
-        // composer leaves to this page; the row carries the space under it.
         let checkout = crate::motion::shown("compact-panel-checkout", checkout, SHOW, window, cx)
             .map(|shown| {
                 let row = crate::composer::checkout_row(
@@ -1217,7 +1157,6 @@ impl AppShell {
         if let (Some(session), Some(key)) = (session, key) {
             view.update(cx, |view, cx| view.show(session, key, cx));
         } else if self.destination(cx) == Destination::PullRequest {
-            // The thread no longer shows the pull request: back to the thread.
             let window_state = self.window_state.clone();
             window.defer(cx, move |_, cx| {
                 window_state.update(cx, |state, cx| state.back(cx));
@@ -1230,7 +1169,6 @@ impl AppShell {
             .into_any_element()
     }
 
-    /// Push the panel destination with something actually on it.
     pub(super) fn open_panels(&mut self, cx: &mut Context<Self>) {
         let showing = self.current_link(cx).is_some_and(|link| {
             let session = self.page_thread(cx).map(|thread| thread.session_id);
@@ -1617,8 +1555,6 @@ impl AppShell {
             .on_action(cx.listener(Self::on_open_machine_thread_anchor))
             .on_action(cx.listener(Self::on_start_draft_for_project))
             .on_action(cx.listener(Self::on_quick_chat))
-            // Every compact page, settings included, is one entry of the same
-            // stack: one nav bar, one Back, one transition.
             .child(stack)
             .when(self.current_link(cx).is_some(), |el| {
                 el.child(self.palette.clone())

@@ -177,10 +177,6 @@ impl AppState {
         self.preview_draft_or_persist_active(target_id, cx);
     }
 
-    /// Set (or clear) the persisted value of one option descriptor for the
-    /// active session. `value` is a string (select) or bool (boolean); passing
-    /// `None` removes the selection so it resolves back to its default. Takes
-    /// effect with the next `send_turn`, as [`Self::set_active_model`] does.
     pub fn set_active_option(
         &mut self,
         target_id: &str,
@@ -257,9 +253,6 @@ impl AppState {
         self.preview_draft_or_persist_active(target_id, cx);
     }
 
-    /// Load the local branches for the active session's cwd in the background
-    /// (called when the checkout-row popover opens). The task returned ends
-    /// with git's error when it could not list them.
     pub fn load_branches(
         &mut self,
         target_id: &str,
@@ -291,10 +284,6 @@ impl AppState {
         })
     }
 
-    /// Check out `branch` in the active session's cwd, if the working tree is
-    /// clean. Runs git off the main thread; reports success/failure as an
-    /// `RuntimeEvent` the chat view turns into a notification, and on the
-    /// returned channel.
     pub fn checkout_branch(
         &mut self,
         target_id: &str,
@@ -353,7 +342,6 @@ impl AppState {
         outcome
     }
 
-    /// Toggle a model on one account or ACP agent in the persisted favorites list.
     pub fn toggle_favorite_model(
         &mut self,
         provider: ProviderKind,

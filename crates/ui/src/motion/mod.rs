@@ -44,10 +44,6 @@ pub(crate) mod resize_glide;
 pub(crate) mod owned;
 pub(crate) use owned::Clock;
 
-/// How a value travels to a new target: over a duration, along gpui-base's
-/// `Transition::new` easing. gpui-base has no default duration ("base
-/// components do not install default motion"), so whoever owns a behaviour
-/// names the duration it takes and hands it to the sampler.
 #[derive(Clone)]
 pub(crate) struct Curve {
     duration: std::time::Duration,
@@ -62,8 +58,6 @@ impl Curve {
         self.duration
     }
 
-    /// The curve as gpui-base's transition policy, its easing gpui-base's
-    /// default.
     pub(crate) fn transition(&self) -> Transition {
         Transition::new(self.duration)
     }
@@ -94,12 +88,8 @@ impl From<&Curve> for Curve {
     }
 }
 
-/// How far a surface rises while it appears, and sinks while it leaves.
 pub(crate) const LIFT: Pixels = px(6.);
 
-/// Mount and unmount motion for a transient surface: a dialog, a popover,
-/// a menu, a tooltip. The sample's `progress` drives opacity and
-/// [`lift`]; the surface stays mounted while `should_render()`.
 pub(crate) fn appear(
     id: impl Into<TransitionId>,
     present: bool,
@@ -111,22 +101,12 @@ pub(crate) fn appear(
     Clock::Element.appear(id, present, &curve.into(), window, cx)
 }
 
-/// The vertical offset at `progress`: [`LIFT`] away from rest when absent,
-/// zero when present.
 pub(crate) fn lift(progress: f32) -> Pixels {
     LIFT * (1. - progress.clamp(0., 1.))
 }
 
-/// How long a list a keystroke refilters takes to fold its rows in and out:
-/// short enough to keep pace with typing.
 pub(crate) const KEYSTROKE: std::time::Duration = std::time::Duration::from_millis(120);
 
-/// A colour as a glide carries it: mixed over premultiplied alpha
-/// ([`crate::theme::mix`]), so every frame paints between what its ends
-/// paint. gpui-base interpolates `Hsla` channel by channel, which between a
-/// near-opaque fill and a faint tint of another colour (a button at rest and
-/// under the pointer) passes through a colour darker than either; remove
-/// this once gpui-base's colour interpolation is premultiplied.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Colour(pub(crate) gpui::Hsla);
 
@@ -153,8 +133,6 @@ pub(crate) struct Shown<T> {
     measure: Option<Measure>,
 }
 
-/// A fold's measured size, kept by an owner rather than in element state, so
-/// a fold under way carries on when its element is drawn under a new parent.
 pub(crate) type Measure = std::rc::Rc<std::cell::Cell<Option<Size<Pixels>>>>;
 
 /// Follow `value` in and out of a page along `curve`. Once it is `None` the
@@ -174,23 +152,18 @@ pub(crate) fn shown<T: Clone + PartialEq + 'static>(
 }
 
 impl<T> Shown<T> {
-    /// How far in it is, from absent to at rest.
     pub(crate) fn progress(&self) -> f32 {
         self.progress
     }
 
-    /// Whether it is on its way out, drawn from the last value it had.
     pub(crate) fn leaving(&self) -> bool {
         self.leaving
     }
 
-    /// In a column: grows to its height and fades in, shrinks and fades out.
     pub(crate) fn fold(&self, content: impl IntoElement) -> AnyElement {
         self.reveal("fold", Axis::Vertical, px(0.), content)
     }
 
-    /// Beside other content in a row: grows to its width and fades in,
-    /// shrinks and fades out, so what is beside it moves over as it does.
     pub(crate) fn fold_across(&self, content: impl IntoElement) -> AnyElement {
         self.fold_across_gap(px(0.), content)
     }
@@ -240,8 +213,6 @@ impl<T> Shown<T> {
             .into_any_element()
     }
 
-    /// Beside other content in a row: fades and rises in place, as
-    /// [`appear`] does, without folding the row's height.
     pub(crate) fn fade(&self, content: impl IntoElement) -> AnyElement {
         self.frame(content)
             .flex_none()
@@ -254,7 +225,6 @@ impl<T> Shown<T> {
     }
 }
 
-/// `content` drawn `progress` in. What is leaving takes no clicks.
 fn frame(progress: f32, leaving: bool, content: impl IntoElement) -> Div {
     div()
         .relative()
@@ -265,10 +235,6 @@ fn frame(progress: f32, leaving: bool, content: impl IntoElement) -> Div {
         })
 }
 
-/// A fold in a column at `progress` its owner drives (a list's row under
-/// the disclosures around it): [`Shown::fold`] for a progress that is not
-/// one value's coming and going. What it folds keeps its place in the tree
-/// at every progress, so it keeps its element state as its folds move.
 pub(crate) fn fold(
     id: impl Into<ElementId>,
     progress: f32,
@@ -302,24 +268,17 @@ struct Reveal {
     id: ElementId,
     progress: f32,
     leaving: bool,
-    /// Its measurement, when an owner keeps it.
     measure: Option<Measure>,
-    /// The extent it folds: height in a column, width in a row.
     axis: Axis,
     /// In a row, the gap before it that it brings and takes away.
     gap: Pixels,
     /// What it draws, until it is laid out as [`Self::child`].
     content: Option<AnyElement>,
-    /// The content as this frame lays it out: framed with its fade, or alone.
     child: Option<AnyElement>,
 }
 
-/// How a fold lays its content out this frame.
 pub(crate) enum RevealLayout {
-    /// The content is the element's layout.
     Plain,
-    /// The element is laid out at its own size; the content is laid out on
-    /// its own and clipped to it.
     Clipped,
 }
 
@@ -365,15 +324,9 @@ impl gpui::Element for Reveal {
                 }
                 Axis::Horizontal => {
                     let progress = progress.clamp(0., 1.);
-                    // It shrinks with the row as its content would at rest.
                     style.min_size.width = px(0.).into();
                     let width = size.width * progress;
                     let pull = self.gap * (1. - progress);
-                    // Taffy sizes a row by its children's widths and leaves
-                    // out the margin of a child with no width, so a fold
-                    // pulling its gap back at (almost) no width would widen
-                    // a row sized by its children by the gap. It keeps a
-                    // pixel of width, pulled back with the gap.
                     let lead = if pull > px(0.) {
                         (px(1.) - width).max(px(0.))
                     } else {
@@ -477,10 +430,6 @@ impl gpui::Element for Reveal {
     }
 }
 
-/// Content that changes to another of its states — a status, a QR for a new
-/// link — cross-fading from the one it showed. Each state is drawn under
-/// its own slot, which it keeps while it fades out on top of the next.
-/// `cx` is the caller's own context, so a view's `build` can make listeners.
 pub(crate) fn cross_fade<T: Clone + PartialEq + 'static, C: BorrowMut<App>>(
     id: impl Into<ElementId>,
     value: T,
@@ -492,9 +441,6 @@ pub(crate) fn cross_fade<T: Clone + PartialEq + 'static, C: BorrowMut<App>>(
     Clock::Element.cross_fade(id, value, &curve.into(), window, cx, build)
 }
 
-/// [`cross_fade`] for a part of a control — its glyph, its status — which
-/// takes no input of its own: what leaves covers nothing, so a press during
-/// the fade still reaches the control.
 pub(crate) fn cross_fade_part<T: Clone + PartialEq + 'static, C: BorrowMut<App>>(
     id: impl Into<ElementId>,
     value: T,
@@ -506,15 +452,10 @@ pub(crate) fn cross_fade_part<T: Clone + PartialEq + 'static, C: BorrowMut<App>>
     Clock::Element.cross_fade_part(id, value, &curve.into(), window, cx, build)
 }
 
-/// What a cross-fade keeps of the width each of its states, by key, was
-/// last laid out at while current, so that one leaving is laid out as it
-/// was at rest.
 #[derive(Clone, Default)]
 struct AtRest(std::rc::Rc<std::cell::RefCell<Vec<(u64, Pixels)>>>);
 
 impl AtRest {
-    /// `region`, noting the width of its child at `index`, the state
-    /// `current`, and forgetting the states it no longer draws.
     fn noting(&self, region: Div, current: u64, index: usize, drawn: Vec<u64>) -> Div {
         let widths = self.0.clone();
         region.on_children_prepainted(move |bounds, _, _| {
@@ -526,18 +467,12 @@ impl AtRest {
         })
     }
 
-    /// `layer`, the state `key` leaving, out of flow at its region's top
-    /// left.
     fn leaving(&self, key: u64, layer: Stateful<Div>) -> Stateful<Div> {
         let width = self
             .0
             .borrow()
             .iter()
             .find_map(|(kept, width)| (*kept == key).then_some(*width));
-        // Out of flow, a state is as wide as its content: one that fills its
-        // row would shrink, and a line that fades its end rather than wrap
-        // would widen to its whole text and stop fading. It keeps the width
-        // it had while current, and is as wide as the region at least.
         layer
             .absolute()
             .top_0()
@@ -547,9 +482,6 @@ impl AtRest {
     }
 }
 
-/// A [`cross_fade`]'s frame: the `current` state, of its generation, coming
-/// in at `progress` over the `previous` one, which is shielded when
-/// `shield`.
 fn draw_change(
     id: ElementId,
     (current, generation): (AnyElement, u64),
@@ -639,8 +571,6 @@ impl CrossFade {
         }
     }
 
-    /// Leaving layers keep the widths `at_rest` noted while they were
-    /// current.
     fn at_rest(mut self, at_rest: AtRest) -> Self {
         self.at_rest = at_rest;
         self
@@ -651,16 +581,11 @@ impl CrossFade {
         self
     }
 
-    /// A leaving layer is held to the region's width, not widened by
-    /// content wider than the region.
     pub(crate) fn span(mut self) -> Self {
         self.span = true;
         self
     }
 
-    /// The region is a column its owner bounds (a popover's capped height)
-    /// and the current layer shrinks to it, so a list in it scrolls within
-    /// the room rather than overflowing it.
     pub(crate) fn column(mut self) -> Self {
         self.column = true;
         self
@@ -692,8 +617,6 @@ impl CrossFade {
             || self.opacity.get(layer).is_some_and(|opacity| *opacity > 0.)
     }
 
-    /// The region holding `layers`, each tagged with its index; layers that
-    /// are not [`shown`](Self::shows) are skipped.
     pub(crate) fn render(
         self,
         layers: impl IntoIterator<Item = (usize, AnyElement)>,
@@ -702,7 +625,6 @@ impl CrossFade {
             .into_iter()
             .filter(|(layer, _)| self.shows(*layer))
             .collect();
-        // The current layer is drawn last, over the leaving ones' shields.
         layers.sort_by_key(|(layer, _)| *layer == self.current);
         let (fill, span, column) = (self.fill, self.span, self.column);
         let keyboard = self.keyboard.clone();
@@ -754,7 +676,6 @@ impl CrossFade {
     }
 }
 
-/// Covers a leaving element so it takes no pointer, wheel or focus.
 pub(crate) fn shield() -> Div {
     div()
         .absolute()
@@ -763,8 +684,6 @@ pub(crate) fn shield() -> Div {
         .on_scroll(|_, _, cx| cx.stop_propagation())
 }
 
-/// A status glyph: its colour glides and a new glyph cross-fades over the
-/// one it replaces.
 pub(crate) fn status_icon(
     id: impl Into<ElementId>,
     icon: crate::icon::IconName,
@@ -776,7 +695,6 @@ pub(crate) fn status_icon(
     status_icon_sized(id, icon, color, None, curve, window, cx)
 }
 
-/// A [`status_icon`] drawn at `size` rather than at its text's size.
 pub(crate) fn status_icon_sized(
     id: impl Into<ElementId>,
     icon: crate::icon::IconName,

@@ -2,7 +2,6 @@ use gpui::{Hsla, Rgba};
 
 use super::css::{MAX_NESTING, number};
 
-/// Parsed CSS color that may still depend on the inherited `color` property.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum CssColor {
     Exact(Hsla),
@@ -18,7 +17,6 @@ impl CssColor {
     }
 }
 
-/// Format an `Hsla` color as CSS `rgb(...)` / `rgba(...)` for injecting into SVG.
 pub(crate) fn hsla_to_css(color: Hsla) -> String {
     let rgba: Rgba = color.into();
     let r = (rgba.r.clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -32,12 +30,10 @@ pub(crate) fn hsla_to_css(color: Hsla) -> String {
     }
 }
 
-/// Parse a CSS color string into [`CssColor`] for the active light/dark appearance.
 pub(crate) fn parse_color_for_mode(raw: &str, dark: bool) -> Option<CssColor> {
     parse_nested_color(raw, dark, 0)
 }
 
-/// `light-dark()` and `color-mix()` take colours, which may be either again.
 fn parse_nested_color(raw: &str, dark: bool, depth: usize) -> Option<CssColor> {
     if depth > MAX_NESTING {
         return None;
@@ -225,7 +221,6 @@ fn parse_alpha(raw: &str) -> Option<f32> {
     }
 }
 
-/// Parse `color-mix(in srgb, <color1> <pct1>?, <color2> <pct2>?)`.
 fn parse_color_mix(inner: &str, dark: bool, depth: usize) -> Option<CssColor> {
     let parts = split_top_level_commas(inner);
     if parts.len() != 3 {

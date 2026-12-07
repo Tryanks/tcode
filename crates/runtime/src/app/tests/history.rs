@@ -121,7 +121,6 @@ fn mux_clients_target_independent_drafts_and_receive_only_their_session_tail() {
     }
     for ((link, id), mut received) in [(&one, &id_one), (&two, &id_two)].into_iter().zip(received) {
         let events = link.events();
-        // The app consumes events while commands await their FIFO acknowledgement.
         smol::block_on(smol::future::race(
             async {
                 link.command(Command::ClearRelaunchMarker).await.unwrap();
@@ -409,7 +408,6 @@ fn a_cursor_is_answered_in_one_reply_that_reaches_the_end_of_the_log() {
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("history-cursor-reply");
     let state = cx.new_entity(TestClientState::new((*store).clone()));
-    // Each of the three long records takes most of half a reply.
     let long = |index: usize| format!("{index}{}", "x".repeat(200 * 1024));
     let messages: Vec<String> = ["first".to_owned()]
         .into_iter()
@@ -444,8 +442,6 @@ fn a_cursor_is_answered_in_one_reply_that_reaches_the_end_of_the_log() {
     };
     let record = |ts: usize| serde_json::json!({"ts": ts, "event": {"type": "session_model", "model": messages[ts]}});
 
-    // The client held the first row; the three long records and the last
-    // one do not fit a reply.
     let behind = reply(
         &through_pipe(&state, cx, 1, subscribe_events("away", Some(1))),
         1,
@@ -463,7 +459,6 @@ fn a_cursor_is_answered_in_one_reply_that_reaches_the_end_of_the_log() {
         }}),
     );
 
-    // Held through the second long record, the rest fits.
     let near = reply(
         &through_pipe(&state, cx, 2, subscribe_events("away", Some(3))),
         2,
@@ -563,11 +558,6 @@ fn session_history_snapshot_pages_and_absolute_tail_cursors() {
     });
 }
 
-/// Streaming providers write hundreds of delta records per turn. A window cut
-/// at a record count would start mid-turn, and the client's fold of that
-/// window would keep changing shape as earlier records arrive; both the
-/// initial snapshot and each page instead start where a turn starts, within
-/// the same byte envelope.
 #[test]
 fn history_snapshot_and_pages_start_at_turn_boundaries() {
     let cx = &mut TestAppContext::default();
@@ -691,7 +681,6 @@ fn an_appended_record_reaches_the_window_and_the_pages_after_it() {
         &through_pipe(&state, cx, 1, subscribe_events("resident", None)),
         1,
     );
-    // The user asks one more question, which the provider takes.
     state.send(cx, "resident", "one more question");
     let provider = providers.started(cx, 0);
     let (delivery_id, _) = provider.next_turn(cx);
@@ -1049,9 +1038,7 @@ fn a_whole_output_is_sent_when_the_clients_line_holds_it() {
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("whole-output-line");
     let state = cx.new_entity(TestClientState::new((*store).clone()));
-    // Longer than half a network line, and short of one.
     let long = "a".repeat(MAX_LINE_BYTES / 2 + 1);
-    // A quarter of a network line, each byte of which takes six in the reply.
     let escapes = "\u{1b}".repeat(MAX_LINE_BYTES / 4);
     state.update(cx, |state, _| {
         state.event_records.insert(
@@ -1160,12 +1147,6 @@ fn superseded_turn_changes_cross_without_diffs() {
     });
 }
 
-/// A snapshot of a turn's changes appended to a thread a client holds drops
-/// the diffs of the ones it supersedes from the store, at their own rows even
-/// where a blank row puts rows and records out of step, and what the client
-/// is sent folds as the store does. A log with a row that does not decode
-/// keeps its stored rows: its fold may not name the snapshots another
-/// build's would.
 #[test]
 fn an_appended_snapshot_drops_the_superseded_ones_diffs_in_the_same_commit() {
     for (label, gap, rewritten) in [
@@ -1188,7 +1169,6 @@ fn an_appended_snapshot_drops_the_superseded_ones_diffs_in_the_same_commit() {
             )])
             .unwrap();
         let (state, providers) = played_host(cx, &store);
-        // The host indexes the stored log's turns as it starts.
         cx.run_until(|_| store.turn_index("thread").unwrap().is_some());
         let provider = first_turn(&state, cx, &providers, "thread", 0);
         let snapshot = |diff: &str| AgentEvent::TurnChangesUpdated {
@@ -1280,7 +1260,6 @@ fn the_storage_pass_drops_superseded_diffs_of_every_stored_thread() {
         );
     }
     drop(state);
-    // A restart finds every thread passed and leaves each as it was.
     let cx = &mut TestAppContext::default();
     let restarted = cx.new_entity(TestClientState::new((*store).clone()));
     assert!(store.threads_to_compact().unwrap().is_empty());
@@ -1351,8 +1330,6 @@ fn clients_hear_of_the_move_of_an_older_builds_threads_only_while_it_runs() {
     assert_eq!(reply, (Some(1), None), "no move runs before the pass");
 
     state.update(cx, |state, cx| state.start_storage_pass(cx));
-    // One host turn at a time: the pass then waits on its first write while
-    // a second client subscribes.
     let pushed = loop {
         cx.run_next();
         if let Some(pushed) = cx.drain_outgoing().iter().find_map(migration) {
@@ -1442,7 +1419,6 @@ fn a_completion_drops_the_deltas_it_repeats_in_the_same_commit() {
         ),
         completed_turn("t"),
     ];
-    // An earlier host wrote the cold thread's turn whole.
     let started = AgentEvent::TurnStarted {
         turn_id: "t".into(),
     };
@@ -1487,7 +1463,6 @@ fn a_completion_drops_the_deltas_it_repeats_in_the_same_commit() {
         Timeline::fold_events(store.read_events("held").unwrap())
     );
 
-    // The pass a host makes as it starts.
     state.update(cx, |state, cx| state.start_storage_pass(cx));
     cx.run_until(|_| store.threads_to_compact().unwrap().is_empty());
     assert_eq!(deltas("cold"), kept);
@@ -1508,10 +1483,6 @@ fn a_completion_drops_the_deltas_it_repeats_in_the_same_commit() {
     assert_eq!(fold("cold"), fold("held"));
 }
 
-/// A thread opens with about half a megabyte of history however long its
-/// records are, a single record larger than that still arrives alone, and one
-/// larger than the client's line arrives as its size and the row to read it
-/// from.
 #[test]
 fn history_windows_are_byte_budgeted() {
     let cx = &mut TestAppContext::default();
@@ -1581,8 +1552,6 @@ fn history_windows_are_byte_budgeted() {
         };
         assert_eq!((from, sent.len()), (199, 1));
 
-        // A record whose reply is longer than the connection's line is sent
-        // as its size, and the records around it as they are.
         let huge_len = serde_json::to_vec(&state.event_records["wide"].records()[199])
             .unwrap()
             .len() as u64;
@@ -1713,8 +1682,6 @@ fn clients_opening_a_cold_thread_through_the_mux_get_each_record_once() {
             link
         })
         .collect();
-    // One client shows the thread's status and sends to it; its log has not
-    // reached any client.
     clients[0]
         .subscribe(Subscription {
             known_index: None,
@@ -1774,7 +1741,6 @@ fn clients_opening_a_cold_thread_through_the_mux_get_each_record_once() {
                     panic!("unexpected {event:?}");
                 }
             }
-            // A FIFO reply proves all preceding records have reached the pump.
             link.query(tcode_protocol::Query::Ping).await.unwrap();
             assert!(
                 std::iter::from_fn(|| events.try_recv().ok()).all(|event| !matches!(
@@ -1832,8 +1798,6 @@ fn a_cold_thread_left_before_its_log_is_read_sends_no_window() {
     );
 }
 
-/// History pages and whole outputs of a thread no client holds open are
-/// answered from its whole log, read off the mailbox.
 #[test]
 fn pages_and_outputs_of_a_thread_nobody_opened_are_read_from_its_log() {
     let cx = &mut TestAppContext::default();
@@ -1869,9 +1833,6 @@ fn pages_and_outputs_of_a_thread_nobody_opened_are_read_from_its_log() {
     cx.run_until(|state| state.log_hydrations.is_empty());
 }
 
-/// A child whose turn completes while its long log is still being read
-/// reports that turn: the callback to its parent sees the report it made in
-/// it.
 #[test]
 fn a_child_completing_while_its_log_is_read_reports_that_turn() {
     let cx = &mut TestAppContext::default();
@@ -1941,7 +1902,6 @@ fn message_origins_survive_queue_acknowledgement_and_callback_steering() {
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("message-origin");
     let fleet = Fleet::new(cx, &store, ProviderKind::Codex, &["child"], |_| {});
-    // The child's report is an agent's message to the lead.
     fleet.child("child").play([
         report_result_event("rep-1", "agent completion"),
         completed_turn("turn-1"),
@@ -1951,8 +1911,6 @@ fn message_origins_survive_queue_acknowledgement_and_callback_steering() {
     };
     fleet.lead.play([
         AgentEvent::SteerAccepted { request_id },
-        // A message the provider reports on its own, such as an answer it
-        // steers into the running turn.
         AgentEvent::SteerRequested {
             request_id: "provider-reply".into(),
             text: "A".into(),

@@ -1,7 +1,5 @@
 use super::*;
 
-/// Target minimum time for the latest activity and its immediate predecessor.
-/// An activity with two settled successors folds immediately instead.
 const AUTO_ACTIVITY_MIN_VISIBILITY: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,9 +20,6 @@ enum AutoActivityExpansion {
 #[derive(Debug, Default)]
 pub(in crate::chat) struct AutoActivityExpansions {
     entries_by_session: HashMap<String, HashMap<String, AutoActivityExpansion>>,
-    /// Expandable details already present when the active session is hydrated.
-    /// Each key is consumed on first render so later live updates use the
-    /// ordinary minimum-visibility state machine.
     session_snapshot: Option<AutoActivitySessionSnapshot>,
     next_generation: u64,
 }
@@ -32,8 +27,6 @@ pub(in crate::chat) struct AutoActivityExpansions {
 #[derive(Debug)]
 struct AutoActivitySessionSnapshot {
     session_key: String,
-    /// `None` while the session status has switched but its asynchronous
-    /// timeline snapshot has not arrived yet.
     pending_keys: Option<HashSet<String>>,
 }
 
@@ -290,9 +283,6 @@ impl TimelineView {
     }
 
     fn remeasure_expanded(&mut self, turn: usize, cx: &mut Context<Self>) {
-        // The next frame refreshes the cached turn fingerprint; the direct
-        // remeasure covers collapsibles whose state is intentionally not
-        // fingerprinted.
         self.timeline_stale = true;
         self.remeasure_turn(turn);
         cx.notify();
@@ -469,9 +459,6 @@ mod tests {
         threads.shutdown(cx);
     }
 
-    /// A command's half-second is its own thread's: a collapse pending for a
-    /// command in the thread the pane leaves neither closes nor shortens a
-    /// command of the same id in the thread it binds to.
     #[gpui::test]
     fn a_pending_collapse_stays_with_its_thread(cx: &mut TestAppContext) {
         use gpui::{VisualTestContext, px, size};
@@ -492,7 +479,6 @@ mod tests {
         let cx: &mut VisualTestContext = cx;
         cx.simulate_resize(size(px(1_024.), px(900.)));
         let (first, second) = (threads.first.clone(), threads.second.clone());
-        // Each thread's turn is a provider's, which runs the commands.
         let start = |threads: &mut TwoThreads, thread: &str, cx: &mut VisualTestContext| {
             let turn = scripted_turn(
                 &threads.scripts,
@@ -549,7 +535,6 @@ mod tests {
 
         let first_turn = start(&mut threads, &first, cx);
         run(&mut threads, &first_turn, "shared", cx);
-        // The first thread's command is superseded: it folds in half a second.
         run(&mut threads, &first_turn, "newer", cx);
         assert!(command_open(cx, "shared").is_some());
 

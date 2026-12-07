@@ -13,8 +13,6 @@ use tcode_services::listening::{self, Listener};
 
 const REFRESH: Duration = Duration::from_secs(2);
 
-/// Ports dev servers choose by default (Vite, Astro, Angular, Next/CRA,
-/// Rails, Django, Flask, http.server, Jupyter, ...).
 const COMMON_PORTS: &[u16] = &[
     3000, 3001, 4000, 4173, 4200, 4321, 5000, 5173, 5174, 8000, 8080, 8081, 8888, 9000,
 ];
@@ -26,11 +24,7 @@ const EPHEMERAL: u16 = 49152;
 
 #[derive(Default)]
 pub(super) struct DevServerReads {
-    /// The last read, while the reads run.
     listeners: Option<Vec<Listener>>,
-    /// Each watched thread's directory as the system names it, symlinks
-    /// resolved as in a process's working directory, and the picks it was
-    /// last sent.
     threads: HashMap<String, (PathBuf, Vec<DevServer>)>,
     running: bool,
 }
@@ -65,8 +59,6 @@ impl AppState {
         });
     }
 
-    /// The watched threads and their directories, or none once nobody
-    /// watches, which ends the reads.
     fn dev_server_threads(&mut self) -> Option<Vec<(String, PathBuf)>> {
         let watched: Vec<&String> = self
             .subscriptions
@@ -97,7 +89,6 @@ impl AppState {
         if !self.dev_servers.running {
             return;
         }
-        // Tcode's own: its MCP host, Preview tunnels, the browser listener.
         let own = std::process::id();
         listeners.retain(|listener| listener.pid != own);
         self.dev_servers.listeners = Some(listeners);
@@ -110,8 +101,6 @@ impl AppState {
                 continue;
             }
             let servers = self.rank_dev_servers(Some(&dir));
-            // A thread new to the reads was answered from another
-            // directory's view, or not at all.
             let sent = self.dev_servers.threads.remove(&session_id);
             if sent.is_none_or(|(_, sent)| sent != servers) {
                 cx.emit(HostEvent::Domain(EventEnvelope {
@@ -136,9 +125,6 @@ impl AppState {
         Some(self.rank_dev_servers(dir.as_deref()))
     }
 
-    /// A thread's picks: what runs in its directory first, latest started
-    /// first; then what listens on a port dev servers choose; then the rest,
-    /// latest started first.
     fn rank_dev_servers(&self, thread: Option<&Path>) -> Vec<DevServer> {
         let listeners = self.dev_servers.listeners.as_deref().unwrap_or_default();
         let mut picks: Vec<(&Listener, Option<String>)> = listeners

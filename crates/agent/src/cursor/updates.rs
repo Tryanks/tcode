@@ -14,7 +14,6 @@ use crate::{AgentEvent, ItemContent, ItemStatus, ThreadItem};
 /// One Cursor session and the subagent sessions under it.
 pub(super) struct Updates {
     cwd: PathBuf,
-    /// Subagent items by item id.
     spawns: HashMap<String, Spawn>,
     /// Subagent sessions by Cursor session id.
     children: HashMap<String, Child>,
@@ -26,14 +25,11 @@ struct Spawn {
     description: String,
     model: Option<String>,
     status: ItemStatus,
-    /// `subagent_state_update` reported how the run ended; it outranks the
-    /// task tool's own completion.
     settled: bool,
     announced: bool,
 }
 
 struct Child {
-    /// The Subagent item this session's activity belongs to.
     spawn_item_id: String,
     state: State,
 }
@@ -175,7 +171,6 @@ impl Updates {
     }
 }
 
-/// One update of the session `scope` names (the session itself when `None`).
 fn map(
     spawns: &mut HashMap<String, Spawn>,
     scope: Option<&Scope<'_>>,
@@ -199,7 +194,6 @@ fn map(
                 if !spawn.settled {
                     match task.fields.status {
                         Some(acp::ToolCallStatus::Failed) => spawn.status = ItemStatus::Failed,
-                        // A background task returns while its subagent runs on.
                         Some(acp::ToolCallStatus::Completed)
                             if !task
                                 .fields
@@ -238,9 +232,6 @@ fn map(
     }
 }
 
-/// A subagent session's item, as a child of its Subagent item. Its streamed
-/// text, plans, commands, options and usage stay inside it: the item
-/// lifecycle is what reaches the subagent's own view.
 fn child_event(scope: &Scope<'_>, event: AgentEvent) -> Option<AgentEvent> {
     let adopt = |mut item: ThreadItem| {
         item.id = item_id(Some(scope), &item.id);
@@ -283,7 +274,6 @@ impl Spawn {
         }
     }
 
-    /// The task tool's `rawInput`: `{prompt, description, subagentType}`.
     fn describe(&mut self, raw_input: Option<&Value>) {
         let field = |key: &str| {
             raw_input
@@ -359,7 +349,6 @@ fn judge_tool_result(update: &mut acp::SessionUpdate) -> Option<String> {
     None
 }
 
-/// A shell result's `stdout` and `stderr`, when it printed anything.
 fn shell_output(raw: &Value) -> Option<String> {
     let stream = |key: &str| raw.get(key).and_then(Value::as_str);
     if stream("stdout").is_none() && stream("stderr").is_none() {

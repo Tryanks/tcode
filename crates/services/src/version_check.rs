@@ -1,5 +1,3 @@
-//! Update assessments and their host-facing adapters.
-
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -10,7 +8,6 @@ use serde::Deserialize;
 
 pub mod provider_updates;
 
-/// Tcode's own releases, read without a credential from GitHub, where Tcode is published.
 pub struct ReleaseFeed {
     api: Arc<GitHubApi>,
     cached: Mutex<Option<(String, Vec<u8>)>>,
@@ -117,8 +114,6 @@ pub fn check(current: &str, fetched_release_json: Result<&[u8], &str>) -> Assess
         return assessment;
     };
 
-    // Preserve the release-metadata policy as well as the tag-based policy:
-    // stable builds do not opt into releases GitHub marks as prereleases.
     assessment.update_available = (!release.prerelease || current.contains('-'))
         && if latest_version.prerelease && !current_version.prerelease {
             false

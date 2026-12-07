@@ -1,7 +1,3 @@
-//! Tunnels between two in-process endpoints over loopback: Preview's bytes,
-//! half-close, dial failures, the hello rule, the per-connection bound and
-//! fail-fast while reconnecting, and the machine's SSH server on an `ssh`
-//! stream.
 use std::{
     io::{self, Read as _, Write as _},
     net::TcpListener,
@@ -40,7 +36,6 @@ impl Drop for TestDir {
     }
 }
 
-/// A machine whose host answers nothing: tunnels do not touch the mux.
 struct Machine {
     host: Option<TraverseHost>,
     _backend: (
@@ -87,7 +82,6 @@ impl Drop for Machine {
     }
 }
 
-/// A paired device attached to the machine, with its tunnel opener.
 struct Device {
     transport: Transport,
     tunnels: std::sync::Arc<dyn TunnelOpener>,
@@ -181,8 +175,6 @@ fn tunnel_carries_bytes_both_ways_and_preserves_half_close_in_each_direction() {
     assert_eq!(read_all(&mut tunnel), b"reply after EOF");
     service.join().unwrap();
 
-    // Service finishes first: the device reads EOF, then still delivers its
-    // request over the open half.
     let service = TcpListener::bind("[::1]:0").unwrap();
     let port = service.local_addr().unwrap().port();
     let service = std::thread::spawn(move || {
@@ -229,7 +221,6 @@ fn closed_ports_answer_connect_failed_and_a_reconnecting_attachment_fails_fast()
 #[test]
 fn a_connect_before_hello_is_refused_and_tunnels_per_connection_are_bounded() {
     let machine = Machine::start();
-    // A raw paired endpoint that skips hello.
     let secret = iroh::SecretKey::generate();
     let raw = tcode_traverse::block_on(
         iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
@@ -407,8 +398,6 @@ fn an_ssh_stream_runs_commands_through_the_machine_shell_and_takes_sftp_writes()
         .unwrap();
         assert!(ssh.authenticate_none("anyone").await.unwrap().success());
 
-        // Words every shell the machine may have (sh, zsh, cmd.exe) reads
-        // alike.
         let mut exec = ssh.channel_open_session().await.unwrap();
         exec.exec(true, "echo hello && echo oops 1>&2 && exit 3")
             .await

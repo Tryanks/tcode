@@ -11,10 +11,6 @@ use crate::chat::model::{
     work_log_key,
 };
 
-/// The list virtualizes segments rather than turns, and an expanded Work Log's
-/// activities rather than its run, so a turn with hundreds of tool calls and
-/// interim messages costs the rows on screen, not the whole turn, every
-/// frame. A turn without segments still owns one empty row for its trailer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TimelineRow {
     pub(crate) turn: usize,
@@ -24,13 +20,8 @@ pub(crate) struct TimelineRow {
     pub(crate) part: RowPart,
     pub(crate) first_in_turn: bool,
     pub(crate) last_in_turn: bool,
-    /// The turn's live work log: the run that opens on its own while the
-    /// turn runs ([`live_activity_segment`]).
     pub(crate) live_activity: bool,
-    /// The turn's final assistant text, the one that carries an action row.
     pub(crate) last_assistant: bool,
-    /// Identity of the row's first entry: a run grows at its end, so the
-    /// row stays itself while it streams.
     pub(crate) identity: u64,
     /// Identity of the newest entry alone. A history page can only add
     /// entries before a partially loaded turn, so this survives completion
@@ -39,31 +30,20 @@ pub(crate) struct TimelineRow {
     pub(crate) content: u64,
 }
 
-/// Which part of its segment a row renders.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RowPart {
     Segment,
-    /// The header of an expanded Work Log. It renders no entry of its own
-    /// but reads the whole run, `run`, for its summary.
-    WorkLogHeader {
-        run: Range<usize>,
-    },
-    /// One folded activity under an expanded Work Log header.
+    WorkLogHeader { run: Range<usize> },
     WorkLogActivity,
-    /// The live window below an expanded Work Log's folded activities.
     WorkLogLive,
 }
 
-/// The rows of `turn` within `rows`, which are sorted by turn.
 pub(crate) fn rows_of_turn(rows: &[TimelineRow], turn: usize) -> Range<usize> {
     let start = rows.partition_point(|row| row.turn < turn);
     let end = start + rows[start..].partition_point(|row| row.turn == turn);
     start..end
 }
 
-/// The row that renders the entry at `entry_index`. An entry no segment
-/// covers (a pending steer between two runs) renders in its turn's trailer,
-/// the turn's last row.
 pub(crate) fn row_of_entry(rows: &[TimelineRow], entry_index: usize, turn: usize) -> Option<usize> {
     let candidate = rows.partition_point(|row| row.entry_range.end <= entry_index);
     if rows
@@ -112,20 +92,15 @@ impl TurnIndexMeta {
     }
 }
 
-/// How the timeline being synced relates to the previously indexed one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TimelineContinuity {
     /// The same session with its whole history loaded: turns only grow at
     /// the end or change in place.
     Complete,
-    /// The same session with earlier history still unloaded: a page can
-    /// complete or merge the first turn's entries without replacing its row.
     PartialFirstTurn,
-    /// A different session: every row is new.
     NewSession,
 }
 
-/// Stateful input snapshot for reusing indexed turns across store notifications.
 #[derive(Debug, Default)]
 pub(crate) struct TurnIndexCache {
     /// Each entry indexed, by identity, with its turn. Weak: a strong
@@ -226,10 +201,6 @@ impl TurnIndexCache {
     }
 }
 
-/// Build the segment rows and their fingerprints for every turn.
-///
-/// Timeline entries are chronological, so all entries for a turn are adjacent,
-/// and the fold gives every entry a turn it holds.
 pub(crate) fn index_rows(
     turns: &[TurnMeta],
     entries: &[Arc<TimelineEntry>],
@@ -339,8 +310,6 @@ fn index_rows_from(
             for (part_index, (part, entry_range)) in parts.into_iter().enumerate() {
                 let first_in_turn = segment == 0 && part_index == 0;
                 let last_in_turn = segment == last_segment && part_index == last_part;
-                // A header renders its whole run, and a run is known by its
-                // first entry whether or not its Work Log is expanded.
                 let shape_range = match &part {
                     RowPart::WorkLogHeader { run } => run.clone(),
                     _ => entry_range.clone(),
@@ -359,7 +328,6 @@ fn index_rows_from(
                     RowPart::WorkLogLive => {
                         let entry = &entries[segment_range.start];
                         ("worklog-live", &entry.id, entry.ts).hash(&mut identity);
-                        // The window slides over activities of the same shape.
                         entries[entry_range.start].id.hash(&mut content);
                     }
                     RowPart::Segment | RowPart::WorkLogHeader { .. } => {
@@ -388,10 +356,6 @@ fn index_rows_from(
                 (first_in_turn, last_in_turn, live, final_assistant).hash(&mut content);
                 running.hash(&mut content);
                 if last_in_turn {
-                    // The trailer: pending steers float here while the turn
-                    // runs, hidden still-running activities list below the
-                    // working indicator, and the finished turn renders its
-                    // breakdown.
                     for entry in &entries[turn_range.clone()] {
                         if running && crate::chat::model::entry_in_progress(entry) {
                             entry.id.hash(&mut content);
@@ -440,10 +404,6 @@ fn index_rows_from(
     rows
 }
 
-/// The rows one segment spanning `range` renders as. An expanded Work Log
-/// with folded activities becomes its header, one row per folded activity and
-/// the live window; every other segment is one row. Each folded activity
-/// ends its part's entry range.
 fn segment_parts(
     entries: &[Arc<TimelineEntry>],
     segment: Option<&Segment<'_>>,
@@ -467,7 +427,6 @@ fn segment_parts(
         range.start..range.start,
     )];
     let mut start = range.start;
-    // A computer run is one window, so one part.
     for window in crate::chat::tools::run::windows(folded) {
         let activity = &folded[window.end - 1];
         let end = start
@@ -698,9 +657,6 @@ fn list_sync_with<'a>(
             return ListSync::Reset { count: new_len };
         }
     }
-    // An empty turn's row goes when the turn gains entries; the partial
-    // first turn's rows may merge as their records arrive; an expanded Work
-    // Log's rows go when it collapses or its live window settles.
     let replaceable = |row: &TimelineRow| {
         row.entry_count == 0 || partial_first_turn && row.turn == 0 || row.part != RowPart::Segment
     };
@@ -708,8 +664,6 @@ fn list_sync_with<'a>(
         .iter()
         .filter_map(|row| Some((row.identity, *new_pos.get(&row.identity)?)))
         .collect();
-    // Splicing out every row would leave no row to hold a reader's place;
-    // a reset at least lays the bottom-aligned list out at its end.
     if survivors.is_empty() && !old.iter().all(replaceable) {
         return ListSync::Reset { count: new_len };
     }
@@ -718,8 +672,6 @@ fn list_sync_with<'a>(
         |row: &TimelineRow| new_pos.contains_key(&row.identity) && !moved.contains(&row.identity);
     let existed =
         |row: &TimelineRow| old_pos.contains_key(&row.identity) && !moved.contains(&row.identity);
-    // The partial first turn's row keeps its place when a page completes
-    // it: its newest entry is still its newest entry.
     let completes = |old_row: &TimelineRow, new_row: &TimelineRow| {
         partial_first_turn
             && old_row.turn == 0
@@ -748,8 +700,6 @@ fn list_sync_with<'a>(
         let old_survives = i < old.len() && survives(&old[i]);
         let new_existed = j < new_len && existed(new_at(j));
         if i < old.len() && !old_survives {
-            // The completed first-turn row may sit below rows the page
-            // added above it.
             if let Some(k) = (j..new_len).find(|&k| completes(&old[i], new_at(k))) {
                 if k > j {
                     splices.push((i..i, k - j));
@@ -789,7 +739,6 @@ fn list_sync_with<'a>(
             while j < new_len && !existed(new_at(j)) {
                 j += 1;
             }
-            // Activities folded out of a live window arrive right above it.
             if i < old.len()
                 && old[i].part == RowPart::WorkLogLive
                 && j < new_len
@@ -859,8 +808,6 @@ mod tests {
     use super::*;
     use crate::chat::model::tests::{command, file_change};
 
-    /// An expanded Work Log of a long turn gives each folded activity its own
-    /// row while the live window keeps the newest five.
     #[test]
     fn an_expanded_work_log_gives_each_folded_activity_a_row() {
         let activities = [

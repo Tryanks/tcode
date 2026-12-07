@@ -1,5 +1,3 @@
-//! Host-owned GitHub HTTP, credentials and admission policy. Call blocking entries via HostCx::unblock.
-
 pub mod api;
 pub mod credentials;
 mod forge;

@@ -15,7 +15,6 @@ use syntect::{
     util::LinesWithEndings,
 };
 
-/// Named syntax styles resolved from the bundled light or dark palette.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct HighlightTheme {
     styles: BTreeMap<&'static str, ThemeStyle>,
@@ -70,12 +69,10 @@ impl From<ThemeStyle> for HighlightStyle {
 }
 
 impl HighlightTheme {
-    /// Tcode's light syntax palette, its plain identifiers in `foreground`.
     pub fn light(foreground: Hsla) -> Arc<Self> {
         Arc::new(Self::from_styles(LIGHT_STYLES, foreground))
     }
 
-    /// Tcode's dark syntax palette, its plain identifiers in `foreground`.
     pub fn dark(foreground: Hsla) -> Arc<Self> {
         Arc::new(Self::from_styles(DARK_STYLES, foreground))
     }
@@ -132,7 +129,6 @@ impl gpui_base::input::HighlightStyleResolver for HighlightTheme {
 #[derive(Clone, Copy)]
 enum StyleValue {
     Color(&'static str),
-    /// The theme's foreground.
     Foreground,
     Italic,
     Weight(FontWeight),
@@ -142,8 +138,6 @@ enum StyleValue {
 
 use StyleValue::{Color, ColorWithStyle, ColorWithWeight, Foreground, Italic, Weight};
 
-// One Light and One Dark, the family of the terminal's ANSI palette, so code
-// and terminal read alike.
 const LIGHT_STYLES: &[(&str, StyleValue)] = &[
     ("attribute", Color("#986801")),
     ("boolean", Color("#986801")),
@@ -209,8 +203,6 @@ static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
         .expect("failed to load syntect syntax set from crates/ui/assets/syntaxes.bin")
 });
 
-/// Return the syntax name associated with `path`, or `"text"` when its
-/// extension is unknown.
 pub(crate) fn language_name_for_path(path: &str) -> &'static str {
     let syntax = SYNTAX_SET
         .find_syntax_for_file(Path::new(path))
@@ -222,8 +214,6 @@ pub(crate) fn language_name_for_path(path: &str) -> &'static str {
         Some("Python") => "python",
         Some("TypeScript") => "typescript",
         Some("Plain Text") | None => "text",
-        // Syntax names are owned by the process-wide syntax set, so this
-        // reference has the same lifetime as the static set.
         Some(name) => name,
     }
 }
@@ -395,8 +385,6 @@ thread_local! {
         ));
 }
 
-/// `source` highlighted as `language`, shared by every view that draws the
-/// same text in the same theme while it is among the most recent.
 pub(crate) fn highlighted(
     source: SharedString,
     language: SharedString,
@@ -436,7 +424,6 @@ impl HighlightedSource {
         self.frozen.iter().map(|chunk| chunk.len()).sum::<usize>() + self.tail.len()
     }
 
-    /// The runs over bytes `start..end`, cut to them and counted from `start`.
     pub(crate) fn runs_between(&self, start: usize, end: usize) -> Vec<Run> {
         let mut runs = Vec::new();
         for chunk in self
@@ -451,7 +438,6 @@ impl HighlightedSource {
             if chunk[0].0.start >= end {
                 break;
             }
-            // Runs are ordered and disjoint.
             let first = chunk.partition_point(|(range, _)| range.end <= start);
             let last = chunk.partition_point(|(range, _)| range.start < end);
             runs.extend(chunk[first..last].iter().map(|(range, style)| {
@@ -502,7 +488,6 @@ fn plain_runs(src: &str) -> Vec<(Range<usize>, HighlightStyle)> {
     }
 }
 
-/// Highlight a complete source string, returning original UTF-8 byte ranges.
 pub(crate) fn highlight_source(
     src: &str,
     lang: &str,
@@ -574,8 +559,6 @@ fn highlight_from(
         _ => (Vec::new(), Vec::new()),
     };
     let mut line_start = saved.map_or(0, |saved| saved.offset);
-    // A source that ends where the last one was saved has no line to save a
-    // checkpoint at; it keeps that one, over its own runs.
     let mut checkpoint = saved.cloned().map(|saved| HighlightCheckpoint {
         tail_len: runs.len(),
         ..saved
@@ -584,8 +567,6 @@ fn highlight_from(
     for line in LinesWithEndings::from(&src[line_start..]) {
         let parse_checkpoint = parse_state.clone();
         let stack_checkpoint = scope_stack.clone();
-        // Reparse the final line on growth: its tokens and newline-dependent
-        // grammar transitions may change when the next chunk arrives.
         if line_start + line.len() == src.len() {
             checkpoint = Some(HighlightCheckpoint {
                 offset: line_start,
@@ -649,9 +630,6 @@ fn highlight_from(
 mod tests {
     use super::*;
 
-    /// An ordinary JSX arrow function once panicked syntect mid-draw and
-    /// took the app down; it is highlighted, not left as plain text by a
-    /// syntax poisoned on the way.
     #[test]
     fn a_jsx_arrow_function_is_highlighted() {
         let src = "const f = async (a, b) => a + b;\n";

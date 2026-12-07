@@ -14,8 +14,6 @@
 use gpui::{AnyElement, App, Bounds, Element, ElementId, Pixels, Window, point};
 use gpui_base::ScrollbarHandle;
 
-/// `element`, the viewport `handle` scrolls, answering the reveal requests
-/// made inside it.
 pub(super) fn reveals<H: ScrollbarHandle + Clone>(
     id: impl Into<ElementId>,
     handle: &H,
@@ -95,8 +93,6 @@ impl<H: ScrollbarHandle + 'static> Element for Reveals<H> {
             let Some(pending) = asked.or(pending.flatten()) else {
                 return (None, None);
             };
-            // What of the viewport the window shows: none of it under a
-            // keyboard its layout has yet to move above.
             let shown = viewport.intersect(&window.fully_visible_bounds());
             let mut y = offset.y;
             if pending.bottom + y > shown.bottom() - viewport.top() {
@@ -113,8 +109,6 @@ impl<H: ScrollbarHandle + 'static> Element for Reveals<H> {
                 let view = window.current_view();
                 window.on_next_frame(move |_, cx| cx.notify(view));
             }
-            // Where the span is once this area has moved, for the scrollers
-            // around it.
             let span = Bounds::from_corners(
                 point(viewport.left(), viewport.top() + pending.top + y),
                 point(viewport.right(), viewport.top() + pending.bottom + y),

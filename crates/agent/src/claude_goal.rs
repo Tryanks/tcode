@@ -15,8 +15,6 @@ pub(crate) struct GoalTranscript {
     session_id: String,
     path: Option<PathBuf>,
     offset: u64,
-    /// The next read starts with history this process did not write: a met
-    /// or failed goal there is simply gone, as it is for the CLI.
     history: bool,
     goal: Option<Goal>,
 }
@@ -41,13 +39,10 @@ impl GoalTranscript {
         self.goal.as_ref()
     }
 
-    /// Forget a goal the CLI has already let go of (met or found impossible).
     pub(crate) fn dismiss(&mut self) {
         self.goal = None;
     }
 
-    /// Fold the records appended since the last read. Returns the goal when
-    /// it changed.
     pub(crate) fn read_appended(&mut self) -> Option<Option<Goal>> {
         if self.path.is_none() {
             self.path = find_session_transcript(&self.claude_dir, &self.session_id);
@@ -95,7 +90,6 @@ fn read_lines_from(
     loop {
         line.clear();
         let bytes = reader.read_line(&mut line)?;
-        // A line still being written is read again once it is complete.
         if bytes == 0 || !line.ends_with('\n') {
             return Ok(());
         }
@@ -232,7 +226,6 @@ mod tests {
         assert_eq!(done.time_used_secs, Some(14));
     }
 
-    /// The CLI drops a met goal when it resumes; so does the reader.
     #[test]
     fn resumed_history_keeps_only_a_goal_still_open() {
         let dir = claude_dir();

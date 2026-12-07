@@ -1,7 +1,3 @@
-//! The rows a settings form is built from: Settings and the remote panels
-//! inside it compose their groups from these, so every form row reads and
-//! behaves the same.
-
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
@@ -21,24 +17,18 @@ use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::input::InputState;
 use crate::widgets::switch::Switch;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// The width of a text field beside its row's label; gpui-base has no form-field width token.
 pub const FIELD_WIDTH: f32 = 240.;
 
-/// Max width of the settings content column, a reading measure for its forms.
 pub const CONTENT_MAX_WIDTH: f32 = 768.;
 
-/// The centred column a settings-form page scrolls: `column` at
-/// [`CONTENT_MAX_WIDTH`] inside the page inset, which glides when the window
-/// turns compact or wide on a clock `motion` keeps.
 pub(crate) fn content_column(
     column: gpui::Div,
     compact: bool,
@@ -69,20 +59,14 @@ pub(crate) fn content_column(
         .child(column.w(px(CONTENT_MAX_WIDTH)).max_w_full())
 }
 
-/// The top strip of a page whose body is a [`content_column`]: the body's
-/// inset, so its [`content_header_column`] stays over the content at every
-/// width.
 pub fn content_header(strip: gpui_base::Toolbar, cx: &App) -> gpui_base::Toolbar {
     strip.px(cx.theme().tokens.spacing.xl).justify_center()
 }
 
-/// The column inside a [`content_header`], as wide as the content below it.
 pub fn content_header_column() -> gpui::Div {
     h_flex().w(px(CONTENT_MAX_WIDTH)).max_w_full()
 }
 
-/// A captioned group of settings rows: the unit every settings page is
-/// composed of.
 pub fn settings_group(
     caption: impl Into<SharedString>,
     rows: Vec<AnyElement>,
@@ -113,8 +97,6 @@ pub fn grouped_keyed<T: Clone + 'static, C: std::borrow::BorrowMut<App>>(
     .render(v_flex().w_full().mt(px(-1.)))
 }
 
-/// `row` with the hairline a [`crate::material::grouped`] card draws above
-/// it, for a row that comes and goes under another.
 pub fn hairlined(row: impl IntoElement, cx: &App) -> AnyElement {
     v_flex()
         .w_full()
@@ -126,8 +108,6 @@ pub fn hairlined(row: impl IntoElement, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The note under a [`settings_group`]'s card, aligned with its rows' text:
-/// what holds for the group as a whole.
 pub fn footnote(text: impl Into<SharedString>, compact: bool, cx: &App) -> gpui::Div {
     div()
         .pl(px(crate::material::CARD_INSET))
@@ -136,7 +116,6 @@ pub fn footnote(text: impl Into<SharedString>, compact: bool, cx: &App) -> gpui:
         .child(text.into())
 }
 
-/// A link off Tcode, beside the text it adds to.
 pub fn external_link(id: impl Into<SharedString>, label: SharedString, url: String) -> Button {
     Button::new(id.into())
         .ghost()
@@ -170,7 +149,6 @@ pub fn row_labels(
             h_flex()
                 .min_w_0()
                 .items_center()
-                // A long title wraps rather than running under the control.
                 .child(div().min_w_0().text_body(compact, cx).child(title.into()))
                 .children(reset.into()),
         )
@@ -214,7 +192,6 @@ impl RenderOnce for ResetAction {
         };
         let label = crate::tr!("settings.reset_item").into_owned();
         let on_reset = self.on_reset;
-        // Its own leading room, so a row with nothing to restore keeps none.
         shown.fade(
             div().pl_1().child(
                 Button::new(self.id)
@@ -234,10 +211,6 @@ impl RenderOnce for ResetAction {
     }
 }
 
-/// A row whose control can squeeze its label: stacked on a compact window.
-/// A row whose control is a fixed affordance (a switch) is a [`ToggleRow`].
-/// A row on a page the window can turn compact while it shows is a
-/// [`FlipRow`].
 pub fn row_frame(compact: bool, cx: &App) -> gpui::Div {
     if compact {
         crate::material::group_row_stacked(cx)
@@ -256,24 +229,18 @@ pub(crate) struct FlipRow {
     height: GlideState,
     field: GlideState,
     fill: Rc<Cell<Pixels>>,
-    /// A [`Self::stretch`]ed control's own width.
     own: Rc<Cell<Pixels>>,
     id: SharedString,
-    /// The frame's inset on both sides, which a field under the labels
-    /// does not fill.
     inset: Pixels,
     compact: bool,
 }
 
-/// The [`FlipRow`] `id` of the view whose clocks `motion` keeps.
 pub(crate) fn flip_row(motion: &Owned, id: impl Into<SharedString>, compact: bool) -> FlipRow {
     let id = id.into();
     let reflow = motion.reflow(id.clone(), u64::from(compact));
     flip_row_with(motion, id, reflow, compact)
 }
 
-/// A [`flip_row`] whose parts also glide when the row narrowing wraps them
-/// (a field going under its label), while it stays where it is drawn.
 #[cfg(feature = "remote-hosting")]
 pub(crate) fn flip_row_in(
     motion: &Owned,
@@ -305,18 +272,14 @@ impl FlipRow {
         self.compact
     }
 
-    /// The row's frame, for [`Self::render`].
     pub(crate) fn frame(&self, cx: &App) -> gpui::Div {
         row_frame(self.compact, cx)
     }
 
-    /// `child` as the part `key` of the row, which glides to where the other
-    /// layout puts it.
     pub(crate) fn part(&self, key: &'static str, child: impl IntoElement) -> AnyElement {
         self.reflow.part(key, child)
     }
 
-    /// The common row: `labels` beside `control`, or over it.
     pub(crate) fn row(
         &self,
         labels: impl IntoElement,
@@ -328,10 +291,6 @@ impl FlipRow {
             .child(self.part("control", control))
     }
 
-    /// A text field: [`FIELD_WIDTH`] beside the labels, the row's width
-    /// under them, its width gliding from one to the other. gpui has no
-    /// layout transition, so the width the row gives is measured here (as
-    /// the preview page's size is) and eased toward.
     pub(crate) fn field(&self, field: impl IntoElement, cx: &App) -> gpui::Div {
         self.glide_field(
             field,
@@ -341,9 +300,6 @@ impl FlipRow {
         )
     }
 
-    /// A text field in a row of controls that fills the row under the
-    /// labels: [`FIELD_WIDTH`] beside them, and what `beside` (the other
-    /// controls, gaps included) leaves of the row under them.
     #[cfg(feature = "remote-hosting")]
     pub(crate) fn field_among(
         &self,
@@ -379,9 +335,6 @@ impl FlipRow {
         })
     }
 
-    /// `field` at the width its layout gives it, `(target, style)` for each
-    /// layout, drawn gliding from the width it was drawn at when the layout
-    /// changes. A target not yet measured takes the new width at once.
     fn glide_field(
         &self,
         field: impl IntoElement,
@@ -415,7 +368,6 @@ impl FlipRow {
         at_rest(div()).max_w_full().child(drawn)
     }
 
-    /// The row, laid out as `row`.
     pub(crate) fn render(self, row: impl IntoElement) -> AnyElement {
         let fill = self.fill.clone();
         let inset = self.inset;
@@ -449,7 +401,6 @@ pub struct ToggleRow {
 }
 
 impl ToggleRow {
-    /// `on_toggle` receives the state the row is being switched to.
     pub fn new(
         id: impl Into<SharedString>,
         title: impl Into<SharedString>,
@@ -487,8 +438,6 @@ impl ToggleRow {
         self
     }
 
-    /// Status shown between the labels and the switch. A clickable
-    /// accessory stops its click from reaching the row.
     pub fn accessory(mut self, accessory: Option<AnyElement>) -> Self {
         self.accessory = accessory;
         self
@@ -554,9 +503,6 @@ impl RenderOnce for ToggleRow {
                 // click runs. Enter continues to use GPUI's standard
                 // focused-click behavior.
                 .capture_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
-                    // Capture runs from the root down, so without this guard
-                    // the row would swallow Space aimed at the reset button
-                    // inside it.
                     if !row_focus.is_focused(window) {
                         return;
                     }
@@ -581,14 +527,11 @@ impl RenderOnce for ToggleRow {
                 )
             })),
         )
-        // The labels give up room to an accessory, which keeps its own width
-        // beside the switch.
         .children(accessory.map(|accessory| div().flex_none().child(accessory)))
         .child(Switch::new(id).checked(checked).disabled(disabled))
     }
 }
 
-/// The trigger of a settings select.
 pub fn dropdown_trigger(id: &'static str, label: impl Into<SharedString>, cx: &App) -> Button {
     Button::new(id)
         .debug_selector(move || id.to_string())
@@ -597,7 +540,6 @@ pub fn dropdown_trigger(id: &'static str, label: impl Into<SharedString>, cx: &A
         .compact()
         .child(
             h_flex()
-                // One width for every select trigger, so a column of them lines up.
                 .w(px(160.))
                 .items_center()
                 .justify_between()
@@ -613,10 +555,8 @@ pub fn dropdown_trigger(id: &'static str, label: impl Into<SharedString>, cx: &A
         )
 }
 
-/// The height a [`select_row`]'s menu scrolls past.
 const SELECT_MENU_MAX_HEIGHT: f32 = 360.;
 
-/// One choice of a [`select_row`].
 #[derive(Clone)]
 pub struct SelectRowOption<T> {
     pub value: T,
@@ -626,8 +566,6 @@ pub struct SelectRowOption<T> {
     pub selected: bool,
 }
 
-/// A settings row whose control picks one of `options` from a menu.
-/// `menu_width` is the menu's floor, so its longest option fits.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn select_row<T: Clone + 'static>(
     trigger_id: &'static str,
@@ -664,13 +602,6 @@ pub(crate) fn select_row<T: Clone + 'static>(
     row.render(layout)
 }
 
-/// The menu of a [`select_row`], opened from `trigger`.
-///
-/// gpui-base's `Select` (0.9) is an unstyled root: it draws no trigger, list
-/// or popup, so the list is built here on gpui-base's popover. What the root
-/// does give, the combobox role and opening from the arrow keys, is not taken
-/// up: it wants the open state and two focus handles held by a view, and these
-/// rows are built without one.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn select_menu<T: Clone + 'static>(
     trigger: Button,
@@ -693,8 +624,6 @@ pub(crate) fn select_menu<T: Clone + 'static>(
                 .role(Role::Menu)
                 .aria_label(menu_label.clone())
                 .p_1()
-                // Each menu names its own floor so its longest option fits, and
-                // a long list scrolls.
                 .min_w(px(menu_width))
                 .max_h(px(SELECT_MENU_MAX_HEIGHT))
                 .overflow_y_scroll_area()

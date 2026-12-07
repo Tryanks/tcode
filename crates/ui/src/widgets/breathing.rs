@@ -4,11 +4,6 @@ use gpui::{
 use gpui_base::motion::{Easing, IterationCount, Keyframe, Keyframes, Timing, animate_keyframes};
 use std::time::Duration;
 
-/// A dot that slowly breathes — dims and draws in, then returns — for work
-/// that goes on without anything waiting on it, where [`super::Spinner`]
-/// marks work something waits on. It takes the current font size as its
-/// box, like the spinner, so either can stand in the other's place; given a
-/// [`diameter`](Self::diameter) it takes a still dot's place instead.
 #[derive(IntoElement)]
 pub struct BreathingDot {
     color: Hsla,
@@ -23,8 +18,6 @@ impl BreathingDot {
         }
     }
 
-    /// The dot at rest, and its box: the space a still dot of that diameter
-    /// takes, so the two can follow each other without the row moving.
     pub fn diameter(mut self, diameter: Pixels) -> Self {
         self.diameter = Some(diameter);
         self
@@ -33,8 +26,6 @@ impl BreathingDot {
 
 impl RenderOnce for BreathingDot {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // One breath per iteration, from rest back to rest: reduced motion
-        // samples the last frame, so the dot rests.
         let breath = animate_keyframes(
             "breathing-dot",
             &Keyframes::try_new([

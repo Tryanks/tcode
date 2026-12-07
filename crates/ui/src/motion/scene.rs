@@ -29,22 +29,15 @@ use gpui::{
 };
 use gpui_base::motion::{Presence, PresencePhase};
 
-/// How long a change of scene takes.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// The scenes a surface has been showing, kept by the surface's owner: one
-/// at rest, and while it changes, every scene still on screen.
 pub(crate) struct Scene<K> {
-    /// Bottom to top. The bottom scene is drawn opaque; each above it at the
-    /// opacity it has risen to, or fallen to on its way out.
     stack: Vec<Layer<K>>,
     generation: u64,
 }
 
 struct Layer<K> {
     key: K,
-    /// Names this layer's rise, so a scene that left and comes back rises
-    /// afresh.
     generation: u64,
 }
 
@@ -57,7 +50,6 @@ impl<K> Default for Scene<K> {
     }
 }
 
-/// One frame of a [`Scene`]: the scenes to draw, bottom to top, and how.
 pub(crate) struct SceneFrame<K> {
     id: ElementId,
     current: K,
@@ -65,9 +57,6 @@ pub(crate) struct SceneFrame<K> {
 }
 
 impl<K: Clone + Eq + Hash> Scene<K> {
-    /// This frame of the surface showing `current`. A scene not on screen
-    /// rises over the ones that are; going back to one still on screen
-    /// lowers the scenes above it. The first scene ever shown is at rest.
     pub(crate) fn sample(
         &mut self,
         id: impl Into<ElementId>,
@@ -115,7 +104,6 @@ impl<K: Clone + Eq + Hash> Scene<K> {
         for index in gone.into_iter().rev() {
             self.stack.remove(index);
         }
-        // Risen and uncovered, the scene hides every one beneath it.
         if self.stack.last().is_some_and(|layer| layer.key == current)
             && layers
                 .last()
@@ -133,10 +121,6 @@ impl<K: Clone + Eq + Hash> Scene<K> {
 }
 
 impl<K: Clone + Eq + Hash> SceneFrame<K> {
-    /// The opacity of a part of `scene` that the scenes above it, where
-    /// `shares` says they do not share it, draw differently: it fades out as
-    /// such a scene rises over it and back in as that one falls, while the
-    /// rest of `scene` stays opaque beneath.
     pub(crate) fn unshared(&self, scene: &K, shares: impl Fn(&K) -> bool) -> f32 {
         self.layers
             .iter()
@@ -147,7 +131,6 @@ impl<K: Clone + Eq + Hash> SceneFrame<K> {
             .product()
     }
 
-    /// The scenes to build this frame, bottom to top.
     pub(crate) fn scenes(&self) -> impl Iterator<Item = &K> {
         self.layers.iter().map(|(key, _)| key)
     }
@@ -177,27 +160,6 @@ impl<K: Clone + Eq + Hash> SceneFrame<K> {
     }
 }
 
-/// The scene a surface is in: what it shows (the thread a pane shows, or
-/// the right panel, which shows the focused thread's), counted by its
-/// changes. Everything that keeps the surface's motion keeps it under the
-/// scene, so a scene starts at rest whatever the last one left moving,
-/// however its parts' keys repeat the last one's (a turn's index, a row's
-/// place); and the same thing drawn under a new parent (a zoom, the window
-/// turning compact, the dock building the panes anew, a pane swap moving a
-/// thread) is the same scene, whose motion carries on:
-///
-/// - element-keyed motion (gpui-base's samplers, `use_keyed_state`) is
-///   drawn under [`Self::id`], which names the scene, so its state is the
-///   scene's alone;
-/// - a store that keeps motion outside element state ([`super::owned::Owned`],
-///   [`super::shared::SharedMoves`], [`super::list_rows::ListRows`],
-///   [`super::ListHover`], [`super::resize_glide::ResizeGlide`]) is made
-///   in the scene ([`InScene`]) and forgets what it kept the first time it
-///   is reached in a new one.
-///
-/// Every clone is the same epoch: the parts of one surface that are views
-/// of their own (a conversation's composer, its terminal drawer) share
-/// their host's, and each saying what it shows starts one scene.
 #[derive(Clone, Default)]
 pub(crate) struct Epoch(Rc<EpochState>);
 
@@ -208,8 +170,6 @@ struct EpochState {
 }
 
 impl Epoch {
-    /// The surface shows `what` from now on: a new scene when it showed
-    /// something else, which this returns.
     pub(crate) fn show(&self, what: Option<&str>) -> bool {
         let mut shown = self.0.shown.borrow_mut();
         if shown.as_deref() == what {
@@ -220,14 +180,10 @@ impl Epoch {
         true
     }
 
-    /// The surface took down what it shows and will put it up anew: a new
-    /// scene, for that content to start at rest whatever it left moving.
     pub(crate) fn restart(&self) {
         self.0.count.set(self.0.count.get() + 1);
     }
 
-    /// `id` in this scene: the id of the element the surface's motion is
-    /// drawn under.
     pub(crate) fn id(&self, id: impl Into<ElementId>) -> ElementId {
         ElementId::NamedChild(
             std::sync::Arc::new(id.into()),
@@ -240,20 +196,14 @@ impl Epoch {
     }
 }
 
-/// Where a motion store stands against the [`Epoch`] it belongs to: none
-/// for a store no scene holds. Every clone is the same.
 #[derive(Clone, Default)]
 pub(crate) struct InScene(Option<(Epoch, Rc<Cell<u64>>)>);
 
 impl InScene {
-    /// A store in `epoch`'s scene.
     pub(crate) fn new(epoch: &Epoch) -> Self {
         Self(Some((epoch.clone(), Rc::new(Cell::new(epoch.count())))))
     }
 
-    /// Whether a new scene started since the store was last reached, which
-    /// then forgets everything it kept: from here on it is reached in this
-    /// scene.
     pub(crate) fn entered(&self) -> bool {
         self.0
             .as_ref()

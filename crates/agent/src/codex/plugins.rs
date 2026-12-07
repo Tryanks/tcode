@@ -25,8 +25,6 @@ use crate::{
     PluginSourceKind, ProviderPluginEntry, ProviderPluginMarketplace, Tri, native_message,
 };
 
-/// Reading a remote plugin takes the server about two seconds.
-/// `plugin/read` requests answered concurrently by one server.
 const DETAILS_CONCURRENCY: usize = 4;
 /// Marketplaces Codex itself ships or syncs from OpenAI.
 const OFFICIAL_MARKETPLACES: [&str; 5] = [
@@ -74,8 +72,6 @@ async fn with_server<T>(
     context: &PluginContext,
     work: impl AsyncFnOnce(&mut Server) -> Result<T, AgentError>,
 ) -> Result<T, AgentError> {
-    // Dropping this drops the server, which kills it: when the user stops a
-    // listing or cancels a change.
     let mut server = Server::start(context).await?;
     let result = work(&mut server).await;
     server.close(result).await
@@ -178,8 +174,6 @@ impl Server {
         Ok(replies.into_iter().flatten().collect())
     }
 
-    /// A broken connection is explained by the process: its exit status and
-    /// stderr. Native errors pass through.
     async fn close<T>(mut self, result: Result<T, AgentError>) -> Result<T, AgentError> {
         match result {
             Err(error @ (AgentError::Protocol(_) | AgentError::Io(_))) => {
@@ -219,7 +213,6 @@ fn discovery_requests(cwd: &Path) -> Vec<(&'static str, Value)> {
     vec![
         ("plugin/list", cwds.clone()),
         ("plugin/installed", cwds.clone()),
-        // Marketplace sources live in the user layer `marketplace/add` writes.
         ("config/read", json!({})),
         ("skills/list", cwds.clone()),
         ("hooks/list", cwds),
@@ -270,7 +263,6 @@ struct Catalog {
 #[derive(Deserialize)]
 struct Marketplace {
     name: String,
-    /// The marketplace manifest; remote catalogs have none.
     #[serde(default)]
     path: Option<PathBuf>,
     #[serde(default)]
@@ -348,9 +340,6 @@ struct DeclaredHook {
     event_name: String,
 }
 
-/// `plugin/installed` can report plugins `plugin/list` omits (an installed
-/// plugin of a local catalog the remote catalog replaces in the listing), so
-/// the catalog is their union; the installed summary wins.
 fn merge(listed: Catalog, installed: Catalog) -> Catalog {
     let mut merged = listed;
     for marketplace in installed.marketplaces {
@@ -420,7 +409,6 @@ fn listing(catalog: &Catalog, config: &Value, skills: &Value, hooks: &Value) -> 
             entries.push(entry(plugin, &marketplace.name, kind, skills, hooks));
         }
     }
-    // A configured marketplace that failed to load is still removable.
     for name in configured
         .into_iter()
         .flat_map(|marketplaces| marketplaces.keys())
@@ -481,13 +469,11 @@ fn marketplace_kind(name: &str, local: bool, source_type: Option<&str>) -> Plugi
         Some("git") => PluginSourceKind::Git,
         Some("local") => PluginSourceKind::LocalPath,
         Some(_) => PluginSourceKind::Unknown,
-        // Unconfigured marketplaces are files found through `cwds` or HOME.
         None if local => PluginSourceKind::LocalPath,
         None => PluginSourceKind::Unknown,
     }
 }
 
-/// The directory holding `.agents/plugins/<manifest>.json`.
 fn marketplace_root(manifest: &Path) -> Option<PathBuf> {
     let plugins = manifest.parent()?;
     let agents = plugins.parent()?;
@@ -557,7 +543,6 @@ fn entry(
             Tri::Unknown
         },
         declared: plugin.installed.then(|| DeclaredComponents {
-            // A disabled plugin's hooks are not listed at all.
             untrusted_hooks: plugin.enabled.then(|| untrusted_hooks(&plugin.id, hooks)),
             ..DeclaredComponents::default()
         }),
@@ -752,7 +737,6 @@ fn user_scope(scope: PluginScope) -> Result<(), AgentError> {
     }
 }
 
-/// `config/value/write` splits the key path on dots outside quotes.
 fn enabled_key_path(id: &str) -> Result<String, AgentError> {
     if id.contains(['"', '\\']) {
         return Err(AgentError::Protocol(format!(
@@ -946,7 +930,6 @@ mod tests {
                 },
             ]
         );
-        // alpha is installed, and the repo marketplace is not configured.
         assert_eq!(listing.marketplace_actions, [MarketplaceAction::Add]);
         assert!(listing.errors.is_empty());
 
@@ -1073,7 +1056,6 @@ mod tests {
             assert_eq!(method, recorded["method"], "{op:?}");
             assert_eq!(params, recorded["params"], "{op:?}");
         }
-        // A dotted id stays one key segment (written live as `[plugins."a.b@m"]`).
         assert_eq!(
             enabled_key_path("a.b@m").unwrap(),
             "plugins.\"a.b@m\".enabled"

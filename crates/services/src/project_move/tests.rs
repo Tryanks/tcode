@@ -27,7 +27,6 @@ fn git_in(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// What `git status` says of a checkout, its branch line included.
 fn status(dir: &Path) -> String {
     git_in(
         dir,
@@ -59,7 +58,6 @@ fn untouched(dir: &Path) -> (String, Vec<u8>, Vec<u8>, String) {
     )
 }
 
-/// Staged, unstaged, untracked and deleted files in `dir`.
 fn dirty(dir: &Path, tag: &str) {
     std::fs::write(dir.join("staged.txt"), format!("staged {tag}\n")).unwrap();
     git_in(dir, &["add", "staged.txt"]);
@@ -74,11 +72,6 @@ fn dirty(dir: &Path, tag: &str) {
     git_in(dir, &["rm", "--quiet", "--cached", "removed.txt"]);
 }
 
-/// A move's parts, built on one machine from a repository with a branch
-/// worktree and a detached one, staged and committed on another: each
-/// checkout there reads in `git status` as it did here, on the same branch
-/// or commit, while every checkout here keeps its status, index, HEAD and
-/// stash byte for byte and no snapshot ref is left behind.
 #[test]
 fn a_moved_repository_reads_as_it_did_and_the_source_is_left_as_it_was() {
     let temp = std::env::temp_dir().join(format!("tcode-move-git-{}", uuid::Uuid::new_v4()));

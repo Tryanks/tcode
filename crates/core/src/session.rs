@@ -1,8 +1,3 @@
-//! Pure timeline fold: canonical [`AgentEvent`]s in, renderable timeline out.
-//!
-//! The same fold is used for live event streams and for JSONL replay, so the
-//! UI renders identically in both cases.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -25,7 +20,6 @@ pub use boundaries::{RewindCut, TurnBoundaries, TurnBoundaryChange, TurnStarts};
 pub use streams::{ItemStreams, SupersededStream};
 pub use superseded::{TurnSnapshots, drop_turn_diffs};
 
-/// Bump when the persisted turn-boundary policy changes.
 pub const TURN_INDEX_FOLD_VERSION: u32 = 10;
 
 fn synthetic_entry_id(
@@ -134,7 +128,6 @@ fn review_fence(contents: &str) -> String {
     format!("{fence}diff\n{}\n{fence}", contents.trim_end())
 }
 
-/// Serialize review notes as `<review_comment ...>` blocks in the agent prompt.
 pub fn append_review_comments_to_prompt(prompt: &str, comments: &[ReviewComment]) -> String {
     if comments.is_empty() {
         return prompt.to_string();
@@ -203,7 +196,6 @@ impl MessageOrigin {
 }
 
 impl StoredEvent {
-    /// The item an event creates or continues.
     pub fn item_id(&self) -> Option<&str> {
         match &self.event {
             AgentEvent::ItemStarted(item)
@@ -242,13 +234,10 @@ impl From<AgentEvent> for StoredEvent {
     }
 }
 
-/// One renderable row in the chat timeline.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TimelineEntry {
-    /// Provider item id (or a synthetic id for errors).
     pub id: String,
     pub content: EntryContent,
-    /// Wall-clock time (unix ms) this entry was first observed, if known.
     pub ts: Option<u64>,
     /// Wall-clock time (unix ms) the item completed, when its entry was
     /// observed before then: an item that arrives already complete took no
@@ -258,31 +247,20 @@ pub struct TimelineEntry {
     /// ([`AgentEvent::ItemBackgrounded`]): until its item settles, that work
     /// runs without the turn waiting on it.
     pub background: bool,
-    /// Index into [`Timeline::turns`] of the turn this entry belongs to.
     pub turn: usize,
 }
 
-/// Per-turn ("Work Log" section) metadata folded from turn lifecycle events.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TurnMeta {
-    /// Provider-native id for this turn, used to attach replacement turn-diff
-    /// snapshots without relying on ambient "current turn" state during replay.
     pub provider_turn_id: Option<String>,
     /// Opaque provider-owned restore point for the user message that opened
     /// this turn. Present only when the provider exposes a native rewind API.
     pub provider_checkpoint_id: Option<String>,
-    /// Restore points for the steers in this turn: (steer entry id, checkpoint id).
     pub steer_checkpoints: Vec<(String, String)>,
-    /// When the turn began (TurnStarted, or the opening user message).
     pub start_ts: Option<u64>,
-    /// When the turn finished (TurnCompleted).
     pub end_ts: Option<u64>,
     pub status: Option<TurnStatus>,
-    /// Whether this turn is currently running.
     pub running: bool,
-    /// File changes causally attributed to this turn. Provider-native net
-    /// snapshots replace this wholesale; structured file-operation items form
-    /// a partial fallback without consulting the ambient Git working tree.
     pub changes: Option<TurnChangeSet>,
     /// Wall-clock breakdown of the finished turn. `None` while the turn runs,
     /// whenever the turn lacks a timestamped `TurnStarted`/`TurnCompleted` pair
@@ -290,11 +268,8 @@ pub struct TurnMeta {
     /// turn's end — a missing or untrustworthy timestamp yields no breakdown
     /// rather than an invented one.
     pub timing: Option<TurnTiming>,
-    /// Model that actually served this turn, when reported by the provider.
     pub served_model: Option<String>,
-    /// Provider-reported cost for this turn, in US dollars.
     pub cost_usd: Option<f64>,
-    /// Provider-reported duration, distinct from tcode's observed wall clock.
     pub provider_duration_ms: Option<u64>,
 }
 
@@ -304,7 +279,6 @@ pub struct TurnMeta {
 /// a live session and a replay of its log agree exactly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct TurnTiming {
-    /// The observed `TurnStarted`..`TurnCompleted` span.
     pub total_ms: u64,
     /// The union of the intervals in which at least one tool-like item was in
     /// progress. Tools running in parallel are counted once, never summed.
@@ -323,11 +297,8 @@ impl TurnTiming {
 /// enough; it resets whenever a turn opens.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct ToolClock {
-    /// Item ids currently known to be in progress.
     open: HashSet<String>,
-    /// Start of the interval that opened when `open` became non-empty.
     union_start: Option<u64>,
-    /// Union of the closed tool-active intervals so far, in ms.
     tool_ms: u64,
     /// Latest timestamp observed anywhere inside the turn — tool lifecycle
     /// events, ordinary items, and deltas alike. It clamps a clock that steps
@@ -356,9 +327,6 @@ impl ToolClock {
         }
     }
 
-    /// Note a timestamp seen inside the turn, whatever event carried it. The
-    /// turn's own completion is the one event excluded: it is measured
-    /// *against* this watermark rather than folded into it.
     fn observe(&mut self, ts: Option<u64>) {
         if let Some(ts) = ts {
             self.advance(ts);
@@ -374,8 +342,6 @@ impl ToolClock {
         };
         let ts = self.advance(ts);
         if active {
-            // Repeated updates for an already-open item change nothing; the
-            // first sighting opens it.
             if self.open.insert(item_id.to_owned()) && self.open.len() == 1 {
                 self.union_start = Some(ts);
             }
@@ -392,7 +358,6 @@ impl ToolClock {
         clamped
     }
 
-    /// Charge the open interval up to `ts`, intersected with the turn start.
     fn close(&mut self, ts: u64) {
         if let Some(start) = self.union_start.take() {
             let start = self.turn_start.map_or(start, |bound| start.max(bound));
@@ -449,8 +414,6 @@ enum ToolState {
     Unknown,
 }
 
-/// Classify an item as tool-like — a command, file edit, tool call, subagent,
-/// web search, or an unmodeled provider item — and read the status it carries.
 fn tool_item_state(content: &ItemContent) -> Option<ToolState> {
     let status = match content {
         ItemContent::CommandExecution { status, .. }
@@ -496,7 +459,6 @@ pub struct TurnChangeSet {
     pub completeness: ChangeCompleteness,
 }
 
-/// [`EntryContent::Worktree`] in plain words, for text that is not the timeline.
 pub fn worktree_summary(
     request: &agent::WorktreeRequest,
     answer: &agent::WorktreeAnswer,
@@ -534,15 +496,11 @@ pub enum EntryContent {
     /// carries the local delivery state that [`ItemContent`] does not model.
     Steer {
         text: String,
-        /// Delivery state for a message injected into an already-open turn.
         status: SteeringStatus,
         /// Local paths of the image attachments sent with this message (empty
         /// for text-only messages and for logs predating the field).
         attachments: Vec<String>,
     },
-    /// The user's own words declining a request the agent waits on
-    /// ([`ApprovalDecision::Feedback`](agent::ApprovalDecision::Feedback)), which
-    /// the agent continues from inside its open turn.
     Feedback {
         text: String,
     },
@@ -553,11 +511,9 @@ pub enum EntryContent {
     },
     #[rustfmt::skip]
     ProviderStartError { error: String },
-    /// What the harness warned of, where in the conversation it did.
     Warning {
         message: String,
     },
-    /// The harness's latest attempt at a request it is trying again.
     RequestRetry {
         message: String,
     },
@@ -570,51 +526,34 @@ pub enum EntryContent {
         to_provider: agent::ProviderKind,
         to_model: Option<String>,
         prompt: Option<String>,
-        /// The directory the thread moved from, when the handoff follows a move.
         moved_from: Option<std::path::PathBuf>,
-        /// The native session the handoff left, where the thread can go on
-        /// in it again ([`Timeline::left_session`]).
         left: Option<agent::LeftSession>,
     },
-    /// The provider changed the model actually serving this session.
     ModelChanged {
         from: Option<String>,
         to: String,
         reason: Option<String>,
     },
-    /// The provider compacted its context window (a "Context compacted" work-log row).
     ContextCompacted(agent::Compaction),
-    /// The user changed the context window for the next provider turn.
     ContextWindowChanged {
         window: u64,
     },
     /// The message before this ran on the live process's old settings.
     SettingsKept,
-    /// The native session goes on in another directory: the thread moved and its
-    /// session went along, or the session changed directory on its own.
     SessionMoved {
         from: std::path::PathBuf,
         to: std::path::PathBuf,
     },
-    /// The thread came to this machine with its project from another machine of
-    /// the group.
     ThreadMoved {
         from_machine_name: String,
     },
-    /// What Tcode did with a git worktree the harness asked it for.
     Worktree {
         request: agent::WorktreeRequest,
         answer: agent::WorktreeAnswer,
     },
-    /// Another thread's model acted on this thread through `tcode_control`
-    /// (a system row naming the actor and the action).
     ControlAction(agent::ControlAction),
-    /// A rewind the harness made: a divider where it cut the conversation, or
-    /// a note where it restored files alone.
     Rewound(Box<Rewound>),
-    /// A rewind, or the undo of one, the harness did not make.
     RewindFailed {
-        /// The checkpoint the rewind went to, or the undo was asked of.
         checkpoint_id: String,
         mode: Option<agent::RewindMode>,
         failure: agent::RewindFailure,
@@ -624,19 +563,15 @@ pub enum EntryContent {
     Unreadable {
         line: String,
     },
-    /// A record too large to send to this client, kept on the host
-    /// ([`AgentEvent::RecordWithheld`]).
     Withheld {
         bytes: u64,
         row: Option<u64>,
     },
 }
 
-/// What a rewind did, as its divider shows it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rewound {
     pub checkpoint_id: String,
-    /// What the harness restored.
     pub mode: agent::RewindMode,
     pub later_history: agent::LaterHistory,
     /// What the cut took out of the conversation, kept to be read: the entries,
@@ -652,10 +587,7 @@ pub struct Rewound {
     /// it whatever is sent after ([`agent::ForkPoint::Branch`]). A fork of the
     /// thread does not carry it, each branch being one thread's to go on in.
     pub branch: Option<String>,
-    /// The turns' metadata the cut removed, restored with the entries by an undo.
     removed_meta: Vec<TurnMeta>,
-    /// A steer cut's turn and the steer restore points it had, which an
-    /// undo gives back.
     cut_steers: Option<(usize, Vec<(String, String)>)>,
 }
 
@@ -674,22 +606,22 @@ fn relay_left_session(
     left.is_some() || moved_from.is_some() || from != to || !from.caps().relayed_history
 }
 
-/// Where a fork through a finished turn stops ([`Timeline::fork_edge`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ForkEdge {
     /// Before the next prompt, the one that opened `turn`.
-    BeforePrompt { turn: usize, checkpoint_id: String },
+    BeforePrompt {
+        turn: usize,
+        checkpoint_id: String,
+    },
     /// Nothing comes after it: all of the session.
     End,
-    /// All of a session a handoff left, which `turn` opened
-    /// ([`Timeline::left_session`]).
-    LeftEnd { turn: usize },
+    LeftEnd {
+        turn: usize,
+    },
 }
 
-/// The native session a turn ran in, once a handoff has left it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LeftTurn<'a> {
-    /// The turn the handoff opened: the first one not in that session.
     pub relay_turn: usize,
     pub provider: agent::ProviderKind,
     pub model: Option<&'a str>,
@@ -697,18 +629,11 @@ pub struct LeftTurn<'a> {
     pub session: Option<&'a agent::LeftSession>,
 }
 
-/// The session a rewind returns the thread to, when it is not the one the
-/// thread is in ([`Timeline::rewind_return`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RewindReturn<'a> {
     pub provider: agent::ProviderKind,
     pub model: Option<&'a str>,
     pub session: &'a agent::LeftSession,
-    /// The session's harness rewinds it to the message. `false` for the
-    /// message a handoff carried: the session it left is returned to as it
-    /// stands, no harness is asked for anything
-    /// ([`AgentEvent::RelayUndone`]), and the session's name stands for the
-    /// message's restore point.
     pub harness_rewinds: bool,
 }
 
@@ -725,12 +650,9 @@ pub enum SteeringStatus {
     Accepted,
 }
 
-/// A structured question set the agent is waiting on, or working past, from
-/// [`AgentEvent::UserInputRequested`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PendingUserInput {
     pub request_id: String,
-    /// Spawn item of the subagent that asks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_item_id: Option<String>,
     pub questions: Vec<UserInputQuestion>,
@@ -758,16 +680,12 @@ pub enum LatestActivity {
         query: String,
     },
     Tool {
-        /// As the provider spells it; [`agent::ToolName::parse`] reads it.
         name: String,
-        /// The argument that identifies the call.
         target: Option<String>,
     },
     Subagent {
         description: String,
     },
-    /// An item canonicalization does not model: its kind, and what its
-    /// summary names.
     Other {
         kind: String,
         summary: Option<String>,
@@ -775,12 +693,8 @@ pub enum LatestActivity {
 }
 
 impl LatestActivity {
-    /// The most a text field carries, in chars: this reaches every client
-    /// with every thread's index, and a row shows no more.
     const MAX_CHARS: usize = 160;
 
-    /// What `item` says it is doing. `None` for an item that is not the
-    /// agent's work.
     fn of(item: &ItemContent) -> Option<Self> {
         let clip = |text: &str| truncate_chars(&one_line(text), Self::MAX_CHARS);
         Some(match item {
@@ -826,7 +740,6 @@ impl LatestActivity {
     }
 }
 
-/// Whether `item` carries an explicit lifecycle status that is still in progress.
 fn item_is_in_progress(item: &ItemContent) -> bool {
     matches!(
         item,
@@ -846,8 +759,6 @@ fn item_is_in_progress(item: &ItemContent) -> bool {
     )
 }
 
-/// What an unmodelled item's summary names: the identifying value of a JSON
-/// object, whose own kind and id say nothing, or else the summary itself.
 pub fn other_argument(summary: &str) -> Option<String> {
     match serde_json::from_str::<serde_json::Value>(summary) {
         Ok(serde_json::Value::Object(mut map)) => {
@@ -884,13 +795,9 @@ pub fn identifying_argument(input: &serde_json::Value) -> Option<String> {
     }
 }
 
-/// The turn a live provider is running, located in the session's whole log so
-/// a fold of any window of it can find the turn among its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunningTurn {
-    /// Index of the turn among every turn the whole log folds to.
     pub turn: u64,
-    /// When the turn began, if the record that opened it carried a time.
     pub started_at: Option<u64>,
 }
 
@@ -899,62 +806,39 @@ pub struct RunningTurn {
 /// private state the fold continues from, not just what renders.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Timeline {
-    /// Top-level entries are shared so virtualized UI snapshots can retain a
-    /// turn without cloning its potentially large message, command-output, and
-    /// diff payloads. Updates use [`Arc::make_mut`], preserving the value
-    /// semantics of a cloned [`Timeline`] while keeping read snapshots cheap.
     pub entries: Vec<Arc<TimelineEntry>>,
     /// One entry per turn ("Work Log" section), in order.
     pub turns: Vec<TurnMeta>,
     pub turn_running: bool,
     pub turn_retry: Option<agent::TurnRetry>,
     pub pending_approvals: Vec<ApprovalRequest>,
-    /// The latest structured plan/task list (`PlanUpdated`), if any.
     pub plan_steps: Vec<PlanStep>,
-    /// The explanation string from the latest `PlanUpdated`, if any.
     pub plan_explanation: Option<String>,
-    /// The harness's standing goal from the latest `GoalUpdated`, if any.
     pub goal: Option<agent::Goal>,
     /// The open user-input request (Claude `AskUserQuestion`, Codex
     /// `requestUserInput` / `request_user_input_async`), if any. Cleared when
     /// the provider reports it resolved or the session closes.
     pub pending_user_input: Option<PendingUserInput>,
-    /// How each request a child put to this thread in a callback was settled,
-    /// by child id and request id.
     pub child_request_answers: HashMap<(String, String), agent::ChildRequestAnswer>,
     pub usage: Option<TokenUsage>,
     pub resume: Option<ResumeCursor>,
     pub provider_session_id: Option<String>,
     pub model: Option<String>,
-    /// Latest model reported by the serving provider. Seeded from `model`.
     last_served_model: Option<String>,
     pub last_turn_status: Option<TurnStatus>,
     /// Why this thread's harness session cannot be rewound, when it cannot.
     pub rewind_unavailable: Option<agent::RewindFailureReason>,
     /// A divider in `entries` still carries an undo token.
     undo_open: bool,
-    /// How many handoffs `entries` holds.
     relays: usize,
     boundaries: TurnBoundaries,
-    /// Monotonic counter for synthetic entry ids.
     next_synthetic_id: u64,
-    /// FileChange items known to have completed successfully. The ids rebuild
-    /// deterministically from persisted ItemCompleted events during replay.
     committed_file_change_items: HashSet<String>,
-    /// Tool-time accounting for the open turn (see [`TurnMeta::timing`]).
     tool_clock: ToolClock,
-    /// Full output lengths of the items whose records arrived shortened
-    /// ([`StoredEvent::elided`]), keyed by item id.
     pub elided_outputs: HashMap<String, u64>,
     entry_index: EntryIndex,
 }
 
-/// Where each entry id first and last appears in [`Timeline::entries`], so
-/// the fold finds an item's entry without a linear search per event, which
-/// made folding a long log quadratic. It is derived from `entries`: it covers the
-/// prefix it has seen, takes no part in equality, is reset by the fold's own
-/// edits other than appends, and every hit is checked against `entries`,
-/// which code outside the fold may also edit.
 #[derive(Debug, Clone, Default)]
 struct EntryIndex {
     first: HashMap<String, usize>,
@@ -969,7 +853,6 @@ impl PartialEq for EntryIndex {
 }
 
 impl Timeline {
-    /// The position of the first entry with `id`.
     fn first_entry(&mut self, id: &str) -> Option<usize> {
         self.indexed_entry(id, |index| &index.first)
     }
@@ -1016,8 +899,6 @@ impl Timeline {
         (!ended_earlier).then_some(position)
     }
 
-    /// Edits to `entries` other than appends move the positions the index
-    /// holds.
     fn reindex_entries(&mut self) {
         self.entry_index = EntryIndex::default();
         self.relays = self
@@ -1036,8 +917,6 @@ impl Timeline {
             .count();
     }
 
-    /// Fold a whole event sequence (replay path). Accepts either bare
-    /// [`AgentEvent`]s (ts unknown) or timestamped [`StoredEvent`]s.
     pub fn fold_events(events: impl IntoIterator<Item = impl Into<StoredEvent>>) -> Self {
         let mut timeline = Self::default();
         for event in events {
@@ -1046,9 +925,6 @@ impl Timeline {
         timeline
     }
 
-    /// Fold records a client already holds, without cloning their payloads:
-    /// a history page refolds the whole held log, whose tool outputs and
-    /// diffs are the bulk of it.
     pub fn fold_stored<'a>(records: impl IntoIterator<Item = &'a StoredEvent>) -> Self {
         let mut timeline = Self::default();
         for record in records {
@@ -1057,7 +933,6 @@ impl Timeline {
         timeline
     }
 
-    /// Fold one record, remembering whether it carried a shortened output.
     pub fn apply_stored(&mut self, stored: &StoredEvent) -> TurnBoundaryChange {
         if let Some(bytes) = stored.elided
             && let Some(item_id) = stored.item_id()
@@ -1103,10 +978,6 @@ impl Timeline {
         latest
     }
 
-    /// The latest `report_result` call this thread made: the tool-call item id
-    /// and the report text. Read from the call itself, so a reload or a cold log
-    /// sees exactly the report the live stream did. A call the broker failed
-    /// still counts: the child chose that text as its report.
     pub fn last_report(&self) -> Option<(&str, &str)> {
         self.entries
             .iter()
@@ -1138,8 +1009,6 @@ impl Timeline {
         }
     }
 
-    /// The calls whose work goes on in the background: backgrounded, and
-    /// not ended.
     pub fn running_background_items(&self) -> impl Iterator<Item = (&TimelineEntry, &ItemContent)> {
         self.entries.iter().filter_map(|entry| {
             let EntryContent::Item(content) = &entry.content else {
@@ -1178,7 +1047,6 @@ impl Timeline {
             .collect()
     }
 
-    /// Whether a handoff has left a native session behind in this fold.
     pub fn has_relays(&self) -> bool {
         self.relays > 0
     }
@@ -1242,9 +1110,6 @@ impl Timeline {
         }))
     }
 
-    /// Where a fork through finished turn `turn` ends in the harness's
-    /// session, if it can be named now: a later prompt not yet taken up or
-    /// held by a rewind leaves that turn with nothing to anchor on.
     pub fn fork_edge(&self, turn: usize) -> Option<ForkEdge> {
         self.turns
             .get(turn)
@@ -1286,7 +1151,6 @@ impl Timeline {
         (!holds_more).then_some(ForkEdge::End)
     }
 
-    /// The running turn of a fold that holds the whole log.
     pub fn running_turn(&self) -> Option<RunningTurn> {
         let turn = self.turns.len().checked_sub(1)?;
         (self.turn_running && self.turns[turn].running).then(|| RunningTurn {
@@ -1317,7 +1181,6 @@ impl Timeline {
         }
     }
 
-    /// First user message in the timeline, if any (used for session titles).
     pub fn first_user_message(&self) -> Option<&str> {
         self.entries.iter().find_map(|entry| match &entry.content {
             EntryContent::Item(ItemContent::UserMessage { text, .. })
@@ -1405,8 +1268,6 @@ impl Timeline {
             } => {
                 let turn = self.ensure_turn();
                 self.turns[turn].served_model = Some(model.clone());
-                // A `[1m]` launch id and the bare id the API reports back
-                // name the same model, so that pair draws no divider.
                 let same_model = self
                     .last_served_model
                     .as_deref()
@@ -1642,12 +1503,10 @@ impl Timeline {
                 item_id,
                 parent_item_id,
             } => {
-                // A child's item is its mirror's, as in `upsert_item`.
                 if parent_item_id.is_none()
                     && let Some(position) = self.item_entry(item_id)
                 {
                     Arc::make_mut(&mut self.entries[position]).background = true;
-                    // The turn no longer waits on it.
                     if self.turn_is_open() {
                         self.tool_clock.mark(ts, item_id, false);
                     }
@@ -2021,7 +1880,6 @@ impl Timeline {
                     turn,
                 }));
             }
-            // Composer metadata belongs to the runtime, not the timeline.
             AgentEvent::ProviderCommands { .. }
             | AgentEvent::ProviderModels { .. }
             | AgentEvent::ProviderOptions { .. }
@@ -2029,8 +1887,6 @@ impl Timeline {
         }
     }
 
-    /// The turn a provider-addressed record lands on: the first turn carrying
-    /// `turn_id`, else the current one. `None` means the record opens a turn.
     fn provider_turn(&self, turn_id: &str) -> Option<usize> {
         self.boundaries.provider_turn(turn_id)
     }
@@ -2060,8 +1916,6 @@ impl Timeline {
         }
     }
 
-    /// Push a new (open) turn and make it current. `start_ts` seeds the turn's
-    /// start time (refined later by a TurnStarted event if one arrives).
     fn push_turn(&mut self, start_ts: Option<u64>) {
         self.tool_clock = ToolClock::default();
         self.turns.push(TurnMeta {
@@ -2080,7 +1934,6 @@ impl Timeline {
         });
     }
 
-    /// The divider of a cut, in the turn it opened.
     fn push_rewound(&mut self, ts: Option<u64>, rewound: Rewound) {
         // A window of the log may begin after every turn the cut touched.
         let Some(turn) = self.boundaries.current() else {
@@ -2380,8 +2233,6 @@ impl Timeline {
     }
 
     fn apply_delta(&mut self, ts: Option<u64>, item_id: &str, kind: DeltaKind, text: &str) {
-        // Background output belongs to its original call across turns.
-        // Other streams can reuse a placeholder id in each new turn.
         let current_turn = self.boundaries.current();
         if let Some(position) = self.last_entry(item_id).filter(|&position| {
             let entry = &self.entries[position];
@@ -2442,14 +2293,11 @@ impl Timeline {
     }
 }
 
-/// The tool a subagent reports through: tcode_control's `report_result`.
 pub fn is_report_result_tool(name: &str) -> bool {
     let name = agent::ToolName::parse(name);
     name.tool == "report_result" && name.server == Some(agent::McpRegistration::SERVER_NAME_CONTROL)
 }
 
-/// Merge an authoritative item snapshot over an existing entry, keeping
-/// incremental text or file diffs when the snapshot omits them.
 fn merge_content(existing: EntryContent, incoming: EntryContent) -> EntryContent {
     match (existing, incoming) {
         (

@@ -21,24 +21,18 @@ pub struct TerminalSelection {
     pub text: String,
 }
 
-/// User-selectable thread export formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadExportFormat {
-    /// A tcode metadata record followed by the session's native JSONL event log.
     Jsonl,
-    /// A readable, deterministic rendering of the folded conversation timeline.
     Markdown,
 }
 
-/// When a scheduled turn is sent, by the host's clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TurnDue {
     /// This many seconds after the host takes the command in.
     AfterSecs(u64),
-    /// At this Unix time, one the host or a harness gave; at once when it
-    /// has passed.
     AtUnixSecs(u64),
 }
 
@@ -59,12 +53,9 @@ pub enum Command {
         terminal_id: u64,
         cols: u16,
         rows: u16,
-        /// Physical cell size, which the host needs to answer a program's
-        /// pixel-size queries (CSI 14 t).
         cell_width: u16,
         cell_height: u16,
     },
-    /// Clear the host grid and its scrollback, keeping the current prompt line.
     ClearTerminal {
         terminal_id: u64,
     },
@@ -88,16 +79,11 @@ pub enum Command {
         client_id: String,
         tabs: Vec<crate::PreviewTab>,
     },
-    /// The user acted on the page of `session_id` on its rendering client.
-    /// From any other client it changes nothing.
     ReportPreviewInput {
         session_id: String,
         client_id: String,
     },
-    /// Consume and apply the restart-continuity marker, returning the Settings
-    /// section that the client should open.
     ApplyPendingRelaunch,
-    /// Open the newest stored session without exposing the host's index.
     OpenLatestSession,
     /// Shut down every live provider and PTY, then acknowledge only after the
     /// FIFO store-write barrier has drained.
@@ -133,17 +119,14 @@ pub enum Command {
         key: tcode_core::pull_request::PullRequestKey,
         watching: bool,
     },
-    /// Pauses every watch of the thread, or resumes them and catches up on what changed.
     SetPullRequestWatchesPaused {
         session_id: String,
         paused: bool,
     },
-    /// Drops the host's reads of a linked pull request and syncs it, for a manual refresh.
     RefreshPullRequest {
         session_id: String,
         key: tcode_core::pull_request::PullRequestKey,
     },
-    /// The signed-in account's viewed mark on files of a linked pull request.
     SetPullRequestFilesViewed {
         session_id: String,
         key: tcode_core::pull_request::PullRequestKey,
@@ -157,7 +140,6 @@ pub enum Command {
         key: tcode_core::pull_request::PullRequestKey,
         action: crate::PullRequestAction,
     },
-    /// Stop the running rebase of the native stack `stack` that `key` is a layer of.
     StopStackRebase {
         session_id: String,
         key: tcode_core::pull_request::PullRequestKey,
@@ -177,8 +159,6 @@ pub enum Command {
         profile_id: String,
         patch: ProfileSettingsPatch,
     },
-    /// Add an endpoint profile of `provider` from its harness's endpoint
-    /// variables, in its own config directory.
     CreateThirdPartyProfile {
         provider: ProviderKind,
         name: String,
@@ -200,8 +180,6 @@ pub enum Command {
     DeleteProfile {
         profile_id: String,
     },
-    /// Run the profile's CLI sign-in on the host; its progress is the profile
-    /// snapshot's `login`.
     StartProviderLogin {
         profile_id: String,
     },
@@ -226,7 +204,6 @@ pub enum Command {
     UpdateProviders {
         providers: Vec<ProviderKind>,
     },
-    /// Stop the running harness updates.
     CancelProviderUpdate,
     SetSidebarCollapsed {
         collapsed: bool,
@@ -242,7 +219,6 @@ pub enum Command {
     InstallAcpAgent {
         id: String,
     },
-    /// Stop the agent's install while it downloads.
     CancelAcpInstall {
         id: String,
     },
@@ -258,24 +234,18 @@ pub enum Command {
         id: String,
         patch: AcpAgentPatch,
     },
-    /// Run the thread on installed ACP agent `id`, on `model` of its own
-    /// models, or with none on its default one.
     SetActiveAcpAgent {
         session_id: String,
         id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
     },
-    /// List native harness `provider`'s models again.
     RefreshModels {
         provider: ProviderKind,
     },
-    /// List installed ACP agent `id`'s models and options again.
     RefreshAcpCatalog {
         id: String,
     },
-    /// List a profile's native plugins as seen from `cwd` (a project
-    /// directory), or from outside any project when `cwd` is `None`.
     RefreshProviderPlugins {
         profile_id: String,
         cwd: Option<PathBuf>,
@@ -319,18 +289,14 @@ pub enum Command {
         op_id: RuntimeOperationId,
         accept: bool,
     },
-    /// Stop the profile's running plugin change and the commands it runs.
     CancelPluginOperation {
         profile_id: String,
     },
-    /// Stop the profile's plugin listings still running and the commands
-    /// they run; each catalog keeps what it last listed, marked stopped.
     StopPluginListing {
         profile_id: String,
     },
     ResetSettings,
     WriteRelaunchMarker {
-        /// The thread to reopen; absent when none is on screen.
         session_id: Option<String>,
         reopen_settings: String,
     },
@@ -366,7 +332,6 @@ pub enum Command {
     CaptureTerminalSelection {
         session_id: String,
         terminal_id: u64,
-        /// Client-grid selection; `None` retains the local-handle behavior.
         selection: Option<TerminalSelection>,
     },
     RemoveTerminalContext {
@@ -382,7 +347,6 @@ pub enum Command {
         index: usize,
     },
     CycleProjectSort,
-    /// A normalized PNG override, or None to use the project config again.
     SetProjectIcon {
         project_id: String,
         png: Option<Vec<u8>>,
@@ -395,9 +359,6 @@ pub enum Command {
     CreateProject {
         root: PathBuf,
     },
-    /// Create the folder `name` for a new project inside `parent`, a host
-    /// path where `~` is the home; without one, inside Settings' new-project
-    /// folder.
     CreateNewProject {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -435,8 +396,6 @@ pub enum Command {
     SettleSession {
         session_id: String,
     },
-    /// Put the thread on Follow-up or take it off. The host stamps when it
-    /// went on, and a thread already on keeps that time.
     SetFollowUp {
         session_id: String,
         on: bool,
@@ -452,19 +411,13 @@ pub enum Command {
     RevokeSelfSettle {
         session_id: String,
     },
-    /// Stop the thread's `notify_when` watches following `thread_ids`.
     StopWatchingThreads {
         session_id: String,
         thread_ids: Vec<String>,
     },
-    /// Orchestrate `cancel` for a dispatched child: stop it without
-    /// delivering its result.
     CancelAgent {
         session_id: String,
     },
-    /// `op` for `thread_id`, a subagent the thread `session_id` started on
-    /// machine `machine` of the group, through this host: sent now, or kept
-    /// and sent once that machine can be reached.
     ControlRemoteChild {
         session_id: String,
         machine: String,
@@ -478,8 +431,6 @@ pub enum Command {
     UnsettleSession {
         session_id: String,
     },
-    /// Pin a thread, promoting it out of Settled. A thread pinned for the
-    /// first time takes `order_key`; one already pinned keeps its own.
     PinSession {
         session_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -505,7 +456,6 @@ pub enum Command {
     RegenerateSessionTitle {
         session_id: String,
     },
-    /// Stop generating the thread's title; the title stays as it is.
     CancelTitleGeneration {
         session_id: String,
     },
@@ -537,16 +487,12 @@ pub enum Command {
     DeleteProject {
         project_id: String,
     },
-    /// Move the project and all its threads to another machine of the group,
-    /// to `root` there; `include_ignored` takes the files git ignores along.
-    /// Refused while a move of the project is under way.
     MoveProject {
         project_id: String,
         machine: String,
         root: String,
         include_ignored: bool,
     },
-    /// Try a project's paused move again now, where it stopped.
     ResumeProjectMove {
         project_id: String,
     },
@@ -578,8 +524,6 @@ pub enum Command {
         session_id: String,
         mode: WorkspaceMode,
     },
-    /// Bring back the draft a `DeleteSession` just took, as it was; nothing
-    /// when the host no longer remembers it.
     RestoreDraft {
         session_id: String,
     },
@@ -636,7 +580,6 @@ pub enum Command {
     Interrupt {
         session_id: String,
     },
-    /// Kill the thread's provider process when it no longer answers a stop.
     ForceTerminate {
         session_id: String,
     },
@@ -683,21 +626,14 @@ pub enum Command {
         model: Option<String>,
         profile_id: Option<String>,
     },
-    /// Run the thread under a collaboration: on its decision model, told the collaboration. Choosing
-    /// any other model or agent for the thread takes it out from under the collaboration.
     SetActiveCollaboration {
         session_id: String,
         collaboration_id: String,
     },
-    /// Open the quick thread's new-thread page on `lead`, a collaboration's decision model,
-    /// as the thread that researches `model`'s guide: it alone is given `tcode_control`'s
-    /// `set_model_guide`. Nothing is sent. Answers `SessionId` with the draft.
     ResearchModel {
         model: tcode_core::collaboration::ModelRef,
         lead: tcode_core::collaboration::ModelRef,
     },
-    /// Fetch the collaboration templates from the repository; a newer file takes the place
-    /// of the one in effect.
     RefreshCollaborationTemplates,
     SetActiveOption {
         session_id: String,
@@ -725,13 +661,9 @@ pub enum Command {
         turn: usize,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         steer: Option<String>,
-        /// The restore point the client saw there; the host refuses when its
-        /// own differs (a turn index is reused once a rewind cuts).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         checkpoint_id: Option<String>,
         mode: RewindMode,
-        /// The client that asked: it alone puts the restored prompt in its
-        /// composer.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         client_id: Option<String>,
     },
@@ -753,10 +685,6 @@ pub enum Command {
         session_id: String,
         checkpoint_id: String,
     },
-    /// Go on in the branch the rewind whose divider opened absolute turn
-    /// `turn` left, in a thread of its own: the one that already took it up,
-    /// or a new one holding that branch's turns. Answered with
-    /// [`CommandResponse::SessionId`].
     OpenRewoundBranch {
         session_id: String,
         turn: usize,
@@ -764,9 +692,6 @@ pub enum Command {
     },
 }
 
-/// The finished absolute turn `turn`, with its restore point as the client
-/// saw it: the host refuses when its own differs, a turn index being reused
-/// once a rewind cuts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForkAt {
     pub turn: usize,
@@ -774,11 +699,6 @@ pub struct ForkAt {
     pub checkpoint_id: Option<String>,
 }
 
-/// Correlated result of a [`Command`].
-///
-/// Most mutations return [`CommandResponse::Unit`]. Keeping the few
-/// result-bearing operations on the command plane avoids disguising mutations
-/// as queries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum CommandResponse {
@@ -825,7 +745,6 @@ pub struct SettleChildrenResult {
 }
 
 impl Command {
-    /// The thread whose state this command addresses, for delivery navigation.
     pub fn session_id(&self) -> Option<&str> {
         match self {
             Self::LinkPullRequest { session_id, .. }

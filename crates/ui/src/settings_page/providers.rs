@@ -1,8 +1,6 @@
 use super::*;
 
 impl SettingsPage {
-    /// Settings → Harnesses: native providers and installed ACP agents share one
-    /// bordered list. The marketplace lives behind the Add agent dialog.
     pub(super) fn render_providers(
         &mut self,
         window: &mut Window,
@@ -120,15 +118,12 @@ impl SettingsPage {
             "provider-update-checks",
             crate::tr!("settings.provider_updates.title"),
             crate::tr!("settings.provider_updates.description"),
-            // Stored inverted: checked = enabled.
             !update_checks_disabled,
             provider_updates_reset,
             cx,
             |store, checked| store.set_provider_update_checks_disabled(!checked),
         )];
 
-        // One row per harness: each native one this client sees, then each
-        // installed ACP agent.
         let harnesses: Vec<(SharedString, HarnessId)> = {
             let store = self.store.read(cx);
             let profiles = store.all_provider_profiles();
@@ -215,8 +210,6 @@ impl SettingsPage {
             );
         }
         section = section.child(crate::material::group(cx).child(provider_rows));
-        // The update toggle follows the cards it governs; above them its caption
-        // would stack straight under the page's own header row.
         section.child(div().pt(crate::material::section_gap(cx)).child(
             crate::settings_rows::settings_group(
                 crate::tr!("settings.updates_section"),

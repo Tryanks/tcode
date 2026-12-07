@@ -1,7 +1,6 @@
 use super::*;
 
 impl SessionsSidebar {
-    /// Prompt for a directory, then create a project rooted there on `host`.
     pub(super) fn add_project(
         &mut self,
         host: &HostKey,
@@ -103,7 +102,6 @@ impl SessionsSidebar {
         cx.notify();
     }
 
-    /// Open `host`'s section, which the window just brought in.
     pub(crate) fn reveal_host(&mut self, host: &HostKey, cx: &mut Context<Self>) {
         if DevicePreferences::host_collapsed(host, cx) {
             self.toggle_host(host, cx);
@@ -121,7 +119,6 @@ impl SessionsSidebar {
         }
     }
 
-    /// `thread`'s title, as its host lists it.
     pub(super) fn thread_title(&self, thread: &ThreadKey, cx: &App) -> Option<String> {
         let store = self.store_of(&thread.host)?;
         store
@@ -392,7 +389,6 @@ impl SessionsSidebar {
         self.settle_thread(&action.0, window, cx);
     }
 
-    /// Settle a thread; its undo also restores a pin it loses.
     pub(super) fn settle_thread(
         &mut self,
         thread: &ThreadKey,
@@ -581,7 +577,6 @@ impl SessionsSidebar {
                         .on_click(move |_, window, cx| {
                             let _ = weak.update(cx, |this, cx| this.undo_lifecycle(window, cx));
                         });
-                    // The phone pill has no keyboard to hint at.
                     if crate::window_seam::window_is_compact(window, cx) {
                         button.ghost()
                     } else {
@@ -677,8 +672,6 @@ impl SessionsSidebar {
         self.delete_thread(&action.0, &title, window, cx);
     }
 
-    /// Delete a draft at once: nothing is asked, and the deletion can be
-    /// taken back while its notice shows.
     pub(super) fn discard_draft(
         &mut self,
         thread: &ThreadKey,
@@ -772,8 +765,6 @@ impl SessionsSidebar {
                             })
                         })
                         .collect();
-                    // The host refuses a thread it will not archive (one still running);
-                    // each distinct reason is shown once, with how many it kept.
                     window
                         .spawn(cx, async move |cx| {
                             let mut refused: Vec<(String, usize)> = Vec::new();
@@ -833,8 +824,6 @@ impl SessionsSidebar {
         }
     }
 
-    /// A project's share items, where its machine has spaces this client
-    /// may manage.
     pub(super) fn share_target(
         &self,
         host: &HostKey,
@@ -852,8 +841,6 @@ impl SessionsSidebar {
         })
     }
 
-    /// The badge of a project shared in a space; it fades in as the
-    /// project is shared and out as it stops being.
     pub(super) fn shared_badge(
         &self,
         project: &ProjectKey,
@@ -882,7 +869,6 @@ impl SessionsSidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A space is one machine's: the host whose spaces hold it.
         let stores: Vec<_> = self.hosts.iter().map(|host| host.store.clone()).collect();
         let spaces = stores.iter().find_map(|store| {
             spaces::for_store(store, cx).filter(|spaces| {
@@ -951,7 +937,6 @@ impl SessionsSidebar {
         }
     }
 
-    /// Archive a thread, honoring the delete-confirmation setting.
     pub(super) fn archive_thread(
         &mut self,
         thread: &ThreadKey,
@@ -1005,9 +990,6 @@ impl SessionsSidebar {
         });
     }
 
-    /// Permanently delete a thread and every thread under it: an optional
-    /// confirm, then (when it orphans a worktree) a second "remove the worktree
-    /// too?" prompt.
     pub(super) fn delete_thread(
         &mut self,
         thread: &ThreadKey,

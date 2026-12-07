@@ -1,14 +1,7 @@
-//! Translation and locale selection for tcode.
-
 use std::{borrow::Cow, cell::RefCell};
 
 rust_i18n::i18n!("../../locales", fallback = "en");
 
-// `rust_i18n::i18n!` loads the locale directory during macro expansion, but
-// changes inside that directory are not reliably tracked by Cargo for normal
-// (non-test) incremental builds. These anonymous includes make both locale
-// files explicit compiler inputs, so adding a key always rebuilds the embedded
-// translation table used by the application.
 const _: &str = include_str!("../../../locales/en.yml");
 const _: &str = include_str!("../../../locales/zh-CN.yml");
 const _: &str = include_str!("../../../locales/ja.yml");
@@ -18,12 +11,9 @@ pub const LANGUAGE_SIMPLIFIED_CHINESE: &str = "zh-CN";
 pub const LANGUAGE_JAPANESE: &str = "ja";
 
 thread_local! {
-    /// Mobile supplies the user's first configured language through its native
-    /// OS API. Desktop leaves this empty and keeps using `sys_locale`.
     static PLATFORM_SYSTEM_LOCALE: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// Resolve a persisted override, falling back to the supplied system locale.
 pub fn resolve_locale(override_locale: Option<&str>, system_locale: Option<&str>) -> &'static str {
     match override_locale {
         Some(LANGUAGE_ENGLISH) => LANGUAGE_ENGLISH,
@@ -37,7 +27,6 @@ pub fn resolve_locale(override_locale: Option<&str>, system_locale: Option<&str>
     }
 }
 
-/// Resolve and apply the requested locale, returning the selected locale.
 pub fn apply_locale(override_locale: Option<&str>) -> &'static str {
     let system_locale = system_locale();
     let locale = resolve_locale(override_locale, system_locale.as_deref());
@@ -122,7 +111,6 @@ mod cjk_families {
     pub(super) const CHINESE: &[&str] = &["Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC"];
 }
 
-/// [`cjk_fallback_families`] as the fallbacks of a font.
 pub(crate) fn cjk_font_fallbacks() -> Option<gpui::FontFallbacks> {
     let families = cjk_fallback_families();
     (!families.is_empty()).then(|| {
@@ -130,7 +118,6 @@ pub(crate) fn cjk_font_fallbacks() -> Option<gpui::FontFallbacks> {
     })
 }
 
-/// The fonts [`crate::ShellOptions::locale_fonts`] still has to fetch.
 struct LocaleFonts(Vec<(&'static str, String)>);
 
 impl gpui::Global for LocaleFonts {}
@@ -141,9 +128,6 @@ pub(crate) fn set_locale_fonts(fonts: Vec<(&'static str, String)>, cx: &mut gpui
     }
 }
 
-/// Fetches the current language's font, if it has one still to fetch. A font
-/// that fails is not retried in this session: its language keeps the forms it
-/// fell back to.
 pub(crate) fn fetch_locale_font(cx: &mut gpui::App) {
     let locale = rust_i18n::locale();
     let Some(fonts) = cx.try_global::<LocaleFonts>() else {
@@ -190,8 +174,6 @@ async fn read_font(
     Ok(font)
 }
 
-/// The items of a list read inside a sentence, joined as the current language
-/// writes one ("a, b" in English, "a、b" in Chinese and Japanese).
 pub(crate) fn join_list<S: AsRef<str>>(items: impl IntoIterator<Item = S>) -> String {
     let separator = crate::tr!("list.separator");
     let mut list = String::new();
@@ -220,12 +202,10 @@ pub(crate) fn device_failure(failure: &tcode_client::host::DeviceFailure) -> Str
     .into_owned()
 }
 
-/// Set the process-global translation locale.
 pub fn set_locale(locale: &str) {
     rust_i18n::set_locale(locale);
 }
 
-/// Translate a key in the current locale, returning the key when it is missing.
 #[doc(hidden)]
 pub fn translate(key: impl AsRef<str>) -> Cow<'static, str> {
     let key = key.as_ref();
@@ -233,7 +213,6 @@ pub fn translate(key: impl AsRef<str>) -> Cow<'static, str> {
     _rust_i18n_try_translate(locale.as_ref(), key).unwrap_or_else(|| Cow::Owned(key.to_owned()))
 }
 
-/// Translate a key and replace named `%{name}` patterns with formatted values.
 #[doc(hidden)]
 pub fn translate_with_args(
     key: impl AsRef<str>,
@@ -263,10 +242,6 @@ pub(crate) fn translate_english(key: &str, english: &str) -> Cow<'static, str> {
         .unwrap_or_else(|| Cow::Owned(english.to_owned()))
 }
 
-/// One of the interchangeable texts listed under `key` as `key.1`, `key.2`, …,
-/// picked by `seed`. English decides how many there are; every language
-/// numbers the same texts alike, so a seed reads the same text in each. A new
-/// text is a new numbered entry in each language and nothing else.
 pub(crate) fn variant_key(key: &str, seed: u64) -> String {
     let count = (1..)
         .take_while(|n| _rust_i18n_try_translate(LANGUAGE_ENGLISH, format!("{key}.{n}")).is_some())
@@ -353,7 +328,6 @@ fn permission_summary(summary: &agent::PermissionSummary) -> String {
     .into_owned()
 }
 
-/// Translate a key using tcode-ui's embedded locale backend.
 #[macro_export]
 macro_rules! tr {
     ($key:expr $(,)?) => {{

@@ -12,8 +12,6 @@ struct Fixture {
     project: Project,
 }
 
-/// A project at `temp/old` with a thread in its root, one in a subdirectory
-/// and one in a worktree elsewhere.
 fn fixture() -> Fixture {
     let temp = std::env::temp_dir().join(format!("tcode-project-root-{}", uuid::Uuid::new_v4()));
     let project = Project::from_root(temp.join("old"));
@@ -73,7 +71,6 @@ fn set_root(fixture: &Fixture, root: PathBuf, move_files: bool) -> Result<(), Pr
         .map(|response| assert_eq!(response, CommandResponse::Unit))
 }
 
-/// Stop the host and read what it persisted.
 fn stored(fixture: &Fixture) -> IndexFile {
     fixture.host.shutdown_blocking().unwrap();
     SessionStore::open_at(fixture.temp.join("data"))

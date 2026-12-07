@@ -8,7 +8,6 @@ use tcode_core::project::Project;
 use tcode_runtime::pipe::{HostServices, spawn_host};
 use tcode_services::store::SessionStore;
 
-/// Thread `id` of the host in this process, which these sidebars list.
 fn local(id: impl Into<String>) -> ThreadKey {
     ThreadKey {
         host: HostKey::Local,
@@ -17,7 +16,6 @@ fn local(id: impl Into<String>) -> ThreadKey {
 }
 
 impl SessionsSidebar {
-    /// The session ids [`SessionsSidebar::navigation_threads`] lists.
     fn navigation_ids(&mut self, cx: &mut Context<Self>) -> Vec<String> {
         self.navigation_threads(cx)
             .into_iter()
@@ -41,8 +39,6 @@ fn session(id: &str, parent_id: Option<&str>) -> SessionMeta {
     meta
 }
 
-/// A store over a link the test speaks for the host on: it holds
-/// `sessions` in `project` with `summary`'s activity, and `send` says more.
 struct ScriptedHost {
     store: Entity<WorkspaceStore>,
     incoming: async_channel::Sender<String>,
@@ -121,7 +117,6 @@ impl ScriptedHost {
     }
 }
 
-/// A thread's activity with nothing of it going on.
 fn at_rest() -> tcode_protocol::SessionActivity {
     tcode_protocol::SessionActivity {
         working: false,
@@ -142,7 +137,6 @@ fn at_rest() -> tcode_protocol::SessionActivity {
     }
 }
 
-/// The phone row of thread `id` as the list last built it.
 fn phone_row(sidebar: &SessionsSidebar, id: &str) -> Rc<CompactThreadRow> {
     sidebar
         .compact_model
@@ -320,8 +314,6 @@ fn a_lead_row_names_its_waiting_agent_after_a_whole_verb(cx: &mut TestAppContext
     );
 }
 
-/// A host of its own holding `threads` (id and last activity) in one
-/// project at a fresh root, and a store over it as `attachment` names it.
 struct TestHost {
     store: Entity<WorkspaceStore>,
     driver: crate::store::tests::LocalHostDriver,
@@ -341,7 +333,6 @@ impl TestHost {
         Self::attach(cx, host, driver, attachment, root)
     }
 
-    /// A host holding one project with `threads` in it.
     fn host(name: &str, threads: &[(&str, u64)]) -> (tcode_runtime::pipe::SpawnedHost, PathBuf) {
         let root = crate::store::tests::scratch_root(name);
         let session_store = SessionStore::open_at(root.clone()).unwrap();
@@ -388,7 +379,6 @@ impl TestHost {
         }
     }
 
-    /// A machine of its own, `host_id`, to the client.
     fn remote(cx: &mut TestAppContext, host_id: &str, threads: &[(&str, u64)]) -> Self {
         let attachment = crate::store::WorkspaceAttachment::Remote {
             host_id: host_id.into(),
@@ -442,8 +432,6 @@ impl TestHost {
     }
 }
 
-/// A desktop sidebar over two machines, `host-a` holding `a` and
-/// `host-b` holding `b`, drawn in a window of `height` in `layout`.
 fn sidebar_over_two_hosts<'a>(
     cx: &'a mut TestAppContext,
     layout: SidebarLayout,
@@ -598,8 +586,6 @@ fn canceling_inline_rename_on_the_phone_discards_the_unsaved_title(cx: &mut Test
             .input;
         assert_eq!(input.read(cx).value().as_str(), "Unsaved title");
     });
-    // This is the supported cancellation path: pointer-down outside the
-    // mounted Input triggers its owning row's cancel handler.
     cx.simulate_click(gpui::point(px(340.), px(760.)), gpui::Modifiers::default());
     draw(cx);
     cx.update(|_, cx| {
@@ -727,8 +713,6 @@ fn compact_list_has_project_headers(
     let device = || tcode_traverse::NativeClientHost::new(root.join("device"), "phone");
     let client: std::rc::Rc<dyn tcode_client::host::ClientHost> = std::rc::Rc::new(device());
     cx.update(|cx| DevicePreferences::install(client, cx));
-    // The host's quick threads work in its documents folder; a project
-    // there is the quick-thread project.
     let user_directories = tcode_services::user_files::UserDirectories {
         home: None,
         documents: Some(root.join("documents")),
@@ -822,8 +806,6 @@ fn compact_list_has_project_headers(
         Some(SidebarLayout::Grouped),
         "the actual header action persists this device's choice"
     );
-    // The list the new layout brings folds its rows in; the reader
-    // presses a header once it is there.
     crate::test_frames::draw_settled(cx);
     let headers = cx.debug_bounds("compact-group-header").is_some();
     if quick_chat {
@@ -883,11 +865,6 @@ fn compact_recent_orders_projects_and_switches_to_persisted_grouped_view(cx: &mu
     assert!(compact_list_has_project_headers(cx, 2, true));
 }
 
-/// The sidebar's share item puts the project in a space on the machine the
-/// window shows, and takes it out again, and the project is marked shared
-/// while it is in one. A space set to hide its projects from the threads
-/// view leaves their threads to the project view. The machine answers
-/// over a scripted transport.
 #[gpui::test]
 fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestAppContext) {
     use tcode_protocol::{
@@ -953,7 +930,6 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestApp
         cx.add_window_view(|_, cx| SessionsSidebar::new(vec![store.clone()], window_state, cx));
     cx.simulate_resize(size(px(320.), px(900.)));
 
-    // The machine's spaces: one, holding the projects it was last given.
     let mut shared: Vec<String> = Vec::new();
     let mut hidden = false;
     let mut asked: Vec<Vec<String>> = Vec::new();
@@ -1393,8 +1369,6 @@ fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_ro
     });
     crate::shell::tests::shell_behind(&store, cx);
     crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
-    // The shell behind shows the thread from a store of its own; this one
-    // opens it as the pane showing it would, which reads it from the host.
     store.update(cx, |store, cx| {
         store.show_thread("settled-39".into(), cx);
         store.open_thread("settled-39", cx);
@@ -1452,8 +1426,6 @@ fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_ro
                 previous = Some(bounds.top());
             }
         };
-        // A shelf's rows are the ones its host says it holds: the click
-        // asks, and the answer is drawn.
         let click = |cx: &mut VisualTestContext, selector: &'static str| {
             let bounds = cx.debug_bounds(selector).unwrap();
             cx.simulate_click(bounds.center(), gpui::Modifiers::default());
@@ -1500,10 +1472,6 @@ fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_ro
     }
 }
 
-/// Opening or closing the Settled shelf, selecting a row and activity
-/// lifting the row at the top edge leave a scrolled threads list exactly
-/// where it was, including when the selection takes a viewed settled row
-/// out from under the closed shelf.
 #[gpui::test]
 fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut TestAppContext) {
     use tcode_protocol::{
@@ -1570,7 +1538,6 @@ fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut Tes
     crate::store::tests::place_shown_threads(&store, cx);
     crate::shell::tests::shell_behind(&store, cx);
     crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
-    // The open thread is settled, so the closed shelf shows its row.
     store.update(cx, |store, cx| store.show_thread("settled-20".into(), cx));
     let window_state = cx.new(|_| WindowState::default());
     let (sidebar, cx) = cx.add_window_view(|_, cx| {
@@ -1581,7 +1548,6 @@ fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut Tes
     cx.simulate_resize(size(px(393.), px(852.)));
     draw(cx);
     let list = sidebar.read_with(cx, |sidebar, _| sidebar.flat_list_state.clone());
-    // Near Active's end, the shelf's heading below it on screen.
     list.scroll_to(gpui::ListOffset {
         item_ix: 35,
         offset_in_item: px(20.),
@@ -1726,8 +1692,6 @@ fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
         thread("mixed-b", "mixed", 100),
     ];
     sessions.extend((0..8).map(|index| thread(&format!("many-{index}"), "many", 10 + index)));
-    // Newer than every active row in their project, so a limit that
-    // counted them would take active rows' places.
     sessions.push(settled("many-settled-0", "many", 41, 41));
     sessions.push(settled("many-settled-1", "many", 40, 40));
     send(
@@ -1755,7 +1719,6 @@ fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
         )
     });
     crate::shell::tests::shell_behind(&store, cx);
-    // Chosen on this device once its shell has read its preferences.
     cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
     crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
     store.update(cx, |store, cx| store.show_thread("mixed-a".into(), cx));
@@ -1791,8 +1754,6 @@ fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
             .chain(many(shown, many_open))
             .collect::<Vec<_>>()
     };
-    // A shelf's rows are the ones its host says it holds: the click asks,
-    // and the answer is drawn.
     let click = |cx: &mut VisualTestContext, selector: &'static str| {
         let bounds = cx.debug_bounds(selector).unwrap();
         cx.simulate_click(bounds.center(), gpui::Modifiers::default());
@@ -1878,7 +1839,6 @@ fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
         assert!(cx.debug_bounds(pinned).unwrap().top() < shelf);
         assert!(cx.debug_bounds("settled-mixed").is_some());
         let shown = if compact {
-            // The phone lists every active row of a project.
             8
         } else {
             verify(cx, expected(6, false, false));
@@ -1889,7 +1849,6 @@ fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
         click(cx, "settled-lead");
         verify(cx, expected(shown, true, false));
         if compact {
-            // A shelf row shows when it settled, an active row its last update.
             let shown_times = sidebar.update(cx, |sidebar, cx| {
                 sidebar
                     .compact_model(None, cx)
@@ -1912,9 +1871,6 @@ fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
         }
         click(cx, "settled-lead");
         verify(cx, expected(shown, false, false));
-        // The shell behind shows the thread from a store of its own; this
-        // one opens it as the pane showing it would, which reads it from
-        // the host, and its shelf opens on what the host says it holds.
         store.update(cx, |store, cx| {
             store.show_thread("many-settled-1".into(), cx);
             store.open_thread("many-settled-1", cx);
@@ -1952,10 +1908,6 @@ fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
     }
 }
 
-/// A thread pinned from its menu while the list is scrolled down leads
-/// Pinned, and the list shows it as soon as the host's change arrives,
-/// on the desktop and on the phone. A row added above a scrolled list
-/// leaves the row at its top in place.
 #[gpui::test]
 fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppContext) {
     use tcode_protocol::{
@@ -2021,7 +1973,6 @@ fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppC
         )
     });
     crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
-    // The host side answers every command and records the pins.
     let mut driver = crate::store::tests::LocalHostDriver::from_link(link);
     let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let host_recorded = recorded.clone();
@@ -2137,8 +2088,6 @@ fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppC
         );
     }
 
-    // A thread started elsewhere adds a row above a scrolled list; the
-    // row at the top of the viewport stays there.
     window_state.update(cx, |state, cx| {
         state.compact = false;
         cx.notify();
@@ -2260,8 +2209,6 @@ fn pinned_rows_lead_and_a_drag_or_undo_writes_their_keys(cx: &mut TestAppContext
     crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
     store.update(cx, |store, cx| store.show_alone("shown".into(), cx));
     let mut driver = crate::store::tests::LocalHostDriver::from_link(link);
-    // The host records commands on its own thread; the driver routes replies
-    // while the UI awaits each acknowledgement, as in the running app.
     let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let host_recorded = recorded.clone();
     let host_incoming = incoming.clone();
@@ -2309,7 +2256,6 @@ fn pinned_rows_lead_and_a_drag_or_undo_writes_their_keys(cx: &mut TestAppContext
     });
     let sidebar = sidebar.unwrap();
     cx.simulate_resize(size(px(393.), px(2000.)));
-    // The lifecycle commands accepted since the last call.
     let sent = |cx: &mut VisualTestContext,
                 driver: &mut crate::store::tests::LocalHostDriver,
                 expected: usize| {
@@ -2521,16 +2467,11 @@ fn a_machine_that_lets_this_device_only_view_it_starts_no_thread(cx: &mut TestAp
     );
     assert!(!drawn("host-view-only-host-b".into(), cx));
     b.shutdown(cx);
-    // The viewer may not stop its machine: the host goes with its channels.
     a.driver.link.close();
     a.host.to_host.close();
     let _ = std::fs::remove_dir_all(a.root);
 }
 
-/// Over two machines the project view lists each under its heading,
-/// host › project › thread. A thread id both hosts use is a row under
-/// each, and choosing one shows it on its own host; a heading shuts its
-/// own host's section alone, on the desktop and the phone alike.
 #[gpui::test]
 fn two_hosts_list_their_projects_and_threads_under_their_headings(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -2597,7 +2538,6 @@ fn two_hosts_list_their_projects_and_threads_under_their_headings(cx: &mut TestA
         assert!(drawn(selector, cx).is_some(), "{selector} stays");
     }
 
-    // The phone's list has the same sections, and the same one is shut.
     window_state.update(cx, |state, cx| state.set_compact(true, cx));
     crate::test_frames::draw_settled(cx);
     let compact = [
@@ -2768,10 +2708,6 @@ fn a_thread_carried_over_another_hosts_row_lands_among_its_own(cx: &mut TestAppC
     b.shutdown(cx);
 }
 
-/// One host's link going down leaves the other host's rows alone: their
-/// keys and where the list is scrolled stay. The host that went shows
-/// its heading and how its link is in place of its threads, and Pair
-/// again once it refused this device.
 #[gpui::test]
 fn a_host_going_down_leaves_the_other_hosts_rows_and_scroll(cx: &mut TestAppContext) {
     use tcode_client::{ConnectionFailure, ConnectionState};

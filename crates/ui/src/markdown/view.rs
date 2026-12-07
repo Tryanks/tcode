@@ -1,6 +1,3 @@
-//! Markdown view element adapted from gpui-component's Apache-2.0
-//! `text/text_view.rs` implementation.
-
 use gpui::prelude::FluentBuilder as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -36,8 +33,6 @@ struct ShowMathSource {
     source: bool,
 }
 
-/// Items a surface adds below the view's own: a message offers to copy or
-/// rewind itself, a plan to download itself.
 pub type MenuExtension = Rc<dyn Fn(PopupMenu, &mut Window, &mut App) -> PopupMenu>;
 
 /// A GPUI element that renders an [`Entity<MarkdownState>`].
@@ -55,7 +50,6 @@ pub struct MarkdownView {
 }
 
 impl MarkdownView {
-    /// Create a view for an existing Markdown state entity.
     pub fn new(state: &Entity<MarkdownState>) -> Self {
         Self {
             id: ElementId::Name(state.entity_id().to_string().into()),
@@ -76,32 +70,26 @@ impl MarkdownView {
         self
     }
 
-    /// Make the text selectable on its own.
     pub fn selectable(mut self, selectable: bool) -> Self {
         self.selectable = Some(selectable);
         self
     }
 
-    /// Make the text entry `entry` of `document`, selected together with the
-    /// document's other entries in a [`SelectionArea`] its owner draws.
     pub fn selection_entry(mut self, document: &Entity<SelectionDocument>, entry: u64) -> Self {
         self.selection_entry = Some((document.clone(), entry));
         self
     }
 
-    /// The host this document's file images are read from.
     pub(crate) fn image_host(mut self, host: crate::store::ImageHost) -> Self {
         self.image_host = Some(host);
         self
     }
 
-    /// Set the directory used to resolve relative Markdown links.
     pub fn base_dir(mut self, base_dir: impl Into<PathBuf>) -> Self {
         self.base_dir = Some(base_dir.into());
         self
     }
 
-    /// Append the surface's own items to the view's context menu.
     pub fn menu_extension(mut self, extension: MenuExtension) -> Self {
         self.menu_extension = Some(extension);
         self
@@ -114,7 +102,6 @@ impl Styled for MarkdownView {
     }
 }
 
-/// What the view laid out for the frame.
 pub struct MarkdownViewPrepaintState {
     hitbox: Hitbox,
 }
@@ -423,7 +410,6 @@ impl Element for MarkdownView {
     }
 }
 
-/// Select everything the view shows, in its document. Whether it could.
 fn select_whole(state: &Entity<MarkdownState>, cx: &mut App) -> bool {
     let Some(membership) = state.read(cx).selection.clone() else {
         return false;
@@ -447,7 +433,6 @@ mod tests {
     use super::*;
     use crate::markdown::selection::SelectionDocument;
 
-    /// What the keyboard's Copy puts on the clipboard.
     fn copied(cx: &mut VisualTestContext) -> String {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
         cx.dispatch_action(gpui_base::input::Copy);
@@ -456,7 +441,6 @@ mod tests {
             .unwrap_or_default()
     }
 
-    /// The text `markdown`'s document has selected.
     fn selected_in(markdown: &Entity<MarkdownState>, cx: &mut VisualTestContext) -> String {
         markdown.read_with(cx, |state, cx| {
             state
@@ -548,8 +532,6 @@ mod tests {
         }
     }
 
-    /// A thread dragged from a list above the text and dropped on a pane
-    /// below it: the drop takes the release.
     struct DropRoot {
         markdown: Entity<MarkdownState>,
     }
@@ -760,7 +742,6 @@ mod tests {
             Modifiers::default(),
         );
         cx.update(|window, cx| _ = window.draw(cx));
-        // The pointer, free again, crosses the text.
         cx.simulate_mouse_move(point(px(5.), px(60.)), None, Modifiers::default());
         cx.simulate_mouse_move(point(px(90.), px(60.)), None, Modifiers::default());
         cx.update(|window, cx| _ = window.draw(cx));
@@ -768,7 +749,6 @@ mod tests {
         assert_eq!(selected_in(&markdown, cx), "");
     }
 
-    /// Text above a plain strip and a control that takes the focus.
     struct FocusRoot {
         markdown: Entity<MarkdownState>,
         control: gpui::FocusHandle,
@@ -828,12 +808,10 @@ mod tests {
         cx.update(|window, cx| _ = window.draw(cx));
         assert_eq!(selected_in(&markdown, cx), "Hello world");
 
-        // A press on something that takes no focus leaves it.
         cx.simulate_click(point(px(10.), px(60.)), Modifiers::default());
         cx.update(|window, cx| _ = window.draw(cx));
         assert_eq!(selected_in(&markdown, cx), "Hello world");
 
-        // One on a control that takes the focus puts it away.
         cx.simulate_click(point(px(10.), px(100.)), Modifiers::default());
         cx.run_until_parked();
         cx.update(|window, cx| _ = window.draw(cx));
@@ -937,14 +915,12 @@ mod tests {
             point(px(5.), link.center().y)
         });
 
-        // A drag that starts on the link is a selection, not a click.
         let far = point(link_pos.x + px(60.), link_pos.y);
         cx.simulate_mouse_down(link_pos, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_move(far, Some(MouseButton::Left), Modifiers::default());
         cx.simulate_mouse_up(far, MouseButton::Left, Modifiers::default());
         assert_eq!(cx.opened_url(), None, "a drag must not open the link");
 
-        // A press-and-release with a pixel of jitter is still a click.
         let jittered = point(link_pos.x + px(1.), link_pos.y + px(1.));
         cx.simulate_mouse_down(link_pos, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_move(jittered, Some(MouseButton::Left), Modifiers::default());
@@ -952,8 +928,6 @@ mod tests {
         assert_eq!(cx.opened_url().as_deref(), Some("https://example.com"));
     }
 
-    /// The view under the window `Root`, which owns Copy for the window
-    /// selection, as the shell mounts it.
     fn right_click_window(
         cx: &mut TestAppContext,
     ) -> (Entity<RightClickRoot>, &mut VisualTestContext) {
@@ -1044,8 +1018,6 @@ mod tests {
             "a plain-text right-click must open and focus the context menu"
         );
 
-        // Select All from that menu selects the whole view, and Copy, which
-        // was disabled with nothing selected, then copies it.
         cx.simulate_keystrokes("down enter");
         cx.run_until_parked();
         cx.update(|window, cx| {
@@ -1127,8 +1099,6 @@ mod tests {
         );
     }
 
-    /// Copy puts the selection on the clipboard as it is, the indentation of
-    /// the code line it starts in included.
     #[gpui::test]
     fn copy_keeps_the_indentation_the_selection_starts_in(cx: &mut TestAppContext) {
         let (_, cx) = open_timeline_row("```text\n    indented line\nnext\n```", cx);
@@ -1162,8 +1132,6 @@ mod tests {
             cx.simulate_mouse_up(formula, MouseButton::Right, Modifiers::default());
             cx.run_until_parked();
             cx.update(|window, cx| _ = window.draw(cx));
-            // Copy is disabled with nothing selected; the first Down lands
-            // on Select All, the next on the formula's own items.
             cx.simulate_keystrokes(keys);
             cx.run_until_parked();
             cx.update(|window, cx| _ = window.draw(cx));

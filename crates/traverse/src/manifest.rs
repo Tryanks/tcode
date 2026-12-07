@@ -42,7 +42,6 @@ pub const OFFICIAL_MANIFEST_URL: &str = "https://raw.githubusercontent.com/Tryan
 #[cfg(debug_assertions)]
 pub const MANIFEST_URL_ENV: &str = "TCODE_TRAVERSE_MANIFEST_URL";
 const BUNDLED: &str = include_str!("traverse_manifest.json");
-/// How often a running loader fetches its manifest again.
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_RESPONSE_BYTES: u64 = 1024 * 1024;
@@ -72,7 +71,6 @@ pub struct ManifestRelay {
 pub enum ManifestError {
     Json(String),
     Version(u32),
-    /// A relay or pkarr URL is not `https`, or the relay URL is malformed.
     Url(String),
 }
 
@@ -141,25 +139,17 @@ impl Manifest {
     }
 }
 
-/// The copy of the official manifest built into this binary.
 pub fn bundled() -> Manifest {
     Manifest::parse(BUNDLED).expect("bundled Traverse manifest is valid")
 }
 
-/// Whose manifest: the official service's or a self-hosted instance's.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ManifestSource {
     Official,
-    /// Base URL of the instance; a `file://` base names the manifest file
-    /// itself.
     Custom(Url),
 }
 
 impl ManifestSource {
-    /// The instances behind what a device stores per machine, see
-    /// [`tcode_client::pairing::PairInvite::traverse`]: an empty list is the
-    /// official service, [`TRAVERSE_OFF`] no service at all. An entry that
-    /// is not a URL names nothing.
     pub fn from_traverse(traverse: &[String]) -> Vec<Self> {
         if traverse.is_empty() {
             return vec![Self::Official];
@@ -180,7 +170,6 @@ impl ManifestSource {
         sources
     }
 
-    /// Where the manifest is fetched from.
     pub fn url(&self) -> Url {
         match self {
             Self::Official => {
@@ -210,7 +199,6 @@ impl ManifestSource {
         }
     }
 
-    /// `<data_dir>/traverse-manifest-<key>.json`.
     pub fn cache_path(&self, data_dir: &Path) -> PathBuf {
         data_dir.join(format!("traverse-manifest-{}.json", self.cache_key()))
     }
@@ -223,7 +211,6 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     })
 }
 
-/// On-disk shape of the last good remote manifest.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CacheFile {
@@ -231,14 +218,9 @@ pub struct CacheFile {
     pub manifest: Value,
 }
 
-/// In-memory manifest and where it came from.
 pub struct ManifestState {
-    /// `None` for a self-hosted instance with nothing cached yet.
     manifest: Option<Arc<Manifest>>,
-    /// Wall-clock millis of the fetch that produced `manifest`; `None` for
-    /// the bundle. Persisted with the disk cache.
     fetched_at_ms: Option<u64>,
-    /// `manifest` was fetched by this process rather than read from disk.
     fetched_live: bool,
     /// Why the last fetch failed, until one succeeds.
     last_error: Option<String>,
@@ -285,9 +267,6 @@ impl ManifestState {
         }
     }
 
-    /// Replace the manifest with a fetched one; an undecodable or invalid
-    /// body leaves the current manifest in place. Returns the manifest and
-    /// its raw value for the cache.
     pub fn install(&mut self, now_ms: u64, body: &[u8]) -> Result<(Arc<Manifest>, Value), String> {
         let value: Value = serde_json::from_slice(body).map_err(|error| error.to_string())?;
         let manifest =
@@ -298,7 +277,6 @@ impl ManifestState {
         Ok((manifest, value))
     }
 
-    /// Where the copy in effect came from, as a hosting machine reports it.
     pub fn status(&self) -> TraverseManifestStatus {
         let state = match (&self.manifest, self.fetched_at_ms) {
             (None, _) => TraverseManifestState::Failed,
@@ -361,17 +339,12 @@ struct LoaderInner {
     state: Mutex<ManifestState>,
 }
 
-/// One manifest source shared by everything that builds on it: the copy in
-/// effect is always available without waiting on the network, and
-/// [`refresh`](Self::refresh) reports when a fetch changed it.
 #[derive(Clone)]
 pub struct ManifestLoader {
     inner: Arc<LoaderInner>,
 }
 
 impl ManifestLoader {
-    /// Adopt the cache under `data_dir` (bundle first for the official
-    /// service). Nothing is fetched here.
     pub fn new(source: ManifestSource, data_dir: &Path) -> Self {
         let cache_path = source.cache_path(data_dir);
         let mut state = ManifestState::new(source.clone());
@@ -389,7 +362,6 @@ impl ManifestLoader {
         &self.inner.source
     }
 
-    /// The manifest in effect and where it came from.
     pub fn status(&self) -> (Option<Arc<Manifest>>, TraverseManifestStatus) {
         let state = self.state();
         (state.current(), state.status())
@@ -424,8 +396,6 @@ impl ManifestLoader {
         self.current()
     }
 
-    /// Fetch now, on a blocking thread. Returns the new manifest when the
-    /// fetch produced one different from the copy in effect.
     pub async fn refresh(&self) -> Option<Arc<Manifest>> {
         let now = now_ms();
         let previous = self.state().current();
@@ -470,8 +440,6 @@ impl ManifestLoader {
         }
     }
 
-    /// [`Self::refresh_loop`] on the runtime, aborted through the returned
-    /// handle by its owner.
     pub fn spawn_refresh<F, Fut>(&self, apply: F) -> tokio::task::AbortHandle
     where
         F: Fn(Option<Arc<Manifest>>) -> Fut + Send + 'static,
@@ -508,7 +476,6 @@ impl ManifestLoader {
     }
 }
 
-/// Live application of a manifest to a bound endpoint.
 pub(crate) mod live {
     use std::{
         collections::HashMap,
@@ -530,8 +497,6 @@ pub(crate) mod live {
 
     use super::Manifest;
 
-    /// Move the endpoint's relay map from `previous` to `wanted`: relays no
-    /// longer listed are removed, new or changed ones inserted.
     pub(crate) async fn sync_relays(endpoint: &Endpoint, previous: &RelayMap, wanted: &RelayMap) {
         for url in previous.urls::<Vec<_>>() {
             if !wanted.contains(&url) {
@@ -545,10 +510,6 @@ pub(crate) mod live {
         }
     }
 
-    /// Replace every address-lookup service with those of `manifests`: a
-    /// pkarr resolver per pkarr URL and, on a machine (`publish`), a
-    /// publisher whose record is read back into `publish`. A device keeps
-    /// its `lan` lookup through the replacement.
     pub(crate) fn install_lookups<'a>(
         endpoint: &Endpoint,
         manifests: impl IntoIterator<Item = &'a Manifest>,
@@ -586,8 +547,6 @@ pub(crate) mod live {
         }
     }
 
-    /// The last read-back of this machine's record from each pkarr URL it
-    /// publishes to.
     pub(crate) struct LookupChecks {
         outcomes: Mutex<HashMap<Url, TraverseLookupStatus>>,
         /// Told after every check.
@@ -634,14 +593,10 @@ pub(crate) mod live {
         }
     }
 
-    /// The first read-back waits this long for a publish to prompt it.
     const FIRST_CHECK: Duration = Duration::from_secs(30);
     /// Time for the publisher's PUT, which it sends in the background, to
     /// land before the record is read back.
     const PUBLISH_SETTLE: Duration = Duration::from_secs(5);
-    /// How old a record may be: the publisher rewrites it every
-    /// [`DEFAULT_REPUBLISH_INTERVAL`], so an older one means its writes are
-    /// failing.
     const MAX_RECORD_AGE: Duration = Duration::from_secs(DEFAULT_REPUBLISH_INTERVAL.as_secs() + 60);
 
     /// iroh's pkarr publisher only logs whether its writes land, so each one
@@ -650,7 +605,6 @@ pub(crate) mod live {
     #[derive(Debug)]
     struct CheckedPublisher<P> {
         inner: P,
-        /// The relays the last publish named.
         published: Arc<Mutex<Vec<RelayUrl>>>,
         nudge: Arc<Notify>,
         check: tokio::task::AbortHandle,
@@ -930,7 +884,6 @@ mod tests {
         let path = ManifestSource::Official.cache_path(&dir);
         let bundle_date = bundled().updated_at.unwrap();
 
-        // Older than the bundle: ignored.
         write_cache(
             &path,
             42,
@@ -941,7 +894,6 @@ mod tests {
         assert_eq!(state.current().unwrap().relay_map(), bundled().relay_map());
         assert_eq!(state.fetched_at_ms, None);
 
-        // Same date or newer: adopted, together with its fetch time.
         write_cache(
             &path,
             42,
@@ -952,7 +904,6 @@ mod tests {
         assert_eq!(first_relay(&state), "https://cached.example/");
         assert_eq!(state.fetched_at_ms, Some(42));
 
-        // Invalid cache: bundle stays.
         for broken in [
             "{}",
             r#"{"fetchedAtMs":1,"manifest":{"version":1,"relays":[]}}"#,
@@ -992,7 +943,6 @@ mod tests {
             loader.current().unwrap().relays[0].url.as_str(),
             "https://self-hosted.example/"
         );
-        // A self-hosted cache is adopted however old it is: there is no bundle to outrank it.
         assert_eq!(loader.state().fetched_at_ms, Some(7));
 
         fs::write(base.cache_path(&dir), "garbage").unwrap();
@@ -1044,7 +994,6 @@ mod tests {
             crate::block_on(loader.refresh()).is_none(),
             "an unchanged manifest is not reported"
         );
-        // The next process starts from the cache.
         assert_eq!(
             ManifestLoader::new(base, &dir).current().unwrap().relays[0]
                 .url

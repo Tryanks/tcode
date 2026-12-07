@@ -1,6 +1,3 @@
-//! Settings → Traverse: the relay and lookup services this machine publishes
-//! to, each with how it is doing while hosting.
-
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -28,39 +25,27 @@ use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::switch::Switch;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// One Traverse source as the page edits it.
 struct TraverseRow {
     enabled: bool,
-    /// A self-hosted instance's base URL as typed; `None` is the official
-    /// service.
     url: Option<(Entity<InputState>, gpui::Subscription)>,
-    /// Whether every relay and lookup of its status is shown.
     expanded: bool,
 }
 
 pub struct TraversePanel {
     /// The sources in order, the official service first.
     rows: Vec<TraverseRow>,
-    /// The saved setting the rows last took up or saved.
     saved: TraverseSetting,
-    /// The URL of a self-hosted instance about to be added.
     add_input: Entity<InputState>,
-    /// Repaints the status as it changes while hosting.
     status_events: Option<Task<()>>,
-    /// The panel's size-class motion: the window draws it under another
-    /// parent when it turns compact or wide.
     motion: crate::motion::owned::Owned,
     _subscriptions: [gpui::Subscription; 2],
 }
@@ -77,8 +62,6 @@ impl TraversePanel {
             .clone();
         let rows = rows_for(&saved, window, cx);
         let add_input = cx.new(|cx| InputState::new(window, cx));
-        // Enter adds the typed instance; the field repaints as the URL turns
-        // valid.
         let subscription = cx.subscribe_in(
             &add_input,
             window,
@@ -122,7 +105,6 @@ impl TraversePanel {
                             return;
                         }
                     }
-                    // Hosting stopped: a later start is followed afresh.
                     let _ = this.update(cx, |this, cx| {
                         this.status_events = None;
                         cx.notify();
@@ -159,8 +141,6 @@ impl TraversePanel {
             .collect()
     }
 
-    /// The setting as edited, or `None` while a self-hosted URL is not a
-    /// usable one.
     fn typed(&self, cx: &App) -> Option<TraverseSetting> {
         let sources = self
             .rows
@@ -214,7 +194,6 @@ impl TraversePanel {
         match self.typed(cx) {
             Some(traverse) if traverse != controller.local_settings().traverse => {
                 self.saved = traverse.clone();
-                // The hosting switch that shows a failure is on another page.
                 if let Err(error) = apply_hosting_settings(traverse, name, cx) {
                     window.push_notification(Notification::error(error), cx);
                 }
@@ -224,7 +203,6 @@ impl TraversePanel {
         cx.notify();
     }
 
-    /// A source's switch applies at once.
     fn set_enabled(
         &mut self,
         index: usize,
@@ -247,7 +225,6 @@ impl TraversePanel {
         self.apply(window, cx);
     }
 
-    /// Add the typed instance, enabled, and apply it at once.
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Ok(url)) = self.typed_addition(cx) else {
             return;
@@ -281,8 +258,6 @@ impl TraversePanel {
         let controller = cx.global::<RemoteController>();
         let (hosting, statuses) = (controller.is_hosting(), controller.traverse_status());
         self.follow_status(hosting, cx);
-        // A source keeps its key for as long as it is listed, whatever its
-        // place: a removed one folds away and the ones below move up.
         let sources: Vec<_> = self
             .rows
             .iter()
@@ -304,7 +279,6 @@ impl TraversePanel {
             cx,
             |key, (index, enabled, expanded, input, url), window, cx| {
                 let (index, enabled, expanded) = (*index, *enabled, *expanded);
-                // The status names a source as invitations do.
                 let status_key = match &url {
                     None => Some(tcode_client::pairing::TRAVERSE_OFFICIAL.to_owned()),
                     Some(Ok(url)) => Some(url.to_string()),
@@ -467,9 +441,6 @@ impl TraversePanel {
     }
 }
 
-/// A URL field followed by `rest`, the row's other controls: [`FIELD_WIDTH`]
-/// beside the labels, and what `rest` leaves of the row under them, its
-/// width gliding between the two when the window turns.
 fn url_controls(
     row: &crate::settings_rows::FlipRow,
     motion: &crate::motion::owned::Owned,
@@ -498,9 +469,6 @@ fn url_controls(
         .into_any_element()
 }
 
-/// The field holding a self-hosted instance's URL, which takes effect when it
-/// is left or Enter is pressed.
-/// One row per saved source.
 fn rows_for(
     traverse: &TraverseSetting,
     window: &mut Window,
@@ -549,9 +517,6 @@ fn manifest_word(state: TraverseManifestState) -> SharedString {
     .into()
 }
 
-/// A source's state at a glance: a fetched manifest is current, a cached or
-/// bundled one may be stale, a source without one offers nothing, and one
-/// not checked yet (or while not hosting) has no state.
 fn chip_style(state: Option<TraverseManifestState>, cx: &App) -> (SharedString, gpui::Hsla) {
     let (label, tone) = match state {
         Some(TraverseManifestState::Live) => {
@@ -576,8 +541,6 @@ fn chip_style(state: Option<TraverseManifestState>, cx: &App) -> (SharedString, 
     (label.into_owned().into(), tone)
 }
 
-/// The status of an enabled source's row: its state chip, and with a status
-/// to show, the disclosure that opens every relay and lookup under the row.
 fn status_chip(
     index: usize,
     key: &SharedString,
@@ -587,7 +550,6 @@ fn status_chip(
     cx: &mut Context<TraversePanel>,
 ) -> AnyElement {
     let (label, tone) = chip_style(status.map(|status| status.manifest.state), cx);
-    // A new state cross-fades from the chip that showed the last one.
     let chip = crate::motion::cross_fade(
         SharedString::from(format!("remote-traverse-state-{key}")),
         (label.clone(), tone),
@@ -600,8 +562,6 @@ fn status_chip(
                 .into_any_element()
         },
     );
-    // Once a status arrives the chip becomes a disclosure: its chevron
-    // widens in beside it.
     let disclosure = status.is_some();
     let turned = gpui_base::motion::transition(
         SharedString::from(format!("remote-traverse-chevron-{key}")),
@@ -656,7 +616,6 @@ fn status_chip(
     }
 }
 
-/// The region the manifest gives a relay, else what tells its URL apart.
 fn relay_name(relay: &TraverseRelayStatus) -> String {
     relay
         .region
@@ -665,7 +624,6 @@ fn relay_name(relay: &TraverseRelayStatus) -> String {
         .unwrap_or_else(|| relay.url.clone())
 }
 
-/// Every relay with its latency, and every lookup with its last check.
 fn status_detail(
     source: &SharedString,
     status: &TraverseSourceStatus,
@@ -697,9 +655,6 @@ fn status_detail(
             )
             .child(value)
     };
-    // A failure folds in under its line when a poll reports one, and out
-    // once one clears it. It rides with its line and carries its own gap,
-    // so it takes that gap with it.
     let gap = cx.theme().tokens.spacing.sm;
     let error = |id: SharedString, text: Option<&str>, window: &mut Window, cx: &mut App| {
         crate::motion::shown(id, text.map(str::to_owned), SHOW, window, cx).map(|shown| {
@@ -731,9 +686,6 @@ fn status_detail(
         window,
         cx,
     );
-    // A relay or a lookup the service adds or drops folds in or out where
-    // it is; each carries the gap above it, and a heading folds with the
-    // first of its kind and the last.
     let column = crate::material::card(cx)
         .w_full()
         .gap_0()

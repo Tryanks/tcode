@@ -5,14 +5,10 @@ use tcode_protocol::{AccountDiskUsage, DiskUsage, ProviderDiskUsage};
 
 use crate::thread_export::format_size;
 
-/// The height of the bar sharing out Tcode's total.
 const BAR_HEIGHT: f32 = 6.;
-/// The diameter of a legend's colour key.
 const KEY: f32 = 8.;
 
 impl SettingsPage {
-    /// What the host's data and its providers' take on its disk: Tcode's own
-    /// total shared out by part, then each provider's.
     pub(super) fn disk_usage_groups(
         &self,
         window: &mut Window,
@@ -130,8 +126,6 @@ impl SettingsPage {
             )
     }
 
-    /// Tcode's data directory: its total, a bar sharing it out by part, and
-    /// a legend keying the bar.
     fn tcode_usage(&self, usage: &DiskUsage, compact: bool, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let tcode = &usage.tcode;
@@ -162,8 +156,6 @@ impl SettingsPage {
             ),
         ];
         let total = tcode.total();
-        // gpui-base's progress primitives draw one indicator on a track; a
-        // bar sharing a whole among several parts lays one per part along it.
         let height = px(BAR_HEIGHT);
         let bar =
             gpui_base::ProgressTrack::new()
@@ -218,8 +210,6 @@ impl SettingsPage {
             .into_any_element()
     }
 
-    /// One provider's directories as they are; it unfolds into its accounts
-    /// when it has several, else into its account's largest entries.
     fn provider_usage(
         &self,
         provider: &ProviderDiskUsage,
@@ -347,7 +337,6 @@ impl SettingsPage {
     }
 }
 
-/// An account's largest entries, and what the rest of it takes.
 fn parts(account: &AccountDiskUsage) -> Vec<(SharedString, Option<String>, u64)> {
     let mut lines: Vec<_> = account
         .parts

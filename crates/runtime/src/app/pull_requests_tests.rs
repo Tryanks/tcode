@@ -2,10 +2,6 @@ use super::*;
 use crate::app::test_support::*;
 use tcode_protocol::Command;
 
-/// The linking instructions reach the provider at launch, for its own instruction channel; no
-/// turn carries them, so the stored user turn is the user's text alone, and what the agent sees
-/// holds the delivered text verbatim under that channel. A provider that took none of Tcode's MCP
-/// servers is shown the tools as offered, with no instructions.
 #[test]
 fn instructions_reach_the_provider_at_launch_and_no_turn_carries_them() {
     use tcode_protocol::{InjectedChannel, InjectedInstructions};
@@ -124,8 +120,6 @@ fn instructions_reach_the_provider_at_launch_and_no_turn_carries_them() {
     assert!(!tools.tools.is_empty());
 }
 
-/// pi declares a server's tools without its instructions, so a pi thread is launched with them
-/// beside the linking instructions.
 #[test]
 fn a_provider_that_keeps_server_instructions_from_its_model_is_given_them() {
     let store = TestStore::new("tcode-pr-server-instructions");
@@ -203,9 +197,7 @@ fn the_agent_tools_are_disclosed_before_the_first_turn_and_follow_their_setting(
     let host = crate::pipe::spawn_host((*store).clone(), services).unwrap();
     let link = host.link();
     let events = crate::pipe::p4b_tests::observed_events(&link);
-    // The tools each thread's latest status discloses; `None` for a status that shows none.
     let mut disclosed_tools: HashMap<String, Option<Vec<(String, String)>>> = HashMap::new();
-    // What thread `id` discloses, once that is without the tool `withdrawn`.
     let mut disclosed_once = |id: &str, withdrawn: Option<&(String, String)>| loop {
         if let Some(tools) = disclosed_tools.get(id)
             && !withdrawn.is_some_and(|tool| tools.as_deref().unwrap_or_default().contains(tool))
@@ -236,7 +228,6 @@ fn the_agent_tools_are_disclosed_before_the_first_turn_and_follow_their_setting(
         assert!(tools.contains(&visualize));
     }
 
-    // The servers a provider started for the thread is given, by name.
     let given = |id: &str| {
         link.command_blocking(Command::SendTurn {
             session_id: id.to_owned(),
@@ -270,8 +261,6 @@ fn the_agent_tools_are_disclosed_before_the_first_turn_and_follow_their_setting(
     host.shutdown_blocking().unwrap();
 }
 
-/// The tools a thread was registered with keep the hosts they named, so what the agent sees
-/// matches what it has when a host is added mid-thread; a later thread names the new host.
 #[test]
 fn a_threads_tools_keep_the_hosts_they_were_registered_with() {
     let store = TestStore::new("tcode-pr-tools-hosts");

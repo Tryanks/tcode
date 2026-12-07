@@ -1,5 +1,3 @@
-//! The read side of a linked pull request, as the pull request host answers it.
-
 use agent::FileChangeKind;
 use serde::{Deserialize, Serialize};
 use tcode_core::{
@@ -7,12 +5,8 @@ use tcode_core::{
     session::ReviewSide,
 };
 
-/// No image past this fits one network line in base64, four bytes for every three; the bound
-/// of one answer is [`max_pull_request_media_bytes`].
 pub const MAX_PULL_REQUEST_MEDIA_BYTES: usize = crate::MAX_LINE_BYTES / 4 * 3;
 
-/// The largest image whose answer fits one network line beside its id, `mime`, `validator` and
-/// expiry; past it the host stops reading.
 pub fn max_pull_request_media_bytes(mime: &str, validator: Option<&str>) -> usize {
     let empty = crate::HostMessage::QueryResult {
         id: u64::MAX,
@@ -30,7 +24,6 @@ pub fn max_pull_request_media_bytes(mime: &str, validator: Option<&str>) -> usiz
     crate::MAX_LINE_BYTES.saturating_sub(envelope) / 4 * 3
 }
 
-/// One read of a pull request linked to the named thread.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum PullRequestRead {
@@ -38,7 +31,6 @@ pub enum PullRequestRead {
     Files {
         cursor: Option<String>,
     },
-    /// A file's text at an immutable revision, read when its diff is expanded.
     FileText {
         revision: String,
         path: String,
@@ -50,22 +42,15 @@ pub enum PullRequestRead {
         after: String,
     },
     ViewedFiles,
-    /// An image URL from the pull request's conversation or an author's avatar; the host decides
-    /// whether it reads it. `validator` is the one a previous answer carried, to revalidate a
-    /// cached copy.
     Media {
         url: String,
         validator: Option<String>,
     },
-    /// The repository's labels, with the ones on the pull request marked.
     LabelCandidates,
     /// Whoever the pull request may be sent to for review, with current requests marked. The
     /// organization's teams are not listed: that needs `read:org`, which a token need not carry.
     ReviewerCandidates,
-    /// What merging, updating the branch and the other lifecycle actions would meet now.
     ActionState,
-    /// The native stack the pull request is a layer of, as GitHub has it now, for a merge or,
-    /// with `rebase`, a rebase of the stack.
     StackState {
         rebase: bool,
     },
@@ -73,45 +58,32 @@ pub enum PullRequestRead {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestFiles {
-    /// The commits the changed files are read between.
     pub base: String,
     pub head: String,
     pub files: Vec<PullRequestFile>,
-    /// The host refused or cut the whole diff and pages its changed files instead: where the
-    /// next page starts, opaque to the client.
     pub next_cursor: Option<String>,
     /// Every changed file has been listed once the pages before this one were read too.
     pub complete: bool,
-    /// The host's count of changed files, which a listing may fall short of; `None` where the
-    /// host gave none.
     pub changed_files: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestFile {
-    /// Repository-relative.
     pub path: String,
     pub previous_path: Option<String>,
     pub kind: FileChangeKind,
-    /// Lines added and removed; `None` when the host gave no count and the
-    /// patch it gave has none, such as a binary or oversized file.
     pub additions: Option<u64>,
     pub deletions: Option<u64>,
     pub patch: PullRequestPatch,
-    /// The file's page on the host: at the head, or at the base for a deleted file.
     pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum PullRequestPatch {
-    /// Unified hunks from the first `@@`; empty for a rename or mode change alone.
     Hunks(String),
     Binary,
-    /// GitHub withheld the hunks of a file too large to show.
     Oversized,
-    /// GitHub listed the file without hunks or counts: binary, or past its own diff limits,
-    /// which the files listing does not tell apart.
     Withheld,
 }
 
@@ -121,7 +93,6 @@ pub enum PullRequestFileText {
     Text(String),
     Binary,
     Oversized,
-    /// The file does not exist at that revision.
     Missing,
 }
 
@@ -177,21 +148,17 @@ pub enum PullRequestReviewState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestComment {
     pub id: String,
-    /// Absent for a deleted account.
     pub author: Option<PullRequestActor>,
     pub body: String,
     pub created_at: String,
     pub edited_at: Option<String>,
     pub url: Option<String>,
-    /// Set for a review's own body.
     pub review_state: Option<PullRequestReviewState>,
     pub reactions: Vec<PullRequestReaction>,
-    /// GitHub lets the signed-in account change its text: its own, or a maintainer's right.
     pub viewer_can_update: bool,
     pub viewer_can_react: bool,
 }
 
-/// Where a review thread was left: lines of one side of a file at one commit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestReviewAnchor {
     pub revision: String,
@@ -206,66 +173,43 @@ pub struct PullRequestReviewThread {
     pub id: String,
     pub path: String,
     pub resolved: bool,
-    /// The head moved past the lines; `anchor` then names the lines as first commented on.
     pub outdated: bool,
-    /// Absent for a comment on a whole file.
     pub anchor: Option<PullRequestReviewAnchor>,
-    /// The last lines of the hunk the thread was left on, without its `@@` header.
     pub diff_hunk: Option<String>,
     pub comments: Vec<PullRequestComment>,
     pub total_comments: u64,
-    /// Where [`PullRequestRead::ThreadReplies`] carries on, while replies remain unread.
     pub replies_after: Option<String>,
     pub viewer_can_reply: bool,
-    /// Whether the signed-in account may resolve it, or unresolve it once resolved.
     pub viewer_can_resolve: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestConversation {
     pub description: PullRequestComment,
-    /// Issue comments and review bodies, oldest first.
     pub comments: Vec<PullRequestComment>,
     pub threads: Vec<PullRequestReviewThread>,
-    /// False when a list ran past the pages the host reads.
     pub complete: bool,
-    /// Opaque, and different for each GitHub account the host reads as: a client keys the
-    /// media this conversation shows by it, so no copy outlives an account change.
     pub account: String,
     pub permissions: PullRequestPermissions,
     pub labels: Vec<PullRequestLabel>,
-    /// Requested reviewers first, then whoever reviewed without a request outstanding.
     pub reviewers: Vec<PullRequestReviewerState>,
     pub capabilities: PullRequestCapabilities,
 }
 
-/// What the host offers at all, whoever reads it: an action it lacks is not offered, rather
-/// than shown as one the account may not take. What the account may do travels apart, in
-/// [`PullRequestPermissions`] and on each comment and thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestCapabilities {
-    /// Replies to review threads.
     pub reply: bool,
-    /// Resolving and unresolving review threads.
     pub resolve: bool,
     pub reactions: bool,
-    /// Labels on pull requests.
     pub labels: bool,
-    /// The request-changes review verdict.
     pub request_changes: bool,
-    /// Marking a pull request ready for review and converting it to a draft.
     pub draft: bool,
     pub reopen: bool,
     pub auto_merge: bool,
-    /// Bringing the base into the head on the host.
     pub update_branch: bool,
-    /// Bringing the base in by a merge commit; without it an update is a rebase.
     pub update_merge: bool,
-    /// Opening a pull request that reverses a merged one.
     pub revert: bool,
-    /// The host keeps the account's viewed marks; without them Tcode keeps the marks.
     pub host_viewed_marks: bool,
-    /// A merge takes the commit message Tcode sends, such as one without agents' credits.
     pub merge_message: bool,
 }
 impl PullRequestCapabilities {
@@ -286,11 +230,8 @@ impl PullRequestCapabilities {
     };
 }
 
-/// What the signed-in account may do to the pull request, as the host grants it. Per-comment and
-/// per-thread rights travel on the comment and thread.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestPermissions {
-    /// Edit the title and description.
     pub update: bool,
     /// Empty when the account may not review; the author may only comment.
     pub verdicts: Vec<PullRequestReviewVerdict>,
@@ -300,10 +241,8 @@ pub struct PullRequestPermissions {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestLabel {
-    /// The host's id for the label, which a write names it by; opaque to the client.
     pub id: String,
     pub name: String,
-    /// Hex without the `#`.
     pub color: Option<String>,
     pub description: Option<String>,
 }
@@ -312,7 +251,6 @@ pub struct PullRequestLabel {
 pub struct PullRequestReviewerState {
     pub reviewer: PullRequestReviewer,
     pub avatar_url: Option<String>,
-    /// `None` while a review is requested and not yet given.
     pub verdict: Option<PullRequestReviewState>,
 }
 
@@ -331,7 +269,6 @@ pub enum PullRequestViewedState {
     Dismissed,
 }
 
-/// The signed-in account's viewed marks. A path missing from an incomplete list is unknown.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestViewedFiles {
     pub files: Vec<(String, PullRequestViewedState)>,
@@ -349,30 +286,28 @@ pub enum PullRequestMedia {
         /// Unix seconds after which a cached copy is read again.
         expires_at: u64,
     },
-    /// The copy behind the request's validator is still current.
-    NotModified { expires_at: u64 },
+    NotModified {
+        expires_at: u64,
+    },
     /// Video and audio open in the browser until a range-capable read exists.
-    External { mime: String },
-    /// Not media on GitHub's own hosts: the client draws it by its URL, as a browser would.
+    External {
+        mime: String,
+    },
     Unsupported,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestLabelCandidate {
-    /// The host's id for the label, which a write names it by; opaque to the client.
     pub id: String,
     pub name: String,
-    /// Hex without the `#`.
     pub color: Option<String>,
     pub description: Option<String>,
     pub applied: bool,
 }
 
-/// Labels on the pull request lead, including any the repository no longer lists.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestLabelCandidates {
     pub labels: Vec<PullRequestLabelCandidate>,
-    /// False when the repository has more labels than one page.
     pub complete: bool,
 }
 
@@ -380,15 +315,12 @@ pub struct PullRequestLabelCandidates {
 #[serde(rename_all = "snake_case")]
 pub enum PullRequestReviewerKind {
     User,
-    /// Named by its slug.
     Team,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestReviewer {
-    /// The host's id for the reviewer, which a write names them by; opaque to the client.
     pub id: String,
-    /// As the host shows the reviewer.
     pub login: String,
     pub kind: PullRequestReviewerKind,
 }
@@ -401,29 +333,20 @@ pub struct PullRequestReviewerCandidate {
     pub requested: bool,
 }
 
-/// Current requests lead, even for someone GitHub no longer counts assignable; the author is
-/// left out, since GitHub refuses to ask them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestReviewerCandidates {
     pub reviewers: Vec<PullRequestReviewerCandidate>,
-    /// False when the repository has more assignable people than one page.
     pub complete: bool,
 }
 
-/// GitHub's merge state status: what merging now would meet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PullRequestMergeState {
     Clean,
-    /// Mergeable, with checks that are not passing.
     Unstable,
-    /// Mergeable, with pre-receive hooks to pass.
     HasHooks,
-    /// Requirements such as reviews or checks are not met.
     Blocked,
-    /// The branch protection requires the head to be up to date with the base.
     Behind,
-    /// Conflicts with the base.
     Dirty,
     Draft,
     Unknown,
@@ -436,27 +359,20 @@ pub struct PullRequestActionState {
     /// The head a branch update or a merge must still find.
     pub head: String,
     pub merge_state: PullRequestMergeState,
-    /// Commits on the base the head does not have; `None` when GitHub could not compare them.
     pub behind_by: Option<u64>,
     pub merge_queue: bool,
     /// The repository's enabled methods, in GitHub's order.
     pub merge_methods: Vec<PullRequestMergeMethod>,
-    /// The repository allows auto-merge.
     pub auto_merge_allowed: bool,
-    /// The method auto-merge is armed with.
     pub auto_merge: Option<PullRequestMergeMethod>,
     pub queued: bool,
-    /// Where in the merge queue, when GitHub says.
     pub queue_position: Option<u32>,
     /// Failing checks of the head by name; a list cut short names only the first page's.
     pub failing_checks: Vec<String>,
     pub pending_checks: u32,
-    /// Mark ready, convert to draft, close and reopen.
     pub can_update: bool,
     pub can_update_branch: bool,
-    /// Merge, auto-merge and revert.
     pub can_merge: bool,
-    /// The host's, as the conversation carries them, for the lifecycle actions read from here.
     pub capabilities: PullRequestCapabilities,
 }
 
@@ -465,7 +381,6 @@ pub struct PullRequestActionState {
 pub struct PullRequestStackActionState {
     pub stack: u64,
     pub base: String,
-    /// Bottom to top.
     pub layers: Vec<PullRequestStackLayerState>,
     /// The repository's enabled methods, in GitHub's order.
     pub merge_methods: Vec<PullRequestMergeMethod>,
@@ -481,7 +396,6 @@ pub struct PullRequestStackLayerState {
     pub number: u64,
     pub title: String,
     pub head_branch: String,
-    /// `None` when GitHub gave no head, which no stack write goes ahead without.
     pub head: Option<String>,
     pub state: PullRequestState,
     pub draft: bool,
@@ -493,12 +407,10 @@ pub struct PullRequestStackLayerState {
 #[serde(rename_all = "snake_case")]
 pub enum PullRequestStackPushAccess {
     Write,
-    /// A fork's branch that allows maintainers to push.
     MaintainerCanModify,
     Denied,
 }
 
-/// The head a stack write was confirmed at, for one layer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestStackHead {
     pub number: u64,
@@ -520,7 +432,6 @@ pub enum PullRequestReadResponse {
     StackState(PullRequestStackActionState),
 }
 
-/// The answer of one kind, `None` for an answer of another.
 macro_rules! answers {
     ($($method:ident: $variant:ident($answer:ty)),* $(,)?) => {
         impl PullRequestReadResponse {
@@ -561,8 +472,6 @@ pub enum PullRequestAction {
     Comment {
         body: String,
     },
-    /// Sends the thread's review draft of the pull request in one submission. `head` is the
-    /// commit the reviewer read; a pull request whose head has moved since keeps the draft.
     SubmitReview {
         verdict: PullRequestReviewVerdict,
         head: String,
@@ -575,18 +484,15 @@ pub enum PullRequestAction {
         thread_id: String,
         resolved: bool,
     },
-    /// `subject_id` names the pull request itself, a comment or a review.
     React {
         subject_id: String,
         content: PullRequestReactionContent,
         reacted: bool,
     },
-    /// An issue comment or a review comment.
     EditComment {
         comment_id: String,
         body: String,
     },
-    /// A field left `None` is not sent, so GitHub keeps its text.
     Edit {
         title: Option<String>,
         body: Option<String>,
@@ -597,7 +503,6 @@ pub enum PullRequestAction {
         add: Vec<String>,
         remove: Vec<String>,
     },
-    /// The additions in one request, then the removals in another.
     SetReviewers {
         add: Vec<PullRequestReviewer>,
         remove: Vec<PullRequestReviewer>,
@@ -606,7 +511,6 @@ pub enum PullRequestAction {
     ConvertToDraft,
     Close,
     Reopen,
-    /// Opens a pull request that reverses this merged one, linked to the thread.
     Revert,
     /// Brings the base into the head on GitHub, by a merge commit unless `rebase`. `head` is the
     /// commit the user saw; a moved head sends nothing.
@@ -643,28 +547,20 @@ pub enum PullRequestAction {
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum PullRequestActionResult {
     Applied,
-    /// Nothing was written.
     Rejected(PullRequestRejection),
-    /// A write of several requests stopped: `applied` went through, `failure` is what became of
-    /// the first of `unapplied`, and the rest were not sent.
     Partial {
         applied: Vec<String>,
         unapplied: Vec<String>,
         failure: Box<PullRequestActionResult>,
     },
-    /// The write was sent and no answer says whether GitHub applied it.
     Uncertain,
-    /// The branch already had the base; nothing was sent.
     UpToDate,
-    /// The merge queue took the pull request; it is not merged yet.
     Queued {
         position: Option<u32>,
     },
-    /// GitHub merges the pull request with `method` once its requirements pass.
     AutoMergeEnabled {
         method: PullRequestMergeMethod,
     },
-    /// A new pull request was opened, and linked to the thread.
     Opened {
         number: u64,
         url: String,
@@ -675,21 +571,14 @@ pub enum PullRequestActionResult {
         id: String,
         adopted: bool,
     },
-    /// Operation `id` was still pending when the host stopped following it; it was not
-    /// submitted again.
     MergeUnconfirmed {
         id: String,
     },
-    /// The host started rebasing and finishes it on its own: for a stack its progress is the
-    /// stack's operation; one pull request's rebase is not followed.
     RebaseStarted,
-    /// Every layer was rebased: `pushed` were force-pushed, `current` needed nothing.
     Rebased {
         pushed: Vec<u64>,
         current: Vec<u64>,
     },
-    /// The rebase stopped at `failed`: `pushed` stay rebased on GitHub, `untouched` above it
-    /// were not changed.
     RebaseStopped {
         pushed: Vec<u64>,
         failed: u64,
@@ -701,13 +590,10 @@ pub enum PullRequestActionResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum PullRequestRejection {
-    /// The pull request's head is `head`, not the commit the review was written against.
     StaleHead {
         head: String,
     },
-    /// The named comment, review or thread belongs to another pull request.
     ForeignSubject,
-    /// A review with nothing in it, an empty comment, or a subject of the wrong kind.
     Invalid,
     NoCredential,
     HostDisabled,
@@ -715,19 +601,13 @@ pub enum PullRequestRejection {
         retry_at: u64,
     },
     NotFound,
-    /// GitHub refused the write, in its own words.
     Refused {
         messages: Vec<String>,
     },
-    /// A read the write needed failed, so it was not sent.
     Failed,
-    /// The host offers no such action.
     Unsupported,
-    /// Whether the pull request is in a native stack is not known yet.
     StackUnknown,
-    /// The stack's number or its layers are not what the write was confirmed against.
     StackChanged,
-    /// Layer `number`'s head is `actual`, not the `expected` one the write was confirmed at.
     LayerChanged {
         number: u64,
         expected: String,
@@ -740,15 +620,11 @@ pub enum PullRequestRejection {
     LayerDraft {
         number: u64,
     },
-    /// The account may not push to these layers' branches.
     NoPushAccess {
         numbers: Vec<u64>,
     },
-    /// A write to the stack is already running or unconfirmed on the host.
     OperationRunning,
-    /// GitHub reports a merge of the stack already running without naming it.
     MergeRunning,
-    /// The host's Git has no name or email to commit rebased layers with.
     NoGitIdentity,
     /// Stack writes go only from a pull request the thread links.
     NotLinked,

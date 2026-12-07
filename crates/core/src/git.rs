@@ -9,11 +9,6 @@ use std::collections::HashSet;
 
 use agent::FileChange;
 
-/// Collapse structured file-change operations into one change per path.
-///
-/// Providers without a canonical turn diff use this as a partial summary.
-/// Concatenating fragments preserves every reported operation, but overlapping
-/// edits can make the resulting line statistics non-net.
 pub fn merge_file_changes_by_path<'a>(
     changes: impl IntoIterator<Item = &'a FileChange>,
 ) -> Vec<FileChange> {
@@ -35,9 +30,6 @@ pub fn merge_file_changes_by_path<'a>(
     merged
 }
 
-/// One changed file in the working tree (staged and/or unstaged), with its
-/// combined line delta (0/0 where git counts no lines: untracked and binary
-/// files).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GitFileEntry {
     pub path: String,
@@ -45,21 +37,14 @@ pub struct GitFileEntry {
     pub deletions: u32,
 }
 
-/// A snapshot of the repository state needed by the adaptive quick-action
-/// button.
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct GitStatus {
-    /// `cwd` is inside a git working tree.
     pub is_repo: bool,
-    /// `HEAD` resolves to a commit (false for a fresh `git init` with no commit).
     pub has_commits: bool,
-    /// Detached HEAD (no current branch).
     pub detached: bool,
-    /// Current branch name (`None` when detached / no branch).
     pub branch: Option<String>,
     /// The branch is the one `origin/HEAD` names; false when it names none.
     pub is_default_branch: bool,
-    /// The working tree has staged or unstaged changes (or untracked files).
     pub has_working_tree_changes: bool,
     /// An `origin` remote is configured.
     pub has_origin_remote: bool,
@@ -69,9 +54,7 @@ pub struct GitStatus {
     pub ahead: u32,
     /// Commits behind upstream.
     pub behind: u32,
-    /// Changed files (for the commit dialog list).
     pub changed_files: Vec<GitFileEntry>,
-    /// The GitHub repository a bare pull request number refers to, resolved as gh does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github_repository: Option<String>,
 }
@@ -84,30 +67,23 @@ impl GitStatus {
     }
 }
 
-/// An executable git operation behind the quick-action button / dropdown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GitAction {
-    /// Open the commit dialog, then `git commit` the selected files.
     Commit,
-    /// Open the commit dialog, then commit and `git push`.
     CommitPush,
-    /// `git push` existing local commits.
     Push,
     /// `git pull --ff-only`.
     Pull,
     /// `git push -u origin <branch>` (set upstream for a branch that has none).
     PublishBranch,
-    /// `git init` in a non-repo cwd.
     InitializeGit,
 }
 
 impl GitAction {
-    /// Whether triggering this action opens the commit dialog first.
     pub fn opens_commit_dialog(self) -> bool {
         matches!(self, GitAction::Commit | GitAction::CommitPush)
     }
 
-    /// Whether it reaches the remote, under the machine's own credentials.
     pub fn remote(self) -> bool {
         matches!(
             self,
@@ -130,9 +106,6 @@ pub enum GitHint {
     NoAhead,
 }
 
-/// The resolved state of the adaptive quick-action button. `action` is `None`
-/// when the button is a disabled status hint; `label` remains the semantic
-/// action whose label the disabled button displays.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuickAction {
     pub action: Option<GitAction>,
@@ -190,7 +163,6 @@ pub fn quick_action(status: &GitStatus, is_busy: bool) -> QuickAction {
         }
         return QuickAction::run(GitAction::Commit);
     }
-    // Clean working tree.
     if !status.has_upstream {
         if status.has_origin_remote && status.branch.is_some() {
             return QuickAction::run(GitAction::PublishBranch);
@@ -209,7 +181,6 @@ pub fn quick_action(status: &GitStatus, is_busy: bool) -> QuickAction {
     QuickAction::hint(GitAction::Commit, GitHint::UpToDate)
 }
 
-/// One entry of the quick-action dropdown (the applicable subset for `status`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuItem {
     pub action: GitAction,
@@ -235,8 +206,6 @@ pub fn local_controls(status: &GitStatus, is_busy: bool) -> (QuickAction, Vec<Me
     (quick, items)
 }
 
-/// Build the quick-action dropdown items for `status`. Offers the actions that
-/// make sense for the repository shape and gives disabled actions a reason.
 pub fn menu_items(status: &GitStatus, is_busy: bool) -> Vec<MenuItem> {
     if !status.is_repo {
         return vec![MenuItem {
@@ -338,15 +307,11 @@ pub fn included_paths(all: &[GitFileEntry], excluded: &HashSet<String>) -> Optio
     )
 }
 
-/// Sanitize an arbitrary string into a lowercase git ref fragment: strip
-/// quotes, collapse separators, and cap at 48 chars. Falls back to `"update"`
-/// when empty.
 pub fn sanitize_branch_fragment(raw: &str) -> String {
     let is_valid =
         |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '/' | '_' | '-');
     let is_edge_trim = |c: char| matches!(c, '.' | '/' | '_' | '-' | ' ' | '\t' | '\n' | '\r');
 
-    // Trim, lowercase, drop quotes, then trim separator-ish edges.
     let lowered: String = raw
         .trim()
         .to_lowercase()
@@ -355,7 +320,6 @@ pub fn sanitize_branch_fragment(raw: &str) -> String {
         .collect();
     let normalized = lowered.trim_matches(is_edge_trim);
 
-    // Replace runs of invalid chars with a single '-'.
     let mut out = String::with_capacity(normalized.len());
     let mut in_invalid_run = false;
     for ch in normalized.chars() {
@@ -368,7 +332,6 @@ pub fn sanitize_branch_fragment(raw: &str) -> String {
         }
     }
 
-    // Collapse runs of '/' and of '-'; underscores are preserved.
     let mut collapsed = String::with_capacity(out.len());
     let mut prev: Option<char> = None;
     for ch in out.chars() {
@@ -389,13 +352,10 @@ pub fn sanitize_branch_fragment(raw: &str) -> String {
     }
 }
 
-/// The feature-branch name for the default-branch safeguard "create a feature
-/// branch" path: `tcode/<slug>` derived from the commit subject.
 pub fn feature_branch_name(subject: &str) -> String {
     format!("tcode/{}", sanitize_branch_fragment(subject))
 }
 
-/// Maximum UTF-8 bytes of patch content included in a commit-message prompt.
 const COMMIT_PATCH_MAX: usize = 8_000;
 
 /// Build the plain-text prompt for the headless commit-message generation
@@ -469,7 +429,6 @@ pub fn parse_status(
         } else if !line.starts_with('#') {
             has_working_tree_changes = true;
             paths.extend(parse_porcelain_path(line));
-            // Under `-z` a renamed or copied entry's origPath is the next record.
             if line.starts_with("2 ") {
                 records.next();
             }
@@ -514,7 +473,6 @@ pub fn parse_status(
     }
 }
 
-/// Parse `+A -B` from a `# branch.ab` value.
 fn parse_branch_ab(value: &str) -> (u32, u32) {
     let mut ahead = 0;
     let mut behind = 0;
@@ -846,7 +804,6 @@ mod tests {
             sanitize_branch_fragment("Add: Feature!! Foo"),
             "add-feature-foo"
         );
-        // Underscores are preserved; separator edges are trimmed.
         assert_eq!(
             sanitize_branch_fragment("  --Weird__Name--  "),
             "weird__name"

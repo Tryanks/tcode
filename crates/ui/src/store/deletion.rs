@@ -1,9 +1,6 @@
 use super::*;
 
 impl WorkspaceStore {
-    /// How many threads deleting `session_id` removes (the host deletes every
-    /// thread under it too), while the archived threads are held: archived
-    /// descendants are not in the index.
     pub fn held_deletion_count(&self, session_id: &str) -> Option<usize> {
         let archived = self.archived_replica.as_ref()?;
         Some(self.deletion_count(session_id, &archived.sessions))
@@ -101,7 +98,6 @@ impl WorkspaceStore {
                 &archived.worktree_shared,
             )
         };
-        // Worktrees it owns elsewhere are checked for other users when it is deleted.
         (!shared.contains(session_id))
             .then(|| meta.worktree.clone())
             .flatten()

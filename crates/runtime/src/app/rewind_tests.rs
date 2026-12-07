@@ -30,7 +30,6 @@ fn acked(
 }
 use crate::app::{Runtime, scripted_provider};
 
-/// A thread of `provider`, installed and selected.
 fn install(
     state: &mut AppState,
     provider: ProviderKind,
@@ -56,7 +55,6 @@ fn install(
         .insert(session.meta.id.clone(), session);
 }
 
-/// Two turns its harness checkpointed, as the provider reports them.
 fn checkpoint_two_turns(state: &mut AppState, cx: &mut HostCx) {
     for index in 1..=2 {
         for event in [
@@ -81,7 +79,6 @@ fn checkpoint_two_turns(state: &mut AppState, cx: &mut HostCx) {
     }
 }
 
-/// The command as a client sends it.
 fn rewind_command(client_id: &str) -> Command {
     serde_json::from_value(json!({
         "type": "rewind_turn",
@@ -197,11 +194,6 @@ fn a_cold_rewind_answers_the_client_that_asked_and_lets_the_provider_go() {
     ));
 }
 
-/// A rewind the harness refuses is written into the thread and changes
-/// nothing else; a message sent while a rewind is made waits for it and goes
-/// to the conversation it leaves; and a client that saw another restore
-/// point at a turn index the cut reused is refused rather than rewinding the
-/// prompt that took its place.
 #[test]
 fn a_send_waits_for_the_rewind_and_a_stale_target_or_refusal_changes_nothing() {
     let cx = &mut TestAppContext::default();
@@ -281,8 +273,6 @@ fn a_send_waits_for_the_rewind_and_a_stale_target_or_refusal_changes_nothing() {
     ));
     assert!(!status(&state).queue_held);
 
-    // The cut reused turn 1 for what follows; a client still showing the old
-    // prompt there names its restore point and is refused.
     state.update(cx, |state, cx| {
         state.record_event(
             "rewound-thread",
@@ -312,8 +302,6 @@ fn a_send_waits_for_the_rewind_and_a_stale_target_or_refusal_changes_nothing() {
     assert!(next_command(&commands).is_err());
 }
 
-/// A fork's harness session is a new one, so none of the restore points it
-/// copied from its parent's log is offered in it.
 #[test]
 fn a_fork_offers_none_of_its_parents_restore_points() {
     let cx = &mut TestAppContext::default();
@@ -344,8 +332,6 @@ fn a_fork_offers_none_of_its_parents_restore_points() {
             .find(|(id, _)| *id != "rewound-thread")
             .map(|(_, fork)| &fork.timeline)
     }
-    // The fork opens empty and carries the turns once its log, read off the
-    // host, is folded.
     cx.run_until(|state| fork(state).is_some_and(|fork| !fork.turns.is_empty()));
     cx.run_until_parked();
     state.read(|state| {
@@ -359,8 +345,6 @@ fn a_fork_offers_none_of_its_parents_restore_points() {
     });
 }
 
-/// `tcode_control`'s rewind answers with what the harness did, once it has
-/// done it, not with the request alone.
 #[test]
 fn a_control_rewind_answers_with_the_harness_outcome() {
     let cx = &mut TestAppContext::default();
@@ -407,15 +391,11 @@ fn a_control_rewind_answers_with_the_harness_outcome() {
             cx,
         );
     });
-    // The answer goes out from a task off the host that waits for the harness's.
     let outcome = cx.run_until_recv(&answer).unwrap();
     assert_eq!(outcome["status"], "failed");
     assert_eq!(outcome["reason"], "turn_running");
 }
 
-/// Where the harness stops a running turn for a rewind, a rewind can be
-/// asked for while one runs; the message queued behind that turn is not sent
-/// when the turn stops, and waits for the user's next message.
 #[test]
 fn a_rewind_during_a_running_turn_keeps_the_queued_message_waiting() {
     let cx = &mut TestAppContext::default();
@@ -470,7 +450,6 @@ fn a_rewind_during_a_running_turn_keeps_the_queued_message_waiting() {
     assert!(status.queue_held);
     assert_eq!(status.queued_messages.len(), 1);
 
-    // The user's next message goes first, and the held one follows it.
     state.dispatch_command(
         cx,
         3,
@@ -601,8 +580,6 @@ fn a_history_window_never_begins_inside_turns_a_rewind_took_out() {
             ] {
                 state.record_event("rewound-thread", &event, cx);
             }
-            // The last turn is long: the baseline window reaches back into
-            // it, past the turn the rewind goes to.
             if index == 3 {
                 for line in 0..500 {
                     state.record_event(

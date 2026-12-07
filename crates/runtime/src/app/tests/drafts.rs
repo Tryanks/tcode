@@ -135,7 +135,6 @@ fn only_a_loaded_conversation_marks_a_thread_read() {
     state.update(cx, |state, _| {
         state.settings.last_visited.insert(id.clone(), 50);
     });
-    // Read through the index projection every client shows.
     let unread = |state: &TestEntity| {
         state.read(|state| state.index_snapshot().summary.activity[&id].unread)
     };
@@ -546,7 +545,6 @@ fn model_switch_restores_last_effort_used_with_that_model() {
         );
         fable.project_id = Some("project-target".into());
         fable.updated_at = 20;
-        // The same model last ran on another account, at an effort of its own.
         let mut other_account = sol.clone();
         other_account.profile_id = Some("second-account".into());
         other_account.updated_at = 15;
@@ -557,8 +555,6 @@ fn model_switch_restores_last_effort_used_with_that_model() {
         state.sessions = vec![sol, other_account, fable].into();
         state.start_draft("project-target".into(), PathBuf::from("/tmp/target"), cx);
 
-        // Switching the draft to a model brings back the effort it last ran at
-        // on that account, not the model's default.
         state.host.set_active_model(
             state.selected.as_deref().unwrap_or_default(),
             ProviderKind::Codex,
@@ -632,7 +628,6 @@ fn reopened_command_cache_seeds_a_draft_before_provider_start() {
     });
 }
 
-/// Settings → Harnesses binary and launch arguments reach the spawn options.
 #[test]
 fn provider_binary_and_launch_arguments_follow_the_selected_profile() {
     let mut settings = Settings::default();
@@ -723,8 +718,6 @@ fn third_party_profile_launches_in_parallel_with_builtin() {
             sensitive: true,
         },
     ];
-    // Every account of the harness gets its shared variables first; an
-    // account's own value of the same name wins.
     settings.provider_mut(ProviderKind::ClaudeCode).shared_env = vec![
         EnvVar {
             name: "SHARED".into(),
@@ -742,8 +735,6 @@ fn third_party_profile_launches_in_parallel_with_builtin() {
             sensitive: false,
         },
     ];
-    // A user "Klaude Kode" profile pointing at Kimi's Anthropic-compatible
-    // endpoint, with its own binary and (sensitive) key.
     settings.profiles.insert(
         "klaude-kode".into(),
         ProviderProfile {
@@ -796,8 +787,6 @@ fn third_party_profile_launches_in_parallel_with_builtin() {
         ("ANTHROPIC_MODEL".to_string(), "shared-model".to_string()),
     ];
 
-    // The profile's launch env carries the shared variables, then the Kimi
-    // endpoint + its own key, whose model wins over the shared one.
     let env = launch_env_for_profile(
         &state.settings,
         "klaude-kode",
@@ -810,7 +799,6 @@ fn third_party_profile_launches_in_parallel_with_builtin() {
         "ANTHROPIC_BASE_URL".to_string(),
         "https://api.kimi.com/coding/".to_string()
     )));
-    // The child takes the last value a name is given.
     assert_eq!(
         LaunchEnv {
             env: env.clone(),
@@ -821,7 +809,6 @@ fn third_party_profile_launches_in_parallel_with_builtin() {
     );
     assert!(env.contains(&("ANTHROPIC_API_KEY".to_string(), "sk-kimi".to_string())));
 
-    // The built-in profile is untouched: official key, no third-party URL.
     let builtin_profile_id = Settings::builtin_profile_id(ProviderKind::ClaudeCode);
     let builtin = launch_env_for_profile(
         &state.settings,
@@ -854,8 +841,6 @@ fn third_party_profile_launches_in_parallel_with_builtin() {
     );
     assert!(!builtin.iter().any(|(k, _)| k == "ANTHROPIC_BASE_URL"));
 
-    // A session bound to the profile resolves the profile's env + binary,
-    // while its protocol stays ClaudeCode.
     let mut meta = SessionMeta::new(
         ProviderKind::ClaudeCode,
         PathBuf::from("/x"),

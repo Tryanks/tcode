@@ -146,7 +146,6 @@ impl SpaceHost {
         }
     }
 
-    /// Answer the provider's next `SendTurn` and start the turn it carries.
     fn start_next_turn(&mut self, turn_id: &str) -> String {
         let SessionCommand::SendTurn {
             delivery_id, text, ..
@@ -490,7 +489,6 @@ fn space_refuses_foreign_sessions_paths_terminals_and_host_subscriptions() {
             parent: None,
         },
         Command::StartScratchDraft,
-        // Read marks are the host owner's: a member's reading leaves them as they are.
         Command::MarkSessionUnread {
             session_id: "a".into(),
         },
@@ -498,7 +496,6 @@ fn space_refuses_foreign_sessions_paths_terminals_and_host_subscriptions() {
             session_id: "a".into(),
             through: u64::MAX,
         },
-        // Preview is a full device's: a member may not render even its own thread's.
         Command::ShowPreviewHere {
             session_id: "a".into(),
             client_id: "member-device".into(),
@@ -533,14 +530,12 @@ fn space_refuses_foreign_sessions_paths_terminals_and_host_subscriptions() {
         Topic::PreviewSession {
             session_id: "a".into(),
         },
-        // The host machine's processes are a full device's to see.
         Topic::DevServers {
             session_id: "a".into(),
         },
         Topic::ExternalImport {
             project_id: host.a.id.clone(),
         },
-        // The machine's storage is a full device's to watch.
         Topic::StorageMigration,
         Topic::DiskUsage,
         Topic::SpaceIndex {
@@ -908,8 +903,6 @@ fn refused_by_policy(reply: HostMessage) {
     }
 }
 
-/// What a space's policy withholds is refused as a member asks for it, and
-/// the same request inside the policy goes through.
 #[test]
 fn space_policy_refuses_what_it_withholds() {
     let mut host = SpaceHost::new();
@@ -1005,9 +998,6 @@ fn space_policy_refuses_what_it_withholds() {
     host.finish();
 }
 
-/// A member's queued message waits while the space's policy refuses the
-/// thread's setup, and goes as soon as the policy allows it again, without
-/// the member reconnecting.
 #[test]
 fn a_queued_message_waits_for_its_space_to_allow_the_thread() {
     let mut host = SpaceHost::new();
@@ -1056,7 +1046,6 @@ fn a_queued_message_waits_for_its_space_to_allow_the_thread() {
     let ServerEvent::SessionStatusReplaced(status) = held.event else {
         unreachable!()
     };
-    // Nor can it be steered into a turn instead.
     refused_by_policy(host.request(
         host.member_under("two", 2, reviewed.clone()),
         ClientPayload::Command(Command::SteerQueued {
@@ -1079,9 +1068,6 @@ fn a_queued_message_waits_for_its_space_to_allow_the_thread() {
     host.finish();
 }
 
-/// In a space that leaves approvals to the harness, what the harness still
-/// asks during a member's turn is declined at once with its own reject;
-/// leaving plan mode is left for a person.
 #[test]
 fn a_reviewed_only_space_declines_what_its_members_turns_ask() {
     let mut host = SpaceHost::new();

@@ -1,5 +1,3 @@
-//! Machines of a group over real loopback endpoints, each a real host on a store of its own
-//! as the binaries compose it, with a client of its own.
 use std::path::{Path, PathBuf};
 
 use tcode_client::HostLink;
@@ -30,8 +28,6 @@ impl Drop for TestDir {
     }
 }
 
-/// A machine as the binaries compose it: its host, the mux in front of it,
-/// the endpoint, and a client of its own.
 pub(super) struct Machine {
     pub(super) endpoint: Option<TraverseHost>,
     pub(super) runtime: Option<SpawnedHost>,
@@ -42,8 +38,6 @@ pub(super) struct Machine {
     pub(super) events: async_channel::Receiver<EventEnvelope>,
     pub(super) link: MachineLink,
     pub(super) store: SessionStore,
-    /// The UDP port its endpoint last had, which it binds again when it
-    /// starts hosting again, as a machine on a fixed port does.
     port: Option<u16>,
 }
 
@@ -52,7 +46,6 @@ impl Machine {
         Self::start_with(dir, name, HostServices::default())
     }
 
-    /// The machine with `services` beside its way to the group.
     pub(super) fn start_with(dir: &Path, name: &str, mut services: HostServices) -> Self {
         let link = MachineLink::new();
         let store = SessionStore::open_at(dir.join("store")).unwrap();

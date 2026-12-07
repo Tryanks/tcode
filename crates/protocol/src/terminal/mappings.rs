@@ -1,8 +1,3 @@
-//! Classic xterm input encoders, kept independent of the UI framework.
-//!
-//! These are pure functions of the replicated mode bits, so a client encodes
-//! input without linking a terminal emulator.
-
 use super::{KeyboardModes, TerminalMode as Mode};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -220,7 +215,6 @@ fn kitty_functional_key(key: &str) -> Option<(String, char)> {
     // web, the xkb keysym name lowercased on Linux, and `menu` for the
     // application key on Windows and Linux.
     let code = match key {
-        // Kitty deliberately differs from traditional terminfo for F3.
         "f3" => return Some(("13".to_string(), '~')),
         "scrolllock" | "scroll_lock" => 57_359,
         "printscreen" | "print" => 57_361,

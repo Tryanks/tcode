@@ -8,7 +8,6 @@ use tcode_core::notice::{
 use tcode_core::project::ChildExpectation;
 use tcode_core::settlement::{AgentDelivery, AgentReport};
 
-/// The thread a child reports to: a thread here, or one on another machine of the group.
 pub(super) enum Lead {
     Here(String),
     Elsewhere(RemoteParent),
@@ -24,16 +23,11 @@ impl Lead {
     }
 }
 
-/// Appended to every subagent's first message so the report contract reaches it
-/// regardless of what the thread that started it wrote.
 pub(super) const CHILD_REPORT_FOOTER: &str = "\n\n---\nThe tcode_control report_result tool is the only channel through which your work reaches the thread that started you as its subagent; it cannot see your transcript, and your own turns, waits, background tasks and wake-ups never reach it. When your work is complete, send your complete final report through it once, then end your turn. Make the report self-contained: for a discussion, give your reasoning, recommendations, disagreements, and open questions; for execution, include files changed and commands actually run with their outcomes. Include the evidence behind your conclusions. Only if the tool call fails, write that same complete report as your final message instead — it is sent back as the fallback.";
 
-/// A thread's pull request tool registration.
 pub(super) struct PullRequestRegistration {
     pub(super) registration: agent::McpRegistration,
-    /// The host names the tools were described with.
     pub(super) hosts: String,
-    /// The linking instructions the provider is given with the tools.
     pub(super) instructions: String,
 }
 
@@ -41,7 +35,6 @@ pub(super) struct PullRequestRegistration {
 pub(super) struct McpWiring {
     pub(super) pull_request_url: Option<String>,
     pub(super) pull_request_tokens: Option<pull_request_mcp::TokenRegistry>,
-    /// The hosts the pull request tools' descriptions name.
     pub(super) pull_request_hosts: Option<pull_request_mcp::HostNames>,
     pub(super) pull_request_registrations: HashMap<String, PullRequestRegistration>,
     pub(super) preview_url: Option<String>,
@@ -54,17 +47,12 @@ pub(super) struct McpWiring {
     pub(super) control_tokens: Option<control_mcp::TokenRegistry>,
     pub(super) control_registrations: HashMap<String, agent::McpRegistration>,
     pub(super) control_requests: Option<smol::channel::Receiver<control_mcp::BrokerRequest>>,
-    /// Each registered thread's access, read by the control server when a connection
-    /// opens to list the tools it offers.
     pub(super) control_thread_access:
         Arc<std::sync::Mutex<HashMap<String, control_mcp::ThreadAccess>>>,
-    /// The control server's record of the tools each thread's connection received.
     pub(super) control_source: Option<control_mcp::AccessSource>,
     pub(super) visualize_url: Option<String>,
     pub(super) visualize_tokens: Option<visualize_mcp::TokenRegistry>,
     pub(super) visualize_registrations: HashMap<String, agent::McpRegistration>,
-    /// The visualize server's reading of the setting, which it answers a registered
-    /// thread by.
     pub(super) visualize_offered: Option<visualize_mcp::Offered>,
     /// Why the MCP servers did not start, until the first thread that would have had them
     /// starts and the user is told.
@@ -76,8 +64,6 @@ impl AppState {
         self.mcp.unavailable = error;
     }
 
-    /// Attach the serializable registration half of the preview MCP server.
-    /// Its broker receiver is drained by the host reverse-RPC pump.
     pub fn attach_preview_mcp(&mut self, url: String, tokens: preview_mcp::TokenRegistry) {
         self.mcp.preview_url = Some(url);
         self.mcp.preview_tokens = Some(tokens);
@@ -99,15 +85,12 @@ impl AppState {
         self.mcp.visualize_offered = Some(server.offered);
     }
 
-    /// Whether the thread's provider is given the `tcode_visualize` server when it starts.
     pub(super) fn visualize_offered(&self, meta: &SessionMeta) -> bool {
         self.settings.visualize.enabled
             && self.mcp.visualize_url.is_some()
             && meta.provider.caps().mcp_servers
     }
 
-    /// Tell the visualize server the setting as it is now: a thread registered while it was
-    /// on keeps its connection, and is answered by it.
     pub(super) fn refresh_visualize_offered(&self) {
         if let Some(offered) = &self.mcp.visualize_offered {
             offered.set(self.settings.visualize.enabled);
@@ -144,7 +127,6 @@ impl AppState {
         }
     }
 
-    /// The `instructions` of each Tcode MCP server registered for thread `meta`, by server name.
     pub(super) fn mcp_server_instructions(
         &self,
         meta: &SessionMeta,
@@ -187,8 +169,6 @@ impl AppState {
             .collect()
     }
 
-    /// Every MCP tool offered to this thread's provider, and every text Tcode gives its model
-    /// outside the conversation, as delivered; `None` for a provider that takes no MCP server.
     pub(super) fn injected_tools(
         &self,
         session: &ActiveSession,
@@ -346,8 +326,6 @@ impl AppState {
         Some(registration)
     }
 
-    /// Start a subagent, a thread whose `parent_session_id` names the thread that started it,
-    /// owing that thread the report for its first message.
     pub(super) fn install_subagent(
         &mut self,
         mut meta: SessionMeta,
@@ -355,10 +333,6 @@ impl AppState {
         attachments: Vec<Attachment>,
         cx: &mut HostCx,
     ) -> String {
-        // The report contract rides with every first message: the subagent sees nothing of
-        // the thread that started it, and the tool description alone yields missing or
-        // one-line reports. Skipped for providers without MCP attachment, where the tool does
-        // not exist.
         let message = if meta.provider.caps().mcp_servers {
             format!("{message}{CHILD_REPORT_FOOTER}")
         } else {
@@ -368,8 +342,6 @@ impl AppState {
         self.install_background_thread(meta, message, attachments, cx)
     }
 
-    /// Persist a new thread and start it in the background on `first_message`, written by an
-    /// agent. Nobody's selection or draft is touched.
     pub(super) fn install_background_thread(
         &mut self,
         meta: SessionMeta,
@@ -409,8 +381,6 @@ impl AppState {
         id
     }
 
-    /// Stop a dispatched child without delivering its result: it keeps its
-    /// transcript and no longer holds its lead.
     pub(crate) fn cancel_child(&mut self, thread_id: &str, cx: &mut HostCx) {
         self.clear_approvals(thread_id);
         if self.residents.live.contains_key(thread_id) {
@@ -511,7 +481,6 @@ impl AppState {
         self.resident(session_id).map(|child| &child.timeline)
     }
 
-    /// Record what a child owes its lead, on the thread and in the store.
     pub(super) fn set_child_expectation(
         &mut self,
         thread_id: &str,
@@ -547,8 +516,6 @@ impl AppState {
         let can_steer = self
             .resident(thread_id)
             .is_some_and(|child| child.turn_in_flight && child.can_steer());
-        // Provider channel gone: fall through so the text survives in the
-        // queue for the wake-up path.
         if can_steer && self.steer_host_message(thread_id, &message, Vec::new(), cx) {
             return Ok("steered");
         }
@@ -588,7 +555,6 @@ impl AppState {
         Ok("queued")
     }
 
-    /// Steer text the host or a child wrote into the running turn.
     pub(super) fn steer_host_message(
         &mut self,
         thread: &str,
@@ -609,9 +575,6 @@ impl AppState {
         self.hand_over_steer(thread, steer, text.to_owned(), cx)
     }
 
-    /// Nothing is left inside the thread that could still produce a report
-    /// on its own: no turn, nothing queued, no background task or wake-up,
-    /// no request waiting on an answer.
     pub(super) fn thread_quiescent(&self, id: &str) -> bool {
         !self.settle_thread_busy(id)
             && self
@@ -619,8 +582,6 @@ impl AppState {
                 .is_none_or(|session| matches!(session.runtime, Runtime::Idle | Runtime::Live(_)))
     }
 
-    /// The child meta and its lead, when the child still owes or has owed a
-    /// report and both sides are current as far as this machine knows.
     fn expectant_child(&self, child_id: &str) -> Option<(SessionMeta, Lead, ChildExpectation)> {
         let child = self
             .sessions
@@ -640,12 +601,6 @@ impl AppState {
         Some((child, lead, expectation))
     }
 
-    /// A child's turn ended (or its background work did): decide whether the
-    /// lead is owed anything now. A report the child made is delivered; a
-    /// child that owes one and has gone quiet is reminded once, then its
-    /// final message is delivered in the report's place. Turns that end for
-    /// the child's own reasons — wake-ups, monitors, background tasks —
-    /// deliver nothing.
     pub(super) fn settle_child_expectation(
         &mut self,
         child_id: &str,
@@ -680,8 +635,6 @@ impl AppState {
                     .is_none_or(|at| at >= opened_ms)
             })
             .map(|(item, text)| (item.to_owned(), text.to_owned()));
-        // The child chose this text for its lead: deliver it whatever else the
-        // child is doing, once per report.
         if let Some((item, text)) = report
             && expectation.delivered_item.as_deref() != Some(item.as_str())
         {
@@ -707,7 +660,6 @@ impl AppState {
         }
         match status {
             TurnStatus::Completed => {}
-            // The user stopped the child: they have it now.
             TurnStatus::Interrupted => return,
             TurnStatus::Failed => {
                 let error = trailing_error(timeline)
@@ -785,8 +737,6 @@ impl AppState {
         else {
             return;
         };
-        // Allowing everything a child asks would let a member's turn run
-        // unrestricted where their space does not allow it.
         let space_allows_everything = self
             .turn_policy(child_id)
             .is_none_or(|policy| policy.allows_class(agent::ApprovalClass::Unrestricted));
@@ -951,8 +901,6 @@ impl AppState {
         }
     }
 
-    /// A report the user dropped from the lead's queue: the next start owes
-    /// it nothing.
     pub(super) fn reports_dropped(&mut self, reports: &[ReportHandover], cx: &mut HostCx) {
         for meta in self.settle_reports(reports, cx.clock().unix_secs()) {
             self.persist_meta(&meta, cx);
@@ -960,8 +908,6 @@ impl AppState {
         self.reports_taken(reports, cx);
     }
 
-    /// The metas of the children that owe `reports` no more, and of the leads that took
-    /// reports of children on other machines, for the caller to save.
     pub(super) fn settle_reports(&self, reports: &[ReportHandover], now: u64) -> Vec<SessionMeta> {
         let mut settled: Vec<SessionMeta> = Vec::new();
         for report in reports {
@@ -1041,8 +987,6 @@ impl AppState {
         self.start_machine_work(cx);
     }
 
-    /// Text for the lead `parent_id`, steered into its running turn or queued as its next;
-    /// `report` is the child's report the text carries.
     pub(super) fn deliver_callback(
         &mut self,
         parent_id: &str,
@@ -1059,8 +1003,6 @@ impl AppState {
         let mut callback_cx = cx.clone();
         callback_cx.origin = Some(MessageOrigin::Agent);
         callback_cx.author = None;
-        // A report is the work of the turn that made it: the lead takes it up
-        // under the space that turn ran for.
         callback_cx.space = report
             .as_ref()
             .filter(|report| report.remote.is_none())
@@ -1094,7 +1036,6 @@ impl AppState {
     }
 }
 
-/// The provider `list_providers` lists under `name` (any native provider or `acp`).
 pub(super) fn provider_named(name: &str) -> Option<ProviderKind> {
     let name = name.trim();
     ProviderKind::NATIVE
@@ -1198,10 +1139,6 @@ pub(super) fn final_assistant_message(timeline: &Timeline) -> String {
         return String::new();
     };
 
-    // One provider message may contain several adjacent text blocks. They are
-    // separate timeline entries, but together form the final assistant output.
-    // Stop at the first non-assistant item so tool preambles from earlier in the
-    // turn are not mistaken for part of the final answer.
     let mut parts = Vec::new();
     for entry in timeline.entries[..=last_index].iter().rev() {
         if entry.turn != last.turn {
@@ -1218,7 +1155,6 @@ pub(super) fn final_assistant_message(timeline: &Timeline) -> String {
     parts.concat()
 }
 
-/// The error entry a failed turn ended on, when it is the thread's last entry.
 fn trailing_error(timeline: &Timeline) -> Option<&str> {
     match &timeline.entries.last()?.content {
         EntryContent::Error { message, .. } => Some(message),
@@ -1241,7 +1177,6 @@ pub(super) fn approval_request_summary(request: &agent::ApprovalRequest) -> Stri
 }
 
 pub(super) enum CallbackBody<'a> {
-    /// The child's own report, delivered verbatim.
     Report(&'a str),
     /// The child never reported: its final message stands in, delivered verbatim.
     Fallback(&'a str),

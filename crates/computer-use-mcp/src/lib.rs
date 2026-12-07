@@ -83,7 +83,6 @@ pub use backend::frontmost_pid;
 pub struct ComputerUseMcpServer {
     /// Streamable-HTTP endpoint, e.g. `http://127.0.0.1:53211/computer-use`.
     pub url: String,
-    /// Per-session tokens and feedback cancellation controls.
     pub tokens: TokenRegistry,
 }
 
@@ -134,7 +133,6 @@ pub fn smoke() -> String {
     out
 }
 
-/// Register the authenticated computer-use route on the shared MCP host.
 pub fn start(host: &mut mcp_host::Host) -> ComputerUseMcpServer {
     let url = host.url("/computer-use");
     let sessions = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));

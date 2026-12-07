@@ -48,8 +48,6 @@ pub use view::{MarkdownView, MenuExtension};
 
 pub(super) const CONTEXT: &str = "MarkdownView";
 
-/// Register the select-all bindings of what a document selects in. Copying
-/// is the selection area's.
 pub fn init(cx: &mut App) {
     cx.text_system()
         .add_fonts(vec![std::borrow::Cow::Borrowed(

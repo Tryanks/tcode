@@ -1,5 +1,3 @@
-//! What Tcode reads of a Forgejo or Gitea pull request, in Tcode's terms.
-
 use super::api::{Api, Request, Server};
 use crate::forge::ForgeError;
 use serde_json::Value;
@@ -19,21 +17,17 @@ use tcode_protocol::{
     PullRequestReviewerState,
 };
 
-/// Past this many pages a list is reported incomplete rather than read on.
 pub(super) const MAX_PAGES: usize = 10;
-/// The pull request itself, as reactions and edits name it.
 pub(super) const PULL_REQUEST: &str = "pr";
 const REVIEW: &str = "review-";
 
 pub(super) fn capabilities(server: Server) -> PullRequestCapabilities {
     PullRequestCapabilities {
-        // Gitea's API replies to and resolves a review comment; Forgejo 17's has neither.
         reply: server.gitea,
         resolve: server.gitea,
         reactions: true,
         labels: true,
         request_changes: true,
-        // Draft is a title prefix on these servers; no API field marks it.
         draft: false,
         reopen: true,
         // A merge can be scheduled for when checks pass, but nothing reads whether one is, so it
@@ -43,12 +37,10 @@ pub(super) fn capabilities(server: Server) -> PullRequestCapabilities {
         update_merge: true,
         revert: false,
         host_viewed_marks: false,
-        // No read of the server's default merge message exists to send back cleaned.
         merge_message: false,
     }
 }
 
-/// A pull request's place on its server and the requests that read it.
 pub(super) struct Pull<'a> {
     pub(super) api: &'a Api,
     pub(super) key: &'a PullRequestKey,
@@ -72,7 +64,6 @@ impl Pull<'_> {
     pub(super) fn repository(&self) -> Result<Value, ForgeError> {
         self.get("", "Repository")
     }
-    /// The signed-in account, or `None` when reading anonymously.
     pub(super) fn viewer(&self) -> Result<Option<String>, ForgeError> {
         if self.api.credential(self.authority())?.is_none() {
             return Ok(None);
@@ -83,15 +74,12 @@ impl Pull<'_> {
             .json()?;
         Ok(user["login"].as_str().map(str::to_owned))
     }
-    /// The newest status of each context on `sha`, as the server combines them. The servers
-    /// ignore a sort on the plain list, which answers oldest first.
     pub(super) fn checks(&self, sha: &str) -> Result<Vec<PullRequestCheck>, ForgeError> {
         Ok(checks(&self.get(
             &format!("commits/{sha}/status?limit=50"),
             "CommitStatus",
         )?))
     }
-    /// Every issue comment: the servers answer the whole list whatever page is asked for.
     pub(super) fn issue_comments(&self) -> Result<Vec<Value>, ForgeError> {
         Ok(self
             .get(
@@ -104,8 +92,6 @@ impl Pull<'_> {
     }
 }
 
-/// The head branch: a merged pull request whose branch is gone names its pull ref instead, and
-/// keeps the branch in its label.
 pub(super) fn head_branch(pr: &Value) -> Option<String> {
     let head = &pr["head"];
     match text(head, "ref") {
@@ -124,7 +110,6 @@ pub(super) fn text(raw: &Value, field: &str) -> Option<String> {
     raw[field].as_str().map(str::to_owned)
 }
 
-/// A combined status's `statuses`, one check each.
 pub(super) fn checks(combined: &Value) -> Vec<PullRequestCheck> {
     combined["statuses"]
         .as_array()
@@ -141,8 +126,6 @@ pub(super) fn checks(combined: &Value) -> Vec<PullRequestCheck> {
         .collect()
 }
 
-/// A `warning` is a finished status asking for attention, so it fails rather than waits, as
-/// Gitea's own combined state counts it.
 fn check_status(state: &str) -> CheckStatus {
     match state {
         "success" => CheckStatus::Success,
@@ -179,9 +162,6 @@ pub(super) fn state(pr: &Value) -> Option<PullRequestState> {
     }
 }
 
-/// What `mergeable` says: true is clean, and false is as much a conflict check still running or
-/// failed, or a draft, as a conflict, and the API states nothing that tells them apart, so it
-/// is unknown.
 pub(super) fn mergeability(pr: &Value) -> Mergeability {
     if pr["mergeable"].as_bool() == Some(true) {
         Mergeability::Clean
@@ -308,8 +288,6 @@ pub(super) fn review_comment(raw: &Value) -> Option<PullRequestComment> {
     })
 }
 
-/// The side and line a review comment sits on: `position` on the new side, else
-/// `original_position` on the old one.
 fn placement(raw: &Value) -> Option<(ReviewSide, u32)> {
     let line = |field: &str| {
         raw[field]
@@ -322,8 +300,6 @@ fn placement(raw: &Value) -> Option<(ReviewSide, u32)> {
         .or_else(|| line("original_position").map(|line| (ReviewSide::Old, line)))
 }
 
-/// Line comments gathered into one thread per file, side and line, as the servers' own pages
-/// show them; a thread is named by its first comment, which replies and resolution address.
 pub(super) fn threads(
     comments: &[Value],
     comment: impl Fn(&Value) -> Option<PullRequestComment>,
@@ -408,7 +384,6 @@ pub(super) fn user_reviewer(login: String) -> PullRequestReviewer {
     }
 }
 
-/// Requests first, then each reviewer's latest verdict when not asked again.
 pub(super) fn reviewer_states(pr: &Value, reviews: &[Value]) -> Vec<PullRequestReviewerState> {
     let mut states: Vec<PullRequestReviewerState> = pr["requested_reviewers"]
         .as_array()

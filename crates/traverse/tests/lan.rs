@@ -1,6 +1,3 @@
-//! Finding a paired machine again on the LAN: a platform browse stopped with
-//! its resolve, and an explicitly ignored real DNS-SD advertise and browse on
-//! this host's interfaces.
 use std::{
     net::SocketAddr,
     path::PathBuf,
@@ -35,7 +32,6 @@ impl Drop for TestDir {
     }
 }
 
-/// A machine whose host answers nothing: the handshake is the transport's.
 fn start_host(
     dir: &TestDir,
     bind_port: Option<u16>,

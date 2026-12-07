@@ -13,7 +13,6 @@ use tcode_protocol::terminal::{
 };
 use term::Projector;
 
-/// At most one delta per frame interval while a terminal is dirty.
 pub(crate) const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 /// Scrollback rows one delta may stream. A burst larger than this defers to a
@@ -25,12 +24,8 @@ const HISTORY_STREAM_BUDGET: usize = 256;
 /// Wait for scrolling to stop before republishing deferred scrollback.
 const HISTORY_QUIET_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Rebuild the frame rather than growing the interned style table past this.
-/// Cell style ids are `u16`, so an unbounded table would eventually alias.
 const STYLE_TABLE_LIMIT: usize = 4096;
 
-/// The foreground process directory is a syscall; a terminal's cwd changes at
-/// human speed, so it is refreshed far below the frame rate.
 const CWD_INTERVAL: Duration = Duration::from_secs(1);
 
 pub(crate) enum TerminalUpdate {
@@ -39,14 +34,11 @@ pub(crate) enum TerminalUpdate {
 }
 
 pub(crate) struct TerminalProjection {
-    /// The state a subscriber would receive right now.
     pub(crate) frame: TerminalFrame,
-    /// Lines that had scrolled off when `frame` was last advanced.
     scrolled: u64,
     /// A burst exceeded [`HISTORY_STREAM_BUDGET`]. Republish the retained
     /// scrollback after this deadline, postponed by each new scrolled row.
     history_deadline: Option<Instant>,
-    /// A projection is already scheduled; further wakeups coalesce into it.
     pub(crate) scheduled: bool,
     /// When [`Self::project`] last ran; `None` until it first does.
     pub(crate) last_projected: Option<Instant>,
@@ -69,9 +61,6 @@ impl TerminalProjection {
         }
     }
 
-    /// The update that carries a subscriber to the terminal's state at
-    /// `now`, the host's time: the whole frame once the style table is
-    /// exhausted, else the smallest delta.
     pub(crate) fn project(
         &mut self,
         terminal: &term::Terminal,
@@ -85,7 +74,6 @@ impl TerminalProjection {
         }
     }
 
-    /// Rebuild the whole frame from the terminal's current state at `now`.
     pub(crate) fn reset(&mut self, terminal: &term::Terminal, now: Instant) -> TerminalFrame {
         let snapshot = terminal.snapshot_since(0, HISTORY_LIMIT);
         let mut projector = Projector::default();
@@ -113,8 +101,6 @@ impl TerminalProjection {
         self.frame.clone()
     }
 
-    /// Diff the terminal's current state into the smallest update that carries
-    /// a subscriber from `frame` to it.
     pub(crate) fn update(
         &mut self,
         terminal: &term::Terminal,
@@ -122,8 +108,6 @@ impl TerminalProjection {
     ) -> Option<TerminalUpdate> {
         let scrolled_now = terminal.grid().scrolled_lines();
         let pending = scrolled_now.saturating_sub(self.scrolled);
-        // The alternate screen swaps in a grid with its own scrollback counter,
-        // so a decrease means the ring was replaced rather than appended to.
         let swapped = scrolled_now < self.scrolled;
         // A column change reflows the scrollback in place, so appending cannot
         // describe it. Row-only resizes (the drawer's height drag) do not.
@@ -182,9 +166,6 @@ impl TerminalProjection {
         }
         let history = if republish {
             self.history_deadline = None;
-            // ponytail: the whole ring goes back on the wire. Diffing reflowed
-            // scrollback would need row identity the emulator does not expose;
-            // revisit if a width drag over a full ring is measurably heavy.
             Some(TerminalHistoryUpdate::Replaced(
                 projector.history(&snapshot),
             ))
@@ -245,8 +226,6 @@ impl TerminalProjection {
         if !changed {
             return None;
         }
-        // The retained frame advances through the same delta the subscriber
-        // sees, so both sides stay one state machine.
         self.frame.apply(&delta);
         Some(TerminalUpdate::Delta(delta))
     }
@@ -267,8 +246,6 @@ impl TerminalProjection {
         (Some(&cwd) != self.frame.working_directory.as_ref()).then_some(cwd)
     }
 
-    /// Whether the interned style table has grown past what a `u16` cell id can
-    /// address safely.
     pub(crate) fn styles_exhausted(&self) -> bool {
         self.frame.styles.len() > STYLE_TABLE_LIMIT
     }
@@ -281,7 +258,6 @@ impl TerminalProjection {
     }
 }
 
-/// Compare two rows whose style ids come from different tables.
 pub(super) fn same_row(
     current: &TerminalRow,
     current_styles: &[TerminalStyle],

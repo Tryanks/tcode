@@ -13,15 +13,10 @@ use crate::store::ImageHost;
 use crate::theme::ActiveTheme as _;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a picture drawn here takes to fade in once it has decoded.
 const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// The images a run of reads showed, as tiles in a row that wraps. A tile
-/// that arrives widens in, a tile it pushes onto another line glides there,
-/// and the row's height glides to a line it starts.
 pub(crate) fn image_tiles(
     host: ImageHost,
     entries: &[&TimelineEntry],
@@ -83,7 +78,6 @@ pub(crate) fn image_tiles(
     )
 }
 
-/// One image an item read, as its tile knows it.
 #[derive(Clone)]
 pub(crate) struct Tile {
     entry_id: String,
@@ -109,8 +103,6 @@ impl Tile {
     }
 }
 
-/// `tiles` in a row that wraps, keyed by image, its motion kept by
-/// `motion`.
 pub(crate) fn tile_row(
     host: ImageHost,
     id: SharedString,
@@ -154,7 +146,6 @@ pub(crate) fn sampled_tile_row(
     .into_any_element()
 }
 
-/// One image an item read, as a thumbnail that opens the image viewer.
 pub(crate) fn item_tile(
     host: ImageHost,
     tile: Tile,
@@ -180,7 +171,6 @@ pub(crate) fn item_tile(
         )
     };
     let viewer_preview = preview();
-    // The image is the control; a `Button` would add chrome around a picture.
     crate::material::accessible_clickable(
         gpui::div()
             .w(px(120.))
@@ -194,7 +184,6 @@ pub(crate) fn item_tile(
                 let source = preview();
                 let id = SharedString::from(format!("image-read-{entry_id}-{index}"));
                 let motion = motion.clone();
-                // The picture fades in over the tile's fill once it decodes.
                 move |window, cx| {
                     let arrived = crate::motion::image_arrival(
                         crate::motion::Clock::from(&motion),

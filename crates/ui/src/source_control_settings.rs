@@ -28,12 +28,10 @@ use tcode_core::{
     settings::{CredentialSource, HostProblem, HostSettings, HostStatus, SourceControlSettings},
 };
 
-/// A host kind's name in keys: `github`, `forgejo`, `gitea`, `azure_devops`.
 fn slug(kind: HostKind) -> String {
     crate::pull_requests::host_key(kind.terms())
 }
 
-/// What a pull request is called on a kind's platforms, in running text.
 fn noun(kind: HostKind) -> String {
     crate::pull_requests::Noun::of(kind.terms()).pr
 }
@@ -42,9 +40,6 @@ fn mark(kind: HostKind) -> Icon {
     Icon::empty().path(kind.terms().mark)
 }
 
-/// The platforms to list, each with its kind: configured, reported by the host, and github.com;
-/// by kind, then the kind's public platform, then by name. Each has a kind: settings or a CLI
-/// gave it one, or its name says it.
 fn listed(settings: &SourceControlSettings) -> Vec<(String, HostKind)> {
     let names: BTreeSet<_> = settings
         .hosts
@@ -70,7 +65,6 @@ fn listed(settings: &SourceControlSettings) -> Vec<(String, HostKind)> {
     listed
 }
 
-/// One platform as the host reports it, with the user's choices for it.
 #[derive(Clone)]
 pub(crate) struct Platform {
     pub host: String,
@@ -142,7 +136,6 @@ impl Platform {
         }
     }
 
-    /// The kind's name, and that the user added it.
     pub(crate) fn kind_line(&self) -> String {
         let mut line = self.kind.terms().name.to_owned();
         if self.added {
@@ -152,7 +145,6 @@ impl Platform {
         line
     }
 
-    /// The command that signs the platform's CLI in, when the host names one.
     pub(crate) fn sign_in(&self) -> Option<(String, String)> {
         match self.status.as_ref()?.problem.as_ref()? {
             HostProblem::NotSignedIn {
@@ -164,10 +156,8 @@ impl Platform {
     }
 }
 
-/// Where a platform stands, as its row and its dialogs say it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Standing {
-    /// The user turned it off.
     Paused,
     Connected {
         login: Option<String>,
@@ -179,15 +169,12 @@ pub(crate) enum Standing {
     },
     /// A saved token the platform has not answered yet.
     Unverified,
-    /// The platform's CLI is there, without a login for it.
     NotSignedIn {
         tool: String,
     },
-    /// The machine's saved tokens could not be read.
     CredentialsUnreadable {
         error: String,
     },
-    /// The platform's CLI failed when asked for its login, in its own words.
     CliFailed {
         tool: String,
         error: String,
@@ -196,7 +183,6 @@ pub(crate) enum Standing {
 }
 
 impl Standing {
-    /// Whether the row offers to connect rather than to manage.
     pub(crate) fn connects(&self) -> bool {
         matches!(
             self,
@@ -204,7 +190,6 @@ impl Standing {
         )
     }
 
-    /// A name for tests and debug selectors.
     fn key(&self) -> &'static str {
         match self {
             Self::Paused => "paused",
@@ -218,7 +203,6 @@ impl Standing {
         }
     }
 
-    /// The status dot's color; none for a paused platform, a ring for one not connected.
     fn dot(&self, cx: &App) -> Option<(Hsla, bool)> {
         let theme = cx.theme();
         match self {
@@ -244,7 +228,6 @@ impl Standing {
     }
 }
 
-/// The status in words: who it is connected as, or what is wrong.
 pub(crate) fn status_text(standing: &Standing, cx: &App) -> AnyElement {
     let text = |text: String| div().child(text).into_any_element();
     match standing {
@@ -371,7 +354,6 @@ pub(crate) fn status_line(platform: &Platform, compact: bool, cx: &App) -> gpui:
         )
 }
 
-/// Emitted to manage a platform on a phone, which pushes a page for it.
 pub(crate) struct ManageHost(pub String);
 
 pub struct SourceControlPanel {
@@ -402,8 +384,6 @@ impl SourceControlPanel {
         }
     }
 
-    /// Opening the page asks the host to report each platform afresh, and to learn whose the
-    /// tokens in use are.
     pub fn show(&mut self, cx: &mut Context<Self>) {
         if !self.visible {
             self.visible = true;
@@ -416,7 +396,6 @@ impl SourceControlPanel {
         self.visible = false;
     }
 
-    /// Connects a platform in a dialog, or manages it: in a dialog, or on a phone a page.
     fn open(&self, host: &str, connect: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !connect && self.window_state.read(cx).compact {
             cx.emit(ManageHost(host.to_owned()));

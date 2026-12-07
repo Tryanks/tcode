@@ -27,7 +27,6 @@ enum StartPlan {
         meta: Box<SessionMeta>,
         message: String,
         attachments: Vec<Attachment>,
-        /// Provision a dedicated worktree at `meta.cwd` first.
         isolate: bool,
     },
 }
@@ -64,7 +63,6 @@ fn action_now(thread_id: &str, outcome: Outcome, reason: impl Into<String>) -> A
     }))
 }
 
-/// Answer once `work` finishes.
 fn action_later(thread_id: String, work: ActionWork, cx: &HostCx) -> Answer {
     Answer::Later(cx.spawn_background(async move {
         let response = match work.await {
@@ -85,8 +83,6 @@ fn action_later(thread_id: String, work: ActionWork, cx: &HostCx) -> Answer {
     }))
 }
 
-/// A linked pull request of `meta` named by its URL, `owner/repo#number` or
-/// `host/owner/repo#number`.
 fn linked_key(meta: &SessionMeta, name: &str) -> Option<PullRequestKey> {
     let name = name.trim().to_ascii_lowercase();
     meta.pull_requests
@@ -109,12 +105,6 @@ fn approval_option_refusal(provider: ProviderKind, id: &str) -> Option<String> {
     })
 }
 
-/// The settings an agent may change: display preferences. Everything else touches
-/// authority (approvals, computer use, browser evaluation, plugins, child approval, whether
-/// threads are given `tcode_control` or `tcode_visualize`, hosting, credentials), automation
-/// (settlement rules and tiers, resuming, the title model) or UI state (sidebar, last
-/// project), and stays the user's. The match is exhaustive so a new setting is decided
-/// here, not allowed by default.
 pub(super) fn settings_patch_never_exposed(patch: &SettingsPatch) -> bool {
     match patch {
         SettingsPatch::Language(_)
@@ -174,8 +164,6 @@ struct TerminalAnswer {
     note: Option<&'static str>,
 }
 
-/// `cwd`, relative to `root`, as a directory inside it; absolute paths, `..` and links that
-/// lead out are refused.
 fn cwd_inside(root: &Path, cwd: &str) -> Result<PathBuf, String> {
     let relative = Path::new(cwd);
     let outside = || "refused: cwd must be inside the project".to_string();
@@ -204,8 +192,6 @@ fn cwd_inside(root: &Path, cwd: &str) -> Result<PathBuf, String> {
 }
 
 impl AppState {
-    /// `paths` as attachments the caller may send: the same rule a space client's attachment
-    /// passes, over the projects the caller may name.
     fn agent_attachments(
         &self,
         caller: &Caller,
@@ -254,8 +240,6 @@ impl AppState {
         None
     }
 
-    /// The owners the pipe calls act on resident threads; a stored one is loaded in the
-    /// background, as a message to it would be.
     fn ensure_resident(&mut self, target: &str, cx: &mut HostCx) {
         if self.resident(target).is_none()
             && let Some(meta) = self.find_meta(target)
@@ -589,7 +573,6 @@ impl AppState {
         ))
     }
 
-    /// The thread an earlier `start_thread` call with this `request_id` started.
     fn started_by_request(&self, caller: &Caller, request_id: &str) -> Option<StartThreadResponse> {
         let machine = caller.machine.as_ref().map(|remote| &remote.peer.id);
         let meta = self.sessions.iter().find(|meta| {
@@ -786,9 +769,6 @@ impl AppState {
         }
     }
 
-    /// A message to the caller's own subagent is new work it owes a report for: a report not
-    /// yet delivered for the previous message is not the answer to this one. Whether one was
-    /// superseded; `None` for any other target.
     fn open_subagent_expectation(
         &mut self,
         caller: &Caller,
@@ -894,8 +874,6 @@ impl AppState {
         }
     }
 
-    /// One `control_thread` change through the owner the pipe's command calls: what happened
-    /// and a fork's new id, or the outcome and reason it did not apply.
     fn apply_run_op(
         &mut self,
         caller: &Caller,
@@ -923,7 +901,6 @@ impl AppState {
                     "not your subagent: cancel stops only your own".into(),
                 ));
             }
-            // A thread another machine's thread started is no agent of a thread here.
             if caller.machine.is_none() {
                 self.validate_command_target(&Command::CancelAgent { session_id })
                     .map_err(|error| skipped(error.message))?;
@@ -1067,7 +1044,6 @@ impl AppState {
                     && self
                         .resident(target)
                         .is_some_and(|session| session.preparing_turn());
-                // The queued messages are the user's; an agent's stop leaves them queued.
                 self.interrupt(target, false, cx)
                     .map_err(|error| failed(error.message))?;
                 if running {
@@ -1424,8 +1400,6 @@ impl AppState {
         })
     }
 
-    /// Move a thread into another project; a thread may move itself, keeping the turn that
-    /// asked ([`AppState::move_session_by`]).
     pub(super) fn op_move_thread(
         &mut self,
         caller: &Caller,
@@ -1567,8 +1541,6 @@ impl AppState {
         }
     }
 
-    /// Rewind a thread through its harness and answer with what the harness
-    /// did, once it has.
     pub(super) fn op_rewind(
         &mut self,
         caller: &Caller,
@@ -1703,9 +1675,6 @@ impl AppState {
         Ok(serde_json::json!({ "applied": name }))
     }
 
-    /// Write the guide of the model the calling thread was opened to research, as that
-    /// thread's and now. Which models a collaboration names and what it has them do stay
-    /// the user's.
     pub(super) fn op_set_model_guide(
         &mut self,
         caller: &Caller,

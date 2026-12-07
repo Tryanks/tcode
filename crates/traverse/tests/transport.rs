@@ -1,4 +1,3 @@
-//! Two in-process endpoints using native direct-path selection, without a relay.
 #[path = "common/original.rs"]
 mod original_fixture;
 #[path = "common/host.rs"]
@@ -58,8 +57,6 @@ fn silent_host() -> Silent {
     }
 }
 
-/// The machine's own host on an empty store, for tests whose devices are
-/// answered by it.
 fn running_host(dir: &TestDir) -> (tcode_runtime::pipe::SpawnedHost, HostMux) {
     real_host::spawn(&dir.0, Default::default(), |_| {})
 }
@@ -84,14 +81,10 @@ fn device(dir: &TestDir, name: &str) -> DeviceIdentity {
     device
 }
 
-/// Pair as a person does once nothing found the machine: these machines
-/// run Off on loopback and a link names no address, so the address typed
-/// for the link's port is the path that does not depend on DNS-SD.
 fn pair(invite: &PairInvite, device: &DeviceIdentity) -> Result<PairedHost, PairError> {
     tcode_traverse::pair_blocking(invite, Some(std::net::Ipv4Addr::LOCALHOST.into()), device)
 }
 
-// Native multipath may select a global interface even between local peers.
 fn connected_directly(state: &ConnectionState) -> bool {
     matches!(
         state,
@@ -437,8 +430,6 @@ fn device_relays_follow_the_traverse_instances_of_its_machines() {
     phone.hosts_changed();
     wait_relays(&phone, &[]);
 
-    // A machine that publishes to several instances lists them all, and
-    // pairing with it brings every one's relays.
     let minted = official_host.new_invitation();
     let invite = PairInvite {
         traverse: vec![
@@ -458,7 +449,6 @@ fn device_relays_follow_the_traverse_instances_of_its_machines() {
     phone.hosts_changed();
     wait_relays(&phone, &[]);
 
-    // A pairing that fails leaves nothing of the instance it tried behind.
     let minted = official_host.new_invitation();
     let wrong = PairInvite {
         traverse: Vec::new(),
@@ -515,10 +505,6 @@ fn an_unreachable_self_hosted_instance_still_lets_the_lan_pair_and_connect() {
     real_host::stop(runtime, &mux);
 }
 
-/// Leaving the app parks its link: the connection closes and so does the
-/// device's endpoint, home relay and all, and the machine sees the device
-/// gone. The return binds a new endpoint with the same key, dials again
-/// and delivers what was written while the app was away.
 #[test]
 fn a_parked_link_closes_the_endpoint_and_the_return_delivers_what_was_written_meanwhile() {
     let host_dir = TestDir::new("park-host");
@@ -652,7 +638,6 @@ fn two_devices_route_acks_broadcast_events_and_scope_keys() {
         from_a,
         "A's key is retained: its first answer is replayed"
     );
-    // The hosting query is answered by the transport itself.
     client_a
         .to_host
         .send_blocking(
@@ -676,10 +661,6 @@ fn follow_hosting(id: u64) -> String {
         .to_string()
 }
 
-/// Whoever follows a machine's hosting state hears of each change made
-/// elsewhere without reading again: this machine's own window through the
-/// host, a full device through the topic, which answers with the state as it
-/// stands.
 #[test]
 fn hosting_followers_hear_of_a_change_made_elsewhere() {
     let host_dir = TestDir::new("follow-host");
@@ -711,7 +692,6 @@ fn hosting_followers_hear_of_a_change_made_elsewhere() {
     );
 
     let review = host.create_space("Review".into()).unwrap();
-    // The device's own path may settle meanwhile, which is a change too.
     loop {
         let pushed = recv_type(&client, "event", None);
         assert_eq!(pushed["content"]["request_id"], Value::Null);
@@ -743,8 +723,6 @@ fn revocation_closes_the_live_connection_and_rejects_reconnects() {
     recv_type(&client, "ack", Some(1));
     assert!(host.devices()[0].live.is_some());
 
-    // The allow list is written through `traverse.tmp`; a directory in its
-    // place fails the write on every platform, root or not.
     let blocker = host_dir.0.join("traverse.tmp");
     std::fs::create_dir(&blocker).unwrap();
     let error = host
@@ -893,8 +871,6 @@ fn scoped_ping(
             .unwrap(),
         )
         .unwrap();
-    // Other connections can send idle heartbeats into this shared host queue.
-    // Mux request IDs are global, so identify the probe by its retained key.
     tcode_traverse::block_on(async {
         {
             loop {
@@ -928,10 +904,6 @@ fn scoped_ping(
     assert_eq!(reply["content"]["result"]["Ok"]["type"], "pong");
 }
 
-/// A member dropped by a change to its grant comes back with the new one.
-/// The device's return to the app wakes the link, as the shell sends it,
-/// rather than the backoff timer, whose length is not what these tests are
-/// about.
 fn rejoin(client: &Transport) {
     wait_state(client, |state| {
         matches!(state, ConnectionState::Reconnecting { .. })
@@ -1424,7 +1396,6 @@ fn originals_preserve_control_progress_bytes_and_cancelled_admission() {
     real_host::stop(runtime, &mux);
 }
 
-/// Contract: revoking a project grant prevents a blocked original from completing.
 #[test]
 fn revoked_project_original_never_completes() {
     use tcode_client::HostLink;
@@ -1459,7 +1430,6 @@ fn revoked_project_original_never_completes() {
         let mut transfer = link.read_original(target.clone());
         assert!(!transfer.read().await.unwrap().unwrap().is_empty());
         host.set_space_projects(&space_id, Vec::new()).unwrap();
-        // The grant change ends the original.
         let result = loop {
             match transfer.read().await {
                 Ok(Some(_)) => {}

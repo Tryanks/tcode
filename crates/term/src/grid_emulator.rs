@@ -1,5 +1,3 @@
-//! Host-side terminal emulation and rendering snapshots with their scrollback.
-
 use std::{
     collections::HashMap,
     sync::{
@@ -41,11 +39,6 @@ pub enum GridEvent {
     ClipboardStore { kind: ClipboardType, text: String },
 }
 
-/// The host's terminal state machine. Selection and the scrolled viewport are
-/// each client's own; this grid always shows the bottom of its scrollback.
-///
-/// This type accepts raw output bytes and owns all terminal grid state. It has
-/// no PTY, child-process, or platform process types in its public API.
 #[derive(Clone)]
 pub struct GridEmulator {
     core: Arc<GridCore>,
@@ -172,7 +165,6 @@ impl EventListener for GridListener {
                     .try_send(GridEvent::ClipboardStore { kind, text });
             }
             RioEvent::ClipboardLoad(_, _, formatter) => {
-                // OSC 52 reads are denied by returning an empty clipboard.
                 let _ = self
                     .notifications
                     .try_send(GridEvent::Input(formatter("").into_bytes()));
@@ -288,17 +280,11 @@ impl GridEmulator {
         Self { core, events }
     }
 
-    /// Consume raw output bytes from the host PTY.
-    ///
-    /// Parser state is retained across calls, so chunks may split UTF-8,
-    /// control sequences, OSC hyperlinks, or synchronized updates at any byte.
     pub fn feed(&self, bytes: &[u8]) {
         if bytes.is_empty() {
             return;
         }
 
-        // rio applies the bytes of a synchronized update as they arrive and
-        // holds presentation instead, so a held read wakes no one.
         let (wakeup, sync_deadline) = {
             let mut state = self.core.state.lock();
             let expired_sync = end_expired_sync(&mut state);
@@ -318,10 +304,6 @@ impl GridEmulator {
         }
     }
 
-    /// Return rendering-relevant emulator events.
-    ///
-    /// Cloned receivers compete for events. Install one draining task and fan
-    /// out from there when multiple consumers are needed.
     pub fn events(&self) -> async_channel::Receiver<GridEvent> {
         self.events.clone()
     }
@@ -522,7 +504,6 @@ impl GridEmulator {
         }
     }
 
-    /// Set the non-OSC title used when the emulated terminal has no title.
     pub fn set_fallback_title(&self, title: impl Into<String>) {
         *self.core.fallback_title.lock_recover() = title.into();
     }
@@ -535,12 +516,10 @@ impl GridEmulator {
             .unwrap_or_else(|| self.core.fallback_title.lock_recover().clone())
     }
 
-    /// Return the title set by terminal output, excluding the fallback title.
     pub fn osc_title(&self) -> Option<String> {
         self.core.osc_title.lock_recover().clone()
     }
 
-    /// Apply a host-side exit data event to this client-side snapshot.
     pub fn set_exited(&self, exit_code: Option<i32>) {
         let mut lifecycle = self.core.lifecycle.lock_recover();
         lifecycle.exited = true;

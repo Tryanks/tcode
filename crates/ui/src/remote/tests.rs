@@ -12,8 +12,6 @@ impl Render for PairingProbe {
     }
 }
 
-/// The browser is signed in with the machine that served it: its Hosts
-/// page lists that machine and nothing that would add or re-pair one.
 #[gpui::test]
 fn a_fixed_machine_client_has_no_way_to_add_one(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -212,7 +210,6 @@ fn a_link_that_found_no_path_asks_for_the_address_and_retries_with_it(cx: &mut T
         port: 47420,
     };
     let link = tcode_client::pairing::pair_url(&invite);
-    // What a scan does with the link it read.
     cx.update(|window, cx| {
         panel.update(cx, |panel, cx| {
             assert!(panel.form.fill_invite(&link, window, cx));
@@ -261,9 +258,6 @@ fn a_link_that_found_no_path_asks_for_the_address_and_retries_with_it(cx: &mut T
     assert!(cx.debug_bounds("hosts-pair-address").is_none());
 }
 
-/// The Hosts page is where this machine offers a connection: with hosting
-/// off it points at the setting; hosting and accepting devices, it shows
-/// the invitation itself, and the expiry when that runs out.
 #[cfg(feature = "remote-hosting")]
 #[gpui::test]
 fn the_hosts_page_offers_this_machines_invitation(cx: &mut TestAppContext) {
@@ -272,8 +266,6 @@ fn the_hosts_page_offers_this_machines_invitation(cx: &mut TestAppContext) {
     use tcode_core::settings::TraverseSetting;
     use tcode_traverse::HostMux;
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    // The machine's host runs on its own threads and tells the window
-    // of hosting changes from there, as it does in the app.
     cx.executor().allow_parking();
     let root = crate::store::tests::scratch_root("hosts-invitation");
     std::fs::create_dir_all(&root).unwrap();
@@ -307,8 +299,6 @@ fn the_hosts_page_offers_this_machines_invitation(cx: &mut TestAppContext) {
         HostsProbe(cx.new(|cx| RemotePanel::new(state.clone(), window, cx)))
     });
     let cx = gpui::VisualTestContext::from_window(window.into(), cx).into_mut();
-    // One frame starts whatever the change moves, the next draws it
-    // settled.
     let draw = |cx: &mut gpui::VisualTestContext| {
         for _ in 0..2 {
             cx.run_until_parked();

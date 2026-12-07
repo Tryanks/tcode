@@ -1,11 +1,3 @@
-//! Agent Client Protocol provider: any agent from the ACP registry.
-//!
-//! Registry-managed agents share this adapter; native providers retain their
-//! richer protocol-specific clients. The protocol machinery lives in
-//! [`crate::acp_session`]; this module is the registry's dialect: launching a
-//! registry recipe and the generic policies for agents tcode knows nothing
-//! more about.
-
 use std::path::PathBuf;
 
 use agent_client_protocol::v1::schema as acp;
@@ -20,7 +12,6 @@ use crate::{
     ResumeCursor, SessionHandle, SessionOptions, SessionProcesses, TokenUsage,
 };
 
-/// Start (or resume) a session with an ACP agent.
 pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     if opts.fork.is_some() {
         return Err(AgentError::Protocol(
@@ -115,15 +106,12 @@ pub async fn probe_catalog(
         },
     )
     .await;
-    // The agent is gone by now: `query` waits for it, or stopped it.
     if let Err(err) = crate::process::unblock(move || std::fs::remove_dir_all(&cwd)).await {
         log::warn!("could not remove the ACP probe's directory: {err}");
     }
     probed
 }
 
-/// An agent from the registry (or a custom command), driven by the generic
-/// ACP policies.
 struct Registry {
     agent: AcpAgent,
 }
@@ -271,17 +259,11 @@ impl Dialect for Registry {
     ) {
     }
 
-    /// The model picker lists the agent's models ([`probe_catalog`]), so its
-    /// model option is the thread's model rather than one of its options.
     fn owned_config_options(&self) -> &'static [&'static str] {
         &[acp_session::MODEL_OPTION_ID]
     }
 }
 
-/// The resolved command line for a launch recipe.
-///
-/// `Npx` becomes `npm exec --yes -- <package> <args…>` (the registry's own
-/// contract); `Binary` / `Custom` run as given.
 fn launch_command(launch: &AcpLaunch) -> Result<(PathBuf, Vec<String>), AgentError> {
     match launch {
         AcpLaunch::Npx { package, args, .. } => {

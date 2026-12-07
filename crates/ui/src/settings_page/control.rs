@@ -8,13 +8,10 @@ use tcode_core::control::{AgentGrant, AgentScope, ModelGrant};
 use tcode_core::settings::ChildApprovalMode;
 use tcode_protocol::{ControlActivityEntry, ControlActivityFilter, ControlActivityPage};
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How many `tcode_control` writes the section adds at a time.
 const ACTIVITY_PAGE: u32 = 50;
 
-/// What the activity list shows; the entries themselves are read where drawn.
 #[derive(Clone, PartialEq)]
 enum ActivityState {
     Loading,
@@ -27,14 +24,11 @@ enum ActivityState {
 pub(super) struct ControlSection {
     activity: Option<Result<ControlActivityPage, String>>,
     activity_task: Option<gpui::Task<()>>,
-    /// Latches the one activity query fired when the section opens.
     activity_requested: bool,
     activity_filter: ControlActivityFilter,
     /// A page is the newest `limit` entries rather than the next ones, so a
     /// write arriving between two pages cannot shift one into the other.
     activity_limit: u32,
-    /// The search of each account's list of models to add, where the list is long enough
-    /// to want one, with what redraws the page as it is typed in.
     agent_search: std::collections::HashMap<String, (Entity<InputState>, Subscription)>,
 }
 
@@ -51,15 +45,11 @@ impl Default for ControlSection {
     }
 }
 
-/// How far a capsule's cross reaches past its corner.
 const CROSS_OVERHANG: f32 = 5.;
 
-/// From how many models on an account's list of models to add has a search.
 const SEARCHED_FROM: usize = 9;
 
 impl AgentChoice {
-    /// What the choice lets be added one by one: its models, or for the ACP profile its
-    /// agents, each an id and a name.
     fn items(&self) -> &[(String, String)] {
         if self.acp() {
             &self.acp_agents
@@ -72,8 +62,6 @@ impl AgentChoice {
         self.provider == agent::ProviderKind::Acp
     }
 
-    /// The grant that holds all of it: for an account every model, those it lists later
-    /// included; for the ACP profile, the agents installed now.
     fn whole(&self) -> AgentGrant {
         AgentGrant {
             profile_id: self.profile_id.clone(),
@@ -82,7 +70,6 @@ impl AgentChoice {
         }
     }
 
-    /// The grant that holds the items `ids` and no other.
     fn only(&self, ids: Vec<String>) -> AgentGrant {
         if self.acp() {
             AgentGrant {
@@ -109,13 +96,11 @@ impl AgentChoice {
         }
     }
 
-    /// Whether `grant` holds every model of the account, those it lists later included.
     fn every_model(&self, grant: &AgentGrant) -> bool {
         !self.acp() && grant.models == ModelGrant::Every
     }
 }
 
-/// The grants a scope holds, one by one: every choice whole where it holds everything.
 fn held(scope: &AgentScope, choices: &[AgentChoice]) -> Vec<AgentGrant> {
     match scope {
         AgentScope::Every => choices.iter().map(AgentChoice::whole).collect(),
@@ -123,8 +108,6 @@ fn held(scope: &AgentScope, choices: &[AgentChoice]) -> Vec<AgentGrant> {
     }
 }
 
-/// The scope `grants` make: an account left with nothing added is not held, and with every
-/// choice whole the scope holds everything, accounts added later included.
 fn settled(grants: Vec<AgentGrant>, choices: &[AgentChoice]) -> AgentScope {
     let choice = |grant: &AgentGrant| {
         choices
@@ -160,10 +143,6 @@ fn settled(grants: Vec<AgentGrant>, choices: &[AgentChoice]) -> AgentScope {
     }
 }
 
-/// A model or agent an account holds: a capsule, with the cross that takes it out again.
-/// A pointer shows the cross over the capsule's corner while it is on the capsule; a touch
-/// layout, which has no hover, keeps it in the capsule. Out of sight the cross still takes
-/// a press, which is how a keyboard or an assistive tool reaches it.
 fn agent_pill(
     id: SharedString,
     label: String,
@@ -227,9 +206,6 @@ fn agent_pill(
         window,
         cx,
     );
-    // The cross sits over the capsule's corner, half outside it. The capsule's hover takes
-    // that corner in, so the cross stays while the pointer is on it; the margins give the
-    // room back, leaving the capsule where it would be without it.
     div()
         .id(id)
         .relative()
@@ -369,8 +345,6 @@ impl SettingsPage {
             WorkspaceStore::set_visualize_enabled,
         );
 
-        // Everything under the `tcode_control` switch stays as it is while the
-        // switch is off, dimmed: turning it back on restores it.
         let dim = gpui_base::motion::transition(
             "control-dim",
             if control.enabled { 1. } else { 0.5 },
@@ -395,9 +369,6 @@ impl SettingsPage {
             .child(below.opacity(dim))
     }
 
-    /// The accounts and models `tcode_control` may start a thread on. An account is a row;
-    /// what it lists is what a thread may be started on, each model a capsule its cross
-    /// takes out, and the plus beside the account adds to them.
     fn control_agents_group(
         &mut self,
         compact: bool,
@@ -409,7 +380,6 @@ impl SettingsPage {
         let choices: Rc<[AgentChoice]> = store.agent_choices().into();
         let grants: Rc<[AgentGrant]> = held(&scope, &choices).into();
         let page = cx.entity();
-        // Hold `profile_id` as `grant`, or not at all.
         let set = {
             let (choices, grants, page) = (choices.clone(), grants.clone(), page.clone());
             move |profile_id: &str, grant: Option<AgentGrant>, cx: &mut App| {
@@ -613,7 +583,6 @@ impl SettingsPage {
         .anchor(gpui::Anchor::TopRight)
         .trigger(trigger)
         .content(move |_, window, cx| {
-            // The list is of what the settings hold now, so a row taken here leaves it.
             let grant = held(
                 &store.read(cx).settings_ref().control.agents,
                 std::slice::from_ref(&choice),
@@ -780,7 +749,6 @@ impl SettingsPage {
         .into_any_element()
     }
 
-    /// How `start_thread` with `subagent: true` starts a subagent.
     fn subagent_group(&mut self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let subagents = self.store.read(cx).settings().subagents;
         let options = [
@@ -879,8 +847,6 @@ impl SettingsPage {
             .into_any_element()
     }
 
-    /// The activity list, by day, cross-fading between loading, failed,
-    /// empty and the entries as a query answers.
     fn control_activity_group(
         &self,
         compact: bool,
@@ -937,7 +903,6 @@ impl SettingsPage {
             .into_any_element()
     }
 
-    /// The thread and kind selects, once the log has anything to choose from.
     fn control_activity_filters(
         &self,
         compact: bool,
@@ -1052,7 +1017,6 @@ impl SettingsPage {
         )
     }
 
-    /// "Show more", while the filter matches more than the list holds.
     fn control_activity_more(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let Some(Ok(page)) = &self.control.activity else {
             return None;
@@ -1120,7 +1084,6 @@ impl SettingsPage {
                         .into_any_element(),
                 ];
             }
-            // Entries leaving for another state draw none: they are gone.
             ActivityState::Entries => match &self.control.activity {
                 Some(Ok(page)) if !page.entries.is_empty() => page.entries.clone(),
                 _ => return Vec::new(),

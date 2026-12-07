@@ -151,8 +151,6 @@ fn model_catalog_only_offers_and_defaults_to_supported_thinking_levels() {
     });
     assert!(map_model(&model, None, None).unwrap().options.is_empty());
 
-    // Pi's thinkingLevelMap contract: omitted keys use provider defaults,
-    // null disables a level, and xhigh/max require explicit support.
     for (mapping, expected) in [
         (json!(null), vec!["off", "minimal", "low", "medium", "high"]),
         (
@@ -646,10 +644,6 @@ fn maps_recorded_rpc_fixture() {
             ..
         })
     )));
-    // The turn's two assistant messages used 19 and 27 tokens and cost
-    // 0.25 and 0.5; each is reported by its `message_end` and again by
-    // its `turn_end`. The turn processed and cost what both did; the
-    // context holds what the last one counted.
     assert!(matches!(
         events.last(),
         Some(AgentEvent::TurnCompleted {

@@ -23,8 +23,6 @@ type FilePicker = dyn Fn() -> HostFuture<'static, Result<Vec<PickedFile>, Device
 type EditorOpener = dyn Fn(&Path) -> Result<(), String>;
 type MulticastLock = dyn Fn(bool) + Send + Sync;
 
-/// Native clients share hosts.json, mobile.json, device.json, pairing, and
-/// transport policy.
 pub struct NativeClientHost {
     speech: Option<std::rc::Rc<dyn tcode_client::speech::SpeechRecognizer>>,
     words: Option<std::rc::Rc<dyn tcode_client::words::WordSegmenter>>,
@@ -42,8 +40,6 @@ pub struct NativeClientHost {
 }
 
 impl NativeClientHost {
-    /// The platform starts as this operating system's description; mobile
-    /// bootstraps replace it with [`NativeClientHost::with_platform`].
     pub fn new(data_dir: PathBuf, device_name: impl Into<String>) -> Self {
         Self {
             speech: None,
@@ -62,7 +58,6 @@ impl NativeClientHost {
         }
     }
 
-    /// The device's Traverse identity, carrying the current name and platform.
     fn device(&self) -> Result<DeviceIdentity, FileFailure> {
         let device = self
             .device
@@ -93,8 +88,6 @@ impl NativeClientHost {
         }
     }
 
-    /// The saved machines changed: the device endpoint, if it is up, follows
-    /// their Traverse instances.
     fn hosts_changed(&self) {
         if let Some(Ok(device)) = self.device.get() {
             device.hosts_changed();
@@ -133,7 +126,6 @@ impl NativeClientHost {
         self
     }
 
-    /// The platform's own media picker; see [`ClientHost::pick_images`].
     pub fn with_image_picker(
         mut self,
         picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>> + 'static,
@@ -142,7 +134,6 @@ impl NativeClientHost {
         self
     }
 
-    /// The platform's own file picker; see [`ClientHost::pick_files`].
     pub fn with_file_picker(
         mut self,
         picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>> + 'static,
@@ -177,9 +168,6 @@ impl NativeClientHost {
         self
     }
 
-    /// Supply the editor that opens paired machines' directories; see
-    /// [`ClientHost::machine_editor`]. Injected for the same reason as
-    /// [`Self::with_editor_opener`].
     pub fn with_machine_editor(
         mut self,
         editor: impl tcode_client::host::MachineEditor + 'static,
@@ -192,7 +180,6 @@ impl NativeClientHost {
         self.data_dir.join(PREFS_FILE)
     }
 
-    /// The saved preferences; a missing file is none.
     fn prefs(&self) -> Result<serde_json::Value, FileFailure> {
         let read = match fs::read(self.prefs_path()) {
             Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
@@ -244,8 +231,6 @@ impl ClientHost for NativeClientHost {
             .unwrap_or_else(|| self.default_device_name.clone())
     }
 
-    /// The device's `EndpointId`; the machine authenticates it on every
-    /// connection.
     fn device_id(&self) -> Result<String, FileFailure> {
         self.device().map(|device| device.endpoint_id().to_string())
     }
@@ -254,9 +239,6 @@ impl ClientHost for NativeClientHost {
         self.platform.clone()
     }
 
-    /// The whole record: a value of the wrong kind, or one this build does
-    /// not know, makes it unreadable. Keys it has no field for are left to
-    /// whoever wrote them.
     fn load_preferences(&self) -> Result<ClientPreferences, FileFailure> {
         serde_json::from_value(self.prefs()?).map_err(|error| FileFailure::new(PREFS_FILE, error))
     }
@@ -281,7 +263,6 @@ impl ClientHost for NativeClientHost {
     }
 
     fn outbox_storage(&self, host_id: &str) -> Option<Arc<dyn tcode_client::outbox::Storage>> {
-        // Host IDs are opaque; encoding their bytes prevents path traversal.
         let name: String = host_id
             .as_bytes()
             .iter()
@@ -458,7 +439,6 @@ impl ClientHost for NativeClientHost {
     }
 }
 
-/// This machine's name, shared by desktop, headless, and native-client defaults.
 pub fn default_device_name() -> String {
     static NAME: OnceLock<String> = OnceLock::new();
     NAME.get_or_init(resolve_default_device_name).clone()
@@ -644,7 +624,6 @@ fn system_host_name() -> Option<String> {
     None
 }
 
-/// Replace `path` in `data_dir` whole, as the other files of the profile are.
 fn write_private(data_dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::create_dir_all(data_dir)?;
     crate::identity::write_private(path, bytes)

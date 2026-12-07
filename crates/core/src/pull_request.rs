@@ -1,18 +1,11 @@
 use serde::{Deserialize, Serialize};
 
-/// GitHub's documentation of native stacks, which the instructions and the stack map both link.
 pub const STACKS_DOCS_URL: &str = "https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-stacked-pull-requests";
 
-/// What Tcode's own text says about a pull request host: everything host-specific that the
-/// model reads, and the link menu's hint. Clients see these without asking the host, so each
-/// host Tcode implements has its terms here, in [`HOSTS`].
 #[derive(Debug)]
 pub struct HostTerms {
-    /// As the host names itself.
     pub name: &'static str,
-    /// The host's CLIs, which create pull requests without linking them to a thread.
     pub clis: &'static str,
-    /// The host's native stacks as the instructions name them, and their documentation.
     pub stacks: Option<(&'static str, &'static str)>,
     /// Each CLI's tool and noun before `merge` or `close` in a command that merges or closes a
     /// pull request.
@@ -20,19 +13,13 @@ pub struct HostTerms {
     /// Whether a web URL reads as one of the host's pull requests: a menu hint only, since the
     /// host validates and canonicalizes the target.
     pub pull_request_url: fn(&str) -> bool,
-    /// Whether a person reads the host by its own name rather than the product's: one product
-    /// name would mislabel a server that runs a sibling of it.
     pub named_by_host: bool,
-    /// The host's monochrome mark among the UI's icon assets.
     pub mark: &'static str,
-    /// The pull request's own pages for its conflicts and its checks, below its URL, where the
-    /// host has them.
     pub conflicts_page: Option<&'static str>,
     pub checks_page: Option<&'static str>,
 }
 
 impl HostTerms {
-    /// The host as a person reads it, for a host at `authority`.
     pub fn display_name(&self, authority: &str) -> String {
         if self.named_by_host {
             host_name(authority).to_owned()
@@ -42,14 +29,11 @@ impl HostTerms {
     }
 }
 
-/// The host name of an authority, without its port or mount path.
 pub fn host_name(authority: &str) -> &str {
     let host = authority.split('/').next().unwrap_or(authority);
     host.split(':').next().unwrap_or(host)
 }
 
-/// What Tcode says about a host whose kind it does not know: the host's own name, and nothing
-/// a kind would add.
 pub const UNKNOWN: HostTerms = HostTerms {
     name: "",
     clis: "",
@@ -205,8 +189,6 @@ pub const AZURE: HostTerms = HostTerms {
     name: "Azure DevOps",
     clis: "az repos",
     stacks: None,
-    // `az repos pr` completes and abandons through `update --status`, with no merge or close
-    // verb to match.
     merge_commands: &[],
     pull_request_url: |value| azure_pull_request(value).is_some(),
     named_by_host: false,
@@ -259,19 +241,15 @@ pub fn azure_pull_request(value: &str) -> Option<(String, String, String, u64)> 
         })
 }
 
-/// Azure DevOps Services' one web host; each organization is a host below it.
 pub const AZURE_HOST: &str = "dev.azure.com";
 
-/// An Azure DevOps organization's name, lowercased: letters, digits and inner hyphens.
 fn azure_organization(name: &str) -> Option<String> {
     (!name.is_empty() && name.len() <= 50 && dns_name(name) && !name.contains('.'))
         .then(|| name.to_ascii_lowercase())
 }
 
-/// Every host Tcode reads pull requests from.
 pub const HOSTS: &[&HostTerms] = &[&GITHUB, &FORGEJO, &GITEA, &GITLAB, &BITBUCKET, &AZURE];
 
-/// The software a source-control host runs, which decides how Tcode talks to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HostKind {
@@ -279,9 +257,7 @@ pub enum HostKind {
     Forgejo,
     Gitea,
     Gitlab,
-    /// Bitbucket Cloud, which is bitbucket.org alone.
     Bitbucket,
-    /// Azure DevOps Services, where each organization on dev.azure.com is a host.
     Azure,
 }
 
@@ -290,11 +266,8 @@ pub enum HostKind {
 pub enum HostRefusal {
     Blank,
     Invalid,
-    /// A port or a path on a kind whose hosts are named by host name alone.
     PortOrPath,
-    /// A path on a kind whose hosts take a port but no path.
     Path,
-    /// Another host than the one a kind is served from.
     Fixed,
 }
 
@@ -319,7 +292,6 @@ impl HostKind {
         }
     }
 
-    /// The kind's public host, which needs no adding.
     pub fn public_host(self) -> &'static str {
         match self {
             Self::Github => "github.com",
@@ -342,14 +314,10 @@ impl HostKind {
         self == Self::Bitbucket
     }
 
-    /// Whether a host of the kind is one organization on the kind's public host, named by the
-    /// organization alone.
     pub fn organizations(self) -> bool {
         self == Self::Azure
     }
 
-    /// The kind a host's name says it runs: a public host, or a whole DNS label naming the
-    /// software. A `bitbucket` label names Bitbucket Data Center, which Tcode does not read.
     pub fn detect(authority: &str) -> Option<Self> {
         let host = host_name(authority).to_ascii_lowercase();
         Self::ALL.into_iter().find(|kind| {
@@ -373,7 +341,6 @@ impl HostKind {
         known.or_else(|| Self::detect(host))
     }
 
-    /// What an authority of the kind looks like, for one [`Self::authority`] refused.
     pub fn rule(self) -> String {
         match self {
             Self::Github => "Use a GitHub hostname without a URL or path.".into(),
@@ -456,7 +423,6 @@ impl HostKind {
     }
 }
 
-/// A DNS host name: labels of ASCII letters, digits and inner hyphens.
 pub fn dns_name(host: &str) -> bool {
     !host.is_empty()
         && host.len() <= 253
@@ -485,13 +451,11 @@ pub fn hosts_in(kinds: impl IntoIterator<Item = HostKind>) -> Vec<&'static HostT
 const LINKING_OPEN: &str = "<pull_request_linking>\n";
 const LINKING_CLOSE: &str = "\n</pull_request_linking>\n\n";
 
-/// The hosts by name, as Tcode's text to the model names them together.
 pub fn host_names(hosts: &[&HostTerms]) -> String {
     let names: Vec<_> = hosts.iter().map(|terms| terms.name).collect();
     names.join(" or ")
 }
 
-/// Given to the model with the pull request tools, through the provider's instruction channel.
 pub fn linking_instructions(hosts: &[&HostTerms]) -> String {
     let mut clis: Vec<_> = Vec::new();
     for terms in hosts {
@@ -539,7 +503,6 @@ pub fn merges_or_closes(command: &str) -> bool {
     })
 }
 
-/// `repository` is a canonical locator supplied by the forge adapter, opaque to core.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct PullRequestKey {
     #[serde(deserialize_with = "canonical_locator")]
@@ -575,9 +538,6 @@ pub enum PullRequestState {
 #[serde(rename_all = "snake_case")]
 pub enum PullRequestSource {
     Manual,
-    /// Opened by an action in this thread. Links stored as `created` came from branch
-    /// discovery, which Tcode no longer has; [`drop_discovered_links`] drops them as they are
-    /// read.
     Opened,
     Agent,
     Stack,
@@ -613,7 +573,6 @@ pub enum ReviewDecision {
 pub enum Mergeability {
     Clean,
     Conflicting,
-    /// The host says it is still working mergeability out, so an answer is coming.
     Pending,
     /// The host gives no answer it will settle, such as a draft's or one its API cannot state.
     #[default]
@@ -627,17 +586,14 @@ pub struct PullRequestSnapshot {
     pub head_branch: String,
     pub base_branch: String,
     pub is_draft: bool,
-    /// When the host last changed the pull request; `None` where the host keeps no such time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
     pub synced_at: u64,
     pub closed_at: Option<String>,
     pub merged_at: Option<String>,
     pub author: Option<PullRequestAuthor>,
-    /// Lines added and removed; `None` where the host gave no count.
     pub additions: Option<u64>,
     pub deletions: Option<u64>,
-    /// `None` where the host gave no count of changed files.
     pub changed_files: Option<u64>,
     pub review_decision: Option<ReviewDecision>,
     pub checks_state: Option<ChecksState>,
@@ -665,7 +621,6 @@ pub struct PullRequestStack {
     pub id: String,
     pub number: u64,
     pub base: String,
-    /// The forge supplies the full topology, bottom to top, independently of links.
     pub layers: Vec<PullRequestStackLayer>,
 }
 
@@ -744,8 +699,6 @@ impl ThreadPullRequestLink {
     }
 }
 
-/// Whether the thread shows the pull request: a visible link, or a layer of the native stack
-/// a visible link carries.
 pub fn shown(links: &[ThreadPullRequestLink], key: &PullRequestKey) -> bool {
     links.iter().filter(|link| link.visible()).any(|link| {
         link.key == *key
@@ -765,19 +718,13 @@ pub enum PullRequestMergeMethod {
     Rebase,
 }
 
-/// How a merge, a branch update or auto-merge may reach a pull request the thread shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PullRequestStackRoute {
-    /// In no native stack: it merges as one pull request.
     Single,
-    /// Layer `index` (from 1, bottom first) of a native stack of `layers`, which GitHub merges
-    /// with the layers below it.
     Layer { index: u32, layers: u32 },
-    /// Whether it is in a native stack is not known yet.
     Unknown,
 }
 
-/// The route, and the native stack layer the pull request is when it is one.
 pub fn stack_route<'a>(
     links: &'a [ThreadPullRequestLink],
     key: &PullRequestKey,
@@ -810,7 +757,6 @@ pub fn stack_route<'a>(
     }
 }
 
-/// The native stack a visible link of the thread carries with `key` among its layers.
 pub fn native_stack<'a>(
     links: &'a [ThreadPullRequestLink],
     key: &PullRequestKey,
@@ -837,7 +783,6 @@ pub enum StackBlocker {
     Closed,
 }
 
-/// How the thread holds a layer of its stack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackLayerCondition {
     Linked,
@@ -845,15 +790,11 @@ pub enum StackLayerCondition {
     NotLinked,
 }
 
-/// What a layer is to a merge of the selected one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackLayerRole {
     Selected,
-    /// Merged already, below the selected layer: not part of the merge.
     BelowMerged,
-    /// Lands together with the selected layer.
     InScope,
-    /// In the scope, and GitHub refuses to merge it.
     Blocks(StackBlocker),
     Above,
 }
@@ -861,9 +802,7 @@ pub enum StackLayerRole {
 #[derive(Debug, Clone)]
 pub struct StackMapRow<'a> {
     pub layer: &'a PullRequestStackLayer,
-    /// The thread's visible link of the layer, whose snapshot titles it.
     pub link: Option<&'a ThreadPullRequestLink>,
-    /// `None` where no snapshot of the layer says.
     pub draft: Option<bool>,
     pub condition: StackLayerCondition,
     pub role: StackLayerRole,
@@ -884,8 +823,6 @@ impl StackMap<'_> {
         &self.rows[self.selected]
     }
 
-    /// The unmerged layers from the bottom through the selected one, bottom first: what Merge
-    /// stack lands.
     pub fn scope(&self) -> Vec<u64> {
         self.rows[..=self.selected]
             .iter()
@@ -894,7 +831,6 @@ impl StackMap<'_> {
             .collect()
     }
 
-    /// The scope's layers GitHub refuses, below the selected one, bottom first.
     pub fn blockers(&self) -> Vec<(u64, StackBlocker)> {
         self.rows
             .iter()
@@ -905,7 +841,6 @@ impl StackMap<'_> {
             .collect()
     }
 
-    /// The open layers a rebase moves, bottom first.
     pub fn unmerged(&self) -> Vec<u64> {
         self.rows
             .iter()
@@ -975,9 +910,6 @@ pub fn stack_map<'a>(
     })
 }
 
-/// A write to a native stack that the host is running, or whose end it could not confirm. The
-/// host publishes it with every thread that shows the stack, so each device and a reconnecting
-/// one show the same state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestStackOperation {
     #[serde(deserialize_with = "canonical_locator")]
@@ -1056,25 +988,16 @@ pub enum StackRebaseStep {
     Waiting,
     Rebasing,
     Pushing,
-    Pushed {
-        from: String,
-        to: String,
-    },
+    Pushed { from: String, to: String },
     AlreadyCurrent,
-    Failed {
-        reason: StackRebaseFailure,
-    },
-    /// Above the layer the rebase stopped at.
+    Failed { reason: StackRebaseFailure },
     NotStarted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum StackRebaseFailure {
-    /// The layer's own commits do not apply onto the layer below; the scratch rebase was
-    /// aborted and the branch left as it was.
     Conflict,
-    /// The branch is no longer at the head that was reviewed, so the lease kept it.
     LeaseRefused,
     /// The push was stopped before Git answered, so it may have landed.
     PushUnconfirmed,
@@ -1098,7 +1021,6 @@ pub enum StackRebaseGitStep {
     Pushing,
 }
 
-/// The operation the thread shows for the native stack `key` is a layer of.
 pub fn stack_operation<'a>(
     operations: &'a [PullRequestStackOperation],
     links: &[ThreadPullRequestLink],
@@ -1110,7 +1032,6 @@ pub fn stack_operation<'a>(
         .find(|operation| operation.is_for(&key.host, &key.repository, stack.number))
 }
 
-/// The visible links a watch holds, which keep their thread waiting between wakes.
 pub fn watched(links: &[ThreadPullRequestLink]) -> impl Iterator<Item = &ThreadPullRequestLink> {
     links
         .iter()
@@ -1396,11 +1317,8 @@ pub fn groups(links: &[ThreadPullRequestLink]) -> Vec<PullRequestGroup<'_>> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestReviewDraft {
     pub key: PullRequestKey,
-    /// The GitHub account writing it, as the conversation names it: a draft is another
-    /// account's work once the host reads as someone else, so it is kept and not shown.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub account: String,
-    /// The head commit the comments are anchored at.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub head: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -1418,8 +1336,6 @@ pub struct PullRequestReviewDraft {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestReviewDraftComment {
     pub id: u64,
-    /// The commit whose text the comment's side shows: the base for the old side, the head for
-    /// the new.
     pub revision: String,
     pub path: String,
     pub side: crate::session::ReviewSide,
@@ -1469,7 +1385,6 @@ pub enum PullRequestReviewDraftEdit {
     Discard,
 }
 
-/// The account's draft of the pull request.
 pub fn review_draft<'a>(
     drafts: &'a [PullRequestReviewDraft],
     key: &PullRequestKey,
@@ -1490,8 +1405,6 @@ fn draft_index(
         .position(|draft| draft.key == *key && draft.account == account)
 }
 
-/// Applies an edit to the account's draft; false when it changed nothing, was malformed, or was
-/// [`PullRequestReviewDraftEdit::MoveToHead`].
 pub fn edit_review_draft(
     drafts: &mut Vec<PullRequestReviewDraft>,
     key: &PullRequestKey,
@@ -1581,8 +1494,6 @@ pub fn edit_review_draft(
     changed
 }
 
-/// Anchors the draft at `head`. `moved` names where each comment's lines are now, or `None` when
-/// they changed, which leaves the comment unplaced.
 pub fn reanchor_review(
     drafts: &mut [PullRequestReviewDraft],
     key: &PullRequestKey,

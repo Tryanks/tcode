@@ -21,7 +21,6 @@ use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::switch::Switch;
 
-/// How long a row drawn here takes to fold in or out.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// What a commit hands its owner: the rows to save, then each secret to
@@ -42,7 +41,6 @@ pub(crate) struct EnvEditor {
     id: SharedString,
     rows: Vec<Row>,
     next_key: u64,
-    /// The sensitive names whose secrets are stored, as of the last commit.
     stored: HashSet<String>,
     commit: CommitEnv,
 }
@@ -67,7 +65,6 @@ impl EnvEditor {
         editor
     }
 
-    /// Show `env` as saved, dropping whatever is being edited.
     pub(crate) fn seed(
         &mut self,
         env: &[EnvVar],
@@ -91,7 +88,6 @@ impl EnvEditor {
         cx.notify();
     }
 
-    /// The rows as saved, for telling whether `env` is what this shows.
     pub(crate) fn shows(&self, env: &[EnvVar], cx: &App) -> bool {
         self.rows.len() == env.len()
             && self.rows.iter().zip(env).all(|(row, var)| {
@@ -101,7 +97,6 @@ impl EnvEditor {
             })
     }
 
-    /// Whether one of the rows is being typed in.
     pub(crate) fn focused(&self, window: &Window, cx: &App) -> bool {
         self.rows.iter().any(|row| {
             row.name.read(cx).focus_handle(cx).is_focused(window)
@@ -207,7 +202,6 @@ impl EnvEditor {
     }
 }
 
-/// A row's field was left: what it holds is saved.
 fn leave(
     editor: &mut EnvEditor,
     _: Entity<InputState>,

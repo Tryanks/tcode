@@ -148,12 +148,9 @@ impl Mapper {
         let status = match status {
             "completed" => ItemStatus::Completed,
             "failed" => ItemStatus::Failed,
-            // Stopped, by the user or by its session's end: it did not fail.
             "killed" => ItemStatus::Interrupted,
             _ => ItemStatus::InProgress,
         };
-        // The tail is stopped by the task_notification that follows a
-        // terminal patch, so the notification's `output_file` reaches it first.
         self.update_subagent(&tool_use_id, status, None)
     }
 
@@ -191,8 +188,6 @@ impl Mapper {
         self.tail_requests.push(TailRequest::Stop {
             parent_id: tool_use_id.clone(),
         });
-        // A notification is the task's terminal frame: `completed`, `failed`
-        // or `stopped`.
         let status = match msg.get("status").and_then(Value::as_str) {
             Some("completed") => ItemStatus::Completed,
             Some("stopped") => ItemStatus::Interrupted,
@@ -205,8 +200,6 @@ impl Mapper {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
         );
-        // A Command still held here is a background Bash: foreground ones
-        // leave `tool_items` with their tool_result.
         if matches!(
             self.tool_items.get(&tool_use_id),
             Some(ToolItem::Command { .. })
@@ -289,8 +282,6 @@ impl Mapper {
         }
     }
 
-    /// Hold a terminal Subagent snapshot while its transcript tail is still
-    /// flushing; the tail's Stop acknowledgement releases the latest one.
     pub(super) fn gate_subagent_terminal(
         &mut self,
         tool_use_id: &str,
@@ -305,10 +296,6 @@ impl Mapper {
         }
     }
 
-    /// Fold one feed's child items into the canonical stream: drop the stage
-    /// the other feed already delivered, and give a nested spawn the same
-    /// `tool_items` lifecycle as a top-level one so its task events and tail
-    /// settle it.
     pub(super) fn fold_child_events(&mut self, events: Vec<AgentEvent>) -> Vec<AgentEvent> {
         let mut out = Vec::new();
         for event in events {
@@ -356,7 +343,6 @@ impl Mapper {
         out
     }
 
-    /// Record a child item's stage; false when this stage was already delivered.
     pub(super) fn advance_child_item(&mut self, event: &AgentEvent) -> bool {
         let (item, stage) = match event {
             AgentEvent::ItemStarted(item) => (item, ChildItemStage::Started),
@@ -378,9 +364,6 @@ impl Mapper {
         }
     }
 
-    /// Fold one batch from a subagent transcript tail: its child items, the
-    /// model it observed, and — once it has stopped — the terminal Subagent
-    /// snapshot that was waiting on its final flush.
     pub(crate) fn on_tail_notice(&mut self, notice: SubagentTailNotice) -> Vec<AgentEvent> {
         let mut events = match notice.model {
             Some((model, effort)) => self.note_subagent_model(&notice.parent_id, model, effort),
@@ -403,8 +386,6 @@ impl Mapper {
             .collect()
     }
 
-    /// Record the model/effort a child transcript reports for its spawn item
-    /// and re-emit the item when either changed.
     pub(crate) fn note_subagent_model(
         &mut self,
         tool_use_id: &str,

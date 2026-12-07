@@ -1,5 +1,3 @@
-//! `GET /relays.json`: this instance and its configured peers, in the shape
-//! the client parses.
 use std::net::SocketAddr;
 
 use tcode_traverse::manifest::{Manifest, ManifestRelay};
@@ -118,7 +116,6 @@ mod tests {
             Some(7842)
         );
 
-        // A proxy on 443 forwarding to tls.bind: the manifest names the public port.
         config.tls.public_port = Some(443);
         let base = public_base(&config, "127.0.0.1:8080".parse().unwrap());
         assert_eq!(base.as_str(), "https://h.example/");

@@ -1,13 +1,3 @@
-//! What happens in one preview page, as its engine and its page agent report
-//! it: navigations starting, finishing and failing, the agent's messages,
-//! and console entries. A page's calls into the agent wait on
-//! these events rather than on time: a call made while a document loads goes
-//! to the next document's agent once it is ready, and a wait that spans a
-//! navigation follows the page to its next document.
-//!
-//! The engines feed [`Event`]s in through `page_agent`; the lifecycle owns
-//! one [`PageEvents`] per page and carries out each [`Outcome`].
-
 use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
@@ -47,31 +37,24 @@ impl LoadError {
     }
 }
 
-/// Something one page's engine reported.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Event {
-    /// A main-frame navigation began.
     Started,
-    /// It finished loading.
     Finished,
     Failed(LoadError),
-    /// A string the page agent posted.
     Message(String),
     #[cfg_attr(
         not(any(target_os = "windows", target_os = "android")),
         allow(dead_code)
     )]
     Console(ConsoleEntry),
-    /// The page asked for a new window; it loads in this page instead.
     #[cfg_attr(target_os = "android", allow(dead_code))]
     NewWindow(String),
 }
 
-/// Where a console entry came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Source {
-    /// The engine's own record.
     Engine,
     /// The page agent's hooks, which miss what they cannot see.
     Script,
@@ -84,7 +67,6 @@ struct Logged<T> {
     source: Source,
 }
 
-/// How many recent errors a status lists.
 const RECENT: usize = 5;
 
 pub(crate) type Answer = async_channel::Sender<Result<Value, String>>;
@@ -94,23 +76,18 @@ const NO_AGENT: &str = "this page has no page agent (it is not an HTML document)
                         preview_evaluate and preview_screenshot still work";
 const NAVIGATED: &str = "the page navigated before the call was answered; call it again";
 
-/// Whether an agent's URL condition holds for the page's actual URL.
 pub(crate) type UrlMatch = Box<dyn Fn(&str) -> bool>;
 
-/// What a wait still needs.
 pub(crate) struct WaitFor {
     pub(crate) selector: Option<String>,
     pub(crate) text: Option<String>,
     pub(crate) url: Option<UrlMatch>,
-    /// When the wait ends, by the lifecycle's clock.
     pub(crate) deadline: Instant,
 }
 
 struct Wait {
     conditions: WaitFor,
-    /// Every DOM condition held when the agent last said.
     dom_met: bool,
-    /// The DOM conditions the agent last reported unmet.
     pending: Vec<String>,
 }
 
@@ -137,7 +114,6 @@ impl Wait {
 struct Call {
     method: &'static str,
     args: Value,
-    /// The document it went to; None while it waits for one.
     sent_to: Option<String>,
     answer: Answer,
     wait: Option<Wait>,
@@ -149,32 +125,23 @@ struct Call {
 pub(crate) struct Outcome {
     /// Scripts for the agent's world, in order.
     pub(crate) scripts: Vec<String>,
-    /// Evaluations in the page's own world that may run now.
     pub(crate) evaluations: Vec<(String, ReplyTx)>,
-    /// The user acted on the page since the agent's last snapshot.
     pub(crate) user_acted: bool,
-    /// What the panel shows of the page changed: its load error.
     pub(crate) changed: bool,
 }
 
 pub(crate) struct PageEvents {
     nonce: String,
     load_error: Option<LoadError>,
-    /// The document whose agent last said it was ready.
     doc: Option<String>,
-    /// That document's URL as its agent last reported it.
     url: Option<String>,
-    /// A navigation started and has not committed, finished or failed.
     navigating: bool,
     next_call: u64,
     calls: HashMap<u64, Call>,
-    /// Page-world evaluations waiting for the navigation to settle.
     deferred: Vec<(String, ReplyTx)>,
     console: Console,
 }
 
-/// The console since the page's last navigation: every entry counted, the
-/// latest errors kept.
 #[derive(Default)]
 struct Console {
     entries: usize,
@@ -201,8 +168,6 @@ impl Console {
 }
 
 impl PageEvents {
-    /// A new page; `loading` when the engine already loads its first
-    /// document.
     pub(crate) fn new(nonce: String, loading: bool) -> Self {
         Self {
             nonce,
@@ -221,8 +186,6 @@ impl PageEvents {
         self.load_error.as_ref()
     }
 
-    /// Whether the agent can answer now: a document is ready and no
-    /// navigation is replacing it.
     pub(crate) fn settled(&self) -> bool {
         self.doc.is_some() && !self.navigating
     }
@@ -236,10 +199,6 @@ impl PageEvents {
         self.handle(Event::Started, now)
     }
 
-    /// The user stopped the load. The engine keeps the document it shows and
-    /// reports the stopped navigation as one another replaced, which is not
-    /// reported at all, so the page stops waiting here: calls held for the
-    /// next document go to the one shown.
     pub(crate) fn stopped(&mut self, now: Instant) -> Outcome {
         let mut outcome = Outcome {
             changed: self.navigating,
@@ -250,12 +209,10 @@ impl PageEvents {
         outcome
     }
 
-    /// What `event` does to the page at `now`, the lifecycle's time.
     pub(crate) fn handle(&mut self, event: Event, now: Instant) -> Outcome {
         let mut outcome = Outcome::default();
         match event {
             Event::Started => {
-                // The panel shows a page loading.
                 outcome.changed = self.load_error.take().is_some() || !self.navigating;
                 self.navigating = true;
                 self.console = Console::default();
@@ -288,7 +245,6 @@ impl PageEvents {
                 entry,
                 source: Source::Engine,
             }),
-            // The lifecycle loads it.
             Event::NewWindow(_) => {}
         }
         outcome
@@ -384,10 +340,8 @@ impl PageEvents {
         if unmet.is_empty() {
             let _ = call.answer.try_send(Ok(self.matched()));
         } else if !wait.dom_met {
-            // The agent's deadline is the wait's.
             let _ = call.answer.try_send(Err(wait_timeout_message(&unmet)));
         } else {
-            // The DOM holds; the URL does not yet.
             self.calls.insert(id, call);
         }
     }
@@ -400,7 +354,6 @@ impl PageEvents {
         })
     }
 
-    /// Answer waits whose last condition was the page's URL.
     fn check_urls(&mut self) {
         let met: Vec<u64> = self
             .calls
@@ -429,13 +382,10 @@ impl PageEvents {
             .map_or_else(|| otherwise.to_owned(), LoadError::describe)
     }
 
-    /// Send what waited for the page to settle.
     fn flush(&mut self, outcome: &mut Outcome, now: Instant) {
         if self.navigating {
             return;
         }
-        // A caller that stopped waiting while the page loaded takes its
-        // script with it.
         self.deferred.retain(|(_, reply)| !reply.is_closed());
         outcome.evaluations.append(&mut self.deferred);
         let waiting: Vec<u64> = self
@@ -510,7 +460,6 @@ impl PageEvents {
         (id, outcome)
     }
 
-    /// Ask the agent to run `method`; `answer` gets its value.
     pub(crate) fn call(
         &mut self,
         method: &'static str,
@@ -552,12 +501,10 @@ impl PageEvents {
         self.register("wait", Value::Null, answer, Some(wait), now)
     }
 
-    /// Nobody waits for the call's answer any more.
     pub(crate) fn forget(&mut self, id: u64) {
         self.calls.remove(&id);
     }
 
-    /// The wait's time is up: it says what is still unmet.
     pub(crate) fn expire(&mut self, id: u64) {
         let Some(Call {
             wait: Some(wait),
@@ -570,7 +517,6 @@ impl PageEvents {
         let _ = answer.try_send(Err(wait_timeout_message(&wait.unmet(self.url.as_deref()))));
     }
 
-    /// Run `script` in the page's own world once no navigation is under way.
     pub(crate) fn evaluate(&mut self, script: String, reply: ReplyTx) -> Outcome {
         let mut outcome = Outcome::default();
         if self.navigating {
@@ -581,7 +527,6 @@ impl PageEvents {
         outcome
     }
 
-    /// The page is going away: every caller hears so now.
     pub(crate) fn close(&mut self) {
         for (_, call) in self.calls.drain() {
             let _ = call
@@ -593,8 +538,6 @@ impl PageEvents {
         }
     }
 
-    /// What `preview_status` adds of the console since the page's last
-    /// navigation.
     pub(crate) fn summary(&self) -> Value {
         serde_json::json!({
             "console": {
@@ -747,8 +690,6 @@ mod tests {
         assert_eq!(waited.try_recv().unwrap().unwrap()["matched"], true);
     }
 
-    /// A wait for a URL ends when a document at that URL is ready, and a
-    /// failed navigation ends a wait with the engine's error.
     #[test]
     fn url_waits_follow_navigations_and_load_errors_end_waits() {
         let mut page = page_on("http://localhost/");
@@ -800,8 +741,6 @@ mod tests {
         );
     }
 
-    /// Messages a page could forge without the agent's nonce are dropped;
-    /// the user's input is reported.
     #[test]
     fn only_the_agent_reports_user_input() {
         let mut page = page_on("http://localhost/");
@@ -817,8 +756,6 @@ mod tests {
         );
     }
 
-    /// The status counts every console entry since the page's last
-    /// navigation, however chatty the page; an early error stays counted.
     #[test]
     fn the_console_summary_counts_every_entry() {
         let mut page = page_on("http://localhost/");

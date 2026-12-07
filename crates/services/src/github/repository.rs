@@ -79,8 +79,6 @@ pub fn pull_request_url(value: &str) -> Option<(PullRequestKey, String)> {
     Some((repository.key(number), repository.url(number)))
 }
 
-/// The repository a remote URL names on a GitHub host: one whose name says GitHub, or one of
-/// `known`, such as an Enterprise Server that settings or a gh login name.
 fn remote(known: &[String], value: &str) -> Option<Repository> {
     let value = value
         .strip_prefix("ssh://")
@@ -120,8 +118,6 @@ fn remotes(checkout: &crate::forge::Checkout<'_>, known: &[String]) -> Vec<(Stri
     crate::forge::checkout::remotes(checkout, |value| remote(known, value))
 }
 
-/// The repository gh would pick for the checkout, among remotes on GitHub hosts and `known`,
-/// with `GH_HOST` and `GH_REPO` read from `environment`, the one gh is launched with.
 pub fn resolve(
     checkout: &crate::forge::Checkout<'_>,
     known: &[String],
@@ -186,8 +182,6 @@ pub fn resolve(
 mod tests {
     use super::*;
 
-    /// An Enterprise Server's name need not say GitHub: a remote on one that settings or a gh
-    /// login name is read, one on an unnamed server is not.
     #[test]
     fn a_remote_on_a_known_enterprise_server_names_its_repository() {
         let known = ["code.acme.test".to_owned()];

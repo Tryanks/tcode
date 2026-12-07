@@ -13,7 +13,6 @@ impl AppState {
         meta.native_subagent.is_some()
     }
 
-    /// The host's own wakes are not the user's to steer or drop.
     pub(super) fn queued_message_editable(active: &ActiveSession, id: u64) -> bool {
         active.delivery_in_flight != Some(id)
             && !active.queue.iter().any(|message| {
@@ -308,7 +307,6 @@ impl AppState {
                 "Wait for this thread to finish before archiving.",
             ));
         }
-        // Index mutations operate on stored sessions, without requiring a live provider.
         if matches!(
             command,
             Command::SettleChildren { .. }
@@ -601,8 +599,6 @@ mod tests {
     use crate::app::test_support::{TestAppContext, TestStore};
     use tcode_protocol::{ClientMessage, ClientPayload, Command, HostMessage};
 
-    /// A host is written to settings by its kind's rule: a Forgejo server keeps its port and
-    /// mount, a GitHub host takes neither, and each refusal says the kind's own rule.
     #[test]
     fn a_host_is_refused_by_its_kinds_rule() {
         use tcode_core::pull_request::HostKind;

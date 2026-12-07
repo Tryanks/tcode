@@ -1,12 +1,7 @@
-//! A checkout's repository on a host, from its git remotes, for hosts whose remote URLs each
-//! kind reads in its own way.
-
 use super::Repository;
 use std::cell::OnceCell;
 use std::path::Path;
 
-/// One repository lookup, sharing the fetch remotes across host implementations.
-/// A new lookup reads again so remote edits and a later `git init` are visible.
 pub struct Checkout<'a> {
     cwd: &'a Path,
     remotes: OnceCell<Vec<(String, String)>>,
@@ -44,7 +39,6 @@ fn git(cwd: &Path, args: &[&str]) -> Option<String> {
     crate::github::repository::git_read(cwd, args)
 }
 
-/// The fetch remotes of the checkout that `remote` reads as a repository, by remote name.
 pub(crate) fn remotes<T>(
     checkout: &Checkout<'_>,
     remote: impl Fn(&str) -> Option<T>,

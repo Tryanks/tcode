@@ -1,7 +1,5 @@
 use super::*;
 
-/// A draft in worktree mode starts its worktree from the base picked in the composer, not
-/// from what the project root has checked out.
 #[test]
 fn a_worktree_draft_starts_from_the_picked_base() {
     let cx = &mut TestAppContext::default();
@@ -239,7 +237,6 @@ fn orphan_sweep_leaves_worktrees_a_thread_works_in_or_the_user_kept() {
     let orphan = owner("orphan").cwd;
     let mut fork = SessionMeta::new(ProviderKind::Codex, source.cwd.clone(), None);
     fork.id = "fork".into();
-    // A thread that owns a worktree it does not work in now.
     let away = owner("away");
     let mut elsewhere = SessionMeta::new(ProviderKind::ClaudeCode, repo.clone(), None);
     elsewhere.id = "elsewhere".into();
@@ -272,7 +269,6 @@ fn orphan_sweep_leaves_worktrees_a_thread_works_in_or_the_user_kept() {
     );
     cx.run_until_parked();
     assert!(source.cwd.exists(), "the fork still works in it");
-    // The next start is past the age that marks a worktree as abandoned.
     let abandoned = std::fs::FileTimes::new()
         .set_modified(std::time::SystemTime::now() - Duration::from_secs(2 * 60 * 60));
     for path in [&source.cwd, &kept.cwd, &orphan, &away.cwd] {

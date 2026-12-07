@@ -1,7 +1,6 @@
 use super::*;
 
 impl AppState {
-    /// The command asked for while the provider was starting; clears it.
     fn take_requested_command(&mut self, session_id: &str) -> Option<SessionCommand> {
         let session = self.resident_mut(session_id)?;
         if session
@@ -16,7 +15,6 @@ impl AppState {
         session.requested_command.take()
     }
 
-    /// Spawn the provider process for the active session if it isn't running.
     pub(super) fn ensure_started(&mut self, target_id: &str, cx: &mut HostCx) {
         let Some(session_id) = self
             .resident(target_id)
@@ -28,9 +26,7 @@ impl AppState {
         self.ensure_session_started(&session_id, cx);
     }
 
-    /// Spawn a provider for either the foreground session or a parked child.
     pub(super) fn ensure_session_started(&mut self, session_id: &str, cx: &mut HostCx) {
-        // Nothing works in a thread whose project is moving away.
         if self.thread_moving(session_id) {
             return;
         }
@@ -69,7 +65,6 @@ impl AppState {
         let collaboration_brief = self.collaboration_brief(&meta);
         let active = self.resident_mut(session_id).unwrap();
         if active.meta.moved_from.is_some() {
-            // The native session belongs to the directory the thread left.
             active.meta.resume_cursor = None;
             active.meta.pending_fork = None;
         }
@@ -124,7 +119,6 @@ impl AppState {
         };
         let control_registration = self.control_registration_for(&meta);
         let visualize_registration = self.visualize_registration_for(&meta);
-        // A harness that keeps its servers' instructions from the model is given them here.
         let server_instructions = (!meta.provider.caps().mcp_server_instructions)
             .then(|| self.mcp_server_instructions(&meta))
             .filter(|servers| !servers.is_empty())
@@ -210,8 +204,6 @@ impl AppState {
                 let matches_active = state.residents.live.get(&session_id).is_some_and(|active| {
                     active.meta.id == session_id && active.is_starting_generation(generation)
                 });
-                // The session may have been parked (thread switch) while its
-                // start was in flight; the attempt then adopts the parked entry.
                 let matches_parked = !matches_active
                     && state
                         .resident(&session_id)
@@ -225,7 +217,6 @@ impl AppState {
                 match result {
                     Ok(handle) => {
                         if !matches_active && !matches_parked {
-                            // Superseded by a newer start, or the session is gone.
                             let _ = handle.commands.try_send(SessionCommand::Shutdown);
                             processes.stop();
                             return;
@@ -257,8 +248,6 @@ impl AppState {
                         if handle.started_anew
                             && let Some(resident) = state.resident_mut(&session_id)
                         {
-                            // The session holds none of the conversation, which
-                            // the next message hands it.
                             resident.meta.handoff_due = true;
                             let meta = resident.meta.clone();
                             state.persist_meta(&meta, cx);
@@ -304,16 +293,12 @@ impl AppState {
                             state.resume_provider_queue(&session_id, cx);
                             return;
                         }
-                        // A rewind waiting for the start takes the place of
-                        // the queue's next message.
                         if state.send_waiting_rewinds(&session_id, &commands, cx) {
                         } else if let Some(command) = state.take_requested_command(&session_id) {
                             if commands.try_send(command).is_err() {
                                 state.report_error(RuntimeError::ProcessGone, cx);
                             }
                         } else if !matches_active {
-                            // Work through the parked queue exactly as a
-                            // finished background turn would.
                             state.on_background_turn_completed(&session_id, cx);
                         } else if state.dispatch_next_queued(&session_id, cx).is_err() {
                             state.report_error(RuntimeError::ProcessGone, cx);
@@ -391,15 +376,6 @@ impl AppState {
         });
     }
 
-    /// The provider's event stream ended without a `SessionClosed`. If the
-    /// session still owns that exact provider (same command channel, still
-    /// Live), the adapter died without announcing it — and the lifecycle flags
-    /// (`turn_in_flight`, `delivery_in_flight`, `background_task_count`) have
-    /// no other reset path, so the thread would sit at "Working" forever.
-    /// Synthesize the close so the ordinary teardown runs no matter which
-    /// adapter exit path forgot to emit it. The same-channel check keeps a
-    /// stale pump (session already closed, restarted, or shut down mid-event)
-    /// from tearing down a successor provider.
     pub(super) fn on_event_stream_ended(
         &mut self,
         session_id: &str,
@@ -445,7 +421,6 @@ impl AppState {
         self.adopt_meta(meta.clone(), cx);
     }
 
-    /// Take `meta` as the thread's, its store write made by the caller.
     pub(super) fn adopt_meta(&mut self, meta: SessionMeta, cx: &mut HostCx) {
         let old_parent = self
             .sessions
@@ -494,8 +469,6 @@ impl AppState {
         self.clear_approvals(id);
     }
 
-    /// Detach this thread's provider and keep the thread resident. Events the
-    /// old provider still has queued are dropped by the pump's channel check.
     pub(super) fn detach_provider_to_idle(&mut self, id: &str, cx: &mut HostCx) {
         self.retire_provider_work(id, cx);
         if let Some(session) = self.resident_mut(id) {
@@ -541,8 +514,6 @@ impl AppState {
         for (_, parked) in self.residents.parked.drain() {
             parked.stop_provider();
         }
-        // Drop every conversation-owned PTY, including those parked while an
-        // idle thread was off screen.
         self.terminal_workspaces.clear();
         self.rewind_requests.clear();
         self.rewind_previews.clear();
@@ -586,9 +557,6 @@ impl AppState {
         }
     }
 
-    /// Start the idle grace and enforce the parked LRU bound. A live provider
-    /// keeps the grace its last turn end started, so parking a thread does not
-    /// extend its process's life.
     pub(super) fn mark_resident_idle(&mut self, session_id: &str, cx: &mut HostCx) {
         let rewind_pending = self.rewind_requests.contains_key(session_id);
         let native_subagents_running = self.has_running_native_subagents(session_id);
@@ -695,7 +663,6 @@ impl AppState {
         }
     }
 
-    /// Shut down and forget a parked session (archive/delete paths).
     pub(super) fn drop_background(&mut self, session_id: &str, cx: &mut HostCx) {
         self.revoke_computer_use_registration(session_id);
         self.clear_approvals(session_id);

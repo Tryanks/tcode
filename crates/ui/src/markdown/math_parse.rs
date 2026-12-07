@@ -155,7 +155,6 @@ fn block_delimiters(line: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// The byte offset just past an unescaped `close` in `line`, if any.
 fn find_close(line: &str, close: &str) -> Option<usize> {
     let mut escaped = false;
     for (ix, ch) in line.char_indices() {

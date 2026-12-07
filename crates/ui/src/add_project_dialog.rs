@@ -1,17 +1,3 @@
-//! Add Project: pick, create or bring in a directory on the *host* as a
-//! project, in one field.
-//!
-//! The field takes a host path; the list under it shows the folders of the
-//! directory the path is in, narrowed by what follows its last separator. With
-//! nothing typed it also offers a new project and the directories other tools
-//! were recently active in, whose threads come along. One action is current at
-//! a time — the highlighted row's, or else the typed path's — and the footer
-//! says what it is.
-//!
-//! Everything here is host state reached over the pipe — the recents scan, the
-//! folder listings, the project root and the import run. Nothing browses *this*
-//! machine, so a local and a remote host pick a folder the same way.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -42,7 +28,6 @@ use tcode_protocol::{
 
 gpui::actions!(add_project, [CompleteFolder]);
 
-/// The key context the field and list share.
 const CONTEXT: &str = "AddProject";
 
 /// The list's keys. The field binds the same keys in its own context (Up and
@@ -62,20 +47,14 @@ pub(crate) fn init(cx: &mut App) {
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROW_HEIGHT: f32 = 32.;
-/// The list keeps one height while it is filtered, so the dialog does not jump.
 const LIST_HEIGHT: f32 = 340.;
-/// What the dialog draws around the list: title, field, hints and footer.
 const LIST_CHROME: f32 = 300.;
 
-/// The host folders under the field: those of the directory the typed path is
-/// in. With nothing typed, those of the start folder Settings choose.
 #[derive(Default)]
 struct FolderBrowser {
-    /// The directory text last asked of the host.
     requested: Option<String>,
     generation: u64,
     /// The host's last answer, with the directory text it answers: the
@@ -86,7 +65,6 @@ struct FolderBrowser {
 }
 
 impl FolderBrowser {
-    /// The answer for `directory`, once the host has given it.
     fn answer_for(&self, directory: &str) -> Option<&Result<DirectoryListing, String>> {
         self.answer
             .as_ref()
@@ -101,21 +79,15 @@ enum RecentState {
     Failed(String),
 }
 
-/// One row of the list.
 #[derive(Clone)]
 enum Row {
-    /// A directory other tools were active in; adding it imports its threads.
     Recent(RecentDir),
-    /// The listed directory's parent, as text to go on typing in.
     Up(String),
     Folder {
         name: String,
-        /// The folder as text to go on typing in, ending in a separator.
         target: String,
         project: bool,
     },
-    /// Make the folder `name` inside `parent` and add it. `in_new_dir` when
-    /// `parent` is where Create puts new projects.
     Create {
         parent: String,
         name: String,
@@ -123,8 +95,6 @@ enum Row {
     },
 }
 
-/// Which row a row is, whatever place it takes in the list: rows come and go
-/// above it as recents and listings arrive.
 #[derive(Clone, PartialEq, Debug)]
 enum RowKey {
     Recent(PathBuf),
@@ -144,34 +114,27 @@ impl Row {
     }
 }
 
-/// The rows, and where the list's captions go.
 struct Rows {
     rows: Vec<Row>,
     /// The directory the folder rows are in: as the host writes it once
     /// listed, as typed until then.
     directory: String,
-    /// The first folder row, under the Folders caption.
     folders_from: usize,
-    /// The first recent row, under the Recent caption.
     recents_from: Option<usize>,
     /// The typed name, the part after the last separator.
     filter: String,
-    /// The host has not yet answered for the typed directory.
     waiting: bool,
     /// Why the host could not list the typed directory.
     error: Option<String>,
-    /// The listed directory is the new-project folder, which does not exist yet.
     new_folder_missing: bool,
 }
 
-/// What the primary button and Ctrl+Enter do.
 enum Primary {
     Add {
         root: String,
         project: bool,
     },
     Recent(RecentDir),
-    /// `parent: None` is where Create puts new projects, as the host knows it.
     Create {
         parent: Option<String>,
         name: String,
@@ -183,13 +146,9 @@ pub(super) struct AddProjectDialog {
     store: Entity<WorkspaceStore>,
     path_input: Entity<InputState>,
     recent: RecentState,
-    /// The last failure to show under the field. Host-authored where the host
-    /// produced it, so the user reads the host's own reason.
     error: Option<String>,
     pending_created_project: Option<String>,
     folders: FolderBrowser,
-    /// The row the arrow keys or a click put the highlight on. `None` while the
-    /// highlight follows what is typed.
     highlight: Option<RowKey>,
     list_scroll: ScrollHandle,
     _subscriptions: Vec<gpui::Subscription>,
@@ -209,7 +168,6 @@ pub(super) fn open(store: Entity<WorkspaceStore>, window: &mut Window, cx: &mut 
             .footer(render_add_footer(&content, cx))
             .on_ok(move |_, window, cx| {
                 confirm.update(cx, |dialog, cx| dialog.confirm(false, window, cx));
-                // The host result owns dismissal, including validation failures.
                 false
             })
     });
@@ -227,7 +185,6 @@ impl AddProjectDialog {
         let subscriptions = vec![
             cx.subscribe(&path_input, |dialog, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
-                    // The highlight follows the typing again.
                     dialog.highlight = None;
                     dialog.error = None;
                     dialog.refresh_folders(cx);
@@ -263,9 +220,6 @@ impl AddProjectDialog {
         self.path_input.read(cx).value().to_string()
     }
 
-    /// The typed path as the host will read it: a relative one is inside the
-    /// folder Create puts new projects in, so a bare name finds or makes a
-    /// project there.
     fn path(&self, cx: &App) -> String {
         let typed = self.typed(cx);
         let trimmed = typed.trim_start();
@@ -276,7 +230,6 @@ impl AddProjectDialog {
         format!("{}{trimmed}", with_separator(new_dir))
     }
 
-    /// Where the folder list starts when nothing is typed, as Settings choose.
     fn start_directory(&self, cx: &App) -> String {
         self.store
             .read(cx)
@@ -302,15 +255,12 @@ impl AddProjectDialog {
         }
         self.folders.requested = Some(directory.clone());
         self.folders.generation += 1;
-        // A start folder that is the missing new-project folder starts at the
-        // home instead.
         let fall_back_home = typed.trim().is_empty()
             && self.store.read(cx).settings_ref().project_start == ProjectStart::NewProjectDir
             && self.is_new_project_dir(&directory, cx);
         self.list_folders(directory.clone(), directory, fall_back_home, cx);
     }
 
-    /// List `path` as the answer for the directory text `directory`.
     fn list_folders(
         &mut self,
         directory: String,
@@ -339,7 +289,6 @@ impl AddProjectDialog {
         .detach();
     }
 
-    /// Put `path` in the field, as a directory to go on typing in.
     fn enter_folder(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         self.error = None;
         self.highlight = None;
@@ -438,8 +387,6 @@ impl AddProjectDialog {
         }
     }
 
-    /// The highlighted row: the one the user moved to, or, while a name is
-    /// typed, the first folder it matches, else the folder it would create.
     fn highlighted(&self, rows: &Rows) -> Option<usize> {
         if let Some(index) = self
             .highlight
@@ -508,8 +455,6 @@ impl AddProjectDialog {
         }
     }
 
-    /// Enter: go into the highlighted folder, or do what the footer says.
-    /// With the secondary modifier, always do what the footer says.
     fn confirm(&mut self, secondary: bool, window: &mut Window, cx: &mut Context<Self>) {
         let rows = self.rows(cx);
         let highlighted = self.highlighted(&rows);
@@ -540,8 +485,6 @@ impl AddProjectDialog {
         self.confirm(action.secondary, window, cx);
     }
 
-    // The field binds Shift+Up and Shift+Down to these same gpui-base actions
-    // and, being one line, swallows them; the list takes them on the way down.
     fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
         let rows = self.rows(cx);
@@ -562,9 +505,6 @@ impl AddProjectDialog {
         self.move_highlight(next, &rows, cx);
     }
 
-    /// Tab: complete to the folder the user moved to, or else to the first
-    /// folder matching a typed name. With nothing new to complete to, Tab
-    /// moves focus on as everywhere else.
     fn complete_folder(&mut self, _: &CompleteFolder, window: &mut Window, cx: &mut Context<Self>) {
         let rows = self.rows(cx);
         let chosen = self
@@ -604,17 +544,12 @@ impl AddProjectDialog {
             return;
         };
         match rows.rows[index].clone() {
-            // One click goes in or creates; the second click of a double
-            // click lands on the list it brought and is not a second step.
             Row::Up(_) | Row::Folder { .. } | Row::Create { .. } if event.click_count() >= 2 => {}
             Row::Up(target) | Row::Folder { target, .. } => self.enter_folder(target, window, cx),
             Row::Create { .. } => {
                 let primary = self.primary(&rows, Some(index), cx);
                 self.run(primary, window, cx);
             }
-            // Adding one imports its threads too, weightier than a move: a
-            // click picks it and the footer says what it will do; a double
-            // click does it.
             Row::Recent(_) => {
                 self.highlight = Some(key.clone());
                 if event.click_count() >= 2 {
@@ -646,9 +581,6 @@ impl AddProjectDialog {
         self.open_when_created(create, window, cx);
     }
 
-    /// Open a draft in the project `create` answers with, at the root the
-    /// host gave it: the host reads `~` and `..` in what was sent, so the
-    /// text typed is not the project's directory.
     fn open_when_created(
         &mut self,
         create: gpui::Task<Result<CommandResponse, tcode_protocol::ProtocolError>>,
@@ -1111,8 +1043,6 @@ impl Render for ImportProgress {
             .read(cx)
             .external_import_status(&self.project_id)
             .map(|status| status.state.clone());
-        // The "n of N" line describes a run still in flight; the summary below
-        // replaces it once the host reports the outcome.
         let running = match &state {
             Some(ExternalImportState::Progress { done, total, tool }) => {
                 Some((*done, *total, tool.clone()))
@@ -1127,8 +1057,6 @@ impl Render for ImportProgress {
             }) => Some((imported, skipped, failed)),
             _ => None,
         };
-        // A run with nothing to import is complete the moment it starts; a
-        // status that has not arrived yet is not.
         let percent = match running {
             Some((_, 0, _)) | None if summary.is_none() => 0.0,
             Some((done, total, _)) if total > 0 => done as f32 * 100.0 / total as f32,
@@ -1136,7 +1064,6 @@ impl Render for ImportProgress {
         };
         let project_id = self.project_id.clone();
         let store = self.store.clone();
-        // The summary cross-fades over the last "n of N" line.
         let outcome = crate::motion::CrossFade::new(
             "external-import-outcome",
             usize::from(summary.is_some()),
@@ -1353,8 +1280,6 @@ fn separator_of(path: &str) -> char {
     }
 }
 
-/// `path` as the host writes it: a leading `~` under the host's `home` once
-/// that is known, in the home's own separator.
 pub(crate) fn under_host_home(path: &str, home: Option<&str>) -> String {
     let Some((home, rest)) = home.zip(path.strip_prefix('~')) else {
         return path.to_owned();
@@ -1399,7 +1324,6 @@ fn is_absolute(path: &str) -> bool {
             && matches!(bytes[2], b'/' | b'\\'))
 }
 
-/// Whether `name` can be one new folder: not empty, no separator, not `.` or `..`.
 fn is_folder_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(['/', '\\']) && name != "." && name != ".."
 }
@@ -1467,14 +1391,11 @@ mod tests {
     const HOME: &str = "/host/home";
 
     impl Host {
-        /// The Add Project dialog open on a host, its field focused, the
-        /// home's listing asked for and the recents scan not yet answered.
         fn open(cx: &mut TestAppContext) -> (Self, &mut VisualTestContext) {
             cx.update(|cx| {
                 crate::test_client::init(cx);
                 crate::shortcut::init(cx);
                 init(cx);
-                // The list shows a spinner while the recents scan runs.
                 cx.set_reduce_motion(true);
             });
             let (to_host, outgoing) = async_channel::unbounded();
@@ -1538,7 +1459,6 @@ mod tests {
                 .collect()
         }
 
-        /// The folder listings asked for and not yet answered.
         fn listings(&self) -> Vec<(u64, String)> {
             self.take(|payload| {
                 matches!(
@@ -1554,8 +1474,6 @@ mod tests {
             .collect()
         }
 
-        /// The listing last asked for, of `path`: typing asks for each
-        /// directory the text passes through.
         fn listing_of(&self, path: &str) -> u64 {
             let asked = self.listings();
             match asked.last() {
@@ -1630,7 +1548,6 @@ mod tests {
                 .collect()
         }
 
-        /// The home listed with `entries`, as the dialog opened on it.
         fn list_home(&self, entries: &[&str], cx: &mut VisualTestContext) {
             let id = self.listing_of("~");
             self.list(id, HOME, entries, cx);
@@ -1680,8 +1597,6 @@ mod tests {
         );
     }
 
-    /// The host reads `~` in the typed path, and the draft opens in the
-    /// project's root as the host names it, not in the text typed.
     #[gpui::test]
     fn a_typed_path_opens_where_the_host_put_the_project(cx: &mut TestAppContext) {
         let (host, cx) = Host::open(cx);
@@ -1762,7 +1677,6 @@ mod tests {
         assert!(host.listings().is_empty(), "it does not go into the folder");
     }
 
-    /// The row the arrows chose stays chosen when the recents arrive above it.
     #[gpui::test]
     fn the_chosen_row_stays_chosen_when_rows_arrive_above_it(cx: &mut TestAppContext) {
         let (host, cx) = Host::open(cx);
@@ -1775,8 +1689,6 @@ mod tests {
         host.listing_of("/host/home/alpha/");
     }
 
-    /// A double click on a folder goes into that folder once: its second
-    /// click lands on the list the first one brought.
     #[gpui::test]
     fn a_double_click_goes_into_one_folder(cx: &mut TestAppContext) {
         let (host, cx) = Host::open(cx);
@@ -1812,8 +1724,6 @@ mod tests {
         );
     }
 
-    /// Tab completes a typed name to its folder; with nothing typed to
-    /// complete it moves focus on, out of the field.
     #[gpui::test]
     fn tab_completes_a_typed_name_and_otherwise_moves_on(cx: &mut TestAppContext) {
         let (host, cx) = Host::open(cx);
@@ -1836,8 +1746,6 @@ mod tests {
         );
     }
 
-    /// A folder the host could not list says nothing about the next
-    /// directory: no Create row stands in for the folders not yet listed.
     #[gpui::test]
     fn a_failed_listing_does_not_outlive_its_directory(cx: &mut TestAppContext) {
         let (host, cx) = Host::open(cx);
@@ -1877,7 +1785,6 @@ mod tests {
             crate::test_client::init(cx);
             crate::shortcut::init(cx);
             init(cx);
-            // The list shows a spinner while the recents scan runs.
             cx.set_reduce_motion(true);
         });
         let root = crate::store::tests::scratch_root("add-project-remote");
@@ -1911,8 +1818,6 @@ mod tests {
         driver.wait_until(cx, "host baseline", |cx| {
             store.read_with(cx, |store, _| store.baseline_ready())
         });
-        // The dialog closes itself on success, which routes through the
-        // window's overlay root — so mount it the way the app does.
         let built = std::rc::Rc::new(std::cell::RefCell::new(None));
         let capture = built.clone();
         let store_for_view = store.clone();
@@ -1955,8 +1860,6 @@ mod tests {
             "a refused root must not create a project"
         );
 
-        // The folder list under the field is the host's too: typing the start
-        // of a name in the host's home lists the matching folders there.
         retype(cx, "~/work");
         driver.settle_until(cx, "the host's folder listing", |cx| {
             cx.debug_bounds("add-project-folder-workspace").is_some()

@@ -108,7 +108,6 @@ impl Mapper {
         self.on_rewind_response(pending, response)
     }
 
-    /// One step of a rewind answered: send the next, or report the outcome.
     pub(super) fn on_rewind_response(
         &mut self,
         mut pending: PendingRewind,

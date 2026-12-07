@@ -90,9 +90,6 @@ fn archive_and_unarchive_apply_exact_timestamp_cascades() {
     );
 }
 
-/// Deleting a thread deletes every thread under it, archived or running, in
-/// the one command: a descendant's harness is stopped, and a host started
-/// again has none of them or their logs.
 #[test]
 fn deleting_a_thread_deletes_every_descendant_in_one_command() {
     let cx = &mut TestAppContext::default();
@@ -121,7 +118,6 @@ fn deleting_a_thread_deletes_every_descendant_in_one_command() {
             .unwrap();
     }
     let (state, providers) = played_host(cx, &test_store);
-    // The grandchild's harness runs on in the background.
     let grandchild = first_turn(&state, cx, &providers, "grandchild", 0);
     grandchild.play([turn_completed("turn", TurnStatus::Completed)]);
     cx.run_until_seen(|view| has_record(view, "grandchild", is_turn_end));
@@ -466,7 +462,6 @@ fn title_regeneration_uses_stored_history_and_preserves_intervening_changes() {
                 })
             )));
         }
-        // The scratch session the title ran in is stopped once it answered.
         assert!(matches!(
             scripted.commands.try_recv(),
             Ok(SessionCommand::Shutdown)
@@ -536,9 +531,6 @@ fn title_regeneration_uses_stored_history_and_preserves_intervening_changes() {
     }
 }
 
-/// With no title model chosen, a thread is named on its own account: on the
-/// harness's small model where the account lists it, and on the thread's own
-/// model where it does not.
 #[test]
 fn a_thread_with_no_title_model_chosen_is_named_on_its_own_account() {
     let store = TestStore::new("tcode-own-account-title");
@@ -833,8 +825,6 @@ fn fork_thread_clones_timeline_and_provider_cursor() {
     assert_eq!(fork.worktree, None);
     assert!(cx.seen().worktree_shared("source"));
     assert!(!cx.seen().timeline(&fork_id).turn_running);
-    // The source's log, then the restore points' end in the new session,
-    // and the end of the turn the source left open.
     let records = cx.seen().records(&fork_id).to_vec();
     assert!(matches!(records[0].event, AgentEvent::TurnStarted { .. }));
     assert!(matches!(records[1].event, AgentEvent::CheckpointsCleared));
@@ -909,7 +899,6 @@ fn store_writer_flush_persists_ordered_events_metadata_and_secrets_for_reopening
             },
         )
         .unwrap();
-    // More than one batch's worth, so the flush waits for several commits.
     provider.play(
         std::iter::once(persisted_assistant_event("second"))
             .chain((0..600).map(|index| persisted_assistant_event(&format!("bulk {index}")))),

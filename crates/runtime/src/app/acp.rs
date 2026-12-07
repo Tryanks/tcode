@@ -2,7 +2,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
 
-/// A registry agent being installed. Setting `cancelled` stops its download.
 pub(crate) struct AcpInstall {
     pub(super) operation: RuntimeOperationId,
     pub(super) name: String,
@@ -10,8 +9,6 @@ pub(crate) struct AcpInstall {
 }
 
 impl AppState {
-    /// Load the registry index (cache first, network when stale). Cheap enough
-    /// to call every time the Providers page opens.
     pub fn refresh_acp_registry(&mut self, cx: &mut HostCx) {
         if self.acp_registry_loading {
             return;
@@ -44,8 +41,6 @@ impl AppState {
         });
     }
 
-    /// The marketplace list: every registry agent except the hidden adapters
-    /// over our own native CLIs.
     pub(crate) fn acp_marketplace(&self) -> Vec<RegistryAgent> {
         self.acp_registry
             .as_ref()
@@ -53,7 +48,6 @@ impl AppState {
             .unwrap_or_default()
     }
 
-    /// Runtime-owned marketplace views in the registry's visible ordering.
     pub(crate) fn acp_marketplace_items(&self) -> Vec<AcpMarketplaceItem> {
         let platform = platform_key();
         self.acp_registry
@@ -109,8 +103,6 @@ impl AppState {
         self.acp_installing.keys().cloned().collect()
     }
 
-    /// Download + install one registry agent, with a progress toast the user
-    /// can cancel it from.
     pub fn install_acp_agent(&mut self, id: String, cx: &mut HostCx) {
         let Some(agent) = self
             .acp_marketplace()
@@ -147,8 +139,6 @@ impl AppState {
                 .unblock(move || install(&agent, &data_dir, &cancelled))
                 .await;
             host_cx.enqueue(move |state, cx| {
-                // A cancelled install was already reported, and the id may
-                // be installing again since.
                 if state
                     .acp_installing
                     .get(&id)
@@ -162,7 +152,6 @@ impl AppState {
                 let name = install.name;
                 match result {
                     Ok(mut installed) => {
-                        // An update keeps what the user set for the agent.
                         if let Some(previous) = state.settings.acp_agents.get(&id) {
                             installed.enabled = previous.enabled;
                             installed.env = previous.env.clone();
@@ -192,8 +181,6 @@ impl AppState {
         });
     }
 
-    /// Stop an agent's install: its download ends at the next read and
-    /// nothing is written.
     pub(crate) fn cancel_acp_install(&mut self, id: &str, cx: &mut HostCx) {
         let Some(install) = self.acp_installing.remove(id) else {
             return;
@@ -208,7 +195,6 @@ impl AppState {
         );
     }
 
-    /// Remove an installed ACP agent (its files and its settings entry).
     pub fn remove_acp_agent(&mut self, id: &str, cx: &mut HostCx) {
         if self.settings_change_refused(cx) {
             return;
@@ -288,8 +274,6 @@ impl AppState {
         self.refresh_acp_catalog(&id, cx);
     }
 
-    /// Update one installed ACP agent in place (enable switch, env rows, args).
-    /// An agent that now runs differently lists its catalog again.
     pub fn update_acp_agent(&mut self, id: &str, patch: AcpAgentPatch, cx: &mut HostCx) {
         if self.settings_change_refused(cx) {
             return;
@@ -314,9 +298,6 @@ impl AppState {
         }
     }
 
-    /// List installed ACP agent `id`'s models and options
-    /// ([`agent::acp::probe_catalog`]) in the background, in place of a
-    /// listing still running. A disabled agent is not listed.
     pub fn refresh_acp_catalog(&mut self, id: &str, cx: &mut HostCx) {
         let Some(installed) = self
             .settings
@@ -408,8 +389,6 @@ impl AppState {
         self.seed_acp_drafts(id);
     }
 
-    /// List the catalog of every enabled ACP agent that has none yet, as the
-    /// host starts.
     pub(crate) fn refresh_missing_acp_catalogs(&mut self, cx: &mut HostCx) {
         let missing: Vec<String> = self
             .settings
@@ -423,7 +402,6 @@ impl AppState {
         }
     }
 
-    /// The model a thread on ACP agent `id` runs when it chose none.
     pub(super) fn acp_default_model(&self, id: &str) -> Option<&str> {
         self.providers
             .acp_catalogs
@@ -431,8 +409,6 @@ impl AppState {
             .and_then(agent::AcpCatalog::default_model)
     }
 
-    /// Give every unsent draft on ACP agent `id` what the agent's catalog
-    /// offers ([`seed_from_catalog`]).
     fn seed_acp_drafts(&mut self, id: &str) {
         let Some(catalog) = self.providers.acp_catalogs.get(id).cloned() else {
             return;
@@ -448,8 +424,6 @@ impl AppState {
         }
     }
 
-    /// [`seed_from_catalog`] for `active` with its ACP agent's catalog, if
-    /// it runs one that has one.
     pub(super) fn seed_acp_session(&self, active: &mut ActiveSession) {
         if let Some(catalog) = active
             .meta
@@ -518,7 +492,6 @@ impl AppState {
                 && source.from_provider == ProviderKind::Acp
                 && source.from_acp_agent.as_deref() == Some(id)
             {
-                // Back on the agent that holds the session, as it ran.
                 active.pending_relay = None;
                 model = model.or(source.from_model);
                 option_selections = source.from_options;
@@ -577,9 +550,6 @@ impl AppState {
     }
 }
 
-/// An ACP thread stored while its agent's model was one of its options holds
-/// the model it last ran or chose as that option's selection, and the model
-/// its first session reported as its model: the selection is its model.
 pub(super) fn adopt_stored_acp_model(meta: &mut SessionMeta) {
     if meta.provider != ProviderKind::Acp {
         return;
@@ -609,7 +579,6 @@ fn seed_from_catalog(active: &mut ActiveSession, catalog: &agent::AcpCatalog) {
     active.provider_options = catalog.options.clone();
 }
 
-/// A stable settings key for a user-defined ACP agent, derived from its name.
 pub(super) fn custom_acp_id(name: &str) -> String {
     let slug: String = name
         .chars()
@@ -624,7 +593,6 @@ pub(super) fn custom_acp_id(name: &str) -> String {
     format!("custom:{}", slug.trim_matches('-'))
 }
 
-/// How an ACP agent is started, as one command line.
 fn launch_summary(launch: &agent::AcpLaunch) -> String {
     let (command, args) = match launch {
         agent::AcpLaunch::Npx { package, args, .. } => (format!("npx {package}"), args),

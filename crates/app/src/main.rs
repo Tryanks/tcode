@@ -174,10 +174,6 @@ fn arg_value(args: &[String], name: &str) -> Option<String> {
         .map(|pair| pair[1].clone())
 }
 
-/// Hidden `tcode --pair <tcode://pair?…>`: pair with the machine an invite
-/// names, record it in `hosts.json`, print its id and exit. The desktop
-/// pairing UI does the same thing; this is the headless path used by the
-/// remote e2e run.
 fn pair_command(args: &[String], client_host: &NativeClientHost) -> Result<String, String> {
     let [invite] = args else {
         return Err("usage: tcode --pair <tcode://pair?...>".into());
@@ -191,14 +187,10 @@ fn pair_command(args: &[String], client_host: &NativeClientHost) -> Result<Strin
     Ok(host_id)
 }
 
-/// Start the in-process host and put the mux in front of it. This window is
-/// then one ordinary client among every link attached to that mux.
 fn start_local(
     store: SessionStore,
     login_shell_unread: Option<String>,
 ) -> std::io::Result<(SpawnedHost, HostMux)> {
-    // The machine this window starts while hosting serves the host's way
-    // to the other machines of its group.
     let machines = tcode_client::machines::MachineLink::new();
     let mut host_services = HostServices {
         background_startup_probes: true,
@@ -348,7 +340,6 @@ fn saved_window_bounds(client: &NativeClientHost, cx: &App) -> WindowBounds {
     }
 }
 
-/// The local host, once this process owns the data dir.
 enum LocalStart {
     Started(LocalKernel),
     /// An older build's data must move into the data dir first.
@@ -401,13 +392,9 @@ impl LocalKernel {
     /// instead of this host.
     fn own(&self, data_dir: &std::path::Path, cx: &mut App) -> Result<settings::Settings, String> {
         let local_settings = self.settings()?;
-        // Hosting belongs to the process-owned local kernel; it carries no
-        // current-attachment mode.
         cx.set_global(RemoteController::new(
             self.mux.clone(),
             data_dir.to_path_buf(),
-            // Fixed, so the invitation's port, firewall rules and LAN probes
-            // survive restarts.
             Some(tcode_traverse::lan::DEFAULT_PORT),
             self.control_link.clone(),
             local_settings.clone(),
@@ -420,8 +407,6 @@ impl LocalKernel {
                 }
             });
         }
-        // Process ownership, not the window's current attachment, grants
-        // authority to stop the local kernel on application quit.
         let link = self.control_link.clone();
         let host = self.host.clone();
         cx.on_app_quit(move |_cx| {
@@ -438,15 +423,11 @@ impl LocalKernel {
         Ok(local_settings)
     }
 
-    /// A window's link to the local kernel. The mux keeps the kernel alive
-    /// independently, so this is an ordinary client connection like any other.
     fn transport(&self) -> Transport {
         let connection = self.mux.attach(
             tcode_protocol::Principal::Full,
             tcode_client::attachment::AttachmentPolicy::LOCAL,
         );
-        // Nothing reports connection state for an in-process host; the closed
-        // receiver simply ends the forwarder on its first poll.
         let (_, state) = async_channel::unbounded();
         Transport {
             originals: Some(std::sync::Arc::new(
@@ -506,8 +487,6 @@ impl LocalKernel {
 
 gpui::actions!(tcode, [ShowMainWindow]);
 
-/// Keep how `window` is closing for the next launch: whether it is maximized,
-/// and the size it has outside fullscreen and maximized.
 fn remember_window(window: &gpui::Window, cx: &mut App) {
     let maximized = window.is_maximized();
     let size = match window.window_bounds() {
@@ -530,7 +509,6 @@ struct MainWindowState {
     local: tcode_ui::attachment::LocalTransport,
     throttle_inactive: bool,
     shown: RefCell<Shown>,
-    /// The frame the window had as the user closed it.
     closed_bounds: std::cell::Cell<Option<WindowBounds>>,
 }
 
@@ -572,7 +550,6 @@ impl MainWindow {
             }
         })
         .detach();
-        // Quit takes the window with it without asking it to close.
         cx.on_app_quit({
             let this = this.clone();
             move |cx| {
@@ -642,7 +619,6 @@ impl MainWindow {
         }
     }
 
-    /// The open window's shell.
     fn shell(cx: &App) -> Option<Entity<AppShell>> {
         match &*cx.try_global::<Self>()?.0.shown.borrow() {
             Shown::Open { shell, .. } => Some(shell.clone()),
@@ -650,8 +626,6 @@ impl MainWindow {
         }
     }
 
-    /// The window has gone: keep where it was and close its links to the
-    /// hosts it showed. They, the local kernel included, keep running.
     fn release(&self, cx: &mut App) {
         let Shown::Open { shell, .. } = self.0.shown.replace(Shown::Closed(None)) else {
             return;
@@ -717,7 +691,6 @@ fn main() {
 
     settings::apply_locale(None);
 
-    // Hidden debug/dev flag: open the most recently updated session on launch.
     let open_latest = std::env::args().any(|arg| arg == "--open-latest");
     let args: Vec<String> = std::env::args().collect();
     let data_dir =
@@ -725,8 +698,6 @@ fn main() {
     // The UI never resolves a data directory of its own: whatever client-owned
     // files it needs (the WebView2 profile) live under this one.
     tcode_ui::set_client_data_dir(data_dir.clone());
-    // Launching an editor is process work this crate already owns the helpers
-    // for, so it is injected rather than linked into the UI.
     let native_client = Rc::new(
         NativeClientHost::new(data_dir.clone(), machine_name())
             .with_editor_opener(|path| {
@@ -736,8 +707,6 @@ fn main() {
     );
 
     if let Some(index) = args.iter().position(|arg| arg == "--pair") {
-        // Pairing writes hosts.json and device.json, at which a later move of
-        // an older data dir would stop.
         match SessionStore::open_host(None).and_then(|store| {
             store
                 .pending_relocation()
@@ -872,7 +841,6 @@ fn main() {
             });
             let (kernel, failure, local_settings) = match owned {
                 Ok((kernel, settings)) => (Some(kernel), None, settings),
-                // A window without a local host has read none of its settings.
                 Err(reason) => (None, Some(reason), settings::Settings::default()),
             };
             let owned = Rc::new(RefCell::new(kernel.clone()));

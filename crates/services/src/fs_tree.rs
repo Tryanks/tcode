@@ -87,7 +87,6 @@ fn copy_file(source: &Path, destination: &Path, on_bytes: &mut OnBytes) -> io::R
     writer.sync_all()
 }
 
-/// Bytes of every file under `path`, not following links.
 pub fn tree_size(path: &Path) -> io::Result<u64> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_dir() {
@@ -104,7 +103,6 @@ pub fn tree_size(path: &Path) -> io::Result<u64> {
     Ok(total)
 }
 
-/// Delete a file, link or directory tree, without following links.
 pub fn remove_if_present(path: &Path) -> io::Result<()> {
     let result = match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_dir() => {
@@ -119,7 +117,6 @@ pub fn remove_if_present(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Flush a directory's entries to disk, where the platform allows opening one.
 pub fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {

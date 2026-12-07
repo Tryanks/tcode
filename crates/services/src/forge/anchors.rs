@@ -1,11 +1,7 @@
-//! Where pending review comments sit in a pull request's diff, for hosts that read the whole
-//! diff and file text at a revision, with no anchoring of their own.
-
 use super::{Anchoring, ForgeError, Moved};
 use tcode_core::{pull_request::PullRequestReviewDraftComment, session::ReviewSide};
 use tcode_protocol::{PullRequestFileText, PullRequestFiles};
 
-/// Whether the host would take a comment on those lines, by the diff `files` reads now.
 pub(crate) fn anchoring(
     files: &PullRequestFiles,
     head: &str,
@@ -23,8 +19,6 @@ pub(crate) fn anchoring(
     }
 }
 
-/// The head `files` reads at, and the revision each pending comment's lines now read at: kept
-/// where they are still in the diff and read the same as where they were written.
 pub(crate) fn reanchor(
     files: PullRequestFiles,
     comments: &[PullRequestReviewDraftComment],

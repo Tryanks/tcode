@@ -1,5 +1,3 @@
-//! The thread's plan, as the host reports it for this thread.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -27,13 +25,10 @@ fn steps<'a>(rail: &RailView, cx: &'a App) -> Option<&'a [PlanStep]> {
         .filter(|steps| !steps.is_empty())
 }
 
-/// Whether the card has something to show for `rail`'s thread now.
 pub(super) fn present(rail: &RailView, cx: &App) -> bool {
     plan(rail, cx).is_some()
 }
 
-/// The line the card's header shows beside its title: how far
-/// through the plan the agent is, and the step it is on.
 pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
     let steps = steps(rail, cx)?;
     let done = steps
@@ -53,10 +48,6 @@ pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
     )
 }
 
-/// What the card shows below its header, laid out at the rail's width: the
-/// plan's steps without the Plan tab's marker column, what the agent said
-/// of it over them. A plan that empties while the card leaves is drawn as
-/// it last stood.
 pub(super) fn body(
     rail: &RailView,
     window: &mut Window,

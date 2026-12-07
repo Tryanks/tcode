@@ -74,30 +74,20 @@ pub(super) fn is_mermaid(lang: Option<&str>) -> bool {
 /// the diagram growing.
 const REST: Duration = Duration::from_millis(150);
 
-/// How long one picture takes to fade into the next.
 const SWAP: Duration = Duration::from_millis(200);
 
-/// The least time between two pictures replacing each other while a fence
-/// streams in: one fade, then [`REST`].
 fn swap_interval() -> Duration {
     SWAP + REST
 }
 
-/// What the engine made of a source, off the main thread.
 enum Raster {
     Drawn(Arc<RenderImage>, gpui::Size<Pixels>),
-    /// The source parses, but has nothing to draw yet: a header without a
-    /// node or an edge.
     Empty,
-    /// The source does not parse, or its picture does not rasterize: the
-    /// engine's or the rasterizer's message.
     Failed(String),
 }
 
 fn draw(source: &str, dark: bool, whole: bool, renderer: &SvgRenderer) -> Raster {
     let mut theme = if dark { Theme::dark() } else { Theme::modern() };
-    // The fence paints the surface; the engine's own page color would sit as a
-    // slab of another shade inside it.
     theme.background = "transparent".to_string();
     let config = LayoutConfig::default();
     let parsed = match parse_mermaid_strict(source) {
@@ -142,8 +132,6 @@ impl Outcome {
     }
 }
 
-/// The most recent whole fences drawn, and the sizes of many more, which a
-/// fence drawn again holds while its picture is on its way.
 struct Finals {
     entries: raster::Recent<(SharedString, bool), Outcome>,
     sizes: RecentCache<(SharedString, bool), gpui::Size<Pixels>>,
@@ -177,18 +165,15 @@ impl Finals {
     }
 }
 
-/// Which of a fence's two faces is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Layer {
     Source,
     Diagram,
 }
 
-/// A picture replacing what the block showed, under way since `at`.
 #[derive(Clone, Copy)]
 struct Swap {
     at: Instant,
-    /// The block's height where it was painted when the swap began.
     from: Option<gpui::Size<Pixels>>,
     from_layer: Layer,
 }
@@ -197,7 +182,6 @@ struct Swap {
 struct Attempt {
     source: SharedString,
     dark: bool,
-    /// The fence's whole source, which is shown whatever it holds.
     whole: bool,
 }
 
@@ -207,37 +191,26 @@ struct Shown {
     dark: bool,
 }
 
-/// A result waiting to be shown.
 struct Ready {
     attempt: Attempt,
-    /// The picture, or for a whole source, the engine's message.
     drawn: Result<Picture, SharedString>,
-    /// It came of text that appears at once, or as one document.
     snap: bool,
 }
 
-/// One Mermaid fence: what it shows, and the renders on their way.
 #[derive(Default)]
 pub(super) struct Slot {
     shown: Option<Shown>,
-    /// The picture the shown one replaced, while it fades out.
     leaving: Option<Picture>,
-    /// The whole source's message, when it does not draw.
     failed: Option<SharedString>,
     generation: u64,
     swap: Option<Swap>,
     last_swap: Option<Instant>,
     ready: Option<Ready>,
-    /// The newest source tried, in flight or done.
     tried: Option<Attempt>,
     in_flight: Option<Task<()>>,
-    /// When the next picture may be shown, and the task that wakes the
-    /// document then.
     timer: Option<(Instant, Task<()>)>,
     /// The fence has been laid out before.
     built: bool,
-    /// The first render of the whole fence, which appears at once, is on
-    /// its way.
     opening: bool,
     /// The size of the diagram on its way, when it was drawn before.
     reserve: Option<gpui::Size<Pixels>>,
@@ -253,7 +226,6 @@ impl Slot {
         }
     }
 
-    /// End the swap under way: what it replaced is gone.
     fn finish_swap(&mut self) {
         self.swap = None;
         self.leaving = None;
@@ -275,8 +247,6 @@ impl Slot {
                 Ok(picture)
             }
             Outcome::Failed(message) if attempt.whole => Err(message),
-            // While the fence streams, a statement that does not parse yet,
-            // or a header with nothing under it, leaves what is shown as it is.
             Outcome::Empty | Outcome::Failed(_) => return,
         };
         self.ready = Some(Ready {
@@ -297,9 +267,6 @@ impl Slot {
     ) {
         let source = code.prepared().text.clone();
         let showing_source = env.sources.contains(path);
-        // An edit that is not an append starts the fence over. A source tried
-        // whole may end with the newline the parser gives a line still being
-        // written.
         if self.tried.as_ref().is_some_and(|tried| {
             !source.starts_with(tried.source.strip_suffix('\n').unwrap_or(&tried.source))
         }) {
@@ -347,9 +314,6 @@ impl Slot {
                         self.accept(attempt, outcome, env.burst);
                     }
                     None if self.in_flight.is_none() => {
-                        // A fence whole when the document opens, as from
-                        // history, was not watched arriving: its picture
-                        // appears without motion once it is drawn.
                         let opening = whole && !self.built;
                         if opening {
                             self.opening = true;
@@ -359,8 +323,6 @@ impl Slot {
                         self.tried = Some(attempt.clone());
                         self.in_flight = Some(spawn(path, attempt, env.burst || opening, cx));
                     }
-                    // The render in flight hands over to the newest source
-                    // when it is done.
                     None => {}
                 }
             }
@@ -435,8 +397,6 @@ impl Slot {
     }
 }
 
-/// Render `attempt` on the background executor, and hand the result to the
-/// fence's slot.
 fn spawn(path: &str, attempt: Attempt, snap: bool, cx: &mut Context<MarkdownState>) -> Task<()> {
     let renderer = cx.svg_renderer();
     let raster = cx.background_executor().spawn({
@@ -460,10 +420,6 @@ fn wake(delay: Duration, cx: &mut Context<MarkdownState>) -> Task<()> {
     })
 }
 
-/// The part of a streaming fence's `source`, which stops inside a line, made
-/// of whole statements: up to its last line end, or in a flowchart, which
-/// separates statements with `;` too, its last `;`. The line still being
-/// written would draw a node from half its label, or fail to parse at all.
 fn complete_statements(source: &str) -> Option<&str> {
     let header = source
         .trim_start()
@@ -479,38 +435,28 @@ fn complete_statements(source: &str) -> Option<&str> {
     Some(&source[..=end])
 }
 
-/// What a frame of the document needs from its fences.
 pub(super) struct Env<'a> {
     pub(super) streaming: bool,
     pub(super) dark: bool,
     pub(super) now: Instant,
-    /// Swaps snap: motion is reduced, or the document draws for the first
-    /// time.
     pub(super) still: bool,
-    /// The latest append was not watched arriving word by word: what it
-    /// completes appears at once.
     pub(super) burst: bool,
-    /// The fences a reader switched to their source.
     pub(super) sources: &'a HashSet<String>,
 }
 
 #[derive(Default)]
 pub(super) struct Frame {
-    /// The fences whose height changes this frame.
     pub(super) remeasure: Vec<String>,
     /// A swap is under way, so another frame must follow.
     pub(super) moving: bool,
 }
 
-/// Every Mermaid fence of a document, by render path.
 #[derive(Default)]
 pub(super) struct Diagrams {
     slots: HashMap<String, Slot>,
 }
 
 impl Diagrams {
-    /// Bring every fence of `root` up to date for this frame: start the
-    /// renders its source calls for, and show what is ready and due.
     pub(super) fn sync(
         &mut self,
         root: &BlockNode,
@@ -559,7 +505,6 @@ impl Diagrams {
         cx.notify();
     }
 
-    /// Whether a fence's first picture is still being drawn.
     pub(super) fn opening(&self) -> bool {
         self.slots
             .values()
@@ -769,10 +714,6 @@ pub(super) fn block(
         )
         .motion(&buttons)
     };
-    // Revealed on hover over a diagram, as a formula's actions are, and pinned
-    // over code, where there is no hover, and while the diagram is building.
-    // Over the card in either width class; the pin fades as the window
-    // turns compact or wide.
     let pinned = super::math::actions_pinned(view, path, compact, window, cx);
     let actions = h_flex()
         .id(SharedString::from(format!(
@@ -792,8 +733,6 @@ pub(super) fn block(
         .when(layer == Layer::Diagram, |actions| {
             actions.opacity(reveal + (1. - reveal) * pinned)
         });
-    // The surface takes the glided height, so what a swap clips is clipped
-    // at its edge rather than painted past it.
     let card = div()
         .w_full()
         .relative()
@@ -819,7 +758,6 @@ pub(super) fn block(
     block.into_any_element()
 }
 
-/// A picture that opens in the viewer, at the block's width.
 fn picture(
     picture: &Picture,
     blend: Option<(gpui::Size<Pixels>, gpui::Size<Pixels>, f32)>,
@@ -860,8 +798,6 @@ fn picture(
 /// fitted scale, whole, while the one it replaces shrinks to meet it.
 struct Fitted<E> {
     intrinsic: gpui::Size<Pixels>,
-    /// The intrinsic sizes of the picture replaced and the new one, and how
-    /// far the swap has come.
     blend: Option<(gpui::Size<Pixels>, gpui::Size<Pixels>, f32)>,
     image: Option<E>,
 }
@@ -1002,8 +938,6 @@ mod tests {
         }
     }
 
-    /// A message window whose text starts as `text`, still arriving when
-    /// `streaming`, as the chat shows a reply.
     fn open<'a>(
         text: &str,
         streaming: bool,
@@ -1029,7 +963,6 @@ mod tests {
         markdown.update(cx, |state, cx| state.push_str(text, cx));
     }
 
-    /// One display frame later.
     fn frame(cx: &mut VisualTestContext) {
         cx.executor().advance_clock(FRAME);
         draw(cx);
@@ -1118,7 +1051,6 @@ mod tests {
             "no longer building"
         );
 
-        // A reply that ends inside its fence ends with its whole source too.
         markdown.update(cx, |state, cx| {
             state.set_text("", cx);
             state.push_str(&format!("```mermaid\n{statements}{partial}"), cx);

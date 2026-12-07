@@ -105,8 +105,6 @@ fn a_compact_composer_shows_effort_approval_and_context(cx: &mut TestAppContext)
     driver.shutdown(cx, &host);
 }
 
-/// A window drawing the conversation `build` makes as the panes draw
-/// one: through its frame.
 pub(crate) fn add_chat_window(
     cx: &mut TestAppContext,
     build: impl FnOnce(&mut gpui::Window, &mut gpui::Context<ChatView>) -> ChatView,
@@ -133,8 +131,6 @@ pub(crate) fn add_chat_window(
     (chat, cx)
 }
 
-/// [`add_chat_window`] under the root that hosts dialogs, as the app's
-/// windows are, for a test whose path opens one.
 pub(crate) fn add_chat_window_hosting_dialogs(
     cx: &mut TestAppContext,
     build: impl FnOnce(&mut gpui::Window, &mut gpui::Context<ChatView>) -> ChatView,
@@ -204,8 +200,6 @@ pub(crate) fn command_with_output(id: &str) -> Arc<TimelineEntry> {
     )
 }
 
-/// The output of the command `id`'s open detail, painted in the last
-/// frame.
 pub(in crate::chat) fn command_open(
     cx: &mut gpui::VisualTestContext,
     id: &str,
@@ -360,8 +354,6 @@ pub(in crate::chat) fn log_of(timeline: &Timeline) -> Vec<agent::AgentEvent> {
     log
 }
 
-/// A thread on `provider`, with a native session to resume when one is
-/// given.
 pub(crate) fn thread_meta(
     provider: Option<agent::ProviderKind>,
 ) -> tcode_core::project::SessionMeta {
@@ -393,17 +385,12 @@ pub(crate) fn record_thread(
     }
 }
 
-/// A thread on a host, shown in `store`, whose turn a scripted provider
-/// runs: it has sent the events the thread was given, and goes on
-/// running for as long as the test holds `provider`.
 pub(crate) struct RunningThread {
     pub(crate) store: Entity<WorkspaceStore>,
     pub(crate) session_id: String,
     pub(crate) provider: ScriptedHandles,
 }
 
-/// A stored thread the user sends a turn, whose provider sends `events`;
-/// returns once `arrived` says the window has them.
 pub(crate) fn running_thread(
     cx: &mut TestAppContext,
     events: Vec<agent::AgentEvent>,
@@ -458,7 +445,6 @@ pub(crate) fn running_thread(
     }
 }
 
-/// A host started over a store holding one thread with `log`.
 pub(in crate::chat) fn seeded_log_host(
     cx: &mut TestAppContext,
     log: Vec<agent::AgentEvent>,
@@ -469,9 +455,6 @@ pub(in crate::chat) fn seeded_log_host(
     (spawn_chat_host(store, Default::default()), meta.id)
 }
 
-/// The user sends `thread` a turn that a scripted `provider` plays: what
-/// the test sends on the returned channel reaches the host as the
-/// provider's events, and the commands it gets back are the provider's.
 pub(crate) fn scripted_turn(
     scripts: &tcode_runtime::app::Scripts,
     driver: &mut crate::store::tests::LocalHostDriver,
@@ -489,7 +472,6 @@ pub(crate) fn scripted_turn(
             attachment_paths: Vec::new(),
         },
     );
-    // The provider takes the turn, as an adapter acknowledges a send.
     loop {
         if let agent::SessionCommand::SendTurn { delivery_id, .. } = driver.recv(cx, &handles.0) {
             handles
@@ -501,7 +483,6 @@ pub(crate) fn scripted_turn(
     }
 }
 
-/// A store for one test's host, with markdown and the client set up.
 pub(crate) fn chat_store(cx: &mut TestAppContext) -> tcode_services::store::SessionStore {
     cx.update(crate::test_client::init);
     cx.update(crate::markdown::init);
@@ -511,7 +492,6 @@ pub(crate) fn chat_store(cx: &mut TestAppContext) -> tcode_services::store::Sess
     .expect("test session store")
 }
 
-/// A host over `store` that starts providers with `launcher`.
 pub(crate) fn spawn_chat_host(
     store: tcode_services::store::SessionStore,
     launcher: tcode_runtime::app::ProviderLauncher,
@@ -526,9 +506,6 @@ pub(crate) fn spawn_chat_host(
     .expect("spawn test host")
 }
 
-/// A host started over a store holding one thread with `log`, on
-/// `provider` when given. When `paged`, two thousand warnings come
-/// first, so the thread opens on a window of its log.
 pub(in crate::chat) fn seeded_chat_host_on(
     cx: &mut TestAppContext,
     log: Vec<agent::AgentEvent>,
@@ -545,8 +522,6 @@ pub(in crate::chat) fn seeded_chat_host_on(
     (spawn_chat_host(store, launcher), meta.id)
 }
 
-/// Two threads on one host, the first selected and holding `first`, the
-/// second holding `second`.
 pub(in crate::chat) struct TwoThreads {
     pub(in crate::chat) store: Entity<WorkspaceStore>,
     pub(in crate::chat) driver: crate::store::tests::LocalHostDriver,
@@ -597,8 +572,6 @@ pub(in crate::chat) fn seed_two_threads(
 }
 
 impl TwoThreads {
-    /// Binds `chat`'s pane to `thread`, as the shell does, once the
-    /// thread's history has arrived.
     pub(in crate::chat) fn bind(
         &mut self,
         chat: &Entity<ChatView>,
@@ -668,7 +641,6 @@ pub(in crate::chat) fn seed_chat_log_on(
     (store, window_state, session_id, driver)
 }
 
-/// The commands a scripted provider receives and the events it sends.
 pub(crate) type ScriptedHandles = (
     smol::channel::Receiver<agent::SessionCommand>,
     smol::channel::Sender<agent::AgentEvent>,
@@ -747,7 +719,6 @@ pub(in crate::chat) fn seed_chat_scripted(
             smol::future::race(
                 async { link.shutdown().await.expect("stop chat test host") },
                 async {
-                    // The UI is gone at test teardown; drain its retired subscriptions.
                     while events.recv().await.is_ok() {}
                     std::future::pending::<()>().await;
                 },
@@ -764,8 +735,6 @@ use gpui::VisualTestContext;
 use tcode_core::session::StoredEvent;
 use tcode_protocol::{EventEnvelope, HostMessage, ServerEvent, Topic};
 
-/// A thread whose host is scripted: its window arrives as a snapshot,
-/// then records stream in one at a time, as a host sends them.
 pub(in crate::chat) struct ScriptedThread {
     pub(in crate::chat) store: Entity<WorkspaceStore>,
     pub(in crate::chat) incoming: async_channel::Sender<String>,
@@ -809,8 +778,6 @@ pub(in crate::chat) fn answer_event(id: &str, text: &str) -> agent::AgentEvent {
 }
 
 impl ScriptedThread {
-    /// The thread holding `events`, its window starting at record
-    /// `held_from`.
     pub(in crate::chat) fn new(
         cx: &mut TestAppContext,
         events: Vec<agent::AgentEvent>,
@@ -895,7 +862,6 @@ impl ScriptedThread {
             .count() as u64
     }
 
-    /// The host's status for the thread: whether its last turn runs.
     pub(in crate::chat) fn set_running(&mut self, running: bool) {
         self.status.activity.turn_running = running;
         self.status.running_turn = running.then(|| tcode_core::session::RunningTurn {
@@ -931,8 +897,6 @@ impl ScriptedThread {
         );
     }
 
-    /// The host sends `events` live, one record at a time, as it records
-    /// them.
     pub(in crate::chat) fn stream(&mut self, events: Vec<agent::AgentEvent>) {
         for event in events {
             let record = StoredEvent::from(event);
@@ -992,12 +956,10 @@ impl ScriptedThread {
         Some(before)
     }
 
-    /// Deliver what the host sent.
     pub(in crate::chat) fn deliver(&self, cx: &mut VisualTestContext) {
         cx.run_until_parked();
     }
 
-    /// A chat view on the thread, at desktop size.
     pub(in crate::chat) fn open<'a>(
         &self,
         cx: &'a mut TestAppContext,

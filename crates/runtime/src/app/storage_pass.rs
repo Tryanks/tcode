@@ -12,7 +12,6 @@ use super::*;
 const BLOB_GRACE: Duration = Duration::from_secs(60 * 60);
 /// How long a pass that ran out of disk waits before trying again.
 const NO_SPACE_RETRY: Duration = Duration::from_secs(15 * 60);
-/// How often clients hear how far a running move has come.
 const REPORT_EVERY: Duration = Duration::from_secs(1);
 
 /// The background pass over the store: train the row dictionary, move an
@@ -24,8 +23,6 @@ pub(super) struct StoragePassRun {
     stop: Arc<AtomicBool>,
 }
 
-/// A step for the store writer, answered with what it did and how long it
-/// held the writer.
 pub(super) enum StorageJob {
     Commit(StorageStep),
     Compact(Box<CompactionPlan>),
@@ -122,13 +119,9 @@ impl AppState {
     }
 }
 
-/// Tells the host's clients how far moving an older build's threads has
-/// come, at most once every [`REPORT_EVERY`].
 #[derive(Default)]
 struct MoveReport {
     reported: Option<Instant>,
-    /// The progress could not be read the last time it was asked; the
-    /// failure was reported then.
     unreadable: bool,
 }
 
@@ -164,7 +157,6 @@ impl MoveReport {
     }
 }
 
-/// Run one job through the store writer, recording how long it held it.
 async fn write(
     host_cx: &HostCx,
     job: StorageJob,
@@ -447,7 +439,6 @@ async fn pass(
     Finish::Done
 }
 
-/// Commit a prepared step; `None` when it failed or the writer stopped.
 async fn commit(host_cx: &HostCx, step: StorageStep, totals: &mut Totals) -> Option<StepOutcome> {
     match write(host_cx, StorageJob::Commit(step), totals).await {
         Ok(StorageJobDone::Committed(outcome)) => Some(outcome),

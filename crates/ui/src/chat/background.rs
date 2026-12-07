@@ -1,11 +1,3 @@
-//! The thread's background work: each piece its harness runs in the
-//! background with how long it has run, how it stands and a stop where the
-//! harness has one. On a wide window each piece is a row of the rail card
-//! that lists its kind (a command in Commands, the thread's own agent in
-//! Agents; an agent one of its subagents started stands over the foot of
-//! that subagent's thread instead); without the rail a pill opens them all as
-//! one list over the timeline, or in a sheet on a phone.
-
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
@@ -34,29 +26,20 @@ use crate::widgets::button::{Button, ButtonVariant, ButtonVariants as _};
 use crate::widgets::spinner::Spinner;
 use crate::widgets::tooltip::{Tooltip, TooltipTrigger as _};
 
-/// How long a row takes to fold in or out.
 const ROWS: Duration = Duration::from_millis(200);
 
-/// How long a row's state takes to cross-fade to its next, and its
-/// highlight to come or go.
 const CHANGE: Duration = Duration::from_millis(200);
 
-/// A thread's background work, as its host reports it.
 #[derive(Clone, PartialEq)]
 pub(in crate::chat) struct Background {
     pub(in crate::chat) harness: String,
-    /// What of it the harness stops.
     stop: BackgroundStop,
-    /// This device may stop it: the machine lets it do more than view.
     operates: bool,
     pub(in crate::chat) rows: Vec<BackgroundTaskStatus>,
-    /// When this client first saw the stop out for each piece, by its task
-    /// id and the executor's clock.
     stops_seen: HashMap<String, Instant>,
 }
 
 impl Background {
-    /// The thread's background work, while its harness runs any.
     pub(in crate::chat) fn of(store: &WorkspaceStore, session_id: &str, cx: &App) -> Option<Self> {
         let status = store.session_status_for(Some(session_id), cx)?;
         if status.background_tasks.is_empty() {
@@ -80,8 +63,6 @@ impl Background {
         })
     }
 
-    /// How long the stop out for `row` has gone unanswered, counted from
-    /// when this client first saw it.
     pub(in crate::chat) fn waited(&self, row: &BackgroundTaskStatus, cx: &App) -> Option<Duration> {
         let seen = self.stops_seen.get(&row.task.id)?;
         Some(
@@ -91,13 +72,10 @@ impl Background {
         )
     }
 
-    /// How many pieces still run: listed, not ended.
     pub(in crate::chat) fn running(&self) -> usize {
         self.rows.iter().filter(|row| !row.ended).count()
     }
 
-    /// What the header says beside the title: whose work it is and how much
-    /// of it runs.
     pub(in crate::chat) fn summary(&self) -> SharedString {
         crate::tr!(
             "background.running",
@@ -108,14 +86,12 @@ impl Background {
         .into()
     }
 
-    /// The piece the call `item_id` started.
     pub(in crate::chat) fn task_for(&self, item_id: &str) -> Option<&BackgroundTaskStatus> {
         self.rows
             .iter()
             .find(|row| row.task.item_id.as_deref() == Some(item_id))
     }
 
-    /// The pieces a stop reaches now: listed, running, with no stop out.
     fn stoppable(&self) -> Vec<&BackgroundTaskStatus> {
         if !self.stop.stops() || !self.operates {
             return Vec::new();
@@ -127,24 +103,17 @@ impl Background {
     }
 }
 
-/// Closes what holds a list.
 pub(in crate::chat) type Leave = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// Where a list is drawn and what it acts through.
 #[derive(Clone)]
 pub(in crate::chat) struct Place {
     pub(in crate::chat) store: Entity<WorkspaceStore>,
     pub(in crate::chat) session_id: String,
     pub(in crate::chat) chat: WeakEntity<ChatView>,
-    /// Keys the list's elements apart from another drawing of it.
     pub(in crate::chat) key: &'static str,
-    /// The piece the timeline asked to point out, by its call.
     pub(in crate::chat) highlight: Option<String>,
-    /// Sized for touch: taller rows, and stops that say so.
     pub(in crate::chat) touch: bool,
-    /// Closes what holds the list once a row has taken the reader elsewhere.
     pub(in crate::chat) leave: Option<Leave>,
-    /// Draws the list again, once a stop has gone unanswered long enough.
     pub(in crate::chat) redraw: Rc<dyn Fn(&mut App)>,
 }
 
@@ -165,7 +134,6 @@ impl Place {
     }
 }
 
-/// Whether a stop reaches any of `session_id`'s background work now.
 pub(in crate::chat) fn stops_any(
     store: &WorkspaceStore,
     session_id: Option<&str>,
@@ -196,7 +164,6 @@ pub(in crate::chat) fn stop_all(
         .flat_map(Background::stoppable)
         .map(|row| crate::chat::model::one_line(&row.task.name))
         .collect();
-    // It narrows away, drawn as it was, once nothing is left to stop.
     let shown = motion.shown(
         "background-stop-all",
         (!names.is_empty()).then_some(()),
@@ -247,9 +214,6 @@ pub(in crate::chat) fn stop_all(
             let ask = ask.clone();
             move |_, window, cx| ask(window, cx)
         });
-    // The footer's line is the same size on a touch layout, so the button
-    // drawn in it is too. `Button::touch` would grow the outline itself to
-    // the touch height; the height a finger is owed stands around it.
     let stop = div()
         .id("background-stop-all-touch")
         .flex_none()
@@ -263,9 +227,6 @@ pub(in crate::chat) fn stop_all(
     Some(shown.fold_across(stop))
 }
 
-/// The list: a row for each piece, folding in and out as the harness
-/// starts and ends them; then, where the harness stops none of it, that it
-/// does not.
 pub(in crate::chat) fn body(
     background: &Background,
     place: &Place,
@@ -315,19 +276,15 @@ fn kind_icon(kind: BackgroundKind) -> IconName {
     }
 }
 
-/// How a piece stands, as its row says it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::chat) enum Standing {
     Running,
     Stopping,
-    /// Stopping, and the stop has gone unanswered too long.
     Unanswered,
     Ended,
 }
 
 impl Standing {
-    /// How `row` stands, its stop having `waited` unanswered by this
-    /// client's clock.
     pub(in crate::chat) fn of(row: &BackgroundTaskStatus, waited: Option<Duration>) -> Self {
         match row.stopping_since {
             _ if row.ended => Self::Ended,
@@ -340,8 +297,6 @@ impl Standing {
     }
 }
 
-/// Draws the list again once the stop out for `row` has gone unanswered
-/// long enough, while it is still drawn.
 fn wake_when_unanswered(
     row: &BackgroundTaskStatus,
     place: &Place,
@@ -366,7 +321,6 @@ fn wake_when_unanswered(
     });
 }
 
-/// The wash under the row `key` while `highlighted`, coming and going.
 pub(in crate::chat) fn wash(
     key: &str,
     highlighted: bool,
@@ -384,11 +338,6 @@ pub(in crate::chat) fn wash(
     .map(|shown| accent.opacity(shown.progress()))
 }
 
-/// What ends the row of a piece, under `key`: how long it has run, while
-/// it does and `elapsed` asks for it; then how it stands: its stop where the
-/// harness stops it, a spinner and Stopping once a stop is out, Force quit
-/// in the stop's place once that stop has gone unanswered too long, and
-/// Ended.
 pub(in crate::chat) fn controls(
     background: &Background,
     row: &BackgroundTaskStatus,
@@ -481,8 +430,6 @@ pub(in crate::chat) fn controls(
                 });
             })
         });
-    // A stop gone unanswered too long takes the stop's place with the one
-    // way past it: ending the harness's processes.
     let force = (standing == Standing::Unanswered && background.operates).then(|| {
         let (store, session_id, harness) = (
             place.store.clone(),
@@ -540,8 +487,6 @@ fn row(
     let wash = wash(&key, highlighted, window, cx);
     let radius = crate::material::radius_card(cx);
     let controls = controls(background, row, place, &key, true, window, cx);
-    // A subagent running in the background keeps its own transcript, which
-    // its row opens; any other row leads to its call in the timeline.
     let transcript = (standing == Standing::Running && task.kind == BackgroundKind::Agent)
         .then(|| {
             transcript(
@@ -648,11 +593,9 @@ fn transcript(store: &WorkspaceStore, lead: &str, item: &str) -> Option<String> 
         .map(|meta| meta.id.clone())
 }
 
-/// How long a piece pointed out from the timeline stays marked.
 const POINTED_OUT: Duration = Duration::from_secs(4);
 
 impl ChatView {
-    /// The thread's background work, while its harness runs any.
     pub(in crate::chat) fn background(&self, cx: &App) -> Option<Background> {
         Background::of(
             self.workspace_store.read(cx),
@@ -661,7 +604,6 @@ impl ChatView {
         )
     }
 
-    /// Where this view draws the list, under `key`.
     pub(in crate::chat) fn background_place(
         &self,
         key: &'static str,
@@ -698,9 +640,6 @@ impl ChatView {
         }
     }
 
-    /// Point out the piece of background work the call `item_id` started:
-    /// in the rail's Commands or Agents card where the rail shows, else in
-    /// the list opened over the thread.
     pub(in crate::chat) fn reveal_background(
         &mut self,
         item_id: String,
@@ -727,7 +666,6 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Bring the call `item_id` into view in the timeline and mark it.
     pub(in crate::chat) fn locate_item(
         &mut self,
         item_id: &str,
@@ -738,7 +676,6 @@ impl ChatView {
             .update(cx, |timeline, cx| timeline.locate(item_id, cx));
     }
 
-    /// A subagent's own transcript, beside the thread or over it.
     pub(in crate::chat) fn open_subagent(
         &mut self,
         mirror: String,
@@ -806,10 +743,6 @@ mod tests {
         draw_settled(cx);
     }
 
-    /// A thread whose first turn moved `npm run dev` to the background and
-    /// whose latest turn ran `cargo test` in the foreground, its harness
-    /// listing `tasks` as running in the background; in a window `width`
-    /// wide, under the root that hosts dialogs, settled.
     fn backgrounded(
         cx: &mut TestAppContext,
         tasks: Vec<BackgroundTaskStatus>,
@@ -885,7 +818,6 @@ mod tests {
             gpui_base::Root::new(frame, window, cx)
         });
         cx.simulate_resize(size(px(width), px(900.)));
-        // The background glyphs breathe for as long as the work runs.
         cx.update(|_, cx| cx.set_reduce_motion(true));
         thread.deliver(cx);
         draw_settled(cx);
@@ -893,10 +825,6 @@ mod tests {
         (thread, chat.expect("the chat is built"), cx)
     }
 
-    /// A row with a stop stands taller than a row of text, and the Commands
-    /// card fits its rows by the height each has: in a rail too short for
-    /// them all it lists commands down to its count of the rest, which the
-    /// next one would not fit above.
     #[gpui::test]
     fn the_commands_card_fills_its_height_under_a_taller_row(cx: &mut TestAppContext) {
         const RAN: usize = 80;
@@ -928,13 +856,6 @@ mod tests {
         );
     }
 
-    /// A thread's background work stays where the rail lists commands,
-    /// whichever turn started it, ahead of the latest turn's: a command
-    /// moved there in an earlier turn, and a piece its harness names no
-    /// call for. Its stop reaches the host at once, and the stop for all of
-    /// it asks first. A row leads to the window of the call that started its
-    /// piece. Without the rail, a pill
-    /// holds the same work as one list, which that window opens.
     #[gpui::test]
     fn background_work_is_one_list_whichever_way_it_is_reached(cx: &mut TestAppContext) {
         let (thread, _chat, cx) = backgrounded(
@@ -970,8 +891,6 @@ mod tests {
         );
         cx.update(|window, cx| window.close_all_dialogs(cx));
         draw_settled(cx);
-        // The earlier turn's calls are folded into its work log, which the
-        // row opens to show its call.
         assert!(cx.debug_bounds("background-link-call_1").is_none());
         click(cx, "rail-command-call_1");
         assert!(
@@ -998,14 +917,9 @@ mod tests {
         assert_eq!(stops(&thread), [Some("98413".to_owned())]);
     }
 
-    /// A stop the harness leaves unanswered offers to end its processes once
-    /// it has waited long enough by this client's clock, counted from when
-    /// the client first saw it: the host's stamp names the stop, and the
-    /// host's clock is not this one.
     #[gpui::test]
     fn an_unanswered_background_stop_is_counted_from_when_it_was_seen(cx: &mut TestAppContext) {
         let mut stopping = task("98412", Some("call_1"), "npm run dev");
-        // Stamped by a host whose clock is far behind this one.
         stopping.stopping_since = Some(1);
         let (_thread, _chat, cx) = backgrounded(cx, vec![stopping], 1_400.);
         assert!(

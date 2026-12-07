@@ -1,16 +1,7 @@
 use super::compact::back_button;
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Wide layout
-// ---------------------------------------------------------------------------
-
 impl AppShell {
-    /// The hosts surface itself, without chrome: the same rows and the same
-    /// pairing form at both widths. Compact pushes Pair onto the navigation
-    /// stack; wide shows it in place, inside the Hosts route.
-    /// The machines and the pairing form, each in its own layer, so the one
-    /// left fades out under the one opened in its place.
     pub(super) fn hosts_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let pairing = self.destination(cx) == Destination::Pair;
         let fade = crate::motion::CrossFade::new(
@@ -39,8 +30,6 @@ impl AppShell {
             .into_any_element()
     }
 
-    /// The hosts rows, or the pairing form when `pairing`; nothing in a
-    /// departed workspace while the arriving one draws them.
     pub(super) fn hosts_surface(
         &mut self,
         pairing: bool,
@@ -110,8 +99,6 @@ impl AppShell {
             cx,
             |title, _, cx| crate::material::bar_title(title.clone(), cx).into_any_element(),
         ));
-        // Closes the route as the sidebar's Machines toggle does; without a
-        // workspace beneath it there is nothing to close to.
         let close = self
             .window_state
             .read(cx)
@@ -134,8 +121,6 @@ impl AppShell {
         } else {
             (close, None)
         };
-        // The column is centred in the strip; whatever holds the strip's
-        // right end is kept clear of it.
         let right_end = if hosts_caption {
             window_caption::CAPTION_CLUSTER_WIDTH
         } else {
@@ -210,7 +195,6 @@ impl AppShell {
                 continue;
             };
             let mut left = self.departed.remove(ix);
-            // Its keys would reach a thread the window has left.
             if left.column.as_ref().is_some_and(|column| {
                 column
                     .all_panes(cx)
@@ -236,7 +220,6 @@ impl AppShell {
         frame.render(layers).into_any_element()
     }
 
-    /// The wide window showing `route` of whatever `self.column` is.
     pub(super) fn render_workspace(
         &mut self,
         route: Route,
@@ -287,13 +270,9 @@ impl AppShell {
 
         let scene = column.routes.sample("routes", route, window, cx);
         let scenes: Vec<Route> = scene.scenes().copied().collect();
-        // The workspace comes back as it is, not gliding from how it was.
         if !scenes.contains(&Route::Chat) {
             column.panel_glide.reset();
         }
-        // The sidebar both workspace routes keep is drawn once, by the lowest
-        // of them: that one is opaque, so the sidebar holds still while the
-        // routes change around it.
         let sidebar_scene = scenes
             .iter()
             .copied()
@@ -302,8 +281,6 @@ impl AppShell {
             .into_iter()
             .map(|shown| {
                 let sidebar = collapsed || sidebar_scene == Some(shown);
-                // Settings draws its own rail where the workspace routes draw
-                // their sidebar.
                 let column = scene.unshared(&shown, |above| {
                     (*above == Route::Settings) == (shown == Route::Settings)
                 });
@@ -318,7 +295,6 @@ impl AppShell {
         scene.render(layers).into_any_element()
     }
 
-    /// The Settings route, its rail at `rail` opacity.
     pub(super) fn render_settings_route(
         &mut self,
         fullscreen: bool,
@@ -329,15 +305,9 @@ impl AppShell {
             .settings_link(cx)
             .expect("a workspace route has a column");
         SettingsPage::fade_rail(&link.settings_page, rail, cx);
-        // Settings is a window of its own: opening it switches the whole
-        // window, so the settings rail — not the workspace sidebar — is the
-        // left column. Root owns the translucent canvas across both routes;
-        // Settings paints its own rail and content surfaces over it.
         div()
             .id("app-shell")
             .size_full()
-            // Fullscreen flattens the canvas under the paper (see the
-            // workspace root below).
             .when(fullscreen, |this| {
                 this.bg(crate::material::opaque_canvas(cx))
             })
@@ -363,8 +333,6 @@ impl AppShell {
             .into_any_element()
     }
 
-    /// The Hosts route; `sidebar`, the opacity it draws the sidebar at, or
-    /// none to leave its place empty for the route beneath it to show.
     pub(super) fn render_hosts_route(
         &mut self,
         sidebar: Option<f32>,
@@ -386,8 +354,6 @@ impl AppShell {
                 .into_any_element(),
             None => div().into_any_element(),
         };
-        // The sidebar's column narrows away as it collapses and widens back,
-        // the sidebar keeping to its far edge, as it does beside the chat.
         let shown_width = gpui_base::motion::transition(
             "hosts-route-sidebar",
             if collapsed { px(0.) } else { sidebar_width },
@@ -454,7 +420,6 @@ impl AppShell {
             .into_any_element()
     }
 
-    /// The Chat route; `sidebar` as for [`Self::render_hosts_route`].
     pub(super) fn render_chat_route(
         &mut self,
         draw_sidebar: Option<f32>,
@@ -468,7 +433,6 @@ impl AppShell {
             unreachable!("a workspace route has a column");
         };
         let split = column.split.clone();
-        // The chat and the sidebar, which glides as it collapses and expands.
         let glide = column.panel_glide.sample(
             &[
                 crate::motion::resize_glide::Panel::sized(column.sidebar_width.get(), !collapsed)
@@ -481,7 +445,6 @@ impl AppShell {
             cx,
         );
 
-        // The chat's reading surface sits above the translucent canvas.
         let chat_panel = resizable_panel()
             .size_range(glide.range(1, gpui_base::PANEL_MIN_SIZE..Pixels::MAX))
             .child(glide.hold(
@@ -529,8 +492,6 @@ impl AppShell {
             true => (Some(sidebar), None),
             false => (None, Some(sidebar)),
         };
-        // The hover overlay slides in from the window's edge and back out,
-        // drawn as it was while it goes.
         let overlay_in = gpui_base::motion::transition(
             "sidebar-hover-overlay-in",
             if overlay_visible { 1. } else { 0. },
@@ -581,8 +542,6 @@ impl AppShell {
             )
             .into_any_element();
 
-        // No separate titlebar: the sidebar and chat columns run to the window
-        // top (the native traffic lights overlay the sidebar's top-left).
         div()
             .id("app-shell")
             .size_full()

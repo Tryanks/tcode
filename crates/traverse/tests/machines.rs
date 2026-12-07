@@ -42,8 +42,6 @@ impl Drop for TestDir {
     }
 }
 
-/// A machine as the binaries compose it: its host, the mux in front of it,
-/// and the link between the two that the machine serves.
 struct Machine {
     host: Option<TraverseHost>,
     runtime: Option<tcode_runtime::pipe::SpawnedHost>,
@@ -90,7 +88,6 @@ impl Machine {
         self.host().endpoint_id()
     }
 
-    /// Where a dial on this loopback reaches the machine.
     fn addr(&self) -> iroh::EndpointAddr {
         iroh::EndpointAddr::from_parts(
             self.id().parse().unwrap(),
@@ -111,7 +108,6 @@ impl Machine {
         self.host().hosting(HostingAction::State).unwrap()
     }
 
-    /// What `machine` answers this machine's host.
     fn call(
         &self,
         machine: &str,
@@ -120,7 +116,6 @@ impl Machine {
         tcode_traverse::block_on(self.link.call(machine, request))
     }
 
-    /// Stop the endpoint, leaving the host and its files.
     fn stop_hosting(&mut self) {
         if let Some(host) = self.host.take() {
             host.shutdown();
@@ -167,7 +162,6 @@ fn code(result: Result<MachineResponse, ProtocolError>) -> String {
     }
 }
 
-/// An endpoint that dials as `key` and speaks the wire itself.
 fn raw(key: iroh::SecretKey) -> iroh::Endpoint {
     tcode_traverse::block_on(
         iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
@@ -179,7 +173,6 @@ fn raw(key: iroh::SecretKey) -> iroh::Endpoint {
     .unwrap()
 }
 
-/// The key a machine keeps in its `traverse.json`.
 fn machine_key(dir: &TestDir) -> iroh::SecretKey {
     let file: Value =
         serde_json::from_slice(&std::fs::read(dir.0.join("traverse.json")).unwrap()).unwrap();
@@ -191,7 +184,6 @@ fn machine_key(dir: &TestDir) -> iroh::SecretKey {
     iroh::SecretKey::from_bytes(&bytes)
 }
 
-/// Open a stream with `first` and read the machine's first answer.
 async fn first_answer(connection: &iroh::endpoint::Connection, first: &ClientLine) -> HostLine {
     let (mut send, recv) = connection.open_bi().await.unwrap();
     wire::write_line(&mut send, first).await.unwrap();
@@ -201,7 +193,6 @@ async fn first_answer(connection: &iroh::endpoint::Connection, first: &ClientLin
         .unwrap()
 }
 
-/// One request on a machine stream, as another member sends it.
 async fn machine_stream(
     connection: &iroh::endpoint::Connection,
     request: &MachineRequest,
@@ -244,7 +235,6 @@ fn only_the_group_s_machines_open_machine_streams_and_they_open_nothing_else() {
     let outsider = iroh::SecretKey::generate().public().to_string();
     assert_eq!(code(b.call(&outsider, MachineRequest::Ping)), NOT_MEMBER);
 
-    // A device paired with the machine.
     let device = raw(iroh::SecretKey::generate());
     let invite: PairInvite = parse_pair_url(&a.host().new_invitation().url()).unwrap();
     tcode_traverse::block_on(async {
@@ -274,7 +264,6 @@ fn only_the_group_s_machines_open_machine_streams_and_they_open_nothing_else() {
     });
     tcode_traverse::block_on(device.close());
 
-    // Nobody the machine knows.
     let stranger = raw(iroh::SecretKey::generate());
     tcode_traverse::block_on(async {
         let connection = stranger.connect(a.addr(), wire::ALPN_MAIN).await.unwrap();
@@ -287,7 +276,6 @@ fn only_the_group_s_machines_open_machine_streams_and_they_open_nothing_else() {
     });
     tcode_traverse::block_on(stranger.close());
 
-    // The member machine itself, under its own key.
     let b_id = b.id();
     b.stop_hosting();
     let as_b = raw(machine_key(&b_dir));
@@ -325,8 +313,6 @@ fn only_the_group_s_machines_open_machine_streams_and_they_open_nothing_else() {
         );
     });
 
-    // Removed from the group: refused on the connection it holds, and not
-    // admitted again.
     a.group(GroupAction::RemoveMachine(b_id));
     tcode_traverse::block_on(async {
         let HostLine::MachineReply { result } =
@@ -347,11 +333,7 @@ fn only_the_group_s_machines_open_machine_streams_and_they_open_nothing_else() {
     tcode_traverse::block_on(as_b.close());
 }
 
-/// A request that has passed the gate reaches the host; one that has not is
-/// answered by the gate.
 fn passes(result: Result<MachineResponse, ProtocolError>) -> bool {
-    // Whatever the host answers once the request reached it, an answer or
-    // its own refusal, the gate let it through.
     match result {
         Ok(_) => true,
         Err(error) if error.code == MACHINE_REFUSES => false,
@@ -429,7 +411,6 @@ fn a_machine_s_switches_gate_threads_and_projects_replies_always_come_back_and_a
         .unwrap();
     assert_eq!((info.accept_threads, info.accept_projects), (true, true));
 
-    // What one member calls a machine, every member calls it.
     let to_b = b.id();
     a.group(GroupAction::SetLabel {
         machine: to_b.clone(),
@@ -478,7 +459,6 @@ fn up(state: &ConnectionState) -> bool {
     )
 }
 
-/// Send one client message and read the host's answer to it.
 fn ask(transport: &Transport, id: u64, payload: Value) -> Value {
     let line = serde_json::json!({"id": id, "payload": payload});
     transport

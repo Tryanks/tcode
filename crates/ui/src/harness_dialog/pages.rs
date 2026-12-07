@@ -18,7 +18,6 @@ impl HarnessDialog {
         let home = store.provider_profile_settings(&profile_id).home_path;
         let local = !store.is_remote();
         let mut column = v_flex().w_full().gap(crate::material::section_gap(cx));
-        // What is wrong with this profile alone, in the CLI's or its own words.
         let trouble = store
             .provider_profile_snapshot(&profile_id)
             .filter(|snapshot| {
@@ -54,7 +53,6 @@ impl HarnessDialog {
         if !endpoint {
             column = column.child(self.render_models(&profile_id, window, cx));
         }
-        // Advanced: where the account keeps itself, and what it alone sets.
         let mut advanced = Vec::new();
         if let Some(variable) = description.config_dir_env.clone() {
             if builtin {

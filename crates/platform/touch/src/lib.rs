@@ -19,12 +19,9 @@ pub struct TwoFingerGestures {
 
 #[derive(Default)]
 enum State {
-    /// One finger: its touches reach gpui's recognizer unchanged.
     #[default]
     Forwarding,
     Pinching {
-        /// Where the pinch began; its pan stays with the element found there,
-        /// as gpui keeps a one-finger pan with the element it began on.
         origin: Point<Pixels>,
         midpoint: Point<Pixels>,
         span: f32,
@@ -191,7 +188,6 @@ mod tests {
         }
     }
 
-    /// What each input says, so a step reads as the events gpui will see.
     fn describe(inputs: Vec<PlatformInput>) -> Vec<String> {
         inputs
             .into_iter()
@@ -226,7 +222,6 @@ mod tests {
     fn a_second_finger_turns_the_touch_into_a_pinch_until_every_finger_lifts() {
         let mut gestures = TwoFingerGestures::default();
 
-        // One finger is gpui's to recognize, untouched.
         assert_eq!(
             describe(gestures.handle([touch(1, TouchPhase::Started, 100., 100.)])),
             ["touch 1 Started at (100.0, 100.0)"]
@@ -236,8 +231,6 @@ mod tests {
             ["touch 1 Moved at (100.0, 110.0)"]
         );
 
-        // The second finger cancels the first finger's tap or pan, and the
-        // pair begins at its midpoint.
         assert_eq!(
             describe(gestures.handle([touch(2, TouchPhase::Started, 200., 110.)])),
             [
@@ -258,7 +251,6 @@ mod tests {
             ]
         );
 
-        // A batch in which both fingers move resolves into one step.
         assert_eq!(
             describe(gestures.handle([
                 touch(1, TouchPhase::Moved, 100., 160.),
@@ -270,8 +262,6 @@ mod tests {
             ]
         );
 
-        // Lifting either finger ends the pinch; the one left behind neither
-        // pans nor taps.
         assert_eq!(
             describe(gestures.handle([touch(1, TouchPhase::Ended, 100., 160.)])),
             [
@@ -290,7 +280,6 @@ mod tests {
                 .is_empty()
         );
 
-        // Once every finger is up, the next touch is gpui's again.
         assert_eq!(
             describe(gestures.handle([touch(3, TouchPhase::Started, 10., 10.)])),
             ["touch 3 Started at (10.0, 10.0)"]

@@ -1,7 +1,6 @@
 use super::*;
 
 impl SessionsSidebar {
-    /// The Grouped layout's header and list.
     pub(super) fn render_grouped_layout(
         &mut self,
         lead: &Entity<WorkspaceStore>,
@@ -61,7 +60,6 @@ impl SessionsSidebar {
                     this.render_grouped_row(index, row, &frame.lists, window, cx)
                 });
                 let key = presence::row_key(&name);
-                // The row's content glides to its new place; what folds away against it stays with its layout.
                 let folded = flip.row(
                     index,
                     SharedString::from(format!("grouped-{}-{}", name.0, name.1)),
@@ -109,7 +107,6 @@ impl SessionsSidebar {
         )
     }
 
-    /// The Flat layout's header and list.
     pub(super) fn render_flat_layout(
         &mut self,
         lists: ThreadLists,
@@ -143,9 +140,6 @@ impl SessionsSidebar {
             self.shelf_factors(&Shelf::Recent, &settled_visible, more.is_some());
         let mut folds = vec![1.; visible.len()];
         if pinned.is_empty() && active.is_empty() && settled_count == 0 {
-            // An active project filter, or spaces hiding every project with
-            // threads, can empty the list while threads exist; those states
-            // get their own hint, not the no-projects one.
             let no_threads = lists.iter().all(|lists| lists.flat.is_empty());
             let hint = if !self.full_scope(cx) && no_threads {
                 if self
@@ -270,7 +264,6 @@ impl SessionsSidebar {
                     this.render_flat_row(&frame, index, window, cx)
                 });
                 let key = presence::row_key(name);
-                // The row's content glides to its new place; what folds away against it stays with its layout.
                 let folded = flip.row(
                     index,
                     SharedString::from(format!("flat-{}-{}", name.0, name.1)),
@@ -321,7 +314,6 @@ impl SessionsSidebar {
         )
     }
 
-    /// Row `index` of a frame of the Flat list.
     pub(super) fn render_flat_row(
         &mut self,
         frame: &FlatFrame,
@@ -375,7 +367,6 @@ impl SessionsSidebar {
                     .into_any_element();
             }
         };
-        // While carried, the row keeps its place, hidden under its ghost.
         let project_name = listed
             .meta
             .project_id

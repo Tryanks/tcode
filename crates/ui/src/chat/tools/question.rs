@@ -1,6 +1,3 @@
-//! The question window: questions the agent put to the user as a call, each
-//! with the options it offered and the answer it got back.
-
 use std::path::Path;
 
 use agent::{AskedQuestion, ToolFamily};
@@ -87,7 +84,6 @@ impl ToolView for Ask<'_> {
                             }),
                     )
             });
-            // An answer in the user's own words matches no option.
             let typed = chosen.iter().filter(|answer| {
                 !question
                     .options
@@ -122,7 +118,6 @@ impl ToolView for Ask<'_> {
             .text_secondary(false, cx)
             .children(questions)
             .into_any_element();
-        // What the harness gave back, which the answers were read from.
         let raw = call
             .output
             .filter(|output| !output.trim().is_empty())

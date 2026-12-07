@@ -43,9 +43,6 @@ fn deleting_a_project_ends_the_terminal_its_draft_left_running() {
     });
 }
 
-/// A conversation left with a terminal running comes back with its drawer as
-/// it was: open, at its height, with the same terminals. One whose shells
-/// have all exited comes back closed, without them.
 #[test]
 fn only_a_running_terminal_reopens_the_drawer_when_its_conversation_loads() {
     let cx = &mut TestAppContext::default();
@@ -109,8 +106,6 @@ fn only_a_running_terminal_reopens_the_drawer_when_its_conversation_loads() {
     assert_drawer_closed_without_terminals(&state, &status);
 }
 
-/// Closing a conversation's last terminal forgets its drawer: it comes back
-/// neither open nor at the height it had.
 #[test]
 fn closing_the_last_terminal_forgets_the_drawer() {
     let cx = &mut TestAppContext::default();

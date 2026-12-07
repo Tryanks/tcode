@@ -8,7 +8,6 @@ use super::super::*;
 use gpui::{Bounds, Pixels, Point, TouchDragEvent, TouchPhase, canvas, deferred};
 use gpui_base::Positioner;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
@@ -74,8 +73,6 @@ impl Composer {
         .absolute()
         .inset_0()
         .into_any_element();
-        // The choices rise in as they are revealed; the release that ends
-        // the gesture acts on the one chosen, and they go with it.
         let choices = self.steer_gesture.as_ref().map(|gesture| Choices {
             bounds: gesture.bounds,
             armed: gesture.armed(),
@@ -133,7 +130,6 @@ impl Composer {
         });
     }
 
-    /// The haptic plays the moment a steer is armed: the finger can lift.
     fn update_steer_gesture(
         &mut self,
         cx: &mut Context<Self>,
@@ -174,7 +170,6 @@ impl Composer {
     }
 }
 
-/// What the chooser shows of a gesture.
 #[derive(Clone, Copy)]
 struct Choices {
     bounds: Bounds<Pixels>,
@@ -183,9 +178,6 @@ struct Choices {
     revealed: bool,
 }
 
-/// The two choices over the button, `progress` of the way in: Steer rises
-/// into its place above Queue as both fade in, and the one the finger is on
-/// fills as it crosses into it.
 fn render_steer_choices(
     gesture: Choices,
     progress: f32,
@@ -265,7 +257,6 @@ fn render_steer_choices(
                         .child(crate::widgets::fade_text(hint)),
                 )
                 .into_any_element();
-            // Steer rises from over the button into its place; both fade in.
             let content = div()
                 .relative()
                 .size_full()

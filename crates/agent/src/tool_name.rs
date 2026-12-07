@@ -71,7 +71,6 @@ mod tests {
                 "github.search_installed_repositories_v2",
             ),
             ("tcode_probe/echo_upper", Some("tcode_probe"), "echo_upper"),
-            // Built-ins.
             ("Read", None, "Read"),
             ("report_result", None, "report_result"),
             ("mcp__", None, "mcp__"),

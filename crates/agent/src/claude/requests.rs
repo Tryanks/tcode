@@ -1,7 +1,6 @@
 use super::*;
 
 impl Mapper {
-    /// Allocate the next synthesized turn id and mark it in-flight.
     pub(super) fn start_turn(&mut self) -> String {
         self.current_message_id = None;
         self.usage_message_id = None;
@@ -39,8 +38,6 @@ impl Mapper {
         })
     }
 
-    /// A dry run of the files a rewind would restore; `None` when `mode`
-    /// restores none, which needs no preview.
     pub(super) fn begin_preview(
         &mut self,
         checkpoint_id: String,
@@ -102,7 +99,6 @@ impl Mapper {
         })
     }
 
-    /// Client → CLI interrupt control request.
     pub(super) fn interrupt_request(&mut self) -> Value {
         if self.current_turn_id.is_some() {
             self.interrupt_pending = true;
@@ -129,8 +125,6 @@ impl Mapper {
         message
     }
 
-    /// One `stop_task` for `task_id`, or for every task the process runs: the
-    /// CLI has no way to stop them together.
     pub(super) fn stop_task_requests(&mut self, task_id: Option<String>) -> Vec<Value> {
         let tasks = match task_id {
             Some(id) => vec![id],
@@ -202,8 +196,6 @@ impl Mapper {
         })
     }
 
-    /// The first request bringing the process to `target`, `None` when it runs
-    /// that already. `Err` when the change takes a restart.
     pub(super) fn begin_settings(
         &mut self,
         mut target: ClaudeLaunchOptions,
@@ -242,8 +234,6 @@ impl Mapper {
         Ok(Some(message))
     }
 
-    /// One step of a live settings change answered: send the flags that waited
-    /// for the model, or report the outcome.
     pub(super) fn on_settings_response(&mut self, response: &Value) -> Vec<AgentEvent> {
         let Some(mut pending) = self.pending_settings.take() else {
             return Vec::new();
@@ -437,7 +427,6 @@ impl Mapper {
         })
     }
 
-    /// Build the `control_response` answering a pending `can_use_tool` prompt.
     pub(super) fn build_approval_response(
         &mut self,
         request_id: &str,
@@ -466,10 +455,6 @@ impl Mapper {
         Some(control_response(request_id, response))
     }
 
-    /// The `control_response` giving pending questions the user's `answers`;
-    /// `None` for an unknown request id. No answers at all is the user
-    /// dismissing an elicitation, which MCP calls `cancel`; answers that are
-    /// all empty are a form submitted with nothing filled in, an `accept`.
     pub(super) fn build_user_input_response(
         &mut self,
         request_id: &str,
@@ -526,7 +511,6 @@ impl Mapper {
         }]
     }
 
-    /// The `initialize` control request registering the worktree hooks.
     pub(super) fn initialize_request(&mut self) -> Value {
         let message = self.control_request(json!({
             "subtype": "initialize",
@@ -543,8 +527,6 @@ impl Mapper {
         message
     }
 
-    /// A `hook_callback` control request: a worktree hook becomes a request to
-    /// the host; any other is answered with no opinion.
     pub(super) fn on_hook_callback(
         &mut self,
         request_id: String,
@@ -579,8 +561,6 @@ impl Mapper {
         }]
     }
 
-    /// The `control_response` giving a pending worktree hook the host's
-    /// `answer`, and the request it answers; `None` for an unknown request id.
     pub(super) fn worktree_response(
         &mut self,
         request_id: &str,

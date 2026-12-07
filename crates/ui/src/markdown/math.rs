@@ -22,7 +22,6 @@ use gpui::{
 use gpui_base::h_flex;
 use latex_rust::{MathBox, MathFont, MathStyle, layout, parse};
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// A laid-out formula, or why latex-rust could not parse or lay it out.
@@ -71,7 +70,6 @@ fn formula(source: &str, display: bool) -> Formula {
     })
 }
 
-/// Records the formula under a right-click for the view's context menu.
 fn on_right_click(
     view: &Entity<MarkdownState>,
     target: PendingContextTarget,
@@ -176,7 +174,6 @@ pub(super) fn block(
             actions.opacity(reveal + (1. - reveal) * pinned)
         });
 
-    // The actions sit on the box that shows: the formula, or its source.
     let shown = match &tree {
         Some(tree) if !show_source => div()
             .p_3()
@@ -228,10 +225,6 @@ pub(super) fn block(
         .into_any_element()
 }
 
-/// How far a block's hover actions are pinned by the window being compact,
-/// from 0 (wide: revealed on hover) to 1 (compact: always shown), on the
-/// document's clock under the block's `path`: a window turning compact or
-/// wide draws the block under a new parent.
 pub(super) fn actions_pinned(
     view: &Entity<MarkdownState>,
     path: &str,

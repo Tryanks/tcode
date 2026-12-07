@@ -1,8 +1,3 @@
-//! The notices the timeline draws from more than the row they stand in: a
-//! change of model, a handoff to another harness, what Tcode or another
-//! thread sent this thread's model, other threads' actions, the thread's
-//! unreadable records, a message's settings, and the rewind of a message
-//! that failed.
 use super::*;
 use crate::chat::components::notices::{
     self, Capsule, Expandable, MessageTag, Sender, SenderThread,
@@ -40,7 +35,6 @@ fn provider_at(entries: &[std::sync::Arc<TimelineEntry>], at: usize) -> Option<P
         })
 }
 
-/// Opens the thread `thread_id` names.
 fn open_thread(thread_id: String) -> components::changed_files::ClickHandler {
     Box::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
         window.dispatch_action(
@@ -53,8 +47,6 @@ fn open_thread(thread_id: String) -> components::changed_files::ClickHandler {
     })
 }
 
-/// Opens thread `thread_id` on machine `machine` of the group, where that
-/// machine's store places its threads.
 fn open_elsewhere(machine: String, thread_id: String) -> components::changed_files::ClickHandler {
     Box::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
         crate::machines::open_thread(&machine, &thread_id, None, cx);
@@ -62,8 +54,6 @@ fn open_elsewhere(machine: String, thread_id: String) -> components::changed_fil
 }
 
 impl TimelineView {
-    /// The entries of the turn the window numbers `turn`, read from the
-    /// thread's timeline.
     fn turn_entries<R>(
         &self,
         turn: usize,
@@ -82,7 +72,6 @@ impl TimelineView {
         )
     }
 
-    /// The notes on its settings that follow the user message `entry_id`.
     pub(super) fn message_tags_of(&self, turn: usize, entry_id: &str, cx: &App) -> Vec<MessageTag> {
         self.turn_entries(
             turn,
@@ -128,8 +117,6 @@ impl TimelineView {
             .flatten()
     }
 
-    /// A run of one other thread's actions on this thread's run: who, which
-    /// opens it, and what it did, each action told once with how often.
     pub(super) fn compose_control_actions(
         &self,
         run: &[&TimelineEntry],
@@ -230,8 +217,6 @@ impl TimelineView {
         ))
     }
 
-    /// What the harness said in the turn, as [`notices::said_line`], open
-    /// while the user keeps it open.
     pub(super) fn compose_said(
         &self,
         turn: usize,
@@ -258,8 +243,6 @@ impl TimelineView {
         let store = self.workspace_store.read(cx);
         let session_id = self.session_id.as_deref();
         let meta = session_id.and_then(|id| store.thread_meta(id));
-        // Where it stands in the thread: the harness it was under, and
-        // whether anything has changed the model since.
         let (provider, latest) = store
             .with_timeline_for(
                 session_id,
@@ -384,8 +367,6 @@ impl TimelineView {
                 from = dir.to_string_lossy(),
                 to = to.display_name()
             )),
-            // The same harness in a session started anew: another account of
-            // it, or a rewind or fork Tcode made for a harness with neither.
             None if from == to => Some(crate::tr!("chat.handed_over", to = to.display_name())),
             None => None,
         };
@@ -408,8 +389,6 @@ impl TimelineView {
         )
     }
 
-    /// What Tcode, or the thread a `[control]` message is about, sent this
-    /// thread's model: the message as it was sent, coming in.
     pub(super) fn compose_host_message(
         &self,
         (entry, text, cwd, steering): (&TimelineEntry, &str, &Path, Option<SteeringStatus>),
@@ -441,8 +420,6 @@ impl TimelineView {
                         .map(|(thread_id, machine, title)| {
                             let title = one_line(&title).into();
                             match machine {
-                                // Another machine's thread opens there, while
-                                // this window is linked to that machine.
                                 Some(machine) => {
                                     let machine = crate::machines::machine(&machine, cx);
                                     let on_open = machine

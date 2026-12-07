@@ -10,11 +10,6 @@ use tcode_core::settlement::AgentExecution;
 
 use crate::store::{HostKey, TopicKind, WorkspaceStore};
 
-/// What the window knows of the group's machines without asking a host:
-/// this process's own machine and the machines this device saved, read from
-/// disk when the window opens and when the saved machines change, and the
-/// stores of the hosts the window is linked to. An entity of its own, apart
-/// from the shell, so that what the shell draws can name a machine.
 #[derive(Default)]
 pub(crate) struct Directory {
     local: Option<String>,
@@ -31,7 +26,6 @@ impl Directory {
         }
     }
 
-    /// Read this process's machine and the saved machines again.
     pub(crate) fn reread(&mut self, client: &dyn tcode_client::host::ClientHost) {
         let stores = std::mem::take(&mut self.stores);
         *self = Self {
@@ -40,12 +34,10 @@ impl Directory {
         };
     }
 
-    /// Follow the window onto the hosts it is linked to now.
     pub(crate) fn set_stores(&mut self, stores: Vec<(HostKey, Entity<WorkspaceStore>)>) {
         self.stores = stores;
     }
 
-    /// The store of machine `id`, while the window is linked to it.
     fn store_of(&self, id: &str) -> Option<Entity<WorkspaceStore>> {
         let host = if self.local.as_deref() == Some(id) {
             HostKey::Local
@@ -63,23 +55,15 @@ impl Directory {
     }
 }
 
-/// A machine of the group, as this window has it.
 pub(crate) struct Machine {
     pub(crate) id: String,
-    /// Its group's label for it, else its name, else the head of its id.
     pub(crate) name: String,
-    /// Its workspace, while this window is linked to it.
     pub(crate) store: Option<Entity<WorkspaceStore>>,
-    /// Whether that link is up: neither reconnecting nor offline. Up, and
-    /// still loading what the machine holds, counts.
     pub(crate) connected: bool,
     /// When this device last reached it (unix seconds), as it recorded it.
     pub(crate) last_connected: Option<u64>,
 }
 
-/// The machines of the group `store`'s machine is in, as that machine last
-/// reported them; empty outside a group or where this client may not manage
-/// the machine.
 pub(crate) fn group_machines(
     store: &Entity<WorkspaceStore>,
     cx: &mut App,
@@ -89,8 +73,6 @@ pub(crate) fn group_machines(
         .unwrap_or_default()
 }
 
-/// What `store`'s own machine is called: its group's label for it, else its
-/// own name; `None` while it has neither.
 pub(crate) fn own_name(store: &Entity<WorkspaceStore>, cx: &mut App) -> Option<String> {
     group_machines(store, cx)
         .into_iter()
@@ -125,14 +107,10 @@ pub(crate) fn host_title(store: &Entity<WorkspaceStore>, cx: &mut App) -> Shared
     store.read(cx).host_title()
 }
 
-/// Machine `id`, named by the open store for it, else by the machine this
-/// device saved, else by the head of its id.
 pub(crate) fn machine(id: &str, cx: &App) -> Machine {
     resolve(id, None, cx)
 }
 
-/// Machine `id` as [`machine`] names it, but called first what the group of
-/// any of `hosts`' machines calls it.
 pub(crate) fn machine_in_groups(
     hosts: &[Entity<WorkspaceStore>],
     id: &str,
@@ -179,8 +157,6 @@ fn resolve(id: &str, group_title: Option<String>, cx: &App) -> Machine {
     }
 }
 
-/// The locale's words for "`actor` on `machine`", split around where the
-/// actor goes, so the actor can be drawn as a link of its own.
 pub(crate) fn on_machine_parts(machine: &str) -> (String, String) {
     const ACTOR: &str = "\u{2}";
     let template = crate::tr!(
@@ -195,8 +171,6 @@ pub(crate) fn on_machine_parts(machine: &str) -> (String, String) {
     }
 }
 
-/// `actor`, a thread's title, on the machine named `machine` when it is
-/// another machine's.
 pub(crate) fn actor_label(actor: &str, machine: Option<&str>, cx: &App) -> String {
     match machine {
         Some(machine) => {
@@ -212,9 +186,6 @@ pub(crate) fn actor_label(actor: &str, machine: Option<&str>, cx: &App) -> Strin
     }
 }
 
-/// Show thread `thread` (at `position`) where its machine's store places
-/// threads. `false`, and nothing done, while this window is not linked to
-/// that machine.
 pub(crate) fn open_thread(
     machine: &str,
     thread: &str,
@@ -240,19 +211,13 @@ pub(crate) fn not_open(machine: &str) -> SharedString {
         .into()
 }
 
-/// How a thread a lead started on another machine stands, in a word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Standing {
     Execution(AgentExecution),
-    /// Running as last heard, and its machine is out of this window's reach.
     Unreachable,
-    /// Its machine left the group.
     MachineLeft,
 }
 
-/// How `child` stands: from its machine's store while the window is linked
-/// to that machine and the store knows the thread, else from the lead's
-/// record of it.
 pub(crate) fn standing(child: &RemoteChild, machine: &Machine, cx: &App) -> Standing {
     if machine.connected
         && let Some(execution) = machine
@@ -309,8 +274,6 @@ pub(crate) fn notes(
     notes
 }
 
-/// Subscriptions to the stores of the machines a view shows threads of, so
-/// it is drawn again when one of them changes or its link comes or goes.
 #[derive(Default)]
 pub(crate) struct Followed(Vec<(HostKey, Subscription)>);
 

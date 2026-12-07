@@ -1,5 +1,3 @@
-//! The thread's subagents and the agents it dispatched.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -21,11 +19,8 @@ use crate::scroll::{LeftRows, VirtualList, row_key};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 
-/// How long a row takes to fold in or out, or to move to a new place, and
-/// a line of it to fold in or out under its title.
 const ROWS: Duration = Duration::from_millis(200);
 
-/// How long an agent's state word takes to cross-fade to its next.
 const CHANGE: Duration = Duration::from_millis(200);
 
 /// The thread's agents while any is not settled: a settled agent stays
@@ -40,13 +35,10 @@ fn agents(rail: &RailView, cx: &App) -> Option<Agents> {
     Some(Agents::of(store, lead, cx)).filter(|agents| agents.count() > 0)
 }
 
-/// Whether the card has something to show for `rail`'s thread now.
 pub(super) fn present(rail: &RailView, cx: &App) -> bool {
     agents(rail, cx).is_some()
 }
 
-/// The line the card's header shows beside its title: what
-/// is running or awaits settle, or else how many agents there are.
 pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
     let agents = agents(rail, cx)?;
     Some(
@@ -136,8 +128,6 @@ pub(super) fn body(
     )
 }
 
-/// The piece of background work an agent runs as, with the list it is
-/// part of and where it is drawn, and whether the timeline pointed it out.
 type BackgroundOf<'a> = (
     Option<(&'a Background, &'a BackgroundTaskStatus, &'a Place)>,
     bool,
@@ -196,8 +186,6 @@ fn row(
                 .text_secondary(false, cx)
                 .child(elapsed)
         }))
-        // One its harness runs in the background stops here, where the
-        // harness stops it.
         .children(background.map(|(background, task, place)| {
             crate::chat::background::controls(
                 background,

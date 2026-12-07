@@ -15,10 +15,8 @@ use gpui::{DragMoveEvent, KeystrokeEvent, MouseButton, Pixels, SharedString, Wea
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// The drag payload; the composer keeps the drag's state in [`QueueDrag`].
 pub(in super::super) struct DraggedQueued {
     id: u64,
     label: SharedString,
@@ -35,7 +33,6 @@ pub(in super::super) struct QueueDrag {
     _escape: Subscription,
 }
 
-/// The slot a queued row's ghost lifts from and settles into.
 fn queued_slot(id: u64) -> SharedString {
     format!("queued-{id}").into()
 }
@@ -166,7 +163,6 @@ impl Composer {
         }
     }
 
-    /// Scroll the strip under a drag held near its top or bottom edge.
     fn queue_drag_auto_scroll(
         &mut self,
         event: &DragMoveEvent<DraggedQueued>,
@@ -202,17 +198,11 @@ impl Composer {
         }
     }
 
-    /// Queued messages with edit, send-now and removal actions. Scheduled
-    /// messages also show a live countdown. A row sent, dropped or steered
-    /// folds away and one queued folds in; rows a drag moves past glide to
-    /// their new places; the strip folds in with its first row and away with
-    /// its last.
     pub(in super::super) fn render_queue_strip(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        // A drag released outside the strip ends without a drop.
         if self.queue_drag.is_some() && !cx.has_active_drag() {
             self.queue_drag = None;
         }
@@ -423,9 +413,6 @@ impl Composer {
                         // The row's grab cursor covers its children; a button
                         // keeps Button's own, the default.
                         .cursor_default()
-                        // Scheduled rows always support send-now: the
-                        // runtime removes the deadline and uses the normal
-                        // send/queue path even when native steering is absent.
                         .disabled(!editable || !self.interactive(cx) || (!scheduled && !can_steer))
                         .tooltip(steer_tooltip)
                         .on_click(cx.listener(move |this, _, _, cx| {

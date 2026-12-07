@@ -50,7 +50,6 @@ fn raw_hosts() -> Result<Vec<serde_json::Value>, FileFailure> {
     }
 }
 
-/// The saved machines, if every record of `tcode.hosts` is one.
 fn paired_hosts() -> Result<Vec<PairedHost>, FileFailure> {
     raw_hosts()?
         .into_iter()
@@ -59,7 +58,6 @@ fn paired_hosts() -> Result<Vec<PairedHost>, FileFailure> {
         .map_err(|error| FileFailure::new(HOSTS_KEY, error))
 }
 
-/// The saved preferences; nothing stored is the defaults.
 fn preferences() -> Result<ClientPreferences, FileFailure> {
     match read_item(PREFERENCES_KEY)? {
         Some(json) => {
@@ -69,7 +67,6 @@ fn preferences() -> Result<ClientPreferences, FileFailure> {
     }
 }
 
-/// `key` of the site's storage.
 fn read_item(key: &str) -> Result<Option<String>, FileFailure> {
     let storage = window()
         .local_storage()
@@ -101,8 +98,6 @@ fn user_agent() -> String {
     window().navigator().user_agent().unwrap_or_default()
 }
 
-/// The browser family, which is the whole device name: the platform carries
-/// the operating system separately.
 fn browser_family(user_agent: &str) -> &'static str {
     if user_agent.contains("Edg/") {
         "Edge"
@@ -135,8 +130,6 @@ fn browser_platform(user_agent: &str) -> Option<&'static str> {
     }
 }
 
-/// Shared with the password login page, which stores the same key so a
-/// browser that logs in again keeps its one record on the host.
 fn device_id() -> String {
     let stored = storage().and_then(|storage| storage.get_item("tcode.device_id").ok().flatten());
     persistent_device_id(stored, |id| {
@@ -221,7 +214,6 @@ impl ClientHost for WebHost {
         }
     }
 
-    /// A second machine needs the Tcode app.
     fn fixed_machine(&self) -> bool {
         true
     }

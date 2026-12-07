@@ -1,6 +1,3 @@
-//! Reviewers and labels: the block at the top of the conversation and the one picker both are
-//! changed through. A picker stages its changes and applies them together.
-
 use crate::scroll::AutoscrollTarget as _;
 use crate::widgets::TooltipTrigger as _;
 use std::collections::BTreeMap;
@@ -35,13 +32,10 @@ use crate::{
     },
 };
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,10 +44,8 @@ pub(super) enum PickerKind {
     Reviewers,
 }
 
-/// One row a picker offers: its name, whether the pull request has it, and how it is drawn.
 #[derive(Clone)]
 struct Row {
-    /// The host's id, which the write names it by.
     id: String,
     key: String,
     reviewer: Option<PullRequestReviewer>,
@@ -70,12 +62,10 @@ pub(super) struct Picker {
     rows: Option<Vec<Row>>,
     complete: bool,
     error: Option<ProtocolError>,
-    /// Rows whose check the reader changed, by key, with the check they now have.
     staged: BTreeMap<String, bool>,
     applying: bool,
 }
 
-/// A GitHub label colour as the dot shows it.
 fn label_color(hex: Option<&str>, cx: &App) -> gpui::Hsla {
     hex.and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#'), 16).ok())
         .map(|value| gpui::rgb(value).into())
@@ -87,18 +77,15 @@ fn dot(color: gpui::Hsla) -> impl IntoElement {
     div().flex_none().size(px(10.)).rounded_full().bg(color)
 }
 
-/// A part of a meta row, kept as what it shows so one that leaves is drawn as it was.
 #[derive(Clone)]
 enum MetaChip {
     Caption {
         icon: IconName,
         title: String,
     },
-    /// The row's word for none.
     Empty(String),
     Reviewer {
         name: String,
-        /// A person's login and where their picture is read; none for a team.
         avatar: Option<(String, Option<gpui::ImageSource>)>,
         icon: IconName,
         color: gpui::Hsla,
@@ -109,7 +96,6 @@ enum MetaChip {
         color: gpui::Hsla,
         description: Option<String>,
     },
-    /// The row's edit trigger, which the row builds.
     Edit,
 }
 
@@ -151,7 +137,6 @@ impl MetaChip {
                         chip.child(super::conversation::avatar_image(&login, source, 16., cx))
                     })
                     .child(crate::widgets::fade_text(name.clone()))
-                    // A review recolours the reviewer's verdict where it stands.
                     .child(crate::motion::Sampled::new(move |window, cx| {
                         crate::motion::status_icon(verdict, icon, color, CHANGE, window, cx)
                     }))
@@ -278,7 +263,6 @@ impl PullRequestView {
         cx.notify();
     }
 
-    /// The staged change as one write; the host answers for all of it.
     fn apply_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(current) = self.current.clone() else {
             return;
@@ -341,7 +325,6 @@ impl PullRequestView {
         .detach();
     }
 
-    /// The first row of the conversation: who is asked to review and what labels it wears.
     pub(super) fn meta_block(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let conversation = self.page()?.conversation.data.as_ref()?;
         let permissions = conversation.permissions.clone();
@@ -512,7 +495,6 @@ impl PullRequestView {
         )
     }
 
-    /// The picker around its "Edit" trigger.
     fn picker_popover(&self, kind: PickerKind, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity();
         let sheet = match kind {
@@ -562,7 +544,6 @@ impl PullRequestView {
             .read(cx)
             .picker()
             .is_some_and(|picker| picker.rows.is_none() && picker.error.is_none());
-        // The rows, or what the host said instead, cross-fade over the loading line.
         let spinning = gpui_base::motion::transition(
             "pr-picker-loading",
             if loading { 1. } else { 0. },
@@ -631,7 +612,6 @@ impl PullRequestView {
                 } else {
                     v_flex()
                         .id("pr-picker-rows")
-                        // Ten rows, then the list scrolls inside the popover.
                         .max_h(px(280.))
                         .overflow_y_scroll()
                         .children(shown.into_iter().enumerate().map(|(index, row)| {
@@ -685,7 +665,6 @@ impl PullRequestView {
         let applying = picker.applying;
         let (cancel_view, apply_view) = (view.clone(), view.clone());
         v_flex()
-            // A desktop popover sizes to its content; the picker's list has no intrinsic width.
             .when(!compact, |body| body.w(px(320.)))
             .when(compact, |body| body.w_full())
             .p_1()
@@ -693,7 +672,6 @@ impl PullRequestView {
             .font_family(cx.theme().font_family.clone())
             .child(div().p_1().child(Input::new(&picker.filter)))
             .child(
-                // The popover's height glides from the loading line's to what the host answered.
                 crate::motion::SizeGlide::new(
                     &glide,
                     div()
@@ -768,7 +746,6 @@ impl PullRequestView {
 }
 
 fn label_rows(labels: PullRequestLabelCandidates) -> Vec<Row> {
-    // Applied labels lead, as they are what the reader most often takes off.
     let mut rows: Vec<Row> = labels
         .labels
         .into_iter()
@@ -802,7 +779,6 @@ fn reviewer_rows(reviewers: PullRequestReviewerCandidates) -> Vec<Row> {
         .collect()
 }
 
-/// The picker's line while the host's choices are read.
 fn loading_line(height: gpui::Pixels, compact: bool, cx: &App) -> gpui::Div {
     h_flex()
         .px_2()

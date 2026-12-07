@@ -18,11 +18,8 @@ use tcode_protocol::{
     AccountDiskUsage, DiskUsage, DiskUsagePart, ProviderDiskUsage, TcodeDiskUsage,
 };
 
-/// How many of an account's largest entries are named.
 const PARTS: usize = 5;
 
-/// One provider account: its profile, and the directories its CLI keeps its
-/// state in.
 #[derive(Debug, Clone)]
 pub struct Account {
     pub provider: ProviderKind,
@@ -30,8 +27,6 @@ pub struct Account {
     pub dirs: Vec<PathBuf>,
 }
 
-/// The directories `provider`'s CLI launched with `launch_env` keeps its
-/// state in; none for an ACP agent, whose CLI Tcode knows no directory of.
 pub fn state_dirs(provider: ProviderKind, launch_env: &LaunchEnv) -> Vec<PathBuf> {
     match provider {
         ProviderKind::ClaudeCode => agent::claude::config_dir(launch_env).into_iter().collect(),
@@ -135,7 +130,6 @@ fn measure_here(data_dir: &Path, accounts: &[Account]) -> DiskUsage {
                 });
             });
         }
-        // An empty or missing directory is nothing on disk.
         if entries == 0 {
             continue;
         }
@@ -184,14 +178,11 @@ struct Walk<'a> {
     /// Every measured directory; one met inside another counts only as
     /// itself.
     roots: &'a HashSet<PathBuf>,
-    /// The files with several names already counted.
     #[cfg(unix)]
     linked: HashSet<(u64, u64)>,
 }
 
 impl Walk<'_> {
-    /// Measure each entry directly inside `root` and hand it to `entry` with
-    /// its name and path; returns what `root` itself takes.
     fn root(&mut self, root: &Path, mut entry: impl FnMut(&std::ffi::OsStr, &Path, u64)) -> u64 {
         let Ok(metadata) = fs::symlink_metadata(root) else {
             return 0;
@@ -208,8 +199,6 @@ impl Walk<'_> {
         own
     }
 
-    /// What `path` and everything under it take; `None` when it is another
-    /// measured directory.
     fn tree(&mut self, path: &Path, metadata: std::io::Result<Metadata>) -> Option<u64> {
         let Ok(metadata) = metadata else {
             return Some(0);
@@ -253,18 +242,15 @@ impl Walk<'_> {
         {
             return 0;
         }
-        // `st_blocks` counts 512-byte units on every Unix.
         metadata.blocks() * 512
     }
 
-    // Stable Rust exposes neither the allocation nor the file id here.
     #[cfg(not(unix))]
     fn allocated(&mut self, metadata: &Metadata) -> u64 {
         metadata.len()
     }
 }
 
-/// `path` as the user reads it, `~` standing for `home`.
 fn shown(path: &Path, home: Option<&Path>) -> String {
     match home.and_then(|home| path.strip_prefix(home).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
@@ -273,13 +259,11 @@ fn shown(path: &Path, home: Option<&Path>) -> String {
     }
 }
 
-/// Put the calling thread at background priority for the rest of its life.
 fn lower_priority() {
     // SAFETY: each call below only changes the calling thread's own
     // scheduling.
     #[cfg(target_os = "macos")]
     unsafe {
-        // Darwin's background band also throttles the thread's disk reads.
         libc::setpriority(libc::PRIO_DARWIN_THREAD, 0, libc::PRIO_DARWIN_BG);
     }
     // Linux keeps a nice value per thread, so this leaves the process alone.
@@ -328,12 +312,6 @@ mod tests {
         }
     }
 
-    /// Each row counts what its directories hold, once: a database
-    /// hard-linked under a second name counts once, an extra account's
-    /// directory inside the data directory counts under its provider and not
-    /// in Tcode's other, two profiles sharing a directory count it once, and
-    /// a link out of a worktree counts as a link, not as the tree it points
-    /// at. A provider with nothing on disk is left out.
     #[test]
     fn every_row_counts_its_own_directories_once_without_following_links() {
         let temp = std::env::temp_dir().join(format!("disk-usage-{}", uuid::Uuid::new_v4()));
@@ -345,7 +323,6 @@ mod tests {
         file(&data.join("image-previews-v1/preview"), 2);
         file(&data.join("worktrees/thread/src/main.rs"), 3);
         file(&data.join("settings.json"), 1);
-        // A directory no profile names any more stays Tcode's.
         file(&data.join("profile-homes/left/history.jsonl"), 5);
         file(&data.join("profile-homes/work/projects/session.jsonl"), 6);
         file(&temp.join("claude/projects/session.jsonl"), 7);

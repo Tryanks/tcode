@@ -13,11 +13,8 @@ use webkit2gtk::WebViewExt as _;
 use super::{HEIGHT, Session, WIDTH};
 
 pub const VIEW: ViewId = ViewId(0);
-/// The page's background, `rgb(0, 128, 0)`.
 pub const BACKGROUND: [u8; 3] = [0, 128, 0];
 
-/// A green page with a `<select>` at the top left, a file input under it and
-/// a text field below that. The page reports its state through its title.
 pub const PAGE: &str = r#"<!doctype html>
 <style>
   html, body { margin: 0; background: rgb(0, 128, 0); }
@@ -48,12 +45,9 @@ pub struct Page {
     pub nest: Nest,
     pub window: gtk::Window,
     pub webview: webkit2gtk::WebView,
-    /// Told each time the page's title, where it reports its state, changes.
     titles: async_channel::Receiver<()>,
     events: async_channel::Receiver<Event>,
     gtk: Pin<Box<dyn Future<Output = Infallible>>>,
-    /// The host's clipboard: what the page is given when it pastes, and
-    /// where what it copies goes.
     pub clipboard: Option<String>,
 }
 
@@ -111,14 +105,11 @@ impl Page {
         page
     }
 
-    /// Clicks the page's text field and waits for its focus.
     pub fn focus_field(&mut self) {
         self.session.click(100, 214);
         self.run_until("the field's focus", |state| state["active"] == "INPUT");
     }
 
-    /// Types `text` as fast as it can be sent: a character the US layout
-    /// types by its key, any other through [`Nest::type_char`].
     pub fn type_mixed(&self, text: &str) {
         for c in text.chars() {
             match evdev_key(&c.to_string()) {
@@ -128,7 +119,6 @@ impl Page {
         }
     }
 
-    /// The page's reported state.
     pub fn state(&self) -> serde_json::Value {
         self.webview
             .title()
@@ -199,7 +189,6 @@ impl Page {
         }
     }
 
-    /// Types `key` (a character or key name) with `modifiers` held.
     pub fn press(&self, modifiers: &[u32], key: &str) {
         let (code, shift) = evdev_key(key).expect("a US key");
         let shift = shift.then_some(modifier::SHIFT);

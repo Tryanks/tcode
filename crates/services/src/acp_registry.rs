@@ -20,14 +20,11 @@ use serde::{Deserialize, Serialize};
 
 pub use tcode_core::acp::InstalledAcpAgent as InstalledAgent;
 
-/// The official index (the same URL zed fetches).
 pub const REGISTRY_URL: &str =
     "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 
-/// How long a cached index stays fresh.
 pub const CACHE_TTL: Duration = Duration::from_secs(60 * 60);
 
-/// Where downloaded agents are installed, under the app data dir.
 const INSTALL_DIR: &str = "acp-agents";
 
 const CACHE_FILE: &str = "acp-registry.json";
@@ -38,7 +35,6 @@ pub enum RegistryError {
     Parse(String),
     Install(String),
     Io(std::io::Error),
-    /// The user stopped the install.
     Cancelled,
 }
 
@@ -83,20 +79,16 @@ pub struct RegistryAgent {
     pub version: String,
     #[serde(default)]
     pub description: String,
-    /// Icon URL (an SVG on the same CDN).
     #[serde(default)]
     pub icon: Option<String>,
     #[serde(default)]
     pub distribution: Distribution,
 }
 
-/// The launch recipes an agent publishes. `uvx` exists in the index but we (like
-/// zed) do not run Python agents, so it is not deserialized.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Distribution {
     #[serde(default)]
     pub npx: Option<NpxDistribution>,
-    /// Keyed by `{darwin,linux,windows}-{aarch64,x86_64}`.
     #[serde(default)]
     pub binary: BTreeMap<String, BinaryDistribution>,
 }
@@ -113,9 +105,7 @@ pub struct NpxDistribution {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BinaryDistribution {
-    /// Download URL: a `.tar.gz` / `.zip`, or a bare executable.
     pub archive: String,
-    /// The command inside the extracted tree (`./bin/agent`), or `node`.
     pub cmd: String,
     #[serde(default)]
     pub args: Vec<String>,
@@ -123,15 +113,12 @@ pub struct BinaryDistribution {
     pub env: BTreeMap<String, String>,
 }
 
-/// The cache envelope: the index plus when we fetched it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CachedRegistry {
     fetched_at: u64,
     registry: Registry,
 }
 
-/// The agents the marketplace may show: everything except adapters over our own
-/// native CLIs.
 pub fn visible_agents(registry: &Registry) -> Vec<&RegistryAgent> {
     registry
         .agents
@@ -140,24 +127,19 @@ pub fn visible_agents(registry: &Registry) -> Vec<&RegistryAgent> {
         .collect()
 }
 
-/// The registry's platform key for the host we are running on.
 pub fn platform_key() -> String {
     let os = match std::env::consts::OS {
         "macos" => "darwin",
         "windows" => "windows",
         other => other,
     };
-    // `x86_64` / `aarch64` are already the registry's own spellings.
     let arch = std::env::consts::ARCH;
     format!("{os}-{arch}")
 }
 
-/// How an agent will be launched on this platform once installed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Recipe {
-    /// No install step: npm resolves the package at launch.
     Npx(NpxDistribution),
-    /// Needs a download + extract first (see [`install`]).
     Binary(BinaryDistribution),
 }
 
@@ -181,7 +163,6 @@ fn cache_path(data_dir: &Path) -> PathBuf {
     data_dir.join(CACHE_FILE)
 }
 
-/// The cached index, whatever its age (`None` when there is no readable cache).
 pub fn cached(data_dir: &Path) -> Option<Registry> {
     let bytes = std::fs::read(cache_path(data_dir)).ok()?;
     serde_json::from_slice::<CachedRegistry>(&bytes)
@@ -189,7 +170,6 @@ pub fn cached(data_dir: &Path) -> Option<Registry> {
         .map(|cached| cached.registry)
 }
 
-/// Whether the cache is younger than [`CACHE_TTL`].
 pub fn cache_is_fresh(data_dir: &Path) -> bool {
     let Ok(bytes) = std::fs::read(cache_path(data_dir)) else {
         return false;
@@ -239,7 +219,6 @@ fn write_cache(data_dir: &Path, registry: &Registry) -> std::io::Result<()> {
     std::fs::rename(tmp, cache_path(data_dir))
 }
 
-/// Fetch and parse the index. Blocking.
 pub fn fetch() -> Result<Registry, RegistryError> {
     let body = http_get(REGISTRY_URL)?;
     parse(&body)
@@ -318,7 +297,6 @@ pub fn install(
                     args: binary.args.clone(),
                     env: pairs(&binary.env),
                 },
-                // `node ./dist/index.js` style: node comes from PATH.
                 Command::OnPath(name) => AcpLaunch::Custom {
                     command: name,
                     args: binary.args.clone(),
@@ -340,7 +318,6 @@ pub fn install(
     })
 }
 
-/// Remove an installed agent's files (a no-op for npx recipes).
 pub fn uninstall(data_dir: &Path, id: &str) -> std::io::Result<()> {
     let dir = data_dir.join(INSTALL_DIR).join(id);
     if dir.exists() {
@@ -378,9 +355,6 @@ fn download(url: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, RegistryError>
     Ok(bytes)
 }
 
-/// Unpack an archive into `dir`, by the URL's extension. A URL that is not an
-/// archive at all (some agents publish a bare executable) is written as the
-/// binary itself.
 fn extract(url: &str, bytes: &[u8], dir: &Path) -> Result<(), RegistryError> {
     let name = url
         .split('?')
@@ -408,7 +382,6 @@ fn extract(url: &str, bytes: &[u8], dir: &Path) -> Result<(), RegistryError> {
         zip.extract(dir)
             .map_err(|err| RegistryError::Install(format!("could not unpack {name}: {err}")))?;
     } else {
-        // A bare executable (`sigit-linux-amd64`, `agent.exe`, …).
         let path = dir.join(name);
         std::fs::write(&path, bytes)?;
         make_executable(&path)?;
@@ -417,17 +390,10 @@ fn extract(url: &str, bytes: &[u8], dir: &Path) -> Result<(), RegistryError> {
 }
 
 enum Command {
-    /// An absolute path inside the extracted tree.
     Path(PathBuf),
-    /// A bare program name resolved from PATH at launch (`node`).
     OnPath(String),
 }
 
-/// Resolve the recipe's `cmd` against the extracted tree.
-///
-/// The registry's contract (and zed's) is that `cmd` is either a `./`-relative
-/// path inside the archive or the literal `node`; anything else would let the
-/// index run an arbitrary program off the user's machine, so it is refused.
 fn resolve_cmd(dir: &Path, cmd: &str) -> Result<Command, RegistryError> {
     if cmd == "node" {
         return Ok(Command::OnPath("node".to_string()));
@@ -478,11 +444,6 @@ fn make_executable(_path: &Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    /// The real thing, against the live CDN: fetch the index, then download +
-    /// extract a binary distribution for this platform and check the resolved
-    /// command actually exists and is executable. Network-bound, so it is
-    /// `#[ignore]`d by default:
-    /// `cargo test -p tcode-services installs_a_real_agent -- --ignored`
     #[test]
     #[ignore = "hits the network"]
     fn installs_a_real_agent_from_the_live_registry() {
@@ -571,14 +532,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// A tar.gz install end to end (no network): extract, resolve, make runnable.
     #[test]
     fn a_tar_gz_archive_extracts_and_resolves_its_command() {
         let dir = std::env::temp_dir().join(format!("tcode-acp-tar-{}", uuid::Uuid::new_v4()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
-        // Build a tar.gz holding `./bin/agent`.
         let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
             Vec::new(),
             flate2::Compression::fast(),

@@ -49,7 +49,6 @@ const ANONYMOUS: &str = "anonymous";
 pub struct Forgejo {
     api: Arc<Api>,
     viewed: Arc<ViewedMarks>,
-    /// The servers known by settings, a CLI login or the environment, with their kind.
     known: RwLock<BTreeMap<String, HostKind>>,
     reads: Held<(PullRequestKey, String), PullRequestReadResponse>,
     conversations: Held<PullRequestKey, PullRequestConversation>,
@@ -88,7 +87,6 @@ impl Forgejo {
             .as_secs()
     }
 
-    /// A read kept for `ttl`; a write drops every read of its pull request.
     fn cached(
         &self,
         key: &PullRequestKey,
@@ -103,7 +101,6 @@ impl Forgejo {
         format!("{}:{}", key.host, viewer.unwrap_or(ANONYMOUS))
     }
 
-    /// The whole diff with each path's head-side revision.
     fn diff(&self, key: &PullRequestKey) -> Result<String, ForgeError> {
         let pull = self.pull(key);
         let response = self.api.send(
@@ -116,7 +113,6 @@ impl Forgejo {
         Ok(String::from_utf8_lossy(&response.body).into_owned())
     }
 
-    /// The whole diff's files, whose hunks place a comment's lines.
     fn files(&self, key: &PullRequestKey) -> Result<PullRequestFiles, ForgeError> {
         let pull = self.pull(key);
         let pr = pull.pull()?;
@@ -215,7 +211,6 @@ impl Forgejo {
             || permissions["admin"].as_bool() == Some(true);
         let archived = repository["archived"].as_bool() == Some(true);
         let signed_in = viewing.is_some() && !archived;
-        // Reactions are one read per comment here.
         let reacted = |path: String| -> Result<Vec<Value>, ForgeError> {
             Ok(pull
                 .get(&path, "Reactions")?
@@ -282,8 +277,6 @@ impl Forgejo {
             viewer_can_update: signed_in && (is_author || writes),
             viewer_can_react: signed_in,
         };
-        // Line comments are neither reacted to nor edited through the issue-comment endpoints,
-        // and their reactions are not read.
         let line_comment = |raw: &Value| {
             comment(raw).map(|comment| PullRequestComment {
                 reactions: Vec::new(),
@@ -306,7 +299,6 @@ impl Forgejo {
             account: self.account_of(viewing, key),
             permissions: PullRequestPermissions {
                 update: signed_in && (is_author || writes),
-                // The servers refuse an approval or a change request from the author.
                 verdicts: match (signed_in, is_author) {
                     (false, _) => Vec::new(),
                     (true, true) => vec![PullRequestReviewVerdict::Comment],
@@ -640,7 +632,6 @@ impl Forge for Forgejo {
             .map(|(host, (kind, added))| {
                 let enabled = configured.get(&host).is_none_or(|choice| choice.enabled);
                 let read = self.api.credential(&host);
-                // Without a login of its own, tea failing to list them leaves it unknown.
                 let failed = read
                     .as_ref()
                     .err()
@@ -774,7 +765,6 @@ impl Forge for Forgejo {
                     )
                 })
             }
-            // A thread here carries all of its comments.
             PullRequestRead::ThreadReplies { .. } => Ok((
                 PullRequestReadResponse::ThreadReplies(PullRequestThreadReplies {
                     comments: Vec::new(),
@@ -796,7 +786,6 @@ impl Forge for Forgejo {
                         .map(PullRequestReadResponse::ReviewerCandidates)
                 })
             }
-            // Read fresh: a merge or a branch update decides on it.
             PullRequestRead::ActionState => Ok((
                 PullRequestReadResponse::ActionState(self.action_state(key)?),
                 SystemTime::now(),

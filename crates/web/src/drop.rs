@@ -106,8 +106,6 @@ fn collect_pending(transfer: &web_sys::DataTransfer) -> Vec<PendingDrop> {
     pending
 }
 
-/// Detect a dropped directory via `DataTransferItem.webkitGetAsEntry()` without
-/// relying on unstable `web-sys` filesystem entry bindings.
 fn directory_name(item: &web_sys::DataTransferItem) -> Option<String> {
     let get_entry = js_sys::Reflect::get(item, &JsValue::from_str("webkitGetAsEntry"))
         .ok()?

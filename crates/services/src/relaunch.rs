@@ -17,14 +17,11 @@ use serde::{Deserialize, Serialize};
 /// consumed exactly once at the next startup.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelaunchMarker {
-    /// Which Settings page to reopen: `"computer_use"` or `"browser"`.
     pub reopen_settings: String,
-    /// The session that was active when the marker was written, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_session: Option<String>,
 }
 
-/// The marker file inside the data dir.
 fn marker_path(data_dir: &Path) -> PathBuf {
     data_dir.join("relaunch.json")
 }
@@ -56,14 +53,12 @@ pub fn spawn_with_args(args: &[String]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Persist the marker, overwriting any previous one.
 pub fn write(data_dir: &Path, marker: &RelaunchMarker) -> std::io::Result<()> {
     let data = serde_json::to_vec_pretty(marker)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     std::fs::write(marker_path(data_dir), data)
 }
 
-/// Discard a pending marker. Missing markers are already clear.
 pub fn clear(data_dir: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(marker_path(data_dir)) {
         Ok(()) => Ok(()),
@@ -72,8 +67,6 @@ pub fn clear(data_dir: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Whether a marker is waiting, without consuming it: the next instance is
-/// already starting while the one that wrote it is still closing.
 pub fn pending(data_dir: &Path) -> bool {
     marker_path(data_dir).is_file()
 }

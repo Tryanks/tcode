@@ -1,6 +1,5 @@
 use super::*;
 
-/// Approval categories; tools without a dedicated category use `ToolUse`.
 pub(super) enum ClaudeRequestType {
     FileRead,
     ExecCommand,
@@ -8,8 +7,6 @@ pub(super) enum ClaudeRequestType {
     ToolUse,
 }
 
-/// The tools that spawn a subagent: `Agent` and its former name `Task`.
-/// Coordination tools such as `ListAgents` and `SendMessage` do not.
 pub(crate) fn is_agent_tool(normalized: &str) -> bool {
     matches!(normalized, "agent" | "task")
 }
@@ -78,7 +75,6 @@ pub(super) fn classify_claude_tool(name: &str) -> ClaudeRequestType {
     }
 }
 
-/// Summarize a command, subagent brief, or tool input for its approval prompt.
 pub(super) fn approval_detail(tool_name: &str, input: &Value) -> String {
     if let Some(cmd) = input.get("command").and_then(Value::as_str) {
         let clipped: String = cmd.trim().chars().take(400).collect();
@@ -164,16 +160,16 @@ pub(super) fn parse_ask_user_questions(input: &Value) -> Vec<UserInputQuestion> 
         .collect()
 }
 
-/// Questions the user has open, and what their answer has to carry back.
 pub(super) enum PendingUserInput {
-    /// `AskUserQuestion`: its `questions` input, echoed with the answers.
-    AskUserQuestion { questions: Value },
+    AskUserQuestion {
+        questions: Value,
+    },
     /// A form-mode MCP elicitation: its fields, in the order asked.
-    Elicitation { fields: Vec<ElicitationField> },
+    Elicitation {
+        fields: Vec<ElicitationField>,
+    },
 }
 
-/// One field of an MCP elicitation form: its property name and how the answer
-/// to its question becomes the property's value.
 pub(super) struct ElicitationField {
     key: String,
     kind: ElicitationKind,
@@ -183,7 +179,6 @@ pub(super) enum ElicitationKind {
     Text,
     Number,
     Boolean,
-    /// Each option's label and the value it stands for.
     Choice(Vec<(String, String)>),
     Choices(Vec<(String, String)>),
 }
@@ -283,8 +278,6 @@ pub(super) fn elicitation_questions(
             }
             _ => return None,
         };
-        // A choice's default is offered as its option's label, which the
-        // answer maps back to the value.
         if let ElicitationKind::Choice(choices) = &kind
             && let Some(default) = text(schema, "default")
         {
@@ -367,7 +360,6 @@ pub(super) fn elicitation_content(
         .collect()
 }
 
-/// Derive canonical [`FileChange`]s from a file-editing tool's input.
 pub(super) fn file_changes(name: &str, input: &Value) -> Vec<FileChange> {
     let path = input
         .get("file_path")
@@ -533,8 +525,6 @@ pub(super) fn map_usage(usage: &Value, model_usage: Option<&Value>) -> TokenUsag
         cached_input_tokens: cache_read,
         output_tokens: output,
         used_tokens,
-        // Session-cumulative total is stamped by the caller (`on_result`); the
-        // streaming/partial usage path leaves it unset.
         ..TokenUsage::default()
     }
 }
@@ -615,9 +605,6 @@ pub(super) fn pushed_provider_commands(
     commands
 }
 
-/// The plan a call of `name` sets, when it is a `TodoWrite`: a session
-/// shows it as the plan, not as a call. The importer reads a transcript's
-/// calls through this.
 pub fn todo_plan(name: &str, input: &Value) -> Option<Vec<PlanStep>> {
     is_todo_tool(name)
         .then(|| extract_plan_steps_from_todo(input))
@@ -628,9 +615,6 @@ pub(super) fn is_todo_tool(name: &str) -> bool {
     name.to_lowercase().contains("todowrite")
 }
 
-/// Map `TodoWrite` input `{ todos: [{ content, status, activeForm? }] }` to
-/// plan steps (content → step, fallback `"Task"`; completed/in_progress →
-/// Completed/InProgress, else Pending). `activeForm` is ignored.
 pub(super) fn extract_plan_steps_from_todo(input: &Value) -> Option<Vec<PlanStep>> {
     let todos = input.get("todos").and_then(Value::as_array)?;
     let steps = todos
@@ -661,9 +645,6 @@ pub(super) fn has_boolean_option(spec: &ModelSpec, id: &str) -> bool {
         .any(|o| matches!(o, OptionDescriptor::Boolean { id: oid, .. } if oid == id))
 }
 
-/// Resolve the effort selection against the model's `reasoningEffort`
-/// descriptor: an accepted listed value wins, else the descriptor default.
-/// Returns `None` when the model has no reasoning selector (e.g. Haiku).
 pub(super) fn resolve_claude_effort(spec: Option<&ModelSpec>, raw: Option<&str>) -> Option<String> {
     let spec = spec?;
     let (options, default_value) = spec.options.iter().find_map(|o| match o {

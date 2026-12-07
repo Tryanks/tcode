@@ -9,19 +9,12 @@ use smithay::wayland::shm::BufferData;
 
 use crate::Crop;
 
-/// A host buffer being drawn: `crop` of a view, `crop.width * 4` bytes a row.
 pub(crate) struct Canvas<'a> {
     pub pixels: &'a mut [u8],
     pub crop: Crop,
 }
 
 impl Canvas<'_> {
-    /// Source-over blends the client buffer at `ptr` with its top-left
-    /// corner at `(x, y)` of the view.
-    ///
-    /// # Safety
-    ///
-    /// `ptr` is valid for `len` bytes for the duration of the call.
     pub(crate) unsafe fn draw(
         &mut self,
         ptr: *const u8,
@@ -38,8 +31,6 @@ impl Canvas<'_> {
         ) else {
             return;
         };
-        // The client may have resized the pool since it made the buffer;
-        // reading past it would leave the mapping.
         if width == 0
             || height == 0
             || stride < width * 4
@@ -84,7 +75,6 @@ impl Canvas<'_> {
     }
 }
 
-/// Premultiplied `source` over `target`.
 fn over(source: u32, target: u32, alpha: u32) -> u32 {
     let keep = 0xff - alpha;
     let mut out = 0;

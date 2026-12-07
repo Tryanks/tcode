@@ -22,8 +22,6 @@ use turso::{Builder, Connection, Database, Row, Value};
 /// whose threads are still moving out of the file it knew.
 pub(super) const SCHEMA_VERSION: i64 = 3;
 
-/// Every thread's log in one table keyed by `thread << 32 | position`, so a
-/// log is one contiguous range of the rowid tree.
 pub(super) const SCHEMA: &str = "
 CREATE TABLE projects (id TEXT PRIMARY KEY, body BLOB NOT NULL);
 CREATE TABLE sessions (id TEXT PRIMARY KEY, body BLOB NOT NULL);
@@ -204,8 +202,6 @@ impl Db {
         Ok(())
     }
 
-    /// Run `body` on an idle reader connection. A connection that saw an
-    /// error is dropped rather than returned to the pool.
     pub(super) fn read<R>(
         &self,
         body: impl FnOnce(&Self, &Connection) -> io::Result<R>,

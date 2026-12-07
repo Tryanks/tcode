@@ -14,13 +14,6 @@ use gpui::{
 };
 use gpui_base::motion::{Easing, IterationCount, Keyframe, Keyframes, Timing, animate_keyframes};
 
-/// A rotating loader icon. With no explicit size it takes the current font
-/// size, like [`Icon`].
-///
-/// It turns in a view of its own, kept as the element's state: the turn asks
-/// for a frame on every frame, which builds the view drawing it again, so
-/// what holds a spinner (a composer while its turn runs, a running command's
-/// row) is drawn from last frame around it rather than built again with it.
 #[derive(IntoElement)]
 pub struct Spinner {
     size: Option<Size>,
@@ -60,7 +53,6 @@ impl Sizable for Spinner {
     }
 }
 
-/// How a spinner is drawn: its size and colour.
 type Look = (Option<Size>, Option<Hsla>);
 
 thread_local! {
@@ -85,8 +77,6 @@ impl RenderOnce for Spinner {
                 window.defer(cx, |_, _| TAKEN.with(|taken| taken.borrow_mut().clear()));
             }
             window.with_global_id(ElementId::Integer(nth as u64), |id, window| {
-                // Placed without reading it: what draws the spinner is not
-                // built again with it.
                 window.with_element_state(id, |held: Option<(Look, Entity<SpinnerView>)>, _| {
                     let view = match held {
                         Some((held, view)) => {
@@ -117,7 +107,6 @@ struct SpinnerView {
 
 impl Render for SpinnerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Reduced motion samples the last frame, a full turn: the glyph rests.
         let turn = animate_keyframes(
             "spinner-turn",
             &Keyframes::try_new([Keyframe::new(0., 0.), Keyframe::new(1., 1.)])

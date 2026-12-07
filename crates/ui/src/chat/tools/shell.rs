@@ -38,8 +38,6 @@ use crate::terminal_drawer::{
 use crate::theme::{ActiveTheme as _, HighlightTheme};
 use crate::typography::TextRole as _;
 
-/// A command's header: the command on one line, its line breaks marked, and
-/// an exit code that is not success.
 pub(in crate::chat) fn command_header(
     command: &str,
     output: &str,
@@ -67,14 +65,12 @@ pub(in crate::chat) fn command_copy_items(command: &str, output: &str) -> Vec<(S
     items
 }
 
-/// A command line an entry ran, how it stands and the code it exited with.
 pub(in crate::chat) struct Ran {
     pub(in crate::chat) command: String,
     pub(in crate::chat) status: ItemStatus,
     pub(in crate::chat) exit_code: Option<i32>,
 }
 
-/// The command `entry` ran, when it is a `CommandExecution`.
 pub(in crate::chat) fn ran(entry: &TimelineEntry) -> Option<Ran> {
     let EntryContent::Item(ItemContent::CommandExecution {
         command,
@@ -92,20 +88,15 @@ pub(in crate::chat) fn ran(entry: &TimelineEntry) -> Option<Ran> {
     })
 }
 
-/// One run of a command line, as its window's body shows it.
 pub(in crate::chat) struct ShellRun<'a> {
     pub(in crate::chat) entry: &'a TimelineEntry,
     pub(in crate::chat) command: &'a str,
     /// The lines written to its stdin, in order.
     pub(in crate::chat) input: &'a [String],
-    /// What the command printed, as its harness returned it.
     pub(in crate::chat) output: &'a str,
     pub(in crate::chat) running: bool,
 }
 
-/// Every shell window's body: the command line and the latest rows of what
-/// it printed, in the terminal grid, which follows the output's end while it
-/// grows, then the lines written to its stdin.
 pub(in crate::chat) fn shell_body(run: ShellRun<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
     let ShellRun {
         entry,
@@ -120,8 +111,6 @@ pub(in crate::chat) fn shell_body(run: ShellRun<'_>, ctx: &mut ToolCtx<'_, '_>) 
         let session_id = ctx.chat.session_id.clone();
         let panel_id = id.clone();
         let on_cols_change = ctx.cx.listener(move |_this, cols: &u16, window, cx| {
-            // Fires from `on_prepaint`, in the middle of laying the list
-            // out. Subscribe once the frame is done.
             let cols = *cols;
             let panel_id = panel_id.clone();
             let session_id = session_id.clone();
@@ -190,8 +179,6 @@ pub(in crate::chat) fn shell_body(run: ShellRun<'_>, ctx: &mut ToolCtx<'_, '_>) 
 
 type Handler<E> = Box<dyn Fn(&E, &mut Window, &mut App) + 'static>;
 
-/// What the reader does in a panel's output: a press and a drag select in
-/// it, and Copy takes the selection.
 pub(crate) struct OutputHandlers {
     press: Handler<MouseDownEvent>,
     drag: Handler<MouseMoveEvent>,
@@ -211,7 +198,6 @@ fn output_handlers(id: &str, ctx: &mut ToolCtx<'_, '_>) -> OutputHandlers {
                     cx,
                 );
                 if let Some(focus) = focus {
-                    // The keyboard's Copy reaches the panel.
                     window.focus(&focus, cx);
                     cx.stop_propagation();
                     cx.notify();
@@ -256,7 +242,6 @@ fn output_handlers(id: &str, ctx: &mut ToolCtx<'_, '_>) -> OutputHandlers {
 }
 
 const DEFAULT_COLS: u16 = 80;
-/// Grid rows one panel shows, command line included.
 const MAX_ROWS: usize = 16;
 
 pub(crate) type ColsChangeHandler = Box<dyn Fn(&u16, &mut Window, &mut App) + 'static>;
@@ -265,21 +250,15 @@ pub(crate) fn clamp_cols(cols: u16) -> u16 {
     cols.min(MAX_STORED_OUTPUT_COLS)
 }
 
-/// The host's screen for one command, as far as the panel has it.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct OutputScreen<'a> {
-    /// The width subscribed to, once the panel has measured itself.
     pub(crate) watched: Option<u16>,
-    /// The latest screen, possibly for an earlier width.
     pub(crate) frame: Option<&'a Rc<TerminalFrame>>,
 }
 
-/// What changed about the panels since the last frame was painted.
 #[derive(Default)]
 pub(crate) struct PanelChanges {
-    /// Panels no longer laid out: collapsed, scrolled away or gone.
     pub(crate) unmounted: Vec<String>,
-    /// Panels whose height changed, with their turn.
     pub(crate) resized: Vec<(usize, String)>,
 }
 
@@ -328,9 +307,6 @@ impl CommandPanelCache {
         panel.render(id, output, screen, on_cols_change, handlers, cx)
     }
 
-    /// A press at `position` in `id`'s output starts a selection there, or
-    /// extends the one it has with `extend`; the panel's focus handle, for
-    /// the keyboard's Copy, when the press was in the output.
     pub(crate) fn press(
         &mut self,
         id: &str,
@@ -353,8 +329,6 @@ impl CommandPanelCache {
         Some(panel.focus.get_or_insert_with(|| cx.focus_handle()).clone())
     }
 
-    /// The pointer dragged to `position` while a press in `id`'s output
-    /// selects: whether the selection changed.
     pub(crate) fn drag(&mut self, id: &str, position: Point<Pixels>) -> bool {
         let Some(panel) = self.entries.get_mut(id).filter(|panel| panel.selecting) else {
             return false;
@@ -377,7 +351,6 @@ impl CommandPanelCache {
         }
     }
 
-    /// What is selected in `id`'s output, as text.
     pub(crate) fn selected_text(&self, id: &str) -> Option<String> {
         let built = self.entries.get(id)?.output_model.as_ref()?;
         built.model.selected_text().map(|(_, _, text)| text)
@@ -423,7 +396,6 @@ struct OutputModel {
     cols: u16,
     budget: usize,
     model: TerminalModel,
-    /// The rows of the output it shows.
     rows: usize,
 }
 
@@ -431,29 +403,22 @@ struct OutputModel {
 struct Panel {
     turn: usize,
     rendered: bool,
-    /// The panel's height glide, kept with the panel rather than in element
-    /// state, so it carries on when the chat is drawn under a new parent.
     glide: crate::motion::GlideState,
     command: String,
     /// Whether a command of more than [`LONG_COMMAND_ROWS`] rows shows only
     /// its first [`SHORT_COMMAND_ROWS`], as the user's settings say.
     shorten: bool,
-    /// Rendered lazily so the first paint already carries the theme colours.
     command_model: Option<(TerminalModel, usize, u16)>,
     command_theme: Option<CommandTheme>,
     output_model: Option<OutputModel>,
     shown_rows: Option<usize>,
     resized: bool,
-    /// Where the output's grid was laid out, in the window.
     output_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
-    /// Held by the output once a press selects in it, so Copy reaches it.
     focus: Option<FocusHandle>,
-    /// A press in the output is selecting as the pointer drags.
     selecting: bool,
 }
 
 impl Panel {
-    /// The output's cell under `position`, when it is over the output.
     fn cell_at(&self, position: Point<Pixels>) -> Option<(usize, usize)> {
         let bounds = self.output_bounds.get()?;
         bounds
@@ -461,7 +426,6 @@ impl Panel {
             .then(|| self.cell_clamped(position, bounds))
     }
 
-    /// The output's cell nearest `position`, in its screen.
     fn cell_clamped(&self, position: Point<Pixels>, bounds: Bounds<Pixels>) -> (usize, usize) {
         let rows = self
             .output_model
@@ -503,7 +467,6 @@ impl Panel {
             .watched
             .or(screen.frame.map(|frame| frame.cols))
             .unwrap_or(DEFAULT_COLS);
-        // The command line wraps at the same width as the output.
         if self
             .command_model
             .as_ref()
@@ -519,7 +482,6 @@ impl Panel {
         }
         let (command_model, command_rows, _) = self.command_model.as_ref().expect("command model");
         let command_rows = *command_rows;
-        // Rows the output may use: the panel's budget, less the command line.
         let budget = MAX_ROWS.saturating_sub(command_rows).max(1);
 
         let palette = TerminalPalette {
@@ -548,8 +510,6 @@ impl Panel {
                     built.rows,
                 )
             }
-            // Space for the rows the output is likely to need, so the screen
-            // usually lands without moving what follows.
             None => {
                 let rows = placeholder_rows(output, budget);
                 (
@@ -569,8 +529,6 @@ impl Panel {
         let output_id = id.to_string();
         let output_bounds = self.output_bounds.clone();
         let focus = self.focus.clone();
-        // The rows held for the screen are a guess; when the host's screen
-        // lands, the panel's height glides to the rows it takes.
         let landed = screen.frame.is_some() as u64;
         let panel = div()
             .w_full()
@@ -620,7 +578,6 @@ impl Panel {
     }
 }
 
-/// Which half of its cell `position` is over, as a terminal selects.
 fn side_of(
     position: Point<Pixels>,
     bounds: Bounds<Pixels>,
@@ -634,8 +591,6 @@ fn side_of(
     }
 }
 
-/// The rows of `frame` a panel with room for `budget` shows, its last ones:
-/// their model and how many they are.
 fn output_model(frame: &TerminalFrame, budget: usize) -> (TerminalModel, usize) {
     let mut frame = frame.clone();
     let mut held = std::mem::take(&mut frame.history);
@@ -648,8 +603,6 @@ fn output_model(frame: &TerminalFrame, budget: usize) -> (TerminalModel, usize) 
     (model, rows)
 }
 
-/// Roughly the rows the host's screen of `output` will take: one per line of
-/// its tail.
 fn placeholder_rows(output: &str, budget: usize) -> usize {
     let trimmed = output.trim_end_matches(['\n', '\r']);
     if trimmed.is_empty() {
@@ -774,7 +727,6 @@ fn command_model(
     (model, rows)
 }
 
-/// The command reads as context, not as output, so it sits at 70% contrast.
 fn faded_command_style(foreground: Hsla, background: Hsla) -> TerminalStyle {
     let (r, g, b) = faded_command_rgb(foreground, background);
     TerminalStyle {
@@ -792,15 +744,9 @@ fn faded_command_rgb(foreground: Hsla, background: Hsla) -> (u8, u8, u8) {
     )
 }
 
-/// A command longer than this many rows is shortened.
 const LONG_COMMAND_ROWS: usize = 5;
-/// The rows a shortened command keeps, the last ending in an ellipsis.
 const SHORT_COMMAND_ROWS: usize = 4;
 
-/// `command` as the panel shows it at `cols` when long commands are
-/// shortened: whole up to [`LONG_COMMAND_ROWS`] rows, else its first
-/// [`SHORT_COMMAND_ROWS`] with an ellipsis ending the last. The maintainer's
-/// rule: one over five rows is cut to four, any other is shown whole.
 fn shortened_command(command: &str, cols: u16) -> String {
     let cols = usize::from(cols.max(2));
     // Where each row after the first starts, as the grid wraps the command.
@@ -822,8 +768,6 @@ fn shortened_command(command: &str, cols: u16) -> String {
     if row_starts.len() < LONG_COMMAND_ROWS {
         return command.to_owned();
     }
-    // The kept rows end where the next would start; the last gives up its
-    // final cell to the ellipsis when it is full.
     let last_start = row_starts[SHORT_COMMAND_ROWS - 2];
     let end = row_starts[SHORT_COMMAND_ROWS - 1];
     let mut kept = command[..end].trim_end_matches('\n').to_owned();

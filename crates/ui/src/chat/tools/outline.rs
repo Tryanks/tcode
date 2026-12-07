@@ -14,27 +14,19 @@ use super::{Call, ToolCtx};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 
-/// Elements an opened outline lays out at most.
 const MAX_ROWS: usize = 400;
 
-/// One element of an outline.
 #[derive(Debug, Default, PartialEq)]
 pub(in crate::chat) struct Node {
     pub(in crate::chat) depth: usize,
     pub(in crate::chat) role: String,
     pub(in crate::chat) name: Option<String>,
     pub(in crate::chat) value: Option<String>,
-    /// What else its line says of it: its actions, `disabled`, `focused`.
     pub(in crate::chat) detail: Option<String>,
-    /// The handle the tool knows it by: an `@e` ref, a CSS selector.
     pub(in crate::chat) reference: Option<String>,
-    /// How a diff marks it: `+` added, `~` changed, `-` removed.
     pub(in crate::chat) mark: Option<char>,
 }
 
-/// A line of tcode_computer_use's outline, as its `render_line` writes it:
-/// `  @e2 button "Save" value="…" [press] focused`, two spaces a level; a
-/// search result leads with `score=N`, a diff entry with its mark.
 pub(in crate::chat) fn parse_line(line: &str) -> Option<Node> {
     let trimmed = line.trim_start_matches(' ');
     let depth = (line.len() - trimmed.len()) / 2;
@@ -52,7 +44,6 @@ pub(in crate::chat) fn parse_line(line: &str) -> Option<Node> {
     {
         node.mark = mark.chars().next();
         rest = marked;
-        // A changed element names its old ref first: `~ @e8 -> @e8 button`.
         if let Some((_, new)) = rest.split_once(" -> ") {
             rest = new;
         }
@@ -80,7 +71,6 @@ pub(in crate::chat) fn parse_line(line: &str) -> Option<Node> {
     Some(node)
 }
 
-/// A quoted string at the start of `text`, unescaped, and what follows it.
 fn quoted(text: &str) -> Option<(String, &str)> {
     let body = text.strip_prefix('"')?;
     let mut value = String::new();
@@ -105,7 +95,6 @@ fn quoted(text: &str) -> Option<(String, &str)> {
 const NOTES_OPEN: &str = "<computer_use_harness>";
 const NOTES_CLOSE: &str = "</computer_use_harness>";
 
-/// The elements a tool's text lists, outside the harness's notes.
 pub(in crate::chat) fn nodes(text: &str) -> Vec<Node> {
     let mut nodes = Vec::new();
     let mut in_notes = false;
@@ -120,9 +109,6 @@ pub(in crate::chat) fn nodes(text: &str) -> Vec<Node> {
     nodes
 }
 
-/// The outline as a section of a body: shut, `count` — how many elements
-/// the tool says the interface holds; open, the elements in a capped
-/// scroll, under `caption`.
 pub(in crate::chat) fn section_of(
     call: &Call<'_>,
     nodes: &[Node],

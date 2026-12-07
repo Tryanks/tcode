@@ -18,28 +18,20 @@ use super::subagents::ProactiveTracker;
 use crate::acp_session::{State, TurnEnd};
 use crate::{AgentEvent, Clock, SessionProcesses, TurnStatus};
 
-/// How long an open turn may go without a word from the agent.
 pub(super) const SILENCE: Duration = Duration::from_secs(15 * 60);
 
-/// How often the silence is measured: the most it can run over [`SILENCE`].
 const CHECK: Duration = Duration::from_secs(60);
 
-/// When the agent was last heard from in the open turn.
 #[derive(Default)]
 pub(super) struct Watchdog {
     heard: Mutex<Option<Instant>>,
 }
 
 impl Watchdog {
-    /// The agent said something about the session.
     pub(super) fn hear(&self, now: Instant) {
         *self.heard.lock().unwrap_or_else(|held| held.into_inner()) = Some(now);
     }
 
-    /// Whether the open turn has heard nothing for [`SILENCE`] at `now`.
-    /// While the agent waits on something, a question to the user, a tool
-    /// of the turn or a subagent, the silence is its own and the count starts
-    /// over when it ends.
     pub(super) fn silent(&self, state: &State, subagents: bool, now: Instant) -> bool {
         let mut heard = self.heard.lock().unwrap_or_else(|held| held.into_inner());
         if state.turn().is_none() {
@@ -60,9 +52,6 @@ impl Watchdog {
     }
 }
 
-/// Fail the session's open turn once it falls [`Watchdog::silent`], and end
-/// the agent's process. Runs on the session's connection, the thread its
-/// notifications are handled on, and waits on the host's clock.
 pub(super) async fn run(
     watchdog: Arc<Watchdog>,
     state: Arc<Mutex<State>>,

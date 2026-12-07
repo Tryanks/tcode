@@ -1,6 +1,3 @@
-//! Projects moving from this host to another machine of its group, and how
-//! the moves that ended did, as the host's [`Topic::ProjectMoves`] says.
-
 use std::collections::HashMap;
 
 use gpui::{App, Context, Task};
@@ -14,13 +11,8 @@ use super::WorkspaceStore;
 #[derive(Default)]
 pub(super) struct ProjectMoves {
     list: Vec<ProjectMoveStatus>,
-    /// How the host says each move that ended in its run ended.
     ended: Vec<EndedProjectMove>,
-    /// The host's state has come at least once: what it holds then is learned,
-    /// not announced.
     synced: bool,
-    /// Projects whose move a progress view of this window shows, and how many
-    /// do: the view says how the move ended, so no notice does.
     watching: HashMap<String, usize>,
     /// Open drafts of a project that moved away, and the machine it went to:
     /// a new thread there was never written, so none went with the project.
@@ -28,7 +20,6 @@ pub(super) struct ProjectMoves {
 }
 
 impl WorkspaceStore {
-    /// `project_id`'s move away from this host, while one runs.
     pub(crate) fn project_move(&self, project_id: &str) -> Option<&ProjectMoveStatus> {
         self.project_moves
             .list
@@ -46,7 +37,6 @@ impl WorkspaceStore {
         if self.project_moves.list.is_empty() {
             return None;
         }
-        // A draft the index does not list yet has its project in its status.
         let project_id = self
             .session_status_for(Some(session_id), cx)
             .and_then(|status| status.project_id.as_deref())
@@ -54,7 +44,6 @@ impl WorkspaceStore {
         self.project_move(project_id)
     }
 
-    /// How the host says move `move_id` ended, once it has.
     pub(crate) fn ended_project_move(&self, move_id: &str) -> Option<&EndedProjectMove> {
         self.project_moves
             .ended
@@ -78,7 +67,6 @@ impl WorkspaceStore {
             .or_else(|| moves.drafts.get(session_id).map(String::as_str))
     }
 
-    /// A progress view shows `project_id`'s move from now on.
     pub(crate) fn watch_project_move(&mut self, project_id: &str) {
         *self
             .project_moves
@@ -87,7 +75,6 @@ impl WorkspaceStore {
             .or_default() += 1;
     }
 
-    /// A progress view that showed `project_id`'s move is gone.
     pub(crate) fn unwatch_project_move(&mut self, project_id: &str) {
         let watching = &mut self.project_moves.watching;
         if let Some(count) = watching.get_mut(project_id) {
@@ -98,17 +85,14 @@ impl WorkspaceStore {
         }
     }
 
-    /// Whether a progress view of this window shows `project_id`'s move.
     pub(crate) fn project_move_watched(&self, project_id: &str) -> bool {
         self.project_moves.watching.contains_key(project_id)
     }
 
-    /// Whether `session_id` was a draft of a project that moved away.
     pub(crate) fn moved_draft(&self, session_id: &str) -> bool {
         self.project_moves.drafts.contains_key(session_id)
     }
 
-    /// What moving `project_id` to `machine` would take.
     pub(crate) fn project_move_preview(
         &self,
         project_id: String,
@@ -130,8 +114,6 @@ impl WorkspaceStore {
         })
     }
 
-    /// The machine of the group `thread_id` went to with its project, when
-    /// it moved away from this host.
     pub(crate) fn moved_thread(
         &self,
         thread_id: String,
@@ -146,8 +128,6 @@ impl WorkspaceStore {
         )
     }
 
-    /// Ask the host to stop moving `project_id`; with `force`, whatever the
-    /// other machine did with it.
     pub(crate) fn cancel_project_move(
         &mut self,
         project_id: String,
@@ -157,9 +137,6 @@ impl WorkspaceStore {
         self.command(Command::CancelProjectMove { project_id, force }, cx)
     }
 
-    /// The host's whole state of the moves. A move it now says ended, that
-    /// this store had not heard of, is announced, except what the first state
-    /// holds.
     pub(super) fn apply_project_moves(
         &mut self,
         state: &ProjectMovesState,
@@ -202,8 +179,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// What the store had learned of the moves is no longer the host's to say:
-    /// a new scope or a new baseline says it again.
     pub(super) fn forget_project_moves(&mut self) {
         self.project_moves = ProjectMoves {
             watching: std::mem::take(&mut self.project_moves.watching),

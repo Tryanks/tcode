@@ -28,8 +28,6 @@ pub(crate) fn prompt_thread_export<V: 'static>(
     window: &mut Window,
     cx: &mut Context<V>,
 ) {
-    // The host's cwd means nothing on this machine, so a remote export starts
-    // the save panel where the user actually is.
     let start_directory = if store.read(cx).is_remote() {
         std::env::current_dir().unwrap_or_default()
     } else {
@@ -160,7 +158,6 @@ fn open_delivery_dialog(
     });
 }
 
-/// Whether this build has a platform save panel.
 const NATIVE_SAVE_PANEL: bool = cfg!(feature = "native-dialogs");
 
 #[cfg(feature = "native-dialogs")]

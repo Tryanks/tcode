@@ -8,7 +8,6 @@ use gpui::{
     RenderOnce, SharedString, Task, Window, div,
 };
 
-/// How far a moment is from now, in milliseconds, written for the reader.
 pub(crate) type ClockText = fn(u64) -> SharedString;
 
 /// The time since a moment, or until one, redrawn as its second changes.
@@ -25,7 +24,6 @@ pub(crate) struct Clock {
 }
 
 impl Clock {
-    /// The time since `since_ms` (unix ms).
     pub(crate) fn since(id: impl Into<ElementId>, since_ms: u64, text: ClockText) -> Self {
         Self {
             id: id.into(),
@@ -82,8 +80,6 @@ impl Ticks {
                 if until && now >= at_ms {
                     break;
                 }
-                // A fixed wait drifts off the second and sooner or later
-                // skips a number; this one lands on the next one.
                 let into_second = (i128::from(now) - i128::from(at_ms)).rem_euclid(1000) as u64;
                 cx.background_executor()
                     .timer(Duration::from_millis(1000 - into_second))
@@ -128,7 +124,6 @@ mod tests {
         static SHOWN: Cell<Option<u64>> = const { Cell::new(None) };
     }
 
-    /// What the clock last drew, in milliseconds from its moment.
     fn record(distance: u64) -> SharedString {
         SHOWN.with(|shown| shown.set(Some(distance)));
         SharedString::default()
@@ -148,8 +143,6 @@ mod tests {
         SHOWN.with(Cell::get)
     }
 
-    /// The time since a moment is the executor's, and the clock redraws as
-    /// each second of it passes.
     #[gpui::test]
     fn a_clock_counts_the_seconds_the_executor_passes(cx: &mut TestAppContext) {
         let started = cx.update(|cx| crate::time::now_millis(cx)) - 5_000;

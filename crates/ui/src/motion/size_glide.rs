@@ -20,46 +20,28 @@ use gpui::{
     InspectorElementId, IntoElement, LayoutId, Pixels, Size, Style, Window, relative, size,
 };
 
-/// How long a size glide on its own clock takes.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// The sides of an element a [`SizeGlide`] moves; the others are the
-/// content's own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum GlideAxes {
-    /// In a column: the element spans the width it is given.
     #[default]
     Height,
-    /// In a row: the element is as tall as its content.
     Width,
     Both,
 }
 
-/// What a [`SizeGlide`] keeps between frames, for as long as the content it
-/// glides lives.
-///
-/// A site without an owner keeps it in the window with
-/// [`GlideState::keyed`]. Content laid out in a measuring pass under other
-/// element ids than the painted pass (a Markdown document measuring its
-/// blocks) keeps it with the owner of both passes, so they size alike.
 #[derive(Clone, Default)]
 pub(crate) struct GlideState(Rc<RefCell<Glide>>);
 
 #[derive(Default)]
 struct Glide {
-    /// The size the element was last painted at, mid-glide included.
     painted: Option<Size<Pixels>>,
-    /// The content's own size, measured while it glides.
     content: Option<Size<Pixels>>,
-    /// The content key last seen.
     key: Option<u64>,
-    /// A glide the state runs on its own clock: where it started, and when.
     run: Option<(Size<Pixels>, Instant)>,
 }
 
 impl GlideState {
-    /// The state of the glide `id` names, kept in the window while the
-    /// element is drawn every frame.
     pub(crate) fn keyed(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Self {
         window
             .use_keyed_state(id.into(), cx, |_, _| GlideState::default())
@@ -76,16 +58,10 @@ impl GlideState {
         glide.painted
     }
 
-    /// Whether the content has been painted, and so has a size a glide could
-    /// start from.
     pub(crate) fn painted(&self) -> bool {
         self.0.borrow().painted.is_some()
     }
 
-    /// Whether a glide the state runs on its own clock is under way `now`,
-    /// so an owner that caches its content's size measures it again: from
-    /// the frame it starts to the one that lays the content out at rest. A
-    /// glide whose content is no longer drawn stops counting a beat later.
     pub(crate) fn moving(&self, now: Instant) -> bool {
         self.0
             .borrow()
@@ -93,11 +69,6 @@ impl GlideState {
             .is_some_and(|(_, at)| now.saturating_duration_since(at) <= GLIDE * 2)
     }
 
-    /// The size content with `key` takes this frame when its own size is
-    /// `target`: `target` at rest, and on its way to it from the size last
-    /// painted once `key` changes. For an element that computes its own size
-    /// (a measured layout), which knows its target in the frame it changes;
-    /// it reports what it painted with [`Self::painted_at`].
     pub(crate) fn toward(&self, key: u64, target: Size<Pixels>, cx: &App) -> Size<Pixels> {
         let now = cx.background_executor().now();
         let mut glide = self.0.borrow_mut();
@@ -115,8 +86,6 @@ impl GlideState {
         }
     }
 
-    /// Record the size the element was painted at, and keep frames coming
-    /// while it glides.
     pub(crate) fn painted_at(&self, painted: Size<Pixels>, window: &mut Window) {
         let mut glide = self.0.borrow_mut();
         glide.painted = Some(painted);
@@ -127,8 +96,6 @@ impl GlideState {
 }
 
 impl Glide {
-    /// A new key starts a glide from where the content was painted; reduced
-    /// motion, or nothing painted yet, takes the new size at once.
     fn retarget(&mut self, key: u64, now: Instant, cx: &App) {
         if self.key.is_some_and(|seen| seen != key)
             && let Some(painted) = self.painted
@@ -144,8 +111,6 @@ impl Glide {
     }
 }
 
-/// A content key for content whose size is all that changes about it: a
-/// picture that decoded, for [`GlideState::toward`].
 pub(crate) fn size_key(size: Size<Pixels>) -> u64 {
     (u64::from(f32::from(size.width).to_bits()) << 32) | u64::from(f32::from(size.height).to_bits())
 }
@@ -190,7 +155,6 @@ pub(crate) struct SizeGlide {
 }
 
 impl SizeGlide {
-    /// `child` at rest, at its own size.
     pub(crate) fn new(state: &GlideState, child: impl IntoElement) -> Self {
         Self {
             state: state.clone(),
@@ -206,21 +170,16 @@ impl SizeGlide {
         self
     }
 
-    /// Glide on the state's own clock whenever `key`, which names what the
-    /// content shows, changes.
     pub(crate) fn on_change(mut self, key: u64) -> Self {
         self.key = Some(key);
         self
     }
 
-    /// Glide on the owner's clock from `from`, which [`GlideState::begin`]
-    /// gave, to the content's own size; `progress` runs from 0 to 1.
     pub(crate) fn gliding(mut self, from: Option<Size<Pixels>>, progress: f32) -> Self {
         self.owner = Some((from, progress));
         self
     }
 
-    /// The size to lay the element out at this frame, while it glides.
     fn glided(&self, cx: &App) -> Option<Size<Pixels>> {
         let now = cx.background_executor().now();
         let mut glide = self.state.0.borrow_mut();
@@ -233,8 +192,6 @@ impl SizeGlide {
                 let (from, at) = glide.run?;
                 let progress =
                     crate::motion::Curve::new(GLIDE).progress(now.saturating_duration_since(at));
-                // The run ends once it has played and its content was
-                // measured; the content then lays itself out.
                 if progress >= 1. && glide.content.is_some() {
                     glide.run = None;
                     return None;
@@ -254,12 +211,8 @@ impl SizeGlide {
     }
 }
 
-/// How a [`SizeGlide`] lays its content out this frame.
 pub(crate) enum GlideLayout {
-    /// The content is the element's layout.
     Plain,
-    /// The element is laid out at the glided size; the content is laid out
-    /// on its own and clipped to it.
     Clipped,
 }
 

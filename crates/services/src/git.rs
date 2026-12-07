@@ -1,5 +1,3 @@
-//! App-owned Git process and filesystem infrastructure.
-
 use std::path::Path;
 
 use agent::{FileChange, FileChangeKind};
@@ -211,7 +209,6 @@ fn load_file_texts(
         .collect()
 }
 
-/// The local branches and the one a branch diff defaults to, or git's error.
 fn git_branches(cwd: &Path) -> Result<(Vec<String>, Option<String>), String> {
     let mut branches = list_git_branches(cwd)?;
     let origin_args = vec![
@@ -262,7 +259,6 @@ pub fn load_git_diff(
     let args = match scope {
         GitDiffScope::WorkingTree => working_tree_diff_args(ignore_whitespace),
         GitDiffScope::Branch => {
-            // Without a base, in a checkout with no branch to default to, the diff is HEAD's.
             let base = used_base.insert(
                 base.map(str::to_owned)
                     .or(default_base)
@@ -359,7 +355,6 @@ pub fn load_git_diff(
     }
 }
 
-/// Read the branch from a checkout, linked worktree, submodule, or its subdirectory.
 pub fn read_git_branch(cwd: &Path) -> Option<String> {
     let git = cwd.ancestors().find_map(|root| {
         let path = root.join(".git");
@@ -382,8 +377,6 @@ pub fn read_git_branch(cwd: &Path) -> Option<String> {
     }
 }
 
-/// Parse `git for-each-ref` output into a list of branch names (blank lines
-/// dropped, whitespace trimmed).
 fn parse_branch_list(output: &str) -> Vec<String> {
     output
         .lines()
@@ -393,7 +386,6 @@ fn parse_branch_list(output: &str) -> Vec<String> {
         .collect()
 }
 
-/// The local git branches of `cwd`, or git's error.
 pub fn list_git_branches(cwd: &Path) -> Result<Vec<String>, String> {
     let args = [
         "for-each-ref".into(),
@@ -410,13 +402,10 @@ pub fn list_git_branches(cwd: &Path) -> Result<Vec<String>, String> {
 /// Why a `git checkout` was refused.
 #[derive(Debug, PartialEq, Eq)]
 pub enum CheckoutError {
-    /// The working tree has uncommitted changes.
     Dirty,
-    /// git failed (spawn error or non-zero checkout).
     Git(String),
 }
 
-/// Check out `branch` in `cwd` iff the working tree is clean.
 pub fn checkout_if_clean(cwd: &Path, branch: &str) -> Result<(), CheckoutError> {
     let status = crate::process::command("git")
         .args(["status", "--porcelain"])
@@ -468,7 +457,6 @@ pub fn run_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
 /// git's error, or why git could not run, otherwise.
 pub(crate) fn is_git_repo(cwd: &Path) -> Result<bool, String> {
     let args = ["rev-parse", "--is-inside-work-tree"];
-    // Git's own words decide "not a repository", so they are read untranslated.
     let out = git_command(cwd)
         .env("LC_ALL", "C")
         .args(args)
@@ -490,8 +478,6 @@ pub fn read_status(cwd: &Path) -> Result<GitStatus, String> {
     if !is_git_repo(cwd)? {
         return Ok(GitStatus::default());
     }
-    // `-z` prints paths unquoted; `status.relativePaths=false` makes them
-    // relative to the repository root, as `--no-relative` does for numstat.
     let porcelain = run_git(
         cwd,
         &[
@@ -538,9 +524,6 @@ fn read_numstat(cwd: &Path) -> Result<Vec<(String, u32, u32)>, String> {
     Ok(out)
 }
 
-/// Rows of `git diff --numstat -z`, in the format git-diff(1) gives for it: a
-/// renamed or copied entry leaves the path empty and is followed by its
-/// preimage and postimage paths, each in its own NUL-terminated field.
 fn parse_numstat(text: &str, out: &mut Vec<(String, u32, u32)>) {
     let mut fields = text.split('\0');
     while let Some(field) = fields.next() {
@@ -558,7 +541,6 @@ fn parse_numstat(text: &str, out: &mut Vec<(String, u32, u32)>) {
         let Some(path) = path else {
             break;
         };
-        // A binary file has `-` for both counts: git counts no lines in it.
         let (Ok(insertions), Ok(deletions)) = (insertions.parse(), deletions.parse()) else {
             continue;
         };
@@ -672,10 +654,6 @@ pub fn stage_for_commit(cwd: &Path, included: Option<&[String]>) -> Result<(), S
     }
 }
 
-/// Pathspecs naming exactly the [`read_status`] paths, which are relative to
-/// the repository root whatever directory of it `cwd` is: `top` anchors them
-/// there and `literal` keeps a `*` or `[` in a file name from matching others
-/// (gitglossary(7), "pathspec").
 fn status_pathspecs(paths: &[String]) -> Vec<String> {
     paths
         .iter()
@@ -722,8 +700,6 @@ mod tests {
             ],
         );
         run(&root, &["config", "core.autocrlf", "false"]);
-        // Production merge-back commits in this repo; CI runners have no
-        // global git identity, so pin one at the repo level.
         run(&root, &["config", "user.name", "tcode"]);
         run(&root, &["config", "user.email", "tcode@localhost"]);
         std::fs::write(root.join("tracked.txt"), "initial\n").unwrap();
@@ -867,9 +843,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(temp);
     }
 
-    /// From a subdirectory, status names every change by its path from the
-    /// repository root, unquoted, with the line counts git gives for it, and a
-    /// commit of a selection takes exactly those paths.
     #[test]
     fn status_from_a_subdirectory_names_paths_that_commit_selects() {
         let (temp, root) = scratch_repo("tcode-status-subdirectory-test");
@@ -923,8 +896,6 @@ mod tests {
             .into_iter()
             .map(|file| file.path)
             .collect();
-        // Staging the selection resets the index first, so the unselected
-        // rename is back to a deletion and an untracked file.
         assert_eq!(
             remaining,
             [

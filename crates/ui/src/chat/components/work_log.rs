@@ -16,7 +16,6 @@ use tcode_core::session::{TimelineEntry, TurnMeta};
 
 use super::super::timeline::rows::RowPart;
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) type WorkLogArgs<'a> = (
@@ -33,21 +32,15 @@ pub(crate) struct WorkLogData {
     pub(crate) compact: bool,
     pub(crate) segment_id: String,
     pub(crate) capsule_label: String,
-    /// How long the run took, when its times say.
     pub(crate) duration: Option<String>,
     pub(crate) outcome: TurnStatus,
     pub(crate) expanded: bool,
     pub(crate) running: bool,
     pub(crate) rows: Vec<AnyElement>,
-    /// The timeline's hover, which the header's fill follows.
     pub(crate) hover: crate::motion::ListHover,
-    /// The chat's motion, which keeps the chevron's turn and the state's
-    /// cross-fade.
     pub(crate) motion: crate::motion::owned::Owned,
 }
 
-/// One work log as a naked disclosure: a hugging header row, then the trace
-/// itself in the flow. No capsule — execution traces carry no surface.
 pub(crate) fn work_log(
     data: WorkLogData,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -70,8 +63,6 @@ pub(crate) fn work_log(
     let key = format!("worklog-header-{index}-{segment_id}");
     let radius = crate::material::radius_button(cx);
     let fill = hover.layer(key.clone(), cx.theme().accent, radius);
-    // Not a `Button`: on a touch layout the label wraps, and `Button` lays its
-    // content out on one line.
     let header = crate::material::accessible_clickable(
         h_flex(),
         SharedString::from(key.clone()),
@@ -125,11 +116,7 @@ pub(crate) fn work_log(
         .into_any_element()
 }
 
-/// Folded activity rows under an expanded header.
 pub(crate) fn work_log_body(rows: Vec<AnyElement>) -> Div {
-    // Rows line up under the header label: 6px header padding + 14px chevron
-    // (the body text size) + 6px gap, minus the 4px an activity row keeps for
-    // its hover pill.
     v_flex().w_full().gap_1().pl(px(22.)).children(rows)
 }
 

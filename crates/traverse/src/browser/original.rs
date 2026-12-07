@@ -6,7 +6,6 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use super::{Request, Shared};
 use crate::http::response;
 
-/// The bound on an original that makes no progress.
 const IDLE: Duration = Duration::from_secs(60);
 
 pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
@@ -50,8 +49,6 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     let Some(target) = target else {
         return response(stream, "400 Bad Request", "text/plain", b"invalid target").await;
     };
-    // An original may wait for a slot as long as the browser still wants it;
-    // aborting the fetch closes the connection.
     let transfer = tokio::select! {
         transfer = shared.mux.open_original(
             format!("browser:{device}"),

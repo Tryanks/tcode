@@ -1,4 +1,3 @@
-//! Feedback ownership follows authenticated MCP sessions, not registration metadata.
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Instant;
@@ -117,8 +116,6 @@ impl FeedbackTicket {
             })
     }
 
-    /// When the run that published this action finished; `None` while its
-    /// call is still acting or verifying.
     pub(crate) fn finished(&self) -> Option<Instant> {
         self.finished.get().copied()
     }

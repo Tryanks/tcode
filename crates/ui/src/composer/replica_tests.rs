@@ -28,7 +28,6 @@ fn attach_as(
     (store, incoming, outgoing, status)
 }
 
-/// [`attach_as`], with the link the transport reports its path on.
 fn attach_over(
     attachment: crate::store::WorkspaceAttachment,
     cx: &mut TestAppContext,
@@ -59,7 +58,6 @@ fn attach_over(
     (store, incoming, outgoing, status, link)
 }
 
-/// A composer in a window, seeded with its thread's status, ready to send.
 fn composer_on<'a>(
     store: &Entity<WorkspaceStore>,
     incoming: &async_channel::Sender<String>,
@@ -97,7 +95,6 @@ fn composer_on<'a>(
     (composer, cx)
 }
 
-/// Drop `paths` on the composer card, as the platform delivers a drag.
 fn drop_paths(paths: Vec<PathBuf>, cx: &mut gpui::VisualTestContext) {
     let position = cx.debug_bounds("composer-card").unwrap().center();
     cx.simulate_event(gpui::FileDropEvent::Entered {
@@ -116,7 +113,6 @@ fn sent_texts(outgoing: &async_channel::Receiver<String>) -> Vec<String> {
         .collect()
 }
 
-/// The turns the client sent: each one's text and the files it carries whole.
 fn sent_turns(outgoing: &async_channel::Receiver<String>) -> Vec<(String, Vec<PathBuf>)> {
     std::iter::from_fn(|| outgoing.try_recv().ok())
         .filter_map(
@@ -132,7 +128,6 @@ fn sent_turns(outgoing: &async_channel::Receiver<String>) -> Vec<(String, Vec<Pa
         .collect()
 }
 
-/// Answer the next upload query the client sent, returning it.
 fn answer_upload(
     outgoing: &async_channel::Receiver<String>,
     incoming: &async_channel::Sender<String>,
@@ -172,10 +167,6 @@ fn remote() -> crate::store::WorkspaceAttachment {
     }
 }
 
-/// A file and a folder on the host's own disk are attached in place, and
-/// nothing is uploaded: the message carries the file whole, at its own path,
-/// for the harness to take or read, and the folder's path in its text, as it
-/// does a file over [`tcode_core::attachments::MAX_BYTES`].
 #[gpui::test]
 fn a_local_file_goes_whole_and_a_folder_or_large_file_as_its_path(cx: &mut TestAppContext) {
     let (store, incoming, outgoing, status) = attach(cx);
@@ -206,9 +197,6 @@ fn a_local_file_goes_whole_and_a_folder_or_large_file_as_its_path(cx: &mut TestA
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// The desktop's "+" opens the system's file picker for any number of
-/// files, and what is chosen attaches as a drop would: here, files on the
-/// host's own disk, sent whole at their own paths.
 #[cfg(feature = "native-dialogs")]
 #[gpui::test]
 fn the_desktop_plus_attaches_picked_files_as_a_drop_would(cx: &mut TestAppContext) {
@@ -243,7 +231,6 @@ fn the_desktop_plus_attaches_picked_files_as_a_drop_would(cx: &mut TestAppContex
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// Copying a file in the file manager and pasting it attaches the file.
 #[gpui::test]
 fn a_pasted_file_is_attached_rather_than_refused(cx: &mut TestAppContext) {
     let (store, incoming, _outgoing, status) = attach(cx);
@@ -498,7 +485,6 @@ fn composer_history_survives_submission_and_destination_switches(cx: &mut TestAp
             window.draw(cx).clear(cx);
         });
         assert_eq!(sent_texts(&outgoing), ["Keep this prompt"]);
-        // Undo brings back what was sent.
         cx.simulate_keystrokes(if cfg!(target_os = "macos") {
             "cmd-z"
         } else {
@@ -523,7 +509,6 @@ fn composer_history_survives_submission_and_destination_switches(cx: &mut TestAp
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.update(|window, cx| composer.update(cx, |composer, cx| composer.focus(window, cx)));
         cx.simulate_input("Other destination draft");
-        // An input method is still composing the last words.
         let field = composer.read_with(cx, |composer, _| composer.input.clone());
         cx.update(|window, cx| {
             field.update(cx, |input, cx| {
@@ -551,7 +536,6 @@ fn composer_history_survives_submission_and_destination_switches(cx: &mut TestAp
             window.draw(cx).clear(cx);
             composer.update(cx, |composer, cx| composer.focus(window, cx));
         });
-        // What the first thread or draft held came back with it.
         cx.simulate_keystrokes("enter");
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(sent_texts(&outgoing), ["Keep this prompt"]);
@@ -575,8 +559,6 @@ fn composer_history_survives_submission_and_destination_switches(cx: &mut TestAp
             window.draw(cx).clear(cx);
             composer.update(cx, |composer, cx| composer.focus(window, cx));
         });
-        // What was being composed was committed as the thread was left,
-        // so what is typed now follows it rather than replacing it.
         cx.simulate_input("x");
         cx.simulate_keystrokes("enter");
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -584,8 +566,6 @@ fn composer_history_survives_submission_and_destination_switches(cx: &mut TestAp
     }
 }
 
-/// A platform's dictation the test speaks for: what it would hear is
-/// sent on the channel it was started with.
 #[derive(Default)]
 struct Recognizer {
     events: std::cell::RefCell<Option<async_channel::Sender<tcode_client::speech::SpeechEvent>>>,
@@ -843,8 +823,6 @@ fn open_picker(cx: &mut gpui::VisualTestContext) {
     crate::test_frames::draw_settled(cx);
 }
 
-/// Two accounts of one CLI list the same ids. A model picked under the
-/// second reads as selected there alone, and the thread runs on it.
 #[gpui::test]
 fn a_model_is_selected_under_the_account_it_was_picked_on(cx: &mut TestAppContext) {
     use crate::test_frames::draw_settled;
@@ -914,9 +892,6 @@ fn a_model_is_selected_under_the_account_it_was_picked_on(cx: &mut TestAppContex
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// The star on a second account's row lights that row alone: the first
-/// account's row of the same id stays dark, Favorites lists the one row,
-/// and its shortcut picks it on the account it was starred under.
 #[gpui::test]
 fn a_favorite_under_the_second_account_stars_only_that_row(cx: &mut TestAppContext) {
     use crate::test_frames::draw_settled;
@@ -965,9 +940,6 @@ fn a_favorite_under_the_second_account_stars_only_that_row(cx: &mut TestAppConte
         cx.debug_bounds("model-fav-1").is_none(),
         "Favorites lists the starred row, not its namesake on the other account"
     );
-    // Focus went with the star's button when its row moved to the top,
-    // so the picker is closed and opened again, its search taking the
-    // keyboard.
     open_picker(cx);
     assert!(
         cx.debug_bounds("model-fav-0").is_none(),
@@ -1152,8 +1124,6 @@ fn an_acp_model_can_be_starred_and_picked_from_favorites(cx: &mut TestAppContext
         })
     });
 
-    // Reopening the picker with no explicit rail lands on Favorites even while
-    // running on an ACP agent, and marks the starred ACP model as selected.
     composer.update(cx, |composer, cx| {
         composer.picker_rail = None;
         cx.notify();
@@ -1332,8 +1302,6 @@ fn the_phone_queue_buttons_release_height_sends_steer_queue_or_nothing(cx: &mut 
                 .debug_bounds("steer-gesture-queue")
                 .expect("holding reveals the lower Queue button");
             lift = match gesture {
-                // Level with Queue queues wherever the finger is
-                // horizontally; anywhere above the gap under Steer steers.
                 "hold-sideways" => point(center.x - px(120.), lower.top() - px(4.)),
                 "steer-sideways" => point(center.x - px(120.), upper.top() - px(40.)),
                 "slide" | "hold-slide" => upper.center(),
@@ -1393,7 +1361,6 @@ fn the_phone_queue_buttons_release_height_sends_steer_queue_or_nothing(cx: &mut 
     touch(cx, TouchPhase::Cancelled, button.center());
     assert!(sent(cx).is_empty());
 
-    // What nothing sent is still the draft.
     touch(cx, TouchPhase::Started, button.center());
     touch(cx, TouchPhase::Ended, button.center());
     assert_eq!(sent(cx), vec![("queue", "kept".to_string())]);
@@ -1409,7 +1376,6 @@ fn an_unanswered_stop_offers_force_terminate_behind_a_confirmation(cx: &mut Test
     let session_id = Some(status.session_id.clone());
     status.activity.turn_running = true;
     status.stopping = true;
-    // Stamped by a host whose clock is far behind this one.
     status.stopping_since = Some(1);
     replace(
         &incoming,
@@ -1451,8 +1417,6 @@ fn an_unanswered_stop_offers_force_terminate_behind_a_confirmation(cx: &mut Test
     );
 }
 
-/// A provider the next turn waits on, which runs no turn yet, can be
-/// stopped from the composer.
 #[gpui::test]
 fn a_turn_still_being_prepared_offers_stop(cx: &mut TestAppContext) {
     let (store, incoming, outgoing, mut status) = attach(cx);
@@ -1536,8 +1500,6 @@ fn a_chosen_option_is_the_answer_whatever_the_custom_field_holds(cx: &mut TestAp
     );
 }
 
-/// A required question is not passed empty; an optional one is, and the
-/// answers then go with it empty, for the provider to leave out.
 #[gpui::test]
 fn an_optional_question_is_submitted_empty(cx: &mut TestAppContext) {
     let (store, incoming, outgoing, mut status) = attach(cx);
@@ -1613,10 +1575,8 @@ fn queue_edit_waits_for_host_removal_and_in_flight_actions_are_disabled(cx: &mut
     let (composer, cx) = cx
         .add_window_view(|window, cx| Composer::new(store.clone(), session_id.clone(), window, cx));
     cx.simulate_resize(gpui::size(px(1024.), px(768.)));
-    // Each step is drawn once; with motion reduced it is drawn at rest.
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.update(|window, cx| _ = window.draw(cx));
-    // What the send button sends: the draft.
     let send = |cx: &mut gpui::VisualTestContext| {
         let button = cx.debug_bounds("send-message").expect("the send button");
         cx.simulate_click(button.center(), Modifiers::default());
@@ -1716,8 +1676,6 @@ fn queue_edit_waits_for_host_removal_and_in_flight_actions_are_disabled(cx: &mut
     assert_eq!(send(cx), ["New draft while the drop is pending"]);
 }
 
-/// Dragging a queued row onto another asks the host to send it in that
-/// row's place; letting go where it started asks nothing.
 #[gpui::test]
 fn dragging_a_queued_row_moves_it_in_the_host_queue(cx: &mut TestAppContext) {
     let (store, incoming, outgoing, mut status) = attach(cx);
@@ -1790,9 +1748,6 @@ fn dragging_a_queued_row_moves_it_in_the_host_queue(cx: &mut TestAppContext) {
     assert!(moves(&outgoing).is_empty(), "a row dropped in place stays");
 }
 
-/// Choosing a thread from the `@` menu writes a link to it into the message,
-/// as a file is, also in a new thread's first message. The link is the whole
-/// mention: the model reads the thread by the id it carries.
 #[gpui::test]
 fn an_at_thread_is_written_into_the_message_as_a_link(cx: &mut TestAppContext) {
     let (store, incoming, outgoing, mut status) = attach(cx);
@@ -1829,7 +1784,6 @@ fn an_at_thread_is_written_into_the_message_as_a_link(cx: &mut TestAppContext) {
         composer.update(cx, |composer, cx| composer.focus(window, cx));
     });
     cx.simulate_input("@release");
-    // The menu has folded open by the time it is clicked.
     draw_settled(cx);
     let row = cx.debug_bounds("menu-row-0").expect("thread row");
     cx.simulate_click(row.center(), Modifiers::default());
@@ -1842,9 +1796,6 @@ fn an_at_thread_is_written_into_the_message_as_a_link(cx: &mut TestAppContext) {
     );
 }
 
-/// While a thread is a draft, its composer follows what the host holds: live
-/// edits on an open draft, edits made while viewing another thread, clears,
-/// and clearing once another client sends the draft.
 #[gpui::test]
 fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
     cx: &mut TestAppContext,
@@ -1895,15 +1846,12 @@ fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
         })
     };
 
-    // Live edit on an open, focused draft.
     set_remote_draft(&mut env, cx, "From remote");
     assert_eq!(field_text(cx), "From remote");
 
-    // Subsequent remote edit while still open.
     set_remote_draft(&mut env, cx, "From remote, edited");
     assert_eq!(field_text(cx), "From remote, edited");
 
-    // Switch away to a second draft, edit the first remotely, and switch back.
     let link = env.driver.link.clone();
     let tcode_protocol::CommandResponse::SessionId(Some(other_id)) = env
         .driver
@@ -1946,11 +1894,9 @@ fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
     draw_settled(cx);
     assert_eq!(field_text(cx), "Edited while away");
 
-    // Remote clear empties the composer.
     set_remote_draft(&mut env, cx, "");
     assert_eq!(field_text(cx), "");
 
-    // Remote send commits the draft and clears the unmodified text here.
     set_remote_draft(&mut env, cx, "Ready to send");
     assert_eq!(field_text(cx), "Ready to send");
     let link = env.driver.link.clone();
@@ -2052,7 +1998,6 @@ fn draft_composer_ignores_stale_host_echoes_while_typing(cx: &mut TestAppContext
         })
     };
 
-    // First character goes to the host immediately; further typing debounces.
     cx.simulate_input("h");
     let saves = take_draft_saves();
     assert_eq!(saves.len(), 1);
@@ -2062,7 +2007,6 @@ fn draft_composer_ignores_stale_host_echoes_while_typing(cx: &mut TestAppContext
     cx.simulate_input("ello");
     assert!(take_draft_saves().is_empty());
 
-    // Advance past the debounce pause so the second save goes out.
     cx.background_executor
         .advance_clock(DRAFT_SAVE_PAUSE + Duration::from_millis(50));
     cx.run_until_parked();
@@ -2081,7 +2025,6 @@ fn draft_composer_ignores_stale_host_echoes_while_typing(cx: &mut TestAppContext
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(field_text(cx), "hello");
 
-    // The second echo settles, then a remote edit arrives and updates the field.
     upsert("hello");
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));

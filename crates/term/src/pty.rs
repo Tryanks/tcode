@@ -1,5 +1,3 @@
-//! Host-side pseudoterminal ownership and raw byte transport.
-
 use std::{
     io::{self, ErrorKind},
     path::{Path, PathBuf},
@@ -72,8 +70,6 @@ struct Shared {
     process_name: Option<String>,
     working_directory: Option<PathBuf>,
     exited: bool,
-    /// Grows with every input write and every output read, so a command
-    /// started while the shell is inspected still changes it.
     activity: u64,
 }
 
@@ -92,7 +88,6 @@ pub(crate) struct PtyHandle {
 }
 
 impl PtyHandle {
-    /// Spawn the platform's default interactive shell in `cwd`.
     pub fn spawn(cwd: impl AsRef<Path>) -> io::Result<Self> {
         let (shell, args) = default_shell();
         let shell_name = shell_label(&shell);
@@ -108,7 +103,6 @@ impl PtyHandle {
         Self::spawn_with_environment(cwd, program, args, shell_name, Vec::new())
     }
 
-    /// Spawn with `environment` set over the terminal's own variables.
     pub(crate) fn spawn_with_environment(
         cwd: impl AsRef<Path>,
         program: String,
@@ -206,10 +200,6 @@ impl PtyHandle {
         })
     }
 
-    /// Return the raw PTY event stream.
-    ///
-    /// Cloned receivers compete for events. A transport should install one
-    /// draining task and fan out from there when multiple consumers are needed.
     pub fn events(&self) -> async_channel::Receiver<PtyEvent> {
         self.events.clone()
     }
@@ -253,17 +243,14 @@ impl PtyHandle {
         result
     }
 
-    /// Write terminal-protocol response bytes without tracking them as user input.
     pub fn write_raw(&self, bytes: impl Into<Vec<u8>>) -> io::Result<()> {
         self.sender.send(PtyCommand::Input(bytes.into()))
     }
 
-    /// Resize the host PTY with row/column and total pixel dimensions.
     pub fn resize(&self, size: WindowSize) -> io::Result<()> {
         self.sender.send(PtyCommand::Resize(size))
     }
 
-    /// Terminate the child process.
     pub fn kill(&self) -> io::Result<()> {
         self.sender.send(PtyCommand::Kill)
     }
@@ -359,7 +346,6 @@ impl RawPtyEventLoop {
                 if token == self.pty.child_event_token() {
                     if let Some(ChildEvent::Exited(exit_code)) = self.pty.next_child_event() {
                         let _ = self.read_output(&mut buffer);
-                        // teletypewriter reports the raw waitpid status, including signal bits.
                         let exit_code = exit_code
                             .and_then(|status| std::process::ExitStatus::from_raw(status).code());
                         record_exit(&self.shared, &self.notifications, exit_code);
@@ -547,7 +533,6 @@ struct ProcessRefresh {
 }
 
 impl ProcessRefresh {
-    /// The worker ends once every handle to it is gone.
     fn start(
         info: Arc<pty_info::PtyInfo>,
         shared: Arc<Mutex<Shared>>,
@@ -561,10 +546,6 @@ impl ProcessRefresh {
             .spawn(move || {
                 while woken.recv().is_ok() {
                     refresh_process_info(&info, &shared, &notifications);
-                    // Input/output can precede the shell applying `cd` or
-                    // launching its foreground process, and the OS announces
-                    // neither. One trailing refresh catches that transition
-                    // even when the command itself is silent.
                     thread::sleep(Duration::from_millis(300));
                     refresh_process_info(&info, &shared, &notifications);
                     worker_running.store(false, Ordering::Release);
@@ -583,7 +564,6 @@ impl ProcessRefresh {
     }
 }
 
-/// The interactive shell to spawn, as `(program, args)`.
 pub(crate) fn default_shell() -> (String, Vec<String>) {
     #[cfg(windows)]
     {

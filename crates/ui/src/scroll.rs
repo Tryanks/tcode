@@ -49,9 +49,6 @@ pub(crate) trait ScrollableElement:
         Scrollable::new(self)
     }
 
-    /// A bounded vertical viewport without a scrollbar, for menus, option
-    /// lists and detail panes that can sit inside a page or the timeline.
-    /// It takes gestures as [`Self::overflow_y_scrollbar`] does.
     #[track_caller]
     fn overflow_y_scroll_area(self) -> ScrollArea<Self> {
         ScrollArea::new(self, Axis::Vertical)
@@ -113,7 +110,6 @@ const FITTING_ROOM: Pixels = px(0.005);
 #[derive(Clone)]
 pub(crate) struct FollowedList {
     list: ListState,
-    /// What rose from the end while the list followed, not yet applied.
     rise: Rc<std::cell::Cell<Pixels>>,
 }
 
@@ -125,8 +121,6 @@ impl FollowedList {
         }
     }
 
-    /// Whether the list's rows fit its viewport, leaving it nowhere to
-    /// scroll.
     fn fits(&self) -> bool {
         self.list.max_offset_for_scrollbar().y <= px(0.)
     }
@@ -150,7 +144,6 @@ impl ScrollbarHandle for FollowedList {
             self.list.set_offset_from_scrollbar(offset);
             return;
         }
-        // Anchored past its last row, the list reports more than it shows.
         let end = -self.list.max_offset_for_scrollbar().y;
         let rise = offset.y - self.list.scroll_px_offset_for_scrollbar().y.max(end);
         if rise > px(0.) {
@@ -282,9 +275,6 @@ where
 {
 }
 
-/// A masked viewport: the element keeps its id, styles and children and
-/// becomes the scrolled viewport; a wrapper carries its sizing in the parent
-/// layout and hosts the mask sibling.
 #[derive(IntoElement)]
 pub(crate) struct ScrollArea<E: InteractiveElement + Styled + ParentElement + Element> {
     id: ElementId,
@@ -312,18 +302,11 @@ where
         }
     }
 
-    /// A horizontal strip a mouse wheel moves too: its notches have the one axis, so
-    /// they move the strip sideways while it has room that way and go on to the scroller
-    /// around it at its end. For a strip that is a control of its own (a row of tabs),
-    /// not content a page is read through.
     pub(crate) fn wheel_sideways(mut self) -> Self {
         self.wheel_sideways = true;
         self
     }
 
-    /// Fade a horizontal strip's content into `surface`, the fill behind it, at each
-    /// edge that has more past it; `radius` is the strip's corner radius, which the
-    /// fade keeps. gpui-base has no scroll-edge cue.
     pub(crate) fn edge_fades(mut self, surface: Hsla, radius: Pixels) -> Self {
         self.edge_fades = Some((surface, radius));
         self
@@ -414,10 +397,8 @@ where
     }
 }
 
-/// How far a strip's content fades into its surface at an edge with more past it.
 const EDGE_FADE: f32 = 24.;
 
-/// The fades of [`ScrollArea::edge_fades`], over the viewport `handle` scrolls.
 fn edge_fades(handle: ScrollHandle, surface: Hsla, radius: Pixels) -> impl IntoElement {
     canvas(
         |_, _, _| {},
@@ -495,8 +476,10 @@ type RenderRow = Box<dyn FnMut(usize, &mut Window, &mut App) -> AnyElement>;
 enum Rows {
     /// Every row is as tall as row `measure`, which also sets the width; rows
     /// never wrap.
-    Uniform { render: RenderRows, measure: usize },
-    /// Rows are measured as they come into view.
+    Uniform {
+        render: RenderRows,
+        measure: usize,
+    },
     Measured(RenderRow),
 }
 
@@ -522,21 +505,15 @@ pub(crate) struct VirtualList {
     page: bool,
 }
 
-/// What a [`VirtualList::keyed`] list knows of its rows: each row's key, and
-/// how to draw a row that left from its key.
 struct Keyed {
     keys: Rc<[u64]>,
     duration: std::time::Duration,
     leaving: LeavingRow,
-    /// Whether a change keeps the reader's place ([`VirtualList::keyed_live`]).
     live: bool,
 }
 
 type LeavingRow = Box<dyn FnMut(u64, &mut Window, &mut App) -> Option<AnyElement>>;
 
-/// What the rows that left a [`VirtualList::keyed`] list were last drawn
-/// from, by key, for drawing them again as they fold away: kept by the
-/// list's owner, which hands it each frame's rows.
 pub(crate) struct LeftRows<T> {
     drawn: std::collections::HashMap<u64, T>,
     left: std::collections::HashMap<u64, (T, Instant)>,
@@ -544,7 +521,6 @@ pub(crate) struct LeftRows<T> {
 }
 
 impl<T: Clone> LeftRows<T> {
-    /// Rows that fold away over `duration`, as the list's do.
     pub(crate) fn over(duration: std::time::Duration) -> Self {
         Self {
             drawn: Default::default(),
@@ -553,8 +529,6 @@ impl<T: Clone> LeftRows<T> {
         }
     }
 
-    /// The list's rows this frame, by key: what one drawn last frame and no
-    /// longer here showed is kept for as long as it can take to fold away.
     pub(crate) fn update(&mut self, rows: impl IntoIterator<Item = (u64, T)>, cx: &App) {
         let now = cx.background_executor().now();
         let drawn: std::collections::HashMap<u64, T> = rows.into_iter().collect();
@@ -570,13 +544,11 @@ impl<T: Clone> LeftRows<T> {
         self.drawn = drawn;
     }
 
-    /// What row `key`, which left, was last drawn from.
     pub(crate) fn get(&self, key: u64) -> Option<&T> {
         self.left.get(&key).map(|(value, _)| value)
     }
 }
 
-/// A row key for a [`VirtualList::keyed`] list from what names the row.
 pub(crate) fn row_key(name: impl std::hash::Hash) -> u64 {
     use std::hash::Hasher as _;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -584,7 +556,6 @@ pub(crate) fn row_key(name: impl std::hash::Hash) -> u64 {
     hasher.finish()
 }
 
-/// A keyed list's rows as last drawn, and their motion.
 struct RowsMotion {
     keys: Option<Rc<[u64]>>,
     rows: crate::motion::list_rows::ListRows<(), u64>,
@@ -660,11 +631,6 @@ impl VirtualList {
         self
     }
 
-    /// [`Self::keyed`] for rows that change under the reader rather than at
-    /// the reader's request (agents that start and finish, not a filter
-    /// typed): a change keeps the reader's place in the list, and the
-    /// heights of the rows it did not touch, rather than starting the list
-    /// again from its top.
     pub(crate) fn keyed_live(
         mut self,
         keys: impl Into<Rc<[u64]>>,
@@ -697,14 +663,11 @@ impl VirtualList {
         self
     }
 
-    /// Scroll row `index` into view whenever it changes, as a keyboard
-    /// highlight moves.
     pub(crate) fn reveal(mut self, index: Option<usize>) -> Self {
         self.reveal = index;
         self
     }
 
-    /// Size uniform rows, and a list without a definite width, by row `index`.
     pub(crate) fn width_from_row(mut self, index: usize) -> Self {
         if let Rows::Uniform { measure, .. } = &mut self.rows {
             *measure = index;
@@ -712,7 +675,6 @@ impl VirtualList {
         self
     }
 
-    /// Overlay Tcode's scrollbar, as [`ScrollableElement::overflow_y_scrollbar`] does.
     pub(crate) fn scrollbar(mut self) -> Self {
         self.scrollbar = true;
         self
@@ -731,8 +693,6 @@ impl RenderOnce for VirtualList {
         let revealed = window.use_keyed_state((self.id.clone(), "revealed"), cx, |_, _| None);
         let mut last_revealed = *revealed.read(cx);
         let mut width_probe = None;
-        // A viewport under a cap it shares with pinned siblings shrinks to
-        // what they leave.
         let (viewport, mask, scrollbar) = match self.rows {
             Rows::Uniform { render, measure } => {
                 let scroll = window
@@ -756,9 +716,6 @@ impl RenderOnce for VirtualList {
             }
             Rows::Measured(mut render) => {
                 let count = self.count;
-                // A list that shrinks to its rows sizes itself from the rows
-                // it measured; measuring a viewport past its last height lets
-                // a longer list always reach its cap.
                 let measure_all = self.measure_all;
                 let state = window
                     .use_keyed_state((self.id.clone(), "list"), cx, |window, _| {
@@ -798,8 +755,6 @@ impl RenderOnce for VirtualList {
                         .clone();
                     let mut rows = motion.borrow_mut();
                     let new = keyed.keys.clone();
-                    // A list that had no rows (still loading) is in place
-                    // at once: there is nothing for its rows to glide from.
                     if let Some(old) = rows.keys.clone()
                         && old != new
                         && !old.is_empty()
@@ -934,20 +889,11 @@ impl RenderOnce for VirtualList {
     }
 }
 
-/// How tall `list`'s rows are together, once it has measured the last of
-/// them where it last laid out.
 fn rows_height(list: &ListState) -> Option<Pixels> {
     let last = list.bounds_for_item(list.item_count().checked_sub(1)?)?;
     Some(last.bottom() - list.viewport_bounds().top() - list.scroll_px_offset_for_scrollbar().y)
 }
 
-/// Replaces the rows of `list` keyed `old` with the rows keyed `new`, keeping
-/// the reader's place and what was measured of every row that stayed: the
-/// rows that went are taken out and those that came put in where they stand,
-/// so the list keeps its scroll anchor and its height as gpui keeps them
-/// through a splice. Rows that stayed but changed places are measured again,
-/// each from the height its place had, which a reorder leaves summing to the
-/// list's height as it was.
 fn splice_rows(list: &ListState, old: &[u64], new: &[u64]) {
     use std::collections::HashSet;
     let stays: HashSet<u64> = new.iter().copied().collect();
@@ -973,14 +919,10 @@ fn splice_rows(list: &ListState, old: &[u64], new: &[u64]) {
     }
 }
 
-/// The row a list should scroll to: one requested, in range and not already
-/// revealed.
 fn reveal_next(request: Option<usize>, count: usize, last: Option<usize>) -> Option<usize> {
     request.filter(|index| *index < count && last != Some(*index))
 }
 
-/// Scroll a measured list so row `index` is fully in view. A row not yet
-/// measured below the top has no known position, so it moves to the top.
 fn reveal_row(state: &ListState, index: usize) {
     let viewport = state.viewport_bounds();
     match state.bounds_for_item(index) {
@@ -1013,7 +955,6 @@ fn width_probe_for(state: ListState, width: Pixels, rows: Option<Option<Pixels>>
     .into_any_element()
 }
 
-/// The mask that routes wheel input to a virtual list, and its scrollbar.
 fn overlays<H: ScrollbarHandle + Clone>(
     id: &ElementId,
     handle: &H,
@@ -1189,7 +1130,6 @@ mod tests {
         );
         assert!(page < px(-300.), "the page takes the whole flick: {page:?}");
 
-        // The flick begins in the area, which has 300 px to give.
         let (view, cx) = nested(cx, 100.);
         flick(cx, -40., 10);
         let (page, area) = offsets(&view, cx);
@@ -1197,8 +1137,6 @@ mod tests {
         assert_eq!(page, px(0.), "and keeps the rest of its flick there");
     }
 
-    /// A page that begins with a 100 px nested area, over a button that
-    /// counts its taps.
     struct Tapped {
         page: ScrollHandle,
         area: ScrollHandle,
@@ -1256,14 +1194,9 @@ mod tests {
         }
     }
 
-    /// A flick that runs into the end of the area it belongs to is over
-    /// there: the next touch is a tap, not spent on catching momentum
-    /// nothing moves for.
     #[gpui::test]
     fn a_fling_ends_where_it_runs_into_the_end_of_its_area(cx: &mut TestAppContext) {
         cx.update(crate::test_client::init);
-        // The page is at its top and the finger flicks down; the nested area
-        // is flicked up past all it has to give.
         for (from, travel) in [("tapped-rest", 100.), ("tapped-area", -400.)] {
             let (view, cx) = cx.add_window_view(|_, _| Tapped {
                 page: ScrollHandle::new(),
@@ -1301,7 +1234,6 @@ mod tests {
         }
     }
 
-    /// A page whose content begins with a 100 px wide strip of 400 px.
     struct Strip {
         page: ScrollHandle,
         strip: ScrollHandle,
@@ -1365,9 +1297,6 @@ mod tests {
         (view, cx)
     }
 
-    /// A mouse wheel has one axis. Over a strip that is a control of its own (a row of
-    /// tabs) its notches move the strip sideways, and go on to the page once the strip is
-    /// at its end; over any other strip they move the page, which is read through it.
     #[gpui::test]
     fn a_wheel_moves_a_strip_sideways_only_where_the_strip_asks(cx: &mut TestAppContext) {
         let notch = |cx: &mut VisualTestContext| {
@@ -1430,8 +1359,6 @@ mod tests {
         );
     }
 
-    /// A live list of 20 px rows, keyed by what each shows, in a 100 px
-    /// viewport.
     struct Live(Vec<u64>);
 
     impl Render for Live {
@@ -1458,9 +1385,6 @@ mod tests {
         }
     }
 
-    /// Rows that come and go under a reader scrolled down a live list, above
-    /// and below the rows in view, leave those rows where they are: the
-    /// list does not start again from its top.
     #[gpui::test]
     fn a_live_list_keeps_the_readers_place_as_its_rows_change(cx: &mut TestAppContext) {
         cx.update(crate::test_client::init);
@@ -1480,8 +1404,6 @@ mod tests {
         );
 
         view.update(cx, |view, cx| {
-            // Two rows go and one comes above the rows in view, one comes
-            // below them.
             view.0.retain(|key| ![3, 7].contains(key));
             view.0.insert(0, 100);
             view.0.insert(30, 101);

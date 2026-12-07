@@ -8,8 +8,6 @@ pub(crate) struct DomainDiff {
     subscriptions: HashSet<Topic>,
     index: IndexSnapshot,
     summary_revisions: [u64; 7],
-    /// Residents borrowed one at a time from this revision on have not been
-    /// projected into the summaries yet.
     residents_seen: u64,
     space_indexes: HashMap<String, IndexSnapshot>,
     settings: Settings,
@@ -63,8 +61,6 @@ impl DomainDiff {
             .touched_since(self.residents_seen)
             .next()
             .is_some();
-        // A draft is listed from its resident, which changes without the
-        // stored sessions doing so.
         let drafts_changed =
             residents_touched || self.summary_revisions[1..3] != summary_revisions[1..3];
         let lists = |listed: &[SessionMeta], in_scope: &dyn Fn(&SessionMeta) -> bool| {
@@ -475,10 +471,6 @@ fn index_changes(
     events
 }
 
-/// What tells a subscriber of the change from `old` to `new`, both of every
-/// unarchived thread. Activity goes thread by thread, whichever threads the
-/// subscriber holds; the rest of a summary goes whole, as `baseline` cuts it
-/// to the index.
 fn index_summary_changes(
     old: &IndexSummary,
     new: &IndexSummary,
@@ -553,7 +545,6 @@ fn emit_replacement(topic: Topic, event: ServerEvent, cx: &mut HostCx) {
     }));
 }
 
-// Borrowing the host state confines cached results to one immutable snapshot.
 pub(super) struct ActivityProjection<'a> {
     state: &'a AppState,
     children: &'a HashMap<String, Vec<usize>>,
@@ -569,8 +560,6 @@ impl<'a> ActivityProjection<'a> {
         }
     }
 
-    /// Whether a child of this thread holds it: one still runs, or a
-    /// dispatched one awaits its lead's settle.
     pub(super) fn children_hold(&self, parent_id: &str) -> bool {
         if let Some(holds) = self.holding.borrow().get(parent_id) {
             return *holds;
@@ -594,9 +583,6 @@ impl<'a> ActivityProjection<'a> {
         holds
     }
 
-    /// How many of this thread's agents run, and how many dispatched ones
-    /// finished and await its settle. A subagent of its harness's that runs
-    /// in the background (its spawn among `background`) is counted there.
     fn agents_of(&self, parent_id: &str, background: &[BackgroundTaskStatus]) -> (u32, u32) {
         let (mut running, mut unsettled) = (0, 0);
         for index in self.children.get(parent_id).into_iter().flatten() {
@@ -623,8 +609,6 @@ impl<'a> ActivityProjection<'a> {
         (running, unsettled)
     }
 
-    /// The execution and delivery of a child its lead started, here or on
-    /// another machine of the group; `None` for every other thread.
     pub(super) fn agent_status(&self, meta: &SessionMeta) -> Option<AgentStatus> {
         if !meta.has_lead() {
             return None;
@@ -697,7 +681,6 @@ impl<'a> ActivityProjection<'a> {
                 session.turn_in_flight && session.timeline.turn_retry.is_none()
             }),
             background: BackgroundActivity {
-                // A harness can hold its process for work it lists none of.
                 tasks: resident.map_or(0, |session| {
                     tasks.len().max(session.background_task_count) as u32
                 }),
@@ -743,8 +726,6 @@ impl<'a> ActivityProjection<'a> {
                 .and_then(|activity| activity.last_activity_at()),
             fork: AppState::session_fork_availability(meta, resident),
             agent: self.agent_status(meta),
-            // A log left with its turn open by a host that died folds to a
-            // running timeline nothing is running.
             latest_activity: resident
                 .filter(|_| working)
                 .and_then(|session| session.timeline.latest_activity()),
@@ -753,8 +734,6 @@ impl<'a> ActivityProjection<'a> {
 }
 
 impl AppState {
-    /// Every input of [`AppState::providers_status_snapshot`] apart from
-    /// the settings and the ACP flags, which are compared by value.
     fn providers_revisions(&self) -> [u64; 3] {
         [
             self.providers.revision(),
@@ -763,8 +742,6 @@ impl AppState {
         ]
     }
 
-    /// The activity entries of `touched` threads and their ancestors, or
-    /// `None` when one of them is not an unarchived stored thread.
     fn touched_activity<'a>(
         &self,
         touched: impl Iterator<Item = &'a str>,
@@ -804,27 +781,20 @@ impl AppState {
         ]
     }
 
-    /// Every unarchived thread with its summary: what the index topic's
-    /// changes are told from.
     pub fn index_snapshot(&self) -> IndexSnapshot {
         self.index_snapshot_with_summary(self.build_index_summary())
     }
 
-    /// Whether the index carries the thread
-    /// ([`tcode_core::thread_sort::in_index`]).
     fn in_index(&self, meta: &SessionMeta) -> bool {
         tcode_core::thread_sort::in_index(meta, |id| self.sessions.by_id(id))
     }
 
-    /// `snapshot` as a subscriber's baseline: the threads of the index, and
-    /// of the summary what is theirs.
     fn index_baseline(&self, mut snapshot: IndexSnapshot) -> IndexSnapshot {
         snapshot.sessions.retain(|meta| self.in_index(meta));
         snapshot.summary = self.baseline_summary(snapshot.summary);
         snapshot
     }
 
-    /// Date `meta`'s project by it when the index leaves the thread out.
     fn note_outside_index(&self, summary: &mut IndexSummary, meta: &SessionMeta) {
         if let Some(project_id) = &meta.project_id
             && !self.in_index(meta)
@@ -837,8 +807,6 @@ impl AppState {
         }
     }
 
-    /// `summary` as the index carries it: of each thread, what is said of
-    /// the ones the index lists.
     fn baseline_summary(&self, mut summary: IndexSummary) -> IndexSummary {
         let drafts: HashSet<&str> = self.listed_drafts().map(|meta| meta.id.as_str()).collect();
         let carried = |id: &String| match self.sessions.by_id(id) {
@@ -871,7 +839,6 @@ impl AppState {
         self.session_page(settled)
     }
 
-    /// The settled threads `principal` lists.
     fn settled_roster<'a>(
         &'a self,
         principal: &'a tcode_protocol::Principal,
@@ -889,7 +856,6 @@ impl AppState {
             })
     }
 
-    /// The settled threads whose titles match `query`, the best first.
     pub(crate) fn find_settled_sessions(
         &self,
         principal: &tcode_protocol::Principal,
@@ -906,8 +872,6 @@ impl AppState {
         self.session_page(found.into_iter().map(|(_, meta)| meta).collect())
     }
 
-    /// The thread nobody started that `session_id` descends from, and every
-    /// unarchived thread that descends from it.
     pub(crate) fn thread_family(
         &self,
         principal: &tcode_protocol::Principal,
@@ -936,7 +900,6 @@ impl AppState {
         Some(self.session_page(family))
     }
 
-    /// The projects a principal is confined to; `None` is every project.
     fn principal_projects(principal: &tcode_protocol::Principal) -> Option<&Vec<String>> {
         match principal {
             tcode_protocol::Principal::Space { project_ids, .. } => Some(project_ids),
@@ -1259,8 +1222,6 @@ impl AppState {
                         let mut models = self.profile_models(&profile);
                         models.retain(|model| !profile.settings.hidden_models.contains(&model.id));
                         models.retain(|model| access.allows_model(Some(&model.id)));
-                        // A catalog not read yet still leaves a profile
-                        // granted with every model.
                         if models.is_empty() && !access.allows_model(None) {
                             return None;
                         }
@@ -1408,7 +1369,6 @@ impl AppState {
             Topic::SessionPlan { session_id } => {
                 ServerEvent::SessionPlanReplaced(self.session_plan_snapshot(session_id)?)
             }
-            // Answered from the session's log by `reply_to_subscription`.
             Topic::SessionEvents { .. } => return None,
             Topic::CommandOutput { .. } => return None,
             Topic::RuntimeEvents => return None,
@@ -1421,7 +1381,6 @@ impl AppState {
             Topic::DevServers { session_id } => {
                 ServerEvent::DevServersReplaced(self.dev_servers_snapshot(session_id)?)
             }
-            // The transport that owns hosting answers it.
             Topic::Hosting => return None,
             Topic::StorageMigration => {
                 ServerEvent::StorageMigrationReplaced(self.storage_migration.clone())
@@ -1475,7 +1434,6 @@ impl AppState {
         &'a [agent::ApprovalRequest],
         Option<&'a tcode_core::session::PendingUserInput>,
     ) {
-        // Not the turn: a background subagent asks between its parent's turns.
         if !matches!(session.runtime, Runtime::Live(_)) {
             return (&[], None);
         }
@@ -1566,7 +1524,6 @@ impl AppState {
         spec.map(|spec| spec.options.clone()).unwrap_or_default()
     }
 
-    /// The window a session's model runs at with no `contextWindow` selection.
     pub(super) fn default_context_window(&self, session_id: &str) -> Option<u64> {
         let session = self.resident(session_id)?;
         agent::context_window::selected(&self.model_option_descriptors(session), &[])
@@ -1779,8 +1736,6 @@ impl AppState {
     }
 }
 
-/// Cap single-line subagent previews in `SessionStatus` so large reports do not
-/// bloat every status push; the UI shows one elided line.
 const MAX_NATIVE_SUBAGENT_PREVIEW_CHARS: usize = 240;
 
 fn compact_preview(text: &str) -> Option<String> {

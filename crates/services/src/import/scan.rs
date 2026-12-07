@@ -16,8 +16,6 @@ struct DesktopMeta {
     last_active_ms: Option<u64>,
 }
 
-/// The external threads under `roots`, grouped by directory, and every path
-/// the scan could not read.
 pub fn scan_recent_dirs(roots: &ExternalRoots, exclude_roots: &[PathBuf]) -> ExternalHistory {
     let mut unreadable = Vec::new();
     let desktop = roots
@@ -54,8 +52,6 @@ pub fn scan_recent_dirs(roots: &ExternalRoots, exclude_roots: &[PathBuf]) -> Ext
             let Ok(value) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
-            // Subagent/workflow transcripts share the session's cwd but are not
-            // conversations of their own.
             if value.get("isSidechain").and_then(Value::as_bool) == Some(true) {
                 head = None;
                 break;
@@ -84,13 +80,9 @@ pub fn scan_recent_dirs(roots: &ExternalRoots, exclude_roots: &[PathBuf]) -> Ext
         let Some((cwd, id, entrypoint, head_ts)) = head else {
             continue;
         };
-        // A session copied into a second profile's directory is listed once.
         if !claude_ids.insert(id.clone()) {
             continue;
         }
-        // `entrypoint` is the CLAUDE_CODE_ENTRYPOINT the session ran under:
-        // T3 Code sets "t3-code"; the Agent SDKs set "sdk-ts", "sdk-py" and
-        // "sdk-cli" for any application built on them.
         let joined = desktop.get(&id);
         let source = if joined.is_some() {
             SourceTool::ClaudeDesktop
@@ -197,8 +189,6 @@ pub fn scan_recent_dirs(roots: &ExternalRoots, exclude_roots: &[PathBuf]) -> Ext
     for (cwd, thread) in found {
         groups.entry(cwd).or_default().push(thread);
     }
-    // Filesystem checks run once per directory, not per thread: each one can
-    // block on a slow or unreachable mount.
     let excluded: Vec<_> = exclude_roots
         .iter()
         .map(|root| root.canonicalize().unwrap_or_else(|_| root.clone()))
@@ -228,9 +218,6 @@ pub(super) fn unreadable_path(path: &Path, error: &std::io::Error) -> String {
     format!("{}: {error}", path.display())
 }
 
-/// Session transcripts live directly under `projects/<slug>/` — one `.jsonl`
-/// per session. Deeper trees (`<session-id>/subagents/**`, `workflows/**`) hold
-/// sidechain material, so recursing would surface non-threads.
 fn claude_session_files(projects_root: &Path, unreadable: &mut Vec<String>) -> Vec<PathBuf> {
     let slugs = match std::fs::read_dir(projects_root) {
         Ok(slugs) => slugs,

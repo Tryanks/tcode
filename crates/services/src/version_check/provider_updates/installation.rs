@@ -29,7 +29,6 @@ impl UpdateCommand {
         self.display_for_shell(cfg!(windows))
     }
 
-    /// A compact label; copying uses `display` with the complete install context.
     pub fn summary(&self) -> String {
         std::iter::once(
             self.program
@@ -75,8 +74,6 @@ impl UpdateCommand {
         }
     }
 
-    /// Runs the update to its end; dropping the future stops it and everything it started, as
-    /// the user's cancel does.
     pub async fn run(&self) -> bool {
         if self.requires_terminal {
             return false;
@@ -636,7 +633,6 @@ async fn mise(context: &Context<'_>) -> Option<Installation> {
             let (Some(_), Some(requested), Some(current)) = (source, requested, current) else {
                 return Some(context.managed(InstallSource::Mise, None));
             };
-            // External path/ref aliases are not a release channel that can be upgraded safely.
             if requested.starts_with("path:") || requested.starts_with("ref:") {
                 return Some(context.managed(InstallSource::Mise, None));
             }
@@ -941,8 +937,6 @@ async fn javascript(context: &Context<'_>) -> Option<Installation> {
             return Some(installation);
         }
     }
-    // Bun's global package and bin directories can be independently configured.
-    // Verify its reported bin symlink and bind both locations explicitly.
     if let Some(query) = context.command("bun", &["pm", "bin", "--global"])
         && let Some(bin) = context.probe.output(&query).await
     {
@@ -1179,7 +1173,6 @@ async fn javascript_windows(context: &Context<'_>) -> Option<Installation> {
         let Some(relative) = windows_relative(&bin, &target) else {
             continue;
         };
-        // A wrapper that merely mentions the bin could run anything.
         if !agent::CmdShim::parse(&wrapper).is_some_and(|shim| shim.target == relative) {
             continue;
         }

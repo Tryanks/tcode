@@ -1,21 +1,15 @@
 use super::*;
 use tcode_core::control::WatchEvent;
 
-/// What a settle did, or would do, beyond marking the thread settled. Unsettle restores none
-/// of it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SettleEffects {
     pub provider_detached: bool,
     pub pull_request_watches_ended: usize,
-    /// Open terminals inspected; the ones at an idle shell are closed.
     pub terminals_checked: usize,
     pub unpinned: bool,
-    /// A non-blocking question was open; it closes with the provider,
-    /// unanswered.
     pub input_closed: bool,
 }
 
-/// Sessions viewed by clients and sessions retained for in-flight work or re-adoption.
 #[derive(Default)]
 pub struct ResidentSessions {
     pub live: RevisionedMap<ActiveSession>,
@@ -48,7 +42,6 @@ impl ResidentSessions {
     }
 }
 
-/// How many deleted drafts the host remembers for a deletion to be taken back.
 const DELETED_DRAFTS_KEPT: usize = 8;
 
 impl AppState {
@@ -65,8 +58,6 @@ impl AppState {
         self.decision_revisions.get(id).copied().unwrap_or(0)
     }
 
-    /// Advanced when a child's completion in flight stops being the one to
-    /// deliver: new work was admitted for it, or it was cancelled or archived.
     pub(crate) fn subscribe(
         &mut self,
         subscription: &tcode_protocol::Subscription,
@@ -78,9 +69,6 @@ impl AppState {
                 | Topic::SessionPlan { session_id }
                 | Topic::SessionEvents { session_id }
                 | Topic::GitStatus { session_id } => self.select_session(session_id, cx),
-                // No projection ran while nobody was attached, so the first
-                // subscriber rebuilds the frame. A later one reads that same
-                // retained frame and continues from the shared delta sequence.
                 Topic::Terminal { terminal_id } => {
                     self.refresh_terminal_projection(*terminal_id, cx);
                 }
@@ -162,14 +150,12 @@ impl AppState {
         self.clear_review_comments(target_id, cx);
     }
 
-    /// Cycle the sidebar PROJECTS ordering and persist it.
     pub fn cycle_project_sort(&mut self, cx: &mut HostCx) {
         let mut settings = self.settings.clone();
         settings.project_sort = settings.project_sort.next();
         self.update_settings(settings, cx);
     }
 
-    /// Save a normalized user override, or return to the project config.
     pub fn set_project_icon(
         &mut self,
         project_id: &str,
@@ -196,7 +182,6 @@ impl AppState {
         project.icon_path = path;
         let project = project.clone();
         if refresh_default {
-            // Reset also refreshes edited defaults when the persisted selection is unchanged.
             cx.emit(HostEvent::Domain(EventEnvelope {
                 request_id: None,
                 topic: Topic::Index,
@@ -248,10 +233,6 @@ impl AppState {
         Ok(id)
     }
 
-    /// Point `project_id` at `root`; see [`Command::SetProjectRoot`]. Every
-    /// resident thread of the project is stopped first so no process keeps
-    /// working in the old directory, and continues there when next opened; a
-    /// thread whose queue outlived its provider starts at once and delivers it.
     pub fn set_project_root(
         &mut self,
         project_id: &str,
@@ -280,8 +261,6 @@ impl AppState {
                 .await;
             let repaired = changed.map_err(project_root_error)?;
             host.enqueue_and_wait(move |app, cx| {
-                // The directory is in place whether or not Git took the
-                // worktrees along, so the root changes either way.
                 if let Err(error) = repaired {
                     app.report_error(RuntimeError::External(error.to_string()), cx);
                 }
@@ -295,8 +274,6 @@ impl AppState {
         })
     }
 
-    /// Validate a root change and stop the project's resident threads.
-    /// Returns the old root and the worktree paths to repair.
     fn prepare_project_root_change(
         &mut self,
         project_id: &str,
@@ -350,7 +327,6 @@ impl AppState {
             });
         }
         for id in &resident_ids {
-            // No process to stop, and the queue exists nowhere else.
             if self.resident(id).is_some_and(ActiveSession::queue_stranded) {
                 continue;
             }
@@ -375,8 +351,6 @@ impl AppState {
         Ok((old_root, worktrees))
     }
 
-    /// Record `root` as the project's root once the directory is in place,
-    /// carrying its threads along or into the project already there.
     fn apply_project_root(
         &mut self,
         project_id: &str,
@@ -503,9 +477,6 @@ impl AppState {
         Ok(())
     }
 
-    /// Move a thread into `project_id`, its conversation continuing in `cwd` (the project
-    /// root when absent), a directory the project owns ([`project_directory`]), as
-    /// [`move_meta`] decides. The Tcode transcript stays as it is.
     pub fn move_session(
         &self,
         session_id: String,
@@ -535,9 +506,6 @@ impl AppState {
         })
     }
 
-    /// [`Self::move_session`] into `cwd`, a directory the project owns; `by_own_turn` when
-    /// the thread's own running turn asked for the move, which keeps that turn: its provider
-    /// leaves the old directory when it ends.
     pub(super) fn move_session_by(
         &mut self,
         session_id: &str,
@@ -706,8 +674,6 @@ impl AppState {
         })
     }
 
-    /// Scan supported external-agent histories without exposing the import
-    /// service or application stores to callers.
     pub fn scan_external_history(&self, executor: &HostCx) -> HostTask<ExternalHistory> {
         let exclude: Vec<_> = self
             .projects
@@ -731,12 +697,6 @@ impl AppState {
         })
     }
 
-    /// Import selected external threads in the background, publishing progress
-    /// as replicated host state on [`Topic::ExternalImport`]. Returns `false`
-    /// for an unknown project; a second concurrent run is rejected outright.
-    ///
-    /// Completion is runtime-owned: the importer's last update finalizes the
-    /// index here regardless of whether any client is still subscribed.
     pub fn start_external_import(
         &mut self,
         project_id: &str,
@@ -816,8 +776,6 @@ impl AppState {
         Ok(true)
     }
 
-    /// Publish a status the importer produced, ignoring updates from a run that
-    /// a newer one has already superseded.
     fn advance_external_import(
         &mut self,
         project_id: &str,
@@ -942,8 +900,6 @@ impl AppState {
         });
     }
 
-    /// List a thread's working directory on the background executor, whether
-    /// or not the thread is running.
     pub(crate) fn list_workspace(
         &self,
         session_id: &str,
@@ -968,8 +924,6 @@ impl AppState {
         })
     }
 
-    /// Reload sessions written by the external-history importer and expand its
-    /// project group.
     fn finish_external_import(&mut self, project_id: &str, cx: &mut HostCx) {
         match self.store.load_index() {
             Ok(sessions) => {
@@ -1005,9 +959,6 @@ impl AppState {
         }
     }
 
-    /// Flush pending appends, then render a thread into transferable bytes on
-    /// the host's blocking-I/O executor. Nothing is written: the requesting
-    /// client owns the destination, which may not be on this machine at all.
     pub fn render_thread_export(
         &mut self,
         session_id: &str,
@@ -1064,9 +1015,6 @@ impl AppState {
         })
     }
 
-    /// Merge a clean dedicated-worktree branch into its clean original checkout
-    /// without blocking the host owner thread.
-    /// The returned channel carries the notice the clients are shown.
     pub fn merge_worktree(
         &mut self,
         session_id: &str,
@@ -1122,7 +1070,6 @@ impl AppState {
         outcome
     }
 
-    /// Toggle a project's collapsed state (persisted in settings).
     pub fn toggle_project_collapsed(&mut self, project_id: &str, cx: &mut HostCx) {
         let mut settings = self.settings.clone();
         if let Some(pos) = settings
@@ -1152,7 +1099,6 @@ impl AppState {
             .or_else(|| self.resident(id).map(|session| session.meta.clone()))
     }
 
-    /// Directory where one session's image attachments are persisted.
     pub(crate) fn attachments_dir_for(&self, session_id: &str) -> PathBuf {
         user_files::attachment_dir(self.store.root(), session_id)
     }
@@ -1237,8 +1183,6 @@ impl AppState {
             }
             Err(error) => self.providers.secrets_unreadable = Some(error.to_string()),
         }
-        // Keep the live computer-use MCP config in step with the persisted
-        // settings on every change (the server outlives any one snapshot).
         computer_use_mcp::config::set(self.settings.computer_use.clone());
         emit_runtime(
             cx,
@@ -1248,7 +1192,6 @@ impl AppState {
 
     pub fn patch_settings(&mut self, patch: tcode_protocol::SettingsPatch, cx: &mut HostCx) {
         let mut settings = self.settings.clone();
-        // Command validation already refused a patch `apply` would refuse.
         if settings.apply(patch).is_ok() {
             self.update_settings(settings, cx);
         }
@@ -1326,7 +1269,6 @@ impl AppState {
         self.settle_session_at(id, cx.clock().unix_secs(), cx)
     }
 
-    /// What settling the thread now would do beyond marking it settled.
     pub(super) fn settle_effects(&self, id: &str) -> SettleEffects {
         let meta = self.find_meta(id);
         let resident = self.resident(id);
@@ -1502,9 +1444,6 @@ impl AppState {
         self.persist_meta(&meta, cx);
     }
 
-    /// Archive a thread (reversible; it vanishes from the sidebar). The
-    /// command boundary refuses a thread with work in flight. The active
-    /// thread is closed back to the empty state.
     pub fn archive_session(&mut self, session_id: &str, cx: &mut HostCx) {
         if self
             .sessions
@@ -1599,14 +1538,12 @@ impl AppState {
             .collect();
         for mut meta in changed {
             self.end_pull_request_watches(&mut meta);
-            // An archived thread runs no turn a callback could wake.
             meta.control_watches.clear();
             self.persist_meta(&meta, cx);
         }
         self.end_control_watches_on(&ids.iter().map(String::as_str).collect(), cx);
     }
 
-    /// Rename a thread (context-menu inline edit). Empty titles are rejected.
     pub fn rename_session(&mut self, session_id: &str, title: &str, cx: &mut HostCx) {
         let title = title.trim();
         if title.is_empty() {
@@ -1684,10 +1621,8 @@ impl AppState {
             }
             self.clear_approvals(id);
             if self.residents.live.contains_key(id) {
-                // shutdown_active drops the ActiveSession (and its terminal PTY).
                 self.shutdown_active(id, cx);
             }
-            // Deleting a thread that is working in the background kills it for real.
             self.drop_background(id, cx);
             self.terminal_workspaces
                 .remove(&ConversationDestination::Thread(id.clone()));
@@ -1763,7 +1698,6 @@ impl AppState {
         for parent in parents {
             self.evaluate_thread_settlement(parent, cx);
         }
-        // Persist the pruned last-visited map (ignore save errors — cosmetic).
         self.persist_settings(cx);
         let uploads = self.remove_thread_uploads(ids.to_vec(), cx);
         let journals: Vec<PathBuf> = ids.iter().map(|id| self.write_journal_dir(id)).collect();
@@ -1809,9 +1743,6 @@ impl AppState {
         uploads
     }
 
-    /// Permanently remove a project and all of its threads from tcode. Project
-    /// files and worktrees on disk are left in place. The task returned ends
-    /// when the threads' uploads are gone.
     pub fn delete_project(
         &mut self,
         project_id: &str,
@@ -1826,8 +1757,6 @@ impl AppState {
         self.remove_project_and_threads(project_id, &session_ids, false, cx)
     }
 
-    /// Remove a project, its drafts and the threads `session_ids` with every
-    /// thread under them; with `remove_worktrees`, their worktrees too.
     pub(super) fn remove_project_and_threads(
         &mut self,
         project_id: &str,
@@ -1901,7 +1830,6 @@ impl AppState {
         })
     }
 
-    /// Whether `session_id` owns live or queued work.
     pub(crate) fn turn_running_for(&self, session_id: &str) -> bool {
         self.resident(session_id)
             .is_some_and(ActiveSession::has_work)
@@ -1924,8 +1852,6 @@ impl AppState {
         self.persist_settings(cx);
     }
 
-    /// Mark a thread unread (context menu): set its last-visited just below its
-    /// update time so the dot reappears.
     pub fn mark_session_unread(&mut self, session_id: &str, cx: &mut HostCx) {
         let updated = self
             .sessions
@@ -1952,8 +1878,6 @@ impl AppState {
                 .is_some_and(|&visited| meta.updated_at > visited)
     }
 
-    /// Remove app-owned worktrees that no thread in the store works in and the
-    /// user did not keep. What the sweep could not do is reported.
     pub(crate) fn recover_orphaned_worktrees(&self, cx: &mut HostCx) {
         let store = self.store.clone();
         let now = cx.clock().wall();
@@ -1984,9 +1908,6 @@ impl AppState {
         }
     }
 
-    /// Take what the draft's composer holds. A draft holding text is kept: it
-    /// is stored, listed in the index, and no longer the page its project's
-    /// next new thread opens on.
     pub fn set_draft_text(&mut self, target_id: &str, text: String, cx: &mut HostCx) {
         let text = if text.trim().is_empty() {
             String::new()
@@ -2018,7 +1939,6 @@ impl AppState {
         self.enqueue_store_write(write, cx);
     }
 
-    /// Take back the deletion of a draft, while its project is still there.
     pub fn restore_draft(&mut self, session_id: &str, cx: &mut HostCx) {
         let Some(position) = self
             .deleted_drafts
@@ -2050,8 +1970,6 @@ impl AppState {
         self.residents.park(draft);
     }
 
-    /// The drafts the index lists beside the threads: those on a client's
-    /// screen, and those that hold text.
     pub(super) fn listed_drafts(&self) -> impl Iterator<Item = &SessionMeta> {
         let shown = self.residents.live.values().filter(|active| active.draft);
         let kept = self
@@ -2062,9 +1980,6 @@ impl AppState {
         shown.chain(kept).map(|active| &active.meta)
     }
 
-    /// Kick off background creation of a draft's worktree from `base`, the branch or
-    /// commit picked in the composer, for its first send, then send the queued text once
-    /// it is ready. Sets the "Preparing worktree…" state.
     pub(super) fn begin_worktree_prep(
         &mut self,
         target_id: &str,
@@ -2127,7 +2042,6 @@ impl AppState {
                                 }),
                             );
                         }
-                        // Now that the worktree exists, run the deferred send.
                         let previous_key = std::mem::replace(&mut cx.delivery_key, delivery_key);
                         let previous_author = std::mem::replace(&mut cx.author, author);
                         let previous_space = std::mem::replace(&mut cx.space, space);
@@ -2150,8 +2064,6 @@ impl AppState {
         });
     }
 
-    /// Build a draft for `cwd` under `project_id` without persisting it or
-    /// starting a provider (see `commit_draft`).
     pub(super) fn build_draft_session(
         project_id: String,
         cwd: PathBuf,
@@ -2310,9 +2222,6 @@ impl AppState {
             })
     }
 
-    /// Switch the main area into a draft for `project_id` (rooted at `cwd`): an
-    /// empty timeline with a focused, functional composer. The session is
-    /// created lazily on the first send (see `send_turn`/`commit_draft`).
     pub fn start_draft(
         &mut self,
         project_id: String,
@@ -2341,7 +2250,6 @@ impl AppState {
         if let Some(session_id) = standing {
             if let Some(standing) = self.resident_mut(&session_id) {
                 standing.meta.updated_at = tcode_core::project::now_secs();
-                // The new thread page is nobody's research.
                 standing.meta.guide_for = None;
             }
             let selection = self
@@ -2536,8 +2444,6 @@ impl AppState {
         }
     }
 
-    /// Settles once the timeline being folded for `session_id` has landed, or
-    /// its load has ended without one; `None` when no load runs.
     pub(crate) fn timeline_settled(
         &mut self,
         session_id: &str,
@@ -2680,8 +2586,6 @@ impl AppState {
         }
     }
 
-    /// Adopt a subscribed session, including an uncommitted parked draft. Stored
-    /// sessions replay their event log; providers start lazily on the next send.
     pub fn select_session(&mut self, session_id: &str, cx: &mut HostCx) {
         if self.residents.live.contains_key(session_id) {
             return;
@@ -2721,13 +2625,10 @@ impl AppState {
                 TimelineLoadTarget::Active { mark_idle },
                 cx,
             );
-            // Anything still queued that can go now, goes now.
             if self.dispatch_next_queued(session_id, cx).is_err() {
                 self.report_error(RuntimeError::ProcessGone, cx);
             }
             if needs_restart {
-                // Parked with a dead provider (its start failed while parked):
-                // the queue survived, so try again now that someone is looking.
                 self.ensure_started(session_id, cx);
             }
             self.refresh_git_status(session_id, cx);
@@ -2762,7 +2663,6 @@ impl AppState {
 /// conversation so far by the relay owner (`hand_off_conversation`).
 fn move_meta(meta: &mut SessionMeta, cwd: PathBuf) -> Option<AgentEvent> {
     let from = std::mem::replace(&mut meta.cwd, cwd);
-    // A relay already owed (`moved_from`) is to a fresh session, which carries nothing along.
     if meta.provider.caps().session_move
         && meta.resume_cursor.is_some()
         && meta.moved_from.is_none()
@@ -2839,9 +2739,6 @@ fn unknown_project() -> ProtocolError {
     }
 }
 
-/// Where a thread of the project at `root` may work: `cwd` (the root when absent, relative
-/// to it when relative) when it is a directory inside the root or inside any worktree of
-/// the root's repository. Asks git about the worktrees, so it runs off the host thread.
 fn project_directory(root: &Path, cwd: Option<PathBuf>) -> Result<PathBuf, ProtocolError> {
     let cwd = match cwd {
         None => root.to_path_buf(),
@@ -2866,8 +2763,6 @@ fn project_directory(root: &Path, cwd: Option<PathBuf>) -> Result<PathBuf, Proto
     }
 }
 
-/// Whether `dir` is a directory inside `root` on this host, links resolved; `None` when it
-/// is not a directory there.
 pub(super) fn directory_within(root: &Path, dir: &Path) -> Option<bool> {
     let dir = fs::canonicalize(dir).ok().filter(|dir| dir.is_dir())?;
     let root = fs::canonicalize(root).ok()?;
@@ -2878,9 +2773,6 @@ pub(super) fn directory_within(root: &Path, dir: &Path) -> Option<bool> {
 #[path = "sessions_tests.rs"]
 mod tests;
 
-/// The config directory each `kind` profile's CLI keeps its history in, as
-/// its own variables, its Harness's, or this process's environment name it,
-/// with the profile's id (`None` for the built-in one).
 pub(super) fn history_dirs(
     settings: &Settings,
     kind: ProviderKind,

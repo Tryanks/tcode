@@ -35,7 +35,6 @@ use crate::compose::Canvas;
 use crate::server::State;
 use crate::{Placement, ViewId};
 
-/// A pointer to an object of the host's connection, sent to the nest thread.
 pub(crate) struct HostPtr(pub NonNull<c_void>);
 
 // SAFETY: libwayland's display and proxies may be used from any thread; the
@@ -49,9 +48,7 @@ pub(crate) struct Host {
     shm: WlShm,
     pointer: Option<WlPointer>,
     pub targets: HashMap<ViewId, Target>,
-    /// The view the session's pointer is over.
     pointed: Option<ViewId>,
-    /// The scrolling of the pointer frame being received.
     scroll: Option<AxisFrame>,
 }
 
@@ -96,7 +93,6 @@ impl Host {
         })
     }
 
-    /// Stops using the host's connection.
     pub(crate) fn leave(self, handle: &LoopHandle<'_, State>) {
         handle.remove(self.source);
     }
@@ -140,7 +136,6 @@ impl Host {
             .find_map(|(view, target)| (target.surface == *surface).then_some(*view))
     }
 
-    /// A position on the pointed view's host surface, in the view.
     fn view_position(&self, x: f64, y: f64) -> Option<(ViewId, f64, f64)> {
         let view = self.pointed?;
         let placement = self.targets.get(&view)?.placement?;
@@ -153,15 +148,11 @@ impl Host {
     }
 }
 
-/// The host surface a view is drawn on.
 pub(crate) struct Target {
     surface: WlSurface,
     buffers: Vec<ShmBuffer>,
-    /// Where the view is shown; `None` while it is hidden.
     pub placement: Option<Placement>,
-    /// The session's callback for the last frame committed with one.
     frame: Option<WlCallback>,
-    /// Whether the placement changed since the last commit.
     pub stale: bool,
 }
 
@@ -177,15 +168,11 @@ impl Target {
         }
         self.stale = placement.is_some();
         if placement.is_none() {
-            // A hidden surface is unmapped, and the session answers no
-            // callback of a surface it does not show.
             self.frame = None;
         }
         self.placement = placement;
     }
 
-    /// Draws the placement's crop with `draw` and commits it. Returns whether
-    /// the commit asked the session for a frame callback.
     pub(crate) fn present(
         &mut self,
         host: &Host,
@@ -232,7 +219,6 @@ struct ShmBuffer {
     map: MmapMut,
     width: i32,
     height: i32,
-    /// Whether the session may still read the buffer.
     busy: Arc<AtomicBool>,
 }
 
@@ -354,9 +340,6 @@ impl Dispatch<WlSeat, ()> for State {
     }
 }
 
-/// The session's pointer, passed on as the session reports it: every
-/// `wl_pointer` of a client hears the pointer on that client's surfaces, the
-/// host's own among them, and the views' surfaces are the ones followed here.
 impl Dispatch<WlPointer, ()> for State {
     fn event(
         state: &mut Self,
@@ -446,7 +429,6 @@ impl Dispatch<WlPointer, ()> for State {
 }
 
 impl State {
-    /// Adds to the scrolling of the pointer frame being received.
     fn scroll(&mut self, add: impl FnOnce(AxisFrame) -> AxisFrame) {
         let time = self.time();
         if let Some(host) = self.host.as_mut() {

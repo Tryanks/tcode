@@ -112,7 +112,6 @@ pub fn parse_codex_auth(json: &str) -> Option<ProviderAuth> {
         return Some(ProviderAuth {
             status: AuthStatus::Authenticated,
             label: Some("OpenAI API Key".to_string()),
-            // The API-key login carries no account email.
             email: None,
         });
     }
@@ -148,7 +147,6 @@ pub fn parse_codex_auth(json: &str) -> Option<ProviderAuth> {
     })
 }
 
-/// Normalize `chatgpt_plan_type` to its display plan name.
 fn normalize_chatgpt_plan(raw: &str) -> Option<&'static str> {
     match raw
         .trim()

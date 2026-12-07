@@ -60,10 +60,6 @@ impl FromStr for Anchor {
     }
 }
 
-/// A log folded row by row, each entry attributed to the position of the row
-/// that pushed it. An entry a later row updates (a tool output completing)
-/// keeps its first position, so anchors name the same entry for as long as
-/// the fold shows it.
 pub struct IndexedLog {
     timeline: Timeline,
     positions: Vec<u64>,
@@ -121,7 +117,6 @@ impl IndexedLog {
             .zip(self.timeline.entries.iter().map(Arc::as_ref))
     }
 
-    /// The last position the index covers: reads are "as of" this row.
     pub fn as_of_position(&self) -> u64 {
         self.as_of
     }
@@ -130,7 +125,6 @@ impl IndexedLog {
         &self.timeline
     }
 
-    /// The position of the first entry with `entry_id`.
     pub fn position_of(&self, entry_id: &str) -> Option<u64> {
         self.entries()
             .find(|(_, entry)| entry.id == entry_id)
@@ -264,9 +258,6 @@ pub struct OutlineCommand {
     pub exit_code: Option<i32>,
 }
 
-/// Events the log records besides messages and tool work. Settling and
-/// forking leave no record in the event log; a caller that knows them from
-/// the thread's metadata adds them itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Marker {
@@ -281,8 +272,6 @@ const COARSE_HEAD_CHARS: usize = 120;
 const COMMAND_HEAD_CHARS: usize = 120;
 const SEGMENT_GAP_MS: u64 = 5 * 60 * 1000;
 const HINT_LIMIT: usize = 20;
-/// Output bytes scanned for commit hashes and pull-request references:
-/// `git log` and `gh pr create` name them at the top of what they print.
 const REFERENCE_SCAN_BYTES: usize = 4096;
 
 /// The skeleton of a thread: one row per turn, within `budget_bytes` of
@@ -395,7 +384,6 @@ fn json_len<T: Serialize>(value: &T) -> usize {
         .unwrap_or(0)
 }
 
-/// What one run of entries did, shared by a turn and its segments.
 #[derive(Default)]
 struct Activity {
     tools: Vec<(String, usize)>,
@@ -696,7 +684,6 @@ fn push_unique(list: &mut Vec<String>, value: String) {
     }
 }
 
-/// `text` with whitespace collapsed, cut to `max_chars` with an ellipsis.
 fn head(text: &str, max_chars: usize) -> String {
     let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
     truncate_chars(&collapsed, max_chars)
@@ -709,9 +696,6 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     }
 }
 
-/// The first `count` lines of prose: blank lines, headings and fenced code
-/// are skipped, so the head is what the reply says rather than how it is
-/// laid out.
 fn first_lines(text: &str, count: usize, max_chars: usize) -> Option<String> {
     let mut lines = Vec::new();
     let mut fenced = false;
@@ -844,8 +828,6 @@ fn string_values(value: &serde_json::Value, out: &mut Vec<String>) {
     }
 }
 
-/// The identifiers worth searching for: paths and pull-request numbers that
-/// recur, error codes, and symbols that appear at least three times.
 fn identifier_hints(texts: impl Iterator<Item = String>) -> Vec<String> {
     let mut counts: HashMap<String, (usize, usize)> = HashMap::new();
     for text in texts {
@@ -1002,7 +984,6 @@ pub struct ReadEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Truncation {
     pub total_bytes: usize,
-    /// Where in the full text this view starts.
     pub offset: usize,
     pub shown_head_bytes: usize,
     pub shown_tail_bytes: usize,
@@ -1101,9 +1082,6 @@ fn parse_cursor(cursor: &str) -> Option<(u64, usize)> {
     Some((position.parse().ok()?, offset.parse().ok()?))
 }
 
-/// The part of `text` a budget of `allowance` bytes shows from `offset`: all
-/// of it when it fits, else the head and tail of a first view or the next
-/// chunk of a continued one.
 fn view(
     text: &str,
     offset: usize,
@@ -1157,8 +1135,6 @@ fn view(
     )
 }
 
-/// A cut at most `limit` bytes into `text`, at a line end when one lies in
-/// the second half of the allowance.
 fn cut_before(text: &str, limit: usize) -> usize {
     if text.len() <= limit {
         return text.len();
@@ -1170,8 +1146,6 @@ fn cut_before(text: &str, limit: usize) -> usize {
     }
 }
 
-/// The length of a tail of at most `limit` bytes, starting at a line start
-/// when one lies in the first half of the allowance.
 fn cut_after(text: &str, limit: usize) -> usize {
     if text.len() <= limit {
         return text.len();
@@ -1183,7 +1157,6 @@ fn cut_after(text: &str, limit: usize) -> usize {
     }
 }
 
-/// The name a read reports for an entry and the text it shows.
 pub fn entry_text(content: &EntryContent) -> (&'static str, String) {
     fn with_attachments(text: &str, attachments: &[String]) -> String {
         if attachments.is_empty() {
@@ -1381,15 +1354,12 @@ fn kind_name(kind: FileChangeKind) -> &'static str {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LineHit {
-    /// 1-based.
     pub line_no: usize,
     pub line: String,
     pub before: Vec<String>,
     pub after: Vec<String>,
 }
 
-/// The lines of `output` containing `query` regardless of case, each with
-/// `context_lines` neighbours, the first `max_hits` of them.
 pub fn search_in_item(
     output: &str,
     query: &str,

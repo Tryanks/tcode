@@ -1,8 +1,3 @@
-//! `tcode ssh-proxy <machine-id> --data-dir <dir>`: the ProxyCommand Tcode's
-//! ssh config gives Zed's ssh. It opens no connection of its own — the same
-//! device key twice would have the relay drop one — but asks the running
-//! Tcode that owns the data dir to carry its bytes, then copies stdin and
-//! stdout both ways. A refusal is one line on stderr, which Zed shows.
 use std::{
     io::{Read as _, Write as _},
     path::PathBuf,
@@ -70,8 +65,6 @@ pub(crate) fn run(args: &[String]) -> i32 {
     let Ok(mut upstream) = stream.try_clone() else {
         return 255;
     };
-    // Whichever direction ends first ends the proxy, and with it ssh's
-    // connection.
     let _ = std::thread::Builder::new()
         .name("tcode-ssh-proxy-stdin".into())
         .spawn(move || {

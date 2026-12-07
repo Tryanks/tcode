@@ -98,8 +98,6 @@ fn pending_outbox_overrides_desktop_launch_without_a_snapshot(cx: &mut TestAppCo
     assert!(cx.debug_bounds("pending-delivery-bubble").is_some());
 }
 
-/// A message on its way to one thread shows in the pane showing that
-/// thread, whichever pane has the keyboard, and in no other.
 #[gpui::test]
 fn a_pending_delivery_shows_only_in_its_threads_pane(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -181,12 +179,6 @@ fn a_conversation_that_loads_behind_the_thread_list_is_not_read(cx: &mut TestApp
     assert_eq!(reads(&host), ["thread-a"]);
 }
 
-/// The phone's direct path dying is reported by the transport as a new
-/// value of the state it is in naming the relay; that alone, with no
-/// host line and no touch, changes what the nav bar says about the
-/// link. A path known while the baseline still loads is already shown
-/// as the connected path: syncing is what the skeletons say, not the
-/// subtitle.
 #[gpui::test]
 fn a_path_change_alone_updates_the_connection_subtitle(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -301,7 +293,6 @@ fn a_reopened_window_is_where_the_closed_one_was(cx: &mut TestAppContext) {
         Some("thread-a".into())
     );
 
-    // As desktop bootstrap does once the window has gone.
     closed_cx.update(|window, _| window.remove_window());
     closed_cx.run_until_parked();
     let place = closed.read_with(cx, |shell, cx| shell.current_place(cx));
@@ -704,7 +695,6 @@ fn navigation_is_saved_with_the_thread_and_history_and_survives_a_theme_edit(
         navigation["history"],
         serde_json::json!(["threads", "thread", "settings"])
     );
-    // A theme edit keeps the history and selection the checkpoint saved.
     cx.update(|window, cx| {
         DevicePreferences::set_theme(tcode_core::settings::ThemeMode::Light, window, cx)
     });
@@ -774,7 +764,6 @@ fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens(
         shell.update(cx, |shell, cx| assert!(!shell.back(window, cx)));
     });
     assert_on_empty_root(cx);
-    // Machines and Pair are pages over the root, and Back returns to it.
     let machines = cx
         .debug_bounds("no-hosts-machines")
         .expect("the root leads to Machines");
@@ -797,7 +786,6 @@ fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens(
     cx.simulate_click(back.center(), gpui::Modifiers::default());
     assert_on_empty_root(cx);
 
-    // Opening a host leaves the root for its workspace...
     let saved = client.saved.clone();
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
@@ -815,7 +803,6 @@ fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens(
         "the wide workspace"
     );
 
-    // ...and leaving it returns to the root.
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             shell.leave_host(&HostKey::Remote("last-host".into()), window, cx)

@@ -16,13 +16,10 @@ thread_local! {
     static OPACITY: Cell<f32> = const { Cell::new(1.) };
 }
 
-/// How opaque what is painted now is drawn, by every fade it is painted under
-/// that declared itself.
 pub(crate) fn opacity() -> f32 {
     OPACITY.with(Cell::get)
 }
 
-/// Runs `paint`, which paints what is drawn `opacity` opaque, so declared.
 pub(crate) fn within<R>(opacity: f32, paint: impl FnOnce() -> R) -> R {
     let outer = self::opacity();
     OPACITY.with(|cell| cell.set(outer * opacity.clamp(0., 1.)));
@@ -31,8 +28,6 @@ pub(crate) fn within<R>(opacity: f32, paint: impl FnOnce() -> R) -> R {
     painted
 }
 
-/// `content`, which the element it is a child of draws `opacity` opaque,
-/// declared so to what it paints.
 pub(crate) fn faded(opacity: f32, content: impl IntoElement) -> Faded {
     Faded {
         content: content.into_any_element(),
@@ -40,7 +35,6 @@ pub(crate) fn faded(opacity: f32, content: impl IntoElement) -> Faded {
     }
 }
 
-/// See [`faded`].
 pub(crate) struct Faded {
     content: AnyElement,
     opacity: f32,

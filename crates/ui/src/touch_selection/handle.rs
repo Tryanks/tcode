@@ -1,6 +1,3 @@
-//! The grab handles of an input's touch selection, adapted from
-//! gpui-component's Apache-2.0 `touch_selection/handle.rs`.
-
 use std::rc::Rc;
 
 use gpui::{
@@ -14,12 +11,9 @@ use super::TouchSelectionLayout;
 
 use crate::theme::ActiveTheme as _;
 
-/// How long a surface drawn here takes to appear, and to leave.
 const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Reads the touch selection as laid out by the time the handles paint.
 pub(crate) type SnapshotSource = Rc<dyn Fn(&Window, &App) -> Option<TouchSelectionLayout>>;
-/// What a handle's owner gets told as the finger moves it.
 pub(crate) type DragHandler =
     Rc<dyn Fn(SelectionEdge, TouchPhase, Point<Pixels>, &mut Window, &mut App)>;
 
@@ -42,7 +36,6 @@ pub(crate) struct SelectionHandles {
     on_drag: DragHandler,
 }
 
-/// One handle laid out for this frame.
 struct LaidOutHandle {
     edge: SelectionEdge,
     caret: Bounds<Pixels>,
@@ -62,8 +55,6 @@ impl SelectionHandles {
         }
     }
 
-    /// Lays out a handle for each end of a non-empty selection that is in
-    /// view.
     fn layout(source: &SnapshotSource, window: &mut Window, cx: &mut App) -> Vec<LaidOutHandle> {
         let Some(snapshot) = source(window, cx) else {
             return Vec::new();
@@ -72,8 +63,6 @@ impl SelectionHandles {
         let mut handles = Vec::with_capacity(2);
         if !snapshot.is_empty() {
             for edge in [SelectionEdge::Start, SelectionEdge::End] {
-                // No handle for an end scrolled out of its owner, nor for one
-                // outside the window.
                 let caret = snapshot.edge(edge);
                 if !snapshot.is_edge_visible(edge) || !window_bounds.contains(&caret.origin) {
                     continue;
@@ -102,9 +91,6 @@ impl SelectionHandles {
         TouchHandle::paint(edge, caret, cx.theme().selection.alpha(opacity), window);
     }
 
-    /// The drag begins on whichever handle is under the finger or pointer;
-    /// its moves and its end are routed by which end is being dragged, so
-    /// they keep coming even if that handle is not laid out for a frame.
     fn listen(
         handles: &[LaidOutHandle],
         source: &SnapshotSource,
@@ -131,7 +117,6 @@ impl SelectionHandles {
                     on_drag(edge, TouchPhase::Started, event.position, window, cx);
                 }
             });
-            // Mouse: the same drag for a pointer.
             window.on_mouse_event({
                 let hitbox = handle.hitbox.clone();
                 let edge = handle.edge;
@@ -201,9 +186,6 @@ impl RenderOnce for SelectionHandles {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let source = self.source;
         let on_drag = self.on_drag;
-        // The handles fade in once there is a selection to hold, and out
-        // where they last were once it is gone; a leaving handle takes no
-        // touch.
         let present = source(window, cx).is_some_and(|snapshot| !snapshot.is_empty());
         let presence =
             crate::motion::appear((self.id.clone(), "handles"), present, APPEAR, window, cx);

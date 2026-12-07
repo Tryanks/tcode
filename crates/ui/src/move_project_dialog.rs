@@ -25,7 +25,6 @@ use tcode_protocol::{
 use crate::store::{TopicKind, WorkspaceStore, observe_store_topics};
 use crate::thread_export::format_size;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
@@ -34,8 +33,6 @@ const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 /// How many of the ignored files the dialog names before it counts the rest.
 const IGNORED_SHOWN: usize = 6;
 
-/// Whether a project of `store`'s machine could be offered a move: a full
-/// device of a machine whose group has another member.
 pub(crate) fn offers_move(store: &Entity<WorkspaceStore>, cx: &mut App) -> bool {
     store.read(cx).scope().is_full()
         && crate::machines::group_machines(store, cx)
@@ -43,8 +40,6 @@ pub(crate) fn offers_move(store: &Entity<WorkspaceStore>, cx: &mut App) -> bool 
             .any(|machine| !machine.this_machine)
 }
 
-/// Where a move's line is drawn: the project's row in the sidebar has room
-/// for a few words, the progress dialog for the whole sentence.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LineForm {
     Row,
@@ -128,14 +123,12 @@ pub(crate) fn status_bar(
         })
 }
 
-/// A section's heading, flush with what it heads.
 fn heading(label: impl Into<SharedString>, cx: &App) -> gpui::Div {
     div()
         .text_caption(cx)
         .child(crate::widgets::fade_text(label.into()))
 }
 
-/// The answer to the preview asked for the chosen machine.
 #[derive(Clone)]
 enum Preview {
     Loading,
@@ -155,7 +148,6 @@ pub(crate) struct MoveProjectDialog {
     _spaces: Option<gpui::Subscription>,
 }
 
-/// Open the move of `project_id`, on the machine `store` shows.
 pub(crate) fn open(
     store: Entity<WorkspaceStore>,
     project_id: String,
@@ -219,7 +211,6 @@ impl MoveProjectDialog {
         cx.spawn_in(window, async move |this, cx| {
             let answer = task.await;
             let _ = this.update_in(cx, |dialog, window, cx| {
-                // An answer for a machine no longer chosen is not this one's.
                 if dialog.selected.as_deref() != Some(machine.as_str()) {
                     return;
                 }
@@ -246,9 +237,6 @@ impl MoveProjectDialog {
         }
     }
 
-    /// Whether Move may be pressed: a machine is chosen, its preview has
-    /// come, and nothing is in flight. What stands in the way is the host's
-    /// to refuse, and the dialog shows what it says.
     fn can_move(&self) -> bool {
         !self.busy && self.selected.is_some() && self.ready().is_some()
     }
@@ -682,7 +670,6 @@ fn render_footer(dialog: &Entity<MoveProjectDialog>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// What stands in a move's way, in a sentence.
 fn blocker_sentence(blocker: &MoveBlocker, machine: &str) -> String {
     match blocker {
         MoveBlocker::QuickChat => crate::tr!("machines.move.blocker.quick_chat"),
@@ -714,7 +701,6 @@ fn blocker_sentence(blocker: &MoveBlocker, machine: &str) -> String {
     .into_owned()
 }
 
-/// `key`'s sentence for `count`, its `_one` form for one.
 fn counted(key: &str, count: u32) -> std::borrow::Cow<'static, str> {
     if count == 1 {
         crate::tr!(&format!("{key}_one"))
@@ -723,8 +709,6 @@ fn counted(key: &str, count: u32) -> std::borrow::Cow<'static, str> {
     }
 }
 
-/// A refused Move, in a sentence for its code; the host's own words for a
-/// code this client has none for.
 fn refusal_sentence(error: &ProtocolError, machine: &str) -> String {
     let key = match error.code.as_str() {
         "invalid_move_root" => {
@@ -752,19 +736,13 @@ struct MoveProgress {
     store: Entity<WorkspaceStore>,
     project_id: String,
     project_name: String,
-    /// The last of the move this view saw, which names the move whose end it
-    /// waits for and is shown while the store has no status for it.
     last: Option<ProjectMoveStatus>,
-    /// Whether the host had said the move ended when this view last drew.
     ended: bool,
-    /// The question this view is asking in place of the progress, if any:
-    /// whether to cancel the move, `force` when its outcome is unknown.
     asking: Option<bool>,
     error: Option<String>,
     _subscription: gpui::Subscription,
 }
 
-/// Show the move of `project_id` on `store`'s machine.
 pub(crate) fn open_progress(
     store: Entity<WorkspaceStore>,
     project_id: String,
@@ -812,9 +790,6 @@ impl MoveProgress {
         self.store.read(cx).project_move(&self.project_id).cloned()
     }
 
-    /// How the host says this view's move ended, once it has. A view that has
-    /// not seen its move listed yet waits for it: an earlier move of the
-    /// project may have ended.
     fn outcome(&self, cx: &App) -> Option<EndedProjectMove> {
         let move_id = self
             .status(cx)
@@ -850,14 +825,12 @@ impl MoveProgress {
         .detach();
     }
 
-    /// Turn this view into the question whether to cancel the move.
     fn ask(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.asking = Some(force);
         cx.notify();
         window.refresh();
     }
 
-    /// Answer the question: send the cancel, or go on with the move.
     fn answer(&mut self, cancel: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(force) = self.asking.take() else {
             return;
@@ -872,7 +845,6 @@ impl MoveProgress {
         }
     }
 
-    /// Try a paused move again.
     fn try_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.error = None;
         let task = self.store.update(cx, |store, cx| {
@@ -893,12 +865,10 @@ impl Render for MoveProgress {
         let outcome = self.outcome(cx);
         let ended = outcome.is_some();
         if (status.is_some() && status != self.last) || ended != self.ended {
-            // The footer's actions are drawn by the dialog frame.
             window.refresh();
         }
         self.ended = ended;
         if ended {
-            // A move that has ended has nothing left to cancel.
             self.asking = None;
         }
         if let Some(outcome) = outcome {

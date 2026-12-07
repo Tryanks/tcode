@@ -1,8 +1,5 @@
-//! A thread's log as its host serves it, for the tests of what a pane shows.
-
 use super::*;
 
-/// `id`'s status and its log, as the host answers the thread's subscriptions.
 pub(super) fn serve_log(
     host: &MountedShell,
     status: tcode_protocol::SessionStatus,
@@ -40,8 +37,6 @@ pub(super) fn asked(id: &str) -> agent::AgentEvent {
         id: format!("{id}-ask"),
         parent_item_id: None,
         content: agent::ItemContent::UserMessage {
-            // The agent's question is long, so its bubble is not where its
-            // lead's is drawn over it.
             text: if id == "mirror" {
                 "What is in the agent's own thread, which goes on asking? ".repeat(6)
             } else {

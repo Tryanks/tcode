@@ -1,8 +1,6 @@
 use super::*;
 
 impl SettingsPage {
-    /// Archived sessions: loading, a failed load, the empty state and the
-    /// list cross-fade into one another.
     pub(super) fn render_archived(
         &mut self,
         window: &mut Window,
@@ -26,41 +24,38 @@ impl SettingsPage {
             CHANGE,
             window,
             cx,
-            |slot, window, cx| {
-                match *slot {
-                    "list" => match groups.take() {
-                        Some(groups) => self
-                            .render_archived_list(groups, window, cx)
-                            .into_any_element(),
-                        // A list leaving for the empty state has no rows left.
-                        None => div().into_any_element(),
-                    },
-                    slot => v_flex()
-                        .gap(crate::material::section_gap(cx))
-                        .child(crate::material::group_caption(
-                            crate::tr!("settings.archived_section"),
-                            cx,
-                        ))
-                        .child(if slot == "loading" {
-                            crate::material::empty_row(crate::tr!("settings.archived_loading"), cx)
-                        } else if slot == "failed" {
-                            crate::material::empty_row(
-                                crate::tr!(
-                                    "settings.archived_failed",
-                                    error = failure.clone().unwrap_or_default()
-                                ),
-                                cx,
-                            )
-                        } else {
-                            crate::material::empty_state(
-                                Icon::new(Section::Archived.icon()),
-                                crate::tr!("settings.archived_empty"),
-                                String::new(),
-                                cx,
-                            )
-                        })
+            |slot, window, cx| match *slot {
+                "list" => match groups.take() {
+                    Some(groups) => self
+                        .render_archived_list(groups, window, cx)
                         .into_any_element(),
-                }
+                    None => div().into_any_element(),
+                },
+                slot => v_flex()
+                    .gap(crate::material::section_gap(cx))
+                    .child(crate::material::group_caption(
+                        crate::tr!("settings.archived_section"),
+                        cx,
+                    ))
+                    .child(if slot == "loading" {
+                        crate::material::empty_row(crate::tr!("settings.archived_loading"), cx)
+                    } else if slot == "failed" {
+                        crate::material::empty_row(
+                            crate::tr!(
+                                "settings.archived_failed",
+                                error = failure.clone().unwrap_or_default()
+                            ),
+                            cx,
+                        )
+                    } else {
+                        crate::material::empty_state(
+                            Icon::new(Section::Archived.icon()),
+                            crate::tr!("settings.archived_empty"),
+                            String::new(),
+                            cx,
+                        )
+                    })
+                    .into_any_element(),
             },
         );
         v_flex().child(body)
@@ -92,8 +87,6 @@ impl SettingsPage {
         self.archived_page = page;
 
         let now = self.store.read(cx).host_now_secs(cx);
-        // Each part below the controls carries the gap above it, so a project
-        // whose last archived thread goes takes its gap with it.
         let gap = crate::material::section_gap(cx);
         let col = v_flex()
             .child(
@@ -276,8 +269,6 @@ impl SettingsPage {
         );
     }
 
-    /// Bulk permanent delete. Always confirms, whatever
-    /// `skip_delete_confirmation` says — this destroys every archived thread.
     pub(super) fn confirm_delete_all_archived(&self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(deletion) = self.store.read(cx).archived_deletion() else {
             return;

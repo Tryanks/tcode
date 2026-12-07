@@ -1,6 +1,3 @@
-//! The browser-side Preview adapters over real tunnels: a machine and a
-//! paired device in one process over loopback, local TCP fixtures standing
-//! in for the machine's dev servers.
 use std::{
     io::{Read, Write as _},
     net::{Shutdown, TcpListener, TcpStream},
@@ -35,7 +32,6 @@ impl Drop for TestDir {
     }
 }
 
-/// A machine, a device paired with it and the device's attachment.
 struct Machine {
     host: Option<TraverseHost>,
     _backend: (
@@ -76,7 +72,6 @@ impl Machine {
         )
         .unwrap();
         let transport = tcode_traverse::connect(&paired, &device);
-        // The attachment connects.
         while !matches!(
             transport.state.recv_blocking().unwrap(),
             ConnectionState::Syncing { .. }
@@ -211,8 +206,6 @@ fn pipelined_requests_and_chunk_trailers_never_reach_the_origin_and_bad_framing_
         assert!(head(&mut browser).starts_with("HTTP/1.1 200 OK"));
         // A reset instead of an orderly close discards the response on Windows.
         assert!(browser.read_to_end(&mut Vec::new()).is_ok());
-        // The browser closes the connection the response ended, which is
-        // what lets the proxy end the tunnel.
         drop(browser);
         origin.join().unwrap();
     }
@@ -333,7 +326,6 @@ fn websocket_upgrades_pass_through_an_absolute_form_request() {
     origin.join().unwrap();
 }
 
-/// What this system says when a dial to the closed `port` is refused.
 fn refusal(port: u16) -> String {
     let error = TcpStream::connect(("127.0.0.1", port)).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::ConnectionRefused);
@@ -368,8 +360,6 @@ fn unreachable_targets_answer_502_from_the_proxy() {
 #[test]
 fn mapped_loopback_connections_become_tunnels_and_close_with_the_slot() {
     let machine = Machine::start();
-    // The viewing machine already occupies the remote port: the mapped
-    // socket is allocated elsewhere and the logical URL survives.
     let destination = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = destination.local_addr().unwrap().port();
     let intent = format!("http://localhost:{port}/page?source=remote#fragment");
@@ -400,7 +390,6 @@ fn mapped_loopback_connections_become_tunnels_and_close_with_the_slot() {
     assert_eq!(&reply, b"remote after EOF");
     assert_eq!(routes.error(), None);
 
-    // An IPv6 literal keeps its address on the machine side.
     let six = TcpListener::bind("[::1]:0").unwrap();
     let six_port = six.local_addr().unwrap().port();
     let mapped = routes
@@ -416,7 +405,6 @@ fn mapped_loopback_connections_become_tunnels_and_close_with_the_slot() {
     remote_six.read_exact(&mut seen).unwrap();
     assert_eq!(&seen, b"six");
 
-    // A closed port reports through the route's error surface.
     let closed = TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()

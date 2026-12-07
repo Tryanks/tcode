@@ -44,9 +44,6 @@ use crate::{
     UserInputDelivery, UserInputQuestion,
 };
 
-/// Option-descriptor ids. An ACP agent's own modes, models and config options
-/// reach the composer as option descriptors, so each one needs a stable id
-/// that routes back to the right ACP method.
 pub(crate) use crate::ACP_MODE_OPTION_ID as MODE_OPTION_ID;
 pub(crate) use crate::ACP_MODEL_OPTION_ID as MODEL_OPTION_ID;
 use crate::EFFORT_OPTION_ID;
@@ -62,7 +59,6 @@ pub(crate) fn mode_option_id(provider: ProviderKind) -> &'static str {
     }
 }
 
-/// The descriptor id of the session config option `config_id` in `category`.
 fn config_option_id(
     provider: ProviderKind,
     config_id: &str,
@@ -95,9 +91,6 @@ fn config_option_role(
     }
 }
 
-/// The persisted string selection for the session config option `config_id` in
-/// `category`, as [`SessionOptions::option_selections`] carries it into a new
-/// process.
 pub(crate) fn config_selection<'a>(
     selections: &'a [OptionSelection],
     config_id: &str,
@@ -107,8 +100,6 @@ pub(crate) fn config_selection<'a>(
         .and_then(Value::as_str)
 }
 
-/// The persisted JSON value for the session config option `config_id` in
-/// `category`, covering both select and boolean config options.
 fn config_selection_value<'a>(
     provider: ProviderKind,
     selections: &'a [OptionSelection],
@@ -162,21 +153,15 @@ macro_rules! request_handler {
     }};
 }
 
-/// What one ACP agent family does on top of the shared protocol machinery.
-///
 pub(crate) trait Dialect: Send + Sync + 'static {
-    /// The agent's name in messages and logs.
     fn name(&self) -> &str;
 
-    /// The process to spawn and how the client introduces itself to it.
     fn launch(&self, opts: &SessionOptions) -> Result<Launch, AgentError>;
 
     /// Authenticate when needed, then create, load, resume or fork the session
     /// and apply its initial mode. Runs after `initialize` succeeded.
     async fn establish(&self, setup: &Setup<'_>) -> Result<Established, AgentError>;
 
-    /// One `session/update`, including whether a replayed update is dropped.
-    /// [`State::apply_update`] is the standard mapping.
     fn session_update(
         &self,
         state: &mut State,
@@ -204,7 +189,6 @@ pub(crate) trait Dialect: Send + Sync + 'static {
         None
     }
 
-    /// How the `session/prompt` result ends the turn, with its usage.
     fn turn_end(
         &self,
         state: &mut State,
@@ -222,7 +206,6 @@ pub(crate) trait Dialect: Send + Sync + 'static {
         Vec::new()
     }
 
-    /// Deliver [`SessionCommand::Steer`] into the running turn.
     async fn steer(
         &self,
         session: &Session,
@@ -232,15 +215,10 @@ pub(crate) trait Dialect: Send + Sync + 'static {
         attachments: Vec<Attachment>,
     );
 
-    /// Whether an agent→client request outside the standard set belongs to
-    /// this dialect, by its literal method name.
     fn handles_request(&self, _method: &str) -> bool {
         false
     }
 
-    /// Answer a request [`Self::handles_request`] claimed, with its raw params.
-    /// It runs as its own task, so it may wait for the user without holding
-    /// up the connection.
     fn request(
         &self,
         _session: Session,
@@ -258,10 +236,6 @@ pub(crate) trait Dialect: Send + Sync + 'static {
         Vec::new()
     }
 
-    /// Answer [`SessionCommand::Rewind`], [`SessionCommand::PreviewRewind`]
-    /// or [`SessionCommand::UndoRewind`] with the agent's own rewind. It runs
-    /// as its own task, so it may wait for an interrupted turn to end. ACP has
-    /// no rewind of its own: by default the command is refused.
     fn rewind(
         self: Arc<Self>,
         _session: Session,
@@ -283,24 +257,14 @@ pub(crate) trait Dialect: Send + Sync + 'static {
         true
     }
 
-    /// Whether this agent accepts loopback HTTP `mcpServers` in `session/new`,
-    /// `session/load` and `session/resume`. By default follows
-    /// `mcpCapabilities.http` (plus known servers that omit the flag).
     fn accepts_http_mcp(&self, init: &acp::InitializeResponse) -> bool {
         init.agent_capabilities.mcp_capabilities.http || accepts_undeclared_http_mcp(init)
     }
 
-    /// Session config options that tcode already controls elsewhere (the
-    /// composer's model picker), so they are neither surfaced again in
-    /// [`AgentEvent::ProviderOptions`] nor restored from the thread's option
-    /// selections. Each is named by its `configId` or by its option id, which
-    /// names an agent's model option whatever its `configId` is.
     fn owned_config_options(&self) -> &'static [&'static str] {
         &[]
     }
 
-    /// A launch-flag option override derived from [`Self::launch`] arguments
-    /// that supersedes the wire value reported at startup.
     fn launch_option_override(&self, _launch: &Launch) -> Option<(String, Value)> {
         None
     }
@@ -318,33 +282,24 @@ pub(crate) trait Dialect: Send + Sync + 'static {
     fn on_close(&self) {}
 }
 
-/// Whether the config option `config_id`, whose option id is `option_id`, is
-/// one of the dialect's [`Dialect::owned_config_options`].
 fn owned(owned: &[&str], config_id: &str, option_id: &str) -> bool {
     owned.contains(&config_id) || owned.contains(&option_id)
 }
 
-/// The process a dialect runs and its `initialize` introduction.
 pub(crate) struct Launch {
     pub(crate) program: PathBuf,
-    /// The complete argument list, including the user's launch arguments.
     pub(crate) args: Vec<String>,
     /// Applied before the profile's configured environment, which wins.
     pub(crate) env: Vec<(String, String)>,
-    /// `clientCapabilities._meta` sent with `initialize`.
     pub(crate) client_meta: Option<acp::Meta>,
 }
 
-/// The session a dialect settled on.
 pub(crate) struct Established {
     pub(crate) session_id: acp::SessionId,
     pub(crate) resume: ResumeCursor,
-    /// The session asked for could not be resumed and this is a new one
-    /// ([`SessionHandle::started_anew`]).
     pub(crate) anew: bool,
 }
 
-/// The canonical end of one prompt turn.
 pub(crate) struct TurnEnd {
     pub(crate) status: TurnStatus,
     /// Surfaced as a non-fatal [`AgentEvent::Error`] before the completion.
@@ -352,13 +307,11 @@ pub(crate) struct TurnEnd {
     pub(crate) usage: Option<TokenUsage>,
 }
 
-/// The modes and config options an earlier session came back with.
 pub(crate) type Reattached = (
     Option<acp::SessionModeState>,
     Option<Vec<acp::SessionConfigOption>>,
 );
 
-/// What [`Dialect::establish`] works with.
 pub(crate) struct Setup<'a> {
     pub(crate) connection: &'a Connection,
     pub(crate) opts: &'a SessionOptions,
@@ -441,11 +394,6 @@ impl Setup<'_> {
         loaded
     }
 
-    /// Make the earlier session `session_id` live again: `session/resume`
-    /// where the agent advertises it, which replays nothing, and
-    /// `session/load` where it does not or where it refused the resume.
-    /// `None` when the agent advertises neither; an error is the last
-    /// request's.
     pub(crate) async fn reattach(
         &self,
         session_id: &acp::SessionId,
@@ -488,7 +436,6 @@ impl Setup<'_> {
         )
     }
 
-    /// Take the modes and config options the session started with.
     pub(crate) fn adopt(
         &self,
         modes: Option<&acp::SessionModeState>,
@@ -503,10 +450,6 @@ impl Setup<'_> {
         self.state.lock_recover().select_mode(mode);
     }
 
-    /// Apply the composer's selected model when the session exposes a model
-    /// config option and is not already on it. A rejected model warns and
-    /// carries on so a stale or removed model does not block starting or
-    /// resuming a thread.
     pub(crate) async fn select_model(
         &self,
         session_id: &acp::SessionId,
@@ -670,7 +613,6 @@ pub(crate) fn model_config_option(
         })
 }
 
-/// A live session as dialect hooks see it.
 #[derive(Clone)]
 pub(crate) struct Session {
     pub(crate) connection: Connection,
@@ -730,10 +672,6 @@ impl Session {
             .is_ok()
     }
 
-    /// Cancel the agent's work as [`SessionCommand::Interrupt`] does, whether
-    /// or not tcode has a turn open: the agent may be running one tcode has
-    /// not seen start. A sent turn ends when the agent answers its
-    /// `session/prompt`.
     pub(crate) async fn interrupt(&self, session_id: &acp::SessionId) {
         // Every in-flight permission request must be answered with
         // `cancelled` first: the protocol requires it, and the agent will
@@ -744,8 +682,6 @@ impl Session {
             .send_notification(acp::CancelNotification::new(session_id.clone()));
     }
 
-    /// Ask for a decision and wait for [`SessionCommand::RespondApproval`]; an
-    /// interrupt or shutdown decides [`ApprovalDecision::Cancel`].
     pub(crate) async fn ask_approval(
         &self,
         kind: ApprovalKind,
@@ -773,9 +709,6 @@ impl Session {
         decision
     }
 
-    /// Show the plan a dialect's plan request carries in the timeline, then
-    /// ask for its decision among the dialect's own `options`. `params` holds
-    /// the plan under `field` and the agent's `toolCallId`.
     pub(crate) async fn ask_plan<const N: usize>(
         &self,
         params: &Value,
@@ -811,8 +744,6 @@ impl Session {
             .await
     }
 
-    /// Ask the user and wait for [`SessionCommand::RespondUserInput`]. `None`
-    /// when the request was cancelled by an interrupt or shutdown.
     pub(crate) async fn ask_user(
         &self,
         questions: Vec<UserInputQuestion>,
@@ -835,7 +766,6 @@ impl Session {
     }
 }
 
-/// Start (or resume) a session with an ACP agent speaking `dialect`.
 pub(crate) async fn start<D: Dialect>(
     provider: ProviderKind,
     dialect: D,
@@ -880,8 +810,6 @@ pub(crate) async fn start<D: Dialect>(
     })
 }
 
-/// Run `query` against a freshly started and initialized agent outside any
-/// session, then tear the agent down. Model catalogs use it.
 pub(crate) async fn query<D, R>(
     provider: ProviderKind,
     dialect: D,
@@ -951,7 +879,6 @@ where
         },
         async {
             smol::Timer::after(QUERY_TIMEOUT).await;
-            // Its agent killed, the query's thread ends with it.
             processes.stop();
             Err(AgentError::Protocol(format!(
                 "the agent did not answer within {} s; it may not speak ACP over stdio \
@@ -975,7 +902,6 @@ fn spawn_agent(
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    // The dialect's env first, the user's configured env last (the user always wins).
     for (key, value) in &launch.env {
         cmd.env(key, value);
     }
@@ -1048,8 +974,6 @@ async fn run_actor<D: Dialect>(
         return;
     };
 
-    // The agent's stderr is its log channel: keep the tail so a startup failure
-    // can be reported in the agent's own words.
     let stderr_tail = crate::process::StderrTail::default();
     executor
         .spawn({
@@ -1457,7 +1381,6 @@ async fn connected_actor<D: Dialect>(
     // Only a live transport can acknowledge a graceful close. A dead stdout
     // has already ended the session and must not leave us awaiting a response.
     if close_reason.is_none() {
-        // An agent blocked on one of our answers may not settle the close.
         cancel_pending(state, events).await;
         if can_close {
             let _ = connection
@@ -1476,8 +1399,6 @@ struct TurnOutcome {
     result: Result<acp::PromptResponse, sdk::Error>,
 }
 
-/// `initialize`, then the dialect's session establishment. Also reports
-/// whether the agent can close sessions.
 async fn handshake<D: Dialect>(
     connection: &Connection,
     dialect: &Arc<D>,
@@ -1568,7 +1489,6 @@ async fn handle_command<D: Dialect>(
                 let mut state = state.lock_recover();
                 state.turn = Some(id.clone());
                 state.prompt_generation += 1;
-                // Tcode's own restore point, where the harness has none.
                 let checkpoint = state
                     .options
                     .provider
@@ -1590,8 +1510,6 @@ async fn handle_command<D: Dialect>(
                 session_id.clone(),
                 prompt_blocks(&text, &attachments, &capabilities, instructions.as_deref()),
             );
-            // The observed stdio writer consumes this id when the complete
-            // `session/prompt` JSON-RPC line reaches the child.
             pending_deliveries.lock_recover().push_back(delivery_id);
             let request = connection.send_request(request);
             let _ = events
@@ -1621,9 +1539,6 @@ async fn handle_command<D: Dialect>(
                 })
                 .detach();
         }
-        // The agent still owes us the `session/prompt` response carrying
-        // `stopReason: cancelled`; the turn completes when it lands, or in
-        // `on_interrupt` for an agent-initiated turn with no prompt request.
         SessionCommand::Interrupt => {
             session.interrupt(session_id).await;
             let interrupted = dialect.on_interrupt(&mut state.lock_recover());
@@ -1667,9 +1582,6 @@ async fn handle_command<D: Dialect>(
                 Ok(config_options) => {
                     {
                         let mut state = state.lock_recover();
-                        // A config option's answer carries every option's
-                        // `currentValue`, the one set included; a mode's
-                        // carries nothing, and its success is the switch.
                         if let Some(options) = config_options.as_deref() {
                             state.options.ingest(None, Some(options));
                         } else if origin == OptionOrigin::Mode
@@ -1855,8 +1767,6 @@ async fn handle_command<D: Dialect>(
     }
 }
 
-/// Settle every request waiting on the user: permissions answer `cancelled`
-/// and questions resolve with no answers.
 async fn cancel_pending(state: &Arc<Mutex<State>>, events: &Sender<AgentEvent>) {
     let (approvals, inputs): (Vec<_>, Vec<_>) = {
         let mut state = state.lock_recover();
@@ -1913,9 +1823,6 @@ async fn finish_turn<D: Dialect>(
     }
 }
 
-/// The status and message of a `session/prompt` result. A `-32800
-/// request_cancelled` error is an agent aborting the prompt outright instead
-/// of returning `stopReason: cancelled`.
 pub(crate) fn prompt_status(
     result: &Result<acp::PromptResponse, sdk::Error>,
 ) -> (TurnStatus, Option<String>) {
@@ -1926,10 +1833,6 @@ pub(crate) fn prompt_status(
     }
 }
 
-/// Reports an agent closing (or breaking) stdout while still handing the bytes
-/// to the SDK transport. The SDK's `ByteStreams` treats a clean EOF as a
-/// completed input stream, which does not end the command loop; observed here,
-/// it closes the session at once.
 struct ObservedReader {
     inner: smol::process::ChildStdout,
     done: Sender<String>,
@@ -2035,7 +1938,6 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for ObservedWriter<W> {
     }
 }
 
-/// ACP's `auth_required` error.
 pub(crate) fn is_auth_required(err: &sdk::Error) -> bool {
     i32::from(err.code) == -32000
 }
@@ -2056,7 +1958,6 @@ fn accepts_undeclared_http_mcp(init: &acp::InitializeResponse) -> bool {
         .is_some_and(|info| info.name == "Antigravity ACP Server")
 }
 
-/// The `mcpServers` array for `session/new`, `session/load` and `session/resume`.
 fn http_mcp_servers(registrations: &[&McpRegistration]) -> Vec<acp::McpServer> {
     registrations
         .iter()
@@ -2129,7 +2030,6 @@ fn approval_outcome(
     ))
 }
 
-/// `stopReason` → canonical turn status, plus the message to surface (if any).
 pub(crate) fn stop_reason_status(reason: acp::StopReason) -> (TurnStatus, Option<String>) {
     match reason {
         acp::StopReason::EndTurn => (TurnStatus::Completed, None),
@@ -2153,12 +2053,6 @@ pub(crate) fn stop_reason_status(reason: acp::StopReason) -> (TurnStatus, Option
     }
 }
 
-/// The user's text and attachments, then the instructions as a text block of their own. A
-/// native `/command` goes alone: the agent reads the prompt as the command's arguments.
-///
-/// An attachment goes as the block the agent's `promptCapabilities` take it in: an image as an
-/// image, a sound as audio, a PDF or text file as an embedded resource (`embeddedContext`);
-/// any other reaches the agent as its path in the text ([`crate::fold_attachments`]).
 fn prompt_blocks(
     text: &str,
     attachments: &[Attachment],
@@ -2258,9 +2152,6 @@ async fn emit_provider_options(
     let _ = events.send(event).await;
 }
 
-/// Where a canonical option id came from, so `SetOption` routes to the right
-/// ACP method.
-
 #[derive(Debug, Clone, PartialEq)]
 enum OptionOrigin {
     Launch,
@@ -2268,8 +2159,6 @@ enum OptionOrigin {
     Config(acp::SessionConfigId),
 }
 
-/// The agent's self-described modes and config options, mapped onto our
-/// [`OptionDescriptor`]s, which the composer places by their role.
 struct OptionRegistry {
     provider: ProviderKind,
     records: Vec<OptionRecord>,
@@ -2396,9 +2285,6 @@ impl OptionRegistry {
             });
         }
         for option in config.unwrap_or_default() {
-            // The mode, model and thought-level categories take tcode's
-            // canonical ids; every option, whatever its category, is set
-            // through `session/set_config_option`.
             let id = config_option_id(self.provider, &option.id.0, option.category.as_ref());
             let approval = |value: &str| crate::approval_class(self.provider, &id, value);
             match &option.kind {
@@ -2535,8 +2421,6 @@ impl OptionRegistry {
             .and_then(|record| record.selection.value.as_str().map(str::to_string))
     }
 
-    /// The choices of the agent's model option, the one it is set to marked
-    /// as the default.
     fn models(&self) -> Vec<crate::ModelSpec> {
         self.records
             .iter()
@@ -2562,8 +2446,6 @@ impl OptionRegistry {
     }
 }
 
-/// What `session/new` offered an ACP agent's sessions on `provider`: the
-/// choices of its model option become the models, everything else the options.
 pub(crate) fn catalog(
     provider: ProviderKind,
     modes: Option<&acp::SessionModeState>,
@@ -2590,12 +2472,8 @@ fn descriptor_id(descriptor: &OptionDescriptor) -> &str {
     }
 }
 
-/// A tool call as last known. `tool_call_update` is a partial patch, so the
-/// merged state lives here and every update re-renders the whole item.
 #[derive(Debug, Clone, Default)]
 struct ToolState {
-    /// The tool's own name when the wire carries one; `title` is the agent's
-    /// human description of the call.
     name: Option<String>,
     title: String,
     kind: acp::ToolKind,
@@ -2611,7 +2489,6 @@ struct ToolState {
     /// The turn the agent last spoke of this call in. A call a turn left
     /// unfinished (an interrupt, a rejected permission) keeps its status.
     turn: Option<String>,
-    /// The files Tcode wrote for this call through `fs/write_text_file`.
     writes: Vec<FileWrite>,
 }
 
@@ -2624,22 +2501,16 @@ struct FileWrite {
     new_text: String,
 }
 
-/// The text block currently streaming (assistant prose or thinking).
 struct TextStream {
     id: String,
     kind: DeltaKind,
     text: String,
 }
 
-/// One live session's protocol state: the standard mapping's tool, text and
-/// option state, the agent's terminals and the requests waiting on the user.
 pub(crate) struct State {
     cwd: PathBuf,
     turn: Option<String>,
-    /// Incremented on every `session/prompt` issued for the active turn (initial
-    /// send or steering replacement) so superseded prompt responses are ignored.
     prompt_generation: u64,
-    /// True while `session/load` answers, which may replay history first.
     loading: bool,
     tools: HashMap<String, ToolState>,
     text: Option<TextStream>,
@@ -2651,22 +2522,13 @@ pub(crate) struct State {
     terminals: HashMap<String, Arc<Terminal>>,
     usage: Option<TokenUsage>,
     options: OptionRegistry,
-    /// The models last sent as [`AgentEvent::ProviderModels`].
     reported_models: Vec<crate::ModelSpec>,
-    /// [`Dialect::owned_config_options`].
     owned_options: &'static [&'static str],
-    /// A turn the agent started while another was still open.
     next_turn: Option<String>,
     modes: Option<acp::SessionModeState>,
-    /// [`SessionOptions::instructions`] while the session attached Tcode's MCP servers.
     instructions: Option<String>,
-    /// The thread's record of what its sessions report writing, and the
-    /// restore point of the turn whose writes it takes: the latest sent, which
-    /// what the agent does on its own afterwards still belongs to
-    /// ([`crate::Caps::relayed_history`]).
     journal: Option<Arc<Mutex<WriteJournal>>>,
     checkpoint: Option<String>,
-    /// What the agent's `initialize` says a prompt may carry besides text.
     prompt_capabilities: acp::PromptCapabilities,
 }
 
@@ -2698,17 +2560,14 @@ impl State {
         }
     }
 
-    /// The session's working directory.
     pub(crate) fn cwd(&self) -> &Path {
         &self.cwd
     }
 
-    /// Whether `session/load` is still answering.
     pub(crate) fn loading(&self) -> bool {
         self.loading
     }
 
-    /// The running turn's id.
     pub(crate) fn turn(&self) -> Option<&str> {
         self.turn.as_deref()
     }
@@ -2718,7 +2577,6 @@ impl State {
         !self.approvals.is_empty() || !self.inputs.is_empty()
     }
 
-    /// Whether a tool call the agent last spoke of in the open turn runs on.
     pub(crate) fn tool_running(&self) -> bool {
         self.turn.is_some()
             && self.tools.values().any(|tool| {
@@ -2730,7 +2588,6 @@ impl State {
             })
     }
 
-    /// Tool calls of `turn_id` that are still pending or in progress.
     pub(crate) fn open_turn_tools(&self, turn_id: &str) -> Vec<String> {
         let mut ids: Vec<String> = self
             .tools
@@ -2748,24 +2605,18 @@ impl State {
         ids
     }
 
-    /// The latest `usage_update` context figure.
     pub(crate) fn usage(&self) -> Option<TokenUsage> {
         self.usage
     }
 
-    /// Whether a tool call with `id` has already been seen in this session.
     pub(crate) fn has_tool(&self, id: &str) -> bool {
         self.tools.contains_key(id)
     }
 
-    /// The title last seen for tool call `id`, if any.
     pub(crate) fn tool_title(&self, id: &str) -> Option<&str> {
         self.tools.get(id).map(|tool| tool.title.as_str())
     }
 
-    /// Record every whole-file `Diff` carried by a completed tool call in the
-    /// thread's [`WriteJournal`] when the agent edited files itself rather
-    /// than through `fs/write_text_file`.
     fn journal_diffs(&mut self, id: &str) {
         let Some((journal, checkpoint)) = self.journal.clone().zip(self.checkpoint.clone()) else {
             return;
@@ -2812,9 +2663,6 @@ impl State {
         }
     }
 
-    /// Open a turn the agent started on its own, which no `session/prompt`
-    /// answers. While another turn is still open it opens as soon as that one
-    /// completes.
     pub(crate) fn begin_agent_turn(&mut self, turn_id: &str) -> Vec<AgentEvent> {
         if self.turn.is_some() {
             self.next_turn = Some(turn_id.to_string());
@@ -2841,8 +2689,6 @@ impl State {
         self.complete_turn(turn_id, end)
     }
 
-    /// Close the open turn: its streaming text, the end's message and its
-    /// completion, then open the agent-started turn waiting behind it.
     fn complete_turn(&mut self, turn_id: &str, end: TurnEnd) -> Vec<AgentEvent> {
         let mut events = self.flush_text();
         self.turn = None;
@@ -2906,7 +2752,6 @@ impl State {
         }
     }
 
-    /// Close the open text block, emitting its final `ItemCompleted`.
     pub(crate) fn flush_text(&mut self) -> Vec<AgentEvent> {
         let Some(stream) = self.text.take() else {
             return Vec::new();
@@ -2928,7 +2773,6 @@ impl State {
         })]
     }
 
-    /// Append a streaming chunk, opening a new item when the block changes.
     fn push_text(&mut self, kind: DeltaKind, text: String) -> Vec<AgentEvent> {
         let mut events = Vec::new();
         let same_block = self.text.as_ref().is_some_and(|stream| stream.kind == kind);
@@ -2956,22 +2800,16 @@ impl State {
         events
     }
 
-    /// Map one `session/update` onto canonical events, merging the tool-call and
-    /// option state along the way.
     pub(crate) fn apply_update(&mut self, update: acp::SessionUpdate) -> Vec<AgentEvent> {
         self.apply_update_with(update, |_, _, _| None)
     }
 
-    /// Map one `session/update` onto canonical events, letting the dialect supply
-    /// a canonical tool name when the generic ACP mapping finds none.
     pub(crate) fn apply_update_with(
         &mut self,
         update: acp::SessionUpdate,
         resolve_tool_name: impl Fn(&str, Option<&acp::Meta>, Option<&Value>) -> Option<String>,
     ) -> Vec<AgentEvent> {
         match update {
-            // The app synthesizes the canonical user message at send time;
-            // rendering the agent's echo of it would double it.
             acp::SessionUpdate::UserMessageChunk(_) => Vec::new(),
             acp::SessionUpdate::AgentMessageChunk(chunk) => {
                 let text = content_text(&chunk.content);
@@ -3047,7 +2885,6 @@ impl State {
                 if let Some(status) = fields.status {
                     entry.status = status;
                 }
-                // `content` and `locations` are whole-array replacements.
                 if let Some(content) = fields.content {
                     entry.content = content;
                 }
@@ -3140,8 +2977,6 @@ impl State {
                 self.usage = Some(usage);
                 vec![AgentEvent::TokenUsage(usage)]
             }
-            // Session titles are ours (the sidebar names sessions from the first
-            // user message), and unknown variants degrade to nothing.
             _ => Vec::new(),
         }
     }
@@ -3182,10 +3017,6 @@ impl State {
             .then(|| AgentEvent::ItemUpdated(self.tool_item(&id, &tool)))
     }
 
-    /// The canonical item for a tool call, keyed by [`acp::ToolKind`]. A call
-    /// that shows diffs is a file change whatever its kind, which ACP has for
-    /// choosing an icon and defaults to `other`; a command and a thought keep
-    /// their own shape and show theirs as text.
     fn tool_item(&self, id: &str, tool: &ToolState) -> ThreadItem {
         let status = map_status(tool.status);
         let changes = file_changes(tool);
@@ -3225,9 +3056,6 @@ impl State {
         }
     }
 
-    /// Everything the tool produced, as display text: its content blocks plus
-    /// the live output of any terminal it embedded, and `with_diffs` its
-    /// diffs, for an item that shows them nowhere else.
     fn tool_output(&self, tool: &ToolState, with_diffs: bool) -> String {
         let mut parts: Vec<String> = Vec::new();
         for content in &tool.content {
@@ -3286,8 +3114,6 @@ impl State {
     }
 }
 
-/// The shell command behind an `execute` tool call: the underlying tool's own
-/// arguments when it exposed them, else the agent's title.
 fn command_of(tool: &ToolState) -> String {
     tool.raw_input
         .as_ref()
@@ -3340,8 +3166,6 @@ fn tool_call_content(tool: &ToolState, status: ItemStatus, output: String) -> It
     }
 }
 
-/// What a call is, as its ACP `kind` and `locations` say: a read of the
-/// file it locates, from the line it locates.
 fn tool_family(tool: &ToolState) -> Option<ToolFamily> {
     let location = tool.locations.first();
     match tool.kind {
@@ -3436,8 +3260,6 @@ fn diffs(tool: &ToolState) -> impl Iterator<Item = (String, Option<&str>, &str, 
         )
 }
 
-/// A call's [`diffs`] → canonical [`FileChange`]s (with a unified diff, so
-/// the diff panel renders them like every other provider's edits).
 fn file_changes(tool: &ToolState) -> Vec<FileChange> {
     let mut changes: Vec<FileChange> = diffs(tool)
         .map(|(path, old_text, new_text, start)| FileChange {
@@ -3477,7 +3299,6 @@ fn file_changes(tool: &ToolState) -> Vec<FileChange> {
     changes
 }
 
-/// Whether `_meta` marks a hunk-sized diff rather than a whole-file ACP diff.
 fn is_hunk_diff(meta: Option<&acp::Meta>) -> bool {
     meta.is_some_and(|meta| {
         meta.contains_key("details")
@@ -3509,7 +3330,6 @@ fn hunk_start(meta: Option<&acp::Meta>) -> (usize, usize) {
     (line("old_line"), line("new_line"))
 }
 
-/// Lines of context kept around each changed hunk in an ACP unified diff.
 const DIFF_CONTEXT_LINES: u32 = 3;
 
 /// A unified diff of one before/after pair with three lines of context around
@@ -3631,7 +3451,6 @@ fn plan_step(entry: &acp::PlanEntry) -> PlanStep {
     }
 }
 
-/// Displayable text for a content block (images/audio degrade to a marker).
 fn content_text(block: &acp::ContentBlock) -> String {
     match block {
         acp::ContentBlock::Text(text) => text.text.clone(),
@@ -3646,7 +3465,6 @@ fn content_text(block: &acp::ContentBlock) -> String {
     }
 }
 
-/// The approval an agent's `session/request_permission` becomes.
 #[cfg(test)]
 fn approval_request(
     id: String,
@@ -3726,7 +3544,6 @@ fn approval_request_with(
     }
 }
 
-/// The standard client services the agent calls into.
 #[derive(Clone)]
 struct Client {
     events: Sender<AgentEvent>,
@@ -3750,8 +3567,6 @@ impl Client {
         }
     }
 
-    /// `withdrawn` completes when the agent sends `$/cancel_request` for this
-    /// request.
     async fn request_permission(
         &self,
         args: acp::RequestPermissionRequest,
@@ -3778,7 +3593,6 @@ impl Client {
         {
             let mut state = self.state.lock_recover();
             state.approvals.insert(request_id.clone(), responder);
-            // Keep the tool card in step with what we are asking about.
             let id = args.tool_call.tool_call_id.0.to_string();
             let entry = state.tools.entry(id).or_default();
             if let Some(title) = args.tool_call.fields.title.clone() {
@@ -3850,7 +3664,6 @@ impl Client {
         let content = smol::fs::read_to_string(&path).await.map_err(|err| {
             sdk::Error::new(-32603, format!("could not read {}: {err}", path.display()))
         })?;
-        // `line` is 1-based; `limit` counts lines from there.
         let content = match (args.line, args.limit) {
             (None, None) => content,
             (line, limit) => {
@@ -3943,7 +3756,6 @@ impl Client {
         args: acp::WaitForTerminalExitRequest,
     ) -> Result<acp::WaitForTerminalExitResponse, sdk::Error> {
         let terminal = self.terminal(&args.terminal_id)?;
-        // The sender is dropped once the process exits, closing the channel.
         let _ = terminal.done.recv().await;
         let exit_status = terminal
             .exit
@@ -3985,10 +3797,6 @@ impl Client {
     }
 }
 
-/// A command the agent asked us to run. Headless: we capture the output and
-/// serve `terminal/output` / `terminal/wait_for_exit` from it, and the text is
-/// folded into the owning tool card (`ToolCallContent::Terminal`). Wiring these
-/// into the terminal drawer needs a canonical event the contract does not have.
 struct Terminal {
     child: Mutex<crate::process::ProcessTree<smol::process::Child>>,
     output: Mutex<String>,
@@ -4038,7 +3846,6 @@ impl Terminal {
             done,
         });
 
-        // stdout and stderr interleave into one buffer, as they do in a terminal.
         let streams: [Box<dyn smol::io::AsyncRead + Unpin + Send>; 2] =
             [Box::new(stdout), Box::new(stderr)];
         for stream in streams {
@@ -4075,7 +3882,6 @@ impl Terminal {
                         Ok(None) => smol::Timer::after(Duration::from_millis(25)).await,
                     };
                 }
-                // Closing the channel wakes every `wait_for_exit`.
                 drop(done_tx);
                 Ok(())
             }
@@ -4090,7 +3896,6 @@ impl Terminal {
         if let Some(limit) = limit.map(|limit| limit as usize)
             && output.len() > limit
         {
-            // Keep the tail (what ACP asks for), cutting on a char boundary.
             let mut cut = output.len() - limit;
             while !output.is_char_boundary(cut) {
                 cut += 1;

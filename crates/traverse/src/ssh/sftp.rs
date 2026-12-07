@@ -23,8 +23,6 @@ pub(super) struct Sftp {
     next_handle: u64,
 }
 
-/// Directory entries one `readdir` answer holds at most, as OpenSSH's
-/// sftp-server sends them, so an answer stays within any client's packet.
 const ENTRIES_PER_READ: usize = 100;
 
 enum Open {
@@ -89,7 +87,6 @@ fn normalize(path: &Path) -> PathBuf {
     normal
 }
 
-/// A name as the machine has it: its bytes on Unix, where it need not be UTF-8.
 fn name(name: OsString) -> SftpString {
     #[cfg(unix)]
     {

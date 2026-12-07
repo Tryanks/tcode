@@ -24,7 +24,6 @@ pub(crate) trait SessionActor {
 
     fn transport(&self) -> &Receiver<Self::TransportItem>;
     fn events(&self) -> &Sender<AgentEvent>;
-    /// The clock [`Self::wake_at`] is read on.
     fn clock(&self) -> &crate::Clock;
     fn command_failure_reason(&self) -> &'static str;
 

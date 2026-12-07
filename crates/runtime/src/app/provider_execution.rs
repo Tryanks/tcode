@@ -174,7 +174,6 @@ impl ProviderExecutions {
                 return false;
             };
             let mut state = execution.lock().unwrap();
-            // A new account reusing a deleted account's id does not own its live process.
             if state.availability.as_ref().is_err_and(|error| {
                 matches!(error.code.as_str(), "unknown_profile" | "unknown_acp_agent")
             }) {
@@ -233,7 +232,6 @@ pub(super) struct PreparedExecution {
 pub(super) struct ProviderHandle {
     pub(super) commands: ProviderCommands,
     pub(super) events: smol::channel::Receiver<AgentEvent>,
-    /// [`agent::SessionHandle::started_anew`].
     pub(super) started_anew: bool,
 }
 

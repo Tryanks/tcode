@@ -4,26 +4,20 @@ use crate::scroll::ScrollableElement as _;
 use gpui_base::StyledExt as _;
 use tcode_core::session::PendingUserInput;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 impl Composer {
-    /// The active session's pending user-input request, if any.
     pub(in super::super) fn pending_user_input(&self, cx: &App) -> Option<PendingUserInput> {
         self.composer_state(cx).pending_user_input.clone()
     }
 
-    /// Keep the per-request question state in sync: reset the index/selections
-    /// when a new request arrives (or the pending one resolves).
     pub(in super::super) fn sync_user_input_state(
         &mut self,
         window: &mut Window,
@@ -67,8 +61,6 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // Hiding is local to this client; the question stays open on the host,
-        // so a way back remains while the sidebar still asks for an answer.
         let hidden = !pending.delivery.is_blocking()
             && self.ui_dismissed_request_id.as_ref() == Some(&pending.request_id);
         crate::motion::keyed::keyed_owned(
@@ -115,9 +107,6 @@ impl Composer {
             .into_any_element()
     }
 
-    /// The question card: a strip naming the question, over the answer area
-    /// that folds open and shut under it. Moving to another question
-    /// cross-fades the question and its options.
     fn render_user_input_card(
         &self,
         pending: &PendingUserInput,
@@ -144,8 +133,6 @@ impl Composer {
             .xsmall()
             .touch(self.compact)
             .icon({
-                // Up while shut, turning to point down as the answer area
-                // opens.
                 let turn = self.motion.transition(
                     self.motion_key(format_args!("ui-toggle-{request_id}")),
                     if expanded { 1f32 } else { 0. },
@@ -196,8 +183,6 @@ impl Composer {
                     .child(crate::tr!("userinput.optional")),
             )
         })
-        // The question, previewed beside the title while the answer area is
-        // shut, fades as it opens; its room stays the strip's spacer.
         .child({
             let preview = self.motion.transition(
                 self.motion_key(format_args!("ui-preview-{request_id}")),
@@ -302,8 +287,6 @@ impl Composer {
                 self.render_user_input_question(&questions, &question, &request_id, window, cx)
             },
         );
-        // Whether confirming this question completes the set and sends it,
-        // or moves on to a question still unanswered.
         let confirm = (multi && user_input_answered(&question, &self.ui_selections))
             .then(|| user_input_all_answered(&questions, &self.ui_selections));
         let confirm = self
@@ -332,8 +315,6 @@ impl Composer {
                                 crate::tr!("userinput.next_question")
                             })
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                // What is typed in the field and not yet
-                                // added is part of the answer confirmed.
                                 let text =
                                     this.user_input_custom.read(cx).value().trim().to_string();
                                 if !text.is_empty() {
@@ -346,10 +327,7 @@ impl Composer {
             });
         let custom_input = self.user_input_custom.clone();
         let custom_has_text = !custom_input.read(cx).value().trim().is_empty();
-        // Sent empty, an optional question is passed over unanswered.
         let skips = question.optional && !custom_has_text;
-        // The answer grows a line at a time as it is typed, wrapped or
-        // broken, and its height glides there as the draft's does.
         let answer_key = {
             use std::hash::{Hash as _, Hasher as _};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -379,10 +357,6 @@ impl Composer {
                     .on_change(answer_key),
                 ),
             )
-            // The field is this row, which draws its frame: when the editor
-            // in it asks to be brought into view, or grows a line while it
-            // is typed in, the whole row is, with the space the card keeps
-            // around it.
             .on_prepaint(move |bounds, window, cx| {
                 let asked = window.take_autoscroll().is_some();
                 let grew = answer_height.replace(bounds.size.height) != bounds.size.height;
@@ -391,7 +365,6 @@ impl Composer {
                 }
             })
             .child(
-                // Send stays beside the answer's last line.
                 div().flex_none().self_end().child(
                     Button::new("ui-custom-submit")
                         .motion(&self.button_motion())
@@ -421,7 +394,6 @@ impl Composer {
         } else {
             None
         };
-        // A question with neither a hint nor a confirming button has no foot.
         let footer = (hint.is_some() || confirm.is_some()).then(|| {
             event_card::footer(cx)
                 .child(
@@ -467,8 +439,6 @@ impl Composer {
         .into_any_element()
     }
 
-    /// One question and its options, scrolling together within a share of
-    /// the window.
     fn render_user_input_question(
         &self,
         questions: &[UserInputQuestion],
@@ -599,8 +569,6 @@ impl Composer {
                         return;
                     }
                     this.ui_toggle_option(&question_for_click, label.clone(), cx);
-                    // Single-select answers flow onward by themselves: next
-                    // unanswered question, or submission when none remain.
                     if !multi {
                         this.ui_advance_or_submit(
                             &questions_for_click,
@@ -612,8 +580,6 @@ impl Composer {
                 })),
             );
         }
-        // The question and its options scroll together within a share of the
-        // window, leaving the rest to the conversation and the composer.
         let body_cap = px((f32::from(window.viewport_size().height) * 0.4).clamp(120., 360.));
         div()
             .id("user-input-body-scroll")
@@ -681,8 +647,6 @@ impl Composer {
         true
     }
 
-    /// Toggle an option label for a question: single-select replaces, multi
-    /// toggles membership.
     pub(in super::super) fn ui_toggle_option(
         &mut self,
         question: &UserInputQuestion,
@@ -721,9 +685,6 @@ impl Composer {
         cx.notify();
     }
 
-    /// Record typed `text` as an answer to the current question, as a click
-    /// records an option: one more answer to a multi-select question, the
-    /// answer to a single-select one.
     fn record_custom_answer(&mut self, questions: &[UserInputQuestion], text: String) {
         let index = self
             .ui_question_index
@@ -778,7 +739,6 @@ impl Composer {
                 .timer(std::time::Duration::from_millis(200))
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
-                // A newer request or manual navigation invalidates this hop.
                 if this.ui_question_index != at
                     || this.ui_request_id.as_deref() != Some(&request_id)
                 {
@@ -790,8 +750,6 @@ impl Composer {
         .detach();
     }
 
-    /// Leave the current question: send the answer set once it is complete,
-    /// or go to the next question still unanswered.
     fn ui_move_on(
         &mut self,
         questions: &[UserInputQuestion],
@@ -852,9 +810,6 @@ mod tests {
         }
     }
 
-    /// A composer over a session whose agent asked `questions` with
-    /// `delivery`, plus a click driver returning the card state afterwards:
-    /// (expanded, question index, toggle present, dismiss present).
     fn question_card(
         cx: &mut TestAppContext,
         questions: Vec<UserInputQuestion>,
@@ -884,14 +839,11 @@ mod tests {
                     .is_some_and(|status| status.pending_user_input.is_some())
             },
         );
-        // The provider waits on the answer for as long as the test runs.
         cx.on_quit(move || drop(provider));
         let (composer, cx) = cx.add_window_view(|window, cx| {
             Composer::new(store.clone(), Some(session_id), window, cx)
         });
         cx.simulate_resize(size(px(800.), px(600.)));
-        // The turn the question arrived in runs throughout, so motion is
-        // reduced and each click's outcome is drawn at rest.
         cx.update(|_, cx| cx.set_reduce_motion(true));
         move |selector: &'static str| {
             cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -925,7 +877,6 @@ mod tests {
         assert_eq!(click("ui-next"), ((true, 1), true, true));
         assert_eq!(click("ui-prev"), ((true, 0), true, true));
         assert_eq!(click("ui-toggle"), ((false, 0), true, true));
-        // Hidden, the still-open question keeps an entry that reopens it.
         assert_eq!(click("ui-dismiss"), ((false, 0), false, false));
         assert_eq!(click("ui-reveal"), ((true, 0), true, true));
     }

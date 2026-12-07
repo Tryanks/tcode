@@ -1,11 +1,6 @@
-//! One pull request read through the host: the header, the Files / Conversation switch and
-//! the reads behind them. The desktop draws it inside the Pull requests tab; the phone draws it
-//! as a page.
-
 use crate::widgets::TooltipTrigger as _;
 use std::collections::{HashMap, HashSet};
 
-/// How long a conversation row takes to come in, or to fold away as it leaves.
 const ROWS_IN: std::time::Duration = std::time::Duration::from_millis(200);
 
 use gpui::{
@@ -44,16 +39,13 @@ use crate::{
     window_state::WindowState,
 };
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// The behind-base chip: how far the head is behind, and the updates the account may make.
 #[derive(Clone, PartialEq)]
 struct Behind {
     label: String,
@@ -63,7 +55,6 @@ struct Behind {
     busy: bool,
 }
 
-/// The phone ⋯ menu's title edit.
 #[derive(gpui::Action, Clone, PartialEq, serde::Deserialize)]
 #[action(namespace = tcode_pull_requests, no_json)]
 struct EditTitle;
@@ -81,7 +72,6 @@ pub(super) struct Read<T> {
     pub(super) expires_at: u64,
     pub(super) loading: bool,
     pub(super) error: Option<ProtocolError>,
-    /// When the data on hand was answered.
     pub(super) loaded_at: u64,
 }
 
@@ -105,31 +95,22 @@ impl<T> Read<T> {
 
 pub(super) enum TextState {
     Loading,
-    /// The file's text on both sides, the base side reconstructed when it had to be.
-    Loaded {
-        old: String,
-        new: String,
-    },
+    Loaded { old: String, new: String },
     Missing,
     Oversized,
     Unreadable,
 }
 
-/// What a page of the Files view holds beyond the host's answer.
 #[derive(Default)]
 pub(super) struct FilesView {
     pub(super) list: Option<crate::diff::list::DiffList>,
-    /// The head, file count and options the list was rendered for.
     pub(super) rendered: Option<(String, usize, bool, bool, bool)>,
     pub(super) rendering: bool,
     pub(super) page_loading: bool,
     pub(super) page_error: Option<ProtocolError>,
     pub(super) texts: HashMap<String, TextState>,
-    /// The reader's own collapse choices, by path; others follow the viewed mark.
     pub(super) collapsed: HashMap<String, bool>,
-    /// A gap the reader expanded while its file's text was being read.
     pub(super) pending_expand: Option<(String, u32, crate::diff::model::ExpandDir)>,
-    /// A file text read that failed, told once on the next draw.
     pub(super) text_failure: Option<String>,
     pub(super) off_diff_open: bool,
 }
@@ -137,7 +118,6 @@ pub(super) struct FilesView {
 #[derive(Default)]
 pub(super) struct Replies {
     pub(super) comments: Vec<tcode_protocol::PullRequestComment>,
-    /// Where the next page carries on; `None` once every reply was read.
     pub(super) after: Option<String>,
     pub(super) loading: bool,
     pub(super) error: Option<String>,
@@ -145,26 +125,17 @@ pub(super) struct Replies {
 
 pub(super) struct ConversationView {
     pub(super) list: ListState,
-    /// The rows `list` was last brought to.
     pub(super) rows: Vec<super::conversation::Item>,
-    /// Their keys, and the rows that came in while the reader looked.
     pub(super) keys: Vec<u64>,
     pub(super) arrivals: crate::motion::list_rows::ListRows<(), super::conversation::LeftRow>,
-    /// The conversation and pending review count the rows were last brought to, from which
-    /// a row that goes is drawn while it folds away.
     pub(super) drawn: Option<std::rc::Rc<tcode_protocol::PullRequestConversation>>,
     pub(super) drawn_pending: usize,
-    /// The add-reaction chips, which travel between a comment's head and its reactions.
     pub(super) shared: crate::motion::shared::SharedMoves,
-    /// By comment id, with the account its conversation was read as.
     pub(super) markdown:
         std::cell::RefCell<HashMap<String, (String, Entity<crate::markdown::MarkdownState>)>>,
     pub(super) replies: HashMap<String, Replies>,
-    /// Resolved threads and long comments the reader opened.
     pub(super) expanded: HashSet<String>,
-    /// The comment head the pointer is over, whose add-reaction chip shows.
     pub(super) hover: crate::motion::ListHover,
-    /// A scroll to a thread, or to the composer, on its way.
     pub(super) scroll: crate::motion::ListScroll,
 }
 
@@ -197,33 +168,25 @@ pub(super) struct PullRequestPage {
     pub(super) viewed: Read<PullRequestViewedFiles>,
     /// Marks shown before the host confirms them, by path.
     pub(super) viewed_marks: HashMap<String, bool>,
-    /// Marks waiting to be sent together.
     pub(super) viewed_batch: HashMap<String, bool>,
     pub(super) viewed_flush: Option<Task<()>>,
     pub(super) refreshing: bool,
-    /// A manual refresh reads Files again from page 1, whatever was paged in.
     pub(super) restart_files: bool,
     pub(super) writes: super::compose::Writes,
-    /// What merging and the other lifecycle actions would meet, read while the pull request is
-    /// open.
     pub(super) action_state: Read<tcode_protocol::PullRequestActionState>,
-    /// The merge method this client chose for the pull request in its menu.
     pub(super) merge_method: Option<tcode_core::pull_request::PullRequestMergeMethod>,
 }
 
 pub struct PullRequestView {
     pub(super) store: Entity<WorkspaceStore>,
-    /// The host the conversation's media is read through.
     pub(super) image_host: crate::store::ImageHost,
     pub(super) window_state: Entity<WindowState>,
-    /// The thread the pull request is read through, and the pull request.
     pub(super) current: Option<(String, PullRequestKey)>,
     pub(super) pages: HashMap<(String, PullRequestKey), PullRequestPage>,
     pub(super) ignore_ws: bool,
     pub(super) show_invisibles: bool,
     pub(super) file_column: bool,
     pub(super) file_filter: Option<(Entity<crate::widgets::input::InputState>, Subscription)>,
-    /// The phone header's chip row, which scrolls sideways.
     chips_scroll: ScrollHandle,
     /// The view's motion that must carry on when the window draws the view
     /// under another parent: the shell's page as it turns compact, the
@@ -233,7 +196,6 @@ pub struct PullRequestView {
     _subscriptions: [Subscription; 2],
 }
 
-/// The busy mark of a lifecycle write in flight.
 const LIFECYCLE: &str = "lifecycle";
 
 /// How long before `now` (unix seconds) `seconds` was, on the clock that
@@ -249,27 +211,18 @@ pub(super) fn ago_rfc3339(stamp: &str, now: u64) -> Option<String> {
         .map(|time| ago(time.timestamp().max(0) as u64, now))
 }
 
-/// The host's reason, as it gave it.
 pub(super) fn reason(error: &ProtocolError) -> String {
     error.message.trim().to_owned()
 }
 
 impl PullRequestView {
-    /// Keep the view's motion in `scene`, its host's: the pull request it
-    /// shows is the one its host's thread has open.
     pub(crate) fn share_scene(&mut self, scene: &crate::motion::Epoch) {
         self.motion = crate::motion::owned::Owned::in_scene(scene);
     }
 
-    /// Let go of what was built to draw the pull requests read here — each
-    /// one's rendered files and its comments' laid-out text — and of the
-    /// timer for the next read, once the right panel has taken the view down.
-    /// What the host answered, and what the reader is writing or has marked,
-    /// stay; the next draw renders again and reads what has expired.
     pub(crate) fn release(&mut self) {
         self.wake = None;
         for page in self.pages.values_mut() {
-            // A render under way lands its list as it would have.
             if !page.files_view.rendering {
                 page.files_view.list = None;
                 page.files_view.rendered = None;
@@ -285,12 +238,10 @@ impl PullRequestView {
         &key.host
     }
 
-    /// What the open pull request's host calls a pull request.
     pub(super) fn noun(&self, cx: &App) -> super::Noun {
         super::Noun::at(self.store.read(cx), self.shown_host())
     }
 
-    /// The open pull request's host as a person reads it.
     pub(super) fn host_name(&self, cx: &App) -> String {
         super::host_name(self.store.read(cx), self.shown_host())
     }
@@ -329,7 +280,6 @@ impl PullRequestView {
         }
     }
 
-    /// The thread of the pull request shown.
     pub(super) fn session(&self) -> Option<String> {
         self.current.as_ref().map(|(session, _)| session.clone())
     }
@@ -347,7 +297,6 @@ impl PullRequestView {
         Some(self.pages.entry(current).or_default())
     }
 
-    /// The thread's link, or the stack layer the pull request was opened from.
     pub(super) fn link(&self, cx: &App) -> Option<ThreadPullRequestLink> {
         let (session, key) = self.current.as_ref()?;
         self.store
@@ -376,7 +325,6 @@ impl PullRequestView {
         )
     }
 
-    /// Opens another layer of the stack in the thread's page, as a row of its map does.
     pub(super) fn select_layer(&mut self, key: PullRequestKey, cx: &mut Context<Self>) {
         if let Some((session, _)) = self.current.clone() {
             self.store.update(cx, |store, cx| {
@@ -412,7 +360,6 @@ impl PullRequestView {
         cx.notify();
     }
 
-    /// Asks the host one read of the pull request on view and hands the answer to `land`.
     pub(super) fn read<T: 'static>(
         &mut self,
         read: PullRequestRead,
@@ -439,7 +386,6 @@ impl PullRequestView {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                // Freshness counts from when this window got the answer.
                 let at = crate::time::now_secs(cx);
                 let result = result.map(|(data, fresh_for)| (data, at.saturating_add(fresh_for)));
                 if let Some(page) = this.pages.get_mut(&(session, key)) {
@@ -512,7 +458,6 @@ impl PullRequestView {
                         let Some(files) = page.files.data.as_mut() else {
                             return;
                         };
-                        // A page of another head is no continuation of this one.
                         if more.head != files.head {
                             page.files.expires_at = 0;
                             return;
@@ -548,7 +493,6 @@ impl PullRequestView {
                             .as_ref()
                             .is_some_and(|held| held.account != conversation.account);
                         if account_changed {
-                            // What the previous account read is its own: read it all again.
                             page.files = Read::default();
                             page.files_view = FilesView::default();
                             page.viewed = Read::default();
@@ -583,7 +527,6 @@ impl PullRequestView {
                         page.viewed.error = None;
                         page.viewed.loaded_at = at;
                         page.viewed.data = Some(viewed);
-                        // The host's answer now carries every mark already sent.
                         page.viewed_marks
                             .retain(|path, _| page.viewed_batch.contains_key(path));
                     }
@@ -618,7 +561,6 @@ impl PullRequestView {
                         page.action_state.error = None;
                         page.action_state.loaded_at = at;
                         page.action_state.data = Some(state);
-                        // GitHub's state as it now is answers a write that went unanswered.
                         page.writes.waiting = false;
                     }
                     Err(error) => page.action_state.error = Some(error),
@@ -627,16 +569,12 @@ impl PullRequestView {
         );
     }
 
-    /// Whether a lifecycle write to the pull request is in flight, or went unanswered and
-    /// GitHub has not been read since; the detail and the list rows wait alike.
     pub(super) fn lifecycle_busy(&self, session: &str, key: &PullRequestKey) -> bool {
         self.pages
             .get(&(session.to_owned(), key.clone()))
             .is_some_and(|page| page.writes.waiting || page.writes.busy.contains(LIFECYCLE))
     }
 
-    /// Where a lifecycle action goes; its answer has the view read what it may have changed.
-    /// `shown` carries what the detail has read of it; a list row offers from its link alone.
     pub(super) fn lifecycle_target(
         &self,
         session: &str,
@@ -679,7 +617,6 @@ impl PullRequestView {
                 }
                 if *result == tcode_protocol::PullRequestActionResult::Uncertain {
                     page.writes.waiting = true;
-                    // The detail reads it when shown; a row's pull request is read here.
                     if view.current.as_ref() != Some(&current) {
                         view.read_action_state_of(current.clone(), cx);
                     }
@@ -690,7 +627,6 @@ impl PullRequestView {
         Some(target)
     }
 
-    /// The target of the pull request on view.
     fn shown_target(&self, cx: &mut Context<Self>) -> Option<super::lifecycle::Target> {
         let (session, key) = self.current.as_ref()?;
         self.lifecycle_target(session, key, true, cx)
@@ -726,7 +662,6 @@ impl PullRequestView {
         cx.notify();
     }
 
-    /// Starts the reads the visible view needs, and wakes when the soonest of them expires.
     fn ensure_reads(&mut self, cx: &mut Context<Self>) {
         let tab = self.tab(cx);
         let Some(key) = self.current.as_ref().map(|(_, key)| key.clone()) else {
@@ -751,7 +686,6 @@ impl PullRequestView {
             page.viewed.expires_at,
         );
         if conversation_due && page.conversation.data.is_some() {
-            // Media that failed is asked again along with the conversation that names it.
             crate::store::retry_failed_pull_request_media(&key, cx);
         }
         let mut expiries = vec![conversation_expires];
@@ -769,7 +703,6 @@ impl PullRequestView {
                 if files_due {
                     self.read_files(cx);
                 }
-                // The review threads drawn on the diff come with the conversation.
                 if conversation_due {
                     self.read_conversation(cx);
                 }
@@ -799,8 +732,6 @@ impl PullRequestView {
         }
     }
 
-    /// A manual refresh: the host drops what it holds about the pull request and the visible
-    /// view reads again from the start.
     pub(super) fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((session, key)) = self.current.clone() else {
             return;
@@ -901,7 +832,6 @@ impl PullRequestView {
             layer.map(|layer| layer.state),
         );
         let (glyph, color, state_label) = appearance(badge, cx);
-        // Keyed by the pull request, so another one's page does not glide from this one's.
         let id = |part: &str| {
             gpui::ElementId::from(SharedString::from(format!(
                 "pr-detail-{}-{}-{part}",
@@ -959,7 +889,6 @@ impl PullRequestView {
                         h_flex()
                             .gap_1()
                             .items_center()
-                            // The conversation names the avatar the host may read for this author.
                             .child(self.avatar(
                                 &author.login,
                                 self.author_avatar(&author.login).as_deref(),
@@ -980,7 +909,6 @@ impl PullRequestView {
                             .max_w(px(320.))
                             .overflow_hidden()
                             .font_family(cx.theme().mono_font_family.clone())
-                            // gpui-base has no middle truncation; the tooltip holds the full pair.
                             .child(crate::widgets::fade_text(format!("{base} ← {head}")))
                             .with_tooltip(move |_, _| {
                                 Tooltip::new(
@@ -1017,7 +945,6 @@ impl PullRequestView {
             .items_center()
             .text_secondary(compact, cx)
             .text_color(cx.theme().foreground);
-        // Whether any chip is present, rather than leaving: the row folds as its last one fades.
         let mut has_chip = false;
         let mut drawn = false;
         let open = snapshot
@@ -1158,7 +1085,6 @@ impl PullRequestView {
             let action = self.page().and_then(|page| page.action_state.data.clone());
             (offer, target, action)
         });
-        // The map's selector leaves with the stack it maps, so a leaving one is empty.
         if let Some(shown) = crate::motion::shown(
             id("stack-map"),
             selector.is_some().then_some(()),
@@ -1238,7 +1164,6 @@ impl PullRequestView {
             )
             .child(line_two)
             .when_some(chip_row.filter(|_| drawn), |header, chip_row| {
-                // The row grows open with its first chip and folds with its last.
                 header.child(chip_row.fold(if compact {
                     h_flex()
                         .id("pr-detail-chips")
@@ -1265,8 +1190,6 @@ impl PullRequestView {
             .into_any_element()
     }
 
-    /// How far the head is behind its base, and the updates the account may make from it. Not on
-    /// a stack layer, whose layers move together, nor while it conflicts.
     fn behind(
         &self,
         key: &PullRequestKey,
@@ -1359,12 +1282,10 @@ impl PullRequestView {
                 })
                 .touch(compact)
                 .into_any_element(),
-            // News, not an offer, for an account that may not update the branch.
             None => chip.tooltip(tooltip).into_any_element(),
         }
     }
 
-    /// The title, its edit affordance (`pr-title-edit`) and the title editor.
     fn title_line(
         &self,
         title: String,
@@ -1388,7 +1309,6 @@ impl PullRequestView {
                 .and_then(|page| page.conversation.data.as_ref())
                 .is_some_and(|conversation| conversation.permissions.update);
         let editing = self.writes().and_then(|writes| writes.title.as_ref());
-        // The editor and the title cross-fade where they stand.
         let editor = self.motion.transition(
             SharedString::from(id("title-editing").to_string()),
             if editing.is_some() && !compact {
@@ -1455,7 +1375,6 @@ impl PullRequestView {
                 )
                 .into_any_element();
         }
-        // The first sync cross-fades the title over the branch that stood for it.
         let text = div()
             .flex_1()
             .min_w_0()
@@ -1481,7 +1400,6 @@ impl PullRequestView {
             return text.into_any_element();
         }
         let hovered = window.use_keyed_state(id("title-hovered"), cx, |_, _| false);
-        // A phone starts the edit from the ⋯ menu; the sheet needs no trigger.
         let affordance = if compact {
             self.title_sheet(cx)
         } else {
@@ -1509,7 +1427,6 @@ impl PullRequestView {
                 )
                 .into_any_element()
         };
-        // Hover is held as state, rather than a hover style, so the pencil can fade.
         h_flex()
             .id("pr-header-title")
             .flex_1()
@@ -1529,7 +1446,6 @@ impl PullRequestView {
             .into_any_element()
     }
 
-    /// The phone's title editor.
     fn title_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity();
         crate::widgets::Popover::new("pr-title-sheet")
@@ -1622,7 +1538,6 @@ impl PullRequestView {
         cx.notify();
     }
 
-    /// Sends the title alone; the description is left out, so GitHub keeps it.
     fn save_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(title) = self
             .writes()
@@ -1652,7 +1567,6 @@ impl PullRequestView {
         );
     }
 
-    /// The menu of the row this pull request was opened from.
     fn menu(&self, cx: &mut Context<Self>) -> Option<super::RowMenu> {
         let offer = (!self.read_only(cx))
             .then(|| self.shown_target(cx).map(|target| target.offer))
@@ -1740,8 +1654,6 @@ impl PullRequestView {
         .into_any_element()
     }
 
-    /// The header's primary action (`pr-primary-action`): one, by the rank, from the host's
-    /// action state.
     fn primary(
         &self,
         compact: bool,
@@ -1763,7 +1675,6 @@ impl PullRequestView {
         let id = |part: &str| {
             gpui::ElementId::from(SharedString::from(format!("pr-primary-{number}-{part}")))
         };
-        // The target outlives the action it offered, so a leaving action is drawn from it.
         let target = self.shown_target(cx);
         let kept = crate::motion::shown(
             id("shown"),
@@ -1773,7 +1684,6 @@ impl PullRequestView {
             cx,
         )?;
         let action = match target {
-            // A new action, or a status in its place, cross-fades over the one it follows.
             Some(target) => crate::motion::cross_fade(
                 id("kind"),
                 kept.value,
@@ -1786,8 +1696,6 @@ impl PullRequestView {
             ),
             None => div().into_any_element(),
         };
-        // On a phone the action is a row of its own under the header, which folds in and out
-        // so what is below moves with it.
         Some(if compact {
             kept.fold(
                 div()
@@ -1869,7 +1777,6 @@ impl PullRequestView {
         .into_any_element()
     }
 
-    /// The phone nav bar's trailing actions: refresh and the row menu.
     pub fn nav_actions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let refreshing = self.page().is_some_and(|page| page.refreshing);
         let mut actions = vec![self.refresh_button(refreshing, true, cx)];
@@ -1882,8 +1789,6 @@ impl PullRequestView {
                     .page()
                     .and_then(|page| page.conversation.data.as_ref())
                     .is_some_and(|conversation| conversation.permissions.update);
-            // The nav bar is a sibling of this view, so its menu needs the
-            // view's action handlers on its own dispatch chain.
             actions.push(
                 div()
                     .on_action(cx.listener(Self::change_link))
@@ -2032,8 +1937,6 @@ impl PullRequestView {
                 .items(segments),
         );
         if compact {
-            // A touch segmented track is taller than a touch bar, so this row takes its content's
-            // height at the page inset.
             let spacing = &cx.theme().tokens.spacing;
             h_flex()
                 .flex_none()
@@ -2052,7 +1955,6 @@ impl PullRequestView {
         }
     }
 
-    /// Host conditions above the switch: a credential to connect, a rate limit, an unlink.
     fn notices(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut notices = Vec::new();
         let errors = self.page().map(|page| {
@@ -2077,7 +1979,6 @@ impl PullRequestView {
             .as_ref()
             .map(|(_, key)| key.number)
             .unwrap_or_default();
-        // Each notice comes and goes on its own, drawn from what it last said while it leaves.
         let kept = |part: &str, text: Option<String>, window: &mut Window, cx: &mut App| {
             crate::motion::shown(
                 SharedString::from(format!("pr-detail-{number}-notice-{part}")),
@@ -2199,7 +2100,6 @@ impl PullRequestView {
                 cx,
             ));
         }
-        // A refresh that failed while content stays on screen.
         let stale = self.page().and_then(|page| {
             let files = page
                 .files
@@ -2241,8 +2141,6 @@ impl PullRequestView {
         notices
     }
 
-    /// A body cross-fading over the skeleton drawn while it was read, keyed by `part` and the
-    /// pull request; `body` is the skeleton itself while `loading`.
     pub(super) fn settle_body(
         &self,
         part: &str,
@@ -2281,7 +2179,6 @@ impl PullRequestView {
         fade.render(layers).flex_1().min_h_0().into_any_element()
     }
 
-    /// The body when nothing could be read at all.
     pub(super) fn failure(
         &self,
         error: &ProtocolError,
@@ -2396,7 +2293,6 @@ impl Render for PullRequestView {
             .as_ref()
             .map(|(_, key)| key.number)
             .unwrap_or_default();
-        // Files and Conversation cross-fade, each in its own layer; the leaving one is inert.
         let fade = crate::motion::CrossFade::new(
             SharedString::from(format!("pr-detail-{number}-tab")),
             usize::from(tab == Tab::Conversation),
@@ -2417,7 +2313,6 @@ impl Render for PullRequestView {
                 column(self.render_conversation(window, cx)).into_any_element(),
             ));
         }
-        // Another pull request, a stack layer chosen from the map, fades in in this one's place.
         let page = self
             .motion
             .entered("page", key_id(self.current.as_ref()), CHANGE, window, cx);

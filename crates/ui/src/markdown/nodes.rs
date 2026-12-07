@@ -1,8 +1,3 @@
-//! Markdown render IR.
-//!
-//! Selection storage is adapted from gpui-component's Apache-2.0 text node
-//! implementation; parsing and the node shapes themselves are tcode-owned.
-
 use std::{
     ops::Range,
     sync::{Arc, Mutex, OnceLock, Weak},
@@ -12,10 +7,6 @@ use gpui::{SharedString, SharedUri};
 
 use super::inline::InlineState;
 
-/// A place in a document's text: the segment at render `path` (a paragraph,
-/// heading, table cell or code block), the `line` of a code block, and the
-/// byte `offset` in that segment. Paths number children as the renderer
-/// does, so ordering positions orders them as the document reads.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct TextPosition {
     pub(crate) path: Vec<u32>,
@@ -54,7 +45,6 @@ pub(crate) enum BlockNode {
     List {
         children: Vec<BlockNode>,
         ordered: bool,
-        /// First item number of an ordered list (CommonMark `start`).
         start: u32,
     },
     ListItem {
@@ -140,8 +130,6 @@ impl BlockNode {
         self.walk_segments(&mut Vec::new(), f);
     }
 
-    /// Every code block of this block where it is root block `ix`, with its
-    /// render path (`root-3-1`).
     pub(super) fn for_each_code_block_at(&self, ix: usize, f: &mut dyn FnMut(String, &CodeBlock)) {
         fn walk(node: &BlockNode, path: &mut String, f: &mut dyn FnMut(String, &CodeBlock)) {
             match node {
@@ -163,7 +151,6 @@ impl BlockNode {
         walk(self, &mut format!("root-{ix}"), f);
     }
 
-    /// [`Self::for_each_segment`] of this block where it is root block `ix`.
     pub(super) fn for_each_segment_at(&self, ix: usize, f: &mut SegmentVisitor<'_>) {
         self.walk_segments(&mut vec![ix as u32], f);
     }
@@ -204,7 +191,6 @@ impl BlockNode {
         }
     }
 
-    /// The text of the segment at `path` and `line`.
     pub(crate) fn segment_text(&self, path: &[u32], line: u32) -> Option<String> {
         let mut found = None;
         self.for_each_segment(&mut |at, at_line, text, _| {
@@ -288,11 +274,8 @@ impl BlockNode {
     }
 }
 
-/// Called with each segment's render path, line, text and kind.
 pub(crate) type SegmentVisitor<'a> = dyn FnMut(&[u32], u32, &str, SegmentKind) + 'a;
 
-/// What kind of text a segment is, which decides how a copy joins it to its
-/// neighbours.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SegmentKind {
     Prose,
@@ -465,8 +448,6 @@ pub(crate) struct CodeBlock {
     /// is open; so is one its source never closed, which runs to the end of
     /// its container.
     pub(crate) closed: bool,
-    /// The source stops inside the code's last line, which is still being
-    /// written; the code ends with a newline all the same.
     pub(crate) open_line: bool,
     pub(super) prepared: Arc<OnceLock<PreparedCode>>,
 }
@@ -483,10 +464,8 @@ pub(super) struct PreparedCode {
     pub(super) highlights: Mutex<Option<(crate::highlight::HighlightTheme, HeldHighlights)>>,
 }
 
-/// A code block's highlighting, as the block keeps it.
 #[derive(Debug)]
 pub(super) enum HeldHighlights {
-    /// In the shared cache, which bounds how long it lives.
     Shared(Weak<CodeHighlightRuns>),
     /// The block's own: resumed from the code it extends. Every version of a
     /// block streaming in is one, and no other text shares any of them;

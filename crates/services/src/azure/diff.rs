@@ -1,28 +1,19 @@
-//! A pull request's changed files as Azure DevOps lists them for an iteration, and each file's
-//! hunks, built from its text at both commits: Azure serves no patch of its own.
-
 use serde_json::Value;
 use tcode_protocol::{PullRequestFile, PullRequestFileText, PullRequestPatch};
 
-/// One changed file of an iteration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Change {
     pub(super) path: String,
     pub(super) previous_path: Option<String>,
     pub(super) kind: agent::FileChangeKind,
-    /// The file's blob at the head; `None` for a deleted file.
     pub(super) object: Option<String>,
-    /// Azure's id for the file across the pull request's pushes, which a thread on its lines
-    /// names.
     pub(super) tracking: Option<u64>,
 }
 
-/// Azure writes paths from the repository root with a leading slash.
 fn relative(path: &str) -> String {
     path.trim_start_matches('/').to_owned()
 }
 
-/// An iteration's change entry, `None` for a folder.
 pub(super) fn change(entry: &Value) -> Option<Change> {
     let item = &entry["item"];
     if item["isFolder"].as_bool() == Some(true) || item["gitObjectType"].as_str() == Some("tree") {
@@ -56,8 +47,6 @@ pub(super) fn change(entry: &Value) -> Option<Change> {
     })
 }
 
-/// The file with its hunks between `old` and `new`, its text at the two commits; `None` on a
-/// side the change does not have.
 pub(super) fn file(
     change: &Change,
     old: Option<PullRequestFileText>,
@@ -89,7 +78,6 @@ pub(super) fn file(
     }
 }
 
-/// Lines of context around each change, as git writes them.
 const CONTEXT: u32 = 3;
 
 /// Unified hunks with three lines of context, as git writes them, and the lines added and
@@ -109,7 +97,6 @@ fn hunks(old: &str, new: &str) -> (PullRequestPatch, u64, u64) {
         deletions += u64::from(change.before.end - change.before.start);
         additions += u64::from(change.after.end - change.after.start);
     }
-    // Changes whose context would touch or overlap go in one hunk.
     let mut groups: Vec<Vec<&imara_diff::Hunk>> = Vec::new();
     for change in &changes {
         match groups.last_mut() {
@@ -172,7 +159,6 @@ fn hunks(old: &str, new: &str) -> (PullRequestPatch, u64, u64) {
 mod tests {
     use super::*;
 
-    /// The hunks, and the lines added and removed, that `git diff` writes between the texts.
     fn git_diff(old: &str, new: &str) -> (String, u64, u64) {
         let dir = std::env::temp_dir().join(format!("tcode-azure-diff-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -213,8 +199,6 @@ mod tests {
         (hunks.clone(), count('+'), count('-'))
     }
 
-    /// Azure serves no patch, so a file's hunks are built from its two texts; they are the ones
-    /// git writes, with three lines of context, near the top of a file as anywhere else.
     #[test]
     fn hunks_are_the_ones_git_writes() {
         let lines = |count: usize| {
@@ -258,10 +242,6 @@ mod tests {
         }
     }
 
-    /// An iteration's change entries as Azure lists them (shape: Azure DevOps REST 7.1, "Pull
-    /// Request Iteration Changes - Get": `changeEntries` of GitPullRequestChange with
-    /// `changeTrackingId`, `changeType`, `item.objectId`, `item.path` from the root, and
-    /// `originalPath` for a renamed item; content invented).
     #[test]
     fn change_entries_read_as_azure_lists_them() {
         let page = serde_json::json!({ "changeEntries": [

@@ -32,9 +32,6 @@ use super::{Curve, owned::Owned};
 #[derive(Clone)]
 pub(crate) struct ListHover {
     hover: Rc<RefCell<Hover>>,
-    /// The scene of the list's surface: a new one's items, whose keys may
-    /// match the last one's, start with no reveal moving. The pointer gives
-    /// the hover to an item again as it next comes onto one.
     scene: super::InScene,
 }
 
@@ -44,14 +41,10 @@ struct Hover {
     /// hands those parts the same handler, and the item stays hovered while
     /// the pointer is over any of them, whichever order they hear it in.
     hovered: Option<(SharedString, usize)>,
-    /// The items kept in with the pointer gone, each for as long as its
-    /// [`HoverHold`] lives.
     held: Vec<(SharedString, Weak<()>)>,
-    /// The reveals on their way in or out, by item, their glides in `fades`.
     fading: HashSet<SharedString>,
     fades: Owned,
     curve: Curve,
-    /// The views that drew the list's items since the hover last moved.
     drawn_by: Vec<EntityId>,
 }
 
@@ -62,7 +55,6 @@ impl Hover {
             .any(|(held, hold)| held == item && hold.strong_count() > 0)
     }
 
-    /// Whether `item`'s reveal is in or on its way there.
     fn is_shown(&self, item: &str) -> bool {
         self.is_held(item) || self.hovered.as_ref().is_some_and(|(held, _)| held == item)
     }
@@ -102,8 +94,6 @@ impl Hover {
 pub(crate) struct HoverHold(#[allow(dead_code, reason = "held for its drop")] Rc<()>);
 
 impl ListHover {
-    /// The hover of one list, nothing hovered, its reveals moving along
-    /// `curve`.
     pub(crate) fn new(curve: impl Into<Curve>) -> Self {
         Self {
             hover: Rc::new(RefCell::new(Hover {
@@ -118,13 +108,11 @@ impl ListHover {
         }
     }
 
-    /// The list's hover in `epoch`'s scene.
     pub(crate) fn in_scene(mut self, epoch: &super::Epoch) -> Self {
         self.scene = super::InScene::new(epoch);
         self
     }
 
-    /// The hover, the last scene's forgotten.
     fn hover(&self) -> std::cell::RefMut<'_, Hover> {
         let mut hover = self.hover.borrow_mut();
         if self.scene.entered() {
@@ -136,7 +124,6 @@ impl ListHover {
         hover
     }
 
-    /// The item kept hovered, or else the one the pointer is over.
     pub(crate) fn hovered(&self) -> Option<SharedString> {
         let hover = self.hover();
         hover
@@ -197,17 +184,12 @@ impl ListHover {
             hover.release(now);
             for (item, from) in [(previous, 1f32), (next, 0.)] {
                 let Some(item) = item else { continue };
-                // A reveal at rest starts its glide from where it rests; one
-                // still moving turns from where it is. A held one stays.
                 if !hover.is_held(&item) {
                     hover.fade(item, from, now);
                 }
             }
             std::mem::take(&mut hover.drawn_by)
         };
-        // Nothing an entity holds changed, so the views that drew the list
-        // are drawn again, each noting itself as it does. A window refresh
-        // would draw every view of the window from scratch.
         if drawn_by.is_empty() {
             window.refresh();
         }
@@ -229,8 +211,6 @@ impl ListHover {
         HoverHold(hold)
     }
 
-    /// How far `item`'s hover reveal is in, from 0 to 1, keeping frames
-    /// coming while it moves.
     pub(crate) fn reveal(&self, item: &str, window: &mut Window, cx: &App) -> f32 {
         let mut hover = self.hover();
         hover.drawn_in(window);
@@ -266,11 +246,6 @@ impl ListHover {
             .on_hover(self.on_hover(item))
     }
 
-    /// The hover fill of `item`, for the first child of its frame, under the
-    /// item's content: `fill` [blended](super::blend) in at the item's
-    /// reveal, rounded by `radius`, over its [`Self::hitbox`], so the item's
-    /// own `on_hover` stays the caller's. [`super::hover_layer`] for an item
-    /// of a list: the fill holds no state of its own.
     pub(crate) fn layer(
         &self,
         item: impl Into<SharedString>,

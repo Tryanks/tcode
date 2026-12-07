@@ -3,7 +3,6 @@ use super::*;
 use tcode_protocol::TurnDue;
 
 impl AppState {
-    /// Submit a user turn. Starts the provider lazily if needed.
     pub fn send_turn(
         &mut self,
         target_id: &str,
@@ -65,18 +64,12 @@ impl AppState {
                 && matches!(active.draft_workspace, WorkspaceMode::NewWorktree { .. }));
         self.reactivate_session(target_id, cx);
         if should_start {
-            // Starting now keeps the in-memory session parkable/resident across
-            // navigation. Eligibility prevents the future turn from being sent
-            // when provider startup completes.
             self.ensure_started(target_id, cx);
         }
         self.clear_consumed_draft_context(target_id, cx);
         self.reschedule_scheduled_wake(cx);
     }
 
-    /// Replace the detached scheduler wake with one for the earliest deadline
-    /// across active and parked sessions. The generation check makes every
-    /// superseded timer harmless without needing cancellation support.
     pub(super) fn reschedule_scheduled_wake(&mut self, cx: &mut HostCx) {
         self.scheduler_generation = self.scheduler_generation.wrapping_add(1);
         let generation = self.scheduler_generation;
@@ -206,8 +199,6 @@ impl AppState {
         cx: &mut HostCx,
     ) {
         let relay_pending = self.relay_confirmation(target_id).is_some();
-        // A draft in worktree mode creates its worktree in the
-        // background on first send, then re-enters send_turn once ready.
         if let Some(active) = self.resident(target_id)
             && active.draft
             && !active.preparing_worktree
@@ -217,8 +208,6 @@ impl AppState {
             return;
         }
 
-        // The first send on a draft materializes it into a real (persisted)
-        // session so the sidebar row appears; the provider then starts below.
         self.commit_draft(target_id, cx);
         self.reactivate_session(target_id, cx);
         self.resume_pull_request_watches(target_id, cx);
@@ -260,7 +249,6 @@ impl AppState {
         }
 
         let model_changed = active.model_changed_while_live();
-        // A restart would drop the rewind's answer or running native subagents.
         let restart_deferred =
             active.settings_restart_deferred() || native_subagents_running || rewinding;
         if active.restart_required() {
@@ -294,8 +282,6 @@ impl AppState {
         }
     }
 
-    /// Queue a turn the host or a child wrote for this thread behind any running turn, loading
-    /// and starting its provider in the background when the thread is not resident.
     pub(super) fn queue_automatic_turn(
         &mut self,
         id: &str,
@@ -306,8 +292,6 @@ impl AppState {
             let session = self.resident_mut(id).unwrap();
             push(session);
 
-            // Match ordinary sends when a launch-time selection changed while
-            // the provider was live.
             if session.restart_required() && !session.settings_restart_deferred() {
                 session.restart_to_idle();
             }
@@ -352,8 +336,6 @@ impl AppState {
         }
     }
 
-    /// The name a thread's Harness goes by in what the user reads: an ACP
-    /// agent's own, else the product's with its account.
     pub(super) fn thread_harness_name(&self, session_id: &str) -> String {
         let Some(meta) = self.find_meta(session_id) else {
             return "Harness".to_string();
@@ -442,9 +424,6 @@ impl AppState {
             return;
         };
         active.shutdown_to_idle();
-        // The session stays where its harness keeps it, and the handoff names it: in the
-        // home of the account it was still to be carried from, when the thread had
-        // switched accounts. A fork not started yet holds its source's session.
         let home = match &active.meta.session_transfer_from {
             Some(home) => (!Settings::is_builtin_profile_id(home)).then(|| home.clone()),
             None => pending.from_profile.clone(),
@@ -480,8 +459,6 @@ impl AppState {
             message.space = cx.space.clone();
             message.origin = cx.origin.unwrap_or(message.origin);
         }
-        // The message that confirms the relay carries it, so it goes ahead of
-        // the messages the relay held, which follow it.
         if let Some(mut message) = active.queue.pop() {
             message.relay_transcript = Some(transcript);
             active.queue.insert(0, message);
@@ -493,11 +470,6 @@ impl AppState {
         }
     }
 
-    /// Record the handoff that gives a fresh provider session the conversation so far,
-    /// opening the turn of `text`, the message it travels with, and return the transcript
-    /// that message carries to the provider. `from` is the backend the native history
-    /// belongs to; a move to another directory ([`Self::move_session`]) is a relay too,
-    /// from the same backend, and the event names the directory it left.
     fn record_relay(
         &mut self,
         target_id: &str,
@@ -555,11 +527,6 @@ impl AppState {
             .or_else(|| self.resident(id).map(|active| &active.timeline))
     }
 
-    /// Give the first turn of a fresh provider session the conversation so far, when the
-    /// thread moved or its native session could not be carried to its new account; a
-    /// thread with nothing worth handing over just starts over there. The handoff is
-    /// made from the thread's log, so while the log is still being read this returns
-    /// false and the message waits; [`Self::finish_hydration`] sends it.
     fn hand_off_conversation(&mut self, target_id: &str, cx: &mut HostCx) -> bool {
         if self
             .resident(target_id)
@@ -572,8 +539,6 @@ impl AppState {
             self.hydrate_log(target_id, None, cx);
             return false;
         }
-        // The turn a provider that died left open is closed first, since closing it
-        // dispatches the next message, which then carries the handoff itself.
         self.close_abandoned_turn(target_id, cx);
         let Some(active) = self.resident(target_id) else {
             return true;
@@ -678,7 +643,6 @@ impl AppState {
         cx: &mut HostCx,
     ) -> Result<bool, ()> {
         self.refresh_policy_holds(target_id);
-        // A stop pressed while the provider was getting ready ends once it is.
         if let Some(active) = self.resident_mut(target_id).filter(|active| {
             active.interrupt_requested
                 && !active.turn_in_flight
@@ -697,8 +661,6 @@ impl AppState {
         {
             return Ok(false);
         }
-        // A message sent while a rewind is made goes to the conversation the
-        // rewind leaves.
         if active.turn_in_flight
             || !matches!(active.runtime, Runtime::Live(_))
             || self.rewind_requests.contains_key(&active.meta.id)
@@ -759,8 +721,6 @@ impl AppState {
         self.maybe_generate_title(session_id, &message.text, &message.attachments, cx);
     }
 
-    /// A parked session finished a turn: keep working through its queue, then
-    /// retain its provider for the bounded resident-idle grace period.
     pub(super) fn on_background_turn_completed(&mut self, session_id: &str, cx: &mut HostCx) {
         let native_subagents_running = self.has_running_native_subagents(session_id);
         let Some(parked) = self.residents.parked.get_mut(session_id) else {
@@ -798,16 +758,11 @@ impl AppState {
             Ok(true) => {}
             Ok(false) => {}
             Err(()) => {
-                // The process is gone; the queue (with its unsent text)
-                // survives for the user to find when they reopen the thread.
                 log::warn!("parked session {session_id}: dispatch failed (process gone)");
             }
         }
     }
 
-    /// Append a user message to the session transcript. Providers don't echo
-    /// user input, so we record it as a synthetic canonical event and replay
-    /// renders it identically.
     pub(super) fn record_user_message(
         &mut self,
         session_id: &str,
@@ -903,8 +858,6 @@ impl AppState {
             return;
         }
         match active.route(true) {
-            // Nothing is running, so there is nothing to steer into: an ordinary
-            // send is exactly the right thing.
             SendRouting::Send | SendRouting::Queue => {
                 self.send_turn_assembled(target_id, text, attachments, cx)
             }
@@ -995,8 +948,6 @@ impl AppState {
         }
     }
 
-    /// Queue strip: convert an already-queued message into a steering message —
-    /// pull it out of the queue and inject it into the running turn.
     pub fn steer_queued(&mut self, target_id: &str, id: u64, cx: &mut HostCx) {
         // A message its space is holding must not reach the running turn
         // either.
@@ -1030,7 +981,6 @@ impl AppState {
     /// so nothing needs undoing. A submitted entry cannot be removed until its
     /// correlated provider acknowledgement commits it.
     pub fn drop_queued(&mut self, target_id: &str, id: u64, cx: &mut HostCx) {
-        // A report the user drops is not sent again by the next start.
         if let Some(message) = self
             .resident_mut(target_id)
             .and_then(|active| active.take_queued(id))
@@ -1158,8 +1108,6 @@ impl AppState {
         Ok(Vec::new())
     }
 
-    /// Kill the thread's provider process, for a harness that stops answering:
-    /// its running turn ends where it is and the next message starts it again.
     pub fn force_terminate(
         &mut self,
         target_id: &str,
@@ -1180,8 +1128,6 @@ impl AppState {
         Ok(())
     }
 
-    /// A command the running turn starts while a steer still waits on the
-    /// turn holds that steer back just as one already running does.
     pub(super) fn background_command_under_steer(&mut self, session_id: &str, item: &ThreadItem) {
         let started_command = item.parent_item_id.is_none()
             && matches!(
@@ -1253,7 +1199,6 @@ impl AppState {
         }
     }
 
-    /// Move the thread's running call `item_id` into the background.
     pub fn move_to_background(
         &mut self,
         target_id: &str,
@@ -1279,7 +1224,6 @@ impl AppState {
         commands.try_send(SessionCommand::MoveToBackground { item_id })
     }
 
-    /// Stop one piece of the thread's background work, or all of it with `None`.
     pub fn stop_background_task(
         &mut self,
         target_id: &str,
@@ -1312,9 +1256,6 @@ impl AppState {
         Ok(())
     }
 
-    /// Compaction is the provider's own turn: it is not started over one that
-    /// is already running or still being delivered. An idle provider is started
-    /// first and compacts once it is live.
     pub fn compact_context(
         &mut self,
         target_id: &str,
@@ -1334,10 +1275,6 @@ impl AppState {
         Ok(())
     }
 
-    /// A goal change ([`SessionCommand::SetGoal`] or
-    /// [`SessionCommand::ClearGoal`]). A harness whose change is a turn of its
-    /// own is held to the same rule as compaction; an idle provider is started
-    /// first and takes the change once it is live.
     pub fn change_goal(
         &mut self,
         target_id: &str,

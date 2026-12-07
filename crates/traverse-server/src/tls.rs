@@ -1,5 +1,3 @@
-//! TLS for the relay listener and, through the same `rustls::ServerConfig`,
-//! the QUIC address-discovery socket.
 use std::{io, path::PathBuf, sync::Arc};
 
 use futures_lite::StreamExt as _;
@@ -34,7 +32,6 @@ impl Drop for Tls {
 }
 
 impl Tls {
-    /// `None` when `tls.mode = "off"`.
     pub async fn load(config: &Config) -> io::Result<Option<Self>> {
         let provider = iroh_relay::tls::default_provider();
         let builder = rustls::ServerConfig::builder_with_provider(provider.clone())
@@ -114,7 +111,6 @@ impl Tls {
         Ok(Some(tls))
     }
 
-    /// `None` for a completed TLS-ALPN-01 validation connection.
     pub async fn accept(&self, stream: TcpStream) -> io::Result<Option<TlsStream<TcpStream>>> {
         match &self.acceptor {
             Acceptor::Manual(acceptor) => acceptor.accept(stream).await.map(Some),

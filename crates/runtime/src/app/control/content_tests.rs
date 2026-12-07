@@ -43,7 +43,6 @@ impl StoredThread {
         store.apply(&rows).unwrap();
     }
 
-    /// One turn; returns the positions of its user message and the assistant's reply.
     fn turn(&mut self, n: usize, prompt: &str, reply: &str) -> (u64, u64) {
         let user = self.record(item(&format!("u{n}"), user_message(prompt)));
         self.record(AgentEvent::TurnStarted {
@@ -98,7 +97,6 @@ fn turn_completed(n: usize) -> AgentEvent {
     }
 }
 
-/// A host started over a store that already holds `threads`.
 fn host(store: &TestStore, threads: Vec<&mut StoredThread>) -> (TestAppContext, TestEntity) {
     for thread in threads {
         thread.save(store);
@@ -109,7 +107,6 @@ fn host(store: &TestStore, threads: Vec<&mut StoredThread>) -> (TestAppContext, 
     (cx, state)
 }
 
-/// One `tcode_control` call from `caller`, `{tool, params}` as the model sends it.
 fn call(
     state: &TestEntity,
     cx: &mut TestAppContext,
@@ -130,7 +127,6 @@ fn call(
     cx.run_until_recv(&answer)
 }
 
-/// The quoted body of a fenced text.
 fn unfenced(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
     lines[1..lines.len() - 1].join("\n")
@@ -494,8 +490,6 @@ fn search_in_item_finds_an_error_inside_a_large_output() {
     assert!(!answer.to_string().contains("AKIAIOSFODNN7EXAMPLE"));
 }
 
-/// Reading a thread leaves it as it was in the index a client holds, its activity and its
-/// settled state included, and is not logged as a write.
 #[test]
 fn a_read_leaves_the_target_untouched() {
     let store = TestStore::new("tcode-control-content-scope");

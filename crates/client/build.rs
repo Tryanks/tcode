@@ -52,8 +52,6 @@ fn build_mac_dictation() {
 
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=tcode_dictation");
-    // The Swift objects autolink the runtime, its back-deployment shims and
-    // the frameworks they use; these are where the linker finds them.
     let toolchain = swiftc.parent().unwrap().parent().unwrap();
     println!(
         "cargo:rustc-link-search=native={}",

@@ -1,15 +1,9 @@
-//! Frames for headless window tests, delivered as a display delivers them.
-
 use std::time::Duration;
 
 use gpui::VisualTestContext;
 
-/// The spacing of a display's frames.
 const FRAME: Duration = Duration::from_millis(16);
 
-/// Draws one full frame. A frame that reuses any view keeps every debug
-/// bound of the previous one, so an element no longer painted would still
-/// be found.
 pub(crate) fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| {

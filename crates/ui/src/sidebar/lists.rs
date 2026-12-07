@@ -1,8 +1,6 @@
 use super::*;
 
 impl SessionsSidebar {
-    /// Ask each host for the settled threads the open shelves show: as many
-    /// rows as each shows, which its pages may not reach yet.
     pub(super) fn want_settled(&mut self, cx: &mut Context<Self>) {
         if self.expanded_settled.is_empty() {
             return;
@@ -94,7 +92,6 @@ impl SessionsSidebar {
         lists
     }
 
-    /// Whether the list is over several hosts, each in its own section.
     pub(super) fn sectioned(&self) -> bool {
         self.hosts.len() > 1
     }
@@ -106,7 +103,6 @@ impl SessionsSidebar {
             .any(|host| host.store.read(cx).scope().is_full())
     }
 
-    /// The store of `host`, while the sidebar lists it.
     pub(super) fn store_of(&self, host: &HostKey) -> Option<Entity<WorkspaceStore>> {
         self.hosts
             .iter()
@@ -114,12 +110,10 @@ impl SessionsSidebar {
             .map(|listed| listed.store.clone())
     }
 
-    /// `id` of `host`, as [`named`] names it in this sidebar.
     pub(super) fn name<'a>(&self, host: &HostKey, id: &'a str) -> Cow<'a, str> {
         named(self.hosts.len(), host, id)
     }
 
-    /// The thread [`Self::name`] names `name`.
     pub(super) fn thread_named(&self, name: &str) -> Option<ThreadKey> {
         self.hosts.iter().find_map(|host| {
             let session_id = name.strip_prefix(self.name(&host.key, "").as_ref())?;
@@ -145,7 +139,6 @@ impl SessionsSidebar {
         }
     }
 
-    /// The thread of `host` the window shows.
     pub(super) fn selected_on(&self, host: &HostKey) -> Option<&str> {
         self.last_selected
             .as_ref()
@@ -159,8 +152,6 @@ impl SessionsSidebar {
             .is_some_and(|selected| selected.host == *host && selected.session_id == id)
     }
 
-    /// The rows `scope` shows, as a drag over them would leave them, each
-    /// section of every host's merged into one ([`merged`]).
     pub(super) fn thread_rows<'a>(
         &self,
         lists: &'a [HostLists],
@@ -189,7 +180,6 @@ impl SessionsSidebar {
             active,
             mut settled,
         } = merged(hosts, lists);
-        // A drag out of Settled leaves the host's count one behind its rows.
         let settled_count = settled_count.max(settled.len());
         self.limit_settled_rows(shelf, &mut settled);
         ThreadRows {
@@ -210,9 +200,6 @@ impl SessionsSidebar {
         rows
     }
 
-    /// [`Self::grouped_rows`] with the rows a moving disclosure leaves out of
-    /// the list, at a negative factor. Each host's projects follow the last
-    /// host's, under its heading when there are several.
     pub(super) fn grouped_rows_folding(
         &self,
         lists: &[HostLists],
@@ -328,8 +315,6 @@ impl SessionsSidebar {
         rows
     }
 
-    /// Use the same filters, disclosures and ordering as the rendered list,
-    /// including rows outside the scroll viewport.
     pub(super) fn navigation_threads(&mut self, cx: &mut Context<Self>) -> Vec<ThreadKey> {
         if self.compact(cx) {
             return self
@@ -417,12 +402,10 @@ impl SessionsSidebar {
         self.window_state.read(cx).compact
     }
 
-    /// How far `group`'s hover controls have faded in.
     pub(super) fn hover_progress(&self, group: &str, window: &mut Window, cx: &mut App) -> f32 {
         self.hover.reveal(group, window, cx)
     }
 
-    /// Whether `key`'s rows are in the list: open, or still shutting.
     pub(super) fn fold_shown(&self, key: &str, open: bool) -> bool {
         open || self.fold_progress(key, open) > 0.
     }
@@ -434,9 +417,6 @@ impl SessionsSidebar {
             .unwrap_or(if open { 1. } else { 0. })
     }
 
-    /// Sample every disclosure the list on screen has, so one that opens or
-    /// shuts moves from where it was. Keyed by the list's scope, so a scope
-    /// change that resets them does not animate.
     pub(super) fn sample_folds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let compact = self.compact(cx);
         let layout = DevicePreferences::sidebar_layout(cx);
@@ -503,9 +483,6 @@ impl SessionsSidebar {
             folds.insert(key, progress);
         }
         self.folds = folds;
-        // A new scope puts its disclosures where they rest at once: the list
-        // it brings is replaced as a whole, its rows coming and going as the
-        // list's own (`RowPresence`), not as a disclosure's.
         let rescoped = self.fold_scope.as_deref() != Some(scope.as_str());
         self.folding = moving && !rescoped;
         self.fold_scope = Some(scope);
@@ -514,10 +491,6 @@ impl SessionsSidebar {
         }
     }
 
-    /// A list row inside folds, at `factor` of its height: the row is drawn
-    /// through [`crate::motion::fold`], clipped and fading with the height
-    /// it has. Every row of a list goes through here, so a row keeps its
-    /// element tree as its folds move. `id` names the row, not its index.
     pub(super) fn fold_row(
         &mut self,
         id: impl Into<gpui::ElementId>,
@@ -530,9 +503,6 @@ impl SessionsSidebar {
         crate::motion::fold(id, factor.clamp(0., 1.), row)
     }
 
-    /// Whether the threads are loading on every host: once one host has
-    /// them, the list shows them. A host whose link is down in a list over
-    /// several is not loading: it shows its heading.
     pub(super) fn threads_loading(&self, cx: &App) -> bool {
         let sectioned = self.sectioned();
         self.hosts.iter().all(|host| {
@@ -541,9 +511,6 @@ impl SessionsSidebar {
         })
     }
 
-    /// The list's body: while threads load, the skeleton (or the rows still
-    /// waiting for a connection); once loaded, `loaded`, fading in under the
-    /// skeleton as it fades out.
     pub(super) fn loading_body(
         &mut self,
         loaded: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) -> gpui::AnyElement,
@@ -609,8 +576,6 @@ impl SessionsSidebar {
             .into_any_element()
     }
 
-    /// Track the pointer over `group`'s row, a positioned row that takes
-    /// clicks, for [`Self::hover_progress`].
     pub(super) fn track_hover<R: gpui::ParentElement>(&self, row: R, group: &str) -> R {
         row.child(self.hover.hitbox(group.to_owned()))
     }

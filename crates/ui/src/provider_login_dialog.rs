@@ -1,8 +1,3 @@
-//! Sign in to a profile's native account. The host runs the provider CLI's
-//! own sign-in; this dialog shows where it stands and hands it the code the
-//! sign-in page shows. The page opens on the device showing the dialog, which
-//! need not be the host.
-
 use crate::overlay::{DialogActions, OverlayExt as _};
 use crate::store::{StoreChange, TopicKind, WorkspaceStore};
 use crate::theme::ActiveTheme as _;
@@ -29,7 +24,6 @@ pub(crate) struct ProviderLoginDialog {
     _subscriptions: [Subscription; 2],
 }
 
-/// Start the profile's sign-in on the host and show it.
 pub(crate) fn open(
     store: Entity<WorkspaceStore>,
     provider: ProviderKind,
@@ -43,7 +37,6 @@ pub(crate) fn open(
     show(store, provider, profile_id, window, cx);
 }
 
-/// Show a sign-in the host started on its own.
 pub(crate) fn show(
     store: Entity<WorkspaceStore>,
     provider: ProviderKind,
@@ -150,8 +143,6 @@ impl ProviderLoginDialog {
             .update(cx, |store, _| store.cancel_provider_login(profile_id));
     }
 
-    /// The host's sign-in state, or, once the sign-in ended without signing
-    /// in, a failure with nothing more to say.
     fn shown(&self, cx: &App) -> Shown {
         let Some(snapshot) = self
             .store
@@ -181,7 +172,6 @@ impl ProviderLoginDialog {
 enum Shown {
     Waiting,
     Code(Option<String>),
-    /// The one-time code to enter on the sign-in page.
     Device(Option<String>, String),
     Failed(Option<String>),
 }

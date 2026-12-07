@@ -16,12 +16,8 @@ use gpui_base::motion::Interpolate as _;
 
 use super::{Clock, Colour, Curve, Sampled, child_id, owned::Owned};
 
-/// The id a [`hover_layer`] and the hover it keeps go by, under its item's.
 const LAYER: &str = "hover-layer";
 
-/// The fill of an element `reveal` of the way from `rest`, its fill while
-/// the pointer is away (a highlight, or nothing), to `hover`: mixed over
-/// premultiplied alpha, as every glide of a colour is ([`Colour`]).
 pub(crate) fn blend(rest: Hsla, hover: Hsla, reveal: f32) -> Hsla {
     Colour(rest).interpolate(&Colour(hover), reveal).0
 }
@@ -42,13 +38,9 @@ pub(crate) fn pointer_hover(
     }
 }
 
-/// An element's hover, kept under its id.
 #[derive(Clone, Copy, Default)]
 struct Hover {
-    /// Whether the pointer is over it, as its `on_hover` last heard.
     pointer: bool,
-    /// Whether it keeps its hover fill with the pointer gone
-    /// ([`hold_hover_layer`]).
     held: bool,
 }
 
@@ -56,7 +48,6 @@ fn hover_state(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<Hove
     window.use_keyed_state(child_id(id, "hovered"), cx, |_, _| Hover::default())
 }
 
-/// The element `id`'s hover, and the handler for its `on_hover`.
 fn tracked_hover(
     id: &ElementId,
     window: &mut Window,
@@ -78,9 +69,6 @@ fn tracked_hover(
     (now, on_hover)
 }
 
-/// Whether the pointer is over the element `id`, as its `on_hover` last
-/// heard, and that handler: for an element whose hover moves more than a
-/// fill (a label's colour too), each part gliding to its hovered value.
 pub(crate) fn hovered<I: Into<ElementId>>(
     id: I,
     window: &mut Window,
@@ -100,7 +88,6 @@ pub(crate) fn hovered<I: Into<ElementId>>(
 /// renders. An element with no hover layer of its own (a message, a
 /// terminal) has no hover to keep, and shows nothing.
 pub(crate) fn hold_hover_layer(owner: ElementId, held: bool, window: &mut Window, cx: &mut App) {
-    // gpui-fast keeps what a `RenderOnce` renders under its type's name.
     let layer = ElementId::Name(std::any::type_name::<Sampled>().into());
     let state = window.with_id(owner, |window| {
         window.with_id(layer, |window| hover_state(&LAYER.into(), window, cx))
@@ -108,9 +95,6 @@ pub(crate) fn hold_hover_layer(owner: ElementId, held: bool, window: &mut Window
     state.update(cx, |hover, _| hover.held = held);
 }
 
-/// A hover fill gliding along `curve` on `clock`: the fill to paint now,
-/// from `rest` to `hover` (a change of `rest` glides too), and the handler
-/// for the element's `on_hover` that moves it.
 pub(crate) fn hover_fill<I: Into<ElementId>>(
     clock: Clock<'_>,
     id: I,

@@ -45,7 +45,6 @@ fn opencode_servers(
     let context = PluginContext {
         binary_path,
         launch_env: launch_env.clone(),
-        // A project's own configuration is not this list's, wherever it runs.
         cwd: launch_env
             .home
             .clone()

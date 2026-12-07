@@ -1,6 +1,5 @@
 use super::super::*;
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 impl Composer {
@@ -53,8 +52,6 @@ impl Composer {
         self.active_trigger = trigger;
     }
 
-    /// Load the workspace file/folder listing for the active session cwd in the
-    /// background (gitignore-respected), the first time a mention menu opens.
     pub(in super::super) fn ensure_workspace(&mut self, cx: &mut Context<Self>) {
         let Some(cwd) = self.composer_state(cx).active_cwd.clone() else {
             return;
@@ -79,8 +76,6 @@ impl Composer {
         .detach();
     }
 
-    /// Build the rows for the currently active trigger menu, plus its empty-state
-    /// copy and whether it is still loading.
     pub(in super::super) fn menu_rows(&self, cx: &App) -> (Vec<MenuRow>, String, bool) {
         let Some(trigger) = self.active_trigger.as_ref() else {
             return (Vec::new(), String::new(), false);
@@ -200,8 +195,6 @@ impl Composer {
         }
     }
 
-    /// Whether the thread's model is given `tcode_control`, which is what
-    /// reads a linked thread.
     fn reads_threads(&self, cx: &App) -> bool {
         self.session_id.as_deref().is_some_and(|session_id| {
             self.workspace_store
@@ -212,9 +205,6 @@ impl Composer {
         })
     }
 
-    /// Sidebar threads whose title matches an `@` query, for the "Threads"
-    /// group: offered once the query names something, to a thread whose
-    /// model is given `tcode_control`, which is what reads a linked thread.
     fn thread_rows(&self, query: &str, cx: &App) -> Vec<MenuRow> {
         let store = self.workspace_store.read(cx);
         let Some(session_id) = self.session_id.as_deref() else {
@@ -248,7 +238,6 @@ impl Composer {
             .collect()
     }
 
-    /// Replace the active trigger's text range in the input with `replacement`.
     pub(in super::super) fn replace_trigger(
         &mut self,
         replacement: &str,
@@ -265,7 +254,6 @@ impl Composer {
         });
     }
 
-    /// Accept the trigger-menu row at `index`.
     pub(in super::super) fn accept_menu(
         &mut self,
         index: usize,
@@ -301,8 +289,6 @@ impl Composer {
         cx.notify();
     }
 
-    /// What the `@`/`/`/`$` menu shows, `None` when no trigger is active (or
-    /// it was dismissed).
     pub(in super::super) fn trigger_menu(&self, cx: &App) -> Option<TriggerMenu> {
         if !self.menu_visible(cx) {
             return None;
@@ -318,8 +304,6 @@ impl Composer {
         })
     }
 
-    /// What the `@` menu says about its listing beyond the rows: that it
-    /// stopped at its limit, or which folders it could not read.
     fn workspace_note(&self) -> Option<String> {
         if self.active_trigger.as_ref()?.kind != TriggerKind::Path {
             return None;
@@ -342,8 +326,6 @@ impl Composer {
         (!note.is_empty()).then(|| note.join("\n"))
     }
 
-    /// The floating `@`/`/`/`$` menu, rendered in-flow just above the composer
-    /// card.
     pub(in super::super) fn render_trigger_menu(
         &self,
         menu: &TriggerMenu,
@@ -376,8 +358,6 @@ impl Composer {
             })
             .into_any_element()
         } else {
-            // Group headers are not selectable: each opens the row that starts
-            // its group, so keyboard selection indexes `rows` directly.
             let mut last_group: Option<&'static str> = None;
             let headers: Vec<Option<&'static str>> = rows
                 .iter()
@@ -433,8 +413,6 @@ impl Composer {
                 }),
             )
             .reveal(Some(highlight))
-            // Each keystroke's results fold in and out as the rows that
-            // still match glide to their places.
             .keyed(keys, crate::motion::KEYSTROKE, leaving)
             .w_full()
             // About ten rows before the list scrolls, so the menu never
@@ -459,7 +437,6 @@ impl Composer {
     }
 }
 
-/// What a trigger menu row is known by from one keystroke to the next.
 fn menu_row_key(row: &MenuRow) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -531,8 +508,6 @@ fn render_menu_row(
     }))
 }
 
-/// What the trigger menu shows: kept while the menu folds away, so it leaves
-/// as it was.
 #[derive(Clone, PartialEq)]
 pub(in super::super) struct TriggerMenu {
     rows: Vec<MenuRow>,
@@ -548,8 +523,6 @@ mod tests {
     use crate::store::tests::LocalHostDriver;
     use gpui::{TestAppContext, VisualTestContext, size};
 
-    /// A focused composer on a draft whose directory is `cwd`, and the host
-    /// that answers it.
     fn composer_window(
         cwd: std::path::PathBuf,
         cx: &mut TestAppContext,
@@ -630,8 +603,6 @@ mod tests {
         let (composer, _host, cx) = composer_window(std::env::temp_dir(), cx);
         cx.simulate_input("/comp");
         cx.update(|window, cx| _ = window.draw(cx));
-        // The action, not a simulated keystroke: the test driver types an
-        // unhandled Enter's `\n` into the input, which AppKit does not.
         cx.update(|window, cx| {
             window.dispatch_action(
                 Box::new(gpui_base::input::Enter {
@@ -646,8 +617,6 @@ mod tests {
         });
     }
 
-    /// Up and Down move the menu's highlight, not the input's caret, and
-    /// accepting takes the highlighted file.
     #[gpui::test]
     fn arrow_keys_move_the_highlighted_mention(cx: &mut TestAppContext) {
         let cwd = crate::store::tests::scratch_root("trigger-menu-files");

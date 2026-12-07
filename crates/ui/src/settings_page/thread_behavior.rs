@@ -8,13 +8,10 @@ use tcode_core::{
     },
 };
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) fn open_project_rules(
@@ -212,9 +209,6 @@ impl SettingsPage {
             })
     }
 
-    /// Projects: where Create puts a new project, and where Add Project's
-    /// folder list starts — the home, that same folder, or a folder of the
-    /// user's, whose field folds open with the choice.
     fn project_rows(&mut self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let home = self.host_home.clone();
         let on_host = move |path: &str| -> SharedString {
@@ -260,7 +254,6 @@ impl SettingsPage {
             .into_owned()
             .into()
         };
-        // Each choice says which folder it opens on.
         let options = [
             (ProjectStart::Home, "project-start-home", on_host("~")),
             (
@@ -387,10 +380,6 @@ impl SettingsPage {
         ]
     }
 
-    /// Auto-settle, its days and merge rules, and the per-project overrides:
-    /// a phone lists every project as a link to its rules page; a wide window
-    /// adds overrides from a menu and edits them in a dialog.
-    /// How far Tcode settles threads on its own.
     fn settlement_automation_row(
         &mut self,
         settings: &Settings,
@@ -564,9 +553,6 @@ impl SettingsPage {
                 .collect();
             (!parts.is_empty()).then(|| parts.join(" · ").into())
         };
-        // The phone's project links and the desktop's dropdown and list
-        // trade places when the window turns, cross-fading while the
-        // group's height glides.
         let compact = self.window_state.read(cx).compact;
         let swap = self.motion.swap(
             "project-rules-form",
@@ -583,8 +569,6 @@ impl SettingsPage {
             }
             let mut form = Vec::new();
             if compact {
-                // Phone: every project is a row that pushes its rules page; there
-                // is no dropdown or dialog to pick one from.
                 form.push(
                     crate::settings_rows::row_frame(true, cx)
                         .child(crate::settings_rows::row_labels(
@@ -808,8 +792,6 @@ fn days_label(value: Option<f64>) -> SharedString {
 pub(super) struct ProjectRulesEditor {
     store: Entity<WorkspaceStore>,
     pub(super) project: Project,
-    /// The editor's size-class motion: it is drawn as a phone page or in a
-    /// settings section under different parents.
     motion: crate::motion::owned::Owned,
     draft: ProjectSettlementSettings,
     days: Entity<InputState>,
@@ -1004,9 +986,6 @@ impl Render for ProjectRulesEditor {
             window,
             cx,
         );
-        // A phone page saves with its own button, which folds in under the
-        // last choice when the window turns compact and away when it turns
-        // wide, bringing its gap with it.
         let save = self.motion.swap(
             "save-project-rules",
             usize::from(compact),
@@ -1051,7 +1030,6 @@ fn on_off_label(on: bool) -> SharedString {
     .into()
 }
 
-/// One project rule's choices: a phone page lists them; a dialog opens a dropdown.
 #[allow(clippy::too_many_arguments)]
 fn rule_selector<T: Clone + 'static>(
     id: &'static str,
@@ -1064,7 +1042,6 @@ fn rule_selector<T: Clone + 'static>(
     cx: &mut Context<ProjectRulesEditor>,
 ) -> AnyElement {
     let compact = crate::window_seam::window_is_compact(window, cx);
-    // The list and the dropdown trade places when the window turns.
     let swap = motion.swap(id, usize::from(compact), 2, CHANGE, window, cx);
     let mut layers = Vec::new();
     if swap.shows(0) {
@@ -1095,7 +1072,6 @@ fn rule_list<T: Clone + 'static>(
             .map(|(index, (value, label))| {
                 let checked = index == selected;
                 let editor = editor.clone();
-                // The mark fades from the last choice to the new one.
                 let mark = gpui_base::motion::transition(
                     SharedString::from(format!("{id}-check-{index}")),
                     if checked { 1. } else { 0. },

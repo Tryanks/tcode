@@ -1,6 +1,3 @@
-//! The pull requests linked to the thread, as their hosts last reported
-//! them.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -21,10 +18,8 @@ use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::tooltip::{Tooltip, TooltipTrigger as _};
 
-/// How long a row takes to fold in or out, or to move to a new place.
 const ROWS: Duration = Duration::from_millis(200);
 
-/// How long a row's glyph takes to cross-fade to another state's.
 const CHANGE: Duration = Duration::from_millis(200);
 
 fn links<'a>(rail: &RailView, cx: &'a App) -> impl Iterator<Item = &'a ThreadPullRequestLink> {
@@ -36,12 +31,10 @@ fn links<'a>(rail: &RailView, cx: &'a App) -> impl Iterator<Item = &'a ThreadPul
         .filter(|link| link.visible())
 }
 
-/// Whether the card has something to show for `rail`'s thread now.
 pub(super) fn present(rail: &RailView, cx: &App) -> bool {
     links(rail, cx).next().is_some()
 }
 
-/// One linked pull request as its row shows it.
 #[derive(Clone)]
 struct Line {
     key: PullRequestKey,
@@ -50,7 +43,6 @@ struct Line {
     /// Checks and review, which only an open pull request's row tells.
     checks: Option<tcode_core::pull_request::ChecksState>,
     review: Option<tcode_core::pull_request::ReviewDecision>,
-    /// A watch follows it, which wakes the thread when it changes.
     watched: bool,
 }
 
@@ -78,10 +70,6 @@ impl Line {
     }
 }
 
-/// What the card shows below its header, laid out at the rail's width: a row for each
-/// linked pull request on one line, its number and title then small glyphs
-/// for its state, checks and review, opening it in the Pull requests tab on a click. Pull requests that leave
-/// fold away as they stood.
 pub(super) fn body(
     rail: &RailView,
     window: &mut Window,
@@ -229,8 +217,6 @@ fn row(
     .children(checks)
     .children(review)
     .children(watch)
-    // The panel this opens replaces the rail, and the keyboard would go with
-    // the row.
     .on_mouse_down(gpui::MouseButton::Left, crate::chat::header::stop_press)
     .on_click(cx.listener(move |rail, _, _, cx| {
         let key = key.clone();
@@ -242,8 +228,6 @@ fn row(
     .into_any_element()
 }
 
-/// A signal at the end of a row, which folds in and away with the value it
-/// shows and cross-fades between values.
 fn signal<T: Copy + PartialEq + 'static>(
     id: String,
     value: Option<T>,
@@ -256,8 +240,6 @@ fn signal<T: Copy + PartialEq + 'static>(
     Some(shown.fold_across(glyph(id, appearance, window, cx)))
 }
 
-/// A signal's glyph in its colour, drawn small and named in its tooltip; a
-/// new glyph cross-fades over the one it replaces.
 fn glyph(
     id: String,
     (icon, color, word): (IconName, Hsla, &'static str),
@@ -285,8 +267,6 @@ mod tests {
     use super::*;
     use tcode_core::pull_request::{PullRequestSource, PullRequestStackState};
 
-    /// Two repositories can each have a pull request of the same number; a watch on one says
-    /// nothing of the other.
     #[test]
     fn a_watch_marks_only_the_pull_request_it_follows() {
         let link = |repository: &str| ThreadPullRequestLink {

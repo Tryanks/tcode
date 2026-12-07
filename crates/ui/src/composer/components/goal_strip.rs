@@ -5,10 +5,8 @@ use agent::{Goal, GoalStatus};
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// The word a goal's status reads as.
 pub(crate) fn status_label(status: GoalStatus) -> String {
     match status {
         GoalStatus::Active => crate::tr!("composer.goal_active"),
@@ -21,7 +19,6 @@ pub(crate) fn status_label(status: GoalStatus) -> String {
     .into_owned()
 }
 
-/// The glyph and colour a goal's status shows in.
 fn status_mark(status: GoalStatus, cx: &App) -> (IconName, Hsla) {
     let theme = cx.theme();
     match status {
@@ -34,7 +31,6 @@ fn status_mark(status: GoalStatus, cx: &App) -> (IconName, Hsla) {
     }
 }
 
-/// Time, tokens and checks, whichever the harness reports.
 pub(crate) fn usage_line(goal: &Goal) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(secs) = goal.time_used_secs.filter(|secs| *secs > 0) {
@@ -65,12 +61,6 @@ pub(crate) fn usage_line(goal: &Goal) -> String {
 }
 
 impl Composer {
-    /// The harness's standing goal: what it works toward, how far it got, and
-    /// the pause, edit and clear controls the harness offers.
-    ///
-    /// A new status cross-fades its glyph and glides its colour; the pause
-    /// control folds in and away with the statuses that offer it, and the
-    /// last check's reason folds in under the objective.
     pub(in super::super) fn render_goal_strip(
         &self,
         goal: &Goal,
@@ -237,7 +227,6 @@ impl Composer {
             .into_any_element()
     }
 
-    /// Put `/goal <objective>` in the composer with the objective selected.
     pub(in super::super) fn edit_goal(
         &mut self,
         objective: &str,

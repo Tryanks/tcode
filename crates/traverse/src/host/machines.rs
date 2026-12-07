@@ -1,9 +1,3 @@
-//! The machines of a group asking each other over `tcode/1`: the streams
-//! another member opens here, which reach the host as
-//! [`Query::Machine`] from a [`Principal::Machine`], and the requests this
-//! machine's host sends out through its [`MachineLink`].
-//!
-//! [`MachineLink`]: tcode_client::machines::MachineLink
 use std::sync::atomic::AtomicU64;
 
 use tcode_client::machines::{
@@ -39,9 +33,6 @@ fn host_gone() -> ProtocolError {
 type Waiting =
     Arc<Mutex<HashMap<u64, async_channel::Sender<Result<MachineResponse, ProtocolError>>>>>;
 
-/// The host as one member machine's connection reaches it: one mux
-/// attachment under that machine's principal, its streams' requests told
-/// apart by id.
 pub(super) struct MachineBridge {
     to_host: async_channel::Sender<String>,
     waiting: Waiting,
@@ -80,7 +71,6 @@ impl MachineBridge {
                     Err(error) => Err(error),
                 });
             }
-            // Whatever still waits hears that the host is gone.
             routes.lock().unwrap().clear();
         });
         Self {
@@ -99,7 +89,6 @@ impl MachineBridge {
             id,
             key: None,
             payload: ClientPayload::Query(Query::Machine(request)),
-            // The mux gives every line the attachment's principal.
             principal: None,
         })?;
         if self.to_host.send(line).await.is_err() {
@@ -159,8 +148,6 @@ impl StreamTask {
 }
 
 impl Shared {
-    /// The name of `remote` while it is another member machine of this
-    /// machine's group.
     pub(super) fn member_machine(&self, remote: &str) -> Option<String> {
         if remote == self.endpoint.id().to_string() {
             return None;
@@ -174,8 +161,6 @@ impl Shared {
             .map(|machine| machine.name.clone())
     }
 
-    /// Whether this machine takes a request of `kind` from `remote` now. What
-    /// answers something this machine sent out always comes back.
     fn admit_machine_request(
         &self,
         remote: &str,
@@ -213,10 +198,6 @@ impl Shared {
         ))
     }
 
-    /// Send `request` to `machine_id`, another member of this machine's
-    /// group, on a connection made with this machine's own key and kept for
-    /// the next request while it lives. A machine that is not a member is
-    /// refused here without being dialled. An error is the transport's.
     pub(super) async fn machine_request(
         &self,
         machine_id: &str,
@@ -272,8 +253,6 @@ impl Shared {
         })
     }
 
-    /// The live connection to `peer`, or a new one dialled where its group
-    /// entry and the last connections say it is.
     async fn machine_connection(&self, peer: &GroupMachine) -> io::Result<Connection> {
         let kept = self.outbound.lock().unwrap().get(&peer.id).cloned();
         if let Some(connection) = kept.filter(|connection| connection.close_reason().is_none()) {
@@ -325,8 +304,6 @@ impl Shared {
         }
     }
 
-    /// The group's member machines; with `probe`, each other one pinged at
-    /// once.
     async fn machines(self: &Arc<Self>, probe: bool) -> Result<Vec<MachineInfo>, ProtocolError> {
         let this = self.endpoint.id().to_string();
         let mut machines: Vec<MachineInfo> = {
@@ -395,8 +372,6 @@ impl Shared {
     }
 }
 
-/// Answer the host's calls to the other machines for as long as this machine
-/// runs; each call runs on its own.
 pub(super) async fn serve_link(
     shared: std::sync::Weak<Shared>,
     calls: async_channel::Receiver<MachineCall>,

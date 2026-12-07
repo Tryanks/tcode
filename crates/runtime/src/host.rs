@@ -21,7 +21,6 @@ pub enum HostEvent {
 
 pub(crate) type HostFn = Box<dyn FnOnce(&mut AppState, &mut HostCx) + Send + 'static>;
 
-/// A runtime task handle independent of any UI executor.
 pub type HostTask<T> = smol::Task<T>;
 
 /// The only execution/event context accepted by [`AppState`] methods.
@@ -43,11 +42,7 @@ pub struct HostCx {
     events: smol::channel::Sender<String>,
     pub(crate) principal: Principal,
     pub(crate) author: Option<tcode_core::session::Author>,
-    /// The space whose policy governs work admitted now: a member's own
-    /// request, or a `tcode_control` call made during a member's turn.
     pub(crate) space: Option<String>,
-    /// Who a message admitted now comes from; `None` for what a provider
-    /// reports on its own.
     pub(crate) origin: Option<tcode_core::session::MessageOrigin>,
     pub(crate) delivery_key: Option<String>,
     pub(crate) completed: std::sync::Arc<std::sync::Mutex<CompletedCommands>>,
@@ -73,7 +68,6 @@ impl HostCx {
         }
     }
 
-    /// The host's time, which everything it does by time reads.
     pub fn clock(&self) -> &crate::clock::HostClock {
         &self.clock
     }

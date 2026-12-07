@@ -1,7 +1,6 @@
 use super::*;
 
 impl PluginsSettingsPanel {
-    /// A notice for each account whose listing failed, with its native text.
     pub(super) fn failures(
         &self,
         accounts: &[Account],
@@ -88,8 +87,6 @@ impl PluginsSettingsPanel {
         notices
     }
 
-    /// The way into installing: a harness without a catalog takes a package
-    /// source, any other browses its catalog.
     pub(super) fn install_button(
         &self,
         id: &'static str,
@@ -175,7 +172,6 @@ impl PluginsSettingsPanel {
         .into_any_element()
     }
 
-    /// A captioned group; wide, the caption carries a heading per column.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn section(
         &self,
@@ -254,8 +250,6 @@ impl PluginsSettingsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // Rows are keyed by plugin, so one installed or removed folds in or
-        // out where it is and the rest glide to their places.
         let id = format!("plugin-rows-{}", scope_key(scope));
         let rows = rows
             .into_iter()
@@ -287,7 +281,6 @@ impl PluginsSettingsPanel {
         material::group(cx).child(rows).into_any_element()
     }
 
-    /// What describes a plugin, the same in every account.
     pub(super) fn plugin_summary(
         &self,
         row: &Row,
@@ -418,8 +411,6 @@ impl PluginsSettingsPanel {
             .into_any_element()
     }
 
-    /// A phone's card for one plugin: what describes it, then a row per
-    /// account, or one row for the project every account shares.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn plugin_card(
         &self,
@@ -508,7 +499,6 @@ impl PluginsSettingsPanel {
             .into_any_element()
     }
 
-    /// One account's state for a plugin in its own scope.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn cell(
         &self,

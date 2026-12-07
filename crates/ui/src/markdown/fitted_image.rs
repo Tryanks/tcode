@@ -19,12 +19,10 @@ use gpui::{
 use super::state::MarkdownState;
 use crate::motion::GlideState;
 
-/// How long a picture drawn here takes to fade in once it has decoded.
 const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(super) const MAX_HEIGHT: Pixels = px(720.);
 const MIN_SIDE: Pixels = px(15.);
-/// The size of the tile drawn for an image without a preview.
 const UNPREVIEWED: Size<Pixels> = Size {
     width: px(120.),
     height: px(80.),
@@ -41,16 +39,12 @@ pub(super) struct FittedImage<E> {
     motion: crate::motion::owned::Owned,
 }
 
-/// What a fitted image found while it laid out: the picture's own size, and
-/// how far the picture is in over its tile.
 pub(super) struct FittedLayout {
     intrinsic: Size<Pixels>,
     arrived: f32,
 }
 
 impl<E: IntoElement + Styled + 'static> FittedImage<E> {
-    /// `image` is the styled `img` of `source` that is painted; its width
-    /// and height are set here.
     pub(super) fn new(
         source: ImageSource,
         image: E,
@@ -115,8 +109,6 @@ impl<E: IntoElement + Styled + 'static> Element for FittedImage<E> {
                 });
             });
         }
-        // The picture fades in over its tile once it decodes, and the block
-        // glides from the tile's size to the picture's.
         let arrived = crate::motion::image_arrival(
             crate::motion::Clock::from(&self.motion),
             format!("markdown-image-{}", self.path),
@@ -152,8 +144,6 @@ impl<E: IntoElement + Styled + 'static> Element for FittedImage<E> {
         cx: &mut App,
     ) -> Self::PrepaintState {
         self.glide.painted_at(bounds.size, window);
-        // At rest the block is the fitted size; while it glides the picture
-        // is contained in the block's size on the way.
         let fitted = if self.glide.moving(cx.background_executor().now()) {
             bounds.size
         } else {

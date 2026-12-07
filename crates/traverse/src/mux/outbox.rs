@@ -15,7 +15,6 @@ struct Line {
 #[derive(Default)]
 struct Pending {
     lines: VecDeque<Line>,
-    // Includes the line waiting for the one-slot output channel.
     bytes: usize,
     closed: bool,
     terminals: HashMap<u64, Box<TerminalFrame>>,

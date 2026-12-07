@@ -1,20 +1,3 @@
-//! Hosts: the machines this window can show and which of them it does, and
-//! which devices may talk to this one.
-//!
-//! This is a product surface, not a settings page. It is where connections
-//! are made, in both directions: the invitation this machine shows other
-//! devices, the saved machines this window can open, pairing by a scanned or
-//! pasted invitation and authentication repair. It is reached from the
-//! sidebar's feature area at every width. It needs `tcode_client` and the
-//! window's host requests, and nothing else: it compiles on every
-//! client, including `--no-default-features`.
-//!
-//! **Hosting** — whether the endpoint runs, its name, Traverse, whether new
-//! devices are accepted, and the devices that have paired — is a genuine
-//! setting of *this machine* and lives in `hosting`, behind `remote-hosting`,
-//! inside Settings → Remote. The browser uses `hosted` to control its headless
-//! listener over the authenticated pipe.
-
 use std::rc::Rc;
 
 use gpui::{
@@ -42,13 +25,11 @@ use crate::widgets::input::{Input, InputEvent};
 use crate::widgets::menu::DropdownMenu as _;
 use crate::window_state::{Destination, WindowState};
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a row drawn here takes to fold in or out, or to move to a new place.
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[cfg(feature = "remote-hosting")]
@@ -76,13 +57,10 @@ pub use traverse::TraversePanel;
 
 pub use crate::attachment::{AttachmentTarget, ClientAttachment, HostRequest, RequestHost};
 
-/// Leave the workspace of the host this row names, keeping the saved record.
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_hosts, no_json)]
 struct DisconnectHost(String);
 
-/// Move the host this row names one place earlier, or later, among the
-/// workspace's hosts.
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_hosts, no_json)]
 struct MoveHost {
@@ -90,18 +68,14 @@ struct MoveHost {
     earlier: bool,
 }
 
-/// Forget the saved record. A live attachment to it keeps running: the record
-/// is a credential, not the connection.
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_hosts, no_json)]
 struct ForgetHost(String);
 
-/// Give the group member this row names the label its group shows for it.
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_hosts, no_json)]
 struct SetHostLabel(String);
 
-/// Show a previously hidden group member again in its group's multi-host view.
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_hosts, no_json)]
 struct IncludeHostInGroup {
@@ -109,7 +83,6 @@ struct IncludeHostInGroup {
     host_id: String,
 }
 
-/// The name of the machine this process hosts, where it hosts one.
 pub(crate) fn local_machine_name(cx: &App) -> Option<String> {
     #[cfg(feature = "remote-hosting")]
     {
@@ -123,7 +96,6 @@ pub(crate) fn local_machine_name(cx: &App) -> Option<String> {
     }
 }
 
-/// Whether this process hosts its machine now.
 fn hosting(cx: &App) -> bool {
     #[cfg(feature = "remote-hosting")]
     {
@@ -137,16 +109,12 @@ fn hosting(cx: &App) -> bool {
     }
 }
 
-/// Open a *client-local* path in the user's editor through whatever integration
-/// this client was given. `None` when it has none.
 pub(crate) fn open_in_editor(path: &std::path::Path, cx: &App) -> Option<Result<(), String>> {
     cx.global::<ClientAttachment>().host().open_in_editor(path)
 }
 
-/// The Open in Zed entry a host's paths get.
 pub(crate) struct ZedEntry {
     pub(crate) host: HostKey,
-    /// Its own wording for a machine reached over Tcode.
     pub(crate) label: &'static str,
 }
 
@@ -175,8 +143,6 @@ impl ZedEntry {
         })
     }
 
-    /// The entry of the current pane's host; this client's own Zed where no
-    /// pane is over a host.
     pub(crate) fn current(cx: &App) -> Option<Self> {
         match crate::shell::current_store(cx) {
             Some(store) => Self::of(store.read(cx), cx),
@@ -188,7 +154,6 @@ impl ZedEntry {
     }
 }
 
-/// Open `path` of `host` in Zed; `None` is the current pane's host.
 pub(crate) fn open_path_in_zed(
     host: Option<&HostKey>,
     path: &std::path::Path,
@@ -429,11 +394,6 @@ fn report<T: 'static>(
         .detach();
 }
 
-/// A page's [`footnote`](crate::settings_rows::footnote) and the link to
-/// the `anchor` section of the remote guide, which says the rest.
-/// Keeps `ticker` repainting the view once a second exactly while an
-/// invitation counts down (`live`). Its last tick paints the expiry; a fresh
-/// invitation is painted by the visit that shows it.
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 fn sync_countdown<V: 'static>(
     ticker: &mut Option<gpui::Task<()>>,
@@ -508,12 +468,8 @@ fn confirm_destructive(
     });
 }
 
-/// A dialog's confirmation; `false` keeps the dialog open.
 type Submit = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
-/// A form dialog's buttons: Cancel, and `confirm`, which runs `submit` as
-/// Enter does and closes the dialog when it succeeds. `id` prefixes the
-/// buttons' ids.
 fn submit_actions(
     dialog: crate::overlay::Dialog,
     id: &'static str,
@@ -552,9 +508,6 @@ struct GroupHeader<'a> {
 
 type Row = crate::material::Clickable<gpui::Div>;
 
-/// A [`panel_row`] inside one of the page's groups. Compact, a panel row is a
-/// page-inset list row; inside a group it takes the group's inset, so its text
-/// lines up with the caption and the group's other rows.
 fn group_entry(
     id: impl Into<gpui::ElementId>,
     label: SharedString,
@@ -571,27 +524,18 @@ pub struct RemotePanel {
     /// Why the host in this process did not start the last time this window
     /// tried to attach to it.
     local_failure: Option<String>,
-    /// Navigation: "Paste an invitation link" pushes [`Destination::Pair`],
-    /// which Back pops back to whatever asked for it.
     window_state: Entity<WindowState>,
     form: PairForm,
-    /// Whether the window was on the paste page when it last changed pages.
     pairing: bool,
-    /// [`ClientHost::fixed_machine`]: a browser lists its one machine and
-    /// no way to add or re-pair one.
     fixed_machine: bool,
     hosts_scroll: ScrollHandle,
     pair_scroll: ScrollHandle,
-    /// Repaints the invitation's countdown while this machine offers one.
     #[cfg(feature = "remote-hosting")]
     invitation_ticker: Option<gpui::Task<()>>,
-    /// The space whose QR is open under this machine's invitation.
     #[cfg(feature = "remote-hosting")]
     space_qr: Option<String>,
     #[cfg(feature = "remote-hosting")]
     spaces_observer: spaces::SpacesObserver,
-    /// The panel's size-class motion: the window draws its pages under
-    /// another parent when it turns compact or wide.
     motion: crate::motion::owned::Owned,
     _subscriptions: Vec<Subscription>,
 }
@@ -611,9 +555,6 @@ impl RemotePanel {
                 &window_state,
                 window,
                 |this: &mut Self, state, window, cx| {
-                    // Every way onto the paste page opens it with an empty
-                    // field: an invitation is single use, so whatever the
-                    // field held last time is spent.
                     let pairing = state.read(cx).destination() == Destination::Pair;
                     match (std::mem::replace(&mut this.pairing, pairing), pairing) {
                         (true, false) => this.form.leave(window, cx),
@@ -676,7 +617,6 @@ impl RemotePanel {
         }
     }
 
-    /// Follow the window onto the hosts it is linked to now.
     pub fn set_stores(&mut self, stores: Vec<Entity<WorkspaceStore>>, cx: &mut Context<Self>) {
         self.stores = stores;
         cx.notify();
@@ -695,9 +635,6 @@ impl RemotePanel {
         cx.global::<ClientAttachment>().host()
     }
 
-    /// Read an invite off the camera and pair with it at once. The scanned
-    /// link goes through the same parser a pasted one does; the page the
-    /// user is on stays, and shows the attempt and its outcome.
     fn scan(&mut self, cx: &mut Context<Self>) {
         let host = self.client(cx);
         self.form.error = None;
@@ -723,9 +660,6 @@ impl RemotePanel {
         .detach();
     }
 
-    /// Pair with the invitation in the field and, once the machine has
-    /// admitted this device, connect to it. One step: there is nothing to
-    /// confirm that the link did not already say.
     fn submit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let client = self.client(cx);
         let Some((request, address, generation)) = self.form.begin_pair(cx) else {
@@ -773,7 +707,6 @@ impl RemotePanel {
         cx.notify();
     }
 
-    /// The store of `host`, while the window is linked to it.
     fn store_of(&self, host: &HostKey, cx: &App) -> Option<&Entity<WorkspaceStore>> {
         self.stores
             .iter()
@@ -803,8 +736,6 @@ impl RemotePanel {
         crate::material::status_dot(color).into_any_element()
     }
 
-    /// The mark on the row this window is on when there is no link to
-    /// report on: this machine itself.
     fn current_glyph(cx: &App) -> AnyElement {
         Icon::new(IconName::Check)
             .flex_none()
@@ -912,8 +843,6 @@ impl RemotePanel {
         })
     }
 
-    /// Top entry of a machine group card: clicking it switches the window to
-    /// the multi-host view of that group.
     fn group_header_row(
         &self,
         group: GroupHeader<'_>,
@@ -975,8 +904,6 @@ impl RemotePanel {
         .into_any_element()
     }
 
-    /// Saved machines offer pairing again when authorization is rejected.
-    /// Clicking any machine opens that machine alone.
     #[allow(clippy::too_many_arguments)]
     fn host_row(
         &self,
@@ -1031,8 +958,6 @@ impl RemotePanel {
                     .primary()
                     .compact()
                     .label(crate::tr!("hosts.pair_again"))
-                    // A new pairing needs a new invitation from the
-                    // machine; nothing from the stale record carries over.
                     .on_click(cx.listener(move |panel, _, _, cx| {
                         panel
                             .window_state
@@ -1118,7 +1043,6 @@ impl RemotePanel {
     ) -> AnyElement {
         let host_id = host.host_id.clone();
         let include_group = hidden_in_group.then(|| host.group_id.clone()).flatten();
-        // Where the host stands among the active group view's hosts.
         let key = HostKey::Remote(host.host_id.clone());
         let place = self
             .stores
@@ -1190,10 +1114,6 @@ impl RemotePanel {
             .into_any_element()
     }
 
-    /// The whole Hosts surface, one captioned group each: this machine and
-    /// the invitation it offers other devices, its shared spaces, each machine
-    /// group with its members, standalone saved machines and spaces, and,
-    /// where the client can pair, the ways to add another.
     pub(crate) fn render_hosts(
         &mut self,
         window: &mut Window,
@@ -1251,8 +1171,6 @@ impl RemotePanel {
             column = column.children(self.space_links(compact, window, cx));
         }
 
-        // Partition saved machines into machine groups (full-access members
-        // sharing a group_id) and standalone machines / shared spaces.
         let mut group_order: Vec<String> = Vec::new();
         let mut grouped: std::collections::HashMap<String, Vec<PairedHost>> =
             std::collections::HashMap::new();
@@ -1336,8 +1254,6 @@ impl RemotePanel {
             ));
         }
 
-        // Show standalone machines & shared spaces; also keep the section when
-        // there are no saved machines at all (empty or unreadable state).
         if !standalone.is_empty() || group_order.is_empty() || unreadable.is_some() {
             let saved: Vec<(SharedString, Option<(PairedHost, bool)>)> = if standalone.is_empty() {
                 let key = if unreadable.is_some() {
@@ -1412,8 +1328,6 @@ impl RemotePanel {
             .unwrap_or(InvitationOffer::NotHosting);
         let live = matches!(offer, InvitationOffer::Live { .. });
         sync_countdown(&mut self.invitation_ticker, live, cx);
-        // Each state of the offer folds into the next, so an expiring
-        // invitation shrinks its card down to the row that replaces it.
         let live = match &offer {
             InvitationOffer::Live {
                 invitation,
@@ -1494,7 +1408,6 @@ impl RemotePanel {
             .into_any_element()
     }
 
-    /// This machine's shared spaces, each with its link and QR on demand.
     #[cfg(feature = "remote-hosting")]
     fn space_links(
         &mut self,
@@ -1582,10 +1495,6 @@ impl RemotePanel {
             .into_any_element()
     }
 
-    /// The pairing attempt in flight, or the failure of the last one; one
-    /// line at both the Hosts page and the paste page, drawn in `frame`.
-    /// Each folds in and out, so a failed attempt's line folds into its
-    /// error.
     fn attempt_status(
         &self,
         compact: bool,
@@ -1706,8 +1615,6 @@ impl RemotePanel {
                                     .placeholder(crate::tr!("hosts.pair.address_placeholder")),
                             ),
                     )
-                    // The error carries its own spacing, so it folds away
-                    // with it.
                     .children(error)
                     .when(retry, |column| {
                         column.child(
@@ -1763,9 +1670,6 @@ impl RemotePanel {
         let field = Input::new(&self.form.invitation)
             .placeholder(crate::tr!("hosts.pair.invitation_placeholder"));
         let as_is = |line: AnyElement, _: &App| div().w_full().child(line);
-        // A window turning compact moves the field, the scan button and the
-        // action into a page with the action pinned at its foot; each glides
-        // there from where it was, and back.
         let reflow = self
             .motion
             .reflow_in("hosts-pair", u64::from(compact), window, cx);
@@ -1824,8 +1728,6 @@ impl RemotePanel {
         reflow.render(self.page_with_footer(body, action, window, cx))
     }
 
-    /// The scrolling page body: the settings content column, so the page's
-    /// groups line up with Settings' at every width.
     fn page(
         &self,
         body: gpui::Div,
@@ -1928,9 +1830,6 @@ impl RemotePanel {
         );
     }
 
-    /// Whether this window can set `host`'s label: a group's label is set
-    /// through one of its machines, this one while it is a member, else
-    /// `host` itself while this window reaches it as a full device.
     fn labels(&self, host: &PairedHost, local_group: Option<&str>, cx: &App) -> bool {
         cfg!(any(feature = "remote-hosting", target_family = "wasm"))
             && host.space_id.is_none()
@@ -1972,8 +1871,6 @@ impl RemotePanel {
         }) else {
             return;
         };
-        // What the group says of the machine now, else what this device
-        // last heard.
         let (name, label) = spaces
             .read(cx)
             .group()
@@ -2032,8 +1929,6 @@ impl RemotePanel {
     }
 }
 
-/// A connected device is listed by name, then its operating system when the
-/// device reported one — the same ` · ` separator used elsewhere.
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 pub(crate) fn device_label(name: &str, platform: Option<&str>) -> String {
     match platform {
@@ -2042,9 +1937,6 @@ pub(crate) fn device_label(name: &str, platform: Option<&str>) -> String {
     }
 }
 
-/// A path's name, in a device's status column and under a machine's name:
-/// on the LAN, punched across the internet, or through a relay named by
-/// its region; `None` is a device that is not connected.
 pub(crate) fn path_label(path: Option<&tcode_protocol::PathInfo>) -> String {
     use tcode_protocol::PathKind;
     match path.map(tcode_protocol::PathInfo::kind) {
@@ -2079,8 +1971,6 @@ pub(crate) fn connection_label(state: &tcode_client::ConnectionState) -> String 
     connection_line(state, false)
 }
 
-/// [`connection_label`] beside a Pair again button, which the line leaves
-/// the remedy to.
 pub(crate) fn connection_label_beside_pair_again(state: &tcode_client::ConnectionState) -> String {
     connection_line(state, true)
 }
@@ -2144,8 +2034,6 @@ pub(crate) fn connection_failure(
     }
 }
 
-/// The machine row has room for the transport's cause; the shell's status
-/// line does not.
 fn failure_description(reason: &tcode_client::ConnectionFailure, pair_again_shown: bool) -> String {
     match reason {
         tcode_client::ConnectionFailure::Unreachable(Some(cause)) => {

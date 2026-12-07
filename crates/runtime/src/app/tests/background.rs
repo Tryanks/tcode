@@ -66,9 +66,6 @@ fn settings_restart_waits_for_background_follow_up() {
     providers.let_go();
 }
 
-/// A harness that can take a new model and effort where it runs is asked to,
-/// and the message that asked goes out behind its answer, on the same process,
-/// background work or none.
 #[test]
 fn a_new_model_is_taken_on_the_running_process() {
     let cx = &mut TestAppContext::default();
@@ -120,9 +117,6 @@ fn a_new_model_is_taken_on_the_running_process() {
     assert!(!status.model_pending_restart && !status.options_pending_restart);
 }
 
-/// What the process refuses takes a restart at once when nothing would be
-/// killed. With background work running, the message goes out on the old
-/// settings instead (settings_restart_waits_for_background_follow_up).
 #[test]
 fn a_refused_settings_change_falls_back_to_the_restart() {
     let cx = &mut TestAppContext::default();
@@ -209,7 +203,6 @@ fn background_tasks_are_listed_and_stopped_where_the_harness_can() {
             },
         ),
         backgrounded("toolu-review"),
-        // The subagent's own work opens its mirror's turn.
         AgentEvent::ItemStarted(ThreadItem {
             id: "toolu-review-read".into(),
             parent_item_id: Some("toolu-review".into()),
@@ -226,7 +219,6 @@ fn background_tasks_are_listed_and_stopped_where_the_harness_can() {
         },
     ]);
     actor.fence(cx, "lists");
-    // The subagent runs in the background, and counts there alone.
     assert_eq!(
         cx.seen().activity("lists").unwrap().background,
         tcode_protocol::BackgroundActivity {
@@ -323,8 +315,6 @@ fn background_tasks_are_listed_and_stopped_where_the_harness_can() {
     assert_eq!(unlisted(&now).map(|(_, ended, ..)| ended), Some(false));
 }
 
-/// A harness that no longer answers a stop can be killed: its turn ends as
-/// interrupted and the thread stops stopping.
 #[test]
 fn force_terminate_kills_a_harness_that_does_not_answer_a_stop() {
     let cx = &mut TestAppContext::default();
@@ -499,8 +489,6 @@ fn an_interrupt_leaves_a_thread_with_only_background_work_alone() {
     assert!(!cx.seen().status("only-background").stopping);
 }
 
-/// A report arriving while a restart waits on background work, with no turn to
-/// steer into, wakes the lead on its running process.
 #[test]
 fn a_report_reaches_a_lead_whose_restart_waits_for_background_work() {
     let cx = &mut TestAppContext::default();
@@ -636,7 +624,6 @@ fn background_work_no_process_can_finish_ends_as_interrupted_on_load() {
         );
     }
     {
-        // A host that stopped while the cold thread's work ran.
         let cx = &mut TestAppContext::default();
         let (state, providers) = played_host(cx, &test_store);
         let cold = first_turn(&state, cx, &providers, "cold", 0);
@@ -740,7 +727,6 @@ fn a_steer_lost_with_its_process_goes_back_on_the_queue() {
             .collect::<Vec<_>>(),
         [&report]
     );
-    // It goes out as the agent's when the lead runs again.
     fleet.state.leave(cx, "parent");
     fleet.state.open(cx, "parent");
     let resumed = fleet.providers.started(cx, 2);

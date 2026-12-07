@@ -25,18 +25,13 @@ use super::compact::{Decisions, Plan, Planner};
 use super::db::{Db, blob, integer};
 use super::rows::{self, Storage};
 
-/// A chunk commits at most this many rows ...
 const CHUNK_ROWS: usize = 1024;
-/// ... and about this many stored bytes.
 const CHUNK_BYTES: usize = 4 << 20;
-/// Free space a chunk leaves on the disk beyond what it writes.
 const RESERVE_BYTES: u64 = 2 << 30;
 const SAMPLES: usize = 20_000;
 const MIN_SAMPLES: usize = 1000;
 const SAMPLE_BYTES: usize = 8 << 10;
 const SWEEP_FILES: usize = 1024;
-/// A thread whose rows in the source take no more than this is read once:
-/// its plan keeps them for its chunks.
 const KEPT_BYTES: u64 = 64 << 20;
 
 pub(super) fn load_codec(db: &Db) -> io::Result<Codec> {
@@ -55,20 +50,14 @@ pub(super) fn load_codec(db: &Db) -> io::Result<Codec> {
     })
 }
 
-/// What the pass has left to do.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct StorageWork {
-    /// No dictionary compresses rows yet.
     pub dictionary: bool,
-    /// Threads with rows still in the source.
     pub moves: Vec<String>,
-    /// The source is open; once `moves` is done it can be retired.
     pub source: bool,
-    /// Threads marked for the compaction pass.
     pub compactions: Vec<String>,
 }
 
-/// One step prepared off the writer, for [`SessionStore::commit_storage_step`].
 pub struct StorageStep(Step);
 
 enum Step {
@@ -93,7 +82,6 @@ struct Chunk {
 }
 
 impl StorageStep {
-    /// Stored bytes the step adds to the database file.
     pub fn bytes(&self) -> u64 {
         match &self.0 {
             Step::Dictionary(bytes) => bytes.len() as u64,
@@ -107,21 +95,16 @@ impl StorageStep {
     }
 }
 
-/// What committing a step did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StepOutcome {
     Trained,
-    /// A dictionary was already stored; rows keep using it.
     AlreadyTrained,
     Moved {
         rows: usize,
-        /// Bytes the moved rows held in the source, and hold here.
         before: u64,
         after: u64,
-        /// The thread has no rows left in the source.
         done: bool,
     },
-    /// The thread changed since the chunk was read; nothing was written.
     Stale,
     Swept {
         files: usize,
@@ -129,7 +112,6 @@ pub enum StepOutcome {
     },
 }
 
-/// A thread being moved: what its fold decided, and how far it got.
 pub struct MovePlan {
     id: String,
     key: i64,
@@ -140,22 +122,17 @@ pub struct MovePlan {
     /// The source rows held no undecodable row, so the moved thread needs no
     /// compaction pass unless something else was appended.
     compacted: bool,
-    /// The rows still to move, when they were few enough to keep.
     kept: Option<std::collections::VecDeque<(u64, Vec<u8>)>>,
 }
 
 /// Why a chunk was not prepared.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChunkWait {
-    /// Every row has moved.
     Done,
-    /// The disk has `free` bytes, fewer than the chunk needs.
     NoSpace { needed: u64, free: u64 },
 }
 
 impl SessionStore {
-    /// List the work left, first registering every thread the source holds
-    /// that this file does not know yet.
     pub fn storage_work(&self) -> io::Result<StorageWork> {
         self.run("list storage work", |st| {
             let source = st.source();
@@ -202,8 +179,6 @@ impl SessionStore {
         })
     }
 
-    /// How far moving the source's rows has come: how many have moved, of
-    /// how many its threads hold; `None` once there is no source.
     pub fn move_progress(&self) -> io::Result<Option<(u64, u64)>> {
         self.run("read the move's progress", |st| {
             if st.source().is_none() {
@@ -226,8 +201,6 @@ impl SessionStore {
         })
     }
 
-    /// Train the dictionary from rows spread over the source, or this file
-    /// when there is none; `None` when there are too few rows yet.
     pub fn prepare_dictionary(&self) -> io::Result<Option<StorageStep>> {
         self.run("train a dictionary", |st| {
             let rows = match st.source() {
@@ -251,8 +224,6 @@ impl SessionStore {
         })
     }
 
-    /// Fold the thread's rows in the source to decide what moving them
-    /// drops; `None` when it has none left to move.
     pub fn plan_move(&self, id: &str) -> io::Result<Option<MovePlan>> {
         self.run("plan a move", |st| {
             let Some(thread) = st.read(|st, connection| rows::thread(st, connection, id))? else {
@@ -302,9 +273,6 @@ impl SessionStore {
         })
     }
 
-    /// Read, decide and encode the plan's next chunk, putting the blobs it
-    /// names on disk. The plan moves past the chunk; a chunk whose commit
-    /// comes back [`StepOutcome::Stale`] ends the plan.
     pub fn prepare_move_chunk(
         &self,
         plan: &mut MovePlan,
@@ -413,7 +381,6 @@ impl SessionStore {
         })
     }
 
-    /// Commit a prepared step in one writer transaction.
     pub fn commit_storage_step(&self, step: StorageStep) -> io::Result<StepOutcome> {
         self.run("commit a storage step", |st| match step.0 {
             Step::Dictionary(dictionary) => {
@@ -451,8 +418,6 @@ impl SessionStore {
         })
     }
 
-    /// Delete the source once every thread has moved out of it and every
-    /// thread it holds is known. Returns whether it was retired.
     pub fn retire_source(&self) -> io::Result<bool> {
         self.run("retire the source", |st| {
             let Some(source) = st.source() else {
@@ -563,7 +528,6 @@ fn sample(st: &Storage, connection: &Connection) -> io::Result<Vec<Vec<u8>>> {
     Ok(rows)
 }
 
-/// Bytes free to this user on the disk holding `path`.
 pub(super) fn free_space(path: &Path) -> io::Result<u64> {
     #[cfg(unix)]
     {

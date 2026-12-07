@@ -41,7 +41,6 @@ enum ProbeMode {
     Interrupt(Duration),
     Steer(String),
     Image(Attachment),
-    /// The prompt is the objective of a goal rather than a turn.
     Goal,
 }
 
@@ -200,8 +199,6 @@ fn image_attachment(path: PathBuf) -> Attachment {
     }
 }
 
-/// Any file, sent as the host sends one a message carries whole: its type by
-/// extension, a text file by its contents, and its path.
 fn file_attachment(path: PathBuf) -> Attachment {
     let bytes = std::fs::read(&path).unwrap_or_else(|error| {
         eprintln!("failed to read {}: {error}", path.display());
@@ -535,12 +532,10 @@ async fn run_probe(
         })
         .detach();
     }
-    // The steer goes in once the first turn is at work on something.
     let mut steer = match &probe_mode {
         ProbeMode::Steer(message) => Some(message.clone()),
         _ => None,
     };
-    // The follow-up's delay ends here; what it sends goes from the loop.
     let (follow_up_due, due) = smol::channel::unbounded::<()>();
 
     let mut assistant = String::new();
@@ -662,7 +657,6 @@ async fn run_probe(
                     .await
                     .ok();
             }
-            // Worktrees are the host's to make; the probe has none to give.
             AgentEvent::WorktreeRequested { request_id, .. } => {
                 handle
                     .commands
@@ -853,7 +847,6 @@ async fn run_probe(
     }
 }
 
-/// The follow-up turn, in the directory `--move-to` names when it does.
 async fn send_follow_up(
     commands: &smol::channel::Sender<SessionCommand>,
     cwd: Option<PathBuf>,

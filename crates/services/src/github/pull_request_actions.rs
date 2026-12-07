@@ -1,6 +1,3 @@
-//! Writes to a linked pull request. Each request is sent once and answered in the domain's terms;
-//! whatever a write may have changed is dropped from the reads, so the next read sees it.
-
 use super::{
     Fresh, GitHubError, RequestOptions, RestRequest,
     graphql::Document,
@@ -48,7 +45,6 @@ fn method_of(name: &str) -> Option<PullRequestMergeMethod> {
     }
 }
 
-/// The pull request's node id and its action state.
 fn action_state(response: &Value) -> Result<(String, PullRequestActionState), GitHubError> {
     let repository = &response["data"]["repository"];
     let pr = &repository["pullRequest"];
@@ -119,7 +115,6 @@ fn action_state(response: &Value) -> Result<(String, PullRequestActionState), Gi
     Ok((id.to_owned(), state))
 }
 
-/// What GitHub says became of a merge: merged, queued, or armed to merge later.
 fn merge_outcome(pr: &Value) -> Outcome {
     if pr["merged"].as_bool() == Some(true) {
         Outcome::Applied
@@ -139,8 +134,6 @@ fn merge_outcome(pr: &Value) -> Outcome {
     }
 }
 
-/// Whether the lines fall inside one hunk of the file on that side; GitHub refuses a review
-/// comment anywhere else.
 pub(crate) fn in_hunks(
     files: &[PullRequestFile],
     path: &str,
@@ -180,8 +173,6 @@ pub fn rejection(error: GitHubError) -> Rejection {
     crate::forge::ForgeError::from(error).rejection()
 }
 
-/// The answer to a write that was sent. Without an answer, or with a server failure, GitHub may
-/// have applied it; a refusal or a rate limit says it did not.
 fn answered<T>(result: Result<T, GitHubError>) -> Outcome {
     match result {
         Ok(_) => Outcome::Applied,
@@ -232,7 +223,6 @@ impl Reader<'_> {
         answered(self.mutation(operation, query, variables))
     }
 
-    /// Read now, not from the cache: a merge or a branch update acts on the head as it stands.
     pub(super) fn action_state(&self) -> Result<(String, PullRequestActionState), GitHubError> {
         let response = self.query(
             "PullRequestActionState",
@@ -245,7 +235,6 @@ impl Reader<'_> {
         action_state(&response)
     }
 
-    /// GitHub's merge or squash message without agents' credits, when that differs from it.
     fn cleaned_message(
         &self,
         head: &str,
@@ -265,7 +254,6 @@ impl Reader<'_> {
                 head: current.to_owned(),
             });
         }
-        // A merge queue writes its own message and ignores one sent with the merge.
         if pr["isMergeQueueEnabled"].as_bool() == Some(true) {
             return Ok(None);
         }
@@ -292,7 +280,6 @@ impl Reader<'_> {
             "mergeMethod": method_name(method),
             "expectedHeadOid": head,
         });
-        // Rebasing keeps each commit's own message.
         if remove_credits
             && method != PullRequestMergeMethod::Rebase
             && !state.merge_queue
@@ -300,8 +287,6 @@ impl Reader<'_> {
         {
             input["commitBody"] = json!(body);
         }
-        // A merge queue takes a pull request through auto-merge, and auto-merge asked of one
-        // that can merge now simply merges it, as `gh pr merge --auto` does.
         let arm = state.merge_queue
             || (auto
                 && !matches!(
@@ -392,12 +377,10 @@ impl PullRequestReads {
         )
     }
 
-    /// Every action but a review, whose content is the runtime's draft: see [`Self::submit_review`].
     pub fn act(&self, key: &PullRequestKey, action: &PullRequestAction) -> Outcome {
         self.drop_written(key);
         let outcome = self.write(key, action).unwrap_or_else(Outcome::Rejected);
         self.drop_written(key);
-        // A lifecycle write changes the pull request itself: its head, files and state.
         if matches!(
             action,
             PullRequestAction::ReadyForReview
@@ -429,7 +412,6 @@ impl PullRequestReads {
                     json!({"subjectId": subject, "body": body}),
                 )
             }
-            // A review takes the runtime's draft, and a stack write the stack's own route.
             PullRequestAction::SubmitReview { .. }
             | PullRequestAction::MergeStack { .. }
             | PullRequestAction::RebaseStack { .. } => return Err(Rejection::Invalid),
@@ -462,7 +444,6 @@ impl PullRequestReads {
                 content,
                 reacted,
             } => {
-                // The pull request's own id needs no proof that it is this pull request's.
                 if *subject_id != self.node_id(&reader).map_err(rejection)?
                     && !matches!(
                         reader.subject(subject_id)?.as_str(),
@@ -515,8 +496,6 @@ impl PullRequestReads {
                 }
                 let mut variables =
                     json!({"pullRequestId": self.node_id(&reader).map_err(rejection)?});
-                // A variable left out puts no field in the input, which keeps GitHub's text;
-                // an empty one would clear it.
                 if let Some(title) = title {
                     variables["title"] = json!(title);
                 }
@@ -534,8 +513,6 @@ impl PullRequestReads {
                     return Err(Rejection::Invalid);
                 }
                 let issue = format!("issues/{}/labels", key.number);
-                // A pull request is an issue to the labels API, which adds to what is there; it
-                // takes a label off one request each, since the endpoint names one in its path.
                 let adding = (!add.is_empty()).then(|| -> Step<'_> {
                     (
                         add.clone(),
@@ -583,8 +560,6 @@ impl PullRequestReads {
                             .map(|reviewer| reviewer.id.as_str())
                             .collect::<Vec<_>>()
                     };
-                    // GitHub takes a request back from exactly whoever it was made of, so both
-                    // methods send the same body.
                     reader.send(
                         "RequestPullRequestReviewers",
                         method,
@@ -645,7 +620,6 @@ impl PullRequestReads {
                                 number,
                                 url: url.to_owned(),
                             },
-                            // Something answered, and may have opened one.
                             _ => Outcome::Uncertain,
                         }
                     }
@@ -757,8 +731,6 @@ impl PullRequestReads {
         ))
     }
 
-    /// The changed files at the pull request's current revisions, every page GitHub lists, and
-    /// whether those are all of them: GitHub lists no more than its own maximum of files.
     fn diff(
         &self,
         key: &PullRequestKey,
@@ -777,8 +749,6 @@ impl PullRequestReads {
         Ok((base, head, files, complete))
     }
 
-    /// Whether GitHub takes a review comment on these lines: the pull request is still at
-    /// `head`, and they lie inside one of the file's hunks on that side.
     pub fn commentable(
         &self,
         key: &PullRequestKey,
@@ -796,13 +766,10 @@ impl PullRequestReads {
         } else if complete || files.iter().any(|file| file.path == path) {
             Ok(Anchoring::OutsideDiff)
         } else {
-            // A file past the ones GitHub lists may hold these lines; nothing says it does not.
             Err(GitHubError::BodyTooLarge)
         }
     }
 
-    /// The pull request's current head, and where each comment's lines are at it: the revision
-    /// its side now shows when the lines read the same and are still in the diff, else `None`.
     pub fn reanchor(
         &self,
         key: &PullRequestKey,

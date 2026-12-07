@@ -34,7 +34,6 @@ type Shown = (Option<u64>, bool);
 struct WorkingIndicator {
     id: ElementId,
     started_at: Option<u64>,
-    /// Stop was pressed and the turn has not ended: it says so, without a time.
     stopping: bool,
 }
 
@@ -42,8 +41,6 @@ impl RenderOnce for WorkingIndicator {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let started_at = (!self.stopping).then_some(self.started_at).flatten();
         let stopping = self.stopping;
-        // The view is kept with the start it shows, so it is placed without
-        // reading it: what draws the indicator is not built again with it.
         window.with_global_id(self.id, |id, window| {
             window.with_element_state(id, |held: Option<(Shown, Entity<WorkingClock>)>, _| {
                 let view = match held {
@@ -68,9 +65,6 @@ struct WorkingClock {
 
 impl Render for WorkingClock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The indicator's animations draw it again on every frame, which moves
-        // its time with them. Reduced motion stills them, and the time, shown
-        // to the decisecond, is then moved by a timer.
         if !cx.reduce_motion() || self.started_at.is_none() {
             self.tick = None;
         } else if self.tick.is_none() {
@@ -109,14 +103,8 @@ pub(crate) fn shimmer_label(id: SharedString, label: Cow<'static, str>, cx: &App
 
             div().child(StyledText::new(glyph)).with_animation(
                 animation_id,
-                // On the app's clock, not the element's: a running turn's
-                // label moves to each new last row of the turn, whose fresh
-                // element state would restart the sweep. gpui-base's
-                // `animate_keyframes` keeps its start in element state and has
-                // no clock-synced repeat, so gpui's `repeat_synced` stands in.
                 Animation::new(Duration::from_millis(1400)).repeat_synced(),
                 move |element, delta| {
-                    // Enter and leave outside the text so every glyph returns to muted.
                     let center = -0.15 + delta * 1.3;
                     let intensity = (1. - (position - center).abs() / 0.15).clamp(0., 1.);
                     element.text_color(Hsla {
@@ -152,8 +140,6 @@ pub(crate) fn working_indicator(
                 .bg(foreground)
                 .with_animation(
                     animation_id,
-                    // On the app's clock, as the shimmer is: the indicator
-                    // moves to each new last row of its turn.
                     Animation::new(Duration::from_millis(CYCLE_MS)).repeat_synced(),
                     move |element, delta| {
                         let phase = (delta + 1. - delay_ms as f32 / CYCLE_MS as f32) % 1.;
@@ -170,10 +156,8 @@ pub(crate) fn working_indicator(
     } else {
         crate::tr!("chat.working")
     };
-    // A turn whose start is not known has no time to show.
     let timer = started_at.map(|start| {
         let elapsed = format_elapsed(now_millis(cx).saturating_sub(start));
-        // The timer is moved onto the label's baseline.
         let theme = cx.theme();
         let typography = &theme.tokens.typography;
         let drop = crate::typography::baseline_below_centre(
@@ -353,9 +337,6 @@ fn turn_time_footer(
     cx: &App,
 ) -> Stateful<Div> {
     let warning = cx.theme().warning;
-    // A clause the mono face lacks glyphs for, such as a duration in CJK,
-    // paints its baseline lower than the others; each is moved back onto the
-    // mono face's own, which the separators keep.
     let typography = &cx.theme().tokens.typography;
     let below_centre = |text: &str| {
         crate::typography::baseline_below_centre(
@@ -417,9 +398,6 @@ fn turn_time_footer(
 /// How much more readily each timing clause gives way than the one before.
 const SHRINK_STEP: f32 = 1000.;
 
-/// [`turn_time_footer`] for `turn`, timed from `timestamp` when it has one;
-/// `served_model` names the model that served it where that is not the one
-/// asked for; `before_time` as [`turn_time_footer`] places it.
 pub(crate) fn finished_turn_time(
     timestamp: Option<u64>,
     turn: &TurnMeta,

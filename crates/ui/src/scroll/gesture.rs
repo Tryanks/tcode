@@ -41,7 +41,6 @@ use gpui_base::ScrollbarHandle;
 /// other end; gpui-base ends such a stream after the same pause.
 const GESTURE_GAP: Duration = Duration::from_millis(250);
 
-/// A nested scroll area, the same from frame to frame.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct AreaKey(u64);
 
@@ -53,15 +52,10 @@ impl AreaKey {
     }
 }
 
-/// What a nested area may do with the packet being dispatched.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Turn {
-    /// No area has the gesture yet: the area scrolls if it can, and the
-    /// gesture is then its own ([`take`]).
     Open,
-    /// The gesture is the area's: it keeps every packet, at its ends too.
     Mine,
-    /// The gesture is another area's or the page's: the area leaves it.
     Theirs,
 }
 
@@ -70,7 +64,6 @@ enum Owner {
     #[default]
     Open,
     Area(AreaKey),
-    /// A packet that could move something went past every nested area.
     Page,
 }
 
@@ -79,15 +72,12 @@ struct Gesture {
     window: Option<WindowId>,
     last_at: Option<Instant>,
     owner: Owner,
-    /// The previous packet could move something and no nested area took it.
     passed: bool,
-    /// The finger has lifted: the packets that follow are its momentum.
     lifted: bool,
 }
 
 impl gpui::Global for Gesture {}
 
-/// A wheel's notches; every other packet is part of a gesture.
 fn is_wheel(event: &ScrollEvent) -> bool {
     matches!(event.delta, ScrollDelta::Lines(_))
 }
@@ -134,7 +124,6 @@ fn record(event: &ScrollEvent, window: &Window, cx: &mut App) {
     gesture.lifted |= matches!(event.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled);
 }
 
-/// What the area `key` may do with `event`, in the capture phase.
 pub(crate) fn turn(key: AreaKey, event: &ScrollEvent, window: &Window, cx: &App) -> Turn {
     if is_wheel(event) {
         return Turn::Open;
@@ -152,8 +141,6 @@ pub(crate) fn turn(key: AreaKey, event: &ScrollEvent, window: &Window, cx: &App)
     }
 }
 
-/// The area `key` moved for `event` while the gesture was open: the rest of
-/// the gesture is its own.
 pub(crate) fn take(key: AreaKey, event: &ScrollEvent, window: &Window, cx: &mut App) {
     if is_wheel(event) {
         return;
@@ -167,8 +154,6 @@ pub(crate) fn take(key: AreaKey, event: &ScrollEvent, window: &Window, cx: &mut 
     }
 }
 
-/// The gesture's owner, `area` or the page, has nothing left to move for
-/// `event`: if that is a packet of a fling's momentum, the fling ends.
 pub(crate) fn run_out(
     area: Option<AreaKey>,
     event: &ScrollEvent,
@@ -186,9 +171,6 @@ pub(crate) fn run_out(
         return;
     }
     cx.global_mut::<Gesture>().lifted = false;
-    // Outside the window, where no scroll area is: one under the touch would
-    // take it for a finger on its edge and let go of the bounce the fling
-    // has just thrown.
     crate::edge_back::catch_fling(point(px(-1.), px(-1.)), window, cx);
 }
 

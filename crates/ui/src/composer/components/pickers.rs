@@ -8,20 +8,15 @@ use crate::{
 };
 use gpui_base::slider::{SliderEvent, SliderState};
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Clone)]
-/// One selectable model in the picker (a catalog [`ModelSpec`] row).
 struct ModelRow {
-    /// The model the row selects; `None` for the one row of an ACP agent
-    /// that has listed no models, which runs the agent on its own.
     model: Option<String>,
     name: String,
     provider: ProviderKind,
@@ -29,18 +24,13 @@ struct ModelRow {
     /// for `provider`). Lets a native provider expose several profiles — e.g.
     /// official Claude and a third-party endpoint — in one rail.
     profile_id: Option<String>,
-    /// The installed ACP agent whose model this is.
     acp_agent_id: Option<String>,
     /// Whether the model, or the collaboration, is starred; `None` for a row Favorites
     /// cannot hold.
     favorite: Option<bool>,
-    /// The collaboration the row runs the thread under, on its decision model: the row is
-    /// named for the collaboration, and `summary` says who decides and how many collaborate.
     collaboration: Option<(String, String)>,
 }
 
-/// The row a thread runs on, in a row's own terms. Its id alone names no row:
-/// two accounts of one CLI list the same ids, and Favorites spans providers.
 #[derive(Clone)]
 struct SelectedModel {
     model: Option<String>,
@@ -50,8 +40,6 @@ struct SelectedModel {
     collaboration_id: Option<String>,
 }
 
-/// The rows the picker marks, by [`OptionStates`]' rule: the model the thread
-/// runs is checked, its choice where that is another is pending.
 #[derive(Clone)]
 struct ModelMarks {
     running: Option<SelectedModel>,
@@ -65,8 +53,6 @@ impl ModelRow {
         self.collaboration.as_ref().map(|(id, _)| id.as_str())
     }
 
-    /// A row that selects no model is the agent's, whatever model it runs. A collaboration's row
-    /// is the thread's while it runs under that collaboration, and a model's while under none.
     fn is_selected(&self, selected: &Option<SelectedModel>) -> bool {
         selected.as_ref().is_some_and(|selected| {
             if selected.collaboration_id.is_some() || self.collaboration.is_some() {
@@ -79,13 +65,10 @@ impl ModelRow {
         })
     }
 
-    /// The thread waits to run this row's model; a row that selects none
-    /// has none to wait for.
     fn is_pending(&self, marks: &ModelMarks) -> bool {
         self.model.is_some() && self.is_selected(&marks.pending)
     }
 
-    /// Run thread `session_id` on this row's model.
     fn select(self, store: &mut WorkspaceStore, session_id: String) {
         if let Some((collaboration_id, _)) = self.collaboration {
             return store.set_active_collaboration_for(session_id, collaboration_id);
@@ -100,8 +83,6 @@ impl ModelRow {
 }
 
 impl Composer {
-    /// The rail the picker shows: an explicit user choice, else Favorites when
-    /// any favorites exist, else the active session's profile.
     pub(in super::super) fn rail_for(
         &self,
         provider: ProviderKind,
@@ -141,8 +122,6 @@ impl Composer {
                 .as_deref()
                 .unwrap_or_else(|| tcode_core::settings::Settings::builtin_profile_id(provider)),
         );
-        // A thread that chose no model is named by its rail's row that
-        // selects none, where there is one.
         let display = match current_model.as_deref() {
             None => rail_rows(
                 store,
@@ -158,7 +137,6 @@ impl Composer {
         .unwrap_or_else(|| {
             current_model_name_resolved(&resolved, catalog, current_model.as_deref())
         });
-        // A thread under a collaboration is named for it; its model is the collaboration's row.
         let active_collaboration = active_model
             .collaboration_id
             .as_deref()
@@ -190,8 +168,6 @@ impl Composer {
                 .collect()
         };
         let collaborations = &store.settings_ref().collaborations;
-        // The collaborations have a rail where there is one to list, and where this
-        // window may write one.
         let collaborations_rail = !collaborations.is_empty() || store.may_operate();
         let acp_rail_agents: Vec<(String, String)> = store
             .settings_installed_acp_agents()
@@ -211,7 +187,6 @@ impl Composer {
             || acp_rail_agents
                 .iter()
                 .any(|(id, _)| store.picker_models_for_acp(id).iter().any(|m| m.favorite));
-        // A thread under a collaboration that is no favorite opens on the collaborations.
         let rail = match active_collaboration {
             Some(collaboration) if self.picker_rail.is_none() && !collaboration.favorite => {
                 PickerRail::Collaborations
@@ -270,8 +245,6 @@ impl Composer {
         let trigger = Button::new("model-picker")
             .motion(&self.button_motion())
             .debug_selector(|| "model-picker".into())
-            // The model name truncates so the row's other chips and its
-            // actions keep room.
             .w_full()
             .min_w_0()
             .overflow_hidden()
@@ -287,8 +260,6 @@ impl Composer {
                     .items_center()
                     .text_chip(cx)
                     .child({
-                        // The account the thread runs on, in its card's accent;
-                        // another account's glyph cross-fades over it.
                         let (motion, key) = (self.motion.clone(), self.motion_key("model-glyph"));
                         let profile = (
                             provider,
@@ -313,7 +284,6 @@ impl Composer {
                         })
                     })
                     .child({
-                        // A new model's name cross-fades over the last one's.
                         let (motion, key) = (self.motion.clone(), self.motion_key("model-label"));
                         let display = display.clone();
                         div()
@@ -396,9 +366,6 @@ impl Composer {
         Some((display, picker.into_any_element()))
     }
 
-    /// The traits chip ("High · Fast") + descriptor popover, with its label;
-    /// none when the current model has no descriptors. The context window is
-    /// the context meter's, so it is neither listed nor named here.
     pub(in super::super) fn render_traits_picker(
         &self,
         cx: &mut Context<Self>,
@@ -430,8 +397,6 @@ impl Composer {
         if spec.options.is_empty() {
             return None;
         }
-        // Keep the effort value readable on phones; the sheet still exposes
-        // every parameter, including context capacity and service tier.
         let mut chip_spec = spec.clone();
         if self.compact
             && let Some(effort) = effort_descriptor(&spec.options)
@@ -501,8 +466,6 @@ impl Composer {
         Some((label, picker.into_any_element()))
     }
 
-    /// The circular context-window meter (ring showing used%, red > 90%) and
-    /// its hover/click popover.
     pub(in super::super) fn render_context_meter(&self, cx: &mut Context<Self>) -> AnyElement {
         let composer = self.composer_state(cx);
         let usage = composer.token_usage;
@@ -531,9 +494,6 @@ impl Composer {
             .square()
             .touch(self.compact)
             .disabled(!self.interactive(cx))
-            // The ring is a glyph at an icon's default size.
-            // The ring sweeps to a new reading and its colour glides as it
-            // crosses into overload.
             .child(div().size(px(16.)).child({
                 let motion = self.motion.scope(self.motion_key("context-ring"));
                 crate::motion::Sampled::new(move |window, cx| {
@@ -763,8 +723,6 @@ impl Composer {
     }
 }
 
-/// The rail that lists the models a thread runs on: its ACP agent's, else its
-/// profile's, defaulting to the built-in profile for the provider.
 fn thread_rail(
     provider: ProviderKind,
     agent_id: Option<&str>,
@@ -778,7 +736,6 @@ fn thread_rail(
     }
 }
 
-/// A row per collaboration, on its decision model.
 fn collaboration_rows(store: &WorkspaceStore) -> Vec<ModelRow> {
     store
         .settings_ref()
@@ -816,7 +773,6 @@ fn collaboration_rows(store: &WorkspaceStore) -> Vec<ModelRow> {
         .collect()
 }
 
-/// The rows `rail` lists.
 fn rail_rows(
     store: &WorkspaceStore,
     rail: &PickerRail,
@@ -948,14 +904,12 @@ fn traits_spec(composer: &crate::store::ComposerState) -> ModelSpec {
     }
 }
 
-/// What a descriptor is, as its provider says.
 fn descriptor_role(descriptor: &OptionDescriptor) -> agent::OptionRole {
     match descriptor {
         OptionDescriptor::Select { role, .. } | OptionDescriptor::Boolean { role, .. } => *role,
     }
 }
 
-/// The model's reasoning-effort select among `descriptors`.
 fn effort_descriptor(descriptors: &[OptionDescriptor]) -> Option<&OptionDescriptor> {
     descriptors.iter().find(|descriptor| {
         matches!(
@@ -976,9 +930,7 @@ fn render_model_pane(
     all_rows: Rc<[ModelRow]>,
     selected: &ModelMarks,
     rail: PickerRail,
-    // Whether the collaborations have a rail entry.
     collaborations_rail: bool,
-    // (id, name) of every installed+enabled ACP agent — one rail entry each.
     acp_agents: &[(String, String)],
     pending_restart: bool,
     loading: bool,
@@ -1033,8 +985,6 @@ fn render_model_pane(
             PickerRail::Collaborations,
         ));
     }
-    // One entry per *enabled* native profile: every built-in plus any
-    // user-created profiles whose switch is on. Each is its own rail.
     let profiles: Vec<(String, ProviderKind)> = {
         let store = store_entity.read(cx);
         let profiles = store.enabled_profiles();
@@ -1082,8 +1032,6 @@ fn render_model_pane(
         .overflow_y_scroll_area()
         .child(div().w_full().py_2().px_1p5().child(rail_col));
 
-    // Opening the picker shows the current model; a search starts at the
-    // top of its results.
     let current = model_search
         .read(cx)
         .value()
@@ -1142,8 +1090,6 @@ fn render_model_pane(
                     ))
             })
             .reveal(current)
-            // A keystroke's results, and a favourite moving to the top,
-            // glide into place.
             .keyed(keys, crate::motion::KEYSTROKE, leaving)
             .flex_1()
             .min_h_0()
@@ -1152,9 +1098,6 @@ fn render_model_pane(
             .into_any_element()
         }
     };
-    // Loading, nothing found and the results each keep a layer, so one
-    // fades out under the next; the results leaving are the last ones there
-    // were.
     let state = if !rows.is_empty() {
         2
     } else if loading {
@@ -1472,7 +1415,6 @@ fn render_model_row(
     let is_pending = row.is_pending(selected);
     let name = row.name.clone();
     let provider = row.provider;
-    // Favorites holds the models of native profiles, ACP agents, and collaborations.
     let favorite = row.favorite.zip(row.model.clone());
     let fav_profile_id = row.profile_id.clone();
     let fav_acp_agent_id = row.acp_agent_id.clone();
@@ -1539,8 +1481,6 @@ fn render_model_row(
                         }),
                 )
                 .when(show_source || row.collaboration.is_some(), |this| {
-                    // A third-party profile's row is attributed to that profile
-                    // (its accent + display name), and an ACP model to its agent.
                     let store = store_entity.read(cx);
                     let glyph = profile_glyph(store, row.provider, row.profile_id.as_deref());
                     let label = match (&row.collaboration, &row.acp_agent_id, &row.profile_id) {
@@ -1618,7 +1558,6 @@ fn render_model_row(
                                 cx,
                             ),
                         });
-                        // Refresh the open popover so the star + ordering update.
                         popover_fav.update(cx, |_, cx| cx.notify());
                     }),
             )
@@ -1668,9 +1607,7 @@ struct PermissionControl {
     id: String,
     label: String,
     rows: Vec<PermissionRow>,
-    /// The value it runs at ([`OptionStates::running`]).
     current: Option<serde_json::Value>,
-    /// The thread's choice it does not run yet ([`OptionStates::pending`]).
     requested: Option<serde_json::Value>,
     /// Why the value checked may not be the one in effect.
     note: Option<gpui::SharedString>,
@@ -1703,7 +1640,6 @@ impl PermissionControl {
                 let rows = options
                     .iter()
                     .map(|option| {
-                        // A member's space may not allow every value.
                         let refused = option
                             .approval
                             .zip(composer.space_policy.as_ref())
@@ -1960,8 +1896,6 @@ fn render_effort_slider(
     if levels.len() < 2 {
         return None;
     }
-    // The slider holds the level chosen; with none known, the rows show the
-    // levels with none checked.
     let current = states
         .shown_str(&effort_id)
         .and_then(|value| levels.iter().position(|level| level.value == value))?;
@@ -2010,8 +1944,6 @@ fn render_effort_slider(
         },
     );
     let shown = (state.read(cx).value().end().round() as usize).min(levels.len() - 1);
-    // The accent glides to the max level's and back; the level's name
-    // cross-fades over the last one.
     let accent = gpui_base::motion::transition(
         gpui::SharedString::from(format!("effort-accent-{key}")),
         if shown == levels.len() - 1 {
@@ -2174,7 +2106,6 @@ fn render_traits_pane(
                     continue;
                 }
                 let options = &options;
-                // The slider carries its own label and replaces the rows.
                 if *role == agent::OptionRole::Effort
                     && let Some(slider) =
                         render_effort_slider(store_entity, session_id.clone(), window, cx)
@@ -2469,7 +2400,6 @@ fn render_overflow_pane(
         .into_any_element()
 }
 
-/// Context usage, model capacity and provider rate-limit windows.
 #[allow(clippy::too_many_arguments)]
 fn render_context_meter_pane(
     usage: Option<TokenUsage>,
@@ -2477,9 +2407,7 @@ fn render_context_meter_pane(
     provider: Option<ProviderKind>,
     pct: Option<f32>,
     compact: bool,
-    // Now by the host's clock (unix seconds), which the usage is told against.
     host_now: u64,
-    // Present when the active model's context window can be changed here.
     edit_window: Option<(Entity<WorkspaceStore>, Option<String>)>,
     window: &mut Window,
     cx: &mut Context<PopoverState>,
@@ -2567,8 +2495,6 @@ fn render_context_meter_pane(
             .child(stat),
     );
 
-    // The bar folds in once the share is known; its fill glides to each
-    // new share.
     let fraction = gpui_base::motion::transition(
         glide("bar-fraction"),
         pct.map_or(0., |pct| pct.clamp(0.0, 100.0) / 100.0),
@@ -2770,7 +2696,6 @@ fn folding_note(
     })
 }
 
-/// What a model row is known by while the search and the favourites move it.
 fn model_row_key(row: &ModelRow) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -2802,8 +2727,6 @@ fn folding_suffix(
     })
 }
 
-/// A chip's label that cross-fades to a new text while the chip's width
-/// glides to fit it, so what is beside the chip moves over rather than jumps.
 fn glided_label(
     motion: crate::motion::owned::Owned,
     label: gpui::SharedString,

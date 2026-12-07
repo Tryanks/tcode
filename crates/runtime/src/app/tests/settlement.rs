@@ -47,8 +47,6 @@ fn cold_lifecycle_migrates_legacy_settlement_and_ages_from_events_after_rename()
             )
             .unwrap();
     }
-    // Literal persisted settings distinguish an omitted project value from
-    // an explicit null.
     std::fs::write(
         store.root().join("settings.json"),
         r#"{
@@ -161,7 +159,6 @@ fn cold_lifecycle_migrates_legacy_settlement_and_ages_from_events_after_rename()
     restarted.stopped.recv_blocking().unwrap();
 }
 
-/// The settled threads a client reads beside the index, all of them.
 fn settled_threads(link: &tcode_client::HostLink) -> tcode_protocol::SessionPage {
     let settled = smol::block_on(link.query(tcode_protocol::Query::SettledSessions {
         scope: Default::default(),
@@ -174,10 +171,6 @@ fn settled_threads(link: &tcode_client::HostLink) -> tcode_protocol::SessionPage
     }
 }
 
-/// A subscriber's index carries the threads that are not settled, with
-/// what they started, and counts the settled ones. Those are read a page at
-/// a time, the latest settled first, and a thread outside the index with
-/// the thread it descends from and everything that one started.
 #[test]
 fn the_index_leaves_settled_threads_to_pages_and_families() {
     use tcode_protocol::{Query, QueryResponse, SettledCursor, SettledScope};
@@ -415,8 +408,6 @@ fn first_index_snapshot_includes_persisted_child_runs_and_human_resume_status() 
     host.stopped.recv_blocking().unwrap();
 }
 
-/// A thread whose harness still runs background work says the host will not
-/// settle it, and settling it is refused.
 #[test]
 fn a_thread_the_host_will_not_settle_says_so_in_its_activity() {
     let cx = &mut TestAppContext::default();
@@ -567,14 +558,12 @@ fn manual_settlement_is_thread_local_and_waits_for_the_queue_and_the_user() {
         )
     };
     let busy = |result: Result<CommandResponse, ProtocolError>| matches!(result, Err(error) if error.code == "thread_busy");
-    // The child's turn runs on.
     first_turn(&state, cx, &providers, "child", 0);
     state.leave(cx, "child");
     let parent = first_turn(&state, cx, &providers, "parent", 1);
     parent.play([completed_turn("turn")]);
     parent.fence(cx, "parent");
 
-    // A message queued for later keeps the thread out, the user's or the host's.
     state
         .command(
             cx,
@@ -597,7 +586,6 @@ fn manual_settlement_is_thread_local_and_waits_for_the_queue_and_the_user() {
             },
         )
         .unwrap();
-    // So does what the harness waits on the user for.
     for (request, resolved) in [
         (
             AgentEvent::ApprovalRequested(agent::ApprovalRequest {
@@ -637,8 +625,6 @@ fn manual_settlement_is_thread_local_and_waits_for_the_queue_and_the_user() {
         parent.play([resolved]);
         parent.fence(cx, "parent");
     }
-    // The harness hit its usage limit: the host queues the resume for when
-    // it resets, on its own.
     parent.play([AgentEvent::UsageLimitReached {
         resets_at: cx.now_secs() + 3_600,
     }]);
@@ -672,7 +658,6 @@ fn manual_settlement_is_thread_local_and_waits_for_the_queue_and_the_user() {
     assert!(cx.seen().activity("child").unwrap().turn_running);
     assert!(!settled(cx, "child"));
 
-    // Reading, archiving and coming back keep it settled.
     state.leave(cx, "parent");
     state.subscribe(
         cx,
@@ -832,8 +817,6 @@ fn a_report_reopens_only_its_lead_and_never_reaches_an_archived_or_deleted_one()
     }
 }
 
-/// Settling a thread whose harness runs background work is refused and stops
-/// nothing; once the work ends it settles.
 #[test]
 fn manual_settle_waits_for_the_harness_background_work() {
     let cx = &mut TestAppContext::default();
@@ -909,7 +892,6 @@ fn a_finished_child_holds_its_lead_until_settled_and_cancel_never_delivers() {
     let activity = |state: &TestEntity, id: &str| {
         state.read(|state| state.index_snapshot().summary.activity[id].clone())
     };
-    // The lead's tcode_control calls.
     let op = |state: &TestEntity, cx: &mut TestAppContext, op| {
         let (reply, response) = smol::channel::bounded(1);
         state.update(cx, |state, cx| {
@@ -921,7 +903,6 @@ fn a_finished_child_holds_its_lead_until_settled_and_cancel_never_delivers() {
         let answer = answer.unwrap();
         assert_eq!(answer["results"][0]["outcome"], "applied", "{answer}");
     };
-    // Every run here started and ended at `stamp`.
     let agent = |execution, delivery| {
         Some(AgentStatus {
             execution,
@@ -1107,9 +1088,6 @@ fn an_agent_archived_before_settle_stays_not_delivered_when_restored() {
     );
 }
 
-/// Settling a dispatched child stops its own harness and the subagent that
-/// harness ran, leaves the work of its own children running, and lets its
-/// lead settle once nothing under the lead is unsettled.
 #[test]
 fn settling_detaches_only_its_own_provider_and_releases_its_parent() {
     let cx = &mut TestAppContext::default();
@@ -1173,8 +1151,6 @@ fn settling_detaches_only_its_own_provider_and_releases_its_parent() {
             },
         })
     };
-    // The independent child's turn runs on; the worker's has ended, its
-    // subagent going on in the background.
     let independent = first_turn(&state, cx, &providers, "independent", 0);
     independent.play([spawn("independent")]);
     independent.fence(cx, "independent");
@@ -1183,7 +1159,6 @@ fn settling_detaches_only_its_own_provider_and_releases_its_parent() {
     worker.play([spawn("worker"), completed_turn("turn")]);
     worker.fence(cx, "worker");
 
-    // An unsettled dispatched child holds its lead out of settlement.
     state
         .command(
             cx,
@@ -1430,8 +1405,6 @@ fn pinning_promotes_and_exempts_until_a_settle_unpins() {
 fn an_old_profiles_activity_backfills_and_updates_the_index() {
     let store = TestStore::new("activity-backfill");
     std::fs::create_dir_all(store.root()).unwrap();
-    // One more thread than a backfill batch holds, so the backfill goes on
-    // past its first batch.
     let metas: Vec<_> = (0..17)
         .map(|index| {
             let mut meta = SessionMeta::new(ProviderKind::Codex, store.root().clone(), None);
@@ -1474,8 +1447,6 @@ fn an_old_profiles_activity_backfills_and_updates_the_index() {
             }
             _ => continue,
         }
-        // A thread this old settles, and the index leaves a settled thread
-        // to the page a client reads it by.
         let mut activity = activity.clone();
         activity.extend(settled_threads(&link).activity);
         if activity.len() == metas.len() && activity.values().all(|activity| activity.failed) {
@@ -1585,9 +1556,6 @@ fn deleting_the_last_child_releases_its_leads_automatic_settlement() {
     host.stopped.recv_blocking().unwrap();
 }
 
-/// Settling a lead's children settles each of its own dispatched children
-/// that finished, skips one still running, and touches no thread of another
-/// lead, no native subagent and not the lead.
 #[test]
 fn settle_all_children_delivers_finished_results_and_skips_running_children() {
     use tcode_core::settlement::AgentDelivery;

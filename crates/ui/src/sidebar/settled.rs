@@ -22,8 +22,6 @@ impl SessionsSidebar {
         if meta.is_settled()
             && let Some(project_id) = meta.project_id.clone()
         {
-            // The project view's shelf opens; the threads view shows the
-            // viewed row under its closed shelf instead.
             let shelf = Shelf::Project(ProjectKey {
                 host,
                 project_id: project_id.clone(),
@@ -119,8 +117,6 @@ impl SessionsSidebar {
         let key = self.shelf_name(shelf);
         let shelf = shelf.clone();
         let compact = self.compact(cx);
-        // A full-width row with its label at the leading edge: `Button`
-        // centres its content.
         selectable_row(
             crate::material::accessible_clickable(
                 h_flex(),
@@ -169,7 +165,6 @@ impl SessionsSidebar {
             Some(drag) if drag.target(scope) == Some(ThreadSection::Settled) => cx.theme().primary,
             Some(_) => cx.theme().sidebar_foreground,
         };
-        // The caption lights up as a drag takes it as its target.
         let color = transition(
             (SharedString::from(format!("settled-{key}")), "color"),
             color,
@@ -186,9 +181,6 @@ impl SessionsSidebar {
         } else {
             spacing.sm
         };
-        // A disclosure across a whole section bar, at the bar's height and
-        // inset. Not a `bar`: gpui-base's `Toolbar` fixes the toolbar role,
-        // and its `Collapsible` has no trigger.
         crate::material::accessible_clickable(
             h_flex(),
             SharedString::from(format!("settled-{key}")),
@@ -206,7 +198,6 @@ impl SessionsSidebar {
         .text_color(color)
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, _, cx| {
-            // A shelf shuts with the rows it showed and opens at its first page.
             if !this.expanded_settled.remove(&shelf) {
                 this.settled_limits.remove(&shelf);
                 this.expanded_settled.insert(shelf.clone());

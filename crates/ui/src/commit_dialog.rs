@@ -1,7 +1,3 @@
-//! Commit dialog with a changed-files list, include/exclude checkboxes, the
-//! current branch, a default-branch safeguard banner, and a commit-message
-//! textarea pre-filled by AI generation (with a regenerate button).
-
 use std::collections::HashSet;
 
 use crate::theme::ActiveTheme as _;
@@ -26,17 +22,13 @@ use crate::store::WorkspaceStore;
 
 pub struct CommitDialog {
     store: Entity<WorkspaceStore>,
-    /// The thread the dialog commits in.
     session_id: String,
     message: Entity<TextareaState>,
     files: Vec<GitFileEntry>,
-    /// User-*excluded* (unchecked) paths — kept out of the commit via pathspec.
     excluded: HashSet<String>,
     branch: Option<String>,
     on_default_branch: bool,
-    /// git's own error when it could not read the status.
     status_error: Option<String>,
-    /// Safeguard: create a `tcode/<slug>` feature branch and commit there.
     create_feature_branch: bool,
     action: GitAction,
     generating: bool,
@@ -81,7 +73,6 @@ impl CommitDialog {
         this
     }
 
-    /// The checked-file subset staged for the commit (`None` = all files).
     fn included(&self) -> Option<Vec<String>> {
         included_paths(&self.files, &self.excluded)
     }
@@ -95,7 +86,6 @@ impl CommitDialog {
         cx.notify();
     }
 
-    /// (Re)generate the commit message via the current provider (headless).
     fn regenerate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.generating {
             return;
@@ -123,8 +113,6 @@ impl CommitDialog {
         cx.notify();
     }
 
-    /// Confirm the commit; an empty message starts regeneration instead.
-    /// Returns whether the dialog should close.
     pub fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let message = self.message.read(cx).value().trim().to_string();
         if message.is_empty() {
@@ -218,7 +206,6 @@ impl CommitDialog {
 
 impl Render for CommitDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The message: a change the field's height follows.
         let message_key = {
             use std::hash::{Hash as _, Hasher as _};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -333,7 +320,6 @@ impl Render for CommitDialog {
                     .border_color(cx.theme().border)
                     .pt_1()
                     .px_1()
-                    // The last file row carries its gap.
                     .pb(if self.files.is_empty() {
                         cx.theme().tokens.spacing.xs
                     } else {
@@ -370,19 +356,13 @@ impl Render for CommitDialog {
                     })),
             );
         body = body.child(
-            v_flex()
-                .w_full()
-                .gap_1()
-                .child(message_header)
-                // The field grows to a generated message, and shrinks as it
-                // is cut, gliding; what is below it moves along.
-                .child(
-                    crate::motion::SizeGlide::new(
-                        &crate::motion::GlideState::keyed("commit-message-glide", window, cx),
-                        Textarea::new(&self.message),
-                    )
-                    .on_change(message_key),
-                ),
+            v_flex().w_full().gap_1().child(message_header).child(
+                crate::motion::SizeGlide::new(
+                    &crate::motion::GlideState::keyed("commit-message-glide", window, cx),
+                    Textarea::new(&self.message),
+                )
+                .on_change(message_key),
+            ),
         );
 
         body

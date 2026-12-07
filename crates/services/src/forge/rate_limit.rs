@@ -24,8 +24,6 @@ struct Pause {
 }
 
 impl RateLimits {
-    /// The lease for a request, or the time the pause in force ends. An interactive request goes
-    /// through a pause.
     pub(crate) fn admit(
         &self,
         host: &str,
@@ -43,8 +41,6 @@ impl RateLimits {
         Ok(pause.map_or(0, |pause| pause.generation))
     }
 
-    /// The host refused a request admitted under `lease`; `explicit` is the time it named.
-    /// Returns when the pause ends.
     pub(crate) fn refused(
         &mut self,
         host: &str,
@@ -80,7 +76,6 @@ impl RateLimits {
         retry_at
     }
 
-    /// A request admitted under `lease` succeeded.
     pub(crate) fn succeeded(&mut self, host: &str, credential: &str, lease: u64) {
         if let Some(pause) = self
             .pauses

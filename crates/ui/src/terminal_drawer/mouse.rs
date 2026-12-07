@@ -186,8 +186,6 @@ impl TerminalDrawer {
         cx.notify();
     }
 
-    /// Carries the selection being dragged on `terminal_id` to the pointer,
-    /// wherever it is, and scrolls while it is past the grid's top or bottom.
     pub(super) fn drag_selection(
         &mut self,
         terminal_id: u64,
@@ -261,9 +259,6 @@ impl TerminalDrawer {
         cx.notify();
     }
 
-    /// One frame of a dragged selection's scrolling: `delta` pixels toward the
-    /// live screen (negative toward the history), the selection's far end
-    /// staying under the pointer as the content moves.
     pub(super) fn drag_scroll_tick(
         &mut self,
         terminal_id: u64,
@@ -290,7 +285,6 @@ impl TerminalDrawer {
         cx.notify();
     }
 
-    /// The left button came up, on the grid or anywhere else.
     pub(super) fn end_selection_drag(&mut self, terminal_id: u64, cx: &mut Context<Self>) {
         self.drag_scroll.stop();
         if self.selection_drag.on_up(terminal_id) {

@@ -1,9 +1,5 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Attachment lifecycle
-// ---------------------------------------------------------------------------
-
 impl AppShell {
     pub(super) fn navigation_snapshot(&self, cx: &App) -> NavigationSnapshot {
         let thread = self.page_thread(cx);
@@ -139,7 +135,6 @@ impl AppShell {
             }
             self.window_state
                 .update(cx, |state, cx| state.drop_thread_pages(cx));
-            // The thread last shown may have gone with its project.
             self.find_moved_thread(
                 &store,
                 pending.thread.session_id,
@@ -151,7 +146,6 @@ impl AppShell {
             return;
         }
         if shown.is_none() {
-            // A user selection made while syncing supersedes restoration.
             self.pending_navigation_restore = None;
             return;
         }
@@ -179,7 +173,6 @@ impl AppShell {
         self.schedule_navigation_save(cx);
     }
 
-    /// The active scope of this window's workspace.
     pub(super) fn active_scope(&self, cx: &App) -> tcode_client::host::WorkspaceScope {
         let local = self.setup.local.is_some();
         let client = &self.client;
@@ -199,8 +192,6 @@ impl AppShell {
         })
     }
 
-    /// The display name of the active machine group, when the window is open
-    /// on a machine group.
     pub(super) fn active_group_name(&self, cx: &App) -> Option<String> {
         let tcode_client::host::WorkspaceScope::Group { group_id } = self.active_scope(cx) else {
             return None;
@@ -219,8 +210,6 @@ impl AppShell {
         let saved = client.load_hosts().unwrap_or_default();
         let preference = DevicePreferences::workspace(cx);
         let last_host_id = client.last_host_id();
-        // Unreadable, it was reported on opening; the group's roster is not
-        // saved meanwhile, so no saved machine is this one.
         let local_machine_id = client.local_machine_id().ok().flatten();
         let local_group = client.local_machine_group().ok().flatten();
         crate::workspace::members(&crate::workspace::Device {
@@ -234,7 +223,6 @@ impl AppShell {
         })
     }
 
-    /// Mutate the device's persisted workspace preference.
     pub(super) fn arrange_workspace(
         &self,
         change: impl FnOnce(&mut tcode_client::host::WorkspacePreference),
@@ -427,10 +415,6 @@ impl AppShell {
         cx.notify();
     }
 
-    /// Switch this window to `target` alone (this machine, a standalone
-    /// machine, a group member viewed on its own, or a space). A link the
-    /// machine refused is rebuilt; an already-working link to `target` is kept
-    /// while every other link closes.
     pub(super) fn open_host(
         &mut self,
         target: AttachmentTarget,
@@ -562,7 +546,6 @@ impl AppShell {
         self.open_host(AttachmentTarget::Remote(Box::new(host)), window, cx);
     }
 
-    /// Show a previously hidden member again inside its group's multi-host view.
     pub(super) fn include_in_group(
         &mut self,
         group_id: String,
@@ -650,7 +633,6 @@ impl AppShell {
             cx.notify();
             return;
         }
-        // Keep surviving links open; close links that left or were refused.
         let to_close: Vec<HostKey> = self
             .links
             .iter()
@@ -699,8 +681,6 @@ impl AppShell {
         cx.notify();
     }
 
-    /// The window had no host and has `host`: its workspace replaces what
-    /// the window showed, as a whole.
     pub(super) fn enter_first_host(
         &mut self,
         host: HostKey,
@@ -716,8 +696,6 @@ impl AppShell {
         self.show_pending_session(&host, cx);
     }
 
-    /// The window has gone: close its link to every host. The hosts, this
-    /// machine's included, keep running.
     pub fn close_links(&mut self, cx: &mut Context<Self>) {
         let links = std::mem::take(&mut self.links);
         self.retire(links, cx);
@@ -776,7 +754,6 @@ impl AppShell {
         self.close_link(host, window, cx);
     }
 
-    /// Move `host` one place earlier, or later, among the current group's hosts.
     pub(super) fn move_host(&mut self, host: &HostKey, earlier: bool, cx: &mut Context<Self>) {
         let members: Vec<HostKey> = self.members(cx).iter().map(AttachmentTarget::key).collect();
         self.arrange_workspace(
@@ -788,10 +765,6 @@ impl AppShell {
         cx.notify();
     }
 
-    /// Close the link to `host` and the panes showing its threads, and
-    /// nothing else: every other host keeps its link, store and panes. The
-    /// window's last pane stays, waiting on the workspace's first host left;
-    /// the last link closing leaves the window with none.
     pub(super) fn close_link(
         &mut self,
         host: &HostKey,
@@ -817,10 +790,6 @@ impl AppShell {
         cx.notify();
     }
 
-    /// The panes showing threads of `store`'s host, whose link closed, go,
-    /// with the compact pages over them. The last pane of the window stays
-    /// in place, waiting on the workspace's first host, which offers its
-    /// draft.
     pub(super) fn close_panes_of(
         &mut self,
         store: &Entity<WorkspaceStore>,
@@ -888,7 +857,6 @@ impl AppShell {
         });
     }
 
-    /// Back to the threads, with `host`'s section open among them.
     pub(super) fn show_host_section(&mut self, host: &HostKey, cx: &mut Context<Self>) {
         self.window_state
             .update(cx, |state, cx| state.leave_hosts(cx));
@@ -896,11 +864,6 @@ impl AppShell {
             .update(cx, |sidebar, cx| sidebar.reveal_host(host, cx));
     }
 
-    /// Close `links`, the column, if any, and the sidebar over them, which
-    /// a new one replaces, and, in the wide layout, keep their views on
-    /// screen, inert, for the next workspace to rise over.
-    /// The column's preview pages go at once: a native view draws over
-    /// everything, the workspace rising over it included.
     pub(super) fn retire(&mut self, mut links: Vec<Link>, cx: &mut Context<Self>) {
         for link in &mut links {
             link.close(cx);
@@ -930,8 +893,6 @@ impl AppShell {
         self.scene_key += 1;
     }
 
-    /// Hosts, the sidebar and the palette follow the window onto the hosts
-    /// it is linked to now.
     pub(super) fn sync_hosts(&self, cx: &mut Context<Self>) {
         let stores: Vec<_> = self.links.iter().map(|link| link.store.clone()).collect();
         let keyed = self
@@ -979,7 +940,6 @@ impl AppShell {
         }
     }
 
-    /// Link this window to `target` beside the hosts it is linked to.
     pub(super) fn open_target(
         &mut self,
         target: AttachmentTarget,
@@ -990,7 +950,6 @@ impl AppShell {
         self.open_link(target, local, window, cx)
     }
 
-    /// A message still on its way to a thread of `host` shows that thread.
     pub(super) fn show_pending_session(&self, host: &HostKey, cx: &mut Context<Self>) {
         let Some(store) = self.link_of(host).map(|link| link.store.clone()) else {
             return;
@@ -1075,7 +1034,6 @@ impl AppShell {
             let preview = preview.clone();
             let store = store.downgrade();
             cx.spawn_in(window, async move |_, cx| {
-                // The requests still waited for, closed when the host cancels one.
                 let waiting =
                     std::rc::Rc::new(std::cell::RefCell::new(std::collections::HashMap::<
                         u64,
@@ -1121,7 +1079,6 @@ impl AppShell {
                     let waiting = waiting.clone();
                     cx.spawn(async move |cx| {
                         let response = receiver.recv().await;
-                        // Cancelled by the host, which waits for it no more.
                         if waiting.borrow_mut().remove(&request_id).is_none() {
                             return;
                         }
@@ -1154,8 +1111,6 @@ impl AppShell {
         Some(host)
     }
 
-    /// A column of one pane waiting for a thread of `host`, which the window
-    /// is linked to.
     pub(super) fn show_column(
         &mut self,
         host: HostKey,
@@ -1207,7 +1162,6 @@ impl AppShell {
                 {
                     this.drop_thread(thread.clone(), *target, window, cx);
                 }
-                // The threads list draws a map of the panes.
                 if matches!(event, DockEvent::LayoutChanged) {
                     cx.notify();
                 }
@@ -1253,8 +1207,6 @@ impl AppShell {
         self.remember_host(cx);
     }
 
-    /// The host a relaunch returns to is the current pane's, whichever
-    /// host that pane came to show.
     pub(super) fn remember_host(&self, cx: &App) {
         let (client, Some(column)) = (&self.client, &self.column) else {
             return;
@@ -1268,7 +1220,6 @@ impl AppShell {
         }
     }
 
-    /// The current pane left the column: the first pane is current.
     pub(super) fn replace_current_pane(&mut self, cx: &mut Context<Self>) {
         let Some(column) = self.column.as_mut() else {
             return;
@@ -1282,7 +1233,6 @@ impl AppShell {
         }
     }
 
-    /// A pane over `store`'s host, waiting for a thread.
     pub(super) fn new_pane(
         &self,
         store: &Entity<WorkspaceStore>,
@@ -1307,7 +1257,6 @@ impl AppShell {
         })
     }
 
-    /// A drawer over `store`'s host, for a pane showing `session_id`.
     pub(super) fn drawer_over(
         &self,
         store: &Entity<WorkspaceStore>,
@@ -1324,8 +1273,6 @@ impl AppShell {
         )
     }
 
-    /// `pane` waits for a thread of `store`'s host in place of what it
-    /// showed of another's.
     pub(super) fn rehost(
         &self,
         pane: &Entity<ThreadPanel>,
@@ -1344,10 +1291,6 @@ impl AppShell {
         self.remember_host(cx);
     }
 
-    /// A pane whose thread `store` closed leaves the column, and the last
-    /// one, on a compact window the page, takes that thread's parent, or
-    /// else the host's draft. The panes of every other host stay as they
-    /// are.
     pub(super) fn reconcile_panes(
         &mut self,
         store: &Entity<WorkspaceStore>,
@@ -1377,7 +1320,6 @@ impl AppShell {
                     })
             })
             .partition(|(_, _, machine)| machine.is_some());
-        // A pane whose thread went with its project follows it.
         for (pane, session_id, machine) in moved {
             if let Some(machine) = machine {
                 if store.read(cx).moved_draft(&session_id) {
@@ -1388,7 +1330,6 @@ impl AppShell {
             }
         }
         let mut closed: Vec<_> = closed.into_iter().map(|(pane, _, _)| pane).collect();
-        // What stays is the pane in use, of those the store emptied.
         closed.sort_by_key(|pane| *pane == current_pane);
         let mut remaining = panes.len();
         for pane in closed {
@@ -1415,8 +1356,6 @@ impl AppShell {
         self.replace_current_pane(cx);
     }
 
-    /// The pointer pressed in `pane` or the keyboard entered it, its drawer
-    /// included: it is the current pane.
     pub(super) fn pane_entered(&mut self, pane: Entity<ThreadPanel>, cx: &mut Context<Self>) {
         if self
             .column
@@ -1429,8 +1368,6 @@ impl AppShell {
         cx.notify();
     }
 
-    /// `pane` is the current pane. Coming from another pane, the user has
-    /// moved on.
     pub(super) fn set_current_pane(&mut self, pane: &Entity<ThreadPanel>, cx: &mut Context<Self>) {
         let Some(column) = self.column.as_mut() else {
             return;
@@ -1442,8 +1379,6 @@ impl AppShell {
         }
     }
 
-    /// The user moved on, wherever in the window: a thread still in flight
-    /// on any host, a draft asked for there included, lands nowhere.
     pub(super) fn moved_on(&self, cx: &mut Context<Self>) {
         for link in &self.links {
             link.store.update(cx, |store, _| store.selection_moved_on());
@@ -1503,9 +1438,6 @@ impl AppShell {
         }
     }
 
-    /// Where a thread shown without naming a pane goes: the pane showing it,
-    /// or beside its lead; else the pane of `replacing`, a thread of the
-    /// same host, the current pane, or the first pane.
     pub(super) fn place(
         &self,
         thread: &ThreadKey,
@@ -1550,7 +1482,6 @@ impl AppShell {
         if column.current_pane.read(cx).store() != store
             || !store.read(cx).index_hydrated()
             || column.panes(cx).iter().any(|pane| {
-                // A pane saying where its thread went keeps saying it.
                 pane.read(cx).session_id().is_some() || pane.read(cx).shows_moved_away()
             })
         {
@@ -1559,7 +1490,6 @@ impl AppShell {
         store.update(cx, |store, cx| store.open_fallback_draft(cx));
     }
 
-    /// What a change of `store` changes for the window.
     pub(super) fn host_changed(
         &mut self,
         store: &Entity<WorkspaceStore>,
@@ -1586,8 +1516,6 @@ impl AppShell {
         cx.notify();
     }
 
-    /// Put `shown`, a thread of `store`'s host, in its pane, whichever hosts
-    /// the other panes show.
     pub(super) fn show_thread(
         &mut self,
         store: &Entity<WorkspaceStore>,
@@ -1600,7 +1528,6 @@ impl AppShell {
         }
         if shown.asked {
             self.moved_on(cx);
-            // A thread asked for from the settings is what the window shows next.
             self.window_state
                 .update(cx, |state, cx| state.close_settings(cx));
         }
@@ -1608,9 +1535,6 @@ impl AppShell {
         if self.compact(cx) {
             self.unwind_leads(&thread, cx);
         }
-        // A thread that opens beside another takes a pane of its own to
-        // that one's right; where the layout has no room for one, or the
-        // other is not shown, it is placed as any thread is.
         let from = shown.beside.as_ref().and_then(|from| {
             let from = ThreadKey {
                 host: thread.host.clone(),
@@ -1634,10 +1558,6 @@ impl AppShell {
         }
     }
 
-    /// `pane` shows `thread` and is the current pane. A thread the user
-    /// `asked` for takes the compact stack and the keyboard; one the
-    /// workspace went to by itself leaves them, though a lone pane's composer
-    /// takes a keyboard nothing holds.
     pub(super) fn show_in_pane(
         &mut self,
         pane: &Entity<ThreadPanel>,
@@ -1712,8 +1632,6 @@ impl AppShell {
             .stamp_connected(&host.host_id, crate::time::now_secs(cx));
     }
 
-    /// The first full-scope host whose settings arrive gives each device
-    /// preference still unset its value.
     pub(super) fn adopt_device_preferences(
         store: &Entity<WorkspaceStore>,
         window: &mut Window,

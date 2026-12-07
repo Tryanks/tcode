@@ -40,13 +40,11 @@ use crate::{
     window_state::{Destination, WindowState},
 };
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -67,7 +65,6 @@ pub(super) enum Lifecycle {
     RebaseStack,
 }
 
-/// A lifecycle item of a pull request's menu or primary action.
 #[derive(Action, Clone, PartialEq, Deserialize)]
 #[action(namespace = tcode_pull_requests, no_json)]
 pub(super) struct RunLifecycle {
@@ -75,7 +72,6 @@ pub(super) struct RunLifecycle {
     pub(super) kind: Lifecycle,
 }
 
-/// The method this client merges a pull request with, from the menu's checks.
 #[derive(Action, Clone, PartialEq, Deserialize)]
 #[action(namespace = tcode_pull_requests, no_json)]
 pub(super) struct ChooseMergeMethod {
@@ -83,7 +79,6 @@ pub(super) struct ChooseMergeMethod {
     pub(super) method: PullRequestMergeMethod,
 }
 
-/// The one action a pull request's header offers first, or a status in its place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Primary {
     ResolveConflicts,
@@ -91,9 +86,7 @@ pub(super) enum Primary {
     FixChecks,
     AutoMergeOn(PullRequestMergeMethod),
     Queued(Option<u32>),
-    /// The stack's merge through this layer, disabled while a layer below blocks it.
     MergeStack,
-    /// The stack's running or unconfirmed write, in place of a merge.
     StackOperation,
     UpdateBranch,
     EnableAutoMerge,
@@ -103,7 +96,6 @@ pub(super) enum Primary {
     },
 }
 
-/// What a pull request may meet, as the thread's link and the host's action state say.
 #[derive(Clone)]
 pub(super) struct Offer {
     pub(super) key: PullRequestKey,
@@ -116,13 +108,9 @@ pub(super) struct Offer {
     pub(super) route: PullRequestStackRoute,
     /// The host's action state; a list row has none until one of its items is chosen.
     pub(super) action: Option<PullRequestActionState>,
-    /// The method a merge would use.
     pub(super) method: Option<PullRequestMergeMethod>,
-    /// The native stack it is a layer of.
     pub(super) stack: Option<super::stack::StackOffer>,
-    /// A write is in flight, or one went unanswered and GitHub has not been read since.
     pub(super) busy: bool,
-    /// What its host calls a pull request.
     pub(super) noun: super::Noun,
 }
 
@@ -180,8 +168,6 @@ impl Offer {
         })
     }
 
-    /// The rank: conflicts, then ready for review, then failing checks, then what is already
-    /// under way, then the merge itself. A stack whose state is unknown offers no merge.
     pub(super) fn primary(&self) -> Option<Primary> {
         let action = self.action.as_ref()?;
         if self.state != PullRequestState::Open {
@@ -255,15 +241,12 @@ impl Offer {
         })
     }
 
-    /// The menu's lifecycle group, added once to the row menu every pull request menu builds.
-    /// Its writes wait while one is in flight or unanswered.
     pub(super) fn menu(&self, menu: PopupMenu) -> PopupMenu {
         let action = self.action.as_ref();
         let may = |allowed: fn(&PullRequestActionState) -> bool| action.is_none_or(allowed);
         let primary = self.primary();
         let open = self.state == PullRequestState::Open;
         let number = self.key.number.to_string();
-        // A layer the stack's write is moving waits for it to end, as for a write of its own.
         let free = !self.busy
             && self
                 .stack
@@ -430,8 +413,6 @@ impl Offer {
 }
 
 impl Offer {
-    /// A native stack's group: Merge stack and Rebase stack as the stack allows them, then the
-    /// method the stack merge uses.
     fn stack_group(&self, stack: &super::stack::StackOffer, mut menu: PopupMenu) -> PopupMenu {
         use super::stack::Avail;
         let action = self.action.as_ref();
@@ -482,7 +463,6 @@ impl Offer {
     }
 }
 
-/// The client's choice, then the project's default, then the first the repository enables.
 pub(super) fn merge_method(
     enabled: &[PullRequestMergeMethod],
     chosen: Option<PullRequestMergeMethod>,
@@ -519,29 +499,24 @@ fn short(head: &str) -> String {
 
 type Answered = Rc<dyn Fn(&PullRequestActionResult, &mut Window, &mut App)>;
 
-/// Where a lifecycle action goes and who hears its answer.
 #[derive(Clone)]
 pub(super) struct Target {
     pub(super) store: Entity<WorkspaceStore>,
     pub(super) window_state: Entity<WindowState>,
     pub(super) session: String,
     pub(super) offer: Offer,
-    /// The pull request's host as a person reads it.
     pub(super) host_name: String,
     pub(super) title: String,
     pub(super) head_branch: String,
     pub(super) base_branch: String,
-    /// The thread's project, by id and name.
     project: Option<(String, String)>,
     project_default: Option<PullRequestMergeMethod>,
-    /// Told when the write is sent.
     pub(super) started: Rc<dyn Fn(&mut App)>,
     /// Told every answer, after its toast.
     pub(super) done: Answered,
 }
 
 impl Target {
-    /// The pull request as the thread's links show it.
     pub(super) fn new(
         store: &Entity<WorkspaceStore>,
         window_state: &Entity<WindowState>,
@@ -621,7 +596,6 @@ impl Target {
                 .is_some_and(|meta| meta.archived_at.is_none() && !meta.is_settled())
     }
 
-    /// Writes at once, confirms first, opens the merge dialog, or fills the composer.
     pub(super) fn run(self, kind: Lifecycle, window: &mut Window, cx: &mut App) {
         let number = self.number();
         match kind {
@@ -668,8 +642,6 @@ impl Target {
                             let _ = cx.update(|window, cx| {
                                 let reopen = match read {
                                     Ok((state, _)) => Some(state.capabilities.reopen),
-                                    // The confirmation still says it does not know; the
-                                    // reason is the host's.
                                     Err(error) => {
                                         window.push_notification(
                                             Notification::error(super::detail::reason(&error)),
@@ -737,8 +709,6 @@ impl Target {
         }
     }
 
-    /// Puts a message for the agent into this thread's composer; the user reads, edits and sends
-    /// it, or not.
     fn ask(self, kind: Lifecycle, cx: &mut App) {
         let number = self.number();
         let text = if kind == Lifecycle::AskConflicts {
@@ -770,14 +740,11 @@ impl Target {
         let session = self.session.clone();
         self.store
             .update(cx, |store, cx| store.append_to_composer(session, text, cx));
-        // On a phone the composer is on the thread page under this one.
         if self.window_state.read(cx).destination() == Destination::PullRequest {
             self.window_state.update(cx, |state, cx| state.back(cx));
         }
     }
 
-    /// The close confirmation, whose consequence depends on whether the host can `reopen` what
-    /// it closes; `None` when that could not be read.
     fn confirm_close(
         self,
         reopen: Option<bool>,
@@ -854,7 +821,6 @@ impl Target {
         });
     }
 
-    /// One write, its toast, then whoever asked.
     fn send(self, action: PullRequestAction, kind: Lifecycle, window: &mut Window, cx: &mut App) {
         let task = self.command(action, cx);
         window
@@ -1098,7 +1064,6 @@ impl Target {
                 "pull_requests.result.rebase_started",
                 head = head
             )),
-            // A stack write's answers are the stack's own words.
             PullRequestActionResult::Partial { .. }
             | PullRequestActionResult::Pending { .. }
             | PullRequestActionResult::MergeUnconfirmed { .. }
@@ -1119,7 +1084,6 @@ impl Target {
     }
 }
 
-/// The merge confirmation: what GitHub holds now, the method, and what the merge would meet.
 struct MergeDialog {
     target: Target,
     auto: bool,
@@ -1131,7 +1095,6 @@ struct MergeDialog {
 }
 
 impl MergeDialog {
-    /// The merge reads the pull request fresh; the dialog shows what it read.
     fn load(&mut self, cx: &mut Context<Self>) {
         self.state = None;
         let task = self.target.store.update(cx, |store, cx| {
@@ -1237,7 +1200,6 @@ impl MergeDialog {
             .gap_2()
             .items_start()
             .child(
-                // One label column so the values align; no owner carries a label-column width.
                 div()
                     .w(px(104.))
                     .flex_none()
@@ -1295,7 +1257,6 @@ impl Render for MergeDialog {
                 ))
                 .child(self.fact(
                     "pull_requests.merge.head",
-                    // The head cross-fades over the spinner that held its place.
                     crate::motion::cross_fade(
                         "pr-merge-head",
                         head.clone(),
@@ -1347,7 +1308,6 @@ impl Render for MergeDialog {
             (Some(_), None) => div().into_any_element(),
             (None, _) => Spinner::new().into_any_element(),
         };
-        // The methods cross-fade over the spinner as the action state arrives.
         let reading = gpui_base::motion::transition(
             "pr-merge-reading",
             if state.is_none() { 1. } else { 0. },
@@ -1440,7 +1400,6 @@ impl Render for MergeDialog {
                 .text_secondary(compact, cx)
                 .text_color(cx.theme().foreground)
                 .child(
-                    // Centres the font-sized icon on the first line's taller line box.
                     div()
                         .pt(cx.theme().tokens.spacing.xxs)
                         .child(Icon::empty().path(icon).text_color(color)),
@@ -1528,7 +1487,6 @@ impl Render for MergeDialog {
                 ));
             }
         }
-        // Each note fades in and out on its own as the state is read and the method changes.
         let notes: Vec<AnyElement> = ["queue", "auto", "failing", "running", "blocked", "behind"]
             .into_iter()
             .filter_map(|kind| {
@@ -1582,7 +1540,6 @@ impl Render for MergeDialog {
             )
         });
         let ready = state.is_some() && self.method.is_some();
-        // The dialog's height glides as what it read takes the place of what it showed meanwhile.
         let read = match &self.state {
             None => 0,
             Some(Ok(_)) => 1,
@@ -1675,7 +1632,6 @@ fn open_merge_dialog(target: Target, auto: bool, window: &mut Window, cx: &mut A
     });
 }
 
-/// The header's primary action or status, `None` where the rank offers none.
 pub(super) fn primary_element(
     target: &Target,
     primary: Primary,
@@ -1739,9 +1695,6 @@ pub(super) fn primary_element(
         Primary::ResolveConflicts | Primary::FixChecks => {
             let terms = super::host_terms(target.store.read(cx), &key.host);
             let host_name = target.host_name.clone();
-            // The host's own page for what blocks the merge, where it has one. Without a
-            // conflicts page the pull request itself is where they are resolved; without a
-            // checks page there is nothing to open.
             let (icon, label, ask, page) = if primary == Primary::ResolveConflicts {
                 (
                     IconName::GitMergeConflict,
@@ -1937,7 +1890,6 @@ pub(super) fn primary_element(
     }
 }
 
-/// Whether the host brings the base in by a merge commit as well as by a rebase.
 pub(super) fn merges_base(action: &PullRequestActionState) -> bool {
     action.capabilities.update_merge
 }

@@ -7,19 +7,12 @@ use gpui::{
 };
 use gpui_base::h_flex;
 
-/// How long a divider's label takes to cross-fade to its next one.
 const LABEL: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// The one divider grammar: a centred small label, led by `icon` where the
-/// notice has one, and nothing on either side. `tint` colours the label and
-/// its icon alike.
 fn divider(id: SharedString, label: String, tint: Hsla, cx: &App) -> AnyElement {
     divider_in(id, label, tint, None, None, cx)
 }
 
-/// [`divider`] led by `icon`, whose label changes (compaction running, then
-/// done) and cross-fades as it does, on `motion`'s clock when the chat keeps
-/// it.
 fn divider_in(
     id: SharedString,
     label: String,
@@ -61,7 +54,6 @@ fn divider_in(
                 .when_some(icon.clone(), |row, icon| {
                     row.child(Icon::new(icon).flex_none())
                 })
-                // A label that wraps beside the icon starts each line at it.
                 .child(
                     div()
                         .min_w_0()
@@ -72,8 +64,6 @@ fn divider_in(
         .into_any_element()
 }
 
-/// Context compaction rewrites what the model remembers, so it stands in the
-/// flow rather than in the work log: running, then what it left, in place.
 pub(crate) fn context_compacted_divider(
     id: &str,
     compaction: &agent::Compaction,
@@ -97,7 +87,6 @@ pub(crate) fn context_compacted_divider(
             (false, None) => crate::tr!("chat.context_compacted"),
         }
         .into_owned();
-        // A trigger other than these two is the harness's own word for it.
         match compaction.trigger.as_deref() {
             Some(trigger) if trigger != "auto" && trigger != "manual" => {
                 format!("{label} · {trigger}")
@@ -136,8 +125,6 @@ pub(crate) fn session_moved_divider(
     )
 }
 
-/// The thread came to this machine with its project from `from`, another
-/// machine of the group.
 pub(crate) fn thread_moved_divider(id: &str, from: &str, cx: &App) -> AnyElement {
     divider_in(
         SharedString::from(format!("thread-moved-{id}")),
@@ -149,7 +136,6 @@ pub(crate) fn thread_moved_divider(id: &str, from: &str, cx: &App) -> AnyElement
     )
 }
 
-/// What Tcode did with a worktree the harness asked it for.
 pub(crate) fn worktree_divider(
     id: &str,
     request: &agent::WorktreeRequest,
@@ -219,8 +205,6 @@ pub(crate) fn rewind_reason(failure: &agent::RewindFailure, harness: &str) -> St
     .into_owned()
 }
 
-/// What a rewind did, as one line: how much of the conversation it took
-/// back, or that it restored files alone, and the part that failed.
 pub(crate) fn rewound_label(rewound: &tcode_core::session::Rewound, harness: &str) -> String {
     let mut label = if !rewound.mode.includes_conversation() {
         crate::tr!("rewind.divider.files").into_owned()

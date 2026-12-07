@@ -42,14 +42,9 @@ fn selector(selector: String) -> impl Fn() -> String {
 pub(crate) struct Capsule {
     pub(crate) glyph: Option<Icon>,
     pub(crate) label: String,
-    /// Going back to what it names, where that is offered: the words that
-    /// name the act, and the act.
     pub(crate) back: Option<(String, ClickHandler)>,
 }
 
-/// One capsule: a rounded pill with a faint fill, in the warning tint when
-/// the change it is part of was not the user's. One that takes the thread
-/// back to what it names ends in the undo mark and presses as a button.
 fn capsule(id: SharedString, capsule: Capsule, warning: bool, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let spacing = &theme.tokens.spacing;
@@ -141,7 +136,6 @@ pub(crate) fn capsule_row(
         .children(trailing)
 }
 
-/// A centred line under a [`capsule_row`] that says in words what it shows.
 pub(crate) fn capsule_note(
     id: SharedString,
     text: String,
@@ -158,8 +152,6 @@ pub(crate) fn capsule_note(
         .child(div().min_w_0().text_center().child(text))
 }
 
-/// A thread's title as a link of its own, which opens that thread where
-/// `on_open` can.
 fn thread_link(
     id: String,
     title: SharedString,
@@ -188,19 +180,13 @@ fn thread_link(
     .into_any_element()
 }
 
-/// Who sent a message the host wrote into the thread.
 pub(crate) enum Sender {
-    /// Tcode itself.
     Tcode,
-    /// Threads, by title, each opening that thread where it is known here.
     Threads(Vec<SenderThread>),
 }
 
-/// A thread a message the host wrote came from.
 pub(crate) struct SenderThread {
     pub(crate) title: SharedString,
-    /// The name of the machine of the group it is on, when it is another
-    /// machine's.
     pub(crate) machine: Option<String>,
     pub(crate) on_open: Option<ClickHandler>,
 }
@@ -222,9 +208,6 @@ fn on_machine(row: gpui::Div, link: AnyElement, machine: Option<&str>) -> gpui::
     })
 }
 
-/// A message that came in rather than one the user wrote: who sent it as
-/// the caption, then the message as the model was sent it, whole, in a
-/// bubble tinted with the primary colour.
 pub(crate) struct Incoming<'a> {
     pub(crate) id: &'a str,
     pub(crate) sender: Sender,
@@ -251,8 +234,6 @@ pub(crate) fn incoming(message: Incoming<'_>, window: &mut Window, cx: &App) -> 
     let (padding_y, padding_x) = crate::material::user_bubble_padding(compact);
     let primary = theme.primary;
     let prose = crate::typography::chat_prose(cx);
-    // As a user's bubble is, as wide as its longest line, up to its share of
-    // the column.
     let text_style = window.text_style();
     let text_width = text.lines().fold(px(0.), |width, line| {
         let run = text_style.to_run(line.len());
@@ -266,7 +247,6 @@ pub(crate) fn incoming(message: Incoming<'_>, window: &mut Window, cx: &App) -> 
     let caption = match sender {
         Sender::Tcode => h_flex().child(crate::tr!("chat.from_tcode").into_owned()),
         Sender::Threads(threads) => {
-            // The title sits where the locale puts it, as a link of its own.
             const TITLE: &str = "\u{1}";
             let template = crate::tr!("chat.from_thread", title = TITLE).into_owned();
             let (before, after) = template.split_once(TITLE).unwrap_or((&template, ""));
@@ -352,9 +332,6 @@ pub(crate) fn incoming(message: Incoming<'_>, window: &mut Window, cx: &App) -> 
         .into_any_element()
 }
 
-/// A change of the model serving the thread. `rerouted` is what the
-/// harness said when it changed it on its own, in words; the way back, where
-/// it is offered, is the `from` capsule's.
 pub(crate) struct ModelChange {
     pub(crate) from: Option<Capsule>,
     pub(crate) to: Capsule,
@@ -386,9 +363,6 @@ pub(crate) fn model_change(id: &str, change: ModelChange, cx: &App) -> AnyElemen
         .into_any_element()
 }
 
-/// A handoff to another harness or session: who handed over to whom, a
-/// line saying more where it was not a plain handoff (`note`), and the text
-/// the new session was sent (`relayed`), whole on demand.
 pub(crate) struct Relay {
     pub(crate) from: Capsule,
     pub(crate) to: Capsule,
@@ -481,12 +455,9 @@ pub(crate) fn relay_handoff(
     .into_any_element()
 }
 
-/// What the runtime noted about the settings a message ran on, told under it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MessageTag {
-    /// It ran on the live process's old settings.
     SettingsKept,
-    /// It selected this context window.
     ContextWindow(u64),
 }
 
@@ -501,7 +472,6 @@ impl MessageTag {
     }
 }
 
-/// The tags under a user message, right-aligned beneath its bubble.
 pub(crate) fn message_tags(entry_id: &str, tags: &[MessageTag], cx: &App) -> AnyElement {
     h_flex()
         .justify_end()
@@ -578,24 +548,15 @@ pub(crate) fn rewind_failure(key: &str, label: String, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// What the harness said in the flow of a turn: a warning, the request it
-/// tries again, or entering plan mode.
 pub(crate) struct Said<'a> {
     pub(crate) key: &'a str,
     pub(crate) icon: IconName,
     pub(crate) tint: gpui::Hsla,
-    /// The one-line summary shown in the centred row.
     pub(crate) message: &'a str,
-    /// Full body shown when expanded; defaults to `message` when `None`.
     pub(crate) body: Option<&'a str>,
     pub(crate) expanded: bool,
 }
 
-/// [`Said`] as a centred line of `tint`: the icon, then the words on one
-/// line. A line the column cuts short (or whose full body has multiple lines)
-/// fades where it is cut and, pressed, opens on the words whole; one that fits
-/// on a single line shows them all and takes no press. A message that changes
-/// cross-fades to the next.
 pub(crate) fn said_line(
     said: Said<'_>,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -701,8 +662,6 @@ pub(crate) fn said_line(
     .into_any_element()
 }
 
-/// The warning mark and `label` on one amber line, for what went wrong while
-/// the thread carries on.
 pub(crate) fn alert_line(id: String, label: String, cx: &App) -> AnyElement {
     h_flex()
         .id(SharedString::from(id.clone()))
@@ -717,7 +676,6 @@ pub(crate) fn alert_line(id: String, label: String, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The warning mark, centred on the first line of the xs text beside it.
 fn alert_mark(cx: &App) -> AnyElement {
     div()
         .flex_none()
@@ -728,17 +686,13 @@ fn alert_mark(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A line that opens on the full text it summarizes: the thread's
-/// unreadable records.
 pub(crate) struct Expandable<'a> {
     pub(crate) key: &'a str,
     pub(crate) label: String,
-    /// Each text the line opens on, as given.
     pub(crate) texts: Vec<String>,
     pub(crate) expanded: bool,
 }
 
-/// An [`Expandable`] in amber, led by the warning mark.
 pub(crate) fn expandable_alert(
     line: Expandable<'_>,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -828,9 +782,6 @@ pub(crate) fn expandable_alert(
     .into_any_element()
 }
 
-/// A consecutive run of what one other thread did to this thread's run:
-/// its title, which opens it where it can, on the machine named `machine`
-/// when it is another machine's, then what it did.
 pub(crate) fn control_actions_line(
     id: &str,
     actor_title: &str,
@@ -871,19 +822,12 @@ pub(crate) fn control_actions_line(
         .into_any_element()
 }
 
-/// Where reading a withheld record whole stands, with what its control does.
 pub(crate) enum WithheldRead {
-    /// Not asked for; the control loads it.
     Offered(ClickHandler),
-    /// On its way; the control stops it.
     Loading(ClickHandler),
-    /// The read failed with this; the control tries again.
     Failed(String, ClickHandler),
 }
 
-/// A record too large to send to this client, which the host keeps, drawn
-/// as the content missing from its place, with the control that reads it
-/// whole (`read`, absent where its row is unknown).
 pub(crate) fn withheld_placeholder(
     id: &str,
     bytes: u64,

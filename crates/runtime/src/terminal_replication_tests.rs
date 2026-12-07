@@ -15,17 +15,14 @@ use tcode_protocol::terminal::{
 };
 use tcode_traverse::HostMux;
 
-/// A client's replicated grid: the subscription frame plus every delta since.
 struct Replica {
     frame: TerminalFrame,
     events: async_channel::Receiver<EventEnvelope>,
     terminal_id: u64,
-    /// The host's time, which this client turns while it waits for a frame.
     clock: Arc<ManualClock>,
 }
 
 impl Replica {
-    /// Subscribe and wait for the frame the host publishes on attach.
     fn attach(
         link: &HostLink,
         events: async_channel::Receiver<EventEnvelope>,
@@ -67,17 +64,12 @@ impl Replica {
         }
     }
 
-    /// Apply everything already delivered.
     fn pump(&mut self) {
         while let Ok(envelope) = self.events.try_recv() {
             self.apply(envelope);
         }
     }
 
-    /// Wait for the next event the host delivers, and apply it. A frame the
-    /// host holds for its frame boundary comes due as the clock reaches it;
-    /// the host's minute-long sweeps do not, as they would not while a
-    /// running host waits on its shell.
     fn next(&mut self) {
         loop {
             let delivered = smol::block_on(smol::future::or(
@@ -109,9 +101,6 @@ impl Replica {
     }
 }
 
-/// Project the host emulator's screen exactly as the runtime does, without
-/// consuming the damage the live projection depends on. A peek carries no
-/// scrollback, so the replica's history is checked on its own.
 fn host_frame(terminal: &term::Terminal) -> TerminalFrame {
     let snapshot = terminal.peek_snapshot();
     let mut projector = term::Projector::default();
@@ -133,8 +122,6 @@ fn host_frame(terminal: &term::Terminal) -> TerminalFrame {
     }
 }
 
-/// A cell resolved out of its message-local style table, so two frames built by
-/// different projectors compare by value.
 type Resolved = (String, CellWidth, Option<TerminalLink>, TerminalStyle);
 
 fn resolved_row(frame: &TerminalFrame, row: &TerminalRow) -> (bool, Vec<Resolved>) {
@@ -153,8 +140,6 @@ fn resolved_row(frame: &TerminalFrame, row: &TerminalRow) -> (bool, Vec<Resolved
     (row.wrapped, cells)
 }
 
-/// The first way two grids differ on screen, or `None` when they are identical
-/// in every replicated dimension but scrollback.
 fn difference(replica: &TerminalFrame, host: &TerminalFrame) -> Option<String> {
     if (replica.cols, replica.rows) != (host.cols, host.rows) {
         return Some(format!(
@@ -226,7 +211,6 @@ struct Session {
     clock: Arc<ManualClock>,
 }
 
-/// Open a terminal panel and take a host handle for the PTY behind it.
 fn terminal_session() -> Session {
     let clock =
         ManualClock::starting_at(std::time::UNIX_EPOCH + Duration::from_secs(1_780_000_000));
@@ -382,7 +366,6 @@ fn late_attach_and_live_bursts_reproduce_modes_resize_and_retained_history() {
     );
     session.wait_for("PRIMARY");
     replica.settle(&session.terminal);
-    // Scrollback follows the screen once the burst has gone quiet.
     while replica.frame.history.len() != HISTORY_LIMIT {
         replica.next();
     }
@@ -406,7 +389,6 @@ fn late_attach_and_live_bursts_reproduce_modes_resize_and_retained_history() {
     session.shutdown();
 }
 
-/// Both clients write to the same PTY and reconstruct the same host state.
 #[cfg(unix)]
 #[test]
 fn two_mux_clients_share_one_grid_and_one_pty() {
@@ -424,7 +406,6 @@ fn two_mux_clients_share_one_grid_and_one_pty() {
     );
     assert_eq!(difference(&second.frame, &session.watch.frame), None);
 
-    // Live output reaches both, and a resize is authoritative for both.
     session.send("printf '\\114\\111\\126\\105\\n'\r");
     session.wait_for("LIVE");
     session.watch.settle(&session.terminal);
@@ -434,8 +415,6 @@ fn two_mux_clients_share_one_grid_and_one_pty() {
     second.settle(&session.terminal);
     assert_eq!((second.frame.cols, second.frame.rows), (71, 19));
 
-    // Resubscribing reads the retained frame the other client is already
-    // advancing, so neither is disturbed.
     second_link
         .unsubscribe(Subscription {
             known_index: None,
@@ -582,7 +561,6 @@ fn projection_sends_changed_rows_and_defers_bursty_history_until_a_stable_gap() 
         })
         .unwrap();
     session.resize(100, 30);
-    // The projection is handed the host's time; these are moments of it.
     let start = Instant::now();
     let mut projection = TerminalProjection::new();
     let mut replica = projection.reset(&session.terminal, start);
@@ -602,8 +580,6 @@ fn projection_sends_changed_rows_and_defers_bursty_history_until_a_stable_gap() 
         projection.update(&session.terminal, frame).is_none(),
         "a quiet grid has no content to send"
     );
-    // A full screen that scrolls by a line moves the subscriber's rows up
-    // rather than sending each of them again.
     session.terminal.grid().feed(&b"filler\r\n".repeat(40));
     let Some(TerminalUpdate::Delta(delta)) = projection.update(&session.terminal, frame) else {
         panic!("changed content must produce a delta");

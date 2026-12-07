@@ -56,11 +56,9 @@ struct ThreadOutline<'a> {
     lineage: &'a Lineage,
 }
 
-/// What the thread's metadata knows and its log does not record.
 #[derive(Serialize)]
 struct LifecycleMarker {
     kind: &'static str,
-    /// Unix seconds.
     at: u64,
     /// The last entry recorded before it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -162,7 +160,6 @@ struct FileEdit {
     diff_head: Option<String>,
 }
 
-/// Which entries of one thread a read selects.
 struct ThreadSelection {
     thread_id: String,
     selection: ReadSelection,
@@ -268,7 +265,6 @@ fn cut_line(line: &str) -> String {
     format!("{} [… {} bytes]", &line[..end], line.len() - end)
 }
 
-/// Anchors in an outline are positions; the caller gets them as `<thread>#<position>`.
 fn qualify_anchors(value: &mut serde_json::Value, thread_id: &str) {
     match value {
         serde_json::Value::Object(map) => {
@@ -294,16 +290,12 @@ fn qualify_anchors(value: &mut serde_json::Value, thread_id: &str) {
     }
 }
 
-/// The indexed logs a content call reads: built on the host thread when the host holds every
-/// one of them, else read from the store and built off it, since a long cold thread takes
-/// long enough to read and fold to stall every client.
 enum Logs {
     Ready(Vec<IndexedLog>),
     Reading(HostTask<Result<Vec<IndexedLog>, String>>),
 }
 
 impl Logs {
-    /// The answer `build` makes from the logs, on the host thread or off it.
     fn answer(
         self,
         cx: &HostCx,
@@ -319,10 +311,6 @@ impl Logs {
 }
 
 impl AppState {
-    /// The threads' committed logs as of now, indexed by position: the resident log when the
-    /// host holds one (it has every record accepted for the thread), else the store's rows
-    /// once every queued write has committed. Nothing about the threads changes: no provider
-    /// is started, no activity, read mark or residency moves.
     fn indexed_logs(&mut self, thread_ids: &[&str], cx: &mut HostCx) -> Logs {
         let resident: Vec<Option<EventLog>> = thread_ids
             .iter()
@@ -361,8 +349,6 @@ impl AppState {
         }))
     }
 
-    /// The turn a cited anchor opens at, read from the index that gave the anchor its
-    /// position.
     pub(crate) fn thread_anchor_turn(
         &mut self,
         thread_id: &str,
@@ -392,7 +378,6 @@ impl AppState {
         })
     }
 
-    /// The marks of every turn of the thread the user spoke in.
     pub(crate) fn thread_turn_marks(
         &mut self,
         thread_id: &str,
@@ -579,7 +564,6 @@ impl AppState {
     }
 }
 
-/// The entries `selections` pick out of `logs`, within `max_bytes`.
 fn read_answer(
     selections: &[ThreadSelection],
     logs: &[IndexedLog],
@@ -701,7 +685,6 @@ fn search_in_item(
     })
 }
 
-/// The edits `log` records to `path`, newest kept when the budget runs out.
 fn file_history(
     log: &IndexedLog,
     meta: &SessionMeta,

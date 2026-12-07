@@ -25,14 +25,12 @@ use sha2::{Digest, Sha256};
 const FORMAT: u8 = 0x02;
 const COMPRESSED: u8 = 1;
 const NEWLINE: u8 = 2;
-/// Shorter runs stay in the row and are compressed with it.
 const MIN_RUN: usize = 4096;
 const LEVEL: i32 = 3;
 pub(super) const DICTIONARY_BYTES: usize = 112 << 10;
 
 pub(super) type Hash = [u8; 32];
 
-/// Reads a referenced blob, `None` when it is missing.
 pub(super) type ReadBlob<'a> = dyn FnMut(&Hash) -> io::Result<Option<Arc<Vec<u8>>>> + 'a;
 
 /// Event types as rows name them, for prefilters on the type byte. Append
@@ -90,7 +88,6 @@ const TYPES: &[&str] = &[
     "request_retry",
 ];
 
-/// The type byte rows of event type `name` carry.
 pub(super) fn type_code(name: &str) -> u8 {
     TYPES
         .iter()
@@ -98,7 +95,6 @@ pub(super) fn type_code(name: &str) -> u8 {
         .map_or(0, |index| index as u8 + 1)
 }
 
-/// A run cut out of a row, with its decoded bytes.
 #[derive(Debug, Clone)]
 pub(super) struct Blob {
     pub hash: Hash,
@@ -107,7 +103,6 @@ pub(super) struct Blob {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Ref {
-    /// Position in the bare form.
     pub at: usize,
     pub b64_len: usize,
     pub hash: Hash,
@@ -132,7 +127,6 @@ pub(super) fn header(stored: &[u8]) -> io::Result<Header<'_>> {
         return Err(invalid("not a format-2 row"));
     }
     let flags = reader.byte()?;
-    // The type byte is for SQL prefilters.
     reader.byte()?;
     let dict = u32::try_from(reader.varint()?).map_err(|_| invalid("dictionary id"))?;
     let count = reader.varint()?;
@@ -154,7 +148,6 @@ pub(super) fn header(stored: &[u8]) -> io::Result<Header<'_>> {
     })
 }
 
-/// The dictionaries rows were compressed with, and the one new rows use.
 #[derive(Default)]
 pub(super) struct Codec {
     dictionaries: HashMap<u32, Arc<zstd::dict::DecoderDictionary<'static>>>,
@@ -162,7 +155,6 @@ pub(super) struct Codec {
 }
 
 impl Codec {
-    /// Every stored dictionary; the highest id compresses new rows.
     pub(super) fn new(stored: impl IntoIterator<Item = (u32, Vec<u8>)>) -> Self {
         let mut codec = Self::default();
         for (id, bytes) in stored {
@@ -201,17 +193,12 @@ impl Encoded {
     }
 }
 
-/// The bare form of `canonical` and the runs cut from it.
 pub(super) struct Split {
     pub bare: Vec<u8>,
     pub refs: Vec<Ref>,
     pub blobs: Vec<Blob>,
 }
 
-/// Cut every external base64 run out of a canonical row: a run of at least
-/// [`MIN_RUN`] standard base64 characters that decodes and re-encodes to
-/// itself, opened by `"` (or `\"`) or `base64,` and closed by `"` or `\"`.
-/// Such a run is wholly inside one JSON string, so the bare form is JSON too.
 pub(super) fn split(canonical: &[u8]) -> Split {
     let mut bare = Vec::with_capacity(canonical.len());
     let mut refs = Vec::new();
@@ -268,7 +255,6 @@ fn is_base64(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'+' || byte == b'/'
 }
 
-/// The event type a bare row names, as its `type` field spells it.
 fn kind_of(bare: &[u8]) -> u8 {
     #[derive(serde::Deserialize)]
     struct Address<'a> {
@@ -293,7 +279,6 @@ impl Codec {
         let (dict, compressor) = match &self.current {
             Some((id, dictionary)) => {
                 let mut compressor = zstd::bulk::Compressor::with_prepared_dictionary(dictionary)?;
-                // Every row names its dictionary in the header already.
                 compressor.set_parameter(zstd::zstd_safe::CParameter::DictIdFlag(false))?;
                 (*id, compressor)
             }
@@ -310,7 +295,6 @@ impl Codec {
     }
 }
 
-/// Encodes rows with the newest dictionary, reusing one compression context.
 pub(super) struct Encoder<'a> {
     compressor: zstd::bulk::Compressor<'a>,
     dict: u32,
@@ -340,14 +324,12 @@ impl Encoder<'_> {
     }
 }
 
-/// Decodes rows, keeping one decompression context per dictionary.
 pub(super) struct Decoder<'a> {
     codec: &'a Codec,
     contexts: HashMap<u32, zstd::bulk::Decompressor<'a>>,
 }
 
 impl Decoder<'_> {
-    /// The bare form of a stored row.
     pub(super) fn bare(&mut self, stored: &[u8]) -> io::Result<Vec<u8>> {
         let header = header(stored)?;
         self.payload(&header)
@@ -380,8 +362,6 @@ impl Decoder<'_> {
         context.decompress(header.payload, capacity)
     }
 
-    /// Decode a stored row. `blob` reads a referenced blob; one that is
-    /// missing or the wrong size leaves its run empty and marks the result.
     pub(super) fn decode(
         &mut self,
         stored: &[u8],
@@ -426,7 +406,6 @@ fn base64_len(bytes: usize) -> usize {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
-    /// Every run put back: the canonical bytes.
     Full,
     /// Every run left out, for folds that never read images or tool output.
     Bare,
@@ -434,11 +413,9 @@ pub(super) enum Mode {
 
 pub(super) struct Decoded {
     pub bytes: Vec<u8>,
-    /// A referenced blob was missing or damaged and its run left empty.
     pub missing: bool,
 }
 
-/// Train the dictionary new rows are compressed with from bare rows.
 pub(super) fn train(samples: &[Vec<u8>]) -> io::Result<Vec<u8>> {
     zstd::dict::from_samples(samples, DICTIONARY_BYTES)
 }

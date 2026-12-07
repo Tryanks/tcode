@@ -17,16 +17,12 @@ use gpui::{
 use crate::device::DevicePreferences;
 use crate::store::WorkspaceStore;
 
-/// The threads one window's host has waiting on an approval.
 #[derive(Default)]
 pub(crate) struct ApprovalAttention {
     waiting: HashSet<String>,
 }
 
 impl ApprovalAttention {
-    /// Follow `store`, posting and taking back its threads' notifications,
-    /// and say whether a thread has just started waiting on an approval
-    /// while no Tcode window is active.
     pub(crate) fn update(&mut self, store: &Entity<WorkspaceStore>, cx: &mut App) -> bool {
         let read = store.read(cx);
         let waiting: HashSet<String> = read
@@ -50,9 +46,6 @@ impl ApprovalAttention {
     }
 }
 
-/// The notifications this process has posted and not taken back, by tag,
-/// each with the thread a click opens. One for every window: the platform
-/// has one response handler, and a thread two windows show is posted once.
 #[derive(Default)]
 struct Notices(HashMap<SharedString, (WeakEntity<WorkspaceStore>, String)>);
 
@@ -100,7 +93,6 @@ impl Notices {
         }
     }
 
-    /// A click brings Tcode to the front on the thread it was about.
     fn open(response: SystemNotificationResponse, cx: &mut App) {
         cx.activate(true);
         let Some((store, thread)) = cx
@@ -176,7 +168,6 @@ mod tests {
         SessionActivity, Topic, encode_line,
     };
 
-    /// The host's index with one thread, waiting on an approval or not.
     fn index(meta: &SessionMeta, waiting: bool) -> String {
         encode_line(&HostMessage::Event(EventEnvelope {
             request_id: None,
@@ -212,8 +203,6 @@ mod tests {
         .unwrap()
     }
 
-    /// A store attached to a scripted host, with one thread whose index the
-    /// test sends, and a window that is not in front.
     fn away(
         cx: &mut TestAppContext,
     ) -> (

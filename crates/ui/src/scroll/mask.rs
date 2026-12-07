@@ -29,7 +29,6 @@ pub(crate) struct AreaMask<H: ScrollbarHandle + Clone> {
 }
 
 impl<H: ScrollbarHandle + Clone> AreaMask<H> {
-    /// `id` keeps the mask's gesture, and its axis lock, from frame to frame.
     pub(crate) fn new(axis: Axis, handle: &H, id: impl Into<ElementId>) -> Self {
         Self {
             axis,
@@ -39,9 +38,6 @@ impl<H: ScrollbarHandle + Clone> AreaMask<H> {
         }
     }
 
-    /// A horizontal mask that also moves for a mouse wheel's notches, which have the one
-    /// axis: sideways while it has room that way, and not at all at its end, where the
-    /// notch goes on to what is around it.
     pub(crate) fn wheel_sideways(mut self, wheel_sideways: bool) -> Self {
         self.wheel_sideways = wheel_sideways;
         self
@@ -71,8 +67,6 @@ impl<H: ScrollbarHandle + Clone + 'static> Element for AreaMask<H> {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        // Pinned to the parent's top-left corner whatever its layout, rather
-        // than left where a column or a row would stack it.
         let mut style = Style {
             position: Position::Absolute,
             flex_grow: 1.0,
@@ -153,7 +147,6 @@ impl<H: ScrollbarHandle + Clone + 'static> Element for AreaMask<H> {
                         .borrow_mut()
                         .lock_axis(&mut delta, event.touch_phase);
                 }
-                // One axis at a time: a trackpad reports both.
                 if !delta.x.is_zero() && !delta.y.is_zero() {
                     if delta.x.abs() > delta.y.abs() {
                         delta.y = px(0.);
@@ -173,9 +166,6 @@ impl<H: ScrollbarHandle + Clone + 'static> Element for AreaMask<H> {
                     offset.x = (current + delta.y).clamp(-max, px(0.));
                     offset.x != current
                 } else if horizontal {
-                    // `set_offset` does not clamp (the viewport clamps as it
-                    // lays out), so a sideways packet is taken even at an
-                    // edge rather than handed to the page.
                     offset.x += delta.x;
                     offset != handle.offset()
                 } else {

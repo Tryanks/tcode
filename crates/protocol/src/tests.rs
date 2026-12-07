@@ -6,7 +6,6 @@ use serde_json::json;
 
 use super::*;
 
-/// The largest image a media read returns still goes out as one network line.
 #[test]
 fn the_largest_pull_request_image_fits_one_network_line() {
     let (mime, validator) = ("image/png", Some("\"etag-of-an-invented-image\""));
@@ -192,9 +191,6 @@ fn binary_payloads_use_base64() {
     assert_binary_wire(QueryResponse::FileBytes(bytes), "/content");
 }
 
-/// The replicated terminal grid is the whole client contract, so its literal
-/// shape is asserted rather than round-tripped. Everything that is at its
-/// default is omitted: a blank cell is `{}` and a blank row is `{}`.
 #[test]
 fn terminal_frame_wire_shape_omits_defaults() {
     use crate::terminal::{
@@ -373,9 +369,6 @@ fn terminal_delta_wire_shape_carries_only_what_changed() {
     );
 }
 
-/// A delta advances the frame exactly as the host's own retained projection
-/// does: rows are replaced in place, history appends and trims at the cap, and
-/// message-local style ids are remapped into the frame's own table.
 #[test]
 fn applying_a_delta_replaces_rows_and_trims_history_at_the_cap() {
     use crate::terminal::{
@@ -412,7 +405,6 @@ fn applying_a_delta_replaces_rows_and_trims_history_at_the_cap() {
     frame.apply(&TerminalDelta {
         cols: 2,
         rows: 2,
-        // Local style 1 is red here but blue in the retained frame.
         styles: vec![TerminalStyle::default(), red],
         rows_replaced: vec![TerminalRowUpdate {
             index: 1,
@@ -550,8 +542,6 @@ fn command_output_subscription_uses_its_documented_wire_shape() {
         pushed
     );
 
-    // A push to a subscriber holding a screen: a row that scrolled into the
-    // history and the screen's last row.
     let changed = HostMessage::Event(EventEnvelope {
         request_id: None,
         topic: Topic::CommandOutput {

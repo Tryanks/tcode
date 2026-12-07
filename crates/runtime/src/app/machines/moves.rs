@@ -29,7 +29,6 @@ use crate::app::*;
 /// The project is moving to another machine and takes no work until the move
 /// ends or is cancelled.
 pub(crate) const PROJECT_MOVING: &str = "project_moving";
-/// The thread moved to another machine of the group, which the message names.
 pub(crate) const THREAD_MOVED: &str = "thread_moved";
 
 fn refusal(code: &str, message: impl Into<String>) -> ProtocolError {
@@ -43,20 +42,13 @@ fn host_stopped() -> ProtocolError {
     refusal("transport_closed", "Host stopped before the move was done.")
 }
 
-/// What this machine keeps of moving projects, both ways.
 #[derive(Default)]
 pub(crate) struct Moves {
-    /// Moves leaving this machine, by the project that moves.
     outgoing: BTreeMap<String, Outgoing>,
-    /// Cancelled moves whose other machine has yet to hear it, by move id.
     aborting: HashMap<String, Journal>,
-    /// A wait to tell them again is running.
     aborts_waiting: bool,
-    /// Threads that moved away, and the machine each went to.
     pub(super) moved_threads: HashMap<String, String>,
-    /// Moves that arrived here, and the project each made.
     pub(super) arrived: HashMap<String, String>,
-    /// Moves being committed here now.
     pub(super) committing: HashSet<String>,
     /// How each move that ended in this run ended, kept until the host stops:
     /// a move is rare and a record is a few strings, so no count or timer
@@ -77,15 +69,11 @@ struct Outgoing {
     total: u64,
     paused: Option<MovePause>,
     commit_unknown: bool,
-    /// Which driver may act for the move: a cancel moves it on, so a driver
-    /// still running stops at its next step.
     run: u64,
     driver: Option<HostTask<()>>,
-    /// Waits since the move last got anywhere, for the next one's length.
     waits: u32,
 }
 
-/// What survives a restart of a move leaving this machine.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Journal {
     move_id: String,
@@ -102,13 +90,9 @@ struct Journal {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Stage {
-    /// Building or sending the parts.
     Sending,
-    /// `MoveCommit` went out and its answer has not come back.
     CommitSent,
-    /// The other machine made the project; what is left here goes.
     Committed { project_id: String },
-    /// Cancelled; the other machine has yet to discard its staging.
     Aborting,
 }
 
@@ -140,13 +124,8 @@ fn wait_after(waits: u32) -> Duration {
 
 /// Why a driver stopped short of the end.
 enum Stop {
-    /// A cancel took the move over.
     Superseded,
-    /// The other machine could not be reached or does not take projects now:
-    /// the move waits and tries again.
     Unreachable(MovePause),
-    /// The other machine refused or something failed here: the move waits
-    /// for the user to try again or cancel.
     Failed(MovePause),
 }
 
@@ -266,12 +245,10 @@ impl AppState {
         run
     }
 
-    /// Whether `project_id` is moving away now.
     pub(crate) fn project_moving(&self, project_id: &str) -> bool {
         self.moves.outgoing.contains_key(project_id)
     }
 
-    /// Whether the thread `id` belongs to a project moving away now.
     pub(crate) fn thread_moving(&self, id: &str) -> bool {
         self.moves.outgoing.values().any(|outgoing| {
             outgoing
@@ -285,7 +262,6 @@ impl AppState {
             .is_some_and(|project| self.project_moving(project))
     }
 
-    /// The machine the thread `id` moved to, when it moved away.
     pub(crate) fn moved_thread_machine(&self, id: &str) -> Option<&str> {
         self.moves.moved_threads.get(id).map(String::as_str)
     }
@@ -329,8 +305,6 @@ impl AppState {
         None
     }
 
-    /// Every thread that goes with `project_id`: its own, and the threads
-    /// under them.
     fn moving_threads(&self, project_id: &str) -> Vec<SessionMeta> {
         let mut ids = Vec::new();
         let mut seen = HashSet::new();
@@ -347,8 +321,6 @@ impl AppState {
         ids.iter().filter_map(|id| self.find_meta(id)).collect()
     }
 
-    /// What stands in the way of moving `project` with `threads` on this
-    /// machine.
     fn local_blockers(&self, project: &Project, threads: &[SessionMeta]) -> Vec<MoveBlocker> {
         let mut blockers = Vec::new();
         if project.quick_chat {
@@ -410,9 +382,6 @@ impl AppState {
         Ok((link, project))
     }
 
-    /// Start moving `project_id` to `machine`, at `root` there. Answers once
-    /// the project is frozen and its move journalled; the move goes on from
-    /// there.
     pub(crate) fn move_project(
         &mut self,
         project_id: &str,
@@ -484,7 +453,6 @@ impl AppState {
         })
     }
 
-    /// Try `project_id`'s move again now, where it waits.
     pub(crate) fn resume_project_move(
         &mut self,
         project_id: &str,
@@ -505,8 +473,6 @@ impl AppState {
         cx.spawn_background(async move { result })
     }
 
-    /// Stop the providers of threads that are about to move, so nothing works
-    /// in them while their history leaves.
     fn stop_moving_providers(&mut self, ids: &[String], cx: &mut HostCx) {
         for id in ids {
             if self.residents.live.contains_key(id) {
@@ -517,10 +483,8 @@ impl AppState {
         }
     }
 
-    /// Run the move of `project_id` from where its journal is.
     fn start_move_driver(&mut self, project_id: &str, cx: &mut HostCx) {
         let Ok(link) = self.machine_link().cloned() else {
-            // Nothing reaches the group yet; the wait tries again.
             self.pause_move(project_id, None, Stop::Unreachable(MovePause::NoGroup), cx);
             return;
         };
@@ -540,8 +504,6 @@ impl AppState {
         self.publish_project_moves(cx);
     }
 
-    /// The move's driver stopped for `stop`: it waits, trying again by itself
-    /// when the other machine could not be reached.
     fn pause_move(&mut self, project_id: &str, run: Option<u64>, stop: Stop, cx: &mut HostCx) {
         let Some(outgoing) = self
             .moves
@@ -724,8 +686,6 @@ impl AppState {
         });
     }
 
-    /// What moving `project_id` to `machine` would take, and what stands in
-    /// its way, on this machine and on that one.
     pub(crate) fn project_move_preview(
         &mut self,
         project_id: &str,
@@ -806,8 +766,6 @@ impl AppState {
         })
     }
 
-    /// The projects moving from this machine and how the moves that ended
-    /// went, as [`tcode_protocol::Topic::ProjectMoves`] answers.
     pub(crate) fn project_moves_snapshot(&self) -> ProjectMovesState {
         ProjectMovesState {
             moving: self
@@ -829,7 +787,6 @@ impl AppState {
         }
     }
 
-    /// Keep how a move ended, once.
     fn record_ended(&mut self, ended: EndedProjectMove) {
         if !self
             .moves
@@ -849,10 +806,6 @@ impl AppState {
         }));
     }
 
-    /// The other machine has the project: remove it and its threads here,
-    /// their Tcode worktrees with them, leaving where each thread went. The
-    /// project's directory stays. The move itself ends with
-    /// [`Self::end_moved_project`], once what it left is cleared.
     fn let_moved_project_go(
         &mut self,
         journal: &Journal,
@@ -879,7 +832,6 @@ impl AppState {
             .then(|| self.remove_project_and_threads(&journal.project_id, &ids, true, cx))
     }
 
-    /// The move of `project_id` that `run` drives is over.
     fn end_moved_project(&mut self, project_id: &str, run: u64, cx: &mut HostCx) {
         if self
             .moves
@@ -931,7 +883,6 @@ fn unexpected(answer: &MachineResponse) -> ProtocolError {
     )
 }
 
-/// `blockers` as the refusal of a move, when there are any.
 fn blocked(blockers: Vec<MoveBlocker>) -> Result<(), ProtocolError> {
     if blockers.is_empty() {
         return Ok(());
@@ -942,10 +893,6 @@ fn blocked(blockers: Vec<MoveBlocker>) -> Result<(), ProtocolError> {
     ))
 }
 
-/// What stands in the way of moving the code at `root`: a root inside a
-/// larger repository, a thread working where the move would not carry it, or
-/// checkouts of the project that are mid-merge or mid-rebase, or have unmerged
-/// entries.
 fn code_blockers(
     root: &std::path::Path,
     threads: &[SessionMeta],
@@ -983,9 +930,6 @@ struct CodePreview {
     blockers: Vec<MoveBlocker>,
 }
 
-/// What a move would carry of the code at `root`: for a repository its
-/// objects, branches, checkouts with changes and the files
-/// `.worktreeinclude` would add; for a directory, its files.
 fn code_preview(root: &std::path::Path, threads: &[SessionMeta]) -> Result<CodePreview, String> {
     if !disk::is_git_project(root) {
         return Ok(CodePreview {
@@ -1035,9 +979,6 @@ fn directory_bytes(root: &std::path::Path) -> std::io::Result<u64> {
     Ok(total)
 }
 
-/// Tell the other machine of `journal`'s move to discard what it staged;
-/// whether it heard. A machine that answers anything but a failure to reach
-/// it has heard.
 async fn abort(link: &MachineLink, journal: &Journal) -> bool {
     match link
         .call(
@@ -1085,7 +1026,6 @@ impl Driver {
         }
     }
 
-    /// The move's journal while this driver still acts for it.
     async fn journal(&self) -> Option<Journal> {
         let (project_id, run) = (self.project_id.clone(), self.run);
         self.host
@@ -1101,7 +1041,6 @@ impl Driver {
             .flatten()
     }
 
-    /// Change the move while this driver still acts for it, and publish it.
     async fn update(
         &self,
         change: impl FnOnce(&mut Outgoing) + Send + 'static,
@@ -1131,7 +1070,6 @@ impl Driver {
         }
     }
 
-    /// Write `journal` as the move's record, and keep it as the move's.
     async fn record(&self, journal: &Journal) -> Result<(), Stop> {
         let (store, record) = (self.store.clone(), journal.record());
         self.host
@@ -1320,7 +1258,6 @@ impl Driver {
             Ok(other) => Err(failed(unexpected(&other).message)),
             Err(error) => match stop_for(error) {
                 Stop::Failed(pause) => {
-                    // The other machine answered: it did not take the project.
                     journal.stage = Stage::Sending;
                     self.record(&journal).await?;
                     self.update(|outgoing| outgoing.commit_unknown = false)
@@ -1336,8 +1273,6 @@ impl Driver {
         }
     }
 
-    /// The commit went out and no answer came: ask the other machine what
-    /// became of it.
     async fn settle_commit(&self, mut journal: Journal) -> Result<(), Stop> {
         let state = self
             .call(
@@ -1370,7 +1305,6 @@ impl Driver {
                 self.settle(journal, answer).await
             }
             MachineResponse::MoveState(MoveState::Unknown) => {
-                // The other machine lost what it staged: everything goes again.
                 journal.stage = Stage::Sending;
                 self.update(|outgoing| outgoing.commit_unknown = false)
                     .await?;
@@ -1429,8 +1363,6 @@ impl Driver {
             })
             .await;
         if let Err(error) = ended {
-            // The journal stays, so the next start finishes the move again and
-            // clears what is left.
             self.host.enqueue(move |app, cx| {
                 app.report_error(RuntimeError::MoveLeftBehind { error }, cx)
             });

@@ -25,7 +25,6 @@ pub const ALPN_GROUP: &[u8] = b"tcode/group/1";
 /// Bound on one `tcode/group/1` line, read before the dialer is known to be
 /// a member.
 pub const MAX_GROUP_LINE: usize = 512 * 1024;
-/// Bound on a pairing or hello reply that carries the group's machines.
 pub const MAX_ROSTER_LINE: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,12 +34,10 @@ pub enum Membership {
     Removed,
 }
 
-/// The last change to one machine's or device's place in the group.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub state: Membership,
     pub counter: u64,
-    /// The machine that made the change.
     pub by: String,
     pub changed_unix: u64,
 }
@@ -55,9 +52,6 @@ impl Entry {
     }
 }
 
-/// A member machine and where to dial it. The routing hints are the
-/// machine's own report, refreshed by the dialer from the connections it
-/// makes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupMachine {
     pub id: String,
@@ -71,20 +65,15 @@ pub struct GroupMachine {
     pub entry: Entry,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<MachineLabel>,
-    /// What the machine takes from the others, as it reports itself with
-    /// its name and hints; `None` from a build that does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accepts: Option<MachineAccepts>,
 }
 
-/// What the group calls one machine. A cleared label stays as `text: None`,
-/// so the clearing outranks the label it cleared.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineLabel {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     pub counter: u64,
-    /// The machine that set it.
     pub by: String,
 }
 
@@ -94,8 +83,6 @@ impl MachineLabel {
     }
 }
 
-/// Whether a machine takes the threads and the projects the other members
-/// send it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineAccepts {
     pub threads: bool,
@@ -103,8 +90,6 @@ pub struct MachineAccepts {
 }
 
 impl GroupMachine {
-    /// A machine with these hints; its entry is written by
-    /// [`GroupState::set_machine`].
     pub fn new(
         id: String,
         name: String,
@@ -139,7 +124,6 @@ pub struct GroupDevice {
     pub entry: Entry,
 }
 
-/// What members exchange.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupState {
     pub id: String,
@@ -157,7 +141,6 @@ pub struct Declined {
     pub counter: u64,
 }
 
-/// The group as `traverse.json` holds it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupRecord {
     #[serde(flatten)]
@@ -166,7 +149,6 @@ pub struct GroupRecord {
     pub declined: Vec<Declined>,
 }
 
-/// One machine of the group as devices store it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RosterMachine {
     pub id: String,
@@ -178,12 +160,10 @@ pub struct RosterMachine {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub addrs: Vec<String>,
     pub member: bool,
-    /// What the group calls the machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
 }
 
-/// The group's machines, sent to a full device with `paired` and `hello_ok`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Roster {
     pub id: String,
@@ -191,7 +171,6 @@ pub struct Roster {
     pub machines: Vec<RosterMachine>,
 }
 
-/// How a joining machine describes itself and the devices it brings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JoiningMachine {
     pub name: String,
@@ -213,8 +192,6 @@ pub struct JoiningDevice {
     pub platform: Option<String>,
 }
 
-/// The lines of `tcode/group/1`: the dialer sends one, the accepter answers
-/// with one, and the connection ends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum GroupLine {
@@ -239,13 +216,9 @@ pub enum GroupLine {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GroupRejection {
-    /// Wrong, expired or already used invitation.
     Invalid,
-    /// The machine is not accepting new devices.
     Disabled,
-    /// The machine could not record the change; try again.
     Busy,
-    /// The dialer is not a member, or the group is not this machine's.
     NotMember,
 }
 
@@ -316,7 +289,6 @@ impl GroupState {
         }
     }
 
-    /// Record a change to a device's place in the group, made by `by`.
     pub fn set_device(
         &mut self,
         id: &str,
@@ -340,8 +312,6 @@ impl GroupState {
         }
     }
 
-    /// Record a change to a machine's place in the group, made by `by`,
-    /// with the routing hints it has now. Its label stays as it is.
     pub fn set_machine(&mut self, machine: GroupMachine, state: Membership, by: &str) {
         match self
             .machines
@@ -364,8 +334,6 @@ impl GroupState {
         }
     }
 
-    /// Label `id` for the whole group, as `by`; `None` clears it. Returns
-    /// whether the group has that machine.
     pub fn set_label(&mut self, id: &str, text: Option<String>, by: &str) -> bool {
         let Some(machine) = self.machines.iter_mut().find(|machine| machine.id == id) else {
             return false;
@@ -378,8 +346,6 @@ impl GroupState {
         true
     }
 
-    /// Take every entry and label of `other` that outranks this state's.
-    /// Returns whether anything changed.
     pub fn merge(&mut self, other: GroupState) -> bool {
         let mut changed = false;
         for mut machine in other.machines {
@@ -429,9 +395,6 @@ impl GroupState {
         changed
     }
 
-    /// Put where a connection just reached `id` ahead of its hints. These
-    /// are this machine's own knowledge and change no entry. Returns whether
-    /// anything changed.
     pub fn learn_hints(&mut self, id: &str, relay: Option<String>, addrs: Vec<String>) -> bool {
         let Some(machine) = self.machines.iter_mut().find(|machine| machine.id == id) else {
             return false;
@@ -448,7 +411,6 @@ impl GroupState {
         (machine.relay.clone(), machine.addrs.clone()) != before
     }
 
-    /// The machines a device stores, this one included.
     pub fn roster(&self) -> Roster {
         Roster {
             id: self.id.clone(),
@@ -547,9 +509,6 @@ mod tests {
         );
     }
 
-    /// An older build's state names no labels and may carry a newer entry
-    /// for the machine (it moved, or was renamed). The entry is taken and
-    /// the label stays, as it does when the machine refreshes its own entry.
     #[test]
     fn a_label_outlives_a_state_and_an_entry_that_lack_it() {
         let mut ours = with_machines();

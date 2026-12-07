@@ -1,5 +1,3 @@
-//! What the client holds of one thread, whether or not a surface shows it.
-
 use std::collections::HashMap;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
@@ -13,11 +11,6 @@ use web_time::Instant;
 
 use super::{command_output::CommandOutputReplica, history::HeldHistory};
 
-/// A part of the store a view can depend on alone. The store bumps it (an
-/// update that notifies) whenever the part changes, and the accessors of the
-/// part read it: in gpui-fast a view is drawn again when an entity it read as
-/// it rendered changed, so a view drawn from the part is drawn again for it,
-/// not for everything else the store holds.
 pub(crate) struct Revision(u64);
 
 impl Revision {
@@ -32,26 +25,16 @@ impl Revision {
         });
     }
 
-    /// Where the part stands, read as a view depending on it.
     pub(super) fn watch(this: &Entity<Self>, cx: &App) -> u64 {
         this.read(cx).0
     }
 }
 
-/// The parts of a thread's replica that change on their own, each with the
-/// revision its readers depend on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Part {
-    /// The held log and its fold: every live record.
     Timeline,
-    /// The fold's entries and turns as items: every live record but text
-    /// streamed into an item already there, which changes no item's kind,
-    /// status or place.
     Entries,
-    /// Status, plan and Git, and what the thread's status topic carries
-    /// besides (a rewind's prefill).
     Status,
-    /// The screens of its commands' outputs.
     Outputs,
 }
 
@@ -94,43 +77,26 @@ pub(super) struct ThreadReplica {
     /// Bumped whenever the thread opens or closes; a task spawned for one
     /// opening finds a different number after the thread was left.
     pub(super) generation: u64,
-    /// The `selection_generation` the user left the thread at.
     pub(super) left_at: u64,
     /// Absent until the first window of the thread's log arrives.
     pub(super) history: Option<HeldHistory>,
-    /// Total turns at the last complete window, absent during catch-up.
     pub(super) total_turns: Option<usize>,
     pub(super) status: Option<SessionStatus>,
-    /// When this client first saw each stop `status` has out, by the
-    /// executor's clock: the turn's under `None`, a background piece's
-    /// under its task id. The host's `stopping_since` names a stop; it is
-    /// the host's clock, not this one, so a wait is counted from here.
     pub(super) stops_seen: HashMap<Option<String>, (u64, Instant)>,
     pub(super) plan: Option<SessionPlan>,
     pub(super) git: Option<GitStatusStatus>,
-    /// The held records folded, settled against `status`.
     pub(super) timeline: Option<Timeline>,
-    /// Counts the times `timeline` was folded whole from the held records,
-    /// rather than extended by a record streamed in live.
     pub(super) folds: u64,
     /// Turns of the log before the first held one.
     pub(super) turn_offset: usize,
-    /// Subscribed, and the window that brings the replica to the host's
-    /// position has not arrived: what it holds is the thread as it was left.
     pub(super) catching_up: bool,
     pub(super) history_task: Option<Task<()>>,
-    /// Drops the pages fetched above the tail once the reader has stayed
-    /// there ([`super::history::HISTORY_TRIM_DELAY`]).
     pub(super) history_trim: Option<Task<()>>,
     pub(super) history_error: Option<String>,
     pub(super) history_pages_fetched: usize,
     pub(super) history_logged_records: Option<usize>,
-    /// Command output screens, keyed by item id.
     pub(super) command_outputs: HashMap<String, CommandOutputReplica>,
-    /// The `updated_at` this thread was last reported read through.
     pub(super) read_acknowledged: Option<u64>,
-    /// Where the thread's client-side conversation state lives: its own id,
-    /// or its project while it is still a draft.
     pub(super) destination: Option<ConversationDestination>,
 }
 
@@ -183,7 +149,6 @@ impl ThreadReplica {
         self.status = Some(status);
     }
 
-    /// The part's revision, read as a view depending on it.
     pub(super) fn watch(&self, part: Part, cx: &App) -> u64 {
         Revision::watch(self.revisions.of(part), cx)
     }
@@ -236,13 +201,11 @@ impl ThreadReplica {
         self.adopt_fold(timeline);
     }
 
-    /// Show `timeline`, folded from the held records.
     pub(super) fn adopt_fold(&mut self, timeline: Timeline) {
         self.timeline = Some(timeline);
         self.folds = self.folds.wrapping_add(1);
     }
 
-    /// Settle the timeline against a status that just changed.
     pub(super) fn resettle(&mut self) {
         if let Some(mut timeline) = self.timeline.take() {
             self.settle_running_turn(&mut timeline);
@@ -250,7 +213,6 @@ impl ThreadReplica {
         }
     }
 
-    /// Forget the paging state of a visit; the replicas stay.
     pub(super) fn reset_paging(&mut self) {
         self.history_task = None;
         self.history_trim = None;

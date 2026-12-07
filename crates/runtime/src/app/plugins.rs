@@ -9,9 +9,6 @@ use tcode_protocol::{
     PluginStaleReason, ProviderPluginCatalog,
 };
 
-/// Which of a profile's two listings a catalog is: from outside any project,
-/// where user scope is the profile's own, or from the one project a client
-/// last asked about, whose project and local scopes every profile shares.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct CatalogKey {
     profile_id: String,
@@ -27,29 +24,21 @@ impl CatalogKey {
     }
 }
 
-/// One profile's last native plugin listing in one context. Nothing here is
-/// persisted: the CLI's own files are the truth and are listed again on
-/// demand.
 pub(super) struct PluginCatalog {
     context_cwd: Option<PathBuf>,
     launch: PluginLaunch,
     listing: PluginListing,
     state: PluginCatalogState,
-    /// The listing running, which stops when this is dropped.
     listing_task: Option<HostTask<()>>,
-    /// Bumped when the context or the profile's CLI/home changes; listings
-    /// and challenges from an older generation are discarded.
     generation: u64,
     /// Only the newest listing request may land.
     list_request: u64,
-    /// The one mutation of this profile in flight or waiting on its user.
     operation: Option<PluginOperation>,
     /// Native facts a finished operation reported, shown on its entry until
     /// the entry is changed again or the context changes.
     notes: HashMap<String, Vec<(String, String)>>,
 }
 
-/// The native installation a profile's plugin commands address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PluginLaunch {
     provider: ProviderKind,
@@ -66,7 +55,6 @@ struct PluginOperation {
     generation: u64,
     started: bool,
     challenge: Option<PluginChallenge>,
-    /// The harness's command while it runs; dropping it stops the command.
     running: Option<HostTask<()>>,
 }
 
@@ -143,8 +131,6 @@ impl AppState {
         self.list_plugins(&key, cx);
     }
 
-    /// A challenge that can no longer be answered ends its operation with
-    /// the CLI's own refusal, which is what happened natively.
     fn abandon_challenge(profile_id: &str, operation: PluginOperation, cx: &mut HostCx) {
         if !operation.started {
             return;
@@ -202,7 +188,6 @@ impl AppState {
                 }
             });
         });
-        // A listing started while another runs replaces it, which stops it.
         if let Some(catalog) = self.plugin_catalogs.get_mut(&owner) {
             catalog.listing_task = Some(task);
         }
@@ -290,8 +275,6 @@ impl AppState {
                     "List this provider's plugins again before changing them.",
                 )
             })?;
-        // Both of a profile's listings change the same home, so one change
-        // runs at a time.
         if self
             .plugin_catalogs
             .iter()
@@ -399,7 +382,6 @@ impl AppState {
         };
         let key = CatalogKey::new(profile_id, cwd.as_ref());
         let id = self.next_operation_id();
-        // Native removal has no confirmation of its own, so ask first.
         let challenge = match &op {
             PluginOp::RemoveMarketplace { name } => {
                 let uninstalls = self
@@ -481,9 +463,6 @@ impl AppState {
         }
     }
 
-    /// Stop the profile's running change: its command and what that started
-    /// are killed, and the catalogs it touched are listed again, since the
-    /// harness may have changed part of what it was asked.
     pub(crate) fn cancel_plugin_operation(&mut self, profile_id: &str, cx: &mut HostCx) {
         let Some((key, operation)) = self.plugin_catalogs.iter_mut().find_map(|(key, catalog)| {
             (key.profile_id == profile_id)
@@ -585,10 +564,6 @@ impl AppState {
         self.after_plugin_change(key, shared, cx);
     }
 
-    /// A finished native change: menus cached for the same home no longer
-    /// describe it, and every catalog listing that home is out of date. A
-    /// change to a project's own scope is shared with every profile of the
-    /// provider, so their listings of that project are out of date too.
     fn after_plugin_change(&mut self, key: &CatalogKey, project: Option<PathBuf>, cx: &mut HostCx) {
         let Some(launch) = self
             .plugin_catalogs
@@ -759,7 +734,6 @@ fn plugin_target(
     )
 }
 
-/// Whether `op` changes a project's own scope, which every profile shares.
 fn shared_scope(op: &PluginOp) -> bool {
     match op {
         PluginOp::Install { scope, .. }
@@ -772,7 +746,6 @@ fn shared_scope(op: &PluginOp) -> bool {
     }
 }
 
-/// What removing `name` uninstalls, when the listing offers its removal.
 fn removal(listing: &PluginListing, name: &str) -> Option<Vec<String>> {
     listing
         .marketplace_actions

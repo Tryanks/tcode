@@ -49,7 +49,6 @@ impl AppState {
         });
     }
 
-    /// Threads that connect from now on read the configured hosts in their tool descriptions.
     pub(super) fn name_pull_request_hosts(&self) {
         if let Some(names) = &self.mcp.pull_request_hosts {
             names.set(tcode_core::pull_request::host_names(

@@ -7,7 +7,6 @@ use tcode_protocol::TurnDue;
 
 const MESSAGE: &str = "Find out why the sync test flakes";
 
-/// Run one `tcode_control` call from `caller` the way the broker does, and wait for its answer.
 fn call(
     state: &TestEntity,
     cx: &mut TestAppContext,
@@ -64,7 +63,6 @@ fn start(project_id: &str) -> ControlOp {
     })
 }
 
-/// The threads the index lists as started by another thread.
 fn started(cx: &TestAppContext) -> Vec<SessionMeta> {
     cx.seen()
         .sessions()
@@ -151,8 +149,6 @@ fn start_thread_makes_one_ordinary_thread_across_retries_and_restarts() {
     cx.run_until_parked();
     assert!(started(cx).is_empty());
 
-    // The new thread's provider is still starting, so its first message waits where a
-    // client sees it.
     providers.hold();
     let first = call(
         &state,
@@ -299,8 +295,6 @@ fn a_subagent_is_a_child_that_owes_its_caller_a_report() {
         );
     }
 
-    // The setting isolates a subagent by default; the project root is not a Git repository,
-    // so no subagent starts, in the shared checkout or anywhere else.
     let before = started(cx).len();
     set(cx, SettingsPatch::OrchestrateChildWorktrees(true));
     let isolated = with("isolated", &|p| p.cwd = Some(".".into()));
@@ -339,9 +333,6 @@ fn acp_test_settings() -> Settings {
     settings
 }
 
-/// `list_providers` omits ACP native duplicates that `start_thread` refuses, and
-/// `start_thread` refuses invalid `acp_agent`, `profile`, `model` and approval
-/// options with the expected reason.
 #[test]
 fn start_thread_validates_acp_agent_and_list_providers_filters_duplicates() {
     let store = TestStore::new("tcode-control-validate-acp");
@@ -488,9 +479,6 @@ fn start_thread_validates_acp_agent_and_list_providers_filters_duplicates() {
     assert!(started(cx).is_empty());
 }
 
-/// An ACP subagent whose agent does not attach Tcode's MCP servers gets no
-/// `report_result` reminder turn; completing its turn delivers its final
-/// message to the parent as a labelled fallback immediately.
 #[test]
 fn acp_subagent_without_attached_mcp_falls_back_without_a_reminder() {
     let store = TestStore::new("tcode-control-start-acp-fallback");
@@ -570,8 +558,6 @@ fn acp_subagent_without_attached_mcp_falls_back_without_a_reminder() {
         turn_completed(),
     ]);
 
-    // The parent receives the labelled fallback right away, and the child
-    // receives no reminder turn.
     let parent = providers.started(cx, 1);
     let (_, callback) = parent.next_turn(cx);
     assert!(
@@ -594,8 +580,6 @@ fn acp_subagent_without_attached_mcp_falls_back_without_a_reminder() {
     );
 }
 
-/// An untitled `start_thread` thread is titled from its first message once the provider
-/// accepts it, as a thread the user started is, though it runs in the background.
 #[test]
 fn an_untitled_started_thread_is_titled_from_its_first_message() {
     let store = TestStore::new("tcode-control-start-title");
@@ -665,8 +649,6 @@ fn send_message_queues_steers_and_schedules_as_the_agent() {
         state.open(cx, id);
     }
     let running = first_turn(&state, cx, &providers, "running", 0);
-    // A provider started from here on is still starting, so what it is to be sent waits
-    // where a client sees it.
     providers.hold();
     let text = "Rebase on main when you can";
     let send = |ids: &[&str], mode: SendMode| {
@@ -827,7 +809,6 @@ fn control_thread_drops_a_queued_message_keeps_the_permission_mode_and_forks() {
     let (state, providers) = played_host(cx, &store);
     state.subscribe(cx, Topic::Index);
     state.open(cx, "history");
-    // A turn runs in `queued`, so what is sent to it now waits its turn.
     first_turn(&state, cx, &providers, "queued", 0);
     state
         .command(
@@ -948,8 +929,6 @@ fn control_thread_drops_a_queued_message_keeps_the_permission_mode_and_forks() {
     );
 }
 
-/// `git` answers with what git did: checkout refuses a dirty tree and a thread whose turn is
-/// running, commit reports git's output, and a clean tree then checks out.
 #[test]
 fn git_answers_with_the_outcome_and_refuses_unsafe_checkouts() {
     let store = TestStore::new("tcode-control-git");
@@ -1097,12 +1076,6 @@ fn move_thread_moves_the_caller_and_keeps_its_turn() {
     );
 }
 
-/// A thread put under a collaboration runs on its decision model, whose provider is told the
-/// collaboration at launch: each collaborator's mandate, and what is known of how its model
-/// is best used. The thread's status discloses that text as delivered. As subagents it
-/// starts the collaborators and no other model, each at a reasoning effort the collaboration
-/// allows it, and `tcode_control` starts and lists nothing that Settings → Control leaves
-/// out.
 #[test]
 fn a_thread_under_a_collaboration_is_told_it_and_starts_its_collaborators_only() {
     use tcode_core::collaboration::{Collaboration, CollaborationMember, ModelGuide, ModelRef};
@@ -1192,7 +1165,6 @@ fn a_thread_under_a_collaboration_is_told_it_and_starts_its_collaborators_only()
     };
     let collaborator = call(&state, cx, "lead", with("collaborator", true, "executor")).unwrap();
     assert_eq!(collaborator["subagent"], true, "{collaborator}");
-    // It runs at the one effort the collaboration allows it, and at no other.
     let effort = |meta: &SessionMeta| {
         meta.option_selections
             .iter()
@@ -1249,9 +1221,6 @@ fn a_thread_under_a_collaboration_is_told_it_and_starts_its_collaborators_only()
     assert_eq!(listed, [("codex", &serde_json::json!(["executor"]))]);
 }
 
-/// The thread the user opened to research a model's guide is the one thread offered
-/// `set_model_guide`, and its call writes that model's guide as that thread's. Another
-/// thread is neither offered the tool nor writes a guide by calling it.
 #[test]
 fn only_the_thread_researching_a_guide_is_given_the_tool_that_writes_it() {
     use control_mcp::SetModelGuideParams;

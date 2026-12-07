@@ -1,21 +1,15 @@
-//! Command output screens the host renders and pushes for an open thread.
-
 use std::rc::Rc;
 
 use tcode_protocol::{Subscription, TerminalFrame, Topic, terminal::TerminalDelta};
 
 use super::WorkspaceStore;
 
-/// What a client shows for one command execution.
 #[derive(Default)]
 pub(crate) struct CommandOutputReplica {
-    /// The width subscribed to, while the output is on screen.
     watched: Option<u16>,
     /// The latest screen, kept across width changes and while unwatched so
     /// the panel never goes blank waiting for the next one.
     frame: Option<Rc<TerminalFrame>>,
-    /// A whole screen arrived since the width was last subscribed to, which
-    /// the host's changes on it continue from.
     synced: bool,
 }
 
@@ -41,8 +35,6 @@ impl WorkspaceStore {
             .get(item_id)
     }
 
-    /// Hold `item_id`'s output at `cols` on the open thread. The host
-    /// answers once, then pushes again while the output grows.
     pub(crate) fn watch_command_output_for(
         &mut self,
         session_id: Option<&str>,
@@ -88,7 +80,6 @@ impl WorkspaceStore {
             .unsubscribe(command_output_subscription(session_id, item_id, cols));
     }
 
-    /// Release the thread's outputs when it closes.
     pub(super) fn clear_command_outputs(&mut self, session_id: &str) {
         let Some(thread) = self.threads.get_mut(session_id) else {
             return;

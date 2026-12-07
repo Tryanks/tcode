@@ -95,8 +95,6 @@ pub async fn signed_in(
     .await
 }
 
-/// Sign the account out with the agent's own `logout`, which forgets the
-/// sign-in for every `agy` that shares it.
 pub async fn sign_out(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
@@ -128,8 +126,6 @@ pub async fn sign_out(
     .await
 }
 
-/// Run `ask` against an `agy acp` started for no thread, in a directory of
-/// its own that is removed afterwards.
 async fn outside_a_thread<R: Send + 'static>(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
@@ -219,8 +215,6 @@ async fn close_session(
     }
 }
 
-/// Open a session in `cwd` and close it again, for what `session/new` says
-/// of the account. `None` when the agent asks for credentials it has none of.
 async fn open_session(
     connection: &Connection,
     init: &acp::InitializeResponse,
@@ -233,9 +227,6 @@ async fn open_session(
     Ok(Some(new))
 }
 
-/// Read the model list from `new` and probe each non-default model via
-/// `session/set_config_option` so its `ModelSpec::options` carries its own
-/// model-scoped controls (such as `thought_level`).
 async fn list_session_models(
     connection: &Connection,
     new: &acp::NewSessionResponse,
@@ -463,31 +454,14 @@ pub(super) fn normalize_mcp_tool_name(raw: &str, mcp_servers: &[String]) -> Opti
 
 #[derive(Default)]
 struct Antigravity {
-    /// The agent's own record of the session (`conversations/<id>.db`).
     record: Mutex<Option<SessionRecord>>,
-    /// Incremental tailer of the session's `transcript.jsonl` to surface
-    /// mid-session served-model switches (e.g. Orchestrator planner <-> worker).
     model_tailer: Mutex<Option<record::ParentModelTailer>>,
-    /// Tracks the last seen step index and any open autonomous (proactive)
-    /// turn so both `session_update` and the background watcher stay in sync.
     proactive: Arc<Mutex<subagents::ProactiveTracker>>,
-    /// `invoke_subagent` calls observed on the ACP wire, keyed by `toolCallId`,
-    /// so their immediate spawn-ack `completed` updates do not prematurely
-    /// close the subagent item.
     spawned_subagents: Mutex<HashMap<String, subagents::SpawnedSubagent>>,
-    /// In-flight `exit_plan_mode` / `enter_plan_mode` calls observed on the ACP
-    /// wire, keyed by `toolCallId`, so their `tool_call_update` frames stay on
-    /// `ItemContent::Plan` / `ItemContent::PlanModeEntered`.
     plan_mode_calls: Mutex<HashMap<String, PlanModeCall>>,
-    /// Control channel for the session's background subagent/proactive watcher.
     watcher: Mutex<Option<Sender<subagents::WatcherCommand>>>,
-    /// When the agent was last heard from in the open turn ([`watchdog`]),
-    /// on the host's clock the session started with.
     watchdog: Arc<watchdog::Watchdog>,
     clock: Mutex<Option<crate::Clock>>,
-    /// MCP server names registered for this session (Tcode's in-process
-    /// servers plus user-configured servers in `mcp_config.json`), used to
-    /// normalize `Run mcp_<server>_<tool>` titles back to `server/tool`.
     mcp_servers: Arc<Mutex<Vec<String>>>,
 }
 
@@ -607,10 +581,6 @@ impl Antigravity {
         guard.as_mut().map_or_else(Vec::new, |t| t.poll())
     }
 
-    /// Whether `update` begins autonomous (proactive) work when no turn is
-    /// open. Late `tool_call_update`s for a tool from an earlier turn (such as
-    /// a `schedule` timer completing) stay on that tool and do not open a new
-    /// turn.
     fn starts_proactive_turn(&self, state: &State, update: &acp::SessionUpdate) -> bool {
         if state.turn().is_some() {
             return false;
@@ -779,8 +749,6 @@ impl Dialect for Antigravity {
     }
 
     fn accepts_http_mcp(&self, _init: &acp::InitializeResponse) -> bool {
-        // `agy acp` omits `mcpCapabilities.http` from `initialize` yet connects
-        // to HTTP `mcpServers` passed in `session/new` and `session/resume`.
         true
     }
 
@@ -815,8 +783,6 @@ impl Dialect for Antigravity {
                 .as_deref()
                 .is_some_and(|text| !text.trim().is_empty())
         {
-            // The session carries Tcode's instructions nowhere else, and the
-            // thread's status lists them as given.
             setup
                 .warn(
                     "This Antigravity version takes no appended session instructions, so Tcode's instructions for its tools were not given to the model"
@@ -924,7 +890,6 @@ impl Dialect for Antigravity {
                     }
                 })
             });
-            // A session that goes on has steps already; a new one has none.
             let (seen, model_tailer) = {
                 let path = path.clone();
                 let seed_db = resumed && !anew;
@@ -963,8 +928,6 @@ impl Dialect for Antigravity {
                 controls: rx,
                 clock: opts.clock.clone(),
             });
-            // On the session's connection, the thread its notifications are
-            // handled on ([`subagents::run_watcher`]).
             if let Err(err) = setup.connection.spawn(async move {
                 watcher.await;
                 Ok(())
@@ -985,7 +948,6 @@ impl Dialect for Antigravity {
             opts.processes.clone(),
             opts.clock.clone(),
         );
-        // On the session's connection, as the watcher is.
         if let Err(err) = setup.connection.spawn(async move {
             watchdog.await;
             Ok(())
@@ -1328,7 +1290,6 @@ impl Dialect for Antigravity {
                 .unwrap_or_else(|held| held.into_inner());
             tracker.active = None;
             if let Some(last) = last {
-                // The error itself is the message the agent sent with the turn.
                 if status == crate::TurnStatus::Completed
                     && last.error
                     && tracker.seen.is_some_and(|seen| last.index > seen)
@@ -1524,10 +1485,6 @@ mod tests {
         assert!(session_meta(&unadvertised, Some("Use project conventions.")).is_none());
     }
 
-    /// `session/prompt.usage.totalTokens` is per-turn, not cumulative: leaving
-    /// `total_processed_tokens` empty lets `Timeline` accumulate across turns.
-    /// Interrupted and failed turns also advance `seen` so the next turn does
-    /// not inherit an earlier step window.
     #[test]
     fn turn_end_reports_per_turn_processed_tokens_and_advances_seen() {
         let dir = std::env::temp_dir().join(format!("tcode-agy-turn-end-{}", uuid::Uuid::new_v4()));
@@ -1636,7 +1593,6 @@ mod tests {
         dialect.proactive.lock().unwrap().seen = Some(3);
 
         let mut state = State::new(ProviderKind::Antigravity, PathBuf::from("/repo"));
-        // Seed a `schedule` tool from turn 1 that stayed in_progress.
         let _ = state.begin_agent_turn("turn-1");
         let _ = dialect.session_update(
             &mut state,
@@ -1648,7 +1604,6 @@ mod tests {
                 "status": "in_progress"
             })),
         );
-        // Stopping a sent turn does not end it prematurely in `on_interrupt`.
         assert!(dialect.on_interrupt(&mut state).is_empty());
         assert_eq!(state.turn(), Some("turn-1"));
 
@@ -1662,7 +1617,6 @@ mod tests {
         );
         assert_eq!(state.turn(), None);
 
-        // Late `schedule` completion does not open a proactive turn.
         let sched_done = dialect.session_update(
             &mut state,
             notification(json!({
@@ -1677,7 +1631,6 @@ mod tests {
         ));
         assert_eq!(state.turn(), None);
 
-        // Autonomous reply text opens a proactive turn.
         let opened = dialect.session_update(
             &mut state,
             notification(json!({
@@ -1691,7 +1644,6 @@ mod tests {
         ));
         assert!(state.turn().is_some());
 
-        // `usage_update` arms the watcher check without resetting on prose chunks.
         let _ = dialect.session_update(
             &mut state,
             notification(json!({
@@ -1710,7 +1662,6 @@ mod tests {
                 .is_some_and(|active| active.usage_seen)
         );
 
-        // Interrupting an open proactive turn closes it cleanly as Interrupted.
         let interrupted = dialect.on_interrupt(&mut state);
         assert!(interrupted.iter().any(|event| matches!(
             event,
@@ -1723,8 +1674,6 @@ mod tests {
         assert!(dialect.proactive.lock().unwrap().active.is_none());
     }
 
-    /// `invoke_subagent` emits a `Subagent` item in progress and ignores the
-    /// immediate `completed` spawn-ack `tool_call_update`.
     #[test]
     fn invoke_subagent_maps_to_subagent_item_and_suppresses_spawn_ack() {
         let dialect = Antigravity::default();
@@ -2096,7 +2045,6 @@ mod tests {
             })] if id == "call_enter" && text == reason
         ));
 
-        // A failed update reverts to a failed ToolCall so the error stays visible.
         let _ = dialect.session_update(
             &mut state,
             notification(json!({
@@ -2133,7 +2081,6 @@ mod tests {
                 && output == "Already in plan mode"
         ));
 
-        // An exit_plan_mode call with no plan text falls through as a regular ToolCall.
         let empty_exit = dialect.session_update(
             &mut state,
             notification(json!({
@@ -2226,7 +2173,6 @@ mod tests {
                 && image_reads[0].data_base64 == PNG_B64
         ));
 
-        // If ACP already delivered an inline image block, enrichment does not duplicate it.
         let mut inline = dialect.session_update(
             &mut state,
             notification(json!({

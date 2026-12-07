@@ -5,9 +5,6 @@ use std::path::Path;
 
 use crate::{PluginOp, ProviderKind};
 
-/// The command line `op` runs for `provider`, with `program` standing for
-/// the CLI the profile is configured with, as a person would type it.
-/// `None` when the provider runs no command for it.
 pub fn plugin_op_command(
     provider: ProviderKind,
     program: Option<&Path>,
@@ -197,8 +194,6 @@ pub(crate) mod grok {
 pub(crate) mod pi {
     use crate::{AgentError, PluginOp, PluginScope};
 
-    /// `--approve` trusts the project for this one command; pi refuses
-    /// project packages without it and asks nothing of user ones.
     fn package(verb: &str, source: &str, scope: PluginScope) -> Result<Vec<String>, AgentError> {
         let mut args = vec![verb.to_string(), source_operand(source)?];
         match scope {
@@ -217,8 +212,6 @@ pub(crate) mod pi {
         match op {
             PluginOp::Install { id, scope, .. } => package("install", id, *scope),
             PluginOp::Uninstall { id, scope } => package("remove", id, *scope),
-            // `pi update <source>` would read a package named `pi` or `self`
-            // as pi itself. The update has no scope flag; it finds the source.
             PluginOp::Update { id, scope, .. } => {
                 let mut args = vec![
                     "update".to_string(),
@@ -283,10 +276,6 @@ pub(crate) mod antigravity {
     use super::pi::source_operand;
     use crate::{AgentError, PluginOp, PluginScope};
 
-    /// `agy plugin` installs, enables, disables and uninstalls user-level
-    /// plugins; installs take a marketplace name (`plugin[@marketplace]`),
-    /// GitHub URL or local path, while uninstall/enable/disable take the
-    /// plugin name.
     pub(crate) fn op_args(op: &PluginOp) -> Result<Vec<String>, AgentError> {
         let user_only = |scope: PluginScope| match scope {
             PluginScope::User => Ok(()),
@@ -334,8 +323,6 @@ mod tests {
     use super::*;
     use crate::PluginScope;
 
-    /// What the install popover shows is the command the adapter runs, with
-    /// the profile's own CLI standing first, quoted as a shell would need it.
     #[test]
     fn the_command_shown_is_the_one_run_under_the_profiles_cli() {
         let install = PluginOp::Install {

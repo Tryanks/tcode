@@ -1,7 +1,5 @@
 use gpui::{Bounds, Hsla, IntoElement, PathBuilder, Pixels, Styled as _, canvas, point, px};
 
-/// Draw the small progress ring: a muted full-circle track plus a `pct`-swept
-/// arc (starting at 12 o'clock), sampled as a stroked polyline.
 pub(crate) fn ring_canvas(pct: f32, fg: Hsla, track: Hsla) -> impl IntoElement {
     canvas(
         move |_, _, _| {},
@@ -24,8 +22,6 @@ pub(crate) fn ring_canvas(pct: f32, fg: Hsla, track: Hsla) -> impl IntoElement {
     .size(px(16.))
 }
 
-/// Build a stroked arc path from `start_deg` to `end_deg` (degrees, clockwise
-/// from 3 o'clock) as a sampled polyline of the given stroke width.
 fn stroked_arc(
     center: gpui::Point<Pixels>,
     radius: Pixels,

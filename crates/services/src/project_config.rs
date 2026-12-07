@@ -1,4 +1,3 @@
-//! Project-root configuration. See docs/project-config.md for the file contract.
 use serde::Deserialize;
 use std::{fs::File, io, path::Path};
 

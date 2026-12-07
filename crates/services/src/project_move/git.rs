@@ -1,36 +1,22 @@
-//! A repository's checkouts as a move carries them: each checkout's
-//! uncommitted state kept as two commits under `refs/tcode/move/<move>/…`
-//! without touching its index, HEAD, branch or stash; everything in one
-//! bundle; and on the other machine a repository whose `git status` reads as
-//! the source's did.
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// Where a move keeps its snapshot refs in the repository it leaves.
 pub const REFS_ROOT: &str = "refs/tcode/move";
 
-/// What a checkout had checked out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum Head {
-    /// On a branch (its short name).
     Branch(String),
-    /// On a commit, kept under the snapshot ref `head`.
     Detached { head_ref: String },
-    /// On a branch with no commit yet.
     Unborn(String),
 }
 
-/// One checkout's state as its two snapshot commits hold it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckoutSnapshot {
     pub head: Head,
-    /// A commit on HEAD whose tree is the checkout's index.
     pub index_ref: String,
-    /// A commit on HEAD whose tree is its working tree, untracked files Git
-    /// does not ignore included.
     pub worktree_ref: String,
 }
 
@@ -46,8 +32,6 @@ fn git(cwd: &Path) -> std::process::Command {
         .env("GIT_AUTHOR_EMAIL", "tcode@localhost")
         .env("GIT_COMMITTER_NAME", "Tcode")
         .env("GIT_COMMITTER_EMAIL", "tcode@localhost")
-        // A fixed date makes the snapshot commits the same whenever they are
-        // made from the same state.
         .env("GIT_AUTHOR_DATE", "@0 +0000")
         .env("GIT_COMMITTER_DATE", "@0 +0000");
     command
@@ -78,7 +62,6 @@ fn run_args<S: AsRef<OsStr>>(cwd: &Path, args: &[S]) -> Result<String, String> {
     run(command, &what)
 }
 
-/// The value `rev-parse` gives for `args`, or `None` where it names nothing.
 fn verify(cwd: &Path, name: &str) -> Result<Option<String>, String> {
     let output = git(cwd)
         .args(["rev-parse", "--quiet", "--verify", name])
@@ -90,7 +73,6 @@ fn verify(cwd: &Path, name: &str) -> Result<Option<String>, String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned()))
 }
 
-/// A path Git reports for `dir`, made absolute.
 fn git_path(dir: &Path, name: &str) -> Result<PathBuf, String> {
     let path = run_args(dir, &["rev-parse", "--git-path", name])?;
     let path = PathBuf::from(path.trim());
@@ -101,8 +83,6 @@ fn git_path(dir: &Path, name: &str) -> Result<PathBuf, String> {
     })
 }
 
-/// Whether `dir` is the top level of a Git checkout: the main one or a linked
-/// worktree.
 pub fn is_checkout_root(dir: &Path) -> bool {
     let Ok(top) = run_args(dir, &["rev-parse", "--show-toplevel"]) else {
         return false;
@@ -113,8 +93,6 @@ pub fn is_checkout_root(dir: &Path) -> bool {
     }
 }
 
-/// Whether `dir` is in the middle of a merge, rebase, cherry-pick or revert,
-/// or has unmerged index entries: a state its snapshot could not hold.
 pub fn interrupted(dir: &Path) -> Result<bool, String> {
     for head in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"] {
         if git_path(dir, head)?.exists() {
@@ -131,12 +109,10 @@ pub fn interrupted(dir: &Path) -> Result<bool, String> {
         .is_empty())
 }
 
-/// Whether `dir`'s index or working tree differs from its HEAD.
 pub fn dirty(dir: &Path) -> Result<bool, String> {
     Ok(!run_args(dir, &["status", "--porcelain"])?.trim().is_empty())
 }
 
-/// How many local branches the repository of `dir` has.
 pub fn branch_count(dir: &Path) -> Result<u32, String> {
     Ok(
         run_args(dir, &["for-each-ref", "--format=x", "refs/heads"])?
@@ -145,7 +121,6 @@ pub fn branch_count(dir: &Path) -> Result<u32, String> {
     )
 }
 
-/// The bytes the repository of `dir` keeps its objects in.
 pub fn object_bytes(dir: &Path) -> Result<u64, String> {
     let counts = run_args(dir, &["count-objects", "-v"])?;
     Ok(counts
@@ -237,7 +212,6 @@ pub fn snapshot(dir: &Path, prefix: &str, scratch: &Path) -> Result<CheckoutSnap
     })
 }
 
-/// Every ref of the repository of `root` in one bundle at `out`.
 pub fn bundle(root: &Path, out: &Path) -> Result<(), String> {
     let mut command = git(root);
     command
@@ -247,9 +221,6 @@ pub fn bundle(root: &Path, out: &Path) -> Result<(), String> {
     run(command, "bundle create").map(drop)
 }
 
-/// The repository settings a move carries: where its remotes are and which
-/// remote branch each local branch follows. The rest of its configuration,
-/// hooks included, stays.
 pub fn carried_config(root: &Path) -> Result<Vec<(String, String)>, String> {
     let output = git(root)
         .args([
@@ -263,7 +234,6 @@ pub fn carried_config(root: &Path) -> Result<Vec<(String, String)>, String> {
         .map_err(|error| format!("git config: {error}"))?;
     match output.status.code() {
         Some(0) => {}
-        // Nothing matched.
         Some(1) => return Ok(Vec::new()),
         _ => {
             return Err(format!(
@@ -281,8 +251,6 @@ pub fn carried_config(root: &Path) -> Result<Vec<(String, String)>, String> {
         .collect())
 }
 
-/// Delete every ref under `prefix` in the repository of `root`; a repository
-/// that is gone has none.
 pub fn remove_refs(root: &Path, prefix: &str) -> Result<(), String> {
     if !root.is_dir() {
         return Ok(());
@@ -297,8 +265,6 @@ pub fn remove_refs(root: &Path, prefix: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Checkout filters stay off while a snapshot is put back: what the source's
-/// clean filters made is what it held, and no filter may fetch anything.
 const NO_FILTERS: [&str; 6] = [
     "-c",
     "filter.lfs.smudge=",
@@ -308,7 +274,6 @@ const NO_FILTERS: [&str; 6] = [
     "filter.lfs.required=false",
 ];
 
-/// Put a checkout's snapshot back in `dir`: its working tree, then its index.
 fn put_back(dir: &Path, snapshot: &CheckoutSnapshot) -> Result<(), String> {
     let mut args: Vec<&str> = NO_FILTERS.to_vec();
     args.extend(["read-tree", "--reset", "-u", snapshot.worktree_ref.as_str()]);
@@ -316,7 +281,6 @@ fn put_back(dir: &Path, snapshot: &CheckoutSnapshot) -> Result<(), String> {
     run_args(dir, &["read-tree", snapshot.index_ref.as_str()]).map(drop)
 }
 
-/// Point a checkout at what `head` names.
 fn check_out_head(dir: &Path, head: &Head) -> Result<(), String> {
     match head {
         Head::Branch(branch) | Head::Unborn(branch) => run_args(
@@ -332,9 +296,6 @@ fn check_out_head(dir: &Path, head: &Head) -> Result<(), String> {
     }
 }
 
-/// Make `root`, an empty directory, the repository the bundle at `bundle`
-/// holds, with the root checkout as `snapshot` left it and `config` set.
-/// Objects are checked as they arrive and no submodule is followed.
 pub fn restore_root(
     bundle: &Path,
     root: &Path,
@@ -358,8 +319,6 @@ pub fn restore_root(
             "--quiet",
             "--no-recurse-submodules",
             "--no-write-fetch-head",
-            // The new repository's unborn HEAD names a branch the bundle may
-            // carry.
             "--update-head-ok",
         ])
         .arg(bundle)
@@ -369,8 +328,6 @@ pub fn restore_root(
     put_back(root, snapshot)
 }
 
-/// Add the linked worktree `path` to the repository of `root`, on what
-/// `snapshot` had checked out, with its state put back.
 pub fn restore_worktree(
     root: &Path,
     path: &Path,

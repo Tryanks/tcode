@@ -105,7 +105,6 @@ impl LogRead {
                 false,
                 |position, row| {
                     let bytes = st.decode(&mut decoder, &row, Mode::Bare)?.bytes;
-                    // Escaped JSON addresses can spell the same id differently.
                     if id.find(&bytes).is_none()
                         && rewind.find(&bytes).is_none()
                         && memchr::memchr(b'\\', &bytes).is_none()
@@ -143,7 +142,6 @@ impl LogRead {
             let start = turn
                 .and_then(|turn| turn.checked_sub(1))
                 .map_or(0, |turn| index.starts[turn]);
-            // A rewind changes item visibility without mentioning its id.
             if ambiguous || last_rewind.is_some_and(|rewind| rewind >= start) {
                 return Ok(None);
             }

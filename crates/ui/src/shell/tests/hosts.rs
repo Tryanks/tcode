@@ -1,9 +1,5 @@
 use super::*;
 
-/// A machine refusing this device, and pairing with it again, change
-/// nothing on another machine of the window: its store, pane, thread
-/// and half-written message stay, and it is sent nothing. The refused
-/// machine says so, and offers Pair again, in its own section.
 #[gpui::test]
 fn a_host_refused_and_paired_again_changes_nothing_on_another(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -104,8 +100,6 @@ fn a_host_refused_and_paired_again_changes_nothing_on_another(cx: &mut TestAppCo
     );
 }
 
-/// Leaving the app parks every host's link, and coming back reconnects
-/// every one.
 #[gpui::test]
 fn park_and_reconnect_reach_every_host(cx: &mut TestAppContext) {
     use tcode_client::recovery::Wake;
@@ -274,10 +268,6 @@ fn a_cold_start_reopens_the_thread_on_the_host_it_showed(cx: &mut TestAppContext
     assert!(a.read_with(cx, |store, _| store.open_threads().is_empty()));
 }
 
-/// Pairing switches the window to the newly paired target's scope: pairing
-/// into a machine group opens that group's members without mixing in a
-/// previously open standalone machine, pairing a standalone machine opens it
-/// alone, and pairing a space opens that space alone.
 #[gpui::test]
 fn pairing_switches_to_the_paired_group_standalone_or_space(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -309,12 +299,10 @@ fn pairing_switches_to_the_paired_group_standalone_or_space(cx: &mut TestAppCont
         Route::Chat
     );
 
-    // Pairing a standalone machine switches to that machine alone.
     let _d = WorkspaceHost::offer(&client, "host-d", cx);
     pair_with(&shell, &client, saved_machine("host-d", false), cx);
     assert_eq!(linked(&shell, cx), [HostKey::Remote("host-d".into())]);
 
-    // Pairing a space switches to that space alone.
     let _e = WorkspaceHost::offer(&client, "host-e", cx);
     pair_with(
         &shell,
@@ -347,7 +335,6 @@ fn group_roster_updates_stay_out_of_standalone_views_and_open_in_their_group(
     let solo = store_on(&shell, "solo", cx);
     hosts[&key_solo].come_up(&solo, Vec::new(), None, cx);
 
-    // A group member saved in the background does not mix into `solo`.
     let _b = WorkspaceHost::offer(&client, "host-b", cx);
     client.remember_host(saved_machine("host-b", true)).unwrap();
     draw(cx);
@@ -382,9 +369,6 @@ fn group_roster_updates_stay_out_of_standalone_views_and_open_in_their_group(
     assert_eq!(store_on(&shell, "host-b", cx), b, "B's link is kept");
 }
 
-/// A launch on a host outside the view the device kept makes that host the
-/// view: the group left behind does not open beside it when its roster next
-/// changes.
 #[gpui::test]
 fn a_launch_outside_the_kept_view_leaves_that_view_behind(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -416,10 +400,6 @@ fn a_launch_outside_the_kept_view_leaves_that_view_behind(cx: &mut TestAppContex
     assert_eq!(linked(&shell, cx), [key_solo]);
 }
 
-/// A desktop launched with no host named is on the view it kept, though
-/// that is another machine and it has a host of its own. A kept view whose
-/// machine has since been removed has nothing to show: this machine opens
-/// in its place and becomes the view.
 #[gpui::test]
 fn a_launch_that_names_no_host_reopens_the_kept_view(cx: &mut TestAppContext) {
     use tcode_client::host::WorkspaceScope;
@@ -467,9 +447,6 @@ fn a_launch_that_names_no_host_reopens_the_kept_view(cx: &mut TestAppContext) {
     }
 }
 
-/// On the Machines page, clicking a machine group opens all of its members
-/// together, clicking a member opens that machine alone (reusing its link),
-/// and clicking a standalone machine switches to it alone.
 #[gpui::test]
 fn machines_page_opens_the_clicked_group_member_or_standalone_machine(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -512,7 +489,6 @@ fn machines_page_opens_the_clicked_group_member_or_standalone_machine(cx: &mut T
     );
     let nas_store = store_on(&shell, "nas", cx);
 
-    // Click a member inside the group -> opens that member alone, keeping its link.
     open_hosts(cx);
     let nas_row = cx.debug_bounds("host-nas").expect("group member row");
     cx.simulate_click(nas_row.center(), gpui::Modifiers::default());
@@ -524,7 +500,6 @@ fn machines_page_opens_the_clicked_group_member_or_standalone_machine(cx: &mut T
         "reuses the already open link"
     );
 
-    // Click the standalone machine -> switches to it alone.
     let _solo_again = WorkspaceHost::offer(&client, "solo", cx);
     open_hosts(cx);
     let solo_row = cx.debug_bounds("host-solo").expect("standalone row");
@@ -533,10 +508,6 @@ fn machines_page_opens_the_clicked_group_member_or_standalone_machine(cx: &mut T
     assert_eq!(linked(&shell, cx), [key_solo]);
 }
 
-/// A thread of host B opened beside a pane of host A's: both show, each
-/// over its own host, each header naming its host once the panes span
-/// two, and a message sent from each pane goes to that pane's host
-/// alone. The thread of the same id on the other host stays closed.
 #[gpui::test]
 fn a_thread_of_another_host_opens_beside_and_each_pane_sends_to_its_own(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -593,10 +564,6 @@ fn a_thread_of_another_host_opens_beside_and_each_pane_sends_to_its_own(cx: &mut
     );
 }
 
-/// A relaunch returns to the host of the current pane, wherever the
-/// window moved it: to a pane opened beside over another host, back to
-/// a pane the keyboard enters, and to the host of a thread the current
-/// pane comes to show.
 #[gpui::test]
 fn a_relaunch_returns_to_the_current_panes_host(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -687,8 +654,6 @@ fn a_view_only_machines_thread_takes_no_message(cx: &mut TestAppContext) {
     assert_eq!(typed_reaches(&hosts[&key_b].host, cx), ["thread-1"]);
 }
 
-/// A row of host B's dropped on the edge of host A's pane opens beside
-/// it, over B, and A's thread stays in its pane.
 #[gpui::test]
 fn a_row_of_another_host_dropped_on_a_panes_edge_opens_beside_it(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -722,10 +687,6 @@ fn a_row_of_another_host_dropped_on_a_panes_edge_opens_beside_it(cx: &mut TestAp
     assert!(!a.read_with(cx, |store, _| store.is_thread_open("thread-2")));
 }
 
-/// Host B refusing the device leaves A's pane as it was — its thread,
-/// its conversation with its scroll, its half-written message — and B's
-/// pane showing what B's store holds. B leaving the workspace takes its
-/// pane out and nothing else.
 #[gpui::test]
 fn another_host_refused_or_gone_leaves_a_panes_conversation(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -808,9 +769,6 @@ fn another_host_refused_or_gone_leaves_a_panes_conversation(cx: &mut TestAppCont
     );
 }
 
-/// Over two hosts the palette lists each host's threads under that
-/// host's name, ranked within it. B's thread chosen there shows from B,
-/// and B's command goes to B alone.
 #[gpui::test]
 fn the_palette_lists_each_hosts_threads_under_its_name_and_acts_on_that_host(
     cx: &mut TestAppContext,
@@ -818,7 +776,6 @@ fn the_palette_lists_each_hosts_threads_under_its_name_and_acts_on_that_host(
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     cx.update(|cx| cx.set_reduce_motion(true));
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
-    // The device took up the system's language.
     crate::set_locale(crate::LANGUAGE_ENGLISH);
     let a = store_on(&shell, "host-a", cx);
     let (key_a, key_b) = (
@@ -835,7 +792,6 @@ fn the_palette_lists_each_hosts_threads_under_its_name_and_acts_on_that_host(
         );
     }
     assert!(cx.debug_bounds("palette-caption-Threads").is_none());
-    // A's `thread-2`, then B's.
     click("palette-row-1", cx);
     serve_thread(&hosts[&key_b].host, "thread-2");
     await_restore_update(&shell, cx, |store, cx| {
@@ -849,13 +805,10 @@ fn the_palette_lists_each_hosts_threads_under_its_name_and_acts_on_that_host(
     heard(&hosts[&key_a], cx);
     heard(&hosts[&key_b], cx);
     search_palette(&shell, "quick", cx);
-    // A's quick thread, then B's.
     click("palette-row-1", cx);
     assert_eq!(drafts_asked(&hosts[&key_b]), [None]);
     assert_eq!(drafts_asked(&hosts[&key_a]), []);
 
-    // A host that refuses the device offers nothing there: neither its
-    // threads nor a thread started on it.
     hosts[&key_b]
         .host
         .states
@@ -884,13 +837,10 @@ fn the_palette_lists_each_hosts_threads_under_its_name_and_acts_on_that_host(
     assert_eq!(drafts_asked(&hosts[&key_b]), []);
 }
 
-/// A search of the messages asks every host, lists each host's hits
-/// under its name, and a hit of B's opens on B.
 #[gpui::test]
 fn a_message_search_asks_every_host_and_opens_a_hit_on_its_own(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
-    // The device took up the system's language.
     crate::set_locale(crate::LANGUAGE_ENGLISH);
     let key_b = HostKey::Remote("host-b".into());
     search_palette(&shell, "zebra", cx);
@@ -940,7 +890,6 @@ fn a_message_search_asks_every_host_and_opens_a_hit_on_its_own(cx: &mut TestAppC
             "{caption}"
         );
     }
-    // A's hit, then B's.
     click("palette-row-1", cx);
     serve_thread(&hosts[&key_b].host, "thread-2");
     await_restore_update(&shell, cx, |store, cx| {
@@ -1018,9 +967,6 @@ fn a_search_answer_for_an_earlier_query_is_not_listed(cx: &mut TestAppContext) {
     );
 }
 
-/// Over two hosts a host's toast names it and its action goes to it
-/// alone, and an operation of one host is not taken for the other's
-/// of the same number.
 #[gpui::test]
 fn a_hosts_toast_names_it_and_its_operations_stay_its_own(cx: &mut TestAppContext) {
     use tcode_protocol::{
@@ -1029,7 +975,6 @@ fn a_hosts_toast_names_it_and_its_operations_stay_its_own(cx: &mut TestAppContex
     };
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (_shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
-    // The device took up the system's language.
     crate::set_locale(crate::LANGUAGE_ENGLISH);
     let (key_a, key_b) = (
         HostKey::Remote("host-a".into()),
@@ -1108,7 +1053,6 @@ fn a_hosts_toast_names_it_and_its_operations_stay_its_own(cx: &mut TestAppContex
         "A's update finished and B's goes on"
     );
 
-    // An update this window did not see start shows from its progress.
     toast(
         &key_a,
         RuntimeToast::ProviderUpdateProgress {
@@ -1165,8 +1109,6 @@ fn stopping_a_plugin_change_from_its_toast_ends_the_command_it_started(cx: &mut 
             },
         );
     }
-    // A change is made to a listing; this one fails (`sh list`), as a
-    // listing may.
     driver.command(
         cx,
         Command::RefreshProviderPlugins {
@@ -1190,7 +1132,6 @@ fn stopping_a_plugin_change_from_its_toast_ends_the_command_it_started(cx: &mut 
             cwd: None,
         },
     );
-    // Opening the FIFO returns once the command has opened it too.
     let mut held = std::fs::File::open(&source).unwrap();
     driver.settle_until(cx, "the change's toast", |cx| {
         cx.debug_bounds("toast-action").is_some()
@@ -1268,11 +1209,6 @@ fn a_failed_git_actions_toast_gives_its_detail_and_retries_the_same_action(
     assert_eq!(retried, [failed]);
 }
 
-/// Over two hosts Settings opens on the current thread's host and
-/// names a selector for the other: a host's setting changed there goes
-/// to the host chosen alone, on the section the page was on, on a wide
-/// window and on a phone's list. This device's rows are the same on
-/// either host's page.
 #[gpui::test]
 fn settings_set_the_host_chosen_and_this_devices_rows_whichever_it_is(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1330,7 +1266,6 @@ fn settings_set_the_host_chosen_and_this_devices_rows_whichever_it_is(cx: &mut T
     click("delete-confirm", cx);
     assert_eq!((patches(&hosts[&key_a]), patches(&hosts[&key_b])), (1, 0));
 
-    // The device's name, typed on A's page and then on B's, is one name.
     let device_name = || client.preferences.borrow().device_name.clone();
     click("settings-nav-general", cx);
     click("device-name-field", cx);
@@ -1344,7 +1279,6 @@ fn settings_set_the_host_chosen_and_this_devices_rows_whichever_it_is(cx: &mut T
     assert_eq!(device_name().as_deref(), Some("tablet desk!"));
     assert_eq!((patches(&hosts[&key_a]), patches(&hosts[&key_b])), (0, 0));
 
-    // A phone's list of sections chooses the same way.
     resize(cx, 393.);
     crate::test_frames::draw_settled(cx);
     click("settings-host-selector", cx);
@@ -1354,8 +1288,6 @@ fn settings_set_the_host_chosen_and_this_devices_rows_whichever_it_is(cx: &mut T
     click("delete-confirm", cx);
     assert_eq!((patches(&hosts[&key_a]), patches(&hosts[&key_b])), (1, 0));
 
-    // A host that refuses the device is not one to set: A's rail names
-    // A alone.
     hosts[&key_b]
         .host
         .states
@@ -1369,9 +1301,6 @@ fn settings_set_the_host_chosen_and_this_devices_rows_whichever_it_is(cx: &mut T
     assert!(cx.debug_bounds("settings-machine-caption").is_some());
 }
 
-/// Over several hosts, with no thread current, "+" asks neither host
-/// anything: it offers each host's projects under the host's name, and
-/// the project picked is drafted on its own host, where the column goes.
 #[gpui::test]
 fn a_new_thread_with_none_current_starts_on_the_host_picked(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1402,7 +1331,6 @@ fn a_new_thread_with_none_current_starts_on_the_host_picked(cx: &mut TestAppCont
     assert_eq!(sent(&hosts[&key_a].host), Vec::new(), "A is asked nothing");
     assert_eq!(sent(&hosts[&key_b].host), Vec::new(), "B is asked nothing");
 
-    // A's name and quick thread, then B's name, quick thread and project.
     let on_b = cx.debug_bounds("menu-item-5").expect("B's project");
     cx.simulate_click(on_b.center(), gpui::Modifiers::default());
     draw(cx);
@@ -1414,9 +1342,6 @@ fn a_new_thread_with_none_current_starts_on_the_host_picked(cx: &mut TestAppCont
     assert_eq!(pane_threads(&shell, cx), [Some("draft".into())]);
 }
 
-/// The one key that starts a thread, a split, drafts beside the current
-/// thread on that thread's host and in its project; the other host
-/// hears nothing.
 #[gpui::test]
 fn a_split_drafts_on_the_current_threads_host(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1468,9 +1393,6 @@ fn a_split_drafts_on_the_current_threads_host(cx: &mut TestAppContext) {
     assert_eq!(drafts_asked(&hosts[&key_a]), Vec::<Option<String>>::new());
 }
 
-/// A draft asked for on a host the column has since left, for a thread
-/// asked for on another, lands nowhere when it is answered: the user
-/// moved on, and the column stays where they went.
 #[gpui::test]
 fn a_draft_answered_after_the_column_left_its_host_stays_off(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1502,10 +1424,6 @@ fn a_draft_answered_after_the_column_left_its_host_stays_off(cx: &mut TestAppCon
     assert!(!a.read_with(cx, |store, _| store.is_thread_open("late")));
 }
 
-/// Re-pairing with a machine ends on `open_host` with that machine's id.
-/// The link it refused has stopped reconnecting, so it is rebuilt rather
-/// than kept saying the pairing was rejected; a pairing into one of its
-/// spaces is likewise a new link, not the full one it replaces.
 #[gpui::test]
 fn repairing_rebuilds_a_link_the_machine_rejected(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1552,7 +1470,6 @@ fn repairing_rebuilds_a_link_the_machine_rejected(cx: &mut TestAppContext) {
         rejected
     );
 
-    // The working link to the same machine is kept...
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             shell.open_host(
@@ -1564,7 +1481,6 @@ fn repairing_rebuilds_a_link_the_machine_rejected(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
 
-    // ...and joining one of its spaces is a different link.
     client.transports.borrow_mut().push(fresh_transport());
     let member = tcode_client::pairing::PairedHost {
         space_id: Some("space-1".into()),
@@ -1604,8 +1520,6 @@ fn connecting_from_the_hosts_panel_releases_its_entity_before_attachment(cx: &mu
         });
     let hosts = shell.read_with(cx, |shell, _| shell.hosts.clone());
     cx.update(|window, cx| {
-        // Connect runs inside RemotePanel's click listener. Opening a
-        // host updates that same panel with the new store.
         hosts.update(cx, |_, cx| {
             request_host(
                 HostRequest::Open(AttachmentTarget::Remote(Box::new(studio))),
@@ -1801,9 +1715,6 @@ fn a_local_host_that_does_not_start_is_shown_and_retried(cx: &mut TestAppContext
     assert!(cx.debug_bounds("hosts-local-failure").is_none());
 }
 
-/// While a host moves a project away, its threads take nothing from the
-/// composer, and the same thread id on another host of the window still
-/// sends.
 #[gpui::test]
 fn a_moving_projects_thread_cannot_send_and_another_hosts_still_does(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();

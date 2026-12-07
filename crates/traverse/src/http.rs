@@ -1,6 +1,3 @@
-//! The HTTP/1.1 request head, as the browser listener and the Preview
-//! proxy read it. Bounded on every dimension; nothing past the head (or the
-//! declared body, where one is read) is consumed from the stream.
 use std::collections::HashMap;
 use std::io;
 
@@ -39,7 +36,6 @@ where
         let scanned = bytes.len();
         let take = available.len().min(MAX_HEAD_BYTES - scanned);
         bytes.extend_from_slice(&available[..take]);
-        // The terminator may straddle two reads.
         let from = scanned.saturating_sub(3);
         if let Some(position) = bytes[from..]
             .windows(4)
@@ -151,7 +147,6 @@ where
     response_with_body_mode(stream, status, content_type, body, false).await
 }
 
-/// HEAD has the same representation headers as GET, without a body.
 pub(crate) async fn response_with_body_mode<S>(
     stream: &mut S,
     status: &str,

@@ -1,6 +1,3 @@
-//! What Tcode reads of a Bitbucket Cloud pull request, in Tcode's terms. Users carry no
-//! username on Bitbucket: an account shows by its nickname, and a write names it by its uuid.
-
 use super::api::{Api, PAGE_LIMIT, Request};
 use crate::forge::ForgeError;
 use serde_json::Value;
@@ -20,11 +17,8 @@ use tcode_protocol::{
     PullRequestReviewerKind, PullRequestReviewerState,
 };
 
-/// Past this many pages a list is reported incomplete rather than read on.
 pub(super) const MAX_PAGES: usize = 10;
-/// The pull request itself, as edits name it.
 pub(super) const PULL_REQUEST: &str = "pr";
-/// What a comment read carries: not the rendered HTML, which is most of every comment.
 const COMMENT_FIELDS: &str = "values.id,values.parent.id,values.inline,values.content.raw,values.user.uuid,values.user.nickname,values.user.display_name,values.user.links.avatar.href,values.created_on,values.updated_on,values.deleted,values.pending,values.resolution.created_on,values.links.html.href,values.links.code.href";
 
 pub(super) fn capabilities() -> PullRequestCapabilities {
@@ -35,31 +29,25 @@ pub(super) fn capabilities() -> PullRequestCapabilities {
         labels: false,
         request_changes: true,
         draft: true,
-        // A declined pull request stays declined.
         reopen: false,
         auto_merge: false,
         update_branch: false,
         update_merge: false,
         revert: false,
         host_viewed_marks: false,
-        // A merge takes a message, but no read gives the one Bitbucket would write, so there
-        // is none to clean of agents' credits.
         merge_message: false,
     }
 }
 
-/// A pull request's place on Bitbucket and the requests that read it.
 pub(super) struct Pr<'a> {
     pub(super) api: &'a Api,
     pub(super) key: &'a PullRequestKey,
 }
 
 impl Pr<'_> {
-    /// Below the repository.
     pub(super) fn repository_path(&self, rest: &str) -> String {
         format!("/repositories/{}{rest}", self.key.repository)
     }
-    /// Below the pull request.
     pub(super) fn path(&self, rest: &str) -> String {
         self.repository_path(&format!("/pullrequests/{}{rest}", self.key.number))
     }
@@ -69,7 +57,6 @@ impl Pr<'_> {
     pub(super) fn pr(&self) -> Result<Value, ForgeError> {
         self.get(self.path("?fields=-rendered"), "PullRequest")
     }
-    /// The build statuses of `head`, one page of them.
     pub(super) fn checks(&self, head: &str) -> Result<Vec<PullRequestCheck>, ForgeError> {
         if !head.bytes().all(|b| b.is_ascii_hexdigit()) || head.is_empty() {
             return Ok(Vec::new());
@@ -82,9 +69,6 @@ impl Pr<'_> {
         )?;
         Ok(checks(&page))
     }
-    /// When the pull request reached the state `pr` is in, by its activity's state updates:
-    /// the pull request object holds no time it was merged or declined. `None` when no update
-    /// of the newest page says.
     pub(super) fn ended_at(&self, pr: &Value) -> Result<Option<String>, ForgeError> {
         let Some(state) = pr["state"].as_str() else {
             return Ok(None);
@@ -97,11 +81,9 @@ impl Pr<'_> {
         )?;
         Ok(ended_at(&page, state))
     }
-    /// Whether the source merges into the destination.
     pub(super) fn conflicts(&self) -> Result<Mergeability, ForgeError> {
         Ok(conflicts(&self.get(self.path("/conflicts"), "Conflicts")?))
     }
-    /// Every comment, page by page up to [`MAX_PAGES`]; `false` when more remained.
     pub(super) fn comments(&self) -> Result<(Vec<Value>, bool), ForgeError> {
         let (rows, next) = self.api.list(
             &self.path(&format!(
@@ -126,7 +108,6 @@ pub(super) fn state(pr: &Value) -> Option<PullRequestState> {
     match pr["state"].as_str()? {
         "OPEN" => Some(PullRequestState::Open),
         "MERGED" => Some(PullRequestState::Merged),
-        // A superseded pull request was closed for another.
         "DECLINED" | "SUPERSEDED" => Some(PullRequestState::Closed),
         _ => None,
     }
@@ -142,8 +123,6 @@ fn check_status(state: &str) -> CheckStatus {
     }
 }
 
-/// A statuses page as checks, one per key: a rerun keeps its key, and the later status of it
-/// is the one that holds. Two pipelines of one name stay two.
 pub(super) fn checks(page: &Value) -> Vec<PullRequestCheck> {
     let mut checks: Vec<(String, PullRequestCheck)> = Vec::new();
     for status in page["values"].as_array().into_iter().flatten() {
@@ -183,7 +162,6 @@ pub(super) fn checks_state(checks: &[PullRequestCheck]) -> Option<ChecksState> {
     }
 }
 
-/// A `/conflicts` page lists each conflicting path, so an empty one is clean.
 pub(super) fn conflicts(page: &Value) -> Mergeability {
     match page["values"].as_array() {
         Some(paths) if paths.is_empty() => Mergeability::Clean,
@@ -192,8 +170,6 @@ pub(super) fn conflicts(page: &Value) -> Mergeability {
     }
 }
 
-/// What merging now would meet. Bitbucket's merge checks (approvals, tasks) have no read, so a
-/// pull request they hold back reads clean, and the merge answers with the check it failed.
 pub(super) fn merge_state(
     pr: &Value,
     mergeability: Mergeability,
@@ -219,7 +195,6 @@ pub(super) fn merge_state(
     }
 }
 
-/// An account as Tcode shows it: by nickname, else its display name.
 pub(super) fn login(user: &Value) -> Option<String> {
     text(user, "nickname")
         .or_else(|| text(user, "display_name"))
@@ -233,7 +208,6 @@ pub(super) fn actor(user: &Value) -> Option<PullRequestActor> {
     })
 }
 
-/// The latest of an activity page's updates to `state`, the time a pull request in it got there.
 pub(super) fn ended_at(activity: &Value, state: &str) -> Option<String> {
     activity["values"]
         .as_array()?
@@ -244,8 +218,6 @@ pub(super) fn ended_at(activity: &Value, state: &str) -> Option<String> {
         .max()
 }
 
-/// The pull request from one read; `checks` are the head's build statuses, and `ended_at` when
-/// a pull request no longer open was merged or closed.
 pub(super) fn snapshot(
     pr: &Value,
     checks: &[PullRequestCheck],
@@ -277,13 +249,10 @@ pub(super) fn snapshot(
         changed_files: None,
         review_decision: None,
         checks_state: checks_state(checks),
-        // Conflicts are a read of their own, which the summary leaves to the detail.
         mergeability: Mergeability::Unknown,
     })
 }
 
-/// Bitbucket's name for a merge method. Rebase is the linear history GitHub calls rebase and
-/// merge.
 pub(super) fn merge_strategy(method: PullRequestMergeMethod) -> &'static str {
     match method {
         PullRequestMergeMethod::Merge => "merge_commit",
@@ -292,9 +261,6 @@ pub(super) fn merge_strategy(method: PullRequestMergeMethod) -> &'static str {
     }
 }
 
-/// The methods the destination branch allows, its default first: `destination.branch`'s
-/// `merge_strategies` and `default_merge_strategy`. A strategy Tcode has no method for is
-/// left out.
 pub(super) fn merge_methods(pr: &Value) -> Vec<PullRequestMergeMethod> {
     let branch = &pr["destination"]["branch"];
     let method = |strategy: &str| {
@@ -320,7 +286,6 @@ pub(super) fn merge_methods(pr: &Value) -> Vec<PullRequestMergeMethod> {
     methods
 }
 
-/// The second a timestamp names, which Bitbucket writes to the microsecond.
 fn second(at: &str) -> &str {
     at.get(..19).unwrap_or(at)
 }
@@ -335,7 +300,6 @@ fn edited_at(comment: &Value) -> Option<String> {
         .then(|| updated.to_owned())
 }
 
-/// A comment that shows: not deleted, and not one of the viewer's pending review comments.
 fn shown(comment: &Value) -> bool {
     comment["deleted"].as_bool() != Some(true) && comment["pending"].as_bool() != Some(true)
 }
@@ -355,8 +319,6 @@ fn comment(raw: &Value, viewer: Option<&str>) -> Option<PullRequestComment> {
     })
 }
 
-/// The revisions a line comment's code link compares, `…/diff/ws/repo:{new}..{old}?path=…`:
-/// the ones Bitbucket shows the comment against.
 fn compared(raw: &Value) -> Option<(String, String)> {
     let link = raw["links"]["code"]["href"].as_str()?;
     let spec = link.split('?').next()?.rsplit(':').next()?;
@@ -366,8 +328,6 @@ fn compared(raw: &Value) -> Option<(String, String)> {
     (hex(new) && hex(old)).then(|| (new.to_owned(), old.to_owned()))
 }
 
-/// Where a line comment sits: `to` is a line on the new side, `from` one on the old side, each
-/// with a `start_` line when it spans several.
 fn anchor(raw: &Value) -> Option<PullRequestReviewAnchor> {
     let inline = &raw["inline"];
     let line = |field: &str| {
@@ -390,8 +350,6 @@ fn anchor(raw: &Value) -> Option<PullRequestReviewAnchor> {
     })
 }
 
-/// The comment each one answers at the top of its chain, so a reply to a reply joins the
-/// thread its first comment opened. A chain that runs past a comment the read lacks ends there.
 fn roots(comments: &[Value]) -> HashMap<u64, u64> {
     let parents: HashMap<u64, u64> = comments
         .iter()
@@ -424,10 +382,6 @@ pub(super) struct Conversation {
     pub(super) reviewers: Vec<PullRequestReviewerState>,
 }
 
-/// The conversation: the description, the comments outside line threads, oldest first, and
-/// each line comment with its replies as a thread named by the first comment's id, which
-/// replies and resolution address. `viewer` is the reading account's uuid; `signed_in` is
-/// whether any credential reads, which Bitbucket gives no permissions for beyond the request.
 pub(super) fn conversation(
     pr: &Value,
     raw: &[Value],
@@ -493,7 +447,6 @@ pub(super) fn conversation(
         author: actor(&pr["author"]),
         body: text(pr, "description").unwrap_or_default(),
         created_at: text(pr, "created_on").unwrap_or_default(),
-        // `updated_on` moves with every push, comment and vote, so it names no edit.
         edited_at: None,
         url: text(&pr["links"]["html"], "href"),
         review_state: None,
@@ -501,7 +454,6 @@ pub(super) fn conversation(
         viewer_can_update: signed_in,
         viewer_can_react: false,
     };
-    // Bitbucket refuses a vote on one's own pull request.
     let verdicts = match (signed_in, viewer.is_some() && viewer == author) {
         (false, _) => Vec::new(),
         (true, true) => vec![PullRequestReviewVerdict::Comment],
@@ -525,7 +477,6 @@ pub(super) fn conversation(
     }
 }
 
-/// A participant's vote, the nearest Bitbucket has to a review.
 fn vote(participant: &Value) -> Option<PullRequestReviewState> {
     match participant["state"].as_str()? {
         "approved" => Some(PullRequestReviewState::Approved),
@@ -542,7 +493,6 @@ pub(super) fn user_reviewer(user: &Value) -> Option<PullRequestReviewer> {
     })
 }
 
-/// The reviewers asked, each with their vote, then whoever voted without being asked.
 pub(super) fn reviewers(pr: &Value) -> Vec<PullRequestReviewerState> {
     let participants: Vec<&Value> = pr["participants"]
         .as_array()
@@ -600,7 +550,6 @@ fn remark(raw: &Value) -> Option<PullRequestRemark> {
     })
 }
 
-/// A vote as a remark, named by who cast it and when, since Bitbucket gives it no id.
 fn vote_remark(raw: &Value, state: &str) -> Option<PullRequestRemark> {
     let at = text(raw, "date")?;
     Some(PullRequestRemark {
@@ -615,7 +564,6 @@ fn vote_remark(raw: &Value, state: &str) -> Option<PullRequestRemark> {
     })
 }
 
-/// The comments and votes among a pull request's activity, as news for a watch.
 pub(super) fn remarks(activity: &[Value]) -> Vec<PullRequestRemark> {
     activity
         .iter()
@@ -638,11 +586,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A merged pull request's activity, newest first, as `fields=values.update.state,
-    /// values.update.date` cuts it. Shape: Bitbucket Cloud's REST reference, GET
-    /// /repositories/{workspace}/{repo_slug}/pullrequests/{pull_request_id}/activity, whose
-    /// documented example lists `update` entries (`state`, `date`) beside `approval` and
-    /// `comment` ones. Content is invented.
     #[test]
     fn the_activity_dates_the_update_to_the_state_the_pull_request_is_in() {
         let activity = json!({ "values": [
@@ -671,10 +614,6 @@ mod tests {
         );
     }
 
-    /// The destination branch's strategies as Bitbucket lists them (shape: Bitbucket Cloud
-    /// OpenAPI, `pullrequest_endpoint.branch`'s `merge_strategies` and
-    /// `default_merge_strategy`; content invented): the default comes first, and a strategy
-    /// Tcode has no method for is left out.
     #[test]
     fn the_destination_branch_names_the_merge_methods() {
         let pr = |strategies: Value, default: &str| {

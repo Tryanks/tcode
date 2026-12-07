@@ -36,7 +36,6 @@ pub struct RemoteController {
     mux: HostMux,
     host: Option<TraverseHost>,
     data_dir: PathBuf,
-    /// The port hosting binds; `None` lets the system pick one.
     bind_port: Option<u16>,
     local_settings_link: HostLink,
     local_settings: Settings,
@@ -70,8 +69,6 @@ impl RemoteController {
         &self.local_settings
     }
 
-    /// The name this machine goes by: the one set in Settings → Remote, else
-    /// the device's own.
     pub fn machine_name(&self) -> String {
         self.local_settings
             .remote_host_name
@@ -110,13 +107,10 @@ impl RemoteController {
         self.host.is_some()
     }
 
-    /// This machine's id while hosting.
     pub fn endpoint_id(&self) -> Option<String> {
         self.host.as_ref().map(TraverseHost::endpoint_id)
     }
 
-    /// Bind the endpoint, publish to `traverse` and mint a first invitation.
-    /// A failure is kept as [`Self::start_failure`] and returned, localized.
     pub fn start_hosting(
         &mut self,
         traverse: &TraverseSetting,
@@ -175,8 +169,6 @@ impl RemoteController {
         }
     }
 
-    /// Whether new devices can pair while hosting. The transport persists
-    /// the choice, so it outlives a restart and applies to headless too.
     pub fn pairing_enabled(&self) -> bool {
         self.host
             .as_ref()
@@ -194,7 +186,6 @@ impl RemoteController {
         (remaining.as_secs() > 0).then_some((invitation, remaining.as_secs()))
     }
 
-    /// What the Hosts page can offer another device right now.
     pub fn invitation_offer(&self) -> InvitationOffer {
         if !self.is_hosting() {
             return InvitationOffer::NotHosting;
@@ -211,7 +202,6 @@ impl RemoteController {
         }
     }
 
-    /// How each enabled Traverse source is doing while hosting.
     pub fn traverse_status(&self) -> Vec<TraverseSourceStatus> {
         self.host
             .as_ref()
@@ -226,8 +216,6 @@ impl RemoteController {
             .unwrap_or_default()
     }
 
-    /// Run a hosting action against this machine, as a remote client's
-    /// `Query::Hosting` would.
     pub fn hosting(&self, action: HostingAction) -> Result<HostingState, String> {
         self.host
             .as_ref()
@@ -248,7 +236,6 @@ impl RemoteController {
         self.host.as_ref().map(TraverseHost::hosting_events)
     }
 
-    /// Answers hosting queries off the UI thread while hosting.
     pub fn hosting_handle(&self) -> Option<tcode_traverse::host::HostingHandle> {
         self.host.as_ref().map(TraverseHost::hosting_handle)
     }
@@ -263,7 +250,6 @@ pub enum InvitationOffer {
     Expired,
     Live {
         invitation: Invitation,
-        /// Seconds left.
         remaining: u64,
     },
 }
@@ -284,13 +270,11 @@ fn traverse_sources(setting: &TraverseSetting) -> Result<Vec<ManifestSource>, St
         .collect()
 }
 
-/// A self-hosted Traverse base URL as typed: `http(s)` with a host.
 pub(super) fn custom_traverse_url(value: &str) -> Option<url::Url> {
     let url = url::Url::parse(value.trim()).ok()?;
     (matches!(url.scheme(), "http" | "https") && url.host_str().is_some()).then_some(url)
 }
 
-/// This machine's default advertised host name.
 pub fn machine_name() -> String {
     tcode_traverse::native_host::default_device_name()
 }
@@ -306,9 +290,6 @@ pub(super) fn field_row(compact: bool, cx: &App) -> gpui::Div {
     }
 }
 
-/// A [`field_row`] of `labels` and the controls `field` builds: they glide
-/// to where a wrap under the labels, or a window turning compact, puts
-/// them, on clocks `motion` keeps.
 pub(super) fn reflowing_field_row(
     id: impl Into<SharedString>,
     labels: impl IntoElement,
@@ -329,21 +310,16 @@ pub(super) fn reflowing_field_row(
 /// The width a [`field_row`]'s label keeps before its field wraps under it.
 const FIELD_LABEL_BASIS: f32 = 200.;
 
-/// [`row_labels`] for a [`field_row`].
 pub(super) fn field_labels(
     title: SharedString,
     description: Option<SharedString>,
     compact: bool,
     cx: &App,
 ) -> gpui::Div {
-    // Stacked, the basis would be a height.
     row_labels(title, description, None, compact, cx)
         .when(!compact, |labels| labels.flex_basis(px(FIELD_LABEL_BASIS)))
 }
 
-/// Start or stop hosting with `traverse` and `name`, saving them once that
-/// worked. A failure saves nothing; the hosting switch shows it, and the
-/// caller tells a user who is not looking at that switch.
 fn switch_hosting(
     enabled: bool,
     traverse: TraverseSetting,
@@ -362,8 +338,6 @@ fn switch_hosting(
     })
 }
 
-/// Save a new name or Traverse setting; while hosting, re-bind the endpoint
-/// with it so it takes effect at once.
 pub(super) fn apply_hosting_settings(
     traverse: TraverseSetting,
     name: Option<String>,
@@ -383,7 +357,6 @@ pub(super) fn apply_hosting_settings(
     }
 }
 
-/// The Machines page's New invitation.
 pub(super) fn new_invitation() -> super::access::NewInvitation {
     std::rc::Rc::new(|window, cx| {
         cx.update_global::<RemoteController, _>(|controller, _| controller.new_invitation());
@@ -399,15 +372,11 @@ pub struct HostingPanel {
     host_name_input: Entity<InputState>,
     access: Entity<AccessSection>,
     observer: SpacesObserver,
-    /// The panel's size-class motion: the window draws it under another
-    /// parent when it turns compact or wide.
     motion: crate::motion::owned::Owned,
     _subscriptions: [gpui::Subscription; 2],
 }
 
 impl HostingPanel {
-    /// `store` is the window's attachment: it names this machine's projects
-    /// while the window shows this machine.
     pub fn new(store: Entity<WorkspaceStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let saved = cx
             .try_global::<RemoteController>()
@@ -418,8 +387,6 @@ impl HostingPanel {
                 .placeholder(machine_name())
                 .default_value(saved)
         });
-        // A typed name takes effect when the field is left or Enter is
-        // pressed.
         let subscription = cx.subscribe_in(
             &host_name_input,
             window,
@@ -428,8 +395,6 @@ impl HostingPanel {
                 InputEvent::Change | InputEvent::Focus => {}
             },
         );
-        // Each host's settings page has its own panel: a name saved on one
-        // shows on the others, but for the field being typed in.
         let follow = cx.observe_global_in::<RemoteController>(window, |this, window, cx| {
             let saved = cx
                 .global::<RemoteController>()
@@ -448,7 +413,6 @@ impl HostingPanel {
         }
     }
 
-    /// The name as typed; `None` when empty, for the device's own.
     fn typed_name(&self, cx: &App) -> Option<String> {
         let typed = self.host_name_input.read(cx).value().trim().to_owned();
         (!typed.is_empty()).then_some(typed)
@@ -462,7 +426,6 @@ impl HostingPanel {
             return;
         };
         let name = self.typed_name(cx);
-        // A failure shows under the hosting switch, on this page.
         let _ = switch_hosting(enabled, traverse, name, cx);
         cx.notify();
     }
@@ -476,13 +439,10 @@ impl HostingPanel {
             return;
         }
         let traverse = controller.local_settings().traverse.clone();
-        // A failure shows under the hosting switch, on this page.
         let _ = apply_hosting_settings(traverse, name, cx);
         cx.notify();
     }
 
-    /// Turning pairing on mints an invitation at once; turning it off drops
-    /// the active one, and paired devices keep working.
     fn set_pairing_enabled(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(spaces) = super::spaces::local(cx) {
             let task = spaces.update(cx, |spaces, cx| {
@@ -522,8 +482,6 @@ impl HostingPanel {
             .error(failure)
             .into_any_element(),
         ];
-        // Pairing is a setting of a running host, so it folds in and out
-        // with hosting.
         if let Some(shown) =
             crate::motion::shown("remote-pairing", hosting.then_some(()), SHOW, window, cx)
         {
@@ -569,13 +527,9 @@ impl HostingPanel {
 impl Render for HostingPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = crate::window_seam::window_is_compact(window, cx);
-        // Another client may turn pairing on or off; the machine's state
-        // repaints the switch.
         let spaces = super::spaces::local(cx);
         self.observer.watch(spaces.as_ref(), cx);
         let hosting = spaces.is_some();
-        // The section folds itself in and out with hosting, so it stays
-        // mounted; its gap rides inside the fold.
         let gap = crate::material::section_gap(cx);
         let access =
             crate::motion::shown("remote-access-gap", hosting.then_some(()), SHOW, window, cx)
@@ -652,8 +606,6 @@ mod tests {
     #[gpui::test]
     fn the_remote_page_shows_the_invitation_while_accepting_devices(cx: &mut TestAppContext) {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-        // The machine's host runs on its own threads and tells the window
-        // of hosting changes from there, as it does in the app.
         cx.executor().allow_parking();
         let root = crate::store::tests::scratch_root("hosting-pairing");
         std::fs::create_dir_all(&root).unwrap();

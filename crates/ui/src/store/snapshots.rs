@@ -16,7 +16,6 @@ pub struct ComposerActiveModel {
     pub model: Option<String>,
     pub acp_agent_id: Option<String>,
     pub profile_id: Option<String>,
-    /// The collaboration the thread runs under.
     pub collaboration_id: Option<String>,
 }
 
@@ -39,7 +38,6 @@ pub struct ComposerQueue {
     pub held: bool,
 }
 
-/// The complete replica-derived state consumed by composer views in one frame.
 #[derive(Clone)]
 pub struct ComposerState {
     pub has_active_session: bool,
@@ -49,7 +47,6 @@ pub struct ComposerState {
     pub provider_commands: Vec<agent::ProviderCommand>,
     pub attachments_dir: Option<PathBuf>,
     pub pending_user_input: Option<PendingUserInput>,
-    /// The harness's own subagent that asks `pending_user_input`.
     pub pending_user_input_asker: Option<tcode_protocol::SubagentAsking>,
     pub active_model: Option<ComposerActiveModel>,
     pub model_pending_restart: bool,
@@ -59,8 +56,6 @@ pub struct ComposerState {
     pub requested_option_selections: Vec<agent::OptionSelection>,
     /// The options whose running value is only what Tcode sent.
     pub unconfirmed_options: Vec<String>,
-    /// The model the session runs, as the host gives it; `active_model`'s
-    /// is the thread's choice.
     pub running_model: Option<String>,
     pub model_unconfirmed: bool,
     pub options_pending_restart: bool,
@@ -69,7 +64,6 @@ pub struct ComposerState {
     pub goal: Option<agent::Goal>,
     pub goal_control: Option<agent::GoalControl>,
     pub manual_compaction: bool,
-    /// Account rate-limit windows for the profile driving this session.
     pub usage: Option<tcode_core::usage::ProviderUsage>,
     pub provider: Option<agent::ProviderKind>,
     pub queue: Option<ComposerQueue>,
@@ -84,14 +78,10 @@ pub struct ComposerState {
     pub conversation_read_only: bool,
     pub terminal_limit_reached: bool,
     pub terminal_split_available: bool,
-    /// The first approval the composer asks; a plan's is asked on its block.
     pub pending_approval: Option<agent::ApprovalRequest>,
-    /// The harness's own subagent that asks `pending_approval`.
     pub pending_approval_asker: Option<tcode_protocol::SubagentAsking>,
     pub pending_approval_count: usize,
-    /// The plan decision the agent waits on, which a send answers in words.
     pub pending_plan: Option<agent::ApprovalRequest>,
-    /// The policy of the space this composer's workspace is a member of.
     pub space_policy: Option<tcode_protocol::SpacePolicy>,
 }
 
@@ -200,7 +190,6 @@ pub(crate) fn composer_state(
                     .iter()
                     .cloned()
                     .map(|mut descriptor| {
-                        // A harness's own label is shown as it gave it.
                         if !status.harness_option_labels {
                             let (agent::OptionDescriptor::Select { label, .. }
                             | agent::OptionDescriptor::Boolean { label, .. }) = &mut descriptor;

@@ -44,8 +44,6 @@ pub(super) fn forget(st: &Storage, connection: &Connection, thread: &Thread) -> 
     Ok(())
 }
 
-/// The identity of a thread's log: a replacement changes its revision, an
-/// append its end.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchSource {
     revision: Vec<u8>,
@@ -66,7 +64,6 @@ pub struct IndexedEntry<'a> {
     pub folded: &'a str,
 }
 
-/// One stored entry a query matched.
 pub struct SearchMatch<'a> {
     pub entry_id: &'a str,
     pub position: u64,
@@ -93,7 +90,6 @@ fn current_source(st: &Storage, connection: &Connection, id: &str) -> io::Result
 }
 
 impl SessionStore {
-    /// The identity of `id`'s log as it is now.
     pub fn search_source(&self, id: &str) -> io::Result<SearchSource> {
         self.run("read a search source", |st| {
             st.read(|st, connection| current_source(st, connection, id))

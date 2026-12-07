@@ -5,7 +5,6 @@ use serde_json::json;
 
 use super::{ConvertedEntry, ConvertedThread, claude, codex};
 
-/// A transcript written to a file of its own, removed with the value.
 struct Transcript(PathBuf);
 
 impl Transcript {
@@ -174,7 +173,6 @@ fn a_rollout_codex_compressed_is_listed_and_imports_as_it_was_written() {
     std::fs::create_dir_all(&day).unwrap();
     let cwd = home.join("project");
     std::fs::create_dir_all(&cwd).unwrap();
-    // The directory as a JSON string holds it, without the quotes.
     let in_json = serde_json::to_string(cwd.to_str().unwrap()).unwrap();
     let rollout = CODEX_ROLLOUT.replace("/work/example", in_json.trim_matches('"'));
     let name = "rollout-2026-01-02T03-04-05-00000000-0000-4000-8000-000000000001.jsonl";
@@ -215,9 +213,6 @@ fn a_rollout_codex_compressed_is_listed_and_imports_as_it_was_written() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// A thread found in a profile's config directory is listed as that
-/// profile's, so it imports under the account it ran with; one found in the
-/// built-in directory names no profile.
 #[test]
 fn a_scanned_thread_belongs_to_the_profile_whose_directory_holds_it() {
     let home = std::env::temp_dir().join(format!("tcode-profiles-{}", uuid::Uuid::new_v4()));

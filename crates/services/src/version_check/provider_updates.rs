@@ -1,5 +1,3 @@
-//! Assessment of provider CLI updates from process-runner facts.
-
 use agent::ProviderKind;
 
 mod installation;
@@ -84,8 +82,6 @@ fn parse_version_token(token: &str) -> Option<(u32, u32, u32)> {
     let major = parts.next()?.parse().ok()?;
     let minor = parts.next()?.parse().ok()?;
     let patch = parts.next().and_then(|part| part.parse().ok()).unwrap_or(0);
-    // Reject a bare integer; two-part provider versions are intentionally
-    // accepted and normalized with a zero patch.
     (core.matches('.').count() >= 1).then_some((major, minor, patch))
 }
 

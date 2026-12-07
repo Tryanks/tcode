@@ -4,7 +4,6 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// How long a timeline row takes to come in, or to fold away as it leaves.
 const ROWS_IN: std::time::Duration = std::time::Duration::from_millis(200);
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
@@ -14,17 +13,13 @@ use web_time::Instant;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-/// How long a value drawn here takes to glide to a new one.
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// The step the timeline's list holds its width to while the column is at
-/// its widest ([`ChatView::list_overhang`]): the most it runs past the pane.
 const LIST_WIDTH_STEP: f32 = 256.;
 
 mod background;
@@ -87,18 +82,14 @@ pub use self::timeline::CaptureScroll;
 use self::timeline::TimelineLayout;
 pub(crate) use self::timeline::TimelineView;
 
-/// A message's context-menu rewind, which opens the panel the bubble's
-/// rewind action opens.
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_chat, no_json)]
 pub(crate) struct OpenRewind {
-    /// The message's entry id.
     pub(crate) key: String,
     pub(crate) turn: usize,
     pub(crate) steer: Option<String>,
 }
 
-/// A finished turn's fork: a new thread holding everything through it.
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_chat, no_json)]
 pub(crate) struct ForkThroughTurn {
@@ -107,15 +98,10 @@ pub(crate) struct ForkThroughTurn {
 
 gpui::actions!(tcode_chat, [OpenMoveThreadDialog, RevokeSelfSettle]);
 
-/// What a fork is asked of, which its confirmation says.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ForkOf {
-    /// The whole thread.
     Thread,
-    /// The thread through one of its turns.
     Turn,
-    /// Through a turn, carrying the words the reader selected: the fork
-    /// opens beside the thread with them in its composer.
     TurnWithQuote,
 }
 
@@ -163,7 +149,6 @@ pub(crate) struct CopyWholeOutput {
     pub(crate) turn: usize,
 }
 
-/// A changed-file chip's context-menu "View diff".
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_chat, no_json)]
 pub(crate) struct OpenFileDiff {
@@ -187,8 +172,6 @@ pub(crate) use crate::material::{
     CHAT_CONTENT_MAX_WIDTH as CONTENT_MAX_WIDTH, CHAT_CONTENT_MIN_PADDING as CONTENT_MIN_PADDING,
 };
 
-/// Which of the window's top corners a conversation's header runs into, and
-/// so which window chrome it makes room for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct WindowEdges {
     /// Where macOS draws the traffic lights over a collapsed sidebar.
@@ -206,35 +189,18 @@ impl WindowEdges {
 
 pub struct ChatView {
     workspace_store: Entity<WorkspaceStore>,
-    /// The thread this view shows and acts on.
     session_id: Option<String>,
     edges: WindowEdges,
-    /// What lays the view out ([`ChatFrame`]), and the width it gave the
-    /// view this frame, which the header's tiers, the rail's room and the
-    /// column's centre follow.
     frame: Entity<ChatFrame>,
     width: gpui::Pixels,
-    /// The close button at the header's right end, while the conversation's
-    /// pane shares the column: the pane's focus handle, faded in and out by
-    /// the shell, which samples it above the dock.
     pane_close: Option<crate::motion::Shown<gpui::WeakEntity<crate::panes::ThreadPanel>>>,
     /// The pane commands the header offers, as the shell last handed them.
     /// Handed rather than read from the shell and the pane as the view
     /// renders: both lay themselves out again whenever the view does, and
     /// reading them would draw each again after the other, every frame.
     pane_controls: Option<crate::shell::PaneControls>,
-    /// The header's scroll, kept by the view rather than by the header's
-    /// element: the dock draws a pane's chat under a new parent whenever the
-    /// panes' layout changes (see `panes::ThreadPanes`), which would scroll
-    /// an element-keyed header back to its start.
     header_scroll: gpui::ScrollHandle,
-    /// How much wider the header's git and Open buttons are with their labels
-    /// than without, as the header last laid them out.
     header_label_width: Rc<Cell<Option<f32>>>,
-    /// The scene of the thread the view shows: everything the view, its
-    /// composer and its terminal drawer draw keeps its motion under it, so
-    /// another thread shown starts all of it at rest, while the same thread
-    /// drawn under a new parent carries on.
     scene: crate::motion::Epoch,
     /// The motion of everything the view draws, kept by the view, in its
     /// scene: the window draws the conversation under a new parent as it
@@ -248,21 +214,11 @@ pub struct ChatView {
     /// out unseen, so its fade in starts once there is something to fade
     /// in rather than playing out while it loads.
     scene_shown: bool,
-    /// When the view was bound to what it shows.
     scene_at: Instant,
-    /// A host holds the view unseen and fades it in itself once it
-    /// [appears](Self::appears) (a pane from its waiting hint, the compact
-    /// page over the thread it replaces): the surface takes each state at
-    /// once rather than fading too.
     held: bool,
-    /// Whether the last frame drew the thread, and with it the composer.
     composer_drawn: bool,
     title_recedes: bool,
-    /// The host the header names beside the title: the window's panes show
-    /// threads of several hosts.
     named_host: Option<gpui::SharedString>,
-    /// Which of the new-thread page's slogans it shows, picked as the page
-    /// comes in and kept while it stays, whatever its project; `None` off it.
     slogan_seed: Option<u64>,
     pull_requests: Entity<crate::pull_requests::PullRequestsPanel>,
     window_state: Entity<WindowState>,
@@ -274,39 +230,24 @@ pub struct ChatView {
     composer_layout: (bool, gpui::Pixels),
     composer_below_card: Rc<Cell<gpui::Pixels>>,
     terminal_drawer: Entity<TerminalDrawer>,
-    /// The conversation and terminal drawer's split, and the drawer gliding
-    /// in and out of it.
     terminal_split: Entity<gpui_base::ResizableState>,
     terminal_glide: crate::motion::resize_glide::ResizeGlide,
-    /// Whether the last frame was compact, which has no drawer.
     terminal_glide_compact: bool,
     /// How the body under the header sits at the width it was laid out at
     /// this frame: set as the body is laid out, before the rows and the
     /// composer that it moves are.
     body: rail::BodyLayout,
-    /// The agent shown beside the thread, opened from it.
     side: side::Side,
-    /// Set while the view is itself an agent's shown beside its lead.
     side_of: Option<side::SideOf>,
-    /// How wide the pane drawing this view is, its right panel's room
-    /// included: nothing for a view no pane draws.
     pane_width: gpui::Pixels,
-    /// How far past the body's right edge the timeline's list runs, under
-    /// the panel: see [`Self::list_overhang`].
     overhang: gpui::Pixels,
     /// The agent beside this thread whose diff the pane's drawer shows, in
     /// place of this thread's panel. Here because it stays with the thread
     /// when the thread changes panes.
     drawer_agent: Option<String>,
-    /// The Agents sheet's content on phone.
     agents: Entity<crate::agents_panel::AgentsPanel>,
-    /// Whether the Agents sheet is open on phone.
     agents_sheet_open: bool,
-    /// Whether the background list is open over the thread, where the rail
-    /// does not show it.
     background_open: bool,
-    /// The piece of background work the timeline last pointed out, by its
-    /// call, while it stays marked.
     background_highlight: Option<String>,
     background_unmark: Option<gpui::Task<()>>,
     terminal_was_open: bool,
@@ -314,29 +255,18 @@ pub struct ChatView {
     /// [`TimelineView`]. The view never reads it as it renders but to tell
     /// whether its scene can show, until it has.
     timeline: Entity<TimelineView>,
-    /// Where the view last laid the timeline out, as it handed it.
     timeline_layout: TimelineLayout,
-    /// The timeline's list, which the agent's card edge hands the wheel on
-    /// to, and where the timeline's rows record what opens an agent.
     list_state: ListState,
     timeline_origins: crate::motion::expand::Origins,
     rail_origins: crate::motion::expand::Origins,
-    /// Where what opens an agent beside the thread was drawn by this view
-    /// (the agent's own surface), for the agent's card to grow out of it
-    /// and shrink back into it. The timeline and the rail keep their own.
     side_origins: crate::motion::expand::Origins,
-    /// The side rail, in a view of its own: see [`rail::RailView`].
     rail: Entity<rail::RailView>,
-    /// How the view last laid the rail out, as it handed it.
     rail_layout: rail::RailLayout,
     /// The timeline's items as the rail last listed them from: its entries'
     /// revision, or stale after any other change of the store.
     entries_revision: Option<u64>,
     rail_stale: bool,
-    /// Holds the focus of everything the view draws, the composer included,
-    /// so the selection knows when the focus has left it.
     focus_handle: gpui::FocusHandle,
-    /// The live commit dialog entity while it is open (kept alive across frames).
     commit_dialog: Option<Entity<CommitDialog>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -357,8 +287,6 @@ impl ChatView {
         }
     }
 
-    /// Forward files delivered through [`tcode_client::host::ClientHost::dropped_files`]
-    /// to this conversation's composer when it is mounted.
     pub(crate) fn add_dropped_entries(
         &mut self,
         entries: Vec<tcode_client::host::DroppedEntry>,
@@ -373,9 +301,6 @@ impl ChatView {
         });
     }
 
-    /// The thread's terminal workspace. Compact windows have no room to split
-    /// it under the timeline, so the shell shows this same entity as its own
-    /// destination rather than compiling the portable terminal away.
     pub(crate) fn terminal_drawer(&self) -> Entity<TerminalDrawer> {
         self.terminal_drawer.clone()
     }
@@ -472,8 +397,6 @@ impl ChatView {
                     .update(cx, |timeline, cx| timeline.await_sent_message(cx)),
             }
         }));
-        // The drawer is inside the view: the keyboard entering it does not
-        // leave the view, but it does leave the transcript.
         subscriptions.push(cx.on_focus_in(
             &gpui::Focusable::focus_handle(terminal_drawer.read(cx), cx),
             window,
@@ -488,8 +411,6 @@ impl ChatView {
                 this.dismiss_highlight(cx);
             }
         }));
-        // The compact layout shows one thread at a time; turning compact
-        // lets the agent beside this one go, and wide again brings it back.
         subscriptions.push(cx.observe_in(&window_state, window, |this, _, window, cx| {
             this.request_side_sync(window, cx)
         }));
@@ -594,7 +515,6 @@ impl ChatView {
         self.session_id.as_deref()
     }
 
-    /// What draws the view, wherever it is drawn.
     pub(crate) fn frame(&self) -> Entity<ChatFrame> {
         self.frame.clone()
     }
@@ -607,8 +527,6 @@ impl ChatView {
         this.update(cx, |chat, _| chat.pane_width = width);
     }
 
-    /// Whether the pane's right panel lies over this view rather than beside
-    /// it: expanded, or in a pane too narrow for both.
     pub(crate) fn panel_lies_over(&self, cx: &App) -> bool {
         let panel = self
             .workspace_store
@@ -635,18 +553,14 @@ impl ChatView {
         }
     }
 
-    /// The thread the drawer of the view's pane shows.
     pub(crate) fn drawer_subject(&self) -> Option<&str> {
         self.drawer_agent.as_deref().or(self.session_id.as_deref())
     }
 
-    /// The drawer of the view's pane has slid shut: whichever agent it
-    /// showed, it shows this thread again.
     pub(crate) fn release_drawer_agent(&mut self) {
         self.drawer_agent = None;
     }
 
-    /// Whether the view's pane is at the window's top right corner.
     pub(crate) fn at_window_corner(&self) -> bool {
         self.edges.right
     }
@@ -655,13 +569,11 @@ impl ChatView {
         &self.workspace_store
     }
 
-    /// The jumped-to turn's mark goes; its colour transition fades it out.
     fn dismiss_highlight(&mut self, cx: &mut Context<Self>) {
         self.timeline
             .update(cx, |timeline, cx| timeline.dismiss_highlight(cx));
     }
 
-    /// The conversation's timeline.
     pub(crate) fn timeline(&self) -> Entity<TimelineView> {
         self.timeline.clone()
     }
@@ -673,8 +585,6 @@ impl ChatView {
         });
     }
 
-    /// Whether the header's title recedes, its pane not being the current one
-    /// among several.
     pub(crate) fn set_title_recedes(this: &Entity<Self>, recedes: bool, cx: &mut App) {
         this.update(cx, |chat, cx| {
             chat.title_recedes = recedes;
@@ -682,7 +592,6 @@ impl ChatView {
         });
     }
 
-    /// The host the header names, or none.
     pub(crate) fn set_named_host(
         this: &Entity<Self>,
         host: Option<gpui::SharedString>,
@@ -694,8 +603,6 @@ impl ChatView {
         });
     }
 
-    /// What the pane drawing the view hands its header: the close button,
-    /// while the pane shares the column, and the pane commands.
     pub(crate) fn set_pane(
         this: &Entity<Self>,
         close: Option<crate::motion::Shown<gpui::WeakEntity<crate::panes::ThreadPanel>>>,
@@ -709,8 +616,6 @@ impl ChatView {
         });
     }
 
-    /// Show `session_id`'s thread, or none; the next sync finds the thread
-    /// changed.
     pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
         if self.session_id == session_id {
             return;
@@ -719,7 +624,6 @@ impl ChatView {
         self.composer.update(cx, |composer, cx| {
             composer.set_session(session_id.clone(), cx)
         });
-        // An agent beside its lead has no terminal drawer of its own.
         if self.side_of.is_none() {
             self.terminal_drawer
                 .update(cx, |drawer, cx| drawer.set_session(session_id.clone(), cx));
@@ -756,12 +660,8 @@ impl ChatView {
     }
 }
 
-/// What draws a conversation, at the width it is laid out at this frame.
 pub(crate) type ChatFrame = crate::width_frame::WidthFrame<ChatView>;
 
-/// An opaque backing for a control floating over the timeline: an outline or
-/// ghost button's fill is near transparent, and the chat text scrolling
-/// beneath would show through it. Scrolling still reaches the timeline.
 fn floating_backing(radius: gpui::Pixels, cx: &App) -> gpui::Div {
     div()
         .flex_none()
@@ -784,9 +684,6 @@ impl Render for ChatView {
             .chat_active_session_for(self.session_id.as_deref(), cx);
 
         let compact = self.window_state.read(cx).compact;
-        // The composer follows the layout in place. Rebuilding it here would
-        // throw away the draft, its selection and its pending attachments every
-        // time the window crossed the breakpoint.
         if self.composer_layout.0 != compact {
             self.composer_layout.0 = compact;
             self.composer
@@ -804,8 +701,6 @@ impl Render for ChatView {
             (None, false) => SURFACE_EMPTY,
             (Some(_), false) => SURFACE_THREAD,
         };
-        // Off any thread the new-thread page is left; coming back to it
-        // picks its slogan anew.
         if surface == SURFACE_EMPTY {
             self.slogan_seed = None;
         }
@@ -834,9 +729,6 @@ impl Render for ChatView {
             self.composer.update(cx, |_, cx| cx.notify());
             self.rail.update(cx, |_, cx| cx.notify());
         }
-        // The phone reads on T1 paper; the desktop keeps the glass canvas,
-        // but for an agent beside its lead, which reads on its card or sheet.
-        // The header's title menu dispatches these, and the header is a sibling of `main`.
         let root = v_flex()
             .id(self.scene.id("chat"))
             .size_full()
@@ -903,31 +795,21 @@ impl Render for ChatView {
         }
         let composer_drawn = active.is_some() && !loading;
         if composer_drawn && !self.composer_drawn && self.focus_handle.is_focused(window) {
-            // The keyboard the view kept while the thread loaded.
             cx.defer_in(window, |this, window, cx| this.focus_composer(window, cx));
         }
         self.composer_drawn = composer_drawn;
         if let Some(active) = active.filter(|_| !loading) {
-            // Motion sampled from element state as the thread is built
-            // (a rail card's rows, a plan's steps) is keyed by the path
-            // the view renders at, which the scene's root id is not yet
-            // on: it is put there, so it is this scene's alone.
             let thread = window.with_id(self.scene.id("chat-thread"), |window| {
                 self.render_thread(active, window, cx)
             });
             layers.push((SURFACE_THREAD, thread));
         }
-        // An agent beside its lead keeps its header, and its way back, while
-        // its thread loads.
         let side_header = self.render_side_header(window, cx);
         root.children(side_header)
             .child(fade.render(layers).w_full().flex_1().min_h_0())
     }
 }
 
-/// The layers of a conversation's surface: its skeleton while it loads, the
-/// empty workspace with no thread, the thread, and nothing, which is what a
-/// thread just bound shows while it readies itself unseen.
 const SURFACE_SKELETON: usize = 0;
 const SURFACE_EMPTY: usize = 1;
 const SURFACE_THREAD: usize = 2;
@@ -938,9 +820,6 @@ const SURFACE_NOTHING: usize = 3;
 const SCENE_PATIENCE: Duration = Duration::from_millis(300);
 
 impl ChatView {
-    /// Whether a host fading the view in should start now: what it was
-    /// bound to can be drawn at rest, or has kept the reader waiting long
-    /// enough that its skeleton shows, which the thread then fades in over.
     pub(crate) fn appears(&self, cx: &App) -> bool {
         self.scene_shown
             || cx
@@ -950,7 +829,6 @@ impl ChatView {
                 >= SCENE_PATIENCE
     }
 
-    /// Whether a host holds the view unseen, to fade it in itself.
     pub(crate) fn set_held(this: &Entity<Self>, held: bool, cx: &mut App) {
         if this.read(cx).held != held {
             this.update(cx, |chat, cx| {
@@ -968,8 +846,6 @@ impl ChatView {
         !loading && (self.session_id.is_none() || self.timeline.read(cx).scene_ready(cx))
     }
 
-    /// Has the rail list again what its Screen and Commands cards show,
-    /// once the timeline's items or anything else of the store changed.
     fn sync_rail(&mut self, cx: &mut App) {
         let revision = self
             .workspace_store
@@ -984,8 +860,6 @@ impl ChatView {
 }
 
 impl ChatView {
-    /// The open thread: its header over the timeline, its deliveries and its
-    /// composer, with the terminal drawer below when it is open.
     fn render_thread(
         &mut self,
         (title, cwd, is_draft): (String, std::path::PathBuf, bool),
@@ -1009,21 +883,14 @@ impl ChatView {
             window,
             cx,
         );
-        // The body is as wide as the view: the rail's room moves the rows and
-        // the composer.
         let body = self.render_body(self.width, (&cwd, is_draft, agents), window, cx);
         v_flex()
             .size_full()
             .when(!compact && !self.is_side(), |el| el.child(header))
-            // The body is as tall as what holds it; under the header, that
-            // is what the header leaves.
             .child(div().flex_1().min_h_0().w_full().child(body))
             .into_any_element()
     }
 
-    /// The thread under its header, `width` wide: its timeline, its
-    /// deliveries and its composer, with the side rail (or the agent's card)
-    /// right of their column, and the terminal drawer below when it is open.
     fn render_body(
         &mut self,
         width: gpui::Pixels,
@@ -1035,11 +902,6 @@ impl ChatView {
         let rail_cards = self.rail.read(cx).cards(cx);
         let layout =
             rail::BodyLayout::of(width, !rail_cards.is_empty(), self.side_share(cx), compact);
-        // gpui-base has no transition that moves a laid-out column to a new
-        // centre, so the view glides the column's offset itself: its shift
-        // follows the presence of the rail and of the agent's card, which
-        // glide, and the widths, which do not, so a resize or a drag of the
-        // card's edge is tracked at once.
         let presence = self.motion.transition(
             "chat-rail",
             if layout.rail() { 1f32 } else { 0. },
@@ -1119,8 +981,6 @@ impl ChatView {
             let discard_key = key.clone();
             let retry_store = self.workspace_store.clone();
             let discard_store = self.workspace_store.clone();
-            // The text brightens once the host has it; the line under it
-            // says how the send stands, and folds away once it is through.
             let motion = self.motion.scope(format!("delivery-{key}"));
             let text_color = motion.transition(
                 "text",
@@ -1224,8 +1084,6 @@ impl ChatView {
         }
 
         let delivery_inset = gpui::rems(1.).to_pixels(window.rem_size());
-        // A fresh draft on the desktop is the new-thread page: where it
-        // starts and the composer in the middle of the body.
         let new_page = is_draft
             && !compact
             && !self.is_side()
@@ -1244,8 +1102,6 @@ impl ChatView {
             .relative()
             .size_full()
             .min_h_0()
-            // Dispatched along the focus path, which runs through the
-            // composer here, not through the rows that offer them.
             .on_action(cx.listener(|this, action, window, cx| {
                 this.timeline
                     .update(cx, |timeline, cx| timeline.on_link_url(action, window, cx))
@@ -1275,9 +1131,6 @@ impl ChatView {
                     .id("chat-composer")
                     .debug_selector(|| "chat-composer".into())
                     .w_full()
-                    // The composer is as tall as it draws while the column
-                    // has that much room, and no taller than the column:
-                    // its panels give way inside it.
                     .flex()
                     .flex_col()
                     .min_h_0()
@@ -1289,8 +1142,6 @@ impl ChatView {
                     )
                     .child(composer);
                 if new_page {
-                    // The timeline stays drawn, out of sight, so it still
-                    // tells the view when the thread is ready.
                     return main
                         .child(
                             div()
@@ -1336,8 +1187,6 @@ impl ChatView {
             .child(side_slot);
         let main = self.cover_with_side(main.into_any_element(), side);
 
-        // Opening and closing the drawer glide; entering or leaving the
-        // compact layout, which has no drawer, does not.
         let compact = self.window_state.read(cx).compact;
         let animate = compact == self.terminal_glide_compact;
         self.terminal_glide_compact = compact;
@@ -1374,8 +1223,6 @@ impl ChatView {
                 drawer_resize.update(cx, |drawer, cx| drawer.resize(width, f32::from(height), cx));
             }
         };
-        // One group whether or not the drawer is open, so the conversation
-        // keeps its place in the tree as the drawer comes and goes.
         gpui_base::v_resizable("chat-terminal-panels")
             .with_state(&self.terminal_split)
             .with_handle_appearance(crate::widgets::handle_reset::appearance({

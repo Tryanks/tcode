@@ -1,5 +1,3 @@
-//! NDJSON in-process client/host pipe with typed endpoint APIs.
-
 use std::sync::{Arc, OnceLock};
 
 use tcode_client::HostLink;
@@ -23,10 +21,7 @@ pub struct HostServices {
     /// Run provider catalog, version, and status probes, and bring the search
     /// index up to date, during host startup.
     pub background_startup_probes: bool,
-    /// Generate AI-authored titles for new threads and explicit regeneration.
     pub ai_title_generation: bool,
-    /// URL/tokens and the broker receiver stay host-side. Requests reach the
-    /// client rendering the thread's preview on its preview topic.
     pub preview: Option<preview_mcp::PreviewMcpServer>,
     pub pull_requests: Option<pull_request_mcp::PullRequestMcpServer>,
     /// Registration-only startup data (URL and token issuer); this contains no
@@ -46,8 +41,6 @@ pub struct HostServices {
     /// How the host starts a provider's adapter: [`agent::start_session`]
     /// unless a test plays the adapter's half of the canonical stream.
     pub provider_launcher: crate::app::ProviderLauncher,
-    /// How the host reaches the other machines of its group: the composition root hands
-    /// the same link to the transport that serves it.
     pub machines: Option<tcode_client::machines::MachineLink>,
 }
 
@@ -238,7 +231,6 @@ impl Drop for RunningHost {
     }
 }
 
-/// Spawn the dedicated host thread and return its serialized transport and local affordances.
 pub fn spawn_host(store: SessionStore, mut services: HostServices) -> std::io::Result<SpawnedHost> {
     fn assert_send<T: Send>() {}
     assert_send::<AppState>();
@@ -248,8 +240,6 @@ pub fn spawn_host(store: SessionStore, mut services: HostServices) -> std::io::R
     let (event_tx, event_rx) = async_channel::unbounded::<String>();
     let (stopped_tx, stopped_rx) = smol::channel::bounded(1);
     let (mailbox_tx, mailbox_rx) = smol::channel::unbounded::<HostFn>();
-    // The host owns the broker, including when started without a desktop.
-    // Both local and remote WebViews answer the same serialized reverse RPC.
     let (preview_registration, preview_requests) = match services.preview.take() {
         Some(preview_mcp::PreviewMcpServer {
             url,
@@ -991,8 +981,6 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         }
         Command::PatchSettings { patch } => {
             app.patch_settings(patch, cx);
-            // A default model or an enabled profile is part of what a held
-            // message waits on.
             app.space_policy_changed(cx);
         }
         Command::SettleChildren { session_id } => {
@@ -1257,9 +1245,6 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
             model,
             profile_id,
         } => {
-            // Whether the switch hands the conversation over is read from the
-            // thread's timeline, which a thread just opened may still be
-            // folding from its log: the switch waits for that.
             let target = session_id.clone();
             let switch = move |app: &mut AppState, cx: &mut HostCx| {
                 app.set_collaboration(&session_id, None, cx);
@@ -1324,8 +1309,6 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
             mode,
             client_id,
         } => {
-            // A thread just opened may still be folding its log, which holds
-            // the turns and restore points the rewind names: it waits for that.
             let target = session_id.clone();
             let rewind = move |app: &mut AppState, cx: &mut HostCx| {
                 let at = crate::app::RewindAt {
@@ -1401,9 +1384,6 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
     CommandOutcome::Immediate(Ok(response))
 }
 
-/// Run a model switch once the thread's timeline has settled. Whether the switch hands the
-/// conversation over is read from that timeline, which a thread just opened may still be
-/// folding from its log.
 fn after_timeline_settles(
     app: &mut AppState,
     session_id: &str,
@@ -1779,10 +1759,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("tcode-abandoned-stop-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
-        // A process that speaks no protocol and ignores every signal but
-        // SIGKILL; it imitates no harness's output.
         let stuck = root.join("ignores-signals");
-        // It says its pid through a FIFO, which the test's read waits on.
         let pid_file = root.join("ignores-signals.pid");
         let fifo = std::ffi::CString::new(pid_file.as_os_str().as_encoded_bytes()).unwrap();
         // SAFETY: `fifo` is a NUL-terminated path.
@@ -1834,17 +1811,12 @@ mod tests {
         });
         busy.recv_blocking().unwrap();
 
-        // The quit's budget runs out while the host is held: the stop is
-        // polled, still pending, and dropped.
         let mut stop = Box::pin(host.stop());
         assert!(
             smol::block_on(smol::future::poll_once(&mut stop)).is_none(),
             "the host was still busy"
         );
         drop(stop);
-        // Wait for the harness to exit. WNOWAIT leaves the exit status for
-        // the thread that owns the child; one that thread has already reaped
-        // is gone too (ECHILD).
         loop {
             // SAFETY: `info` is a valid, writable siginfo.
             let waited = unsafe {
@@ -2019,9 +1991,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(data_root);
     }
 
-    /// The original of a record of a thread's log, which a window withholds
-    /// from a client whose line it is longer than, is that record as a
-    /// window sends records, read from the row the placeholder names.
     #[test]
     fn a_withheld_record_is_read_whole_from_its_row() {
         use tcode_client::original::OriginalBackend as _;
@@ -2103,8 +2072,6 @@ mod tests {
                     content: agent::ItemContent::CommandExecution {
                         command: "echo red".into(),
                         input: Vec::new(),
-                        // Bold red, 25 characters: it fits one 40-column row and
-                        // wraps onto a second at 20.
                         output: "\u{1b}[1;31mabcdefghijklmnopqrstuvwxy\u{1b}[0m\nplain\r\nend\n"
                             .into(),
                         exit_code: Some(0),
@@ -2265,14 +2232,12 @@ mod tests {
         let mut held = reply(&running);
         assert_eq!(held.rows, 0);
 
-        // A progress bar redrawn in place, then a green verdict.
         let mut growth = (1..=9)
             .map(|step| delta(&format!("{}%\r", step * 10)))
             .collect::<Vec<_>>();
         growth.push(delta("100%\n\u{1b}[32mok\u{1b}[0m\n"));
         let deltas = growth.len();
         play(growth);
-        // The subscriber holds the answer, so each push is what changed.
         let mut pushes = 0;
         let latest = loop {
             match next_event(&events, |event| event.topic == running).event {
@@ -2299,8 +2264,6 @@ mod tests {
         })
         .expect("unsubscribe");
         record(vec![delta("unseen\n")]);
-        // Nothing reaches a topic nobody holds: the next event on it is the
-        // answer to subscribing again, already holding the line it missed.
         subscribe(&running);
         let resubscribed = next_event(&events, |event| event.topic == running);
         assert!(
@@ -2352,7 +2315,6 @@ mod tests {
             })
             .unwrap();
             let mut snapshot = next_event(&events, |event| event.topic == topic);
-            // This host keeps the system's time, which no expectation knows.
             if let ServerEvent::ScopeSnapshot { host_unix_ms, .. } = &mut snapshot.event {
                 *host_unix_ms = 0;
             }
@@ -2531,7 +2493,6 @@ mod tests {
             unreachable!("filtered to snapshots")
         };
         assert_eq!(end, total, "the window reaches the end of the log");
-        // The unparseable row is read as it is stored, in its place.
         let mut logged: Vec<_> = legacy_events().into();
         logged.insert(
             2,

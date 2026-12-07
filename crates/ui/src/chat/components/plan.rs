@@ -21,13 +21,10 @@ use gpui_base::h_flex;
 
 use super::assistant::copy_message_items;
 
-/// Sends the option a reader chose.
 pub(crate) type ChooseOption = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
-/// The decision the agent waits on for this plan.
 pub(crate) struct PlanDecision<'a> {
     pub(crate) options: &'a [ApprovalOption],
-    /// Whether a choice can be sent: connected, writable, none in flight.
     pub(crate) enabled: bool,
     pub(crate) on_choose: ChooseOption,
 }
@@ -36,8 +33,6 @@ pub(crate) struct PlanData<'a> {
     pub(crate) image_host: crate::store::ImageHost,
     pub(crate) id: &'a str,
     pub(crate) text: &'a str,
-    /// What Copy puts on the clipboard: the text, shared rather than copied
-    /// on every render.
     pub(crate) copy_text: Arc<str>,
     pub(crate) cwd: &'a Path,
     pub(crate) markdown: Option<Entity<MarkdownState>>,
@@ -45,13 +40,9 @@ pub(crate) struct PlanData<'a> {
     pub(crate) copied: bool,
     pub(crate) expanded: bool,
     pub(crate) decision: Option<PlanDecision<'a>>,
-    /// The chat's motion, which keeps the plan's buttons' clocks.
     pub(crate) motion: crate::motion::owned::Owned,
 }
 
-/// A plan the harness proposed, set apart from the prose around it as an
-/// event card holding the plan's Markdown, with the decision the agent
-/// waits on along its foot.
 pub(crate) fn plan_block(
     data: PlanData<'_>,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -181,8 +172,6 @@ pub(crate) fn plan_block(
         .into_any_element()
 }
 
-/// First non-empty line of a plan's Markdown stripped of leading block markers,
-/// shown as the header's subtitle while the card is collapsed.
 fn plan_preview(markdown: &str) -> Option<SharedString> {
     for line in markdown.lines() {
         let trimmed = line.trim();

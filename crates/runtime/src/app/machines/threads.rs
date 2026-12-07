@@ -1,5 +1,3 @@
-//! Threads one machine of the group starts on another, and the replies that
-//! come back to the machine that started them.
 use control_mcp::ControlOp;
 use control_mcp::params::RunOp;
 use tcode_core::control::ControlScope;
@@ -35,9 +33,6 @@ fn agent_cx(cx: &HostCx) -> HostCx {
 }
 
 impl AppState {
-    /// Run one `tcode_control` tool here for `caller`, a thread on `peer`. The transport
-    /// has let the request through this machine's switches; what a machine may ask is
-    /// decided here.
     pub(super) fn machine_control(
         &mut self,
         peer: &MachinePeer,
@@ -64,7 +59,6 @@ impl AppState {
             };
             let op = self.machine_may_ask(&caller, op)?;
             self.authorize_control(&caller, &op).map_err(failed)?;
-            // Decided above: the call runs as a thread's call here would.
             Ok(self.dispatch_control_op(&caller, op, &mut agent_cx(cx)))
         })();
         let answer = match answer {
@@ -93,7 +87,6 @@ impl AppState {
         };
         match op {
             ControlOp::ListThreads(mut params) => {
-                // A caller elsewhere has no project here.
                 params.scope.get_or_insert(ControlScope::Host);
                 Ok(ControlOp::ListThreads(params))
             }
@@ -146,7 +139,6 @@ impl AppState {
                 }
                 Ok(ControlOp::RespondApproval(params))
             }
-            // Settling is what a lead does with its own subagent once it accepts the result.
             ControlOp::UpdateThreads(params) => {
                 let own = params.changes.iter().all(|change| {
                     matches!(change.op, control_mcp::ThreadOp::Settle)
@@ -182,8 +174,6 @@ impl AppState {
         }
     }
 
-    /// A [`MachineRequest::Callback`] or [`MachineRequest::ReportTaken`]: the
-    /// answer to something this machine sent `peer`.
     pub(super) fn machine_reply(
         &mut self,
         peer: &MachinePeer,

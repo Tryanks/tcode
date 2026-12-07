@@ -1,15 +1,9 @@
-//! What the window does about a project that moved to another machine of its
-//! group: it says so when the move ends, and a thread it showed, a link or
-//! the remembered thread that names one of the project's threads is followed
-//! to the machine the thread is on now.
-
 use super::*;
 use crate::panes::MovedAway;
 use crate::store::{HostKey, ThreadKey};
 use crate::toast::{ToastAction, ToastKind};
 use tcode_protocol::{EndedProjectMove, MoveOutcome, ProtocolError};
 
-/// A thread to show once the machine it moved to lists it.
 pub(super) struct PendingMoved {
     thread: ThreadKey,
     position: Option<u64>,
@@ -19,17 +13,14 @@ pub(super) struct PendingMoved {
     moved: bool,
 }
 
-/// A thread of a machine of the group, by the machine's id.
 pub(crate) struct MachineThread {
     pub machine: String,
     pub thread_id: String,
     pub position: Option<u64>,
-    /// Its host said it went there.
     pub moved: bool,
 }
 
 impl AppShell {
-    /// The host this window shows as machine `machine` of a group.
     fn machine_host(&self, machine: &str, cx: &mut Context<Self>) -> Option<HostKey> {
         let stores: Vec<_> = self
             .links
@@ -54,7 +45,6 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The open progress of the move says how it ended.
         if store.read(cx).project_move_watched(&ended.project_id) {
             return;
         }
@@ -112,7 +102,6 @@ impl AppShell {
         );
     }
 
-    /// `host`'s section, at the latest of the threads that moved there.
     fn open_moved_project(&mut self, host: &HostKey, threads: &[String], cx: &mut Context<Self>) {
         self.show_host_section(host, cx);
         let Some(store) = self.link_of(host).map(|link| link.store.clone()) else {
@@ -175,8 +164,6 @@ impl AppShell {
         });
     }
 
-    /// What the group calls `machine`, and opening it in this window: its
-    /// section where the window shows it, else the machine this client saved.
     fn machine_opener(
         &mut self,
         machine: &str,
@@ -208,10 +195,6 @@ impl AppShell {
         (name, open)
     }
 
-    /// `store` no longer has `thread_id`: ask it where the thread went, and
-    /// follow it there; `unplaced` runs when it went nowhere (`None`) or the
-    /// host could not say, with its error: the caller knows whether the user
-    /// asked for the thread.
     pub(super) fn find_moved_thread(
         &mut self,
         store: &Entity<WorkspaceStore>,
@@ -243,9 +226,6 @@ impl AppShell {
         .detach();
     }
 
-    /// Show `target` on its machine where this window has it open; else,
-    /// in `pane` or the current one, where it is and how to open that
-    /// machine.
     pub(super) fn follow_machine_thread(
         &mut self,
         target: MachineThread,
@@ -273,8 +253,6 @@ impl AppShell {
             return;
         }
         let (machine, open) = self.machine_opener(&target.machine, cx);
-        // A link followed from a thread being read leaves that thread where
-        // it is: the window says where the other one went instead.
         let pane = pane.or_else(|| {
             let current = self.column.as_ref()?.current_pane.clone();
             let live = current.read(cx).session_id().is_some_and(|session_id| {
@@ -309,8 +287,6 @@ impl AppShell {
         }
     }
 
-    /// Show a thread that moved here once its machine lists it: whether it
-    /// is shown now.
     fn show_pending_moved(
         &mut self,
         pending: &PendingMoved,
@@ -328,8 +304,6 @@ impl AppShell {
             .thread_meta(&pending.thread.session_id)
             .is_none()
         {
-            // A machine that has listed its threads and not this one does
-            // not have it.
             if !pending.moved && store.read(cx).index_hydrated() {
                 window.push_notification(
                     Notification::warning(crate::tr!("control.anchor_missing").into_owned()),
@@ -353,7 +327,6 @@ impl AppShell {
         true
     }
 
-    /// The threads waiting for `host` to list them that it lists now.
     pub(super) fn reconcile_pending_moved(
         &mut self,
         host: &HostKey,

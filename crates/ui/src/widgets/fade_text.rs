@@ -17,10 +17,7 @@ use gpui::{
 
 /// How far before the clipped edge the text starts fading, in ems.
 const FADE_EMS: f32 = 2.;
-/// The width of each band the fade is painted in, each band one alpha.
 const FADE_BAND: Pixels = px(1.);
-/// More characters than any row shows, so that an unbounded string is not
-/// shaped whole on every frame.
 const MAX_CHARS: usize = 1000;
 
 /// Text laid out as one unwrapped line in the inherited style, whatever the
@@ -48,8 +45,6 @@ pub fn fade_text(text: impl Into<SharedString>) -> FadeText {
 }
 
 impl FadeText {
-    /// Styles byte ranges of the text over the inherited style, as
-    /// `StyledText::with_highlights` does: sorted and not overlapping.
     pub fn with_highlights(
         mut self,
         highlights: impl IntoIterator<Item = (Range<usize>, HighlightStyle)>,
@@ -58,8 +53,6 @@ impl FadeText {
         self
     }
 
-    /// Keeps in `cut` whether the line was last painted cut short. A change
-    /// redraws the window, so that what is built around the line follows it.
     pub fn reporting_cut(mut self, cut: Entity<bool>) -> Self {
         self.cut = Some(cut);
         self
@@ -70,7 +63,6 @@ pub struct FadeTextLayout {
     line: ShapedLine,
     runs: Vec<TextRun>,
     line_height: Pixels,
-    /// How far down the line is painted to stand on its own font's baseline.
     drop: Pixels,
 }
 
@@ -100,7 +92,6 @@ impl Element for FadeText {
             Some((end, _)) => &self.text[..end],
             None => &self.text[..],
         };
-        // Same byte lengths, so the highlights still line up with the text.
         let text: SharedString = if shown.len() < self.text.len() || shown.contains(['\n', '\r']) {
             shown.replace(['\n', '\r'], " ").into()
         } else {
@@ -230,7 +221,6 @@ impl Element for FadeText {
                     if origin.x >= right || origin.x + reach < left {
                         continue;
                     }
-                    // Emoji are painted in their own colors: clipped, not faded.
                     if is_emoji {
                         window
                             .paint_emoji(origin, font_id, glyph_id, font_size)

@@ -119,27 +119,19 @@ pub struct StoreChange {
     pub topic: TopicKind,
 }
 
-/// A terminal's grid changed: its bell and clipboard requests, if any, arrived
-/// with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TerminalChange {
     pub terminal_id: u64,
 }
 
-/// A thread is to be shown; the shell picks the pane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShowThread {
     pub session_id: String,
-    /// The thread the control asking shows, for its pane to take this one.
     pub replacing: Option<String>,
-    /// The user asked for it, rather than the workspace falling back on it.
     pub asked: bool,
-    /// The thread it opens beside, in a pane of its own to that one's right
-    /// where the layout has room for one.
     pub beside: Option<String>,
 }
 
-/// Observe selected store domains while keeping topic filtering out of views.
 pub(crate) fn observe_store_topics<V: 'static>(
     store: &Entity<WorkspaceStore>,
     topics: &'static [TopicKind],
@@ -152,16 +144,12 @@ pub(crate) fn observe_store_topics<V: 'static>(
     })
 }
 
-/// Identity fixed for one workspace attachment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceAttachment {
     Local,
     Remote { host_id: String, host_name: String },
 }
 
-/// Which host a client names: the one in this process, or a remote one by
-/// its id. Written as `"local"` or the id, the names the client's outboxes
-/// are stored under.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(from = "String", into = "String")]
 pub enum HostKey {
@@ -180,7 +168,6 @@ impl From<String> for HostKey {
 }
 
 impl HostKey {
-    /// How this client writes the host down: `"local"` or the host's id.
     pub fn name(&self) -> &str {
         match self {
             Self::Local => "local",
@@ -205,8 +192,6 @@ pub struct ThreadKey {
     pub session_id: String,
 }
 
-/// Where a remote attachment's Preview goes: the paired machine and the
-/// tunnels the attachment's transport opens to it.
 #[cfg(preview_backend)]
 pub(crate) type PreviewTarget = (
     tcode_client::pairing::PairedHost,
@@ -236,8 +221,6 @@ impl WorkspaceScope {
 pub struct WorkspaceStore {
     host: HostLink,
     scope: WorkspaceScope,
-    /// What the space this workspace is a member of allows; `None` on a
-    /// full workspace, which may do everything.
     space_policy: Option<tcode_protocol::SpacePolicy>,
     /// The machine lets this device read everything and change nothing: it
     /// lets the other devices of its group only view it.
@@ -245,36 +228,22 @@ pub struct WorkspaceStore {
     scoped_providers: Vec<ScopedProviderChoice>,
     attachment: WorkspaceAttachment,
     client_host: Option<Rc<dyn ClientHost>>,
-    /// The transport's live view of the attached machine: its authenticated
-    /// pairing and how the connection is carried. `None` locally and in a
-    /// browser.
     #[cfg_attr(not(preview_backend), allow(dead_code))]
     current_host: Option<LiveHost>,
     image_host: images::ImageHost,
     attachment_tasks: Vec<Task<()>>,
-    /// Renames this client on its preview channel when the device is renamed.
     _device_name: GpuiSubscription,
-    /// Replicated terminal grids, keyed by the host's terminal id.
     terminals: HashMap<u64, std::rc::Rc<ClientTerminal>>,
-    /// The agents' preview requests for the threads this client renders.
     remote_preview: (
         async_channel::Sender<EventEnvelope>,
         async_channel::Receiver<EventEnvelope>,
     ),
     preview: preview::PreviewReplica,
-    /// Latest host-published import status per project, replicated from
-    /// [`Topic::ExternalImport`]. The dialog renders this rather than owning a
-    /// second events consumer.
     import_statuses: HashMap<String, Option<ExternalImportStatus>>,
-    /// The host's move of an older build's threads, replicated from
-    /// [`Topic::StorageMigration`] while a view holds it.
     storage_migration: Option<StorageMigration>,
     storage_migration_holds: usize,
-    /// The host's disk usage, replicated from [`Topic::DiskUsage`] while a
-    /// view holds it.
     disk_usage: DiskUsageState,
     disk_usage_holds: usize,
-    /// The host's projects moving to another machine of its group.
     project_moves: moves::ProjectMoves,
     /// What the host's group calls its machine, as the hosting state last
     /// followed said; `None` without a label or before any was followed.
@@ -284,35 +253,23 @@ pub struct WorkspaceStore {
     /// milliseconds, as its last scope snapshot said; until one lands, none.
     host_clock_offset_ms: i64,
     index_replica: (Vec<SessionMeta>, Vec<Project>),
-    /// Each thread's place in `index_replica.0`, rebuilt by
-    /// [`Self::reindex_sessions`] whenever that list changes.
     index_positions: HashMap<String, usize>,
     index_summary: IndexSummary,
-    /// Moves on with every change to what the thread lists are derived
-    /// from: the index and its summary, the settings and the scope.
     thread_list_revision: u64,
-    /// Archived threads, which the index leaves out; loaded while a view
-    /// holds them.
     archived_replica: Option<ArchivedSessions>,
     /// Why the last load of the archived threads failed, and the archived
     /// revision it was asked at: the same revision is not asked for again.
     archived_failure: Option<(u64, String)>,
     archived_holds: usize,
     archived_task: Option<Task<()>>,
-    /// The pages read of the settled threads each shelf shows.
     settled_shelves: HashMap<tcode_protocol::SettledScope, settled::SettledShelf>,
-    /// The families being read, by the thread each was asked for.
     family_tasks: HashMap<String, Task<()>>,
     /// Threads asked for by family whose host has not answered: one the
     /// index does not carry is not gone until it says so.
     family_unread: HashSet<String>,
     this: gpui::WeakEntity<Self>,
-    /// The thread the index event being applied removed, so the destination
-    /// can still follow it to its parent.
     removed_session: Option<SessionMeta>,
     settings_replica: Settings,
-    /// The settings this device keeps for the space it is a member of could
-    /// not be read: the workspace runs on defaults and writes none over them.
     member_settings_unreadable: bool,
     /// Whether `settings_replica` is the host's settings or still the local
     /// defaults it was constructed with. Views that copy a setting into an
@@ -321,47 +278,29 @@ pub struct WorkspaceStore {
     baseline_topics: HashSet<Topic>,
     applied_scope_request: Option<u64>,
     index_hydrated: bool,
-    /// Whether the shell shows a conversation, not a compact window's
-    /// thread list, which keeps the thread open behind it.
     conversation_on_screen: bool,
-    /// The open threads' replicas, and those of the threads left most
-    /// recently ([`KEPT_THREADS`]).
     threads: HashMap<String, ThreadReplica>,
     /// Threads a surface still draws after they close, by how many hold
     /// them: a closed thread keeps its timeline while any does.
     timeline_leases: HashMap<String, usize>,
     selection_generation: u64,
     providers_replica: ProvidersStatus,
-    /// One-shot turn navigation requested by a content-search hit or an
-    /// anchor link.
     pending_chat_turn: Option<(String, usize)>,
-    /// The host resolving an anchor link's position to the turn it opens at.
     anchor_turn_task: Option<Task<()>>,
     native_rewind_prefills: HashMap<String, RewindPrefill>,
-    /// The parent of each thread that left the index, for the pane left
-    /// without it.
     left_parents: HashMap<String, String>,
-    /// Text a pull request action put into a thread's composer for the user to edit and send.
     composer_appends: HashMap<String, String>,
     conversation_ui: HashMap<ConversationDestination, ConversationUiState>,
     /// The pull request each thread has open, in this run only.
     open_pull_requests: HashMap<String, tcode_core::pull_request::PullRequestKey>,
-    /// A project-draft fallback is in flight, so the reconcile step does not
-    /// ask for one more draft per index event while it resolves.
     draft_fallback_pending: bool,
     creation_request_generation: u64,
-    /// Where an Ack the host refused goes to be shown, and the executor that
-    /// waits for it.
     refused: async_channel::Sender<ProtocolError>,
-    /// A space's settings on their way to the device's preferences, under
-    /// the key that names the space.
     member_settings: async_channel::Sender<(String, serde_json::Value)>,
     background: gpui::BackgroundExecutor,
 }
 
-/// What an envelope changed, and so whom applying it tells.
 enum Reach {
-    /// What the store's readers at large may read: they are all told.
     Store,
     /// Only these parts of one thread's replica: only their readers are.
     Thread(String, &'static [Part]),
@@ -372,7 +311,6 @@ enum Reach {
     Preview(Vec<String>),
 }
 
-/// Where a window of a thread's log sits in the whole log.
 struct SnapshotWindow {
     from: u64,
     end: u64,
@@ -388,17 +326,13 @@ struct SnapshotWindow {
 /// long.
 const KEPT_THREADS: usize = 4;
 
-/// A message the thread can be rewound to, as the rewind panel presents it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RewindTarget {
     pub checkpoint_id: String,
     /// The scopes the Harness restores this message in, in its order.
     pub modes: Vec<agent::RewindMode>,
     pub rewind: tcode_protocol::RewindStatus,
-    /// The message ran in a session a handoff left: the rewind takes the
-    /// thread back to `harness`, in that session.
     pub returns: bool,
-    /// This rewind is being made now.
     pub in_progress: bool,
     /// Turns the cut takes out of the conversation, this one included; for a
     /// steer, the turns after its own.
@@ -407,31 +341,23 @@ pub struct RewindTarget {
     pub delegated_after: usize,
     pub queued: usize,
     pub turn_running: bool,
-    /// The thread works in a worktree of its own, which files are restored in.
     pub worktree: bool,
-    /// The product name of the thread's Harness.
     pub harness: String,
 }
 
-/// A finished turn the thread can be forked through.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForkTarget {
-    /// Counted from the thread's first.
     pub turn: usize,
     pub checkpoint_id: Option<String>,
     pub blocked: bool,
 }
 
-/// A prompt a rewind gave back for this client's composer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RewindPrefill {
     pub text: String,
     pub attachments: Vec<String>,
 }
 
-/// A rendered thread export as it arrives from the host: complete bytes, a file
-/// name that is legal on any client OS, and the type to hand a download or
-/// share sheet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadExportArtifact {
     pub bytes: Vec<u8>,
@@ -439,9 +365,6 @@ pub struct ThreadExportArtifact {
     pub mime: String,
 }
 
-/// Settings → Archived Threads → Delete all: the listed archived threads, the
-/// threads under them that are not archived and go with them, and the threads
-/// whose deletion removes exactly that set.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArchivedDeletion {
     pub archived: usize,
@@ -459,7 +382,6 @@ pub(crate) struct CommitDialogState {
     pub files: Vec<GitFileEntry>,
     pub branch: Option<String>,
     pub on_default_branch: bool,
-    /// git's own error when it could not read the status.
     pub error: Option<String>,
 }
 
@@ -478,8 +400,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// Construct the complete projection for exactly one client link. It
-    /// renders at once and again as the host's snapshots land.
     pub fn new_attached(
         host: HostLink,
         attachment: WorkspaceAttachment,
@@ -671,7 +591,6 @@ impl WorkspaceStore {
         self.remote_preview.1.clone()
     }
 
-    /// The paired machine Preview reaches and the tunnels that reach it.
     #[cfg(preview_backend)]
     pub(crate) fn preview_proxy(&self) -> Result<Option<PreviewTarget>, String> {
         if !self.is_remote() {
@@ -682,9 +601,6 @@ impl WorkspaceStore {
             .ok_or_else(|| "remote preview requires a paired machine connection".into())
     }
 
-    /// The paired machine this store is attached to and the tunnels its
-    /// transport opens to it; `None` for the host in this process or a
-    /// transport that carries no tunnels.
     pub(crate) fn machine_tunnels(
         &self,
     ) -> Option<(
@@ -697,27 +613,18 @@ impl WorkspaceStore {
             .and_then(|live| Some((live.snapshot(), live.tunnels()?)))
     }
 
-    /// Now by the host's clock, in unix milliseconds. How long ago or how
-    /// soon a time the host gave is, whether it stamped it or passed it on
-    /// from a harness or a forge, is told against this, not against this
-    /// client's clock.
     pub(crate) fn host_now_millis(&self, cx: &App) -> u64 {
         crate::time::now_millis(cx).saturating_add_signed(self.host_clock_offset_ms)
     }
 
-    /// [`Self::host_now_millis`] in unix seconds.
     pub(crate) fn host_now_secs(&self, cx: &App) -> u64 {
         self.host_now_millis(cx) / 1000
     }
 
-    /// The moment the host's clock reads `host_ms` (unix milliseconds) on
-    /// this client's clock, for a [`crate::widgets::clock::Clock`], which
-    /// ticks on this client's.
     pub(crate) fn host_moment_here(&self, host_ms: u64) -> u64 {
         host_ms.saturating_add_signed(-self.host_clock_offset_ms)
     }
 
-    /// [`Self::host_moment_here`] in unix seconds.
     pub(crate) fn host_moment_here_secs(&self, host_secs: u64) -> u64 {
         self.host_moment_here(host_secs.saturating_mul(1000)) / 1000
     }
@@ -732,8 +639,6 @@ impl WorkspaceStore {
         self.scope.is_full() && !self.view_only
     }
 
-    /// Whether the machine lets this device read everything and change
-    /// nothing.
     pub fn view_only(&self) -> bool {
         self.view_only
     }
@@ -751,7 +656,6 @@ impl WorkspaceStore {
         self.space_policy.as_ref().is_none_or(allowed)
     }
 
-    /// The space policy this workspace works under, when it is a member's.
     pub fn space_policy(&self) -> Option<&tcode_protocol::SpacePolicy> {
         self.space_policy.as_ref()
     }
@@ -776,7 +680,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// The name the host goes by wherever the window shows several.
     pub(crate) fn host_title(&self) -> gpui::SharedString {
         match self.host_key() {
             HostKey::Local => crate::tr!("hosts.this_computer").into_owned().into(),
@@ -812,9 +715,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// Hand this space's settings to the device's preferences, which the
-    /// next turn of the executor saves: the changes come from places that
-    /// hold no context.
     fn save_member_settings(&self) {
         if self.member_settings_unreadable {
             return;
@@ -987,7 +887,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// This host's thread `session_id`.
     pub(crate) fn thread_key(&self, session_id: &str) -> ThreadKey {
         ThreadKey {
             host: self.host_key(),
@@ -995,7 +894,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// `thread`'s session id, when it is one of this host's threads.
     pub(crate) fn session_of(&self, thread: ThreadKey) -> Option<String> {
         (thread.host == self.host_key()).then_some(thread.session_id)
     }
@@ -1007,8 +905,6 @@ impl WorkspaceStore {
             && host_name != title
         {
             *host_name = title.to_owned();
-            // The lists name their hosts: they are drawn again as for a
-            // change of the index.
             self.thread_list_revision += 1;
             cx.emit(StoreChange {
                 topic: TopicKind::Index,
@@ -1017,8 +913,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// What to call the attached machine: its group's label for it, else
-    /// its name.
     pub fn remote_host_name(&self) -> Option<&str> {
         match &self.attachment {
             WorkspaceAttachment::Local => None,
@@ -1026,7 +920,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// The host this store's pictures are read from.
     pub(crate) fn image_host(&self) -> images::ImageHost {
         self.image_host
     }
@@ -1081,10 +974,6 @@ impl WorkspaceStore {
         self.connection_state = state;
     }
 
-    /// The threads a message is still on its way to, with its text: what
-    /// the window opens and lists while the host does not have it. Other
-    /// writes naming a thread, such as the read receipt a phone leaves
-    /// behind when it is suspended, are not messages and lead nowhere.
     pub(crate) fn pending_sessions(&self) -> Vec<(String, String)> {
         let mut sessions = Vec::new();
         for (_, command) in self.host.pending_commands() {
@@ -1110,8 +999,6 @@ impl WorkspaceStore {
         sessions
     }
 
-    /// The messages sent to `session_id`'s thread that its timeline does
-    /// not hold yet: key, text, failure, and whether the host has it.
     pub(crate) fn delivery_messages_for(
         &self,
         session_id: Option<&str>,
@@ -1152,8 +1039,6 @@ impl WorkspaceStore {
                     .into_iter()
                     .filter_map(|entry| {
                         let text = message(&entry.command)?;
-                        // It stops showing once its thread's status queues it
-                        // or its log records it.
                         let thread = self.watched(Some(active), Part::Timeline, cx);
                         if let Some(thread) = thread {
                             thread.watch(Part::Status, cx);
@@ -1257,8 +1142,6 @@ impl WorkspaceStore {
         self.host.queued_outgoing()
     }
 
-    /// The workspace's baselines have arrived, and those of every open
-    /// thread.
     pub fn baseline_ready(&self) -> bool {
         self.baseline_ready_for(None)
             && self
@@ -1267,8 +1150,6 @@ impl WorkspaceStore {
                 .all(|id| self.baseline_ready_for(Some(id)))
     }
 
-    /// The workspace's baselines have arrived, and those of `session_id`'s
-    /// thread when there is one.
     pub fn baseline_ready_for(&self, session_id: Option<&str>) -> bool {
         self.baseline_topics.contains(&Topic::Scope)
             && self.baseline_topics.contains(&self.index_topic())
@@ -1284,7 +1165,6 @@ impl WorkspaceStore {
             })
     }
 
-    /// Cached content remains readable while a new baseline is replayed.
     pub fn threads_loading(&self) -> bool {
         !self.index_hydrated
             || !self.settings_hydrated
@@ -1293,8 +1173,6 @@ impl WorkspaceStore {
                 && self.index_replica.1.is_empty())
     }
 
-    /// Whether a conversation showing `session_id`, or no thread, is still
-    /// waiting for what it draws.
     pub fn chat_loading_for(&self, session_id: Option<&str>, cx: &App) -> bool {
         if !self.delivery_messages_for(session_id, cx).is_empty() {
             return false;
@@ -1324,8 +1202,6 @@ impl WorkspaceStore {
         images::HostImages::close(self.image_host, cx);
     }
 
-    /// Point the thread's conversation state at where its status says it
-    /// lives. A draft that became a thread takes its draft's state along.
     fn sync_conversation_ui(&mut self, session_id: &str) {
         let Some(thread) = self.threads.get(session_id) else {
             return;
@@ -1364,9 +1240,6 @@ impl WorkspaceStore {
         self.threads.get(session_id?)
     }
 
-    /// The thread's replica, read as a view depending on its `part`: what
-    /// changes there alone, as records stream in or a status is replaced,
-    /// draws such a view again without the store being notified.
     fn watched(&self, session_id: Option<&str>, part: Part, cx: &App) -> Option<&ThreadReplica> {
         let thread = self.thread(session_id)?;
         thread.watch(part, cx);
@@ -1387,7 +1260,6 @@ impl WorkspaceStore {
         self.watched(session_id, Part::Status, cx)?.git.as_ref()
     }
 
-    /// The conversation state of the thread's destination.
     fn thread_conversation_ui(&self, session_id: Option<&str>) -> Option<&ConversationUiState> {
         self.conversation_ui
             .get(self.thread(session_id)?.destination.as_ref()?)
@@ -1401,8 +1273,6 @@ impl WorkspaceStore {
         self.conversation_ui.get_mut(&destination)
     }
 
-    /// The thread's replica while a surface shows it; events for any other
-    /// thread are not this client's to apply.
     fn open_thread_mut(&mut self, session_id: &str) -> Option<&mut ThreadReplica> {
         self.threads
             .get_mut(session_id)
@@ -1528,8 +1398,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// Show the parent `session_id` left for, while that is visible. True
-    /// when the parent is on its way, so the pane it left need not empty.
     pub(crate) fn show_after_left(&mut self, session_id: &str, cx: &mut Context<Self>) -> bool {
         let Some(parent) = self
             .left_parents
@@ -1644,8 +1512,6 @@ impl WorkspaceStore {
             .count()
     }
 
-    /// Threads not working whose harness still runs background work, which
-    /// ending the host stops.
     pub fn background_sessions_count(&self) -> usize {
         self.index_summary
             .activity
@@ -1654,7 +1520,6 @@ impl WorkspaceStore {
             .count()
     }
 
-    /// The repository a bare pull request number refers to in this thread, when known.
     pub fn github_repository(&self, session_id: &str, cx: &App) -> Option<String> {
         self.watched(Some(session_id), Part::Status, cx)
             .filter(|thread| thread.open)?
@@ -1666,15 +1531,12 @@ impl WorkspaceStore {
             .clone()
     }
 
-    /// The thread's index entry.
     pub fn thread_meta(&self, session_id: &str) -> Option<&SessionMeta> {
         self.index_replica
             .0
             .get(*self.index_positions.get(session_id)?)
     }
 
-    /// The name the host's model list gives `model` among the models of the
-    /// thread's profile; `None` when the list has no such id.
     pub(crate) fn thread_model_name(&self, session_id: &str, model: &str) -> Option<String> {
         let meta = self.thread_meta(session_id)?;
         let profile_id = meta
@@ -1687,8 +1549,6 @@ impl WorkspaceStore {
             .map(|spec| spec.display_name)
     }
 
-    /// The thread `session_id` was forked from: its title, and its id while
-    /// it still exists.
     pub(crate) fn fork_source(&self, session_id: &str) -> Option<(String, Option<String>)> {
         let origin = self.thread_meta(session_id)?.fork_origin.as_ref()?;
         let source = self.thread_meta(&origin.thread_id);
@@ -1725,13 +1585,10 @@ impl WorkspaceStore {
         threads
     }
 
-    /// The thread's links as its index entry carries them.
     pub fn pull_requests(
         &self,
         session_id: &str,
     ) -> &[tcode_core::pull_request::ThreadPullRequestLink] {
-        // A member whose space keeps the remote out of reach works with no
-        // pull request: reading one goes through the machine's credentials.
         if !self.space_reaches(|policy| policy.git_remote) {
             return &[];
         }
@@ -1739,7 +1596,6 @@ impl WorkspaceStore {
             .map_or(&[], |meta| meta.pull_requests.as_slice())
     }
 
-    /// The pull request the thread has open, read inside its Pull requests tab or page.
     pub fn open_pull_request(
         &self,
         session_id: &str,
@@ -1747,8 +1603,6 @@ impl WorkspaceStore {
         self.open_pull_requests.get(session_id)
     }
 
-    /// A pull request the thread no longer shows, unlinked or out of its stack, is not read
-    /// on through it: its view closes back to the list.
     fn close_unshown_pull_requests(&mut self) {
         let open = std::mem::take(&mut self.open_pull_requests);
         self.open_pull_requests = open
@@ -1784,7 +1638,6 @@ impl WorkspaceStore {
             .find_map(|(destination, ui)| (destination.preference_key() == key).then_some(ui))
     }
 
-    /// Whether the conversation `key` names has its right panel open.
     pub(crate) fn right_panel_open_for_key(&self, key: &str) -> bool {
         self.conversation_ui_by_key(key)
             .is_some_and(|ui| ui.right_panel_open)
@@ -1822,7 +1675,6 @@ impl WorkspaceStore {
         self.settings_replica.clone()
     }
 
-    /// The settings replica, borrowed, for a read that runs every frame.
     pub(crate) fn settings_ref(&self) -> &Settings {
         &self.settings_replica
     }
@@ -1835,8 +1687,6 @@ impl WorkspaceStore {
         self.index_summary.title_generating.contains(session_id)
     }
 
-    /// The fingerprint of what the host's index carries of what is held
-    /// here, which leaves out the threads read by page and by family.
     fn cached_index_fingerprint(&self) -> Option<String> {
         if !self.index_hydrated {
             return None;
@@ -1859,8 +1709,6 @@ impl WorkspaceStore {
         tcode_protocol::index_fingerprint(&summary, &sessions, &self.index_replica.1).ok()
     }
 
-    /// Take the host's summary of its index, keeping what was last said of
-    /// the threads held from outside it.
     fn apply_index_summary(&mut self, summary: &IndexSummary, cx: &mut Context<Self>) {
         let old = std::mem::replace(&mut self.index_summary, summary.clone());
         for (id, activity) in old.activity {
@@ -1951,18 +1799,14 @@ impl WorkspaceStore {
             .unwrap_or_default()
     }
 
-    /// Whether the Index baseline has arrived, including an empty Index.
     pub fn index_hydrated(&self) -> bool {
         self.index_hydrated
     }
 
-    /// Whether [`WorkspaceStore::settings`] reflects the host yet.
     pub fn settings_hydrated(&self) -> bool {
         self.settings_hydrated
     }
 
-    /// Whether this client can hand a produced file to the platform (a browser
-    /// download, a share sheet).
     pub fn supports_artifact_delivery(&self) -> bool {
         self.client_host
             .as_ref()
@@ -1976,13 +1820,10 @@ impl WorkspaceStore {
         }
     }
 
-    /// Open a *client-local* path in the user's editor. `None` when this client
-    /// has no editor integration at all.
     pub fn open_in_editor(&self, path: &std::path::Path) -> Option<Result<(), String>> {
         self.client_host.as_ref()?.open_in_editor(path)
     }
 
-    /// How an attachment from this client would reach the machine right now.
     pub fn attachment_link(&self) -> crate::attachments::TransferLink {
         use crate::attachments::TransferLink;
         if !self.is_remote() {
@@ -2010,8 +1851,6 @@ impl WorkspaceStore {
         self.settings_replica.shorten_long_commands
     }
 
-    /// The `0xRRGGBB` color `meta`'s harness glyph is drawn in on its
-    /// sidebar row.
     pub fn provider_color(&self, meta: &SessionMeta) -> u32 {
         self.settings_replica
             .provider_color(&meta.provider_color_key())
@@ -2054,10 +1893,6 @@ impl WorkspaceStore {
         visible
     }
 
-    /// What orders and dates `meta` in the threads view besides the meta
-    /// itself: a thread that waits on the user leads the unread ones, those
-    /// lead the working ones, and the idle ones follow. A working thread is
-    /// not unread yet, as its row shows.
     pub fn standing(&self, meta: &SessionMeta) -> tcode_core::thread_sort::Standing {
         use tcode_core::thread_sort::Attention;
         let id = meta.id.as_str();
@@ -2082,7 +1917,6 @@ impl WorkspaceStore {
         self.index_replica.1.iter().find(|project| project.id == id)
     }
 
-    /// The project a new thread was last started in.
     pub fn last_project_id(&self) -> Option<&str> {
         self.settings_replica.last_project_id.as_deref()
     }
@@ -2103,8 +1937,6 @@ impl WorkspaceStore {
             .any(|id| id == project_id)
     }
 
-    /// The threads-list row of `session_id`: the thread itself, or for an
-    /// agent, the lead it was reached from.
     pub fn roster_row(&self, session_id: &str) -> String {
         let mut id = session_id.to_owned();
         for _ in 0..self.index_replica.0.len() {
@@ -2126,7 +1958,6 @@ impl WorkspaceStore {
             .is_some_and(|activity| activity.working)
     }
 
-    /// Whether the host refuses to settle the thread now.
     pub fn settle_blocked_for(&self, session_id: &str) -> bool {
         self.index_summary
             .activity
@@ -2141,7 +1972,6 @@ impl WorkspaceStore {
             .is_some_and(|activity| activity.failed)
     }
 
-    /// A dispatched agent's execution and delivery, as its host reports them.
     pub fn agent_status(&self, session_id: &str) -> Option<tcode_protocol::AgentStatus> {
         self.index_summary
             .activity
@@ -2149,13 +1979,10 @@ impl WorkspaceStore {
             .and_then(|activity| activity.agent)
     }
 
-    /// What a thread is doing and what keeps it going, as its host reports
-    /// them.
     pub fn activity(&self, session_id: &str) -> Option<&tcode_protocol::SessionActivity> {
         self.index_summary.activity.get(session_id)
     }
 
-    /// What a thread's running turn last started, as its host reports it.
     pub fn latest_activity(&self, session_id: &str) -> Option<tcode_core::session::LatestActivity> {
         self.index_summary
             .activity
@@ -2184,8 +2011,6 @@ impl WorkspaceStore {
             .is_some_and(|activity| activity.unread)
     }
 
-    /// The harness's own subagents waiting on the user through
-    /// `session_id`, as its index activity says.
     pub fn asking(&self, session_id: &str) -> &[tcode_protocol::SubagentAsking] {
         self.index_summary
             .activity
@@ -2223,14 +2048,11 @@ impl WorkspaceStore {
         }
     }
 
-    /// The stable key of `session_id`'s preview: a project draft's belongs
-    /// to its project, whichever draft thread stands for it.
     pub(crate) fn preview_key_for(&self, session_id: &str, cx: &App) -> Option<String> {
         self.thread_status(Some(session_id), cx)
             .map(|status| Self::destination(status).preference_key())
     }
 
-    /// Whether a preview keyed `key` still has a thread to belong to.
     pub(crate) fn preview_key_live(&self, key: &str) -> bool {
         self.thread_meta(key).is_some()
             || self.threads.values().any(|thread| {
@@ -2303,9 +2125,6 @@ impl WorkspaceStore {
         )
     }
 
-    /// The folders inside a *host* directory, for Add Project's picker. The
-    /// path is the host's to resolve (`~` included); its refusal is returned in
-    /// its own words.
     pub fn browse_directories(
         &self,
         path: String,
@@ -2353,8 +2172,6 @@ impl WorkspaceStore {
         self.import_statuses.remove(project_id);
     }
 
-    /// The latest host-published status for a project, or `None` while the
-    /// snapshot is still in flight or no run has ever started.
     pub fn external_import_status(&self, project_id: &str) -> Option<&ExternalImportStatus> {
         self.import_statuses.get(project_id)?.as_ref()
     }
@@ -2402,9 +2219,6 @@ impl WorkspaceStore {
         })
     }
 
-    /// Ask the host to render a stored thread into transferable bytes. Nothing
-    /// is written anywhere: the host owns rendering and its store-flush barrier,
-    /// this client owns where the artifact goes.
     pub fn render_thread_export(
         &self,
         session_id: String,
@@ -2432,7 +2246,6 @@ impl WorkspaceStore {
         })
     }
 
-    /// The whole output of an item whose history record carried a preview.
     pub fn read_item_output(
         &self,
         session_id: String,
@@ -2490,8 +2303,6 @@ impl WorkspaceStore {
         )
     }
 
-    /// Follow, or stop following, the hosting state of the machine this
-    /// store shows: it arrives as [`tcode_protocol::HostingState`] events.
     pub(crate) fn follow_hosting(&self, follow: bool) {
         let subscription = Subscription {
             known_index: None,
@@ -2531,7 +2342,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// The host's move of an older build's threads, while one runs.
     pub(crate) fn storage_migration(&self) -> Option<&StorageMigration> {
         self.storage_migration.as_ref()
     }
@@ -2565,12 +2375,10 @@ impl WorkspaceStore {
         &self.disk_usage
     }
 
-    /// Ask the host to measure its disk usage again.
     pub(crate) fn measure_disk_usage(&mut self) {
         self.dispatch(Command::MeasureDiskUsage);
     }
 
-    /// The latest `tcode_control` writes across every thread, newest first.
     pub fn native_mcp_servers(
         &self,
         profile_id: String,
@@ -2618,9 +2426,6 @@ impl WorkspaceStore {
         )
     }
 
-    /// One read of a linked pull request, its answer taken out by `answer`, such as
-    /// [`tcode_protocol::PullRequestReadResponse::files`]. An answer of another kind than the
-    /// read asks is a protocol error.
     pub fn read_pull_request<T: 'static>(
         &self,
         session_id: String,
@@ -2824,7 +2629,6 @@ impl Drop for WorkspaceStore {
 }
 
 impl EventEmitter<RuntimeEvent> for WorkspaceStore {}
-/// What the host answered a pull request read or write with, when it is not the kind asked.
 pub(crate) fn unexpected_pull_request_response() -> ProtocolError {
     ProtocolError {
         code: "invalid_pull_request_response".into(),

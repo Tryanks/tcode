@@ -8,7 +8,6 @@ use std::sync::atomic::AtomicBool;
 
 use super::*;
 
-/// A data dir that is removed when the test ends.
 struct DataDir(PathBuf);
 
 impl DataDir {
@@ -337,8 +336,6 @@ fn first_start_migrates_the_json_index_and_every_log_byte_for_byte() {
     store.open().unwrap();
     assert_fixture_migrated(&store, dir.path());
 
-    // Appending to a log that lost its final newline terminates that line
-    // first, as appending to the file did.
     store
         .append_event(
             "mixed",
@@ -370,7 +367,6 @@ fn first_start_migrates_the_json_index_and_every_log_byte_for_byte() {
 #[test]
 fn legacy_bare_array_index_migrates_with_one_derived_project_per_root() {
     let dir = DataDir::new();
-    // Old-format file: a bare JSON array with no project_id fields.
     let legacy = serde_json::json!([
         {
             "id": "s1", "title": "One", "provider": "claude_code",
@@ -388,7 +384,6 @@ fn legacy_bare_array_index_migrates_with_one_derived_project_per_root() {
     fs::write(dir.path().join("sessions.json"), legacy.to_string()).unwrap();
 
     let file = dir.migrated().read_file().unwrap();
-    // Two distinct roots -> two derived projects, deduped by root.
     assert_eq!(file.projects.len(), 2);
     let alpha = file
         .projects
@@ -407,7 +402,6 @@ fn legacy_bare_array_index_migrates_with_one_derived_project_per_root() {
     assert_eq!(project_of("s1"), Some(alpha.id.clone()));
     assert_eq!(project_of("s2"), project_of("s1"));
     assert_ne!(project_of("s3"), project_of("s1"));
-    // Newest first.
     assert_eq!(
         dir.store()
             .load_index()
@@ -446,7 +440,6 @@ fn archive_list(names: &[&str]) -> Vec<u8> {
 
 #[test]
 fn a_start_after_an_interrupted_migration_discards_the_staging_files_and_starts_over() {
-    // Killed while building: a torn staging file and WAL, no final database.
     let dir = DataDir::new();
     write_legacy_fixture(dir.path());
     fs::write(dir.path().join("tcode.db.migrating"), b"partial").unwrap();
@@ -498,7 +491,6 @@ fn snapshot(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
 fn a_cancelled_migration_changes_no_source_and_the_next_one_completes() {
     let dir = DataDir::new();
     write_legacy_fixture(dir.path());
-    // Longer than one chunk, so a cancel can land inside a log.
     let bulk_line = format!(
         "{{\"ts\":1,\"event\":{{\"type\":\"turn_started\",\"turn_id\":\"{}\"}}}}\n",
         "x".repeat(4000)
@@ -509,7 +501,6 @@ fn a_cancelled_migration_changes_no_source_and_the_next_one_completes() {
     let store = dir.store();
     assert!(store.needs_migration().unwrap());
     let mut sources = snapshot(dir.path());
-    // Owned for the whole start, and kept from the first check.
     sources.remove(LOCK_FILE);
 
     type Stop = fn(&MigrationProgress) -> bool;
@@ -624,7 +615,6 @@ fn a_start_after_an_interrupted_archival_finishes_it_and_loses_no_source() {
         fs::read(dir.path().join("orphan.jsonl")).unwrap(),
         ORPHAN_LOG
     );
-    // Removed with the archived sources once the database opened.
     assert!(!dir.path().join(LEGACY_DIR_NAME).exists());
     assert_eq!(store.read_event_log("mixed").unwrap(), MIXED_LOG);
 }
@@ -682,11 +672,9 @@ fn session_index_upserts_orders_and_removes_only_the_selected_session() {
 
     let index = store.load_index().unwrap();
     assert_eq!(index.len(), 2);
-    // newest first
     assert_eq!(index[0].id, b.id);
     assert_eq!(index[1].id, a.id);
 
-    // upsert replaces
     let mut a2 = a.clone();
     a2.title = "renamed".into();
     store.upsert_meta(&a2).unwrap();
@@ -808,7 +796,6 @@ fn command_cache_is_kept_per_native_home_and_acp_agent() {
     store.save_commands(&default_home, &native).unwrap();
     store.save_commands(&agent, &acp).unwrap();
 
-    // Reopen the store to prove the values come from disk, not memory.
     let reopened = SessionStore::open_at(root.clone()).unwrap();
     assert_eq!(reopened.load_commands(&default_home), native);
     assert!(reopened.load_commands(&shadow_home).is_empty());
@@ -836,7 +823,6 @@ fn command_cache_is_kept_per_native_home_and_acp_agent() {
 struct Child {
     process: std::process::Child,
     stdout: BufReader<std::process::ChildStdout>,
-    /// Each phase by its `Debug` name.
     phases: Vec<String>,
     report: String,
 }
@@ -864,10 +850,8 @@ impl Child {
             .unwrap()
     }
 
-    /// Wait for the child to say whether it owns the data dir.
     fn report(mut process: std::process::Child) -> Self {
         let mut stdout = BufReader::new(process.stdout.take().unwrap());
-        // libtest prints the test's name on the same line first.
         let mut line = String::new();
         let mut phases = Vec::new();
         let report = loop {
@@ -891,7 +875,6 @@ impl Child {
         }
     }
 
-    /// Close the child's stdin, which makes it close the store and exit.
     fn release(mut self) {
         drop(self.process.stdin.take());
         std::io::copy(&mut self.stdout, &mut std::io::sink()).unwrap();
@@ -985,8 +968,6 @@ fn two_simultaneous_first_launches_migrate_once() {
     assert_fixture_migrated(&store, dir.path());
 }
 
-/// Every file, directory and link under `root` by relative path: a file's
-/// bytes, a link's target, or `<dir>`.
 pub(super) fn tree(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
     fn walk(root: &Path, dir: &Path, out: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>) {
         for entry in fs::read_dir(dir).unwrap() {
@@ -1009,7 +990,6 @@ pub(super) fn tree(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> 
     out
 }
 
-/// An older build's data dir with every kind of entry it can hold.
 pub(super) fn write_older_data_dir(previous: &Path) {
     fs::create_dir_all(previous.join("attachments/session-1")).unwrap();
     fs::create_dir_all(previous.join("project-icons")).unwrap();
@@ -1039,7 +1019,6 @@ fn a_start_moves_an_older_data_dir_in_then_migrates_it_and_leaves_nothing_behind
     let root = home.path().join(".tcode");
     write_older_data_dir(&previous);
     write_legacy_fixture(&previous);
-    // Orchestrate's worktrees already live under ~/.tcode.
     fs::create_dir_all(root.join("worktrees/thread-1")).unwrap();
     fs::write(root.join("worktrees/thread-1/README"), b"checkout").unwrap();
     let mut expected = tree(&previous);
@@ -1067,7 +1046,6 @@ fn a_start_moves_an_older_data_dir_in_then_migrates_it_and_leaves_nothing_behind
 
     assert!(!previous.exists(), "the older data dir is left behind");
     let mut after = tree(&root);
-    // The store's own files, `tcode.db` among them.
     after.retain(|path, _| {
         path != Path::new(LOCK_FILE) && !path.to_string_lossy().starts_with(DB_FILE)
     });
@@ -1087,7 +1065,6 @@ const SNAPSHOT_LOG: &[u8] = b"{\"ts\":1,\"event\":{\"type\":\"turn_started\",\"t
 {\"author\":{\"device_id\":\"phone\",\"name\":\"Alice\"},\"ts\":6,\"event\":{\"type\":\"turn_changes_updated\",\"turn_id\":\"t2\",\"changes\":[{\"path\":\"g\",\"kind\":\"create\",\"diff\":\"+d\\n\"}],\"completeness\":\"exact\"}}\n\
 {\"ts\":7,\"event\":{\"type\":\"turn_changes_updated\",\"turn_id\":\"t2\",\"changes\":[{\"path\":\"g\",\"kind\":\"create\",\"diff\":\"+e\\n\"}],\"completeness\":\"exact\"}}\n";
 
-/// Run the compaction pass over one thread to its end.
 fn compact(store: &SessionStore, id: &str) -> Compaction {
     let mut plan = store.plan_compaction(id).unwrap();
     loop {
@@ -1383,8 +1360,6 @@ fn item_rows_recorded_before_canonical_items_are_read() {
     crate::export::render_thread(&store, &meta, tcode_protocol::ThreadExportFormat::Jsonl).unwrap();
 }
 
-/// Every row of `id` as the store reads it: its position and canonical bytes,
-/// and how many named a blob that is missing.
 fn decoded_rows(store: &SessionStore, id: &str) -> (Vec<(u64, Vec<u8>)>, usize) {
     store
         .run("read rows", |st| {
@@ -1424,7 +1399,6 @@ fn fold_rows<'a>(rows: impl IntoIterator<Item = &'a [u8]>) -> tcode_core::sessio
     fold
 }
 
-/// Bytes standing in for an image: deterministic, and different per seed.
 fn image_bytes(seed: u32, len: usize) -> Vec<u8> {
     let mut state = seed.wrapping_mul(2_654_435_761) | 1;
     (0..len)
@@ -1509,8 +1483,6 @@ fn stream_log(turns: usize) -> Vec<u8> {
     log.into_bytes()
 }
 
-/// A data dir as an older build leaves it: `tcode.db` at `user_version` 1
-/// holding `logs`, each thread with a session.
 fn older_data_dir(logs: &[(&str, Vec<u8>)]) -> DataDir {
     let dir = DataDir::new();
     let db = db::Db::open(&dir.path().join(DB_FILE), Some(db::V1_SCHEMA)).unwrap();
@@ -1592,8 +1564,6 @@ fn storage_pass(store: &SessionStore, limit: usize) -> usize {
             }
         }
     }
-    // A blob's age is its file's modification time; like the host's grace
-    // period, this cutoff keeps every blob the test has just written.
     for step in store
         .prepare_sweep(std::time::SystemTime::UNIX_EPOCH)
         .unwrap()
@@ -1605,9 +1575,6 @@ fn storage_pass(store: &SessionStore, limit: usize) -> usize {
     committed.get()
 }
 
-/// What a client and a model can see of a thread: its records, folded and
-/// as each history window holds them, where each entry is anchored, and the
-/// entries search holds for it.
 #[derive(Debug, PartialEq)]
 struct Observed {
     fold: tcode_core::session::Timeline,
@@ -1628,7 +1595,6 @@ fn observe(store: &SessionStore, id: &str) -> Observed {
         usize::MAX,
         |record| std::borrow::Cow::Borrowed(record),
         |position, record| {
-            // What compaction changes; the folds above cover it.
             if !matches!(
                 record.event,
                 AgentEvent::Delta { .. } | AgentEvent::TurnChangesUpdated { .. }
@@ -1650,12 +1616,6 @@ fn observe(store: &SessionStore, id: &str) -> Observed {
     }
 }
 
-/// An older build's store turns over on the first open, and its rows move
-/// in the background while every read sees the same thread: rows read back
-/// byte for byte, from the older file or from this one, except what the
-/// move drops — superseded deltas (the one that created an entry emptied)
-/// and superseded snapshots' diffs. Images leave the rows for one file each
-/// and come back exactly. The older file is gone at the end.
 #[test]
 fn an_older_store_moves_in_the_background_and_every_thread_reads_back_the_same() {
     let logs = [

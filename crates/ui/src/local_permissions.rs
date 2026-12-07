@@ -29,7 +29,6 @@ use crate::widgets::button::{Button, ButtonVariants as _};
 /// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long a part drawn here takes to cross-fade to another of its states.
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const KINDS: [PermissionKind; 2] = [
@@ -39,14 +38,10 @@ const KINDS: [PermissionKind; 2] = [
 
 pub(crate) struct LocalPermissions {
     store: Entity<WorkspaceStore>,
-    /// Last-known TCC snapshot, refreshed on window activation and on every
-    /// explicit Grant / Recheck.
     status: PermissionStatus,
     /// A fresh Screen Recording grant only takes effect after tcode relaunches;
     /// this drives the restart banner.
     restart_hint: bool,
-    /// A temporary continuity marker exists for an in-flight Screen Recording
-    /// request. Cleared when the app becomes active without a grant.
     marker_pending: bool,
     /// Separates the initial native TCC request from the explicit fallback that
     /// opens System Settings when macOS will no longer show its prompt.
@@ -70,9 +65,6 @@ impl LocalPermissions {
         });
         Self {
             store,
-            // Refresh once as the component mounts. When the page was opened by
-            // a post-grant relaunch this is the automatic recheck that surfaces
-            // the new status immediately.
             status: permissions::check(),
             restart_hint: false,
             marker_pending: false,
@@ -116,8 +108,6 @@ impl LocalPermissions {
             });
             self.marker_pending = false;
         }
-        // A Screen Recording grant that flips on still needs a restart to take
-        // effect for the running process, so surface the relaunch affordance.
         if fresh.screen_recording && !self.status.screen_recording {
             self.restart_hint = true;
         }
@@ -125,8 +115,6 @@ impl LocalPermissions {
         cx.notify();
     }
 
-    /// Relaunch once the host has written the marker the next instance
-    /// reopens from; a marker it could not write stops the relaunch.
     fn relaunch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session_id = crate::shell::current_thread(cx)
             .and_then(|thread| self.store.read(cx).session_of(thread));
@@ -157,8 +145,6 @@ impl LocalPermissions {
 
     fn relaunch_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(error) = relaunch_app() {
-            // No instance starts to read the marker; one a grant in flight
-            // wrote stays for that grant.
             if !self.marker_pending {
                 self.store
                     .update(cx, |store, _cx| store.clear_relaunch_marker());
@@ -172,8 +158,6 @@ impl LocalPermissions {
             );
             return;
         }
-        // Quit through the app's existing quit action; the fresh instance
-        // consumes the marker on launch.
         window.dispatch_action(Box::new(Quit), cx);
     }
 
@@ -203,8 +187,6 @@ impl LocalPermissions {
                 "perm-recheck-screen-recording",
             ),
         };
-        // The chip cross-fades to its new state, and the buttons that ask for
-        // a grant fade away once it is given.
         let chip = crate::motion::cross_fade(
             (gpui::ElementId::from(grant_id), "chip"),
             granted,
@@ -260,7 +242,6 @@ impl LocalPermissions {
                 ),
             );
         }
-        // No reset affordance: the grant lives in the OS, not in settings.json.
         crate::material::group_row(cx)
             .child(
                 v_flex()

@@ -48,7 +48,6 @@ fn real_git_checkouts_resolve_the_gh_default_remote() {
         .owner,
         "sample"
     );
-    // gh honours the mark over its ranking of remote names, whatever else the checkout has.
     git(&["config", "--unset", "remote.upstream.gh-resolved"]);
     git(&["config", "remote.origin.gh-resolved", "base"]);
     assert_eq!(

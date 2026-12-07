@@ -22,7 +22,6 @@ use tcode_protocol::terminal::{
 
 use crate::TermSnapshot;
 
-/// Interns cell styles into one table per wire message.
 #[derive(Debug)]
 pub struct Projector {
     styles: Vec<TerminalStyle>,
@@ -40,7 +39,6 @@ impl Default for Projector {
 }
 
 impl Projector {
-    /// Project one visible row.
     pub fn visible_row(&mut self, snapshot: &TermSnapshot, row: usize) -> TerminalRow {
         match snapshot.visible_rows.get(row) {
             Some(row) => self.row(snapshot, row),
@@ -48,7 +46,6 @@ impl Projector {
         }
     }
 
-    /// Project one retained scrollback row (oldest first).
     pub fn history_row(&mut self, snapshot: &TermSnapshot, row: usize) -> TerminalRow {
         match snapshot.history_rows.get(row) {
             Some(row) => self.row(snapshot, row),
@@ -56,7 +53,6 @@ impl Projector {
         }
     }
 
-    /// Project every retained scrollback row carried by `snapshot`.
     pub fn history(&mut self, snapshot: &TermSnapshot) -> Vec<TerminalRow> {
         (0..snapshot.history_rows.len())
             .map(|row| self.history_row(snapshot, row))
@@ -80,7 +76,6 @@ impl Projector {
         for square in row.inner.iter().take(snapshot.cols) {
             cells.push(self.cell(snapshot, square));
         }
-        // Trailing defaults are implied; a reader pads back to `cols`.
         while cells
             .last()
             .is_some_and(|cell| *cell == TerminalCell::default())
@@ -97,8 +92,6 @@ impl Projector {
             width: match square.wide() {
                 Wide::Wide => CellWidth::Wide,
                 Wide::Spacer => CellWidth::Spacer,
-                // A leading spacer is end-of-line padding, not half of a wide
-                // character: it paints and hit-tests as an ordinary blank.
                 Wide::Narrow | Wide::LeadingSpacer => CellWidth::Narrow,
             },
             style,
@@ -353,8 +346,6 @@ mod tests {
             row.cells[3].link.as_ref().map(|link| link.uri.as_str()),
             Some("https://example.com/target")
         );
-        // Trailing blanks are implied rather than transmitted, so the row ends
-        // at the last written cell.
         assert_eq!(row.cells.len(), 7);
         assert_eq!(row.cells[6].text, "k");
     }

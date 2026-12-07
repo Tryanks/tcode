@@ -350,7 +350,6 @@ async fn connection_loop(
             attempt: backoff.attempt(),
             reason,
         });
-        // Each attempt has its own event queue, including foreground wakeups.
         let (tx, events) = async_channel::unbounded();
         let wake_tx = tx.clone();
         let _online = Listener::new(window().as_ref(), "online", move |_| {
@@ -472,39 +471,35 @@ async fn connection_loop(
                         immediate = true;
                         break;
                     }
-                    Input::Event(Event::Timeout) if ready => {
-                        match heartbeat.tick(now_ms()) {
-                            Tick::Wait(ms) => timer = Some(Timer::new(ms as i32, tx.clone())),
-                            Tick::Ping => {
-                                // ID zero is reserved for transport probes; HostLink starts at one.
-                                let ping = tcode_protocol::ClientMessage {
-                                    principal: None,
-                                    key: None,
-                                    id: 0,
-                                    payload: tcode_protocol::ClientPayload::Query(
-                                        tcode_protocol::Query::Ping,
-                                    ),
-                                };
-                                if socket
-                                    .send(
-                                        &serde_json::to_string(&ping)
-                                            .expect("heartbeat serialization"),
-                                    )
-                                    .is_err()
-                                {
-                                    break;
-                                }
-                                timer = Some(Timer::new(
-                                    tcode_client::heartbeat::LIVENESS_REPLY_MS as i32,
-                                    tx.clone(),
-                                ));
-                            }
-                            Tick::Lost => {
-                                reason = Some(ConnectionFailure::Timeout);
+                    Input::Event(Event::Timeout) if ready => match heartbeat.tick(now_ms()) {
+                        Tick::Wait(ms) => timer = Some(Timer::new(ms as i32, tx.clone())),
+                        Tick::Ping => {
+                            let ping = tcode_protocol::ClientMessage {
+                                principal: None,
+                                key: None,
+                                id: 0,
+                                payload: tcode_protocol::ClientPayload::Query(
+                                    tcode_protocol::Query::Ping,
+                                ),
+                            };
+                            if socket
+                                .send(
+                                    &serde_json::to_string(&ping).expect("heartbeat serialization"),
+                                )
+                                .is_err()
+                            {
                                 break;
                             }
+                            timer = Some(Timer::new(
+                                tcode_client::heartbeat::LIVENESS_REPLY_MS as i32,
+                                tx.clone(),
+                            ));
                         }
-                    }
+                        Tick::Lost => {
+                            reason = Some(ConnectionFailure::Timeout);
+                            break;
+                        }
+                    },
                     Input::Event(Event::Timeout) => {
                         reason = Some(ConnectionFailure::Timeout);
                         break;

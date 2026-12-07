@@ -17,7 +17,6 @@ pub enum CredentialError {
     Disabled,
     CliMissing,
     NotSignedIn,
-    /// gh failed when asked for its login, in its own words.
     CliFailed(String),
     HostMismatch,
     /// The token Tcode saved could not be read.
@@ -91,13 +90,11 @@ pub struct Credentials {
     store: SettingsStore,
     environment: BTreeMap<String, String>,
     hosts: RwLock<BTreeMap<String, HostSettings>>,
-    /// The hosts gh last said it is signed in to.
     signed_in: RwLock<Vec<String>>,
     cache: Mutex<HashMap<(String, Option<String>), Cached>>,
 }
 
 impl Credentials {
-    /// The host's launch environment also supplies PATH for gh (including GUI shell repair).
     pub fn new(
         store: SettingsStore,
         environment: impl IntoIterator<Item = (String, String)>,
@@ -111,7 +108,6 @@ impl Credentials {
         })
     }
 
-    /// The GitHub hosts among `hosts` are the ones read.
     pub fn configure(&self, hosts: BTreeMap<String, HostSettings>) {
         *self.hosts.write().unwrap() = hosts
             .into_iter()
@@ -119,12 +115,10 @@ impl Credentials {
             .collect();
     }
 
-    /// A variable of the launch environment gh runs with.
     pub(super) fn environment(&self, key: &str) -> Option<&str> {
         self.environment.get(key).map(String::as_str)
     }
 
-    /// The GitHub hosts besides github.com that settings, gh's logins or `GH_HOST` name.
     pub(super) fn known(&self) -> Vec<String> {
         let mut known: Vec<String> = self.hosts.read().unwrap().keys().cloned().collect();
         known.extend(self.signed_in.read().unwrap().iter().cloned());
@@ -177,7 +171,6 @@ impl Credentials {
             ));
         }
         let key = (host.clone(), choice.account.clone());
-        // Holding the lock coalesces keyring lookups; no HTTP runs under this lock.
         let mut cache = self.cache.lock().unwrap();
         cache.retain(|_, value| value.expires > Instant::now());
         if let Some(cached) = cache.get(&key) {
@@ -211,7 +204,6 @@ impl Credentials {
         value
     }
 
-    /// Records that the host answered (`true`) or refused a request sent with `credential`.
     pub(super) fn record(&self, credential: &Credential, accepted: bool) {
         crate::forge::account::record(
             &self.store,
@@ -328,7 +320,6 @@ impl Credentials {
 
     /// Discovery is safe to replicate: login names and source only, never a token or fingerprint.
     pub fn discover(&self) -> BTreeMap<String, HostStatus> {
-        // Signed out, gh still answers `{"hosts":{}}` (gh 2.103).
         let gh = self
             .run_gh(&["auth", "status", "--json", "hosts"])
             .map_err(CredentialError::from)
@@ -393,7 +384,6 @@ impl Credentials {
                     })
                     .collect();
                 let read = self.get(&host);
-                // Without a login of its own, gh failing to list them leaves it unknown.
                 let failed = match &read {
                     Err(CredentialError::CliFailed(said)) => Some(HostProblem::CliFailed {
                         tool: "gh".into(),
@@ -415,7 +405,6 @@ impl Credentials {
                     })
                     .unwrap_or_default();
                 let source = credential.map(|credential| credential.source);
-                // gh's login is the account chosen, else the one gh has active.
                 let login = match &source {
                     Some(CredentialSource::Cli { .. }) => choice.account.clone().or_else(|| {
                         logins.into_iter().flatten().find_map(|login| {

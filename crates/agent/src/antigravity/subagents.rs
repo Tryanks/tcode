@@ -33,7 +33,6 @@ use crate::{AgentEvent, Attachment, ItemContent, ItemStatus, ThreadItem, ToolFam
 
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 
-/// Metadata extracted from a parent `invoke_subagent` ACP tool call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SpawnedSubagent {
     pub(super) tool_call_id: String,
@@ -43,7 +42,6 @@ pub(super) struct SpawnedSubagent {
     pub(super) model: Option<String>,
 }
 
-/// Concrete child identity returned in `invoke_subagent`'s completion update.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SpawnAck {
     pub(super) conversation_id: String,
@@ -53,14 +51,13 @@ pub(super) struct SpawnAck {
 /// Control messages sent from `Antigravity` callbacks to its background
 /// watcher task.
 pub(super) enum WatcherCommand {
-    /// A new `invoke_subagent` call was observed on the ACP wire.
     Spawned(SpawnedSubagent),
-    /// The `invoke_subagent` completion update reported the child's exact id
-    /// and workspace path.
-    SpawnBound { tool_call_id: String, ack: SpawnAck },
+    SpawnBound {
+        tool_call_id: String,
+        ack: SpawnAck,
+    },
     /// An `invoke_subagent` call failed before matching a child file.
     SpawnFailed(String),
-    /// A parent `send_message` call targeted `recipient` (possibly a subagent).
     MessageSent {
         recipient: String,
         message: Option<String>,
@@ -69,11 +66,7 @@ pub(super) enum WatcherCommand {
     /// interrupted proactive turn so any late step does not bleed into the
     /// next turn).
     SyncSeen,
-    /// Wake the watcher immediately (e.g. `manage_subagents` killed a child or
-    /// a proactive `usage_update` arrived).
     Wake,
-    /// The session is closing: settle any still-running subagents as
-    /// interrupted, flush pending output, and stop.
     Close,
 }
 
@@ -84,8 +77,6 @@ pub(super) enum WatcherCommand {
 pub(super) struct ProactiveTracker {
     pub(super) active: Option<ActiveProactive>,
     pub(super) seen: Option<i64>,
-    /// Whether a subagent of the session runs, as the watcher last found;
-    /// the parent says nothing while one works ([`super::watchdog`]).
     pub(super) subagents_running: bool,
     /// Tool calls that stayed pending/in-progress after a completed turn
     /// (e.g. `IsDaemon: true` commands or `schedule` timers).
@@ -122,7 +113,6 @@ impl ProactiveTracker {
         events
     }
 
-    /// Settle a previously backgrounded tool once its terminal update arrives.
     pub(super) fn settle_backgrounded_tool(&mut self, item_id: &str) -> Option<AgentEvent> {
         self.backgrounded_tools
             .remove(item_id)
@@ -196,8 +186,6 @@ struct SpawnAckPayload {
     workspace_uris: Vec<String>,
 }
 
-/// Extract the spawned child's `conversationId` and workspace path from an
-/// `invoke_subagent` completion update (ACP `content` / `raw_output`).
 pub(super) fn parse_spawn_ack(
     content: Option<&[acp::ToolCallContent]>,
     raw_output: Option<&Value>,
@@ -264,7 +252,6 @@ fn first_workspace_dir(uris: &[String]) -> Option<PathBuf> {
     })
 }
 
-/// Extract `(recipient, message)` from a parent `send_message` ACP tool call.
 pub(super) fn parse_send_message(call: &acp::ToolCall) -> Option<(String, Option<String>)> {
     if call.title != "Run send_message" {
         return None;
@@ -287,13 +274,10 @@ pub(super) fn parse_send_message_input(raw_input: &Value) -> Option<(String, Opt
     Some((recipient, message))
 }
 
-/// Whether `call` is a parent `manage_subagents` call (e.g. kill).
 pub(super) fn is_manage_subagents(call: &acp::ToolCall) -> bool {
     call.title == "Run manage_subagents"
 }
 
-/// Initial canonical `Subagent` item emitted when `invoke_subagent` starts,
-/// plus the child's opening `UserMessage` item carrying the spawn prompt.
 pub(super) fn spawn_events(spawn: &SpawnedSubagent) -> Vec<AgentEvent> {
     spawn_events_with_owner(spawn, None)
 }
@@ -602,7 +586,6 @@ impl ChildTailer {
         !self.background_tasks.is_empty()
     }
 
-    /// Read any newly appended complete lines from the child's `transcript.jsonl`.
     pub(super) fn poll(&mut self) -> Vec<AgentEvent> {
         self.saw_activity = false;
         let Ok(mut file) = File::open(&self.transcript_path) else {
@@ -802,8 +785,6 @@ impl ChildTailer {
                         ));
                     }
                 } else if !parsed.content.trim().is_empty() {
-                    // A wakeup message from the parent or a peer subagent
-                    // begins a new turn of work.
                     self.saw_activity = true;
                     self.reset_for_new_turn();
                     let duplicate = self
@@ -1018,8 +999,6 @@ fn decode_truncated_json_string(text: &str) -> Option<String> {
 
 struct TrackedSubagent {
     tool_call_id: String,
-    /// `None` for direct children of the root session; `Some(parent_tool_call_id)`
-    /// for nested subagents spawned by another subagent.
     owner_item_id: Option<String>,
     owner_conversation_id: String,
     agent_type: String,
@@ -1050,19 +1029,13 @@ impl TrackedSubagent {
     }
 }
 
-/// Stateful coordinator driven by [`run_watcher`].
 pub(super) struct WatcherState {
     state_dir: PathBuf,
     parent_session_id: String,
     parent_cwd: PathBuf,
     mcp_servers: Arc<Mutex<Vec<String>>>,
-    /// Child conversation ids already present on disk when the session started,
-    /// so a resumed session does not pair historical subagents with new spawns.
     ignored_children: HashSet<String>,
-    /// Parent `invoke_subagent` calls waiting for their `<child>.json` or
-    /// completion ack to bind a child conversation id.
     unmatched_spawns: VecDeque<SpawnedSubagent>,
-    /// Active or completed tracked subagents keyed by child conversation id.
     children: HashMap<String, TrackedSubagent>,
 }
 
@@ -1106,8 +1079,6 @@ impl WatcherState {
                 .any(|child| child.status == ItemStatus::InProgress)
     }
 
-    /// Whether any tracked subagent has not been killed on disk, so a parent
-    /// turn waiting on background/peer wakeups keeps polling for reactivations.
     pub(super) fn has_alive_subagents(&self) -> bool {
         self.children.values().any(|child| child.alive_on_disk)
     }
@@ -1116,8 +1087,6 @@ impl WatcherState {
         self.unmatched_spawns.push_back(spawn);
     }
 
-    /// Bind an `invoke_subagent` call to the exact `conversationId` returned in
-    /// its completion update, announcing any worktree move immediately.
     pub(super) fn on_spawn_bound(&mut self, tool_call_id: &str, ack: SpawnAck) -> Vec<AgentEvent> {
         let mut events = Vec::new();
         if let Some(child) = self.children.get_mut(&ack.conversation_id) {
@@ -1205,8 +1174,6 @@ impl WatcherState {
         }]
     }
 
-    /// Close any still-running matched subagents and unmatched spawns as
-    /// interrupted when the session closes so their mirrors do not stay open.
     pub(super) fn finish_all_interrupted(&mut self) -> Vec<AgentEvent> {
         let mut events = Vec::new();
         for child in self.children.values_mut() {
@@ -1267,15 +1234,11 @@ impl WatcherState {
         events
     }
 
-    /// Discover newly spawned child files, tail transcripts, and emit child
-    /// events followed by any parent `Subagent` status transitions.
     pub(super) fn poll(&mut self) -> Vec<AgentEvent> {
         let mut events = Vec::new();
         let mut states_by_id: HashMap<String, String> = HashMap::new();
         let mut workspaces_by_id: HashMap<String, PathBuf> = HashMap::new();
 
-        // Scan the root session's subagents directory plus any tracked child's
-        // subagents directory (for nested subagent state updates).
         let mut scan_parents = vec![self.parent_session_id.clone()];
         scan_parents.extend(self.children.keys().cloned());
 
@@ -1404,7 +1367,6 @@ impl WatcherState {
             .map(|child| child.owner_conversation_id.clone())
             .collect();
 
-        // Second pass: evaluate terminal transitions for `InProgress` children.
         for child_id in &child_ids {
             let has_active_nested = active_nested_owners.contains(child_id);
             let db_state = db_states.get(child_id).and_then(|s| s.as_ref());
@@ -1963,7 +1925,6 @@ mod tests {
         )));
         assert!(watcher.has_active_subagents());
 
-        // Closing interrupts still-running subagents and clears pending work.
         let closing = watcher.finish_all_interrupted();
         assert!(matches!(
             closing.as_slice(),
@@ -2002,12 +1963,9 @@ mod tests {
         // A different typeName must not grab `call_explore`.
         assert!(watcher.poll().is_empty());
 
-        // A failed spawn is removed cleanly from `unmatched_spawns`.
         watcher.on_spawn_failed("call_explore");
         assert!(!watcher.has_active_subagents());
 
-        // Even if an earlier child tool call had no `GENERIC` step, the final
-        // `PLANNER_RESPONSE` drains it and settles the child.
         watcher.on_spawn(SpawnedSubagent {
             tool_call_id: "call_res".into(),
             agent_type: "research".into(),
@@ -2210,7 +2168,6 @@ mod tests {
             "yielding while a background command runs must not complete the subagent"
         );
 
-        // Progress notice keeps both the background command and subagent open.
         scratch.append_transcript(
             "child-bg",
             &json!({
@@ -2228,9 +2185,6 @@ mod tests {
                 if id == "child-bg:s1:t0" || id == "call_bg_sub"
         )));
 
-        // Task completion settles the command with its exit code, wakes the
-        // subagent, and the final planner response completes the subagent with
-        // the decoded (even if truncated) send_message summary.
         scratch.append_transcript(
             "child-bg",
             &json!({
@@ -2344,7 +2298,6 @@ mod tests {
             }] if from == Path::new("/repo") && *to == worktree && parent == "call_2"
         ));
 
-        // Child spawns a grandchild and yields waiting for it.
         scratch.append_transcript(
             "child-two",
             &json!({
@@ -2543,8 +2496,6 @@ mod tests {
             "transient discarded response error must not mark the subagent failed"
         );
 
-        // An API error step with no active generation marks the subagent Failed
-        // with the real error message.
         scratch.append_transcript(
             "child-err",
             &json!({

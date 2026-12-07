@@ -1,9 +1,5 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Navigation
-// ---------------------------------------------------------------------------
-
 impl AppShell {
     pub(super) fn compact(&self, cx: &App) -> bool {
         self.window_state.read(cx).compact
@@ -20,9 +16,6 @@ impl AppShell {
     /// Back gesture and must not animate like one.
     pub(super) fn sync_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let compact = crate::window_seam::window_is_compact(window, cx);
-        // Read first: an update while the window draws counts as a change to
-        // every view that read the state, so they would all be drawn again
-        // next frame though nothing changed.
         let flipped = self.compact(cx) != compact
             && self
                 .window_state
@@ -31,7 +24,6 @@ impl AppShell {
             self.layout_flipped = true;
             self.move_edge_back(TouchPhase::Cancelled, window, cx);
             self.page_back = None;
-            // The wide layout has no pages: an agent stays in its pane alone.
             if !compact {
                 self.drop_leads(0, cx);
                 self.release_leaving(cx);
@@ -50,8 +42,6 @@ impl AppShell {
         }
     }
 
-    /// `element` as the part `key` of the window's layout, which glides from
-    /// where the other layout drew it when the window turns compact or wide.
     pub(super) fn layout_part(&self, key: &'static str, element: impl IntoElement) -> AnyElement {
         match (&self.layout_reflow, &self.departing) {
             (Some(reflow), None) => reflow.part(key, element),
@@ -66,9 +56,6 @@ impl AppShell {
         }
     }
 
-    /// Mirror the window's navigation history into the compact stack: pop back
-    /// to what the two still share, then push the rest. One view per history
-    /// entry, so the same destination visited twice is two independent pages.
     pub(super) fn sync_nav(&mut self, motion: NavMotion, cx: &mut Context<Self>) {
         let history = self.window_state.read(cx).history().to_vec();
         if self.mounted != history {
@@ -110,9 +97,6 @@ impl AppShell {
                 pushed.push(*destination);
             }
         });
-        // A thread page the reader navigates to is put up anew, its thread
-        // a new scene; one the window builds as it turns compact is the
-        // conversation it showed, drawn under a new parent.
         if motion == NavMotion::Animated
             && self.window_state.read(cx).compact
             && pushed.contains(&Destination::Thread)
@@ -129,8 +113,6 @@ impl AppShell {
         }
     }
 
-    /// Tell `store` whether the window shows its conversations now: each
-    /// host's threads in the panes are on screen with the column.
     pub(super) fn mark_on_screen(&self, store: &Entity<WorkspaceStore>, cx: &mut App) {
         let state = self.window_state.read(cx);
         let on_screen = if state.compact {
@@ -159,12 +141,10 @@ impl AppShell {
     /// Answer a platform Back gesture (or a Back control). `true` means it was
     /// consumed; `false` only at the root, where the platform closes the app.
     pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        // A composition or a software keyboard is on top of everything.
         if crate::window_seam::keyboard_covers_window(window) {
             window.blur(cx);
             return true;
         }
-        // Dialogs, menus and popovers own Cancel.
         if crate::overlay::dialog_open(window, cx)
             || gpui_base::GlobalState::is_in_deferred_context(cx)
         {
@@ -176,14 +156,10 @@ impl AppShell {
                 .update(cx, |state, cx| state.close_palette(cx));
             return true;
         }
-        // An agent is reached from its lead, so Back returns there first.
         if self.window_state.read(cx).compact && self.destination(cx) == Destination::Thread {
             self.keep_lead_beneath(window, cx);
             let lead = self.column.as_ref().and_then(|column| column.leads.last());
             if let Some(lead) = lead {
-                // A pane of the lead's own, opened beside the agent while the
-                // window was wide, would show the lead a second time once the
-                // agent's pane does.
                 let lead_pane = self.pane_showing(&lead.thread, cx);
                 self.pop_lead(cx);
                 if let Some(pane) = lead_pane {

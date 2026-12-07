@@ -1,5 +1,3 @@
-//! The harness's standing goal for the thread, as it reports it.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -15,8 +13,6 @@ use super::RailView;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 
-/// How long a part of the card takes to cross-fade to another of its
-/// states, or to fold in or away.
 const CHANGE: Duration = Duration::from_millis(200);
 
 fn goal<'a>(rail: &RailView, cx: &'a App) -> Option<&'a Goal> {
@@ -27,13 +23,10 @@ fn goal<'a>(rail: &RailView, cx: &'a App) -> Option<&'a Goal> {
         .as_ref()
 }
 
-/// Whether the card has something to show for `rail`'s thread now.
 pub(super) fn present(rail: &RailView, cx: &App) -> bool {
     goal(rail, cx).is_some()
 }
 
-/// The line the card's header shows beside its title: the
-/// goal's status, then the time, tokens and checks it has taken.
 pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
     let goal = goal(rail, cx)?;
     let status = crate::composer::goal_status_label(goal.status);
@@ -48,9 +41,6 @@ pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
     )
 }
 
-/// What the card shows below its header, laid out at the rail's width: the
-/// objective, and the latest check's verdict while the goal is not met; the
-/// header's summary says its status. A goal cleared while the card leaves is drawn as it stood.
 pub(super) fn body(
     rail: &RailView,
     window: &mut Window,

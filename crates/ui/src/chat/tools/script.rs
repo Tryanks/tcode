@@ -16,7 +16,6 @@ use super::{
 use crate::chat::model::one_line;
 use crate::icon::IconName;
 
-/// The REPL servers that run a model's script.
 const SERVERS: &[&str] = &["cua_repl", "node_repl"];
 
 #[derive(Deserialize)]
@@ -43,7 +42,6 @@ pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView
     })
 }
 
-/// A script, or the reset of the REPL that runs them.
 struct Script<'a> {
     code: Option<&'a str>,
     title: Option<String>,

@@ -1,8 +1,3 @@
-//! The edit window: one row per file an edit touched, opening on its diff.
-//!
-//! An edit is a `FileChange`, which carries each file's diff from its
-//! harness.
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -27,27 +22,19 @@ use crate::icon::IconName;
 use crate::theme::{ActiveTheme as _, HighlightTheme};
 use crate::typography::TextRole as _;
 
-/// One file an edit touched.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::chat) struct EditedFile {
     pub(in crate::chat) row: LiveEditRow,
-    /// Whether the diff's line numbers are the file's: a diff whose hunks
-    /// have no header knows no lines.
     pub(in crate::chat) numbered: bool,
 }
 
-/// An edit: the files it touched, how it stands, and what its harness gave
-/// back for it.
 pub(in crate::chat) struct Edit<'a> {
     pub(in crate::chat) files: Vec<EditedFile>,
     pub(in crate::chat) status: ItemStatus,
     pub(in crate::chat) output: Option<&'a str>,
-    /// The files were seen to change while a command ran: one change of
-    /// several files, not an edit asked for file by file.
     pub(in crate::chat) by_command: bool,
 }
 
-/// The edit `entry` made, when it is a file change.
 pub(in crate::chat) fn edit<'a>(entry: &'a TimelineEntry, cwd: &Path) -> Option<Edit<'a>> {
     let EntryContent::Item(ItemContent::FileChange {
         changes,
@@ -75,8 +62,6 @@ pub(in crate::chat) fn edit<'a>(entry: &'a TimelineEntry, cwd: &Path) -> Option<
     })
 }
 
-/// The header of the one window several files changed by a command share:
-/// how many, and the lines of those a diff came for.
 pub(in crate::chat) fn files_header(edit: &Edit) -> Header {
     let (added, deleted) = edit
         .files
@@ -108,8 +93,6 @@ pub(in crate::chat) fn edit_output(
     }
 }
 
-/// The header of one edited file's window. An edit that failed or was
-/// declined changed no lines, so its counts are not told.
 pub(in crate::chat) fn file_header(file: &EditedFile, status: ItemStatus) -> Header {
     let (icon, verb) = match file.row.kind {
         FileChangeKind::Create => (IconName::FileText, Verb("create")),
@@ -130,7 +113,6 @@ pub(in crate::chat) fn file_header(file: &EditedFile, status: ItemStatus) -> Hea
         )
 }
 
-/// What an edited file's window copies: its path and its diff.
 pub(in crate::chat) fn file_copy_items(file: &EditedFile) -> Vec<(String, String)> {
     let mut items = Vec::new();
     copy(&mut items, "chat.copy_path", &file.row.path);
@@ -337,7 +319,6 @@ fn render_inline_diff_row(
         RowKind::Context => (None, None),
     };
     let gutter = |line: Option<u32>| {
-        // A wrapped line number inflates uniform_list's measured height for every row.
         div()
             .flex_none()
             .w(gutter_width)

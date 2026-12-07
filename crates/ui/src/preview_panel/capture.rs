@@ -15,7 +15,6 @@ use super::webview2::WebView;
 
 use super::ReplyTx;
 
-/// The largest picture taken, in pixels.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 const MAX_PIXELS: f64 = 16_000_000.;
 
@@ -25,8 +24,6 @@ pub(super) enum Region {
     FullPage,
 }
 
-/// An element's box as the page agent measured it, in CSS pixels of the
-/// viewport.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ElementBox {
     x: f64,
@@ -44,7 +41,6 @@ pub(super) struct ElementBox {
 }
 
 impl ElementBox {
-    /// The agent's `rect` answer.
     pub(super) fn from_agent(value: &Value) -> Option<Self> {
         let number = |key: &str| value[key].as_f64();
         Some(Self {
@@ -60,7 +56,6 @@ impl ElementBox {
         })
     }
 
-    /// The part of the box inside the viewport: `(x, y, width, height)`.
     #[cfg_attr(target_os = "windows", allow(dead_code))]
     fn visible(&self) -> Option<(f64, f64, f64, f64)> {
         let left = self.x.max(0.);
@@ -73,7 +68,6 @@ impl ElementBox {
 
 const NO_AREA: &str = "the element has no visible area to capture";
 
-/// Answer `reply` with a picture of `region` of `view`'s page.
 pub(super) fn capture(view: &Entity<WebView>, region: Region, reply: ReplyTx, cx: &mut App) {
     let picture = imp::capture(view, region, cx);
     cx.spawn(async move |_| {
@@ -98,14 +92,12 @@ fn png(bytes: Vec<u8>) -> PreviewResponse {
     }
 }
 
-/// A picture to come, as PNG bytes.
 type Picture = std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>, String>>>>;
 
 fn ready(result: Result<Vec<u8>, String>) -> Picture {
     Box::pin(std::future::ready(result))
 }
 
-/// A picture an engine's callback delivers.
 #[cfg(not(target_os = "android"))]
 fn delivered() -> (async_channel::Sender<Result<Vec<u8>, String>>, Picture) {
     let (tx, rx) = async_channel::bounded(1);
@@ -303,7 +295,6 @@ mod imp {
         }
     }
 
-    /// What is on screen: `CapturePreview`.
     fn preview(webview: &ICoreWebView2) -> Picture {
         let stream = match unsafe { CreateStreamOnHGlobal(Default::default(), true) } {
             Ok(stream) => stream,
@@ -439,8 +430,6 @@ mod imp {
         picture
     }
 
-    /// The snapshot as PNG, cut to `crop` (CSS pixels, the snapshot's user
-    /// space).
     fn encode(
         surface: &cairo::Surface,
         crop: Option<(f64, f64, f64, f64)>,

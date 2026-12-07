@@ -25,8 +25,6 @@ use crate::{
     TokenUsage, ToolFamily, ToolOutput, UserInputDelivery, UserInputOption, UserInputQuestion,
 };
 
-/// The directory pi launched with `launch_env` keeps its settings, sign-in
-/// and sessions in: `PI_CODING_AGENT_DIR`, else `~/.pi/agent`.
 pub fn agent_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
     launch_env
         .child_path(ProviderKind::Pi, "PI_CODING_AGENT_DIR")
@@ -151,8 +149,6 @@ fn map_model(
         .and_then(Value::as_bool)
         .unwrap_or(false)
     {
-        // Pi uses provider defaults for missing keys; null disables a level.
-        // Extended levels require an explicit mapping (getSupportedThinkingLevels).
         let levels: Vec<_> = ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
             .into_iter()
             .filter(|level| {
@@ -274,7 +270,6 @@ async fn run_actor(
     }
     let session = match &opts.fork {
         Some(ForkPoint::Branch { token }) => {
-            // pi would start an empty session at a path it does not find.
             if !Path::new(token).is_file() {
                 let _ = ready
                     .send(Err(AgentError::Provider(format!(
@@ -290,9 +285,6 @@ async fn run_actor(
     if let Some(session) = session {
         cmd.arg("--session").arg(session);
     }
-    // Every launch: pi keeps neither Tcode's MCP servers nor its instructions
-    // in the session. Held as long as the actor: pi reads them again when a
-    // `/reload` loads its resources anew.
     let launch_files = match LaunchFiles::write(&opts.mcp_servers, opts.instructions.as_deref()) {
         Ok(files) => files,
         Err(err) => {
@@ -414,8 +406,6 @@ struct PiActor {
     /// When pi itself settles an open dialog or confirmation that gave a
     /// `timeout`: it resolves it with its default and tells no client.
     answered_by_pi_at: HashMap<String, Instant>,
-    /// Extension requests that arrived during the startup handshake, with
-    /// when they did, put to the user once it is done.
     early_requests: Vec<(Value, Instant)>,
     /// Native prompt request id -> canonical steering request id. pi's prompt
     /// response is only an acceptance signal, but it is stronger than merely
@@ -427,19 +417,14 @@ struct PiActor {
     /// and the thinking level to set in the fork.
     fork_at: Option<(Option<String>, Option<String>)>,
     stderr_tail: crate::process::StderrTail,
-    /// RPC requests whose responses carry a rewind's or a restore point's
-    /// next step, by request id.
     requests: HashMap<String, PiRequest>,
     /// The last session entry `get_entries` returned; the next read starts
     /// after it.
     entries_cursor: Option<String>,
-    /// The session file pi works in now: what a fork leaves, to return to.
     session_file: Option<String>,
     launch_files: LaunchFiles,
 }
 
-/// What a pi RPC response settles.
-/// A live settings change pi has yet to answer in full.
 struct PendingSettings {
     model: Option<String>,
     outstanding: HashSet<String>,
@@ -449,12 +434,13 @@ struct PendingSettings {
 enum PiRequest {
     /// The session's new entries: the first user message after the cursor is
     /// the prompt of `turn`, when one just finished.
-    Entries { turn: Option<String> },
+    Entries {
+        turn: Option<String>,
+    },
     /// `fork` before the user message `checkpoint_id`, leaving `previous`.
     Fork {
         checkpoint_id: String,
         previous: Option<String>,
-        /// The fork stops a running turn, which ends interrupted.
         stops_turn: bool,
     },
     /// `get_state` after a fork: the new session the conversation goes on in.
@@ -463,10 +449,13 @@ enum PiRequest {
         prefill: Option<String>,
         previous: Option<String>,
     },
-    /// `switch_session` back to the branch a fork left.
-    Return { checkpoint_id: String },
+    Return {
+        checkpoint_id: String,
+    },
     /// `get_state` after returning.
-    Returned { checkpoint_id: String },
+    Returned {
+        checkpoint_id: String,
+    },
 }
 
 impl SessionActor for PiActor {
@@ -494,8 +483,6 @@ impl SessionActor for PiActor {
             .min()
     }
 
-    /// pi resolved what timed out with its default (`rpc-mode.js`'s
-    /// `createDialogPromise`): no value, or not confirmed.
     async fn wake(&mut self) -> Result<(), String> {
         let now = self.clock.now();
         let due: Vec<String> = self
@@ -628,7 +615,6 @@ impl SessionActor for PiActor {
                 checkpoint_id,
                 mode: RewindMode::Conversation,
             } => {
-                // pi's fork aborts a running turn; its end may not be told.
                 let stops_turn =
                     self.mapper.current_turn.is_some() && !self.mapper.interrupt_pending;
                 if stops_turn {
@@ -672,7 +658,6 @@ impl SessionActor for PiActor {
                 }
                 Ok(())
             }
-            // Progress arrives as `compaction_start` / `compaction_end`.
             SessionCommand::Compact => send_json(
                 &mut self.stdin,
                 &json!({"id":"tcode-compact","type":"compact"}),
@@ -790,14 +775,10 @@ impl PiActor {
             self.events.emit(event).await;
         }
 
-        // Restore points are the user messages entered from here on.
         send_json(
             &mut self.stdin,
             &json!({"id":"tcode-entries","type":"get_entries"}),
         )?;
-        // `wait_response` reports pi refusing a request as
-        // `AgentError::Provider`; the session itself has started. Any other
-        // error means pi is gone.
         match self.wait_response("tcode-entries").await {
             Ok(response) => self.entries_cursor = last_entry_id(&response),
             Err(AgentError::Provider(err)) => {
@@ -874,8 +855,6 @@ impl PiActor {
         }
     }
 
-    /// Whether an `extension_error` is pi refusing the registration of
-    /// Tcode's MCP servers by the extension of this launch.
     fn refused_tcode_servers(&self, message: &Value) -> bool {
         let Some(extension) = self
             .launch_files
@@ -893,7 +872,6 @@ impl PiActor {
                 == Some(extension)
     }
 
-    /// The session pi works in now, from a `get_state` response.
     async fn adopt_session(&mut self, state: &Value) {
         let data = state.get("data").unwrap_or(&Value::Null);
         let Some(session_id) = data.get("sessionId").and_then(Value::as_str) else {
@@ -942,7 +920,6 @@ impl PiActor {
         Ok(())
     }
 
-    /// A response a rewind, its undo or a restore point waited for.
     async fn settle_request(&mut self, request: PiRequest, message: &Value) {
         let success = message
             .get("success")
@@ -990,7 +967,6 @@ impl PiActor {
                 stops_turn,
             } => {
                 if !success || cancelled {
-                    // Nothing was forked, so a running turn goes on.
                     if stops_turn {
                         self.mapper.interrupt_pending = false;
                     }
@@ -1042,7 +1018,6 @@ impl PiActor {
                         later_history: LaterHistory::Branch,
                         files: None,
                         incomplete: None,
-                        // The session the fork left stays on disk, to return to.
                         undo_token: previous
                             .filter(|previous| Some(previous) != self.session_file.as_ref()),
                     })
@@ -1077,7 +1052,6 @@ impl PiActor {
         }
     }
 
-    /// A turn the fork aborted ends interrupted, whether or not pi said so.
     async fn end_aborted_turn(&mut self) {
         if self.mapper.current_turn.is_none() {
             return;
@@ -1263,8 +1237,6 @@ impl PiActor {
             .await;
     }
 
-    /// `set_model`, then `set_thinking_level`, which pi clamps to the model:
-    /// its RPC answers each in turn, and the last answer settles the change.
     fn apply_settings(
         &mut self,
         model: Option<String>,
@@ -1312,7 +1284,6 @@ impl PiActor {
         Ok(())
     }
 
-    /// One answer to [`Self::apply_settings`]; `None` when `id` is not one.
     fn settle_settings(&mut self, id: &str, success: bool) -> Option<AgentEvent> {
         let pending = self.pending_settings.as_mut()?;
         if !pending.outstanding.remove(id) {
@@ -1337,7 +1308,6 @@ impl PiActor {
         id
     }
 
-    /// Dismiss every open extension prompt, as stopping the turn does.
     async fn cancel_pending_ui(&mut self) -> Result<(), String> {
         let dismissed = dismiss_prompts(
             &mut self.stdin,
@@ -1363,8 +1333,6 @@ struct PiMapper {
     current_turn: Option<String>,
     turn_usage: Option<TokenUsage>,
     cumulative_processed: u64,
-    /// The window of the model pi runs, from its last `get_state` or
-    /// `set_model` answer.
     context_window: Option<u64>,
     interrupt_pending: bool,
     failed: bool,
@@ -1387,7 +1355,6 @@ struct PiTool {
     name: String,
     input: Value,
     output: ToolOutput,
-    /// The latest `AgentToolResult`.
     result: Option<Value>,
 }
 
@@ -1692,9 +1659,6 @@ impl PiMapper {
                 }
                 events
             }
-            // A tool that ran a model of its own, or whose nested calls did,
-            // reports that `usage` here; pi counts its cost in the session's
-            // (`getSessionStats`) and none of its tokens in the context.
             Some("toolResult") => {
                 if let Some(cost) = message_cost(message.get("usage")) {
                     let turn = self.turn_usage.get_or_insert_default();
@@ -1725,7 +1689,6 @@ impl PiMapper {
         id.clone()
     }
 
-    /// The id the `message_start` of a completed assistant message named.
     fn assistant_id(&self, message: &Value) -> Option<String> {
         let timestamp = crate::json_u64(message.get("timestamp")).unwrap_or(0);
         self.assistant_ids.get(&timestamp).map(|(id, _)| id.clone())
@@ -1778,9 +1741,6 @@ impl PiMapper {
     }
 }
 
-/// The canonical item for a pi tool call. Its `result` carries what the
-/// content text leaves out: bash's `structuredContent.exit_code` and edit's
-/// `details.patch`, a unified diff.
 fn tool_item(id: &str, tool: &PiTool, status: ItemStatus) -> ThreadItem {
     let PiTool {
         name,
@@ -1901,8 +1861,6 @@ fn tool_family(
                 }
                 text => (text, None),
             };
-            // An image's result is the `Read image file [type]` line beside
-            // the image, not lines of the file.
             let image = lines
                 .as_deref()
                 .is_some_and(|text| text.starts_with("Read image file ["));
@@ -1915,8 +1873,6 @@ fn tool_family(
                 lines,
             )
         }
-        // The tool_search extension (`extensions/tool-search/tool.js`):
-        // `{query}`, and `details.loaded`, the tools it loaded.
         "tool_search" => match field("query") {
             Some(query) => (
                 Some(ToolFamily::LoadTools {
@@ -1963,10 +1919,6 @@ fn tool_family(
     }
 }
 
-/// What a finished grep, find or ls returned. grep's matches are
-/// `path:N: text` (`path-N- text` is context), its path the searched file's
-/// name when it searched one file; find's and ls's lines are paths; an empty
-/// result is one line of pi's words.
 fn found(tool: &str, searched: Option<&str>, text: &str) -> Vec<SearchHit> {
     let lines = match text.rsplit_once("\n\n[") {
         Some((lines, notice)) if notice.ends_with(']') => lines,
@@ -2093,8 +2045,6 @@ fn extension_dialog_question(message: &Value) -> Option<(String, UserInputQuesti
     ))
 }
 
-/// Answer an open extension dialog with the user's value, or dismiss it when
-/// the answer holds none; `None` when `request_id` is not an open dialog.
 fn answer_dialog(
     writer: &mut impl Write,
     pending_dialogs: &mut HashSet<String>,
@@ -2115,8 +2065,6 @@ fn answer_dialog(
     }))
 }
 
-/// Decline every open confirmation and dismiss every open dialog, reporting
-/// each one resolved.
 fn dismiss_prompts(
     writer: &mut impl Write,
     pending_approvals: &mut HashSet<String>,
@@ -2241,7 +2189,6 @@ fn resume_session(resume: &Option<ResumeCursor>) -> Option<&str> {
     resume.as_ref()?.str_field(&["session_file", "session_id"])
 }
 
-/// What pi said of an extension that failed.
 fn extension_error(message: &Value) -> AgentEvent {
     AgentEvent::Warning {
         message: format!(
@@ -2258,12 +2205,8 @@ fn extension_error(message: &Value) -> AgentEvent {
     }
 }
 
-/// What Tcode gives pi beside the conversation, through an extension
-/// (`--extension`, `docs/extensions.md`).
 struct LaunchFiles {
     extension: Option<LaunchFile>,
-    /// Read by the extension at each run: without the file, pi's prompt has
-    /// no section of Tcode's.
     instructions: Option<LaunchFile>,
 }
 
@@ -2327,7 +2270,6 @@ export default function (pi) {{
     )
 }
 
-/// The id of the last entry a `get_entries` response holds.
 fn last_entry_id(response: &Value) -> Option<String> {
     response
         .pointer("/data/entries")?

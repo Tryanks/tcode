@@ -10,16 +10,10 @@
 
 use std::rc::Rc;
 
-/// Splits text into words, runs of spaces and marks as the platform's own
-/// text does.
 pub trait WordSegmenter {
-    /// The byte offsets at which `text`'s segments begin and end, ascending,
-    /// from 0 to its length.
     fn breaks(&self, text: &str) -> Vec<usize>;
 }
 
-/// The segmentation this platform offers without a host's help, when it has
-/// one.
 pub fn system() -> Option<Rc<dyn WordSegmenter>> {
     platform::system()
 }
@@ -330,7 +324,6 @@ mod tests {
 
     #[test]
     fn utf16_breaks_land_on_the_bytes_of_the_same_characters() {
-        // "中" is three bytes and one unit, "𝄞" four bytes and two units.
         assert_eq!(breaks_from_utf16("a中𝄞b", [1, 2, 4]), vec![0, 1, 4, 8, 9]);
     }
 

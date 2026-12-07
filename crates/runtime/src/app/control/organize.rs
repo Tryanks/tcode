@@ -113,8 +113,6 @@ impl AppState {
             Ok(command) => command,
             Err(reason) => return skipped(reason),
         };
-        // An archive takes the thread's descendants with it, and stops their providers: the
-        // one making this call among them.
         if matches!(change.op, ThreadOp::Archive)
             && descendant_session_ids(&self.sessions, &target).contains(&caller.thread_id)
         {
@@ -242,7 +240,6 @@ impl AppState {
         })
     }
 
-    /// Perform a validated op through the method the pipe calls; a settle reports what it did.
     fn apply_thread_op(
         &mut self,
         meta: &SessionMeta,
@@ -413,9 +410,6 @@ impl AppState {
         }))
     }
 
-    /// Settle a thread whose self-settle grant is met: `end_of_turn` once `turn_ended`, a pull
-    /// request condition once its pull request is in that state and no turn runs. A human
-    /// message waiting in the queue withdraws the grant instead.
     pub(in crate::app) fn settle_self_if_due(
         &mut self,
         id: &str,
@@ -467,7 +461,6 @@ impl AppState {
         );
     }
 
-    /// A thread already on Follow-up keeps the time it was added.
     pub fn set_follow_up(
         &mut self,
         session_id: &str,
@@ -504,8 +497,6 @@ impl AppState {
         self.change_meta(session_id, cx, |meta| meta.self_settle = None);
     }
 
-    /// Apply `change` to a stored thread's meta and persist it when it changed anything;
-    /// persisting re-evaluates the thread's settlement.
     pub(in crate::app) fn change_meta(
         &mut self,
         session_id: &str,
@@ -525,8 +516,6 @@ impl AppState {
     }
 }
 
-/// The context the host settles a thread in under its own grant: the host's authority and
-/// the agent's authorship, whichever request or event brought the moment.
 fn agent_cx(cx: &HostCx) -> HostCx {
     let mut cx = cx.clone();
     cx.principal = Principal::Full;
@@ -601,8 +590,6 @@ fn describe_settle(effects: SettleEffects) -> Vec<String> {
     described
 }
 
-/// The state of the thread's pull request at `url`: `None` when none is linked there,
-/// `Some(None)` when it has not been read yet.
 fn pull_request_state(meta: &SessionMeta, url: &str) -> Option<Option<PullRequestState>> {
     let same = |other: &str| other.trim_end_matches('/') == url.trim_end_matches('/');
     meta.pull_requests

@@ -43,7 +43,6 @@ fn header_controls_activate_after_pointer_jitter_without_dragging(cx: &mut TestA
             .center();
         let end = start + gpui::point(px(1.), px(1.));
         cx.simulate_mouse_down(start, MouseButton::Left, gpui::Modifiers::default());
-        // TestWindow rejects native window moves, so a leaked press fails here.
         cx.simulate_mouse_move(end, Some(MouseButton::Left), gpui::Modifiers::default());
         cx.simulate_mouse_up(end, MouseButton::Left, gpui::Modifiers::default());
         state.read_with(cx, |state, cx| {
@@ -107,7 +106,6 @@ fn the_compact_palette_opens_from_threads_and_thread_and_back_takes_the_keyboard
                     .contains_focused(window, cx)
             );
         });
-        // The status bar and the keyboard cover the window.
         crate::test_frames::occlude(
             cx,
             gpui::Edges {
@@ -307,11 +305,8 @@ fn the_model_pickers_search_has_the_keyboard_on_a_desktop(cx: &mut TestAppContex
         }
         resize(cx, width);
         shell.update(cx, |shell, cx| shell.go(Destination::Thread, cx));
-        // Let the compact push animation settle so the picker is in place.
         crate::test_frames::draw_settled(cx);
         if !mobile && width < 900. {
-            // At a phone's width the sidebar leaves the thread's row no
-            // room for the picker; it is folded away to reach it.
             let toggle = cx.debug_bounds("toggle-sidebar").expect("sidebar toggle");
             cx.simulate_click(toggle.center(), gpui::Modifiers::default());
             crate::test_frames::draw_settled(cx);
@@ -327,7 +322,6 @@ fn the_model_pickers_search_has_the_keyboard_on_a_desktop(cx: &mut TestAppContex
             "mobile={mobile} width={width}: a compact window opens a sheet"
         );
         if !mobile {
-            // The search has the keyboard: what is typed filters the list.
             assert!(
                 cx.debug_bounds("model-fav-0").is_some(),
                 "the picker lists the model"
@@ -490,7 +484,6 @@ fn thread_shortcuts_follow_list_order_and_leave_model_picker_numbers_alone(
     } else {
         "ctrl-z"
     };
-    // Typing in the composer, the undo key is the field's.
     let card = cx.debug_bounds("composer-card").expect("the composer");
     cx.simulate_click(card.center(), gpui::Modifiers::default());
     draw(cx);
@@ -520,8 +513,6 @@ fn thread_shortcuts_follow_list_order_and_leave_model_picker_numbers_alone(
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A desktop tiled to half a screen is still the whole product: the width
-/// rule belongs to mobile builds, so no desktop width is compact.
 #[gpui::test]
 fn a_narrow_desktop_window_keeps_the_wide_workspace(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -561,8 +552,6 @@ fn a_tablet_turning_compact_keeps_its_thread_draft_link_and_split_width(cx: &mut
         )
         .unwrap();
     cx.run_until_parked();
-    // The thread is opened and the host describes it, so the chat draws
-    // it with its composer.
     deliver_thread(&shell, &host, "thread-1", false, cx);
 
     resize(cx, 1024.);
@@ -608,7 +597,6 @@ fn a_tablet_turning_compact_keeps_its_thread_draft_link_and_split_width(cx: &mut
         );
     });
 
-    // The thread, the draft and the composer itself all survive.
     assert_eq!(
         shell.read_with(cx, |shell, cx| shell
             .page_thread(cx)
@@ -620,8 +608,6 @@ fn a_tablet_turning_compact_keeps_its_thread_draft_link_and_split_width(cx: &mut
         "the composer followed the layout: a compact one carries the settings drawer"
     );
 
-    // Nothing about the link changed: no shutdown, and no fresh index
-    // subscription (which is what a reattach would look like).
     for payload in sent(&host) {
         assert!(
             !matches!(
@@ -761,7 +747,6 @@ fn back_unwinds_overlays_then_the_history_and_stops_at_the_root(cx: &mut TestApp
         assert_eq!(shell.destination(cx), Destination::Thread)
     });
 
-    // An open overlay outranks navigation.
     let window_state = shell.read_with(cx, |shell, _| shell.window_state());
     window_state.update(cx, |state, cx| state.open_palette(cx));
     assert!(back(cx), "back closes the overlay");
@@ -804,8 +789,6 @@ fn back_unwinds_overlays_then_the_history_and_stops_at_the_root(cx: &mut TestApp
     assert!(!back(cx), "the root belongs to the platform");
 }
 
-/// Settings is two pages of that same history, not a route with a back row
-/// of its own: detail → root → whatever Settings was opened from.
 #[gpui::test]
 fn back_leaves_a_settings_section_then_settings_then_the_page_below(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -815,9 +798,7 @@ fn back_leaves_a_settings_section_then_settings_then_the_page_below(cx: &mut Tes
     let window_state = shell.read_with(cx, |shell, _| shell.window_state());
 
     window_state.update(cx, |state, cx| state.open_settings(cx));
-    // The page is tapped once it has slid in.
     crate::test_frames::draw_settled(cx);
-    // One host: the machine's group is captioned, and chooses nothing.
     assert!(cx.debug_bounds("settings-machine-caption").is_some());
     assert!(cx.debug_bounds("settings-host-selector").is_none());
     let general = cx
@@ -848,10 +829,6 @@ fn back_leaves_a_settings_section_then_settings_then_the_page_below(cx: &mut Tes
     });
 }
 
-/// Wide, the pairing page is pushed over Machines, and its header's Back
-/// returns to Machines rather than leaving the Hosts route; Machines, a
-/// root the sidebar switches to, has no Back. What was pasted there, and
-/// the error it drew, stay behind on the page that was left.
 #[gpui::test]
 fn the_wide_pair_page_goes_back_to_machines(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -875,13 +852,11 @@ fn the_wide_pair_page_goes_back_to_machines(cx: &mut TestAppContext) {
         cx.debug_bounds("hosts-pair-error").is_some(),
         "the paste page flags what is not an invitation"
     );
-    // Back widens in with the pairing page; it is pressed once there.
     crate::test_frames::draw_settled(cx);
     let back = cx
         .debug_bounds("hosts-back")
         .expect("the pairing page offers Back");
     cx.simulate_click(back.center(), gpui::Modifiers::default());
-    // The pairing page fades out over Machines, drawn as it was.
     crate::test_frames::draw_settled(cx);
     assert_eq!(
         shell.read_with(cx, |shell, cx| shell.destination(cx)),
@@ -894,8 +869,6 @@ fn the_wide_pair_page_goes_back_to_machines(cx: &mut TestAppContext) {
     );
 }
 
-/// A store selection can come from the sidebar or palette. In wide layout
-/// it switches the content column away from Hosts without requiring Back.
 #[gpui::test]
 fn wide_hosts_route_keeps_its_sidebar_until_a_thread_selection(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -955,8 +928,6 @@ fn wide_hosts_route_keeps_its_sidebar_until_a_thread_selection(cx: &mut TestAppC
     assert_eq!(state.read_with(cx, |state, _| state.route()), Route::Chat);
     assert!(!cx.update(|window, cx| shell.update(cx, |shell, cx| shell.back(window, cx))));
 
-    // The control toggles: on Machines, or on Pair over it, a click returns
-    // to the thread the window was showing.
     let click_control = |cx: &mut VisualTestContext| {
         let control = cx
             .debug_bounds("sidebar-feature-hosts")
@@ -981,9 +952,6 @@ fn wide_hosts_route_keeps_its_sidebar_until_a_thread_selection(cx: &mut TestAppC
     }
 }
 
-/// Opening the first host replaces the empty threads with its workspace;
-/// leaving the last brings the empty threads back, and the workspace's
-/// views are let go.
 #[gpui::test]
 fn the_first_host_and_the_last_replace_what_the_window_showed(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1019,9 +987,6 @@ fn the_first_host_and_the_last_replace_what_the_window_showed(cx: &mut TestAppCo
     assert!(cx.debug_bounds("chat-route").is_none());
 }
 
-/// Settings replaces the whole window, unlike the Hosts route: the left
-/// column is the settings rail, so the workspace sidebar — and the feature
-/// area in it — is gone while the route is showing.
 #[gpui::test]
 fn the_wide_settings_route_replaces_the_sidebar_with_its_own_rail(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1064,9 +1029,6 @@ fn the_wide_settings_route_replaces_the_sidebar_with_its_own_rail(cx: &mut TestA
     assert!(!cx.update(|window, cx| shell.update(cx, |shell, cx| shell.back(window, cx))));
 }
 
-/// Visiting Hosts from an open thread is navigation, not a reconnection:
-/// the link, the selected thread and the views over it all stay put, and
-/// Back returns to exactly where the visit started.
 #[gpui::test]
 fn a_hosts_visit_keeps_the_link_and_returns_to_the_thread(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();

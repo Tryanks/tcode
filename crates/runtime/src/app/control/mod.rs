@@ -1,6 +1,3 @@
-//! The host side of `tcode_control`: dispatch of a thread's tool calls, the few things a
-//! call is closed to whoever makes it, and the record every write leaves.
-
 use super::*;
 use control_mcp::{ControlOp, ThreadAccess};
 use tcode_core::control::{ControlAction, ControlScope};
@@ -19,7 +16,6 @@ mod respond;
 mod tests;
 mod watches;
 
-/// How many writes Settings → Control lists.
 const CONTROL_ACTIVITY_LIMIT: usize = 200;
 
 /// What one answer may hold, whatever the caller asks for, in bytes of JSON. Claude Code
@@ -85,20 +81,14 @@ fn refusal(error: tcode_protocol::ProtocolError) -> String {
     format!("refused: {}", error.message)
 }
 
-/// The thread behind a `tcode_control` call.
 #[derive(Clone)]
 pub(in crate::app) struct Caller {
-    /// The calling thread: this machine's, or `machine`'s when that is set, which then
-    /// names no thread here.
     pub(in crate::app) thread_id: String,
     pub(in crate::app) project_id: Option<String>,
-    /// The space whose member's turn makes the call, which confines it to that space's
-    /// projects and policy.
     pub(in crate::app) space: Option<CallerSpace>,
     pub(in crate::app) machine: Option<RemoteCaller>,
 }
 
-/// The machine of the group a calling thread is on, when it is not this one.
 #[derive(Clone)]
 pub(in crate::app) struct RemoteCaller {
     pub(in crate::app) peer: super::machines::MachinePeer,
@@ -118,15 +108,12 @@ impl CallerSpace {
 }
 
 impl Caller {
-    /// Whether a call may name `project_id`: any project, or one of the caller's space when
-    /// a member's turn makes the call.
     pub(super) fn holds_project(&self, project_id: &str) -> bool {
         self.space
             .as_ref()
             .is_none_or(|space| space.holds(Some(project_id)))
     }
 
-    /// Whether a listing or search covering `scope` includes `project_id`.
     pub(super) fn covers_project(&self, scope: &ControlScope, project_id: &str) -> bool {
         scope.reaches(self.project_id.as_deref(), Some(project_id))
             && self.holds_project(project_id)
@@ -145,7 +132,6 @@ impl AppState {
         }));
     }
 
-    /// Taking the receiver makes repeated calls harmless: exactly one pump owns the stream.
     pub fn pump_control_requests(&mut self, cx: &mut HostCx) {
         let Some(requests) = self.mcp.control_requests.take() else {
             return;
@@ -179,8 +165,6 @@ impl AppState {
         }
     }
 
-    /// Whether `target` is a subagent `caller` started: here, or, for a caller on another
-    /// machine, on this machine for that thread.
     pub(in crate::app) fn own_subagent(&self, caller: &Caller, target: &SessionMeta) -> bool {
         match &caller.machine {
             None => {
@@ -193,7 +177,6 @@ impl AppState {
         }
     }
 
-    /// Whether the thread's provider is given the `tcode_control` server when it starts.
     pub(super) fn control_offered(&self, meta: &SessionMeta) -> bool {
         self.settings.control.enabled
             && self.mcp.control_url.is_some()
@@ -271,7 +254,6 @@ impl AppState {
         })
     }
 
-    /// `meta`'s thread as a `tcode_control` caller.
     pub(super) fn caller_of(&self, meta: &SessionMeta) -> Caller {
         let space = self.turn_space_of(&meta.id).map(|id| CallerSpace {
             projects: self.space_scopes.get(&id).cloned().unwrap_or_default(),
@@ -288,9 +270,6 @@ impl AppState {
         }
     }
 
-    /// Whether a call may name `target`: any thread on the host; in a member's turn, one
-    /// inside the space; for a thread on another machine of the group, one that machine
-    /// started here.
     pub(super) fn open_to(&self, caller: &Caller, target: &SessionMeta) -> bool {
         caller
             .space
@@ -304,7 +283,6 @@ impl AppState {
             })
     }
 
-    /// Whether a listing or search covering `scope` includes `target`.
     pub(super) fn covered(
         &self,
         caller: &Caller,
@@ -315,8 +293,6 @@ impl AppState {
             && self.open_to(caller, target)
     }
 
-    /// Resolve one `tcode_control` call on the host thread, for `machine` of the group when
-    /// it names one.
     pub(crate) fn handle_control_call(
         &mut self,
         thread_id: String,
@@ -340,8 +316,6 @@ impl AppState {
             Some(meta) => {
                 let caller = self.caller_of(&meta);
                 match machine {
-                    // The ids it names are the other machine's, which this one does not
-                    // check.
                     Some(machine) => self.forward_control_op(&caller, machine, op, cx),
                     None => match self.authorize_control(&caller, &op) {
                         Ok(()) => self.dispatch_control_op(&caller, op, cx),
@@ -364,8 +338,6 @@ impl AppState {
             Answer::Now(result) => {
                 let _ = reply.try_send(result);
             }
-            // A caller that has gone, its call cancelled or its harness
-            // stopped, takes the work on its answer with it.
             Answer::Later(task) => HostCx::spawn_detached(cx, async move {
                 let answered = smol::future::or(async { Some(task.await) }, async {
                     reply.closed().await;
@@ -379,7 +351,6 @@ impl AppState {
         }
     }
 
-    /// The answer an earlier call with this `key` got, if it is still remembered.
     pub(super) fn answered(&self, key: &str) -> Option<serde_json::Value> {
         self.control
             .answered
@@ -441,7 +412,6 @@ impl AppState {
             });
         };
         if !self.open_to(caller, &meta) {
-            // Another machine is not told which threads it did not start exist here.
             return Err(match caller.machine {
                 Some(_) => TargetRefusal::Unknown,
                 None => TargetRefusal::OutsideSpace,
@@ -450,8 +420,6 @@ impl AppState {
         Ok(meta)
     }
 
-    /// One target of a per-item batch ([`ControlOp::answers_per_target`]): its meta, or the
-    /// reason that item is skipped.
     pub(super) fn batch_target(
         &self,
         caller: &Caller,
@@ -509,9 +477,6 @@ impl AppState {
         Answer::Now(now)
     }
 
-    /// Record a write in the target thread, as the actor's thread, and in the activity list.
-    /// A caller on another machine is named with its machine here, and its own log is that
-    /// machine's to write.
     pub(in crate::app) fn audit(
         &mut self,
         caller: &Caller,
@@ -600,7 +565,6 @@ impl AppState {
         }
     }
 
-    /// Write a changed meta through to the resident copy, the index and the store.
     pub(in crate::app) fn store_meta(&mut self, meta: SessionMeta, cx: &mut HostCx) {
         if let Some(live) = self.meta_mut(&meta.id) {
             *live = meta.clone();
@@ -609,11 +573,9 @@ impl AppState {
     }
 }
 
-/// A target closed to the caller; worded for a whole-call refusal or a per-item skip.
 enum TargetRefusal {
     Unknown,
     OutsideSpace,
-    /// The thread moved with its project to this machine of the group.
     Moved(String),
 }
 
@@ -640,9 +602,6 @@ impl TargetRefusal {
 }
 
 impl AppState {
-    /// What a call made during a member's turn may not do: what a member could not do from
-    /// their own device, and what their space's policy withholds. Which threads it reaches
-    /// is confined in [`Self::open_to`].
     fn authorize_space_control(&self, space: &CallerSpace, op: &ControlOp) -> Result<(), String> {
         let policy = &space.policy;
         let name = op.tool_name();
@@ -653,7 +612,6 @@ impl AppState {
             | ControlOp::SetModelGuide(_)
             | ControlOp::CreateProject(_)
             | ControlOp::DeleteThreads(_) => refused("is not available"),
-            // Spaces are this machine's: a member's turn reaches no other machine.
             ControlOp::ListMachines(_) | ControlOp::StartThreadOnMachine(_) => {
                 refused("reaches no other machine")
             }
@@ -722,7 +680,6 @@ impl AppState {
                                 .map_err(refusal)?;
                             }
                         }
-                        // Each runs the thread's model, as a message would.
                         RunOp::Retry { .. } | RunOp::Compact | RunOp::SteerQueued { .. } => self
                             .session_setup_allowed(policy, &change.thread_id)
                             .map_err(refusal)?,
@@ -736,7 +693,6 @@ impl AppState {
     }
 }
 
-/// The git quick action a control `git` op runs, for the ops that are one.
 fn git_action(op: &control_mcp::GitOp) -> Option<GitAction> {
     use control_mcp::GitOp;
     match op {

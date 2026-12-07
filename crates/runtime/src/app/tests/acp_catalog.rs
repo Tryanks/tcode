@@ -51,8 +51,6 @@ fn select(
     }
 }
 
-/// What `AGENT`'s probe saw: two models, the first its default, and a mode
-/// and a thought level, each at the value a session starts at.
 fn catalog() -> agent::AcpCatalog {
     let model = |id: &str, is_default| agent::ModelSpec {
         id: id.into(),
@@ -79,8 +77,6 @@ fn catalog() -> agent::AcpCatalog {
     }
 }
 
-/// A data directory with `AGENT` and `OTHER` installed, `AGENT`'s catalog
-/// probed, and one project.
 fn acp_store(prefix: &str) -> (TestStore, Project) {
     let store = TestStore::new(prefix);
     let project = Project::from_root(store.root().join("project"));
@@ -227,7 +223,6 @@ fn a_mode_a_thread_runs_in_reaches_neither_the_catalog_nor_a_new_draft() {
         completed_turn("turn"),
     ]);
     cx.run_until_seen(|view| view.status("thread").running_turn.is_none());
-    // The thread follows the mode its agent switched to.
     assert_eq!(
         value(
             &cx.seen()
@@ -304,8 +299,6 @@ fn the_models_a_session_reports_become_its_agents() {
     );
 }
 
-/// The model a space lets its members run is checked against the model the
-/// thread would run, the agent's default included when none is named.
 #[test]
 fn a_space_refuses_an_acp_agents_default_model_it_does_not_allow() {
     let cx = &mut TestAppContext::default();
@@ -410,9 +403,6 @@ fn another_model_of_the_agent_applies_live_and_another_agent_relays() {
     assert!(status.relay_confirmation.is_some());
 }
 
-/// A thread stored while an ACP agent's model was one of its options holds
-/// the model it last ran as the `acp:model` selection: that is the model its
-/// agent starts on, and it is no longer an option.
 #[test]
 fn a_stored_acp_model_selection_is_the_model_the_thread_starts_on() {
     let cx = &mut TestAppContext::default();

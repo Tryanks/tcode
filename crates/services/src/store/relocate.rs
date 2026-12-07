@@ -26,10 +26,7 @@ use super::{DB_FILE, LOCK_FILE};
 use crate::fs_tree::{copy_tree, remove_if_present, tree_size};
 
 const LEGACY_DATA_DIR_ENV: &str = "LEGACY_TCODE_DATA_DIR";
-/// In the data dir: present while a move is unfinished, and the staging area
-/// of a copy.
 const STAGING_DIR: &str = "tcode.relocating";
-/// In the older directory: sources whose complete copy is staged.
 const RETIRED_DIR: &str = "tcode.relocated";
 /// Not data: the older directory's lock and Finder's view settings are deleted
 /// with it rather than moved, so they never collide with the data dir's own.
@@ -266,7 +263,6 @@ fn lock(previous: &Path) -> io::Result<File> {
     }
 }
 
-/// The older directory's entries to move, by name.
 fn entries(previous: &Path) -> io::Result<Vec<std::ffi::OsString>> {
     let mut names = Vec::new();
     for entry in fs::read_dir(previous)? {
@@ -279,9 +275,6 @@ fn entries(previous: &Path) -> io::Result<Vec<std::ffi::OsString>> {
     Ok(names)
 }
 
-/// Finish what an interrupted copy left: a retired source's staged copy is
-/// complete and is published, a retired source whose copy is in place is
-/// deleted, and any other staged copy is partial and discarded.
 fn recover(root: &Path, previous: &Path) -> io::Result<()> {
     let staging = root.join(STAGING_DIR);
     let retired = previous.join(RETIRED_DIR);
@@ -304,8 +297,6 @@ fn recover(root: &Path, previous: &Path) -> io::Result<()> {
                 fs::rename(&staged, &destination)?;
                 sync_dir(root)?;
             } else if fs::symlink_metadata(&destination).is_err() {
-                // Retiring follows the staged copy, so this is not one of
-                // ours; it goes back to be moved like any other entry.
                 fs::rename(retired.join(&name), previous.join(&name))?;
                 continue;
             }
@@ -322,8 +313,6 @@ fn recover(root: &Path, previous: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Move one entry across filesystems: stage a synced copy, retire the
-/// source, publish the copy, delete the source.
 fn copy_entry(
     root: &Path,
     previous: &Path,
