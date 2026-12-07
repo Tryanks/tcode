@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 use smol::channel::Receiver;
 
-use crate::AgentError;
+use crate::{AgentError, MutexExt as _};
 
 const STDERR_TAIL_LINES: usize = 20;
 
@@ -125,9 +125,7 @@ type TreeHandle = ();
 unsafe impl Send for TreeHandle {}
 
 fn live_trees() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<u64, TreeHandle>> {
-    LIVE_TREES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    LIVE_TREES.lock_recover()
 }
 
 impl<C: Leader> ProcessTree<C> {
@@ -180,9 +178,7 @@ struct HeldTrees {
 
 impl SessionProcesses {
     fn held(&self) -> std::sync::MutexGuard<'_, HeldTrees> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.0.lock_recover()
     }
 
     pub(crate) fn hold<C: Leader>(&self, mut tree: ProcessTree<C>) -> ProcessTree<C> {

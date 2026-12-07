@@ -277,10 +277,10 @@ impl Spawn {
     }
 
     fn event(&mut self, id: &str) -> AgentEvent {
-        let item = ThreadItem {
-            id: id.to_string(),
-            parent_item_id: self.parent_item_id.clone(),
-            content: ItemContent::Subagent {
+        let item = ThreadItem::child(
+            id,
+            self.parent_item_id.clone(),
+            ItemContent::Subagent {
                 agent_type: if self.agent_type.is_empty() {
                     "subagent".to_string()
                 } else {
@@ -292,7 +292,7 @@ impl Spawn {
                 model: self.model.clone(),
                 effort: None,
             },
-        };
+        );
         if !std::mem::replace(&mut self.announced, true) {
             AgentEvent::ItemStarted(item)
         } else if self.status == ItemStatus::InProgress {

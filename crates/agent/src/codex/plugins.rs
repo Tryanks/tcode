@@ -1,18 +1,10 @@
 use crate::JsonValueExt as _;
-use std::io::BufWriter;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin};
-use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use smol::channel::Receiver;
 
-use super::{
-    EXITED_BEFORE_ANSWERING, describe_rpc_error, enrich_startup_error, exit_status_once_gone,
-    initialize, send_json, spawn_server, stop_child,
-};
-use crate::process::{ChildOutput, ProcessTree, StderrTail};
+use super::{RpcClient, with_rpc};
 use crate::{
     AgentError, DeclaredComponents, MarketplaceAction, PluginAction, PluginContext,
     PluginInstallation, PluginListing, PluginOp, PluginOpOutcome, PluginScope, PluginSource,
@@ -27,13 +19,14 @@ const OFFICIAL_MARKETPLACES: [&str; 5] = [
     "openai-bundled",
     "openai-primary-runtime",
 ];
-const SQLITE_RACE: &str = "failed to initialize sqlite state runtime";
-const SQLITE_RACE_RETRY_DELAY: Duration = Duration::from_millis(500);
-
 pub(crate) async fn list(context: &PluginContext) -> Result<PluginListing, AgentError> {
-    with_server(context, async |server| {
-        read_listing(server, &context.cwd).await
-    })
+    with_rpc(
+        context.binary_path.as_deref(),
+        &context.launch_env,
+        None,
+        true,
+        async |server| read_listing(server, &context.cwd).await,
+    )
     .await
 }
 
@@ -41,150 +34,26 @@ pub(crate) async fn run(
     context: &PluginContext,
     op: &PluginOp,
 ) -> Result<PluginOpOutcome, AgentError> {
-    with_server(context, async |server| {
-        let offered = if matches!(op, PluginOp::Install { .. }) {
-            let listed = server
-                .request("plugin/list", json!({ "cwds": [context.cwd] }))
-                .await?;
-            parse::<Catalog>("plugin/list", listed)?.marketplaces
-        } else {
-            Vec::new()
-        };
-        let (method, params) = op_request(op, &offered)?;
-        let result = server.request(method, params).await?;
-        Ok(outcome(op, &result))
-    })
+    with_rpc(
+        context.binary_path.as_deref(),
+        &context.launch_env,
+        None,
+        true,
+        async |server| {
+            let offered = if matches!(op, PluginOp::Install { .. }) {
+                let listed = server
+                    .request("plugin/list", json!({ "cwds": [context.cwd] }))
+                    .await?;
+                parse::<Catalog>("plugin/list", listed)?.marketplaces
+            } else {
+                Vec::new()
+            };
+            let (method, params) = op_request(op, &offered)?;
+            let result = server.request(method, params).await?;
+            Ok(outcome(op, &result))
+        },
+    )
     .await
-}
-
-async fn with_server<T>(
-    context: &PluginContext,
-    work: impl AsyncFnOnce(&mut Server) -> Result<T, AgentError>,
-) -> Result<T, AgentError> {
-    let mut server = Server::start(context).await?;
-    let result = work(&mut server).await;
-    server.close(result).await
-}
-
-struct Server {
-    child: Option<ProcessTree<Child>>,
-    stdin: Option<BufWriter<ChildStdin>>,
-    lines: Receiver<ChildOutput>,
-    stderr_tail: StderrTail,
-    next_id: i64,
-}
-
-impl Server {
-    async fn start(context: &PluginContext) -> Result<Self, AgentError> {
-        match Self::start_once(context).await {
-            Err(AgentError::Protocol(message)) if message.contains(SQLITE_RACE) => {
-                log::warn!("codex app-server lost the first-start sqlite race; retrying once");
-                smol::Timer::after(SQLITE_RACE_RETRY_DELAY).await;
-                Self::start_once(context).await
-            }
-            started => started,
-        }
-    }
-
-    async fn start_once(context: &PluginContext) -> Result<Self, AgentError> {
-        let (child, stdin, lines, stderr_tail) =
-            spawn_server(context.binary_path.as_deref(), &[], &context.launch_env)?;
-        let mut server = Self {
-            child: Some(child),
-            stdin: Some(stdin),
-            lines,
-            stderr_tail,
-            next_id: 2,
-        };
-        let stdin = server.stdin.as_mut().expect("the server has not stopped");
-        match initialize(stdin, &server.lines).await {
-            Ok(()) => Ok(server),
-            Err(error) => server.close(Err(error)).await,
-        }
-    }
-
-    async fn request(&mut self, method: &str, params: Value) -> Result<Value, AgentError> {
-        self.requests(vec![(method, params)])
-            .await?
-            .pop()
-            .expect("one reply per request")
-    }
-
-    async fn requests(
-        &mut self,
-        batch: Vec<(&str, Value)>,
-    ) -> Result<Vec<Result<Value, AgentError>>, AgentError> {
-        let first = self.next_id;
-        let stdin = self.stdin.as_mut().expect("the server has not stopped");
-        for (method, params) in &batch {
-            send_json(
-                stdin,
-                &json!({ "id": self.next_id, "method": method, "params": params }),
-            )?;
-            self.next_id += 1;
-        }
-        let mut replies: Vec<Option<Result<Value, AgentError>>> =
-            batch.iter().map(|_| None).collect();
-        let mut pending = replies.len();
-        while pending > 0 {
-            let line = match self.lines.recv().await {
-                Ok(ChildOutput::Line(line)) => line,
-                Ok(ChildOutput::Eof) | Err(_) => {
-                    return Err(AgentError::Protocol(EXITED_BEFORE_ANSWERING.into()));
-                }
-                Ok(ChildOutput::Error(error)) => return Err(AgentError::Protocol(error)),
-            };
-            let value: Value = serde_json::from_str(&line).map_err(|error| {
-                AgentError::Protocol(format!("invalid JSON from codex: {error}: {line}"))
-            })?;
-            if value.get("method").is_some() {
-                continue;
-            }
-            let Some(slot) = value
-                .i64_at("id")
-                .and_then(|id| usize::try_from(id - first).ok())
-                .and_then(|index| replies.get_mut(index))
-                .filter(|slot| slot.is_none())
-            else {
-                continue;
-            };
-            *slot = Some(match value.get("error") {
-                Some(error) => Err(AgentError::Provider(describe_rpc_error(error))),
-                None => value.get("result").cloned().ok_or_else(|| {
-                    AgentError::Protocol(format!("response omitted result: {line}"))
-                }),
-            });
-            pending -= 1;
-        }
-        Ok(replies.into_iter().flatten().collect())
-    }
-
-    async fn close<T>(mut self, result: Result<T, AgentError>) -> Result<T, AgentError> {
-        match result {
-            Err(error @ (AgentError::Protocol(_) | AgentError::Io(_))) => {
-                let mut status = None;
-                if let (Some(child), Some(stdin)) = (self.child.take(), self.stdin.take()) {
-                    let (mut child, exit) = exit_status_once_gone(child, &error).await;
-                    status = exit;
-                    stop_child(&mut child, stdin);
-                }
-                Err(enrich_startup_error(error, status, &mut self.stderr_tail))
-            }
-            other => other,
-        }
-    }
-
-    fn stop(&mut self) {
-        if let (Some(mut child), Some(stdin)) = (self.child.take(), self.stdin.take()) {
-            stop_child(&mut child, stdin);
-        }
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.stop();
-    }
 }
 
 fn parse<T: serde::de::DeserializeOwned>(method: &str, value: Value) -> Result<T, AgentError> {
@@ -203,7 +72,7 @@ fn discovery_requests(cwd: &Path) -> Vec<(&'static str, Value)> {
     ]
 }
 
-async fn read_listing(server: &mut Server, cwd: &Path) -> Result<PluginListing, AgentError> {
+async fn read_listing(server: &mut RpcClient, cwd: &Path) -> Result<PluginListing, AgentError> {
     let mut replies = server.requests(discovery_requests(cwd)).await?.into_iter();
     let mut next = || replies.next().expect("one reply per request");
     let listed: Catalog = parse("plugin/list", next()?)?;
@@ -524,10 +393,9 @@ fn entry(
             untrusted_hooks: plugin.enabled.then(|| untrusted_hooks(&plugin.id, hooks)),
             ..DeclaredComponents::default()
         }),
-        always_on: None,
-        errors: Vec::new(),
         actions: actions(plugin),
         diagnostics,
+        ..ProviderPluginEntry::default()
     }
 }
 

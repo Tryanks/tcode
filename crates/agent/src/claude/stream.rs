@@ -27,13 +27,12 @@ impl Mapper {
                     == Some("thinking") =>
             {
                 let index = event.u64_at("index").unwrap_or(0);
-                vec![AgentEvent::ItemStarted(ThreadItem {
-                    id: self.block_item_id(index),
-                    parent_item_id: None,
-                    content: ItemContent::Reasoning {
+                vec![AgentEvent::ItemStarted(ThreadItem::new(
+                    self.block_item_id(index),
+                    ItemContent::Reasoning {
                         text: String::new(),
                     },
-                })]
+                ))]
             }
             Some("content_block_delta") => {
                 let index = event.u64_at("index").unwrap_or(0);
@@ -190,14 +189,13 @@ impl Mapper {
             match block.str_at("type") {
                 Some("text") => {
                     let text = block.str_at("text").unwrap_or("");
-                    out.push(AgentEvent::ItemCompleted(ThreadItem {
-                        id: format!("{msg_id}:{index}"),
-                        parent_item_id: None,
-                        content: ItemContent::AssistantMessage {
+                    out.push(AgentEvent::ItemCompleted(ThreadItem::new(
+                        format!("{msg_id}:{index}"),
+                        ItemContent::AssistantMessage {
                             text: text.to_string(),
                             summarized: false,
                         },
-                    }));
+                    )));
                 }
                 Some("thinking") => {
                     let text = block
@@ -217,11 +215,10 @@ impl Mapper {
                         })
                     };
                     if let Some(content) = content {
-                        out.push(AgentEvent::ItemCompleted(ThreadItem {
-                            id: format!("{msg_id}:{index}"),
-                            parent_item_id: None,
+                        out.push(AgentEvent::ItemCompleted(ThreadItem::new(
+                            format!("{msg_id}:{index}"),
                             content,
-                        }));
+                        )));
                     }
                 }
                 Some("tool_use") => {
@@ -282,11 +279,10 @@ impl Mapper {
         };
 
         self.tool_items.insert(tool_use_id.clone(), item);
-        vec![AgentEvent::ItemStarted(ThreadItem {
-            id: tool_use_id,
-            parent_item_id: None,
+        vec![AgentEvent::ItemStarted(ThreadItem::new(
+            tool_use_id,
             content,
-        })]
+        ))]
     }
 
     pub(super) fn on_user(&mut self, msg: &Value) -> Vec<AgentEvent> {

@@ -87,10 +87,9 @@ impl Actor {
                 .unwrap_or(ItemStatus::InProgress),
             _ => ItemStatus::InProgress,
         };
-        let parent = ThreadItem {
-            id: parent_id.clone(),
-            parent_item_id: None,
-            content: ItemContent::Subagent {
+        let parent = ThreadItem::new(
+            parent_id.clone(),
+            ItemContent::Subagent {
                 agent_type: subagent.agent_type.clone(),
                 description: subagent.description.clone(),
                 status,
@@ -98,7 +97,7 @@ impl Actor {
                 model: subagent.model.clone(),
                 effort: subagent.effort.clone(),
             },
-        };
+        );
         self.items.insert(parent_id.clone(), parent.clone());
         let parent_event = if status == ItemStatus::InProgress {
             AgentEvent::ItemUpdated(parent)

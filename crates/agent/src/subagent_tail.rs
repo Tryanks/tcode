@@ -210,19 +210,15 @@ impl TranscriptMapper {
     }
 
     fn item(&self, raw_id: impl std::fmt::Display, content: ItemContent) -> ThreadItem {
-        ThreadItem {
-            id: format!("{}:{raw_id}", self.parent_id),
-            parent_item_id: Some(self.parent_id.clone()),
+        ThreadItem::child(
+            format!("{}:{raw_id}", self.parent_id),
+            Some(self.parent_id.clone()),
             content,
-        }
+        )
     }
 
     fn nested_subagent(&self, tool_use_id: &str, content: ItemContent) -> ThreadItem {
-        ThreadItem {
-            id: tool_use_id.to_owned(),
-            parent_item_id: Some(self.parent_id.clone()),
-            content,
-        }
+        ThreadItem::child(tool_use_id, Some(self.parent_id.clone()), content)
     }
 }
 
@@ -291,10 +287,9 @@ pub(crate) fn read_subagent_spawn(
         .into_iter()
         .find(|path| path.file_name().is_some_and(|file| file == name.as_str()))?;
     let meta: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
-    Some(ThreadItem {
-        id: meta.get("toolUseId")?.as_str()?.to_owned(),
-        parent_item_id: None,
-        content: ItemContent::Subagent {
+    Some(ThreadItem::new(
+        meta.get("toolUseId")?.as_str()?,
+        ItemContent::Subagent {
             agent_type: meta.get("agentType")?.as_str()?.to_owned(),
             description: meta.get("description")?.as_str()?.to_owned(),
             status: ItemStatus::Completed,
@@ -302,7 +297,7 @@ pub(crate) fn read_subagent_spawn(
             model: None,
             effort: None,
         },
-    })
+    ))
 }
 
 pub(crate) fn find_transcript(

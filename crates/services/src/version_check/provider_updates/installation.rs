@@ -174,35 +174,9 @@ pub(super) fn read(path: &Path) -> Option<String> {
 }
 
 pub(super) fn which(name: &str, env: &[(String, String)]) -> Option<PathBuf> {
-    let path = env_value(env, "PATH")?;
-    let mut names = Vec::new();
-    if cfg!(windows) && Path::new(name).extension().is_none() {
-        names.extend(
-            env_value(env, "PATHEXT")
-                .unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into())
-                .split(';')
-                .map(|extension| format!("{name}{extension}")),
-        );
-    }
-    names.push(name.to_string());
-    std::env::split_paths(&path)
-        .filter(|path| path.is_absolute())
-        .find_map(|dir| {
-            names.iter().map(|name| dir.join(name)).find(|path| {
-                let Ok(metadata) = std::fs::metadata(path) else {
-                    return false;
-                };
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt as _;
-                    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
-                }
-                #[cfg(not(unix))]
-                {
-                    metadata.is_file()
-                }
-            })
-        })
+    let path = std::ffi::OsString::from(env_value(env, "PATH")?);
+    let pathext = env_value(env, "PATHEXT").map(std::ffi::OsString::from);
+    agent::find_on_path_with(name, &path, pathext.as_deref())
 }
 
 async fn run_process(command: &UpdateCommand, timeout: Duration) -> Result<String, String> {

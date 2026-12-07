@@ -3,7 +3,7 @@ mod updates;
 #[cfg(test)]
 mod tests;
 
-use crate::JsonValueExt as _;
+use crate::{JsonValueExt as _, MutexExt as _};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -65,23 +65,12 @@ pub async fn list_models(
     launch_env: LaunchEnv,
     processes: &crate::SessionProcesses,
 ) -> Result<Vec<ModelSpec>, AgentError> {
-    let opts = SessionOptions {
-        cwd: std::env::temp_dir(),
-        model: None,
-        resume: None,
-        fork: None,
+    let opts = SessionOptions::for_query(
+        std::env::temp_dir(),
         binary_path,
-        option_selections: Vec::new(),
-        mcp_servers: Vec::new(),
         launch_env,
-        extra_args: Vec::new(),
-        acp: None,
-        instructions: None,
-        processes: processes.clone(),
-        clock: Default::default(),
-        worktrees: Vec::new(),
-        write_journal: None,
-    };
+        processes.clone(),
+    );
     let cursor = Cursor::new(&opts);
     acp_session::query(
         ProviderKind::Cursor,
@@ -151,9 +140,7 @@ impl Cursor {
     }
 
     fn updates(&self) -> MutexGuard<'_, Updates> {
-        self.updates
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.updates.lock_recover()
     }
 
     fn track_run_failure(&self, update: &acp::SessionUpdate) {
@@ -185,10 +172,7 @@ impl Cursor {
             .get("merge")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let mut todos = self
-            .todos
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut todos = self.todos.lock_recover();
         if merge {
             for todo in incoming {
                 match todos.iter_mut().find(|known| known.id == todo.id) {
@@ -264,17 +248,13 @@ impl Dialect for Cursor {
                 (created.session_id, created.modes, created.config_options)
             }
         };
-        setup.adopt(modes.as_ref(), config_options.as_deref());
-        let mut config_options = config_options.unwrap_or_default();
-        if let Some(model) = &opts.model
-            && let Some(selected) = setup
-                .select_model(&session_id, model, &config_options)
-                .await
-        {
-            config_options = selected;
-        }
         setup
-            .restore_options(&session_id, modes.as_ref(), &config_options)
+            .finalize_options(
+                &session_id,
+                opts.model.as_deref(),
+                modes.as_ref(),
+                config_options,
+            )
             .await;
         Ok(Established {
             resume: ResumeCursor(json!({ "session_id": session_id.0.to_string() })),

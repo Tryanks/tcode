@@ -162,29 +162,18 @@ fn map_model(
         let default_value = thinking_level
             .filter(|level| levels.contains(level))
             .map(str::to_owned);
-        options.push(OptionDescriptor::Select {
-            id: crate::EFFORT_OPTION_ID.into(),
-            label: "Thinking".into(),
-            options: levels
-                .into_iter()
-                .map(|level| SelectOption {
-                    value: level.into(),
-                    label: thinking_label(level),
-                    description: None,
-                    unavailable: None,
-                    speed: None,
-                    summary: None,
-                    approval: None,
-                    apply: None,
-                })
-                .collect(),
-            default_value,
-            role: crate::OptionRole::Effort,
-            apply: crate::ApplyTiming::Live,
-            recommended: None,
-            permissive: None,
-            minimum: None,
-        });
+        options.push(
+            OptionDescriptor::select(
+                crate::EFFORT_OPTION_ID,
+                "Thinking",
+                levels
+                    .into_iter()
+                    .map(|level| SelectOption::new(level, thinking_label(level)))
+                    .collect(),
+            )
+            .with_default(default_value)
+            .with_role(crate::OptionRole::Effort),
+        );
     }
     Some(ModelSpec {
         id: wire_id.clone(),
@@ -1152,16 +1141,8 @@ impl PiActor {
                     detail: message.str_at("message").unwrap_or_default().to_owned(),
                 },
                 options: vec![
-                    ApprovalOption {
-                        id: "confirm".into(),
-                        label: "Confirm".into(),
-                        kind: ApprovalOptionKind::AllowOnce,
-                    },
-                    ApprovalOption {
-                        id: "decline".into(),
-                        label: "Decline".into(),
-                        kind: ApprovalOptionKind::RejectOnce,
-                    },
+                    ApprovalOption::new("confirm", "Confirm", ApprovalOptionKind::AllowOnce),
+                    ApprovalOption::new("decline", "Decline", ApprovalOptionKind::RejectOnce),
                 ],
             }))
             .await;
@@ -1481,14 +1462,13 @@ impl PiMapper {
                     .filter(|kind| !kind.trim().is_empty())
                     .unwrap_or("pi-extension")
                     .to_owned();
-                vec![AgentEvent::ItemCompleted(ThreadItem {
-                    id: custom_message_id(message),
-                    parent_item_id: None,
-                    content: ItemContent::Other {
+                vec![AgentEvent::ItemCompleted(ThreadItem::new(
+                    custom_message_id(message),
+                    ItemContent::Other {
                         provider_kind,
                         summary,
                     },
-                })]
+                ))]
             }
             Some("assistant") => {
                 if message.str_at("stopReason") == Some("error") {
@@ -1512,11 +1492,10 @@ impl PiMapper {
                             _ => None,
                         };
                         if let Some(content) = item {
-                            events.push(AgentEvent::ItemCompleted(ThreadItem {
-                                id: format!("{id}:{index}"),
-                                parent_item_id: None,
+                            events.push(AgentEvent::ItemCompleted(ThreadItem::new(
+                                format!("{id}:{index}"),
                                 content,
-                            }));
+                            )));
                         }
                     }
                 }
@@ -1682,11 +1661,7 @@ fn tool_item(id: &str, tool: &PiTool, status: ItemStatus) -> ThreadItem {
             }
         }
     };
-    ThreadItem {
-        id: id.into(),
-        parent_item_id: None,
-        content,
-    }
+    ThreadItem::new(id, content)
 }
 
 fn tool_family(

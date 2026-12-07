@@ -1,4 +1,5 @@
 use super::*;
+use crate::UserInputQuestion;
 
 #[test]
 fn config_dir_follows_a_configured_claude_config_dir_over_home() {

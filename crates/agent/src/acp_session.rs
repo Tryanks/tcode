@@ -1,6 +1,6 @@
 use crate::AttachmentKind;
-use crate::JsonValueExt as _;
 use crate::write_journal::WriteJournal;
+use crate::{JsonValueExt as _, MutexExt as _};
 use crate::{RewindFailure, RewindFailureReason};
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::{
-    Arc, Mutex, MutexGuard,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 use std::task::{Context, Poll};
@@ -98,16 +98,6 @@ fn config_selection_value<'a>(
 const QUERY_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub(crate) type Connection = sdk::v1::ConnectionTo<sdk::Agent>;
-
-trait MutexExt<T> {
-    fn lock_recover(&self) -> MutexGuard<'_, T>;
-}
-
-impl<T> MutexExt<T> for Mutex<T> {
-    fn lock_recover(&self) -> MutexGuard<'_, T> {
-        self.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-}
 
 macro_rules! request_handler {
     ($client:expr, $request:ty, $method:ident) => {{
@@ -542,6 +532,25 @@ impl Setup<'_> {
             }
         }
     }
+
+    pub(crate) async fn finalize_options(
+        &self,
+        session_id: &acp::SessionId,
+        model: Option<&str>,
+        modes: Option<&acp::SessionModeState>,
+        config_options: Option<Vec<acp::SessionConfigOption>>,
+    ) -> Vec<acp::SessionConfigOption> {
+        self.adopt(modes, config_options.as_deref());
+        let mut config_options = config_options.unwrap_or_default();
+        if let Some(model) = model
+            && let Some(selected) = self.select_model(session_id, model, &config_options).await
+        {
+            config_options = selected;
+        }
+        self.restore_options(session_id, modes, &config_options)
+            .await;
+        config_options
+    }
 }
 
 pub(crate) fn model_config_option(
@@ -661,21 +670,16 @@ impl Session {
             Some(id) => format!("plan:{id}"),
             None => format!("plan:{}", uuid::Uuid::new_v4()),
         };
-        self.emit(AgentEvent::ItemCompleted(ThreadItem {
-            id: item_id.clone(),
-            parent_item_id: None,
-            content: ItemContent::Plan {
+        self.emit(AgentEvent::ItemCompleted(ThreadItem::new(
+            item_id.clone(),
+            ItemContent::Plan {
                 markdown: markdown.clone(),
             },
-        }))
+        )))
         .await;
         let options = options
             .into_iter()
-            .map(|(id, label, kind)| ApprovalOption {
-                id: id.into(),
-                label: label.into(),
-                kind,
-            })
+            .map(|(id, label, kind)| ApprovalOption::new(id, label, kind))
             .collect();
         self.ask_approval(ApprovalKind::Plan { item_id, markdown }, options)
             .await
@@ -1181,7 +1185,7 @@ async fn connected_actor<D: Dialect>(
     let model = {
         let mut state = state.lock_recover();
         if let Some(mut descriptor) = crate::permission_control(provider) {
-            let id = descriptor_id(&descriptor).to_owned();
+            let id = descriptor.id().to_owned();
             if state.options.origin(&id).is_none() {
                 let mut value = opts
                     .option_selections
@@ -1216,14 +1220,9 @@ async fn connected_actor<D: Dialect>(
                         && !options.iter().any(|option| option.value == mode)
                     {
                         options.push(SelectOption {
-                            value: mode.to_owned(),
-                            label: mode.to_owned(),
-                            description: None,
                             unavailable: Some("Reported by the launch arguments".into()),
-                            speed: None,
-                            summary: None,
                             approval: crate::approval_class(provider, &id, mode),
-                            apply: None,
+                            ..SelectOption::new(mode, mode)
                         });
                     }
                     state
@@ -1491,28 +1490,17 @@ async fn handle_command<D: Dialect>(
             if origin == OptionOrigin::Launch || restart {
                 return;
             }
-            match set_option(connection, session_id, &origin, &value).await {
-                Ok(config_options) => {
-                    {
-                        let mut state = state.lock_recover();
-                        if let Some(options) = config_options.as_deref() {
-                            state.options.ingest(None, Some(options));
-                        } else if origin == OptionOrigin::Mode
-                            && let Some(mode) = value.as_str()
-                        {
-                            state.select_mode(acp::SessionModeId::new(mode));
-                        }
-                    }
-                    emit_provider_options(state, events, false).await;
-                }
-                Err(err) => {
-                    let _ = events
-                        .send(AgentEvent::Warning {
-                            message: format!("could not apply `{id}`: {}", describe(&err)),
-                        })
-                        .await;
-                }
-            }
+            apply_live_option(
+                connection,
+                state,
+                events,
+                session_id,
+                &origin,
+                &value,
+                &format!("could not apply `{id}`"),
+                false,
+            )
+            .await;
         }
         SessionCommand::RespondUserInput {
             request_id,
@@ -1569,40 +1557,17 @@ async fn handle_command<D: Dialect>(
                 if current.as_deref() != Some(target_model.as_str()) {
                     match origin {
                         Some(origin) if origin != OptionOrigin::Launch => {
-                            match set_option(
+                            applied = apply_live_option(
                                 connection,
+                                state,
+                                events,
                                 session_id,
                                 &origin,
                                 &Value::String(target_model.clone()),
+                                &format!("could not switch model to `{target_model}`"),
+                                true,
                             )
-                            .await
-                            {
-                                Ok(config_options) => {
-                                    let confirmed_model = {
-                                        let mut state = state.lock_recover();
-                                        if let Some(options) = config_options.as_deref() {
-                                            state.options.ingest(None, Some(options));
-                                        }
-                                        state.options.current_model()
-                                    };
-                                    if let Some(model) = confirmed_model {
-                                        let _ =
-                                            events.send(AgentEvent::SessionModel { model }).await;
-                                    }
-                                    emit_provider_options(state, events, false).await;
-                                }
-                                Err(err) => {
-                                    applied = false;
-                                    let _ = events
-                                        .send(AgentEvent::Warning {
-                                            message: format!(
-                                                "could not switch model to `{target_model}`: {}",
-                                                describe(&err)
-                                            ),
-                                        })
-                                        .await;
-                                }
-                            }
+                            .await;
                         }
                         _ => {
                             applied = false;
@@ -1636,33 +1601,20 @@ async fn handle_command<D: Dialect>(
                     else {
                         continue;
                     };
-                    match set_option(connection, session_id, &origin, &selection.value).await {
-                        Ok(config_options) => {
-                            {
-                                let mut state = state.lock_recover();
-                                if let Some(options) = config_options.as_deref() {
-                                    state.options.ingest(None, Some(options));
-                                } else if origin == OptionOrigin::Mode
-                                    && let Some(mode) = selection.value.as_str()
-                                {
-                                    state.select_mode(acp::SessionModeId::new(mode));
-                                }
-                            }
-                            emit_provider_options(state, events, false).await;
-                        }
-                        Err(err) => {
-                            applied = false;
-                            let _ = events
-                                .send(AgentEvent::Warning {
-                                    message: format!(
-                                        "could not apply `{}`: {}",
-                                        selection.id,
-                                        describe(&err)
-                                    ),
-                                })
-                                .await;
-                            break;
-                        }
+                    if !apply_live_option(
+                        connection,
+                        state,
+                        events,
+                        session_id,
+                        &origin,
+                        &selection.value,
+                        &format!("could not apply `{}`", selection.id),
+                        false,
+                    )
+                    .await
+                    {
+                        applied = false;
+                        break;
                     }
                 }
             }
@@ -1677,6 +1629,47 @@ async fn handle_command<D: Dialect>(
         | SessionCommand::ClearGoal
         | SessionCommand::ReadAccountUsage { .. } => {}
         SessionCommand::Shutdown => unreachable!("handled by the caller"),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn apply_live_option(
+    connection: &Connection,
+    state: &Arc<Mutex<State>>,
+    events: &Sender<AgentEvent>,
+    session_id: &acp::SessionId,
+    origin: &OptionOrigin,
+    value: &Value,
+    failure_prefix: &str,
+    emit_model: bool,
+) -> bool {
+    match set_option(connection, session_id, origin, value).await {
+        Ok(config_options) => {
+            let confirmed_model = {
+                let mut state = state.lock_recover();
+                if let Some(options) = config_options.as_deref() {
+                    state.options.ingest(None, Some(options));
+                } else if *origin == OptionOrigin::Mode
+                    && let Some(mode) = value.as_str()
+                {
+                    state.select_mode(acp::SessionModeId::new(mode));
+                }
+                emit_model.then(|| state.options.current_model()).flatten()
+            };
+            if let Some(model) = confirmed_model {
+                let _ = events.send(AgentEvent::SessionModel { model }).await;
+            }
+            emit_provider_options(state, events, false).await;
+            true
+        }
+        Err(err) => {
+            let _ = events
+                .send(AgentEvent::Warning {
+                    message: format!("{failure_prefix}: {}", describe(&err)),
+                })
+                .await;
+            false
+        }
     }
 }
 
@@ -2120,58 +2113,35 @@ impl OptionRegistry {
                         .into_iter()
                         .filter(|option| option.apply == Some(crate::ApplyTiming::Restart))
                         .collect();
-                    Some((id, label, recommended, permissive, launch_choices))
+                    Some(PermissionMeta {
+                        id,
+                        label,
+                        recommended,
+                        permissive,
+                        launch_choices,
+                    })
                 }
                 OptionDescriptor::Boolean { .. } => None,
             });
         if let Some(modes) = modes {
             let id = mode_option_id(self.provider).to_string();
-            let (label, recommended, permissive, launch_choices) = permission_meta
-                .as_ref()
-                .filter(|(perm_id, ..)| *perm_id == id)
-                .map(|(_, label, rec, perm, extra)| {
-                    (label.clone(), rec.clone(), perm.clone(), extra.as_slice())
-                })
-                .unwrap_or_else(|| ("Mode".to_string(), None, None, &[]));
-            let mut options: Vec<SelectOption> = modes
+            let options = modes
                 .available_modes
                 .iter()
                 .map(|mode| SelectOption {
-                    value: mode.id.0.to_string(),
-                    label: mode.name.clone(),
                     description: mode.description.clone(),
-                    unavailable: None,
-                    speed: None,
-                    summary: None,
                     approval: crate::approval_class(self.provider, &id, &mode.id.0),
-                    apply: None,
+                    ..SelectOption::new(mode.id.0.to_string(), &mode.name)
                 })
                 .collect();
-            for extra in launch_choices {
-                if !options.iter().any(|option| option.value == extra.value) {
-                    options.push(extra.clone());
-                }
-            }
-            let selected = self
-                .override_for(&id)
-                .unwrap_or_else(|| Value::String(modes.current_mode_id.0.to_string()));
-            self.upsert(
-                OptionDescriptor::Select {
-                    id: id.clone(),
-                    label,
-                    options,
-                    default_value: Some(modes.current_mode_id.0.to_string()),
-                    role: config_option_role(
-                        self.provider,
-                        Some(&acp::SessionConfigOptionCategory::Mode),
-                    ),
-                    apply: crate::ApplyTiming::Live,
-                    recommended,
-                    permissive,
-                    minimum: None,
-                },
+            self.upsert_select_option(
+                id,
+                "Mode",
+                modes.current_mode_id.0.to_string(),
+                Some(&acp::SessionConfigOptionCategory::Mode),
                 OptionOrigin::Mode,
-                selected,
+                options,
+                permission_meta.as_ref(),
             );
         }
         if let Some(config) = config {
@@ -2185,66 +2155,38 @@ impl OptionRegistry {
             let approval = |value: &str| crate::approval_class(self.provider, &id, value);
             match &option.kind {
                 acp::SessionConfigKind::Select(select) => {
-                    let (label, recommended, permissive, launch_choices) = permission_meta
-                        .as_ref()
-                        .filter(|(perm_id, ..)| *perm_id == id)
-                        .map(|(_, label, rec, perm, extra)| {
-                            (label.clone(), rec.clone(), perm.clone(), extra.as_slice())
-                        })
-                        .unwrap_or_else(|| (option.name.clone(), None, None, &[]));
-                    let mut options: Vec<SelectOption> = match &select.options {
+                    let options: Vec<SelectOption> = match &select.options {
                         acp::SessionConfigSelectOptions::Ungrouped(flat) => flat
                             .iter()
                             .map(|option| SelectOption {
-                                value: option.value.0.to_string(),
-                                label: option.name.clone(),
                                 description: option.description.clone(),
-                                unavailable: None,
-                                speed: None,
-                                summary: None,
                                 approval: approval(&option.value.0),
-                                apply: None,
+                                ..SelectOption::new(option.value.0.to_string(), &option.name)
                             })
                             .collect(),
                         acp::SessionConfigSelectOptions::Grouped(groups) => groups
                             .iter()
                             .flat_map(|group| {
                                 group.options.iter().map(move |option| SelectOption {
-                                    value: option.value.0.to_string(),
-                                    label: format!("{} · {}", group.name, option.name),
                                     description: option.description.clone(),
-                                    unavailable: None,
-                                    speed: None,
-                                    summary: None,
                                     approval: approval(&option.value.0),
-                                    apply: None,
+                                    ..SelectOption::new(
+                                        option.value.0.to_string(),
+                                        format!("{} · {}", group.name, option.name),
+                                    )
                                 })
                             })
                             .collect(),
                         _ => Vec::new(),
                     };
-                    for extra in launch_choices {
-                        if !options.iter().any(|option| option.value == extra.value) {
-                            options.push(extra.clone());
-                        }
-                    }
-                    let selected = self
-                        .override_for(&id)
-                        .unwrap_or_else(|| Value::String(select.current_value.0.to_string()));
-                    self.upsert(
-                        OptionDescriptor::Select {
-                            id,
-                            label,
-                            options,
-                            default_value: Some(select.current_value.0.to_string()),
-                            role: config_option_role(self.provider, option.category.as_ref()),
-                            apply: crate::ApplyTiming::Live,
-                            recommended,
-                            permissive,
-                            minimum: None,
-                        },
+                    self.upsert_select_option(
+                        id,
+                        &option.name,
+                        select.current_value.0.to_string(),
+                        option.category.as_ref(),
                         OptionOrigin::Config(option.id.clone()),
-                        selected,
+                        options,
+                        permission_meta.as_ref(),
                     );
                 }
                 acp::SessionConfigKind::Boolean(boolean) => self.upsert(
@@ -2265,8 +2207,55 @@ impl OptionRegistry {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn upsert_select_option(
+        &mut self,
+        id: String,
+        default_label: &str,
+        current_value: String,
+        category: Option<&acp::SessionConfigOptionCategory>,
+        origin: OptionOrigin,
+        mut options: Vec<SelectOption>,
+        permission_meta: Option<&PermissionMeta>,
+    ) {
+        let (label, recommended, permissive, launch_choices) = permission_meta
+            .filter(|perm| perm.id == id)
+            .map(|perm| {
+                (
+                    perm.label.clone(),
+                    perm.recommended.clone(),
+                    perm.permissive.clone(),
+                    perm.launch_choices.as_slice(),
+                )
+            })
+            .unwrap_or_else(|| (default_label.to_owned(), None, None, &[]));
+        for extra in launch_choices {
+            if !options.iter().any(|option| option.value == extra.value) {
+                options.push(extra.clone());
+            }
+        }
+        let selected = self
+            .override_for(&id)
+            .unwrap_or_else(|| Value::String(current_value.clone()));
+        self.upsert(
+            OptionDescriptor::Select {
+                id,
+                label,
+                options,
+                default_value: Some(current_value),
+                role: config_option_role(self.provider, category),
+                apply: crate::ApplyTiming::Live,
+                recommended,
+                permissive,
+                minimum: None,
+            },
+            origin,
+            selected,
+        );
+    }
+
     fn upsert(&mut self, descriptor: OptionDescriptor, origin: OptionOrigin, value: Value) {
-        let id = descriptor_id(&descriptor).to_string();
+        let id = descriptor.id().to_string();
         match self
             .records
             .iter_mut()
@@ -2359,12 +2348,6 @@ pub(crate) fn catalog(
                 !matches!(descriptor, OptionDescriptor::Select { id, .. } if id == MODEL_OPTION_ID)
             })
             .collect(),
-    }
-}
-
-fn descriptor_id(descriptor: &OptionDescriptor) -> &str {
-    match descriptor {
-        OptionDescriptor::Select { id, .. } | OptionDescriptor::Boolean { id, .. } => id,
     }
 }
 
@@ -2645,11 +2628,9 @@ impl State {
                 summarized: false,
             },
         };
-        vec![AgentEvent::ItemCompleted(ThreadItem {
-            id: stream.id,
-            parent_item_id: None,
-            content,
-        })]
+        vec![AgentEvent::ItemCompleted(ThreadItem::new(
+            stream.id, content,
+        ))]
     }
 
     fn push_text(&mut self, kind: DeltaKind, text: String) -> Vec<AgentEvent> {
@@ -2922,11 +2903,7 @@ impl State {
             }
             _ => tool_call_content(tool, status, self.tool_output(tool, false)),
         };
-        ThreadItem {
-            id: id.into(),
-            parent_item_id: None,
-            content,
-        }
+        ThreadItem::new(id, content)
     }
 
     fn tool_output(&self, tool: &ToolState, with_diffs: bool) -> String {
@@ -3185,7 +3162,13 @@ fn hunk_start(meta: Option<&acp::Meta>) -> (usize, usize) {
     (line("old_line"), line("new_line"))
 }
 
-const DIFF_CONTEXT_LINES: u32 = 3;
+struct PermissionMeta {
+    id: String,
+    label: String,
+    recommended: Option<String>,
+    permissive: Option<String>,
+    launch_choices: Vec<SelectOption>,
+}
 
 fn unified_diff(
     path: &str,
@@ -3193,90 +3176,31 @@ fn unified_diff(
     new: &str,
     (old_start, new_start): (usize, usize),
 ) -> Option<String> {
-    use imara_diff::{Algorithm, Diff, InternedInput};
-
-    let mut input = InternedInput::default();
-    input.update_before(old.lines());
-    input.update_after(new.lines());
-
-    let mut diff = Diff::compute(Algorithm::Histogram, &input);
-    diff.postprocess_lines(&input);
-    let changes: Vec<_> = diff.hunks().collect();
-    if changes.is_empty() {
+    let (hunks, _, _) = crate::unified_diff_hunks(
+        old,
+        new,
+        crate::UnifiedDiffStyle {
+            old_start,
+            new_start,
+            include_newlines: false,
+            omit_unit_count: false,
+        },
+    );
+    if hunks.is_empty() {
         return None;
     }
-
-    let mut groups: Vec<Vec<&imara_diff::Hunk>> = Vec::new();
-    for change in &changes {
-        if let Some(group) = groups.last_mut()
-            && let Some(prev) = group.last()
-            && change.before.start - prev.before.end <= 2 * DIFF_CONTEXT_LINES
-        {
-            group.push(change);
-        } else {
-            groups.push(vec![change]);
-        }
-    }
-
     let mut out = String::new();
-    if input.before.is_empty() {
+    if old.is_empty() {
         out.push_str("--- /dev/null\n");
     } else {
         let _ = writeln!(out, "--- a/{path}");
     }
-    if input.after.is_empty() {
+    if new.is_empty() {
         out.push_str("+++ /dev/null\n");
     } else {
         let _ = writeln!(out, "+++ b/{path}");
     }
-
-    let before_len = input.before.len() as u32;
-    let old_base = old_start.saturating_sub(1);
-    let new_base = new_start.saturating_sub(1);
-
-    for group in groups {
-        let first = group[0];
-        let last = group[group.len() - 1];
-        let ctx_old_start = first.before.start.saturating_sub(DIFF_CONTEXT_LINES);
-        let ctx_old_end = (last.before.end + DIFF_CONTEXT_LINES).min(before_len);
-        let ctx_new_start = first.after.start - (first.before.start - ctx_old_start);
-        let ctx_new_end = last.after.end + (ctx_old_end - last.before.end);
-
-        let old_len = ctx_old_end - ctx_old_start;
-        let new_len = ctx_new_end - ctx_new_start;
-        let header_old_start = if old_len == 0 {
-            0
-        } else {
-            old_base + ctx_old_start as usize + 1
-        };
-        let header_new_start = if new_len == 0 {
-            0
-        } else {
-            new_base + ctx_new_start as usize + 1
-        };
-        let _ = writeln!(
-            out,
-            "@@ -{header_old_start},{old_len} +{header_new_start},{new_len} @@"
-        );
-
-        let mut cursor = ctx_old_start;
-        for change in group {
-            for index in cursor..change.before.start {
-                let _ = writeln!(out, " {}", input.interner[input.before[index as usize]]);
-            }
-            for index in change.before.clone() {
-                let _ = writeln!(out, "-{}", input.interner[input.before[index as usize]]);
-            }
-            for index in change.after.clone() {
-                let _ = writeln!(out, "+{}", input.interner[input.after[index as usize]]);
-            }
-            cursor = change.before.end;
-        }
-        for index in cursor..ctx_old_end {
-            let _ = writeln!(out, " {}", input.interner[input.before[index as usize]]);
-        }
-    }
-
+    out.push_str(&hunks);
     Some(out)
 }
 
@@ -3379,15 +3303,17 @@ fn approval_request_with(
         blocked_path: None,
         options: options
             .iter()
-            .map(|option| ApprovalOption {
-                id: option.option_id.0.to_string(),
-                label: option.name.clone(),
-                kind: match option.kind {
-                    acp::PermissionOptionKind::AllowOnce => ApprovalOptionKind::AllowOnce,
-                    acp::PermissionOptionKind::AllowAlways => ApprovalOptionKind::AllowAlways,
-                    acp::PermissionOptionKind::RejectAlways => ApprovalOptionKind::RejectAlways,
-                    _ => ApprovalOptionKind::RejectOnce,
-                },
+            .map(|option| {
+                ApprovalOption::new(
+                    option.option_id.0.to_string(),
+                    option.name.clone(),
+                    match option.kind {
+                        acp::PermissionOptionKind::AllowOnce => ApprovalOptionKind::AllowOnce,
+                        acp::PermissionOptionKind::AllowAlways => ApprovalOptionKind::AllowAlways,
+                        acp::PermissionOptionKind::RejectAlways => ApprovalOptionKind::RejectAlways,
+                        _ => ApprovalOptionKind::RejectOnce,
+                    },
+                )
             })
             .collect(),
     }

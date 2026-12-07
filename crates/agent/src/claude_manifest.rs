@@ -1,6 +1,6 @@
 #![cfg_attr(not(feature = "process"), allow(dead_code))]
 
-use crate::JsonValueExt as _;
+use crate::{JsonValueExt as _, MutexExt as _};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -261,28 +261,17 @@ fn descriptor(option: &Value, skipped: &mut Vec<String>) -> Option<OptionDescrip
                     default_value = Some(value.clone());
                 }
                 mapped.push(SelectOption {
-                    value,
-                    label,
                     description: option.description.clone(),
-                    unavailable: None,
-                    speed: None,
-                    summary: None,
-                    approval: None,
-                    apply: None,
+                    ..SelectOption::new(value, label)
                 });
             }
             let role = option_role(&id);
-            OptionDescriptor::Select {
-                id: option_id(&id).to_owned(),
-                label: non_empty(&label)?,
-                options: mapped,
-                default_value,
-                role,
-                apply: crate::ApplyTiming::Live,
-                recommended: None,
-                permissive: None,
-                minimum: (role == crate::OptionRole::ContextWindow).then_some(AUTO_COMPACT_MINIMUM),
-            }
+            OptionDescriptor::select(option_id(&id), non_empty(&label)?, mapped)
+                .with_default(default_value)
+                .with_role(role)
+                .with_minimum(
+                    (role == crate::OptionRole::ContextWindow).then_some(AUTO_COMPACT_MINIMUM),
+                )
         }
         OptionFile::Boolean { id, label } => OptionDescriptor::Boolean {
             role: option_role(&id),
@@ -327,16 +316,10 @@ fn offer_auto_window(options: &mut [OptionDescriptor], runtime: &ClaudeCodeProfi
     options.insert(
         0,
         SelectOption {
-            value: AUTO_WINDOW.into(),
-            label: "Auto".into(),
             description: Some(
                 "Claude Code's own window: its auto setting, or the size /autocompact saved".into(),
             ),
-            unavailable: None,
-            speed: None,
-            summary: None,
-            approval: None,
-            apply: None,
+            ..SelectOption::new(AUTO_WINDOW, "Auto")
         },
     );
     *default_value = Some(AUTO_WINDOW.into());
@@ -345,26 +328,14 @@ fn offer_auto_window(options: &mut [OptionDescriptor], runtime: &ClaudeCodeProfi
 fn fixed_context_window_descriptor(tokens: u64) -> OptionDescriptor {
     let label = crate::context_window::format(tokens);
     let value = label.to_ascii_lowercase();
-    OptionDescriptor::Select {
-        id: crate::context_window::OPTION_ID.into(),
-        label: "Context Window".into(),
-        options: vec![SelectOption {
-            value: value.clone(),
-            label,
-            description: None,
-            unavailable: None,
-            speed: None,
-            summary: None,
-            approval: None,
-            apply: None,
-        }],
-        default_value: Some(value),
-        role: crate::OptionRole::ContextWindow,
-        apply: crate::ApplyTiming::Live,
-        recommended: None,
-        permissive: None,
-        minimum: Some(AUTO_COMPACT_MINIMUM),
-    }
+    OptionDescriptor::select(
+        crate::context_window::OPTION_ID,
+        "Context Window",
+        vec![SelectOption::new(value.clone(), label)],
+    )
+    .with_default(Some(value))
+    .with_role(crate::OptionRole::ContextWindow)
+    .with_minimum(Some(AUTO_COMPACT_MINIMUM))
 }
 
 fn catalog_model(
@@ -550,9 +521,7 @@ pub(crate) struct ManifestState {
 static STATE: Mutex<Option<ManifestState>> = Mutex::new(None);
 
 fn with_state<R>(f: impl FnOnce(&mut ManifestState) -> R) -> R {
-    let mut guard = STATE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = STATE.lock_recover();
     f(guard.get_or_insert_with(|| ManifestState::new(bundled())))
 }
 

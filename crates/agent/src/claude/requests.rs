@@ -435,7 +435,7 @@ impl Mapper {
             }
             PendingUserInput::Elicitation { fields } => json!({
                 "action": "accept",
-                "content": elicitation_content(&fields, answers),
+                "content": crate::elicitation::encode_claude_content(&fields, answers),
             }),
         };
         Some(control_response(request_id, response))
@@ -446,7 +446,7 @@ impl Mapper {
         request_id: String,
         request: &Value,
     ) -> Vec<AgentEvent> {
-        let Some((questions, fields)) = elicitation_questions(request) else {
+        let Some((questions, fields)) = crate::elicitation::parse_form(request, None) else {
             self.outgoing.push(control_response(
                 &request_id,
                 json!({ "action": "decline" }),

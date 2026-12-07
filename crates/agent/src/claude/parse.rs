@@ -78,230 +78,13 @@ pub(super) fn approval_detail(tool_name: &str, input: &Value) -> String {
     }
 }
 
-pub(super) fn parse_ask_user_questions(input: &Value) -> Vec<UserInputQuestion> {
-    let questions = match input.array_at("questions") {
-        Some(q) => q,
-        None => return Vec::new(),
-    };
-    questions
-        .iter()
-        .enumerate()
-        .map(|(index, q)| {
-            let question_text = q.str_at("question");
-            let id = match question_text {
-                Some(t) if !t.is_empty() => t.to_owned(),
-                _ => format!("q-{index}"),
-            };
-            let header = q
-                .str_at("header")
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("Question {}", index + 1));
-            let question = question_text.unwrap_or("").to_owned();
-            let options = q
-                .array_at("options")
-                .map(|opts| {
-                    opts.iter()
-                        .map(|opt| UserInputOption {
-                            label: opt.str_at("label").unwrap_or("").to_owned(),
-                            description: opt.str_at("description").unwrap_or("").to_owned(),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            let multi_select = q
-                .get("multiSelect")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            UserInputQuestion {
-                id,
-                header,
-                question,
-                options,
-                multi_select,
-                optional: false,
-                prefill: None,
-            }
-        })
-        .collect()
-}
-
 pub(super) enum PendingUserInput {
-    AskUserQuestion { questions: Value },
-    Elicitation { fields: Vec<ElicitationField> },
-}
-
-pub(super) struct ElicitationField {
-    key: String,
-    kind: ElicitationKind,
-}
-
-pub(super) enum ElicitationKind {
-    Text,
-    Number,
-    Boolean,
-    Choice(Vec<(String, String)>),
-    Choices(Vec<(String, String)>),
-}
-
-pub(super) fn elicitation_questions(
-    request: &Value,
-) -> Option<(Vec<UserInputQuestion>, Vec<ElicitationField>)> {
-    if !matches!(request.str_at("mode"), None | Some("form")) {
-        return None;
-    }
-    let properties = request
-        .pointer("/requested_schema/properties")
-        .and_then(Value::as_object)
-        .filter(|properties| !properties.is_empty())?;
-    let keys: Vec<&str> = match request.array_at("property_order") {
-        Some(order) => order.iter().filter_map(Value::as_str).collect(),
-        None => properties.keys().map(String::as_str).collect(),
-    };
-    let required: Vec<&str> = request
-        .pointer("/requested_schema/required")
-        .and_then(Value::as_array)
-        .map(|required| required.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-    let text = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
-    let asked_by = format!(
-        "{}: {}",
-        text(request, "mcp_server_name").unwrap_or_default(),
-        text(request, "message").unwrap_or_default()
-    );
-    let titled = |choices: &Value| -> Option<Vec<(String, String)>> {
-        choices
-            .as_array()?
-            .iter()
-            .map(|choice| Some((text(choice, "title")?, text(choice, "const")?)))
-            .collect()
-    };
-    let named = |values: &Value, names: &Value| -> Option<Vec<(String, String)>> {
-        values
-            .as_array()?
-            .iter()
-            .enumerate()
-            .map(|(index, value)| {
-                let value = value.as_str()?;
-                let name = names.get(index).and_then(Value::as_str).unwrap_or(value);
-                Some((name.to_owned(), value.to_owned()))
-            })
-            .collect()
-    };
-    let mut questions = Vec::new();
-    let mut fields = Vec::new();
-    for key in keys {
-        let schema = properties.get(key)?;
-        let mut prefill = None;
-        let kind = match schema.str_at("type")? {
-            "string" if schema.get("enum").is_some() => {
-                ElicitationKind::Choice(named(&schema["enum"], &schema["enumNames"])?)
-            }
-            "string" if schema.get("oneOf").is_some() => {
-                ElicitationKind::Choice(titled(&schema["oneOf"])?)
-            }
-            "string" => {
-                prefill = text(schema, "default");
-                ElicitationKind::Text
-            }
-            "number" | "integer" => {
-                prefill = schema
-                    .get("default")
-                    .and_then(Value::as_number)
-                    .map(ToString::to_string);
-                ElicitationKind::Number
-            }
-            "boolean" => {
-                prefill = schema
-                    .get("default")
-                    .and_then(Value::as_bool)
-                    .map(|default| default.to_string());
-                ElicitationKind::Boolean
-            }
-            "array" => {
-                let items = schema.get("items")?;
-                ElicitationKind::Choices(match items.get("anyOf") {
-                    Some(choices) => titled(choices)?,
-                    None => named(items.get("enum")?, &Value::Null)?,
-                })
-            }
-            _ => return None,
-        };
-        if let ElicitationKind::Choice(choices) = &kind
-            && let Some(default) = text(schema, "default")
-        {
-            prefill = choices
-                .iter()
-                .find(|(_, value)| *value == default)
-                .map(|(label, _)| label.clone());
-        }
-        let labels: Vec<&str> = match &kind {
-            ElicitationKind::Text | ElicitationKind::Number => Vec::new(),
-            ElicitationKind::Boolean => vec!["true", "false"],
-            ElicitationKind::Choice(choices) | ElicitationKind::Choices(choices) => {
-                choices.iter().map(|(label, _)| label.as_str()).collect()
-            }
-        };
-        questions.push(UserInputQuestion {
-            id: key.to_owned(),
-            header: text(schema, "title").unwrap_or_else(|| key.to_owned()),
-            question: match text(schema, "description") {
-                Some(description) => format!("{asked_by}\n\n{description}"),
-                None => asked_by.clone(),
-            },
-            options: labels
-                .into_iter()
-                .map(|label| UserInputOption {
-                    label: label.to_owned(),
-                    description: String::new(),
-                })
-                .collect(),
-            multi_select: matches!(kind, ElicitationKind::Choices(_)),
-            prefill,
-            optional: !required.contains(&key),
-        });
-        fields.push(ElicitationField {
-            key: key.to_owned(),
-            kind,
-        });
-    }
-    Some((questions, fields))
-}
-
-pub(super) fn elicitation_content(
-    fields: &[ElicitationField],
-    answers: &serde_json::Map<String, Value>,
-) -> serde_json::Map<String, Value> {
-    let value_of = |choices: &[(String, String)], answer: &str| {
-        let value = choices.iter().find(|(label, _)| label == answer);
-        json!(value.map_or(answer, |(_, value)| value))
-    };
-    fields
-        .iter()
-        .filter_map(|field| {
-            let answer: Vec<&str> = match answers.get(&field.key)? {
-                Value::String(text) => vec![text.as_str()],
-                Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
-                _ => Vec::new(),
-            };
-            let first = *answer.first().filter(|text| !text.is_empty())?;
-            let value = match &field.kind {
-                ElicitationKind::Text => json!(first),
-                ElicitationKind::Number => serde_json::from_str::<serde_json::Number>(first.trim())
-                    .map_or_else(|_| json!(first), Value::Number),
-                ElicitationKind::Boolean => match first {
-                    "true" => json!(true),
-                    "false" => json!(false),
-                    other => json!(other),
-                },
-                ElicitationKind::Choice(choices) => value_of(choices, first),
-                ElicitationKind::Choices(choices) => answer
-                    .iter()
-                    .map(|answer| value_of(choices, answer))
-                    .collect(),
-            };
-            Some((field.key.clone(), value))
-        })
-        .collect()
+    AskUserQuestion {
+        questions: Value,
+    },
+    Elicitation {
+        fields: Vec<crate::elicitation::FormField>,
+    },
 }
 
 pub(super) fn file_changes(name: &str, input: &Value) -> Vec<FileChange> {
@@ -389,15 +172,16 @@ pub fn command_changes(command_id: &str, tool_use_result: Option<&Value>) -> Opt
             });
         }
     }
-    (!changes.is_empty()).then(|| ThreadItem {
-        id: format!("{command_id}:changes"),
-        parent_item_id: None,
-        content: ItemContent::FileChange {
-            changes,
-            status: ItemStatus::Completed,
-            output: None,
-            command: Some(command_id.to_owned()),
-        },
+    (!changes.is_empty()).then(|| {
+        ThreadItem::new(
+            format!("{command_id}:changes"),
+            ItemContent::FileChange {
+                changes,
+                status: ItemStatus::Completed,
+                output: None,
+                command: Some(command_id.to_owned()),
+            },
+        )
     })
 }
 

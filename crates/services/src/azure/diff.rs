@@ -78,75 +78,17 @@ pub(super) fn file(
     }
 }
 
-const CONTEXT: u32 = 3;
-
 fn hunks(old: &str, new: &str) -> (PullRequestPatch, u64, u64) {
-    use imara_diff::{Algorithm, Diff, InternedInput};
-    let input = InternedInput::new(
-        imara_diff::sources::lines(old),
-        imara_diff::sources::lines(new),
+    let (text, additions, deletions) = agent::unified_diff_hunks(
+        old,
+        new,
+        agent::UnifiedDiffStyle {
+            old_start: 1,
+            new_start: 1,
+            include_newlines: true,
+            omit_unit_count: true,
+        },
     );
-    let mut diff = Diff::compute(Algorithm::Histogram, &input);
-    diff.postprocess_lines(&input);
-    let changes: Vec<_> = diff.hunks().collect();
-    let (mut additions, mut deletions) = (0, 0);
-    for change in &changes {
-        deletions += u64::from(change.before.end - change.before.start);
-        additions += u64::from(change.after.end - change.after.start);
-    }
-    let mut groups: Vec<Vec<&imara_diff::Hunk>> = Vec::new();
-    for change in &changes {
-        match groups.last_mut() {
-            Some(group)
-                if change.before.start - group.last().unwrap().before.end <= 2 * CONTEXT =>
-            {
-                group.push(change)
-            }
-            _ => groups.push(vec![change]),
-        }
-    }
-    let line = |text: &mut String, sign: char, token: imara_diff::Token| {
-        let content = input.interner[token];
-        text.push(sign);
-        text.push_str(content);
-        if !content.ends_with('\n') {
-            text.push_str("\n\\ No newline at end of file\n");
-        }
-    };
-    let range = |start: u32, length: u32| match length {
-        0 => format!("{start},0"),
-        1 => format!("{}", start + 1),
-        _ => format!("{},{length}", start + 1),
-    };
-    let mut text = String::new();
-    for group in groups {
-        let (first, last) = (group[0], group[group.len() - 1]);
-        let old_start = first.before.start.saturating_sub(CONTEXT);
-        let old_end = (last.before.end + CONTEXT).min(input.before.len() as u32);
-        let new_start = first.after.start - (first.before.start - old_start);
-        let new_end = last.after.end + (old_end - last.before.end);
-        text.push_str(&format!(
-            "@@ -{} +{} @@\n",
-            range(old_start, old_end - old_start),
-            range(new_start, new_end - new_start)
-        ));
-        let mut at = old_start;
-        for change in group {
-            for index in at..change.before.start {
-                line(&mut text, ' ', input.before[index as usize]);
-            }
-            for index in change.before.clone() {
-                line(&mut text, '-', input.before[index as usize]);
-            }
-            for index in change.after.clone() {
-                line(&mut text, '+', input.after[index as usize]);
-            }
-            at = change.before.end;
-        }
-        for index in at..old_end {
-            line(&mut text, ' ', input.before[index as usize]);
-        }
-    }
     (PullRequestPatch::Hunks(text), additions, deletions)
 }
 

@@ -10,7 +10,7 @@ use crate::plugin_command::{
 use crate::{
     AgentError, PluginAction, PluginContext, PluginInstallation, PluginListing, PluginOp,
     PluginOpOutcome, PluginScope, PluginSource, PluginSourceKind, ProviderKind,
-    ProviderPluginEntry, Tri,
+    ProviderPluginEntry,
 };
 
 async fn run_cli(
@@ -60,19 +60,13 @@ fn entry(
         id: source.to_string(),
         name: source_name(source),
         version: installation.version.clone(),
-        latest_version: None,
-        description: None,
         source: PluginSource {
             marketplace: None,
             kind: source_kind(source),
         },
         installations: vec![installation],
-        enabled: Tri::Unknown,
-        declared: None,
-        always_on: None,
-        errors: Vec::new(),
         actions,
-        diagnostics: Vec::new(),
+        ..ProviderPluginEntry::default()
     }
 }
 

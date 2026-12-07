@@ -1,4 +1,4 @@
-use crate::JsonValueExt as _;
+use crate::{JsonValueExt as _, MutexExt as _};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -16,7 +16,7 @@ use crate::{
     ForkPoint, ItemContent, LaterHistory, LaunchEnv, ModelSpec, ProviderKind, ResumeCursor,
     RewindConflict, RewindConflictKind, RewindFailure, RewindFailureReason, RewindFile,
     RewindFiles, RewindMode, RewindPreview, RewindPreviewResult, SessionCommand, SessionHandle,
-    SessionOptions, TokenUsage, TurnStatus, UserInputOption, UserInputQuestion,
+    SessionOptions, TokenUsage, TurnStatus, UserInputQuestion,
 };
 
 pub fn home_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
@@ -54,23 +54,12 @@ pub async fn list_models(
     launch_env: LaunchEnv,
     processes: &crate::SessionProcesses,
 ) -> Result<Vec<ModelSpec>, AgentError> {
-    let opts = SessionOptions {
-        cwd: std::env::temp_dir(),
-        model: None,
-        resume: None,
-        fork: None,
+    let opts = SessionOptions::for_query(
+        std::env::temp_dir(),
         binary_path,
-        option_selections: Vec::new(),
-        mcp_servers: Vec::new(),
         launch_env,
-        extra_args: Vec::new(),
-        acp: None,
-        instructions: None,
-        processes: processes.clone(),
-        clock: Default::default(),
-        worktrees: Vec::new(),
-        write_journal: None,
-    };
+        processes.clone(),
+    );
     acp_session::query(
         ProviderKind::Grok,
         Grok::default(),
@@ -173,15 +162,11 @@ fn background_task(
 
 impl Grok {
     fn models(&self) -> MutexGuard<'_, Models> {
-        self.models
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.models.lock_recover()
     }
 
     fn activity(&self) -> MutexGuard<'_, Activity> {
-        self.activity
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.activity.lock_recover()
     }
 
     fn task_completed(&self, state: &mut State, params: &Value) -> Vec<AgentEvent> {
@@ -217,9 +202,7 @@ impl Grok {
     }
 
     fn steers(&self) -> MutexGuard<'_, VecDeque<(String, String)>> {
-        self.steers
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.steers.lock_recover()
     }
 
     fn call_usage(&self, usage: &Value) -> TokenUsage {
@@ -384,9 +367,7 @@ impl Grok {
     }
 
     fn prompts(&self) -> MutexGuard<'_, Prompts> {
-        self.prompts
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.prompts.lock_recover()
     }
 
     fn turn_completed(&self, state: &mut State, update: &Value) -> Vec<AgentEvent> {
@@ -1212,20 +1193,7 @@ fn questions(params: &Value) -> Result<Vec<UserInputQuestion>, agent_client_prot
                 id: text.clone(),
                 header: question.str_at("header").unwrap_or_default().to_string(),
                 question: text,
-                options: question
-                    .array_at("options")
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|option| {
-                        Some(UserInputOption {
-                            label: option.get("label")?.as_str()?.to_string(),
-                            description: option
-                                .str_at("description")
-                                .unwrap_or_default()
-                                .to_string(),
-                        })
-                    })
-                    .collect(),
+                options: crate::tool_output::parse_user_input_options(question),
                 multi_select: question
                     .get("multiSelect")
                     .and_then(Value::as_bool)
@@ -1379,26 +1347,16 @@ mod tests {
 
     #[test]
     fn a_session_launches_grok_as_it_was_recorded() {
-        let opts = SessionOptions {
-            cwd: std::env::temp_dir(),
-            model: None,
-            resume: None,
-            fork: None,
-            binary_path: Some(PathBuf::from("/opt/grok/bin/grok")),
-            option_selections: vec![OptionSelection {
-                id: crate::EFFORT_OPTION_ID.into(),
-                value: json!("low"),
-            }],
-            mcp_servers: Vec::new(),
-            launch_env: LaunchEnv::default(),
-            extra_args: Vec::new(),
-            acp: None,
-            instructions: None,
-            processes: Default::default(),
-            clock: Default::default(),
-            worktrees: Vec::new(),
-            write_journal: None,
-        };
+        let mut opts = SessionOptions::for_query(
+            std::env::temp_dir(),
+            Some(PathBuf::from("/opt/grok/bin/grok")),
+            LaunchEnv::default(),
+            Default::default(),
+        );
+        opts.option_selections = vec![OptionSelection {
+            id: crate::EFFORT_OPTION_ID.into(),
+            value: json!("low"),
+        }];
         let launch = Grok::default().launch(&opts).unwrap();
         assert_eq!(launch.program, PathBuf::from("/opt/grok/bin/grok"));
         assert_eq!(
@@ -1643,23 +1601,12 @@ mod tests {
 
     #[test]
     fn a_fork_before_a_prompt_names_the_prompt_before_it() {
-        let opts = SessionOptions {
-            cwd: PathBuf::from("/home/user/project"),
-            model: None,
-            resume: None,
-            fork: None,
-            binary_path: None,
-            option_selections: Vec::new(),
-            mcp_servers: Vec::new(),
-            launch_env: LaunchEnv::default(),
-            extra_args: Vec::new(),
-            acp: None,
-            instructions: None,
-            processes: Default::default(),
-            clock: Default::default(),
-            worktrees: Vec::new(),
-            write_journal: None,
-        };
+        let opts = SessionOptions::for_query(
+            PathBuf::from("/home/user/project"),
+            None,
+            LaunchEnv::default(),
+            Default::default(),
+        );
         let before = |checkpoint_id: &str| ForkPoint::Before {
             checkpoint_id: checkpoint_id.into(),
         };

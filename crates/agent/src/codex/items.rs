@@ -1,4 +1,5 @@
 use super::*;
+use crate::tool_output::value_strings as strings;
 
 pub(super) fn map_item(item: &Value) -> Option<ThreadItem> {
     let id = item.str_at("id")?.to_owned();
@@ -132,11 +133,7 @@ pub(super) fn map_item(item: &Value) -> Option<ThreadItem> {
             summary: serde_json::to_string(item).unwrap_or_else(|_| provider_kind.into()),
         },
     };
-    Some(ThreadItem {
-        id,
-        parent_item_id: None,
-        content,
-    })
+    Some(ThreadItem::new(id, content))
 }
 
 pub(super) fn lifecycle_item(method: &str, value: &Value) -> Option<ThreadItem> {
@@ -197,57 +194,35 @@ pub fn question_family(name: &str, input: &Value, output: Option<&str>) -> Optio
     let asked = input.get("questions")?.as_array()?;
     let answered: Option<Value> = output.and_then(|output| serde_json::from_str(output).ok());
     let text = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
-    let questions = match name {
-        "request_user_input" => asked
-            .iter()
-            .filter_map(|question| {
-                let answers = question
-                    .str_at("id")
-                    .and_then(|id| answered.as_ref()?.get("answers")?.get(id)?.get("answers"))
-                    .and_then(Value::as_array);
-                Some(AskedQuestion {
-                    question: text(question, "question")?,
-                    options: question
-                        .array_at("options")
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|option| {
-                            Some(UserInputOption {
-                                label: text(option, "label")?,
-                                description: text(option, "description").unwrap_or_default(),
-                            })
-                        })
-                        .collect(),
-                    answers: answers
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect(),
+    let questions =
+        match name {
+            "request_user_input" => asked
+                .iter()
+                .filter_map(|question| {
+                    Some(AskedQuestion {
+                        question: text(question, "question")?,
+                        options: crate::tool_output::parse_user_input_options(question),
+                        answers: crate::tool_output::value_strings(question.str_at("id").and_then(
+                            |id| answered.as_ref()?.get("answers")?.get(id)?.get("answers"),
+                        )),
+                    })
                 })
-            })
-            .collect(),
-        ASYNC_QUESTION_TOOL => asked
-            .iter()
-            .filter_map(|question| {
-                Some(AskedQuestion {
-                    question: text(question, "title")?,
-                    options: question
-                        .array_at("options")
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .map(|label| UserInputOption {
-                            label: label.to_owned(),
-                            description: String::new(),
-                        })
-                        .collect(),
-                    answers: Vec::new(),
+                .collect(),
+            ASYNC_QUESTION_TOOL => asked
+                .iter()
+                .filter_map(|question| {
+                    Some(AskedQuestion {
+                        question: text(question, "title")?,
+                        options: crate::tool_output::value_strings(question.get("options"))
+                            .into_iter()
+                            .map(crate::elicitation::plain_option)
+                            .collect(),
+                        answers: Vec::new(),
+                    })
                 })
-            })
-            .collect(),
-        _ => return None,
-    };
+                .collect(),
+            _ => return None,
+        };
     Some(ToolFamily::Question { questions })
 }
 

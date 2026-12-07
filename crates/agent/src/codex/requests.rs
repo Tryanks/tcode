@@ -1,5 +1,6 @@
 use super::*;
 use crate::AttachmentKind;
+use crate::tool_output::value_strings as strings;
 
 pub(super) fn approval_choices(
     method: &str,
@@ -35,11 +36,7 @@ pub(super) fn approval_choices(
                 "turn",
             ),
         ] {
-            choices.push(ApprovalOption {
-                id: id.into(),
-                label: label.into(),
-                kind,
-            });
+            choices.push(ApprovalOption::new(id, label, kind));
             replies.insert(id.into(), json!({"permissions":permissions, "scope":scope}));
         }
         return (choices, replies, json!({"permissions":{}, "scope":"turn"}));
@@ -94,11 +91,7 @@ pub(super) fn approval_choices(
             }
             _ => continue,
         };
-        options.push(ApprovalOption {
-            id: id.clone(),
-            label: label.into(),
-            kind,
-        });
+        options.push(ApprovalOption::new(id.clone(), label, kind));
         replies.insert(id, json!({"decision":decision}));
     }
     (options, replies, json!({"decision": "cancel"}))
@@ -300,284 +293,18 @@ pub(super) fn request_id_string(id: &Value) -> String {
         .unwrap_or_else(|| id.to_string())
 }
 
-pub(super) fn strings(value: Option<&Value>) -> Vec<String> {
-    let Some(value) = value else {
-        return Vec::new();
-    };
-    match value {
-        Value::String(s) => vec![s.clone()],
-        Value::Array(items) => items
-            .iter()
-            .filter_map(|v| v.as_str().map(str::to_owned))
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-pub(super) fn non_empty_string(value: &Value) -> Option<String> {
-    strings(Some(value))
-        .into_iter()
-        .find(|answer| !answer.is_empty())
-}
-
-pub(super) fn elicitation_result(
-    fields: &[ElicitField],
-    answers: &serde_json::Map<String, Value>,
-) -> Result<Value, Vec<String>> {
-    if fields.len() == 1 && matches!(fields[0].kind, ElicitFieldKind::UrlAck) {
-        let action = answers
-            .get(&fields[0].key)
-            .and_then(non_empty_string)
-            .filter(|answer| answer != ELICITATION_URL_CANCEL_LABEL)
-            .map_or("cancel", |_| "accept");
-        return Ok(json!({ "action": action }));
-    }
-
-    let mut content = serde_json::Map::new();
-    let mut unusable = Vec::new();
-    for field in fields {
-        let answer = answers
-            .get(&field.key)
-            .filter(|answer| strings(Some(answer)).iter().any(|text| !text.is_empty()));
-        let Some(answer) = answer else {
-            if field.required {
-                unusable.push(field.key.clone());
-            }
-            continue;
-        };
-        let value = match field.kind {
-            ElicitFieldKind::Text => non_empty_string(answer).map(Value::String),
-            ElicitFieldKind::Enum => {
-                elicitation_enum_values(field, answer).and_then(|values| values.into_iter().next())
-            }
-            ElicitFieldKind::Number => non_empty_string(answer)
-                .and_then(|answer| answer.parse::<f64>().ok())
-                .and_then(serde_json::Number::from_f64)
-                .map(Value::Number),
-            ElicitFieldKind::Integer => non_empty_string(answer)
-                .and_then(|answer| answer.parse::<i64>().ok())
-                .map(|number| json!(number)),
-            ElicitFieldKind::Boolean => non_empty_string(answer).and_then(|answer| {
-                match answer.to_ascii_lowercase().as_str() {
-                    "yes" | "true" => Some(Value::Bool(true)),
-                    "no" | "false" => Some(Value::Bool(false)),
-                    _ => None,
-                }
-            }),
-            ElicitFieldKind::MultiEnum => elicitation_enum_values(field, answer).map(Value::Array),
-            ElicitFieldKind::UrlAck => None,
-        };
-        match value {
-            Some(value) => {
-                content.insert(field.key.clone(), value);
-            }
-            None => unusable.push(field.key.clone()),
-        }
-    }
-
-    if answers.is_empty() {
-        Ok(json!({ "action": "decline" }))
-    } else if unusable.is_empty() {
-        Ok(json!({ "action": "accept", "content": content }))
-    } else {
-        Err(unusable)
-    }
-}
-
-pub(super) fn elicitation_enum_values(field: &ElicitField, answer: &Value) -> Option<Vec<Value>> {
-    strings(Some(answer))
-        .into_iter()
-        .filter(|answer| !answer.is_empty())
-        .map(|answer| {
-            if field.values.is_empty() {
-                Some(Value::String(answer))
-            } else {
-                field.values.get(&answer).cloned().map(Value::String)
-            }
-        })
-        .collect()
-}
-
-pub(super) fn elicit_option(label: &str) -> UserInputOption {
-    UserInputOption {
-        label: label.to_owned(),
-        description: String::new(),
-    }
-}
-
-pub(super) fn schema_text<'a>(schema: &'a Value, key: &str) -> Option<&'a str> {
-    schema
-        .get(key)
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
-}
-
-pub(super) fn titled_enum(
-    entries: Option<&Vec<Value>>,
-) -> (Vec<UserInputOption>, HashMap<String, String>) {
-    enum_options(entries.into_iter().flatten().filter_map(|entry| {
-        Some((
-            schema_text(entry, "title")?.to_owned(),
-            entry.str_at("const")?.to_owned(),
-        ))
-    }))
-}
-
-pub(super) fn enum_options(
-    entries: impl IntoIterator<Item = (String, String)>,
-) -> (Vec<UserInputOption>, HashMap<String, String>) {
-    let mut options = Vec::new();
-    let mut values = HashMap::new();
-    for (label, wire_value) in entries {
-        if !label.is_empty() {
-            options.push(elicit_option(&label));
-            values.insert(label, wire_value);
-        }
-    }
-    (options, values)
-}
-
-pub(super) fn parse_elicitation_form(
-    params: &Value,
-    server_name: &str,
-) -> Option<(Vec<UserInputQuestion>, Vec<ElicitField>)> {
-    let properties = params
-        .pointer("/requestedSchema/properties")
-        .and_then(Value::as_object)?;
-    let message = schema_text(params, "message");
-    let required = strings(params.pointer("/requestedSchema/required"));
-    let mut questions = Vec::new();
-    let mut fields = Vec::new();
-
-    for (key, schema) in properties {
-        let schema_type = schema.str_at("type");
-        let (kind, options, values) = match schema_type {
-            Some("boolean") => (
-                ElicitFieldKind::Boolean,
-                vec![elicit_option("Yes"), elicit_option("No")],
-                HashMap::new(),
-            ),
-            Some("string") if schema.get("oneOf").is_some() => {
-                let (options, values) = titled_enum(schema.array_at("oneOf"));
-                (ElicitFieldKind::Enum, options, values)
-            }
-            Some("string") if schema.get("enum").is_some() => {
-                let wire_values = strings(schema.get("enum"));
-                let names = strings(schema.get("enumNames"));
-                if names.len() == wire_values.len() {
-                    let (options, values) = enum_options(names.into_iter().zip(wire_values));
-                    (ElicitFieldKind::Enum, options, values)
-                } else {
-                    let options = wire_values
-                        .into_iter()
-                        .filter(|label| !label.is_empty())
-                        .map(|label| elicit_option(&label))
-                        .collect();
-                    (ElicitFieldKind::Enum, options, HashMap::new())
-                }
-            }
-            Some("string") => (ElicitFieldKind::Text, Vec::new(), HashMap::new()),
-            Some("number") => (ElicitFieldKind::Number, Vec::new(), HashMap::new()),
-            Some("integer") => (ElicitFieldKind::Integer, Vec::new(), HashMap::new()),
-            Some("array") if schema.pointer("/items/anyOf").is_some() => {
-                let (options, values) =
-                    titled_enum(schema.pointer("/items/anyOf").and_then(Value::as_array));
-                (ElicitFieldKind::MultiEnum, options, values)
-            }
-            Some("array") if schema.pointer("/items/enum").is_some() => {
-                let options = strings(schema.pointer("/items/enum"))
-                    .into_iter()
-                    .filter(|label| !label.is_empty())
-                    .map(|label| elicit_option(&label))
-                    .collect();
-                (ElicitFieldKind::MultiEnum, options, HashMap::new())
-            }
-            _ => {
-                log::debug!("codex: dropping unsupported elicitation field {key}");
-                continue;
-            }
-        };
-        let title = schema_text(schema, "title").unwrap_or(key);
-        let question = schema_text(schema, "description")
-            .or(message)
-            .unwrap_or(key);
-        questions.push(UserInputQuestion {
-            id: key.clone(),
-            header: format!("{server_name}: {title}"),
-            question: question.to_owned(),
-            options,
-            multi_select: matches!(kind, ElicitFieldKind::MultiEnum),
-            optional: !required.contains(key),
-            prefill: None,
-        });
-        fields.push(ElicitField {
-            key: key.clone(),
-            kind,
-            required: required.contains(key),
-            values,
-        });
-    }
-    Some((questions, fields))
-}
-
-pub(super) fn parse_elicitation_url(
-    params: &Value,
-    server_name: &str,
-) -> (Vec<UserInputQuestion>, Vec<ElicitField>) {
-    let message = params.str_at("message").unwrap_or_default();
-    let url = params.str_at("url").unwrap_or_default();
-    let question = UserInputQuestion {
-        id: "url".into(),
-        header: format!("{server_name}: open link"),
-        question: format!("{message}\n\n{url}"),
-        options: vec![
-            elicit_option(ELICITATION_URL_ACK_LABEL),
-            elicit_option(ELICITATION_URL_CANCEL_LABEL),
-        ],
-        multi_select: false,
-        optional: false,
-        prefill: None,
-    };
-    let field = ElicitField {
-        key: "url".into(),
-        kind: ElicitFieldKind::UrlAck,
-        required: false,
-        values: HashMap::new(),
-    };
-    (vec![question], vec![field])
-}
-
 pub(super) fn parse_codex_user_input(params: &Value) -> Vec<UserInputQuestion> {
-    let questions = match params.array_at("questions") {
-        Some(q) => q,
-        None => return Vec::new(),
-    };
-    questions
-        .iter()
+    params
+        .array_at("questions")
+        .into_iter()
+        .flatten()
         .filter_map(|q| {
             let id = q.str_at("id").filter(|s| !s.is_empty())?;
-            let header = q.str_at("header").unwrap_or_default();
-            let question = q.str_at("question").unwrap_or_default();
-            let options = q
-                .array_at("options")
-                .map(|opts| {
-                    opts.iter()
-                        .filter_map(|opt| {
-                            let label = opt.str_at("label")?;
-                            let description = opt.str_at("description").unwrap_or_default();
-                            Some(UserInputOption {
-                                label: label.to_owned(),
-                                description: description.to_owned(),
-                            })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
             Some(UserInputQuestion {
                 id: id.to_owned(),
-                header: header.to_owned(),
-                question: question.to_owned(),
-                options,
+                header: q.str_at("header").unwrap_or_default().to_owned(),
+                question: q.str_at("question").unwrap_or_default().to_owned(),
+                options: crate::tool_output::parse_user_input_options(q),
                 multi_select: false,
                 optional: false,
                 prefill: None,
@@ -606,14 +333,11 @@ pub(super) fn parse_codex_async_questions(
         .enumerate()
         .filter_map(|(index, q)| {
             let title = q.str_at("title").map(str::trim).filter(|t| !t.is_empty())?;
-            let options = strings(q.get("options"))
+            let options = crate::tool_output::value_strings(q.get("options"))
                 .into_iter()
                 .map(|label| label.trim().to_owned())
                 .filter(|label| !label.is_empty())
-                .map(|label| UserInputOption {
-                    label,
-                    description: String::new(),
-                })
+                .map(crate::elicitation::plain_option)
                 .collect();
             Some(UserInputQuestion {
                 id: json!([ASYNC_QUESTION_TOOL, message_id, index]).to_string(),
@@ -635,7 +359,7 @@ pub(super) fn async_question_reply(
     let mut replies = Vec::new();
     let mut display = Vec::new();
     for question in questions {
-        let answer = strings(answers.get(&question.id)).join(", ");
+        let answer = crate::tool_output::value_strings(answers.get(&question.id)).join(", ");
         let answer = answer.trim();
         if answer.is_empty() {
             continue;

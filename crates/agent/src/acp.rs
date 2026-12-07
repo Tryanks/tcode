@@ -39,23 +39,9 @@ pub async fn probe_catalog(
             agent.name
         ))
     })?;
-    let opts = SessionOptions {
-        cwd: cwd.clone(),
-        model: None,
-        resume: None,
-        fork: None,
-        binary_path: None,
-        option_selections: Vec::new(),
-        mcp_servers: Vec::new(),
-        launch_env,
-        extra_args,
-        acp: Some(agent.clone()),
-        instructions: None,
-        processes: processes.clone(),
-        clock: Default::default(),
-        worktrees: Vec::new(),
-        write_journal: None,
-    };
+    let mut opts = SessionOptions::for_query(cwd.clone(), None, launch_env, processes.clone());
+    opts.extra_args = extra_args;
+    opts.acp = Some(agent.clone());
     let session_cwd = cwd.clone();
     let probed = acp_session::query(
         ProviderKind::Acp,
@@ -171,17 +157,13 @@ impl Dialect for Registry {
                 (new.session_id, new.modes, new.config_options)
             }
         };
-        setup.adopt(modes.as_ref(), config_options.as_deref());
-        let mut config_options = config_options.unwrap_or_default();
-        if let Some(model) = &opts.model
-            && let Some(selected) = setup
-                .select_model(&session_id, model, &config_options)
-                .await
-        {
-            config_options = selected;
-        }
         setup
-            .restore_options(&session_id, modes.as_ref(), &config_options)
+            .finalize_options(
+                &session_id,
+                opts.model.as_deref(),
+                modes.as_ref(),
+                config_options,
+            )
             .await;
 
         Ok(Established {

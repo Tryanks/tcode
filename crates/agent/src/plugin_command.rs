@@ -42,9 +42,59 @@ fn codex_request(op: &PluginOp) -> Option<Vec<String>> {
     Some(vec!["app-server".into(), method.into(), target])
 }
 
+#[cfg_attr(not(feature = "process"), allow(dead_code))]
+pub(crate) fn marketplace_remove_actions(
+    marketplaces: &[crate::ProviderPluginMarketplace],
+    entries: &[crate::ProviderPluginEntry],
+) -> Vec<crate::MarketplaceAction> {
+    let mut actions = vec![crate::MarketplaceAction::Add];
+    for marketplace in marketplaces {
+        actions.push(crate::MarketplaceAction::Remove {
+            marketplace: marketplace.name.clone(),
+            uninstalls: entries
+                .iter()
+                .filter(|entry| {
+                    !entry.installations.is_empty()
+                        && entry.source.marketplace.as_deref() == Some(marketplace.name.as_str())
+                })
+                .map(|entry| entry.id.clone())
+                .collect(),
+        });
+    }
+    actions
+}
+
 #[cfg(feature = "process")]
 pub(crate) mod cli {
     use crate::{AgentError, PluginContext, PluginOpOutcome, ProviderKind};
+
+    pub(crate) const DETAILS_CONCURRENCY: usize = 4;
+
+    pub(crate) async fn fetch_details<K, F, Fut>(
+        keys: &[K],
+        fetch: F,
+    ) -> Vec<(K, Result<String, AgentError>)>
+    where
+        K: Clone + Send + 'static,
+        F: Fn(K) -> Fut,
+        Fut: std::future::Future<Output = Result<String, AgentError>> + Send + 'static,
+    {
+        let mut results = Vec::with_capacity(keys.len());
+        for chunk in keys.chunks(DETAILS_CONCURRENCY) {
+            let tasks: Vec<_> = chunk
+                .iter()
+                .cloned()
+                .map(|key| {
+                    let fut = fetch(key.clone());
+                    smol::spawn(async move { (key, fut.await) })
+                })
+                .collect();
+            for task in tasks {
+                results.push(task.await);
+            }
+        }
+        results
+    }
 
     pub(crate) struct CliOutput {
         pub(crate) success: bool,

@@ -3,7 +3,7 @@ mod record;
 mod subagents;
 mod watchdog;
 
-use crate::JsonValueExt as _;
+use crate::{JsonValueExt as _, MutexExt as _};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -124,23 +124,7 @@ async fn outside_a_thread<R: Send + 'static>(
             "could not make a directory to start Antigravity in: {err}"
         ))
     })?;
-    let opts = SessionOptions {
-        cwd: cwd.clone(),
-        model: None,
-        resume: None,
-        fork: None,
-        binary_path,
-        option_selections: Vec::new(),
-        mcp_servers: Vec::new(),
-        launch_env,
-        extra_args: Vec::new(),
-        acp: None,
-        instructions: None,
-        processes: processes.clone(),
-        clock: Default::default(),
-        worktrees: Vec::new(),
-        write_journal: None,
-    };
+    let opts = SessionOptions::for_query(cwd.clone(), binary_path, launch_env, processes.clone());
     let session_cwd = cwd.clone();
     let answer = acp_session::query(
         ProviderKind::Antigravity,
@@ -508,28 +492,17 @@ fn reason_input(raw_input: Option<&Value>) -> Option<String> {
 
 impl Antigravity {
     fn send_watcher(&self, command: subagents::WatcherCommand) {
-        if let Some(tx) = self
-            .watcher
-            .lock()
-            .unwrap_or_else(|held| held.into_inner())
-            .as_ref()
-        {
+        if let Some(tx) = self.watcher.lock_recover().as_ref() {
             let _ = tx.try_send(command);
         }
     }
 
     fn session_record(&self) -> Option<SessionRecord> {
-        self.record
-            .lock()
-            .unwrap_or_else(|held| held.into_inner())
-            .clone()
+        self.record.lock_recover().clone()
     }
 
     fn poll_served_models(&self) -> Vec<AgentEvent> {
-        let mut guard = self
-            .model_tailer
-            .lock()
-            .unwrap_or_else(|held| held.into_inner());
+        let mut guard = self.model_tailer.lock_recover();
         guard.as_mut().map_or_else(Vec::new, |t| t.poll())
     }
 
@@ -544,26 +517,22 @@ impl Antigravity {
                 !state.has_tool(&call.tool_call_id.0)
                     && !self
                         .spawned_subagents
-                        .lock()
-                        .unwrap_or_else(|held| held.into_inner())
+                        .lock_recover()
                         .contains_key(call.tool_call_id.0.as_ref())
                     && !self
                         .plan_mode_calls
-                        .lock()
-                        .unwrap_or_else(|held| held.into_inner())
+                        .lock_recover()
                         .contains_key(call.tool_call_id.0.as_ref())
             }
             acp::SessionUpdate::ToolCallUpdate(update) => {
                 !state.has_tool(&update.tool_call_id.0)
                     && !self
                         .spawned_subagents
-                        .lock()
-                        .unwrap_or_else(|held| held.into_inner())
+                        .lock_recover()
                         .contains_key(update.tool_call_id.0.as_ref())
                     && !self
                         .plan_mode_calls
-                        .lock()
-                        .unwrap_or_else(|held| held.into_inner())
+                        .lock_recover()
                         .contains_key(update.tool_call_id.0.as_ref())
             }
             _ => false,
@@ -618,20 +587,7 @@ fn binary_image_read_target(event: &AgentEvent, cwd: &Path) -> Option<(PathBuf, 
 }
 
 pub(super) fn read_image_file(path: &Path, declared_mime: Option<&str>) -> Option<Attachment> {
-    use base64::Engine as _;
-    match std::fs::read(path) {
-        Ok(bytes) => {
-            let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-            crate::tool_output::image(declared_mime, &encoded)
-        }
-        Err(error) => {
-            log::warn!(
-                "antigravity: could not preserve image read {}: {error}",
-                path.display()
-            );
-            None
-        }
-    }
+    crate::tool_output::read_image_file(path, declared_mime, "antigravity")
 }
 
 fn tool_error_summary(
@@ -720,10 +676,7 @@ impl Dialect for Antigravity {
                 }
             }
         }
-        *self
-            .mcp_servers
-            .lock()
-            .unwrap_or_else(|held| held.into_inner()) = known_servers;
+        *self.mcp_servers.lock_recover() = known_servers;
         let meta = session_meta(setup.init, opts.instructions.as_deref());
         if meta.is_none()
             && opts
@@ -812,17 +765,13 @@ impl Dialect for Antigravity {
             }
         };
 
-        setup.adopt(modes.as_ref(), config_options.as_deref());
-        let mut config_options = config_options.unwrap_or_default();
-        if let Some(model) = &opts.model
-            && let Some(selected) = setup
-                .select_model(&session_id, model, &config_options)
-                .await
-        {
-            config_options = selected;
-        }
-        setup
-            .restore_options(&session_id, modes.as_ref(), &config_options)
+        let config_options = setup
+            .finalize_options(
+                &session_id,
+                opts.model.as_deref(),
+                modes.as_ref(),
+                config_options,
+            )
             .await;
 
         if let Some(state_dir) = state_dirs(&opts.launch_env).into_iter().next() {
@@ -852,19 +801,12 @@ impl Dialect for Antigravity {
                 })
                 .await
             };
-            *self.record.lock().unwrap_or_else(|held| held.into_inner()) =
-                Some(SessionRecord { path });
-            *self
-                .model_tailer
-                .lock()
-                .unwrap_or_else(|held| held.into_inner()) = Some(model_tailer);
-            self.proactive
-                .lock()
-                .unwrap_or_else(|held| held.into_inner())
-                .seen = seen;
+            *self.record.lock_recover() = Some(SessionRecord { path });
+            *self.model_tailer.lock_recover() = Some(model_tailer);
+            self.proactive.lock_recover().seen = seen;
 
             let (tx, rx) = smol::channel::unbounded();
-            *self.watcher.lock().unwrap_or_else(|held| held.into_inner()) = Some(tx);
+            *self.watcher.lock_recover() = Some(tx);
             let watcher = subagents::run_watcher(subagents::WatcherContext {
                 state_dir,
                 session_id: session_id.0.to_string(),
@@ -887,7 +829,7 @@ impl Dialect for Antigravity {
             }
         }
 
-        *self.clock.lock().unwrap_or_else(|held| held.into_inner()) = Some(opts.clock.clone());
+        *self.clock.lock_recover() = Some(opts.clock.clone());
         let watchdog = watchdog::run(
             self.watchdog.clone(),
             setup.state.clone(),
@@ -923,22 +865,14 @@ impl Dialect for Antigravity {
         if state.loading() {
             return Vec::new();
         }
-        if let Some(clock) = self
-            .clock
-            .lock()
-            .unwrap_or_else(|held| held.into_inner())
-            .as_ref()
-        {
+        if let Some(clock) = self.clock.lock_recover().as_ref() {
             self.watchdog.hear(clock.now());
         }
 
         let mut events = Vec::new();
         if self.starts_proactive_turn(state, &notification.update) {
             let turn_id = format!("proactive-{}", uuid::Uuid::new_v4());
-            let mut tracker = self
-                .proactive
-                .lock()
-                .unwrap_or_else(|held| held.into_inner());
+            let mut tracker = self.proactive.lock_recover();
             let since = tracker.seen;
             tracker.active = Some(subagents::ActiveProactive {
                 turn_id: turn_id.clone(),
@@ -961,10 +895,9 @@ impl Dialect for Antigravity {
                     if call.status == acp::ToolCallStatus::Failed {
                         let summary =
                             tool_error_summary(Some(&call.content), call.raw_output.as_ref());
-                        events.push(AgentEvent::ItemCompleted(ThreadItem {
-                            id: spawn.tool_call_id,
-                            parent_item_id: None,
-                            content: ItemContent::Subagent {
+                        events.push(AgentEvent::ItemCompleted(ThreadItem::new(
+                            spawn.tool_call_id,
+                            ItemContent::Subagent {
                                 agent_type: spawn.agent_type,
                                 description: spawn.description,
                                 status: ItemStatus::Failed,
@@ -972,13 +905,12 @@ impl Dialect for Antigravity {
                                 model: spawn.model,
                                 effort: None,
                             },
-                        }));
+                        )));
                     } else {
                         events.extend(subagents::spawn_events(&spawn));
                         let tool_call_id = spawn.tool_call_id.clone();
                         self.spawned_subagents
-                            .lock()
-                            .unwrap_or_else(|held| held.into_inner())
+                            .lock_recover()
                             .insert(tool_call_id.clone(), spawn.clone());
                         self.send_watcher(subagents::WatcherCommand::Spawned(spawn));
                         if call.status == acp::ToolCallStatus::Completed
@@ -995,13 +927,7 @@ impl Dialect for Antigravity {
                     }
                     return events;
                 }
-                if let Some(active) = self
-                    .proactive
-                    .lock()
-                    .unwrap_or_else(|held| held.into_inner())
-                    .active
-                    .as_mut()
-                {
+                if let Some(active) = self.proactive.lock_recover().active.as_mut() {
                     active.usage_seen = false;
                 }
                 if call.status != acp::ToolCallStatus::Failed
@@ -1009,18 +935,11 @@ impl Dialect for Antigravity {
                 {
                     events.extend(state.flush_text());
                     let id = call.tool_call_id.0.to_string();
-                    let item = ThreadItem {
-                        id: id.clone(),
-                        parent_item_id: None,
-                        content: plan_call.item_content(),
-                    };
+                    let item = ThreadItem::new(id.clone(), plan_call.item_content());
                     if call.status == acp::ToolCallStatus::Completed {
                         events.push(AgentEvent::ItemCompleted(item));
                     } else {
-                        self.plan_mode_calls
-                            .lock()
-                            .unwrap_or_else(|held| held.into_inner())
-                            .insert(id, plan_call);
+                        self.plan_mode_calls.lock_recover().insert(id, plan_call);
                         events.push(AgentEvent::ItemStarted(item));
                     }
                     return events;
@@ -1036,27 +955,18 @@ impl Dialect for Antigravity {
             }
             acp::SessionUpdate::ToolCallUpdate(update) => {
                 let id = update.tool_call_id.0.as_ref();
-                let spawn = self
-                    .spawned_subagents
-                    .lock()
-                    .unwrap_or_else(|held| held.into_inner())
-                    .get(id)
-                    .cloned();
+                let spawn = self.spawned_subagents.lock_recover().get(id).cloned();
                 if let Some(spawn) = spawn {
                     if update.fields.status == Some(acp::ToolCallStatus::Failed) {
-                        self.spawned_subagents
-                            .lock()
-                            .unwrap_or_else(|held| held.into_inner())
-                            .remove(id);
+                        self.spawned_subagents.lock_recover().remove(id);
                         self.send_watcher(subagents::WatcherCommand::SpawnFailed(id.to_owned()));
                         let summary = tool_error_summary(
                             update.fields.content.as_deref(),
                             update.fields.raw_output.as_ref(),
                         );
-                        events.push(AgentEvent::ItemCompleted(ThreadItem {
-                            id: spawn.tool_call_id,
-                            parent_item_id: None,
-                            content: ItemContent::Subagent {
+                        events.push(AgentEvent::ItemCompleted(ThreadItem::new(
+                            spawn.tool_call_id,
+                            ItemContent::Subagent {
                                 agent_type: spawn.agent_type,
                                 description: spawn.description,
                                 status: ItemStatus::Failed,
@@ -1064,7 +974,7 @@ impl Dialect for Antigravity {
                                 model: spawn.model,
                                 effort: None,
                             },
-                        }));
+                        )));
                     } else if update.fields.status == Some(acp::ToolCallStatus::Completed)
                         && let Some(ack) = subagents::parse_spawn_ack(
                             update.fields.content.as_deref(),
@@ -1079,10 +989,7 @@ impl Dialect for Antigravity {
                     return events;
                 }
                 let plan_update = {
-                    let mut calls = self
-                        .plan_mode_calls
-                        .lock()
-                        .unwrap_or_else(|held| held.into_inner());
+                    let mut calls = self.plan_mode_calls.lock_recover();
                     if let Some(plan_call) = calls.get_mut(id) {
                         plan_call.apply_raw_input(update.fields.raw_input.as_ref());
                         let snapshot = plan_call.clone();
@@ -1106,25 +1013,22 @@ impl Dialect for Antigravity {
                                 update.fields.content.as_deref(),
                                 update.fields.raw_output.as_ref(),
                             );
-                            events.push(AgentEvent::ItemCompleted(ThreadItem {
-                                id: item_id,
-                                parent_item_id: None,
-                                content: plan_call.failed_tool_call(summary),
-                            }));
+                            events.push(AgentEvent::ItemCompleted(ThreadItem::new(
+                                item_id,
+                                plan_call.failed_tool_call(summary),
+                            )));
                         }
                         Some(acp::ToolCallStatus::Completed) => {
-                            events.push(AgentEvent::ItemCompleted(ThreadItem {
-                                id: item_id,
-                                parent_item_id: None,
-                                content: plan_call.item_content(),
-                            }));
+                            events.push(AgentEvent::ItemCompleted(ThreadItem::new(
+                                item_id,
+                                plan_call.item_content(),
+                            )));
                         }
                         _ => {
-                            events.push(AgentEvent::ItemUpdated(ThreadItem {
-                                id: item_id,
-                                parent_item_id: None,
-                                content: plan_call.item_content(),
-                            }));
+                            events.push(AgentEvent::ItemUpdated(ThreadItem::new(
+                                item_id,
+                                plan_call.item_content(),
+                            )));
                         }
                     }
                     return events;
@@ -1163,10 +1067,7 @@ impl Dialect for Antigravity {
         );
 
         if let Some(tool_id) = settled_tool_id {
-            let mut tracker = self
-                .proactive
-                .lock()
-                .unwrap_or_else(|held| held.into_inner());
+            let mut tracker = self.proactive.lock_recover();
             events.extend(tracker.settle_backgrounded_tool(&tool_id));
         }
 
@@ -1176,10 +1077,7 @@ impl Dialect for Antigravity {
                 events.extend(state.flush_text());
                 events.extend(served);
             }
-            let mut tracker = self
-                .proactive
-                .lock()
-                .unwrap_or_else(|held| held.into_inner());
+            let mut tracker = self.proactive.lock_recover();
             if let Some(active) = tracker.active.as_mut() {
                 active.usage_seen = true;
                 drop(tracker);
@@ -1213,10 +1111,7 @@ impl Dialect for Antigravity {
         _meta: Option<&acp::Meta>,
         _raw_input: Option<&Value>,
     ) -> Option<String> {
-        let servers = self
-            .mcp_servers
-            .lock()
-            .unwrap_or_else(|held| held.into_inner());
+        let servers = self.mcp_servers.lock_recover();
         normalize_mcp_tool_name(title, &servers)
     }
 
@@ -1229,10 +1124,7 @@ impl Dialect for Antigravity {
         let rec = self.session_record();
         let last = rec.as_ref().and_then(|rec| record::last_step(&rec.path));
         {
-            let mut tracker = self
-                .proactive
-                .lock()
-                .unwrap_or_else(|held| held.into_inner());
+            let mut tracker = self.proactive.lock_recover();
             tracker.active = None;
             if let Some(last) = last {
                 if status == crate::TurnStatus::Completed
@@ -1274,17 +1166,13 @@ impl Dialect for Antigravity {
         status: crate::TurnStatus,
     ) -> Vec<AgentEvent> {
         self.proactive
-            .lock()
-            .unwrap_or_else(|held| held.into_inner())
+            .lock_recover()
             .background_open_tools(state, turn_id, status)
     }
 
     fn on_interrupt(&self, state: &mut State) -> Vec<AgentEvent> {
         let active_turn_id = {
-            let mut tracker = self
-                .proactive
-                .lock()
-                .unwrap_or_else(|held| held.into_inner());
+            let mut tracker = self.proactive.lock_recover();
             let Some(turn_id) = tracker
                 .active
                 .as_ref()
@@ -1319,10 +1207,7 @@ impl Dialect for Antigravity {
         attachments: Vec<Attachment>,
     ) {
         if session.steer_prompt(session_id, &text, &attachments) {
-            self.proactive
-                .lock()
-                .unwrap_or_else(|held| held.into_inner())
-                .active = None;
+            self.proactive.lock_recover().active = None;
             session.emit(AgentEvent::SteerAccepted { request_id }).await;
         } else {
             session.emit(AgentEvent::SteerRejected { request_id }).await;
@@ -1334,12 +1219,7 @@ impl Dialect for Antigravity {
     }
 
     fn on_close(&self) {
-        if let Some(tx) = self
-            .watcher
-            .lock()
-            .unwrap_or_else(|held| held.into_inner())
-            .take()
-        {
+        if let Some(tx) = self.watcher.lock_recover().take() {
             let _ = tx.try_send(subagents::WatcherCommand::Close);
         }
     }

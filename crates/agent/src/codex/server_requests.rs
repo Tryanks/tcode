@@ -141,11 +141,7 @@ impl Actor {
             ));
             let options = choices
                 .iter()
-                .map(|(id, label, kind, _)| ApprovalOption {
-                    id: id.clone(),
-                    label: label.clone(),
-                    kind: *kind,
-                })
+                .map(|(id, label, kind, _)| ApprovalOption::new(id, label, *kind))
                 .collect();
             let replies = choices
                 .into_iter()
@@ -183,8 +179,8 @@ impl Actor {
         }
 
         let parsed = match mode {
-            "form" => parse_elicitation_form(params, server_name),
-            "url" => Some(parse_elicitation_url(params, server_name)),
+            "form" => crate::elicitation::parse_form(params, Some(server_name)),
+            "url" => Some(crate::elicitation::parse_url(params, server_name)),
             _ => None,
         };
 

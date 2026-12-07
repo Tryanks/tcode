@@ -36,6 +36,8 @@ pub mod codex;
 #[cfg(feature = "process")]
 pub mod cursor;
 #[cfg(feature = "process")]
+mod elicitation;
+#[cfg(feature = "process")]
 pub mod grok;
 #[cfg(feature = "process")]
 pub mod native_mcp;
@@ -63,6 +65,17 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "process")]
 use smol::channel::{Receiver, Sender};
+
+#[cfg_attr(not(feature = "process"), allow(dead_code))]
+pub(crate) trait MutexExt<T> {
+    fn lock_recover(&self) -> std::sync::MutexGuard<'_, T>;
+}
+
+impl<T> MutexExt<T> for std::sync::Mutex<T> {
+    fn lock_recover(&self) -> std::sync::MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
 
 #[cfg_attr(not(feature = "process"), allow(dead_code))]
 pub(crate) trait JsonValueExt {
@@ -215,12 +228,12 @@ impl Caps {
         confirmed_options: OptionIds::None,
         background: None,
         live_settings: false,
-        mcp_servers: false,
-        mcp_server_instructions: false,
+        mcp_servers: true,
+        mcp_server_instructions: true,
         native_computer_use: false,
-        launch_args: false,
+        launch_args: true,
         option_descriptors: OptionDescriptors::Catalog,
-        home_path: false,
+        home_path: true,
         trust_project_extensions: false,
         plugin_management: PluginManagement::NONE,
         instruction_channel: InstructionChannel::None,
@@ -371,10 +384,6 @@ impl ProviderKind {
                     move_running: true,
                 }),
                 live_settings: true,
-                mcp_servers: true,
-                mcp_server_instructions: true,
-                launch_args: true,
-                home_path: true,
                 plugin_management: PluginManagement {
                     actions: &[
                         PluginActionKind::Install,
@@ -420,10 +429,8 @@ impl ProviderKind {
                     move_running: false,
                 }),
                 live_settings: true,
-                mcp_servers: true,
-                mcp_server_instructions: true,
                 native_computer_use: true,
-                home_path: true,
+                launch_args: false,
                 plugin_management: PluginManagement {
                     actions: &[
                         PluginActionKind::Install,
@@ -445,11 +452,7 @@ impl ProviderKind {
                 live_option_push: OptionIds::All,
                 confirmed_options: OptionIds::All,
                 live_settings: true,
-                mcp_servers: true,
-                mcp_server_instructions: true,
-                launch_args: true,
                 option_descriptors: OptionDescriptors::Wire,
-                home_path: true,
                 instruction_channel: InstructionChannel::PerPromptUserBlock,
                 ..Caps::BASE
             },
@@ -468,9 +471,7 @@ impl ProviderKind {
                 live_option_push: OptionIds::Only(&[EFFORT_OPTION_ID]),
                 confirmed_options: OptionIds::Only(&[EFFORT_OPTION_ID]),
                 live_settings: true,
-                mcp_servers: true,
-                launch_args: true,
-                home_path: true,
+                mcp_server_instructions: false,
                 trust_project_extensions: true,
                 plugin_management: PluginManagement {
                     actions: &[
@@ -506,9 +507,7 @@ impl ProviderKind {
                     move_running: false,
                 }),
                 live_settings: true,
-                mcp_servers: true,
-                mcp_server_instructions: true,
-                launch_args: true,
+                home_path: false,
                 plugin_management: PluginManagement {
                     actions: &[
                         PluginActionKind::Install,
@@ -527,11 +526,7 @@ impl ProviderKind {
                 options_apply_live: true,
                 live_option_push: OptionIds::All,
                 confirmed_options: OptionIds::AllBut(&["approvalMode"]),
-                mcp_servers: true,
-                mcp_server_instructions: true,
-                launch_args: true,
                 option_descriptors: OptionDescriptors::Wire,
-                home_path: true,
                 plugin_management: PluginManagement {
                     unmanaged: Some(UnmanagedPlugins {
                         kind: UnmanagedPluginsKind::EditorOnly,
@@ -564,11 +559,7 @@ impl ProviderKind {
                     stop: BackgroundStop::None,
                     move_running: false,
                 }),
-                mcp_servers: true,
-                mcp_server_instructions: true,
-                launch_args: true,
                 option_descriptors: OptionDescriptors::Wire,
-                home_path: true,
                 plugin_management: PluginManagement {
                     actions: &[
                         PluginActionKind::Install,
@@ -595,10 +586,8 @@ impl ProviderKind {
                     move_running: false,
                 }),
                 live_settings: true,
-                mcp_servers: true,
-                mcp_server_instructions: true,
-                launch_args: true,
                 option_descriptors: OptionDescriptors::Wire,
+                home_path: false,
                 plugin_management: PluginManagement {
                     actions: &[
                         PluginActionKind::Install,
@@ -747,7 +736,7 @@ pub enum MarketplaceAction {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginSourceKind {
     Official,
@@ -756,10 +745,11 @@ pub enum PluginSourceKind {
     Git,
     Npm,
     Command,
+    #[default]
     Unknown,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginSource {
     #[serde(default)]
     pub marketplace: Option<String>,
@@ -797,7 +787,7 @@ pub struct DeclaredComponents {
     pub apps: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderPluginEntry {
     pub id: String,
     pub name: String,
@@ -1115,6 +1105,34 @@ pub struct SessionOptions {
     pub clock: Clock,
 }
 
+#[cfg(feature = "process")]
+impl SessionOptions {
+    pub(crate) fn for_query(
+        cwd: PathBuf,
+        binary_path: Option<PathBuf>,
+        launch_env: LaunchEnv,
+        processes: SessionProcesses,
+    ) -> Self {
+        Self {
+            cwd,
+            model: None,
+            resume: None,
+            fork: None,
+            binary_path,
+            option_selections: Vec::new(),
+            mcp_servers: Vec::new(),
+            launch_env,
+            extra_args: Vec::new(),
+            acp: None,
+            instructions: None,
+            processes,
+            worktrees: Vec::new(),
+            write_journal: None,
+            clock: Clock::default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LaunchEnv {
     pub env: Vec<(String, String)>,
@@ -1323,7 +1341,63 @@ pub struct SelectOption {
     pub apply: Option<ApplyTiming>,
 }
 
+impl SelectOption {
+    pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            label: label.into(),
+            description: None,
+            unavailable: None,
+            speed: None,
+            summary: None,
+            approval: None,
+            apply: None,
+        }
+    }
+}
+
 impl OptionDescriptor {
+    pub fn select(
+        id: impl Into<String>,
+        label: impl Into<String>,
+        options: Vec<SelectOption>,
+    ) -> Self {
+        Self::Select {
+            id: id.into(),
+            label: label.into(),
+            options,
+            default_value: None,
+            role: OptionRole::Model,
+            apply: ApplyTiming::Live,
+            recommended: None,
+            permissive: None,
+            minimum: None,
+        }
+    }
+
+    pub fn with_role(mut self, r: OptionRole) -> Self {
+        match &mut self {
+            OptionDescriptor::Select { role, .. } | OptionDescriptor::Boolean { role, .. } => {
+                *role = r;
+            }
+        }
+        self
+    }
+
+    pub fn with_default(mut self, value: Option<String>) -> Self {
+        if let OptionDescriptor::Select { default_value, .. } = &mut self {
+            *default_value = value;
+        }
+        self
+    }
+
+    pub fn with_minimum(mut self, min: Option<u64>) -> Self {
+        if let OptionDescriptor::Select { minimum, .. } = &mut self {
+            *minimum = min;
+        }
+        self
+    }
+
     pub fn id(&self) -> &str {
         match self {
             OptionDescriptor::Select { id, .. } | OptionDescriptor::Boolean { id, .. } => id,
@@ -1783,10 +1857,19 @@ pub(crate) fn resolve_binary(
 
 pub fn find_on_path(name: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
+    let pathext = std::env::var_os("PATHEXT");
+    find_on_path_with(name, &path_var, pathext.as_deref())
+}
+
+pub fn find_on_path_with(
+    name: &str,
+    path_var: &std::ffi::OsStr,
+    pathext_var: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
     find_in_dirs(
-        std::env::split_paths(&path_var),
+        std::env::split_paths(path_var),
         name,
-        &path_extensions(),
+        &path_extensions(pathext_var),
         is_executable,
     )
 }
@@ -1836,12 +1919,13 @@ mod strip_ansi_tests {
     }
 }
 
-fn path_extensions() -> Vec<String> {
+fn path_extensions(pathext: Option<&std::ffi::OsStr>) -> Vec<String> {
     if !cfg!(windows) {
         return Vec::new();
     }
-    std::env::var("PATHEXT")
-        .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string())
+    pathext
+        .and_then(|value| value.to_str())
+        .unwrap_or(".COM;.EXE;.BAT;.CMD")
         .split(';')
         .map(str::trim)
         .filter(|ext| !ext.is_empty())
@@ -2229,6 +2313,103 @@ fn now_unix_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
+
+#[cfg(feature = "process")]
+pub struct UnifiedDiffStyle {
+    pub old_start: usize,
+    pub new_start: usize,
+    pub include_newlines: bool,
+    pub omit_unit_count: bool,
+}
+
+#[cfg(feature = "process")]
+pub fn unified_diff_hunks(old: &str, new: &str, style: UnifiedDiffStyle) -> (String, u64, u64) {
+    use imara_diff::{Algorithm, Diff, InternedInput};
+    use std::fmt::Write as _;
+
+    const CONTEXT: u32 = 3;
+    let input = if style.include_newlines {
+        InternedInput::new(
+            imara_diff::sources::lines(old),
+            imara_diff::sources::lines(new),
+        )
+    } else {
+        let mut input = InternedInput::default();
+        input.update_before(old.lines());
+        input.update_after(new.lines());
+        input
+    };
+    let mut diff = Diff::compute(Algorithm::Histogram, &input);
+    diff.postprocess_lines(&input);
+    let changes: Vec<_> = diff.hunks().collect();
+    if changes.is_empty() {
+        return (String::new(), 0, 0);
+    }
+    let (mut additions, mut deletions) = (0u64, 0u64);
+    let mut groups: Vec<Vec<&imara_diff::Hunk>> = Vec::new();
+    for change in &changes {
+        deletions += u64::from(change.before.end - change.before.start);
+        additions += u64::from(change.after.end - change.after.start);
+        if let Some(group) = groups.last_mut()
+            && change.before.start - group.last().unwrap().before.end <= 2 * CONTEXT
+        {
+            group.push(change);
+        } else {
+            groups.push(vec![change]);
+        }
+    }
+    let line = |text: &mut String, sign: char, token: imara_diff::Token| {
+        let content = input.interner[token];
+        text.push(sign);
+        text.push_str(content);
+        if !style.include_newlines {
+            text.push('\n');
+        } else if !content.ends_with('\n') {
+            text.push_str("\n\\ No newline at end of file\n");
+        }
+    };
+    let range = |base: usize, start: u32, len: u32| -> String {
+        match len {
+            0 => format!("{start},0"),
+            1 if style.omit_unit_count => {
+                format!("{}", base.saturating_sub(1) + start as usize + 1)
+            }
+            _ => format!("{},{len}", base.saturating_sub(1) + start as usize + 1),
+        }
+    };
+    let before_len = input.before.len() as u32;
+    let mut text = String::new();
+    for group in groups {
+        let (first, last) = (group[0], group[group.len() - 1]);
+        let old_ctx_start = first.before.start.saturating_sub(CONTEXT);
+        let old_ctx_end = (last.before.end + CONTEXT).min(before_len);
+        let new_ctx_start = first.after.start - (first.before.start - old_ctx_start);
+        let new_ctx_end = last.after.end + (old_ctx_end - last.before.end);
+        let _ = writeln!(
+            text,
+            "@@ -{} +{} @@",
+            range(style.old_start, old_ctx_start, old_ctx_end - old_ctx_start),
+            range(style.new_start, new_ctx_start, new_ctx_end - new_ctx_start)
+        );
+        let mut cursor = old_ctx_start;
+        for change in group {
+            for index in cursor..change.before.start {
+                line(&mut text, ' ', input.before[index as usize]);
+            }
+            for index in change.before.clone() {
+                line(&mut text, '-', input.before[index as usize]);
+            }
+            for index in change.after.clone() {
+                line(&mut text, '+', input.after[index as usize]);
+            }
+            cursor = change.before.end;
+        }
+        for index in cursor..old_ctx_end {
+            line(&mut text, ' ', input.before[index as usize]);
+        }
+    }
+    (text, additions, deletions)
 }
 
 #[cfg(feature = "process")]
@@ -2761,6 +2942,28 @@ pub struct ThreadItem {
     pub content: ItemContent,
 }
 
+impl ThreadItem {
+    pub fn new(id: impl Into<String>, content: ItemContent) -> Self {
+        Self {
+            id: id.into(),
+            parent_item_id: None,
+            content,
+        }
+    }
+
+    pub fn child(
+        id: impl Into<String>,
+        parent_item_id: Option<String>,
+        content: ItemContent,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            parent_item_id,
+            content,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ItemContent {
@@ -3057,6 +3260,16 @@ pub struct ApprovalOption {
     pub kind: ApprovalOptionKind,
 }
 
+impl ApprovalOption {
+    pub fn new(id: impl Into<String>, label: impl Into<String>, kind: ApprovalOptionKind) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            kind,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalOptionKind {
@@ -3325,7 +3538,7 @@ mod resolve_binary_tests {
         let suffixed = dir.join("shim.exe");
         std::fs::write(&suffixed, "#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&suffixed, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let extensions = path_extensions();
+        let extensions = path_extensions(std::env::var_os("PATHEXT").as_deref());
         assert_eq!(
             find_in_dirs([dir.clone()], "foo", &extensions, is_executable),
             Some(bin)

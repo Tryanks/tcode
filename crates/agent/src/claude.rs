@@ -1,13 +1,14 @@
 use crate::JsonValueExt as _;
+use crate::actor::{self, EventSenderExt as _, SessionActor, TransportOutcome};
 use crate::{
     ForkPoint, LaterHistory, RewindFailure, RewindFailureReason, RewindFile, RewindFiles,
     RewindIncomplete, RewindPreview, RewindPreviewResult,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
+use smol::channel::{Receiver, RecvError, Sender};
 use smol::io::{AsyncWrite, BufReader};
 use smol::prelude::*;
 use smol::process::Stdio;
@@ -22,8 +23,8 @@ use crate::{
     OptionDescriptor, OptionSelection, PlanStep, PlanStepStatus, ProviderCommand,
     ProviderCommandKind, ProviderKind, ResumeCursor, RewindMode, SearchHit, SearchScope,
     SessionCommand, SessionHandle, SessionOptions, ThreadItem, TokenUsage, ToolFamily, ToolOutput,
-    TurnStatus, UserInputDelivery, UserInputOption, UserInputQuestion, WebLink, WorktreeAnswer,
-    WorktreeRequest, selection_bool, selection_str,
+    TurnStatus, UserInputDelivery, UserInputOption, WebLink, WorktreeAnswer, WorktreeRequest,
+    selection_bool, selection_str,
 };
 
 const WORKTREE_CREATE_CALLBACK: &str = "tcode-worktree-create";
@@ -239,151 +240,210 @@ fn inherit_settings(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
-    let fork_anchor = match &opts.fork {
-        Some(ForkPoint::Before { checkpoint_id }) => Some(fork_anchor(
-            &opts.resume,
-            config_dir(&opts.launch_env).as_deref(),
-            checkpoint_id,
-        )?),
-        Some(ForkPoint::Branch { .. }) => {
-            return Err(AgentError::Provider(
-                "Claude Code keeps no branches to go on in".into(),
-            ));
+    crate::spawn_session(
+        ProviderKind::ClaudeCode,
+        opts,
+        run_actor,
+        "claude actor exited before reporting startup status",
+    )
+    .await
+}
+
+async fn run_actor(
+    opts: SessionOptions,
+    commands: Receiver<SessionCommand>,
+    events: Sender<AgentEvent>,
+    ready: Sender<Result<(), AgentError>>,
+) {
+    let mut actor = match ClaudeActor::spawn(opts, events).await {
+        Ok(actor) => {
+            if ready.send(Ok(())).await.is_err() {
+                return;
+            }
+            actor
         }
-        Some(ForkPoint::Tail) | None => None,
+        Err(err) => {
+            let _ = ready.send(Err(err)).await;
+            return;
+        }
     };
-    let binary = crate::resolve_binary(opts.binary_path.as_deref(), "claude")?;
-    let binary = binary.to_string_lossy().into_owned();
-
-    let launch = ClaudeLaunchOptions::resolve(opts.model.as_deref(), &opts.option_selections);
-    let launch_permission_mode = opts
-        .option_selections
-        .iter()
-        .find(|selection| selection.id == "permissionMode")
-        .and_then(|selection| selection.value.as_str())
-        .unwrap_or("default");
-    let applied_permission_mode =
-        effective_permission_mode(launch_permission_mode, &opts.extra_args);
-
-    let mut cmd = crate::process::async_harness_command(&binary);
-    cmd.env("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "true");
-    let instructions_file = opts
-        .instructions
-        .as_deref()
-        .map(|text| crate::process::LaunchFile::write("tcode-claude-instructions", "md", text))
-        .transpose()
-        .map_err(|err| AgentError::Spawn(format!("writing Tcode's instructions: {err}")))?;
-    cmd.args(launch_args(
-        launch_permission_mode,
-        &launch,
-        resume_args(&opts.resume, opts.fork.is_some(), fork_anchor.as_deref()),
-        &opts.mcp_servers,
-        instructions_file
-            .as_ref()
-            .map(crate::process::LaunchFile::path),
-        &opts.extra_args,
-    ));
-    log::debug!(
-        "claude spawn args: model={:?} effort={:?} settings={:?} permission-mode={} effective-permission-mode={}",
-        launch.model_id,
-        launch.effort,
-        launch.settings_json,
-        launch_permission_mode,
-        applied_permission_mode,
-    );
-
-    cmd.current_dir(&opts.cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .env_remove("CLAUDECODE")
-        .env_remove("CLAUDE_CODE_ENTRYPOINT")
-        .env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1");
-    for (key, value) in opts.launch_env.pairs(ProviderKind::ClaudeCode) {
-        cmd.env(key, value);
+    for (req, what) in [
+        (
+            actor.mapper.initialize_request(),
+            "register the worktree hooks",
+        ),
+        (
+            actor.mapper.settings_read_request(),
+            "ask for the settings in effect",
+        ),
+    ] {
+        if let Err(error) = write_line(&mut actor.stdin, &req).await {
+            log::warn!("claude: could not {what}: {error}");
+        }
     }
+    actor::run(actor, &commands).await;
+}
 
-    crate::process::refuse_batch_line_breaks(cmd.get_program(), cmd.get_args())?;
-    let mut child = opts
-        .processes
-        .hold(crate::process::ProcessTree::new(cmd.spawn().map_err(
-            |e| AgentError::Spawn(format!("spawning `{binary}`: {e}")),
-        )?));
+impl ClaudeActor {
+    async fn spawn(opts: SessionOptions, events: Sender<AgentEvent>) -> Result<Self, AgentError> {
+        let fork_anchor = match &opts.fork {
+            Some(ForkPoint::Before { checkpoint_id }) => Some(fork_anchor(
+                &opts.resume,
+                config_dir(&opts.launch_env).as_deref(),
+                checkpoint_id,
+            )?),
+            Some(ForkPoint::Branch { .. }) => {
+                return Err(AgentError::Provider(
+                    "Claude Code keeps no branches to go on in".into(),
+                ));
+            }
+            Some(ForkPoint::Tail) | None => None,
+        };
+        let binary = crate::resolve_binary(opts.binary_path.as_deref(), "claude")?
+            .to_string_lossy()
+            .into_owned();
+        let launch = ClaudeLaunchOptions::resolve(opts.model.as_deref(), &opts.option_selections);
+        let launch_permission_mode = opts
+            .option_selections
+            .iter()
+            .find(|selection| selection.id == "permissionMode")
+            .and_then(|selection| selection.value.as_str())
+            .unwrap_or("default");
+        let applied_permission_mode =
+            effective_permission_mode(launch_permission_mode, &opts.extra_args);
 
-    let stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| AgentError::Spawn("child stdin missing".into()))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| AgentError::Spawn("child stdout missing".into()))?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| AgentError::Spawn("child stderr missing".into()))?;
+        let mut cmd = crate::process::async_harness_command(&binary);
+        cmd.env("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "true");
+        let instructions_file = opts
+            .instructions
+            .as_deref()
+            .map(|text| crate::process::LaunchFile::write("tcode-claude-instructions", "md", text))
+            .transpose()
+            .map_err(|err| AgentError::Spawn(format!("writing Tcode's instructions: {err}")))?;
+        cmd.args(launch_args(
+            launch_permission_mode,
+            &launch,
+            resume_args(&opts.resume, opts.fork.is_some(), fork_anchor.as_deref()),
+            &opts.mcp_servers,
+            instructions_file
+                .as_ref()
+                .map(crate::process::LaunchFile::path),
+            &opts.extra_args,
+        ));
+        log::debug!(
+            "claude spawn args: model={:?} effort={:?} settings={:?} permission-mode={} effective-permission-mode={}",
+            launch.model_id,
+            launch.effort,
+            launch.settings_json,
+            launch_permission_mode,
+            applied_permission_mode,
+        );
 
-    let (cmd_tx, cmd_rx) = smol::channel::unbounded::<SessionCommand>();
-    let (event_tx, event_rx) = smol::channel::unbounded::<AgentEvent>();
+        cmd.current_dir(&opts.cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .env_remove("CLAUDECODE")
+            .env_remove("CLAUDE_CODE_ENTRYPOINT")
+            .env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1");
+        for (key, value) in opts.launch_env.pairs(ProviderKind::ClaudeCode) {
+            cmd.env(key, value);
+        }
 
-    let (line_tx, line_rx) = smol::channel::unbounded::<String>();
-    smol::spawn(async move {
-        let _instructions = instructions_file;
-        let mut lines = BufReader::new(stdout).lines();
-        while let Some(line) = lines.next().await {
-            match line {
-                Ok(line) => {
-                    if line.trim().is_empty() {
-                        continue;
-                    }
-                    if line_tx.send(line).await.is_err() {
-                        break;
+        crate::process::refuse_batch_line_breaks(cmd.get_program(), cmd.get_args())?;
+        let mut child = opts
+            .processes
+            .hold(crate::process::ProcessTree::new(cmd.spawn().map_err(
+                |e| AgentError::Spawn(format!("spawning `{binary}`: {e}")),
+            )?));
+
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| AgentError::Spawn("child stdin missing".into()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| AgentError::Spawn("child stdout missing".into()))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| AgentError::Spawn("child stderr missing".into()))?;
+
+        let (transport_tx, transport) = smol::channel::unbounded::<ClaudeTransport>();
+        smol::spawn({
+            let transport_tx = transport_tx.clone();
+            async move {
+                let _instructions = instructions_file;
+                let mut lines = BufReader::new(stdout).lines();
+                while let Some(line) = lines.next().await {
+                    match line {
+                        Ok(line) if line.trim().is_empty() => continue,
+                        Ok(line) => {
+                            if transport_tx
+                                .send(ClaudeTransport::Line(line))
+                                .await
+                                .is_err()
+                            {
+                                return;
+                            }
+                        }
+                        Err(e) => {
+                            log::warn!("claude: stdout read error: {e}");
+                            break;
+                        }
                     }
                 }
-                Err(e) => {
-                    log::warn!("claude: stdout read error: {e}");
+                let _ = transport_tx.send(ClaudeTransport::Eof).await;
+            }
+        })
+        .detach();
+
+        let (tail_tx, tail_rx) = smol::channel::unbounded::<SubagentTailNotice>();
+        smol::spawn(async move {
+            while let Ok(notice) = tail_rx.recv().await {
+                if transport_tx
+                    .send(ClaudeTransport::Tail(notice))
+                    .await
+                    .is_err()
+                {
                     break;
                 }
             }
-        }
-        drop(line_tx);
-    })
-    .detach();
+        })
+        .detach();
 
-    let stderr_tail = crate::process::StderrTail::default();
-    let stderr_task = smol::spawn(crate::process::StderrTail::drain_async(
-        Some(stderr_tail.clone()),
-        stderr,
-        "claude[stderr]",
-        true,
-    ));
+        let stderr_tail = crate::process::StderrTail::default();
+        let stderr_task = smol::spawn(crate::process::StderrTail::drain_async(
+            Some(stderr_tail.clone()),
+            stderr,
+            "claude[stderr]",
+            true,
+        ));
 
-    let session_config = SessionConfig {
-        cwd: opts.cwd.clone(),
-        worktrees: opts.worktrees.clone(),
-        claude_dir: config_dir(&opts.launch_env),
-        launch,
-        resumed: opts.resume.is_some(),
-    };
-    smol::spawn(actor_loop(
-        child,
-        stdin,
-        cmd_rx,
-        line_rx,
-        event_tx,
-        session_config,
-        applied_permission_mode,
-        stderr_tail,
-        stderr_task,
-    ))
-    .detach();
-
-    Ok(SessionHandle {
-        provider: ProviderKind::ClaudeCode,
-        commands: cmd_tx,
-        events: event_rx,
-        started_anew: false,
-    })
+        let mut mapper = Mapper::new_configured(applied_permission_mode);
+        mapper.applied_settings = launch;
+        mapper.launch_cwd = Some(opts.cwd.clone());
+        mapper.cwd = Some(opts.cwd);
+        mapper.worktrees = opts.worktrees;
+        Ok(Self {
+            clock: opts.clock,
+            child,
+            stdin,
+            transport,
+            events,
+            mapper,
+            claude_dir: config_dir(&opts.launch_env),
+            resumed: opts.resume.is_some(),
+            tailers: HashMap::new(),
+            tail_tx,
+            goal: None,
+            goal_poll: None,
+            provider_exited: false,
+            stderr_tail,
+            stderr_task,
+        })
+    }
 }
 
 fn launch_args(
@@ -680,14 +740,6 @@ struct PendingSettings {
     flags: Option<Value>,
 }
 
-struct SessionConfig {
-    cwd: PathBuf,
-    worktrees: Vec<PathBuf>,
-    claude_dir: Option<PathBuf>,
-    launch: ClaudeLaunchOptions,
-    resumed: bool,
-}
-
 const GOAL_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(400);
 const GOAL_POLL_WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -747,195 +799,419 @@ fn resume_args(
     args
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn actor_loop(
-    mut child: crate::process::ProcessTree<smol::process::Child>,
-    mut stdin: smol::process::ChildStdin,
-    cmd_rx: smol::channel::Receiver<SessionCommand>,
-    line_rx: smol::channel::Receiver<String>,
-    event_tx: smol::channel::Sender<AgentEvent>,
-    config: SessionConfig,
-    applied_permission_mode: String,
+enum ClaudeTransport {
+    Line(String),
+    Eof,
+    Tail(SubagentTailNotice),
+}
+
+struct ClaudeActor {
+    clock: crate::Clock,
+    child: crate::process::ProcessTree<smol::process::Child>,
+    stdin: smol::process::ChildStdin,
+    transport: Receiver<ClaudeTransport>,
+    events: Sender<AgentEvent>,
+    mapper: Mapper,
+    claude_dir: Option<PathBuf>,
+    resumed: bool,
+    tailers: HashMap<String, Sender<TailControl>>,
+    tail_tx: Sender<SubagentTailNotice>,
+    goal: Option<GoalTranscript>,
+    goal_poll: Option<(std::time::Instant, std::time::Instant)>,
+    provider_exited: bool,
     stderr_tail: crate::process::StderrTail,
     stderr_task: smol::Task<()>,
-) {
-    let mut mapper = Mapper::new_configured(applied_permission_mode);
-    mapper.applied_settings = config.launch.clone();
-    mapper.launch_cwd = Some(config.cwd.clone());
-    mapper.cwd = Some(config.cwd.clone());
-    mapper.worktrees = config.worktrees.clone();
-    let claude_dir = config.claude_dir.clone();
-    let initialize = mapper.initialize_request();
-    if let Err(error) = write_line(&mut stdin, &initialize).await {
-        log::warn!("claude: could not register the worktree hooks: {error}");
-    }
-    let settings_read = mapper.settings_read_request();
-    if let Err(error) = write_line(&mut stdin, &settings_read).await {
-        log::warn!("claude: could not ask for the settings in effect: {error}");
-    }
-    let mut tailers = HashMap::new();
-    let (tail_tx, tail_rx) = smol::channel::unbounded::<SubagentTailNotice>();
-    let mut goal: Option<GoalTranscript> = None;
-    let mut goal_poll: Option<(std::time::Instant, std::time::Instant)> = None;
+}
 
-    let mut provider_exited = false;
-    let closed_reason: Option<String> = loop {
-        let next_goal_read = goal_poll.map(|(next, _)| next);
-        let sel = smol::future::or(
-            async { Sel::Cmd(cmd_rx.recv().await.ok()) },
-            smol::future::or(
-                async { Sel::Line(line_rx.recv().await.ok()) },
-                smol::future::or(async { Sel::Tail(tail_rx.recv().await.ok()) }, async {
-                    match next_goal_read {
-                        Some(at) => {
-                            smol::Timer::at(at).await;
-                            Sel::GoalRead
-                        }
-                        None => std::future::pending().await,
-                    }
-                }),
-            ),
-        )
-        .await;
+impl SessionActor for ClaudeActor {
+    type TransportItem = ClaudeTransport;
 
-        match sel {
-            Sel::GoalRead => {
-                if let Some(mut reader) = goal.take() {
-                    let (reader, changed) = crate::process::unblock(move || {
-                        let changed = reader.read_appended();
-                        (reader, changed)
-                    })
+    fn transport(&self) -> &Receiver<Self::TransportItem> {
+        &self.transport
+    }
+
+    fn events(&self) -> &Sender<AgentEvent> {
+        &self.events
+    }
+
+    fn clock(&self) -> &crate::Clock {
+        &self.clock
+    }
+
+    fn command_failure_reason(&self) -> &'static str {
+        "provider stdin write failed"
+    }
+
+    fn wake_at(&self) -> Option<std::time::Instant> {
+        self.goal_poll.map(|(next, _)| next)
+    }
+
+    async fn wake(&mut self) -> Result<(), String> {
+        if let Some(mut reader) = self.goal.take() {
+            let (reader, changed) = crate::process::unblock(move || {
+                let changed = reader.read_appended();
+                (reader, changed)
+            })
+            .await;
+            self.goal = Some(reader);
+            if let Some(goal) = changed {
+                self.events.emit(AgentEvent::GoalUpdated { goal }).await;
+            }
+        }
+        let now = self.clock.now();
+        self.goal_poll = self
+            .goal_poll
+            .filter(|(_, until)| now < *until)
+            .map(|(_, until)| (now + GOAL_POLL_INTERVAL, until));
+        Ok(())
+    }
+
+    async fn handle_command(&mut self, command: SessionCommand) -> Result<(), String> {
+        match command {
+            SessionCommand::SendTurn {
+                delivery_id,
+                text,
+                options: _,
+                attachments,
+            } => {
+                let msg = user_message(&text, &attachments);
+                if write_turn_message(&mut self.stdin, &msg, delivery_id, &self.events)
+                    .await
+                    .is_err()
+                {
+                    return Err("failed to write turn to provider stdin".into());
+                }
+                let turn_id = self.mapper.start_turn();
+                self.events.emit(AgentEvent::TurnStarted { turn_id }).await;
+            }
+            SessionCommand::Interrupt => {
+                let msg = self.mapper.interrupt_request();
+                let _ = write_line(&mut self.stdin, &msg).await;
+            }
+            SessionCommand::Compact => return self.slash_command_turn("/compact").await,
+            SessionCommand::SetGoal {
+                objective: Some(objective),
+                status: None | Some(GoalStatus::Active),
+            } => return self.slash_command_turn(&format!("/goal {objective}")).await,
+            SessionCommand::SetGoal { .. } => {}
+            SessionCommand::ClearGoal
+                if self
+                    .goal
+                    .as_ref()
+                    .and_then(|reader| reader.goal())
+                    .is_some_and(|goal| {
+                        matches!(goal.status, GoalStatus::Complete | GoalStatus::Blocked)
+                    }) =>
+            {
+                if let Some(reader) = &mut self.goal {
+                    reader.dismiss();
+                }
+                self.events
+                    .emit(AgentEvent::GoalUpdated { goal: None })
                     .await;
-                    goal = Some(reader);
-                    if let Some(goal) = changed
-                        && event_tx
-                            .send(AgentEvent::GoalUpdated { goal })
+            }
+            SessionCommand::ClearGoal => return self.slash_command_turn("/goal clear").await,
+            SessionCommand::RespondApproval {
+                request_id,
+                decision,
+            } => {
+                let response = self
+                    .mapper
+                    .build_approval_response(&request_id, decision.clone());
+                resolve_response(
+                    &mut self.stdin,
+                    &self.events,
+                    request_id,
+                    decision,
+                    response,
+                    |request_id, decision| AgentEvent::ApprovalResolved {
+                        request_id,
+                        decision,
+                    },
+                )
+                .await;
+            }
+            SessionCommand::RespondUserInput {
+                request_id,
+                answers,
+            } => {
+                let response = self.mapper.build_user_input_response(&request_id, &answers);
+                resolve_response(
+                    &mut self.stdin,
+                    &self.events,
+                    request_id,
+                    answers,
+                    response,
+                    |request_id, answers| AgentEvent::UserInputResolved {
+                        request_id,
+                        answers,
+                    },
+                )
+                .await;
+            }
+            SessionCommand::SetOption { id, value } if id == "permissionMode" => {
+                if let Some(mode) = value.as_str() {
+                    let msg = self.mapper.set_permission_mode_request_str(mode);
+                    if write_line(&mut self.stdin, &msg).await.is_err() {
+                        if let Some(request_id) = msg.str_at("request_id") {
+                            self.mapper.pending_permission_modes.remove(request_id);
+                        }
+                        self.events
+                            .emit(AgentEvent::Warning {
+                                message: format!(
+                                    "claude: failed to write permission-mode switch for {mode}"
+                                ),
+                            })
+                            .await;
+                    }
+                }
+            }
+            SessionCommand::SetOption { .. } => {}
+            SessionCommand::StopBackgroundTask { task_id } => {
+                for request in self.mapper.stop_task_requests(task_id) {
+                    let _ = write_line(&mut self.stdin, &request).await;
+                }
+            }
+            SessionCommand::MoveToBackground { item_id } => {
+                let request = self.mapper.move_to_background_request(item_id);
+                let _ = write_line(&mut self.stdin, &request).await;
+            }
+            SessionCommand::ApplySettings {
+                model,
+                option_selections,
+            } => {
+                let target = ClaudeLaunchOptions::resolve(model.as_deref(), &option_selections);
+                let answer = match self.mapper.begin_settings(target) {
+                    Ok(Some(request)) if write_line(&mut self.stdin, &request).await.is_err() => {
+                        self.mapper.pending_settings = None;
+                        Some(false)
+                    }
+                    Ok(Some(_)) => None,
+                    Ok(None) => Some(true),
+                    Err(()) => Some(false),
+                };
+                if let Some(applied) = answer {
+                    self.events
+                        .emit(AgentEvent::SettingsApplied { applied })
+                        .await;
+                }
+            }
+            command @ SessionCommand::UndoRewind { .. } => {
+                if let Some(event) = command
+                    .rewind_refusal(RewindFailure::new(RewindFailureReason::Unsupported, None))
+                {
+                    self.events.emit(event).await;
+                }
+            }
+            SessionCommand::PreviewRewind {
+                checkpoint_id,
+                mode,
+            } => {
+                let failure = match self.mapper.begin_preview(checkpoint_id.clone(), mode) {
+                    Some(request) => {
+                        write_line(&mut self.stdin, &request)
                             .await
-                            .is_err()
-                    {
-                        let _ = child.kill();
-                        return;
+                            .err()
+                            .map(|error| {
+                                RewindFailure::new(
+                                    RewindFailureReason::ProcessGone,
+                                    error.to_string(),
+                                )
+                            })
                     }
-                }
-                let now = std::time::Instant::now();
-                goal_poll = goal_poll
-                    .filter(|(_, until)| now < *until)
-                    .map(|(_, until)| (now + GOAL_POLL_INTERVAL, until));
-            }
-            Sel::Tail(notice) => {
-                let Some(notice) = notice else { continue };
-                if notice.stopped {
-                    tailers.remove(&notice.parent_id);
-                }
-                for ev in mapper.on_tail_notice(notice) {
-                    if event_tx.send(ev).await.is_err() {
-                        let _ = child.kill();
-                        return;
+                    None => {
+                        self.events
+                            .emit(AgentEvent::RewindPreviewed {
+                                checkpoint_id: checkpoint_id.clone(),
+                                mode,
+                                result: RewindPreviewResult::Ready(RewindPreview::default()),
+                            })
+                            .await;
+                        None
                     }
+                };
+                if let Some(failure) = failure {
+                    self.events
+                        .emit(AgentEvent::RewindPreviewed {
+                            checkpoint_id,
+                            mode,
+                            result: RewindPreviewResult::Refused(failure),
+                        })
+                        .await;
                 }
             }
-            Sel::Cmd(Some(command)) => {
-                if let ControlFlow::Break(reason) = handle_command(
-                    command,
-                    &mut mapper,
-                    goal.as_mut(),
-                    &mut stdin,
-                    &event_tx,
-                    &mut child,
+            SessionCommand::Rewind {
+                checkpoint_id,
+                mode,
+            } => {
+                let request = self.mapper.begin_rewind(checkpoint_id.clone(), mode);
+                if write_line(&mut self.stdin, &request).await.is_err() {
+                    self.events
+                        .emit(AgentEvent::RewindFailed {
+                            checkpoint_id,
+                            mode,
+                            failure: RewindFailure::new(
+                                RewindFailureReason::ProcessGone,
+                                "failed to write rewind request to provider stdin".to_owned(),
+                            ),
+                        })
+                        .await;
+                }
+            }
+            SessionCommand::Steer {
+                request_id,
+                text,
+                attachments,
+            } => {
+                let mut msg = user_message(&text, &attachments);
+                let uuid = uuid::Uuid::new_v4().to_string();
+                msg["uuid"] = json!(uuid);
+                if write_steering_message(
+                    &mut self.stdin,
+                    &msg,
+                    request_id.clone(),
+                    &mut self.mapper,
+                    &self.events,
                 )
                 .await
                 {
-                    break Some(reason.into());
+                    self.mapper.steer_uuids.insert(uuid, request_id);
                 }
             }
-            Sel::Cmd(None) => {
-                let _ = stdin.close().await;
-                let _ = child.kill();
-                break Some("command channel closed".into());
+            SessionCommand::RetryTurn { .. }
+            | SessionCommand::MoveTo { .. }
+            | SessionCommand::Shutdown => {}
+            SessionCommand::RespondWorktree { request_id, answer } => {
+                match self.mapper.worktree_response(&request_id, &answer) {
+                    Some((response, request)) => {
+                        if write_line(&mut self.stdin, &response).await.is_ok() {
+                            self.events
+                                .emit(AgentEvent::WorktreeResolved {
+                                    request_id,
+                                    request,
+                                    answer,
+                                })
+                                .await;
+                        }
+                    }
+                    None => log::debug!("claude: worktree answer for unknown request {request_id}"),
+                }
             }
-            Sel::Line(Some(line)) => {
+            SessionCommand::ReadAccountUsage { reply } => {
+                let msg = self
+                    .mapper
+                    .control_request(json!({ "subtype": "get_usage" }));
+                if let Some(request_id) = msg["request_id"].as_str() {
+                    self.mapper
+                        .pending_usage_reads
+                        .insert(request_id.to_owned(), reply);
+                }
+                if write_line(&mut self.stdin, &msg).await.is_err()
+                    && let Some(request_id) = msg["request_id"].as_str()
+                {
+                    self.mapper.pending_usage_reads.remove(request_id);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn handle_transport(
+        &mut self,
+        item: Result<Self::TransportItem, RecvError>,
+    ) -> TransportOutcome {
+        match item {
+            Ok(ClaudeTransport::Tail(notice)) => {
+                if notice.stopped {
+                    self.tailers.remove(&notice.parent_id);
+                }
+                for ev in self.mapper.on_tail_notice(notice) {
+                    self.events.emit(ev).await;
+                }
+                TransportOutcome::Continue
+            }
+            Ok(ClaudeTransport::Line(line)) => {
                 let events = match serde_json::from_str::<Value>(&line) {
-                    Ok(msg) => mapper.on_wire_message(msg, claude_dir.as_deref()).await,
+                    Ok(msg) => {
+                        self.mapper
+                            .on_wire_message(msg, self.claude_dir.as_deref())
+                            .await
+                    }
                     Err(e) => {
                         log::debug!("claude: non-JSON stdout line ({e}): {line}");
                         Vec::new()
                     }
                 };
                 for ev in events {
-                    if event_tx.send(ev).await.is_err() {
-                        let _ = child.kill();
-                        return;
-                    }
+                    self.events.emit(ev).await;
                 }
-                for write in mapper.take_outgoing() {
-                    let _ = write_line(&mut stdin, &write).await;
+                for write in self.mapper.take_outgoing() {
+                    let _ = write_line(&mut self.stdin, &write).await;
                 }
-                if let (Some(root), Some(session_id)) = (&claude_dir, mapper.session_id.as_deref())
+                if let (Some(root), Some(session_id)) =
+                    (&self.claude_dir, self.mapper.session_id.as_deref())
                 {
-                    if goal
+                    if self
+                        .goal
                         .as_ref()
                         .is_none_or(|reader| reader.session_id() != session_id)
                     {
-                        goal = Some(GoalTranscript::new(
+                        self.goal = Some(GoalTranscript::new(
                             root.clone(),
                             session_id.to_owned(),
-                            config.resumed,
+                            self.resumed,
                         ));
                     }
-                    let now = std::time::Instant::now();
-                    let next = goal_poll.map_or(now, |(next, _)| next);
-                    goal_poll = Some((next, now + GOAL_POLL_WINDOW));
+                    let now = self.clock.now();
+                    let next = self.goal_poll.map_or(now, |(next, _)| next);
+                    self.goal_poll = Some((next, now + GOAL_POLL_WINDOW));
                 }
                 process_tail_requests(
-                    mapper.take_tail_requests(),
-                    &mut tailers,
-                    claude_dir.as_deref(),
-                    &tail_tx,
+                    self.mapper.take_tail_requests(),
+                    &mut self.tailers,
+                    self.claude_dir.as_deref(),
+                    &self.tail_tx,
                 )
                 .await;
+                TransportOutcome::Continue
             }
-            Sel::Line(None) => {
-                provider_exited = true;
-                break Some(match child.try_status().ok().flatten() {
+            Ok(ClaudeTransport::Eof) | Err(_) => {
+                self.provider_exited = true;
+                TransportOutcome::Closed(match self.child.try_status().ok().flatten() {
                     Some(status) => format!("claude exited with {status}"),
                     None => "claude closed stdout".into(),
-                });
+                })
             }
         }
-    };
+    }
 
-    let _ = stdin.close().await;
-    for control in tailers.into_values() {
-        let _ = control.send(TailControl::Stop).await;
+    async fn settle_shutdown(&mut self) {
+        let _ = self.stdin.close().await;
+        let _ = self.child.kill();
     }
-    for ev in mapper.take_pending_subagent_terminals() {
-        let _ = event_tx.send(ev).await;
-    }
-    let _ = child.kill();
-    let _ = child.status().await;
-    smol::future::or(stderr_task, async {
-        smol::Timer::after(std::time::Duration::from_millis(500)).await;
-    })
-    .await;
-    let closed_reason = closed_reason.map(|reason| {
-        if provider_exited {
-            stderr_tail.append_to(reason, "\nstderr:\n")
-        } else {
-            reason
+
+    async fn teardown(mut self, reason: Option<String>) -> Option<String> {
+        let _ = self.stdin.close().await;
+        for control in self.tailers.into_values() {
+            let _ = control.send(TailControl::Stop).await;
         }
-    });
-    let _ = event_tx
-        .send(AgentEvent::SessionClosed {
-            reason: closed_reason,
+        for ev in self.mapper.take_pending_subagent_terminals() {
+            self.events.emit(ev).await;
+        }
+        let _ = self.child.kill();
+        let _ = self.child.status().await;
+        smol::future::or(self.stderr_task, async {
+            smol::Timer::after(std::time::Duration::from_millis(500)).await;
         })
         .await;
-}
-
-enum Sel {
-    GoalRead,
-    Cmd(Option<SessionCommand>),
-    Line(Option<String>),
-    Tail(Option<SubagentTailNotice>),
+        reason.map(|base| {
+            if self.provider_exited {
+                self.stderr_tail.append_to(base, "\nstderr:\n")
+            } else {
+                base
+            }
+        })
+    }
 }
 
 pub(crate) struct SubagentTailNotice {
@@ -1062,286 +1338,17 @@ pub(crate) async fn run_subagent_tail(
     }
 }
 
-async fn slash_command_turn(
-    command: &str,
-    mapper: &mut Mapper,
-    stdin: &mut smol::process::ChildStdin,
-    event_tx: &smol::channel::Sender<AgentEvent>,
-) -> ControlFlow<&'static str> {
-    if write_line(stdin, &user_message(command, &[]))
-        .await
-        .is_err()
-    {
-        let _ = event_tx
-            .send(AgentEvent::Error {
-                message: format!("failed to write {command} to provider stdin"),
-                fatal: true,
-            })
-            .await;
-        return ControlFlow::Break("provider stdin write failed");
-    }
-    let turn_id = mapper.start_turn();
-    let _ = event_tx.send(AgentEvent::TurnStarted { turn_id }).await;
-    ControlFlow::Continue(())
-}
-
-async fn handle_command(
-    command: SessionCommand,
-    mapper: &mut Mapper,
-    goal: Option<&mut GoalTranscript>,
-    stdin: &mut smol::process::ChildStdin,
-    event_tx: &smol::channel::Sender<AgentEvent>,
-    child: &mut crate::process::ProcessTree<smol::process::Child>,
-) -> ControlFlow<&'static str> {
-    match command {
-        SessionCommand::SendTurn {
-            delivery_id,
-            text,
-            options: _,
-            attachments,
-        } => {
-            let msg = user_message(&text, &attachments);
-            if write_turn_message(stdin, &msg, delivery_id, event_tx)
-                .await
-                .is_err()
-            {
-                let _ = event_tx
-                    .send(AgentEvent::Error {
-                        message: "failed to write turn to provider stdin".into(),
-                        fatal: true,
-                    })
-                    .await;
-                return ControlFlow::Break("provider stdin write failed");
-            }
-            let turn_id = mapper.start_turn();
-            let _ = event_tx.send(AgentEvent::TurnStarted { turn_id }).await;
-            ControlFlow::Continue(())
-        }
-        SessionCommand::Interrupt => {
-            let msg = mapper.interrupt_request();
-            let _ = write_line(stdin, &msg).await;
-            ControlFlow::Continue(())
-        }
-        SessionCommand::Compact => slash_command_turn("/compact", mapper, stdin, event_tx).await,
-        SessionCommand::SetGoal {
-            objective: Some(objective),
-            status: None | Some(GoalStatus::Active),
-        } => slash_command_turn(&format!("/goal {objective}"), mapper, stdin, event_tx).await,
-        SessionCommand::SetGoal { .. } => ControlFlow::Continue(()),
-        SessionCommand::ClearGoal
-            if goal
-                .as_ref()
-                .and_then(|reader| reader.goal())
-                .is_some_and(|goal| {
-                    matches!(goal.status, GoalStatus::Complete | GoalStatus::Blocked)
-                }) =>
+impl ClaudeActor {
+    async fn slash_command_turn(&mut self, command: &str) -> Result<(), String> {
+        if write_line(&mut self.stdin, &user_message(command, &[]))
+            .await
+            .is_err()
         {
-            if let Some(reader) = goal {
-                reader.dismiss();
-            }
-            let _ = event_tx.send(AgentEvent::GoalUpdated { goal: None }).await;
-            ControlFlow::Continue(())
+            return Err(format!("failed to write {command} to provider stdin"));
         }
-        SessionCommand::ClearGoal => {
-            slash_command_turn("/goal clear", mapper, stdin, event_tx).await
-        }
-        SessionCommand::RespondApproval {
-            request_id,
-            decision,
-        } => {
-            let response = mapper.build_approval_response(&request_id, decision.clone());
-            resolve_response(
-                stdin,
-                event_tx,
-                request_id,
-                decision,
-                response,
-                |request_id, decision| AgentEvent::ApprovalResolved {
-                    request_id,
-                    decision,
-                },
-            )
-            .await;
-            ControlFlow::Continue(())
-        }
-        SessionCommand::RespondUserInput {
-            request_id,
-            answers,
-        } => {
-            let response = mapper.build_user_input_response(&request_id, &answers);
-            resolve_response(
-                stdin,
-                event_tx,
-                request_id,
-                answers,
-                response,
-                |request_id, answers| AgentEvent::UserInputResolved {
-                    request_id,
-                    answers,
-                },
-            )
-            .await;
-            ControlFlow::Continue(())
-        }
-        SessionCommand::SetOption { id, value } if id == "permissionMode" => {
-            let Some(mode) = value.as_str() else {
-                return ControlFlow::Continue(());
-            };
-            let msg = mapper.set_permission_mode_request_str(mode);
-            if write_line(stdin, &msg).await.is_err() {
-                if let Some(request_id) = msg.str_at("request_id") {
-                    mapper.pending_permission_modes.remove(request_id);
-                }
-                let _ = event_tx
-                    .send(AgentEvent::Warning {
-                        message: format!(
-                            "claude: failed to write permission-mode switch for {mode}"
-                        ),
-                    })
-                    .await;
-            }
-            ControlFlow::Continue(())
-        }
-        SessionCommand::SetOption { .. } => ControlFlow::Continue(()),
-        SessionCommand::StopBackgroundTask { task_id } => {
-            for request in mapper.stop_task_requests(task_id) {
-                let _ = write_line(stdin, &request).await;
-            }
-            ControlFlow::Continue(())
-        }
-        SessionCommand::MoveToBackground { item_id } => {
-            let request = mapper.move_to_background_request(item_id);
-            let _ = write_line(stdin, &request).await;
-            ControlFlow::Continue(())
-        }
-        SessionCommand::ApplySettings {
-            model,
-            option_selections,
-        } => {
-            let target = ClaudeLaunchOptions::resolve(model.as_deref(), &option_selections);
-            let answer = match mapper.begin_settings(target) {
-                Ok(Some(request)) if write_line(stdin, &request).await.is_err() => {
-                    mapper.pending_settings = None;
-                    Some(false)
-                }
-                Ok(Some(_)) => None,
-                Ok(None) => Some(true),
-                Err(()) => Some(false),
-            };
-            if let Some(applied) = answer {
-                let _ = event_tx.send(AgentEvent::SettingsApplied { applied }).await;
-            }
-            ControlFlow::Continue(())
-        }
-        command @ SessionCommand::UndoRewind { .. } => {
-            if let Some(event) =
-                command.rewind_refusal(RewindFailure::new(RewindFailureReason::Unsupported, None))
-            {
-                let _ = event_tx.send(event).await;
-            }
-            ControlFlow::Continue(())
-        }
-        SessionCommand::PreviewRewind {
-            checkpoint_id,
-            mode,
-        } => {
-            let failure = match mapper.begin_preview(checkpoint_id.clone(), mode) {
-                Some(request) => write_line(stdin, &request).await.err().map(|error| {
-                    RewindFailure::new(RewindFailureReason::ProcessGone, error.to_string())
-                }),
-                None => {
-                    let _ = event_tx
-                        .send(AgentEvent::RewindPreviewed {
-                            checkpoint_id: checkpoint_id.clone(),
-                            mode,
-                            result: RewindPreviewResult::Ready(RewindPreview::default()),
-                        })
-                        .await;
-                    None
-                }
-            };
-            if let Some(failure) = failure {
-                let _ = event_tx
-                    .send(AgentEvent::RewindPreviewed {
-                        checkpoint_id,
-                        mode,
-                        result: RewindPreviewResult::Refused(failure),
-                    })
-                    .await;
-            }
-            ControlFlow::Continue(())
-        }
-        SessionCommand::Rewind {
-            checkpoint_id,
-            mode,
-        } => {
-            let request = mapper.begin_rewind(checkpoint_id.clone(), mode);
-            if write_line(stdin, &request).await.is_err() {
-                let _ = event_tx
-                    .send(AgentEvent::RewindFailed {
-                        checkpoint_id,
-                        mode,
-                        failure: RewindFailure::new(
-                            RewindFailureReason::ProcessGone,
-                            "failed to write rewind request to provider stdin".to_owned(),
-                        ),
-                    })
-                    .await;
-            }
-            ControlFlow::Continue(())
-        }
-        SessionCommand::Steer {
-            request_id,
-            text,
-            attachments,
-        } => {
-            let mut msg = user_message(&text, &attachments);
-            let uuid = uuid::Uuid::new_v4().to_string();
-            msg["uuid"] = json!(uuid);
-            if write_steering_message(stdin, &msg, request_id.clone(), mapper, event_tx).await {
-                mapper.steer_uuids.insert(uuid, request_id);
-            }
-            ControlFlow::Continue(())
-        }
-        SessionCommand::RetryTurn { .. } | SessionCommand::MoveTo { .. } => {
-            ControlFlow::Continue(())
-        }
-        SessionCommand::RespondWorktree { request_id, answer } => {
-            match mapper.worktree_response(&request_id, &answer) {
-                Some((response, request)) => {
-                    if write_line(stdin, &response).await.is_ok() {
-                        let _ = event_tx
-                            .send(AgentEvent::WorktreeResolved {
-                                request_id,
-                                request,
-                                answer,
-                            })
-                            .await;
-                    }
-                }
-                None => log::debug!("claude: worktree answer for unknown request {request_id}"),
-            }
-            ControlFlow::Continue(())
-        }
-        SessionCommand::ReadAccountUsage { reply } => {
-            let msg = mapper.control_request(json!({ "subtype": "get_usage" }));
-            if let Some(request_id) = msg["request_id"].as_str() {
-                mapper
-                    .pending_usage_reads
-                    .insert(request_id.to_owned(), reply);
-            }
-            if write_line(stdin, &msg).await.is_err()
-                && let Some(request_id) = msg["request_id"].as_str()
-            {
-                mapper.pending_usage_reads.remove(request_id);
-            }
-            ControlFlow::Continue(())
-        }
-        SessionCommand::Shutdown => {
-            let _ = stdin.close().await;
-            let _ = child.kill();
-            ControlFlow::Break("shutdown requested")
-        }
+        let turn_id = self.mapper.start_turn();
+        self.events.emit(AgentEvent::TurnStarted { turn_id }).await;
+        Ok(())
     }
 }
 
@@ -2061,18 +2068,15 @@ impl Mapper {
                 .any(|option| option.value == self.applied_permission_mode)
             {
                 options.push(crate::SelectOption {
-                    value: self.applied_permission_mode.clone(),
-                    label: self.applied_permission_mode.clone(),
-                    description: None,
                     unavailable: Some(if self.applied_permission_mode == "plan" {
                         "Entered by the agent".into()
                     } else {
                         "Reported by Claude".into()
                     }),
-                    speed: None,
-                    summary: None,
-                    approval: None,
-                    apply: None,
+                    ..crate::SelectOption::new(
+                        self.applied_permission_mode.clone(),
+                        self.applied_permission_mode.clone(),
+                    )
                 });
             }
         }
@@ -2596,27 +2600,12 @@ fn tool_family(
                     .iter()
                     .filter_map(|question| {
                         let text = question.get("question")?.as_str()?;
-                        let options: Vec<UserInputOption> = question
-                            .array_at("options")
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|option| {
-                                Some(UserInputOption {
-                                    label: option.get("label")?.as_str()?.to_owned(),
-                                    description: option
-                                        .str_at("description")
-                                        .unwrap_or_default()
-                                        .to_owned(),
-                                })
-                            })
-                            .collect();
+                        let options = crate::tool_output::parse_user_input_options(question);
                         let answers = match answers.and_then(|answers| answers.get(text)) {
                             Some(Value::String(answer)) => chosen(answer, &options),
-                            Some(Value::Array(answers)) => answers
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .map(str::to_owned)
-                                .collect(),
+                            other @ Some(Value::Array(_)) => {
+                                crate::tool_output::value_strings(other)
+                            }
                             _ => Vec::new(),
                         };
                         Some(AskedQuestion {

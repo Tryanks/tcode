@@ -303,7 +303,7 @@ impl Mapper {
 
         if tool_name == "AskUserQuestion" {
             let questions_raw = input.get("questions").cloned().unwrap_or_else(|| json!([]));
-            let questions = parse_ask_user_questions(&input);
+            let questions = crate::elicitation::ask_user_questions(&input);
             self.pending_user_input.insert(
                 request_id.clone(),
                 PendingUserInput::AskUserQuestion {
@@ -346,16 +346,8 @@ impl Mapper {
         };
 
         let mut options = vec![
-            ApprovalOption {
-                id: "allow".into(),
-                label: "Allow".into(),
-                kind: ApprovalOptionKind::AllowOnce,
-            },
-            ApprovalOption {
-                id: "deny".into(),
-                label: "Deny".into(),
-                kind: ApprovalOptionKind::RejectOnce,
-            },
+            ApprovalOption::new("allow", "Allow", ApprovalOptionKind::AllowOnce),
+            ApprovalOption::new("deny", "Deny", ApprovalOptionKind::RejectOnce),
         ];
         let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
         for suggestion in request
@@ -380,11 +372,11 @@ impl Mapper {
                 "localSettings" => "Allow and save to local settings".to_owned(),
                 _ => format!("Allow and remember in {scope}"),
             };
-            options.push(ApprovalOption {
-                id: id.clone(),
+            options.push(ApprovalOption::new(
+                id.clone(),
                 label,
-                kind: ApprovalOptionKind::AllowAlways,
-            });
+                ApprovalOptionKind::AllowAlways,
+            ));
             suggestions.insert(id, json!(group));
         }
         self.pending_approvals
@@ -423,13 +415,12 @@ impl Mapper {
                     markdown: markdown.clone(),
                 },
             );
-            let item = ThreadItem {
-                id: item_id.clone(),
-                parent_item_id: None,
-                content: ItemContent::Plan {
+            let item = ThreadItem::new(
+                item_id.clone(),
+                ItemContent::Plan {
                     markdown: markdown.clone(),
                 },
-            };
+            );
             events.push(if known.is_some() {
                 AgentEvent::ItemUpdated(item)
             } else {
@@ -451,16 +442,8 @@ impl Mapper {
             reason: None,
             blocked_path: None,
             options: vec![
-                ApprovalOption {
-                    id: "allow".into(),
-                    label: "Approve".into(),
-                    kind: ApprovalOptionKind::AllowOnce,
-                },
-                ApprovalOption {
-                    id: "deny".into(),
-                    label: "Keep planning".into(),
-                    kind: ApprovalOptionKind::RejectOnce,
-                },
+                ApprovalOption::new("allow", "Approve", ApprovalOptionKind::AllowOnce),
+                ApprovalOption::new("deny", "Keep planning", ApprovalOptionKind::RejectOnce),
             ],
         }));
         events

@@ -1,4 +1,4 @@
-use crate::JsonValueExt as _;
+use crate::{JsonValueExt as _, MutexExt as _};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
@@ -247,10 +247,10 @@ fn spawn_events_with_owner(
     spawn: &SpawnedSubagent,
     owner_item_id: Option<String>,
 ) -> Vec<AgentEvent> {
-    let mut events = vec![AgentEvent::ItemStarted(ThreadItem {
-        id: spawn.tool_call_id.clone(),
-        parent_item_id: owner_item_id,
-        content: ItemContent::Subagent {
+    let mut events = vec![AgentEvent::ItemStarted(ThreadItem::child(
+        spawn.tool_call_id.clone(),
+        owner_item_id,
+        ItemContent::Subagent {
             agent_type: spawn.agent_type.clone(),
             description: spawn.description.clone(),
             status: ItemStatus::InProgress,
@@ -258,16 +258,16 @@ fn spawn_events_with_owner(
             model: spawn.model.clone(),
             effort: None,
         },
-    })];
+    ))];
     if let Some(prompt) = &spawn.prompt {
-        events.push(AgentEvent::ItemCompleted(ThreadItem {
-            id: format!("{}:prompt", spawn.tool_call_id),
-            parent_item_id: Some(spawn.tool_call_id.clone()),
-            content: ItemContent::UserMessage {
+        events.push(AgentEvent::ItemCompleted(ThreadItem::child(
+            format!("{}:prompt", spawn.tool_call_id),
+            Some(spawn.tool_call_id.clone()),
+            ItemContent::UserMessage {
                 text: prompt.clone(),
                 attachments: Vec::new(),
             },
-        }));
+        )));
     }
     events
 }
@@ -616,10 +616,7 @@ impl ChildTailer {
                             self.last_reported = Some(msg.to_owned());
                         }
                         let name = {
-                            let servers = self
-                                .mcp_servers
-                                .lock()
-                                .unwrap_or_else(|held| held.into_inner());
+                            let servers = self.mcp_servers.lock_recover();
                             super::normalize_mcp_tool_name(&call.name, &servers)
                                 .unwrap_or(call.name)
                         };
@@ -816,11 +813,7 @@ impl ChildTailer {
     }
 
     fn child_item(&self, id: String, content: ItemContent) -> ThreadItem {
-        ThreadItem {
-            id,
-            parent_item_id: Some(self.parent_item_id.clone()),
-            content,
-        }
+        ThreadItem::child(id, Some(self.parent_item_id.clone()), content)
     }
 
     fn summary(&self) -> Option<String> {
@@ -949,10 +942,10 @@ struct TrackedSubagent {
 
 impl TrackedSubagent {
     fn snapshot(&self, status: ItemStatus, summary: Option<String>) -> ThreadItem {
-        ThreadItem {
-            id: self.tool_call_id.clone(),
-            parent_item_id: self.owner_item_id.clone(),
-            content: ItemContent::Subagent {
+        ThreadItem::child(
+            self.tool_call_id.clone(),
+            self.owner_item_id.clone(),
+            ItemContent::Subagent {
                 agent_type: self.agent_type.clone(),
                 description: self.description.clone(),
                 status,
@@ -960,7 +953,7 @@ impl TrackedSubagent {
                 model: self.tailer.model.clone().or_else(|| self.model.clone()),
                 effort: None,
             },
-        }
+        )
     }
 }
 
@@ -1122,10 +1115,9 @@ impl WatcherState {
             }
         }
         for spawn in self.unmatched_spawns.drain(..) {
-            events.push(AgentEvent::ItemCompleted(ThreadItem {
-                id: spawn.tool_call_id,
-                parent_item_id: None,
-                content: ItemContent::Subagent {
+            events.push(AgentEvent::ItemCompleted(ThreadItem::new(
+                spawn.tool_call_id,
+                ItemContent::Subagent {
                     agent_type: spawn.agent_type,
                     description: spawn.description,
                     status: ItemStatus::Interrupted,
@@ -1133,7 +1125,7 @@ impl WatcherState {
                     model: spawn.model,
                     effort: None,
                 },
-            }));
+            )));
         }
         events
     }
@@ -1157,14 +1149,14 @@ impl WatcherState {
         if let Some(text) = message {
             child.tailer.note_parent_message(text.clone());
             child.followup_seq += 1;
-            events.push(AgentEvent::ItemCompleted(ThreadItem {
-                id: format!("{}:followup-{}", child.tool_call_id, child.followup_seq),
-                parent_item_id: Some(child.tool_call_id.clone()),
-                content: ItemContent::UserMessage {
+            events.push(AgentEvent::ItemCompleted(ThreadItem::child(
+                format!("{}:followup-{}", child.tool_call_id, child.followup_seq),
+                Some(child.tool_call_id.clone()),
+                ItemContent::UserMessage {
                     text,
                     attachments: Vec::new(),
                 },
-            }));
+            )));
         }
         events
     }
@@ -1412,8 +1404,8 @@ pub(super) async fn run_watcher(ctx: WatcherContext) {
     let mut closing = false;
     loop {
         let (parent_turn_open, proactive_active) = {
-            let state = acp_state.lock().unwrap_or_else(|held| held.into_inner());
-            let tracker = proactive.lock().unwrap_or_else(|held| held.into_inner());
+            let state = acp_state.lock_recover();
+            let tracker = proactive.lock_recover();
             (state.turn().is_some(), tracker.active.is_some())
         };
         let need_poll = watcher.has_active_subagents()
@@ -1457,8 +1449,8 @@ pub(super) async fn run_watcher(ctx: WatcherContext) {
         }
 
         let (context, proactive_check) = {
-            let state = acp_state.lock().unwrap_or_else(|held| held.into_inner());
-            let tracker = proactive.lock().unwrap_or_else(|held| held.into_inner());
+            let state = acp_state.lock_recover();
+            let tracker = proactive.lock_recover();
             (
                 state.usage(),
                 tracker
@@ -1497,8 +1489,8 @@ pub(super) async fn run_watcher(ctx: WatcherContext) {
         let mut out = immediate_events;
         out.extend(polled);
         {
-            let mut state = acp_state.lock().unwrap_or_else(|held| held.into_inner());
-            let mut tracker = proactive.lock().unwrap_or_else(|held| held.into_inner());
+            let mut state = acp_state.lock_recover();
+            let mut tracker = proactive.lock_recover();
             tracker.subagents_running = watcher.has_active_subagents();
             if let Some(step) = synced_step
                 && tracker.seen.is_none_or(|seen| step > seen)

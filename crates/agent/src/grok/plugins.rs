@@ -6,15 +6,13 @@ use sha2::{Digest as _, Sha256};
 use crate::plugin_command::{
     cli::{self, CliOutput, args},
     grok::{op_args, operand},
+    marketplace_remove_actions,
 };
 use crate::{
-    AgentError, CommandAcceptance, MarketplaceAction, PluginAction, PluginContext,
-    PluginInstallation, PluginListing, PluginOp, PluginOpOutcome, PluginScope, PluginSource,
-    PluginSourceKind, ProviderKind, ProviderPluginEntry, ProviderPluginMarketplace, Tri,
-    native_message,
+    AgentError, CommandAcceptance, PluginAction, PluginContext, PluginInstallation, PluginListing,
+    PluginOp, PluginOpOutcome, PluginScope, PluginSource, PluginSourceKind, ProviderKind,
+    ProviderPluginEntry, ProviderPluginMarketplace, native_message,
 };
-
-const DETAILS_CONCURRENCY: usize = 4;
 
 pub(crate) async fn list(context: &PluginContext) -> Result<PluginListing, AgentError> {
     let (plugins, marketplaces) = smol::future::zip(
@@ -33,32 +31,23 @@ pub(crate) async fn list(context: &PluginContext) -> Result<PluginListing, Agent
         .filter(|(_, entry)| !entry.installations.is_empty())
         .map(|(index, entry)| (index, entry.name.clone()))
         .collect();
-    for chunk in installed.chunks(DETAILS_CONCURRENCY) {
-        let tasks: Vec<_> = chunk
-            .iter()
-            .map(|(index, name)| {
-                let context = context.clone();
-                let (index, name) = (*index, name.clone());
-                smol::spawn(async move {
-                    let details = match operand(&name) {
-                        Ok(name) => run_cli(&context, &["plugin".into(), "details".into(), name])
-                            .await
-                            .and_then(CliOutput::into_stdout),
-                        Err(error) => Err(error),
-                    };
-                    (index, details)
-                })
-            })
-            .collect();
-        for task in tasks {
-            let (index, details) = task.await;
-            let entry = &mut listing.entries[index];
-            match details {
-                Ok(text) => apply_details(entry, &text),
-                Err(error) => entry
-                    .diagnostics
-                    .push(("details_error".into(), native_message(&error))),
-            }
+    for ((index, _), details) in cli::fetch_details(&installed, |(_, name)| {
+        let context = context.clone();
+        async move {
+            let name = operand(&name)?;
+            run_cli(&context, &["plugin".into(), "details".into(), name])
+                .await
+                .and_then(CliOutput::into_stdout)
+        }
+    })
+    .await
+    {
+        let entry = &mut listing.entries[index];
+        match details {
+            Ok(text) => apply_details(entry, &text),
+            Err(error) => entry
+                .diagnostics
+                .push(("details_error".into(), native_message(&error))),
         }
     }
     Ok(listing)
@@ -278,7 +267,6 @@ fn listing(listed: Vec<Listed>, marketplaces: Vec<ProviderPluginMarketplace>) ->
             },
             name: plugin.name.clone(),
             version: plugin.version.clone(),
-            latest_version: None,
             description: plugin.description.clone(),
             source: PluginSource {
                 marketplace: plugin.marketplace.clone(),
@@ -295,29 +283,12 @@ fn listing(listed: Vec<Listed>, marketplaces: Vec<ProviderPluginMarketplace>) ->
             } else {
                 Vec::new()
             },
-            enabled: Tri::Unknown,
-            declared: None,
-            always_on: None,
-            errors: Vec::new(),
             actions,
-            diagnostics: Vec::new(),
+            ..ProviderPluginEntry::default()
         });
     }
 
-    let mut marketplace_actions = vec![MarketplaceAction::Add];
-    for marketplace in &marketplaces {
-        marketplace_actions.push(MarketplaceAction::Remove {
-            marketplace: marketplace.name.clone(),
-            uninstalls: entries
-                .iter()
-                .filter(|entry| {
-                    !entry.installations.is_empty()
-                        && entry.source.marketplace.as_deref() == Some(marketplace.name.as_str())
-                })
-                .map(|entry| entry.id.clone())
-                .collect(),
-        });
-    }
+    let marketplace_actions = marketplace_remove_actions(&marketplaces, &entries);
     PluginListing {
         entries,
         marketplaces,
@@ -350,6 +321,7 @@ fn apply_details(entry: &mut ProviderPluginEntry, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{MarketplaceAction, Tri};
 
     fn fixture(name: &str) -> String {
         let path = format!(

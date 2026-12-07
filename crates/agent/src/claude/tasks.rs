@@ -186,17 +186,16 @@ impl Mapper {
         {
             output = summary;
         }
-        vec![AgentEvent::ItemCompleted(ThreadItem {
-            id: tool_use_id.to_owned(),
-            parent_item_id: None,
-            content: ItemContent::CommandExecution {
+        vec![AgentEvent::ItemCompleted(ThreadItem::new(
+            tool_use_id,
+            ItemContent::CommandExecution {
                 command,
                 input: Vec::new(),
                 output,
                 exit_code: (status == ItemStatus::Completed).then_some(0),
                 status,
             },
-        })]
+        ))]
     }
 
     pub(super) fn update_subagent(
@@ -221,10 +220,10 @@ impl Mapper {
             *saved_summary = summary;
         }
         *saved_status = status;
-        let event = AgentEvent::ItemUpdated(ThreadItem {
-            id: tool_use_id.to_owned(),
-            parent_item_id: parent_item_id.clone(),
-            content: ItemContent::Subagent {
+        let event = AgentEvent::ItemUpdated(ThreadItem::child(
+            tool_use_id,
+            parent_item_id.clone(),
+            ItemContent::Subagent {
                 agent_type: agent_type.clone(),
                 description: description.clone(),
                 status,
@@ -232,7 +231,7 @@ impl Mapper {
                 model: model.clone(),
                 effort: effort.clone(),
             },
-        });
+        ));
         if status == ItemStatus::InProgress {
             vec![event]
         } else {

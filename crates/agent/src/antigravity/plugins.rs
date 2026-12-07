@@ -120,7 +120,6 @@ fn listing(listed: Vec<Listed>) -> PluginListing {
                 name: row.name,
                 description: row.description,
                 version: row.version.clone(),
-                latest_version: None,
                 source: PluginSource {
                     marketplace: row.source.filter(|_| {
                         matches!(
@@ -138,19 +137,15 @@ fn listing(listed: Vec<Listed>) -> PluginListing {
                     other_project: false,
                 }],
                 enabled,
-                always_on: None,
                 declared: Some(DeclaredComponents {
                     skills: row.skills,
                     agents: row.agents,
                     hooks: row.hooks,
                     mcp_servers: row.mcp_servers,
-                    untrusted_hooks: None,
-                    lsp_servers: None,
-                    apps: None,
+                    ..DeclaredComponents::default()
                 }),
-                errors: Vec::new(),
                 actions,
-                diagnostics: Vec::new(),
+                ..ProviderPluginEntry::default()
             }
         })
         .collect();

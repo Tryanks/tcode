@@ -21,7 +21,7 @@ use crate::{
     ModelSpec, OptionDescriptor, OptionSelection, PlanStep, PlanStepStatus, ProviderCommand,
     ProviderCommandKind, ProviderKind, ResumeCursor, RewindMode, SearchHit, SearchScope,
     SelectOption, SessionCommand, SessionHandle, SessionOptions, ThreadItem, TokenUsage,
-    ToolFamily, ToolOutput, UserInputDelivery, UserInputOption, UserInputQuestion, WebLink,
+    ToolFamily, ToolOutput, UserInputDelivery, UserInputQuestion, WebLink,
 };
 
 pub fn data_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
@@ -511,28 +511,13 @@ fn map_models(models: &Value, default: &Value) -> Vec<ModelSpec> {
                 .filter_map(|variant| variant["id"].as_str().map(str::to_owned))
                 .collect();
             let options = (!variants.is_empty())
-                .then(|| OptionDescriptor::Select {
-                    id: EFFORT.into(),
-                    label: "Thinking".into(),
-                    options: variants
+                .then(|| {
+                    let opts = variants
                         .into_iter()
-                        .map(|variant| SelectOption {
-                            label: title_case(&variant),
-                            value: variant,
-                            description: None,
-                            unavailable: None,
-                            speed: None,
-                            summary: None,
-                            approval: None,
-                            apply: None,
-                        })
-                        .collect(),
-                    default_value: None,
-                    role: crate::OptionRole::Effort,
-                    apply: crate::ApplyTiming::Live,
-                    recommended: None,
-                    permissive: None,
-                    minimum: None,
+                        .map(|v| SelectOption::new(v.clone(), title_case(&v)))
+                        .collect();
+                    OptionDescriptor::select(EFFORT, "Thinking", opts)
+                        .with_role(crate::OptionRole::Effort)
                 })
                 .into_iter()
                 .collect();
@@ -968,30 +953,15 @@ impl OpenCodeActor {
                 .map_or(Value::Null, |variant| json!(variant)),
         });
         if self.agents.len() > 1 {
-            descriptors.push(OptionDescriptor::Select {
-                id: AGENT.into(),
-                label: "Agent".into(),
-                options: self
-                    .agents
-                    .iter()
-                    .map(|agent| SelectOption {
-                        value: agent.id.clone(),
-                        label: agent.name.clone(),
-                        description: agent.description.clone(),
-                        unavailable: None,
-                        speed: None,
-                        summary: None,
-                        approval: None,
-                        apply: None,
-                    })
-                    .collect(),
-                default_value: None,
-                role: crate::OptionRole::Model,
-                apply: crate::ApplyTiming::Live,
-                recommended: None,
-                permissive: None,
-                minimum: None,
-            });
+            let opts = self
+                .agents
+                .iter()
+                .map(|agent| SelectOption {
+                    description: agent.description.clone(),
+                    ..SelectOption::new(&agent.id, &agent.name)
+                })
+                .collect();
+            descriptors.push(OptionDescriptor::select(AGENT, "Agent", opts));
             if let Some(agent) = &self.agent {
                 selections.push(OptionSelection {
                     id: AGENT.into(),
@@ -1478,21 +1448,9 @@ impl OpenCodeActor {
             blocked_path: None,
             kind,
             options: vec![
-                ApprovalOption {
-                    id: "once".into(),
-                    label: "Allow once".into(),
-                    kind: ApprovalOptionKind::AllowOnce,
-                },
-                ApprovalOption {
-                    id: "always".into(),
-                    label: "Always allow".into(),
-                    kind: ApprovalOptionKind::AllowAlways,
-                },
-                ApprovalOption {
-                    id: "reject".into(),
-                    label: "Reject".into(),
-                    kind: ApprovalOptionKind::RejectOnce,
-                },
+                ApprovalOption::new("once", "Allow once", ApprovalOptionKind::AllowOnce),
+                ApprovalOption::new("always", "Always allow", ApprovalOptionKind::AllowAlways),
+                ApprovalOption::new("reject", "Reject", ApprovalOptionKind::RejectOnce),
             ],
         };
         self.events
@@ -1654,23 +1612,9 @@ fn form_question(field: &Value) -> Option<UserInputQuestion> {
     let options = match field["type"].as_str() {
         Some("boolean") => ["true", "false"]
             .into_iter()
-            .map(|label| UserInputOption {
-                label: label.into(),
-                description: String::new(),
-            })
+            .map(crate::elicitation::plain_option)
             .collect(),
-        _ => field["options"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|option| UserInputOption {
-                label: option["label"].as_str().unwrap_or_default().to_owned(),
-                description: option["description"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned(),
-            })
-            .collect(),
+        _ => crate::tool_output::parse_user_input_options(field),
     };
     Some(UserInputQuestion {
         id: key.to_owned(),
@@ -2475,11 +2419,11 @@ impl Mapper {
                 }
             }
         };
-        Some(ThreadItem {
-            id: item_id.to_owned(),
-            parent_item_id: tool.parent_item_id.clone(),
+        Some(ThreadItem::child(
+            item_id,
+            tool.parent_item_id.clone(),
             content,
-        })
+        ))
     }
 
     fn tool_name(&self, wire: &str) -> String {
@@ -2580,10 +2524,10 @@ fn text_item(
     text: String,
     parent_item_id: Option<String>,
 ) -> ThreadItem {
-    ThreadItem {
-        id: text_item_id(message_id, data, reasoning),
+    ThreadItem::child(
+        text_item_id(message_id, data, reasoning),
         parent_item_id,
-        content: if reasoning {
+        if reasoning {
             ItemContent::Reasoning { text }
         } else {
             ItemContent::AssistantMessage {
@@ -2591,7 +2535,7 @@ fn text_item(
                 summarized: false,
             }
         },
-    }
+    )
 }
 
 fn tool_item_id(message_id: &str, data: &Value) -> String {
@@ -2599,14 +2543,14 @@ fn tool_item_id(message_id: &str, data: &Value) -> String {
 }
 
 fn synthetic_item(id: &str, payload: &Value, parent_item_id: Option<String>) -> ThreadItem {
-    ThreadItem {
-        id: id.to_owned(),
+    ThreadItem::child(
+        id,
         parent_item_id,
-        content: ItemContent::Other {
+        ItemContent::Other {
             provider_kind: "synthetic".into(),
             summary: payload["text"].as_str().unwrap_or_default().to_owned(),
         },
-    }
+    )
 }
 
 fn subagent_output(text: &str) -> String {
@@ -2709,28 +2653,10 @@ fn tool_family(
                 .filter_map(|(index, question)| {
                     Some(AskedQuestion {
                         question: question.get("question")?.as_str()?.to_owned(),
-                        options: question
-                            .array_at("options")
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|option| {
-                                Some(UserInputOption {
-                                    label: option.get("label")?.as_str()?.to_owned(),
-                                    description: option
-                                        .str_at("description")
-                                        .unwrap_or_default()
-                                        .to_owned(),
-                                })
-                            })
-                            .collect(),
-                        answers: answers
-                            .and_then(|answers| answers.get(index))
-                            .and_then(Value::as_array)
-                            .into_iter()
-                            .flatten()
-                            .filter_map(Value::as_str)
-                            .map(str::to_owned)
-                            .collect(),
+                        options: crate::tool_output::parse_user_input_options(question),
+                        answers: crate::tool_output::value_strings(
+                            answers.and_then(|answers| answers.get(index)),
+                        ),
                     })
                 })
                 .collect();

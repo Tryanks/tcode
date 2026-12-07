@@ -122,3 +122,62 @@ fn sniff(data: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+
+#[cfg_attr(not(feature = "process"), allow(dead_code))]
+pub(crate) fn image_mime_for_extension(path: &std::path::Path) -> &'static str {
+    match path.extension().and_then(|ext| ext.to_str()) {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        _ => "image/png",
+    }
+}
+
+#[cfg_attr(not(feature = "process"), allow(dead_code))]
+pub(crate) fn read_image_file(
+    path: &std::path::Path,
+    declared_mime: Option<&str>,
+    provider: &str,
+) -> Option<Attachment> {
+    match std::fs::read(path) {
+        Ok(bytes) => image(
+            declared_mime,
+            &base64::engine::general_purpose::STANDARD.encode(bytes),
+        ),
+        Err(error) => {
+            log::warn!(
+                "{provider}: could not preserve image read {}: {error}",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
+#[cfg_attr(not(feature = "process"), allow(dead_code))]
+pub(crate) fn parse_user_input_options(question: &Value) -> Vec<crate::UserInputOption> {
+    question
+        .array_at("options")
+        .into_iter()
+        .flatten()
+        .filter_map(|option| {
+            Some(crate::UserInputOption {
+                label: option.str_at("label")?.to_owned(),
+                description: option.str_at("description").unwrap_or_default().to_owned(),
+            })
+        })
+        .collect()
+}
+
+#[cfg_attr(not(feature = "process"), allow(dead_code))]
+pub(crate) fn value_strings(value: Option<&Value>) -> Vec<String> {
+    match value {
+        Some(Value::String(text)) => vec![text.clone()],
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    }
+}

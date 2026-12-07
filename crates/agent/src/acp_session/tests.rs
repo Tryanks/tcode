@@ -619,7 +619,7 @@ fn modes_and_categorized_config_become_provider_options() {
     else {
         unreachable!();
     };
-    let ids: Vec<&str> = descriptors.iter().map(descriptor_id).collect();
+    let ids: Vec<&str> = descriptors.iter().map(OptionDescriptor::id).collect();
     assert_eq!(
         ids,
         vec!["acp:mode", "acp:model", "reasoningEffort", "acp:cfg:web"]

@@ -111,7 +111,7 @@ impl CmdShim {
         let program = if beside.is_file() {
             beside
         } else {
-            let extensions: Vec<_> = crate::path_extensions()
+            let extensions: Vec<_> = crate::path_extensions(std::env::var_os("PATHEXT").as_deref())
                 .into_iter()
                 .filter(|extension| !extension.eq_ignore_ascii_case(".js"))
                 .collect();

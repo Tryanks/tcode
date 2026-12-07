@@ -24,8 +24,8 @@ use crate::{
     OptionDescriptor, OptionSelection, PlanStep, PlanStepStatus, ProviderCommand,
     ProviderCommandKind, ProviderKind, ResumeCursor, SelectOption, SessionCommand, SessionHandle,
     SessionOptions, ThreadItem, TokenUsage, ToolFamily, ToolOutput, TurnOptions, TurnStatus,
-    UserInputDelivery, UserInputOption, UserInputQuestion, file_changes_from_unified_diff,
-    permission_control, selection_str,
+    UserInputDelivery, UserInputQuestion, file_changes_from_unified_diff, permission_control,
+    selection_str,
 };
 
 mod items;
@@ -42,8 +42,6 @@ pub use developer_instructions::PREVIEW_BROWSER_INSTRUCTIONS;
 
 const INSTRUCTIONS_CONTEXT_KEY: &str = "tcode";
 const PERMISSIONS_OPTION_ID: &str = "permissions";
-const ELICITATION_URL_ACK_LABEL: &str = "I've opened the link";
-const ELICITATION_URL_CANCEL_LABEL: &str = "Cancel";
 
 fn permission_params(value: &str, turn: bool) -> Result<Value, String> {
     let (sandbox, policy, reviewer) = match value {
@@ -144,11 +142,7 @@ fn current_permission_option(effective: &str, settings: &Value) -> SelectOption 
         .and_then(Value::as_str)
         .or_else(|| effective.strip_prefix("profile:"));
     SelectOption {
-        value: effective.into(),
-        label: profile.unwrap_or("Current permissions").into(),
-        description: None,
         unavailable: Some("Inherited permission configuration".into()),
-        speed: None,
         summary: Some(PermissionSummary {
             profile: profile.map(str::to_owned),
             sandbox,
@@ -156,7 +150,7 @@ fn current_permission_option(effective: &str, settings: &Value) -> SelectOption 
             reviewer,
         }),
         approval: approval_class(ProviderKind::Codex, PERMISSIONS_OPTION_ID, effective),
-        apply: None,
+        ..SelectOption::new(effective, profile.unwrap_or("Current permissions"))
     }
 }
 
@@ -190,19 +184,16 @@ fn permission_descriptor(
         if options.iter().any(|option| option.value == value) {
             continue;
         }
+        let approval = approval_class(ProviderKind::Codex, PERMISSIONS_OPTION_ID, &value);
         options.push(SelectOption {
-            label: id.into(),
             description: profile
                 .str_at("description")
                 .filter(|description| !description.is_empty())
                 .map(str::to_owned),
             unavailable: (profile.get("allowed").and_then(Value::as_bool) == Some(false))
                 .then(|| "Not allowed by your configuration".into()),
-            speed: None,
-            summary: None,
-            approval: approval_class(ProviderKind::Codex, PERMISSIONS_OPTION_ID, &value),
-            apply: None,
-            value,
+            approval,
+            ..SelectOption::new(value, id)
         });
     }
     if !options.iter().any(|option| option.value == effective) {
@@ -221,74 +212,200 @@ pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     .await
 }
 
+const SQLITE_RACE: &str = "failed to initialize sqlite state runtime";
+const SQLITE_RACE_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+
+pub(super) struct RpcClient {
+    child: Option<ProcessTree<Child>>,
+    stdin: Option<BufWriter<ChildStdin>>,
+    lines: Receiver<ChildOutput>,
+    stderr_tail: StderrTail,
+    next_id: i64,
+}
+
+impl RpcClient {
+    async fn start(
+        binary_path: Option<&Path>,
+        launch_env: &LaunchEnv,
+        processes: Option<&crate::SessionProcesses>,
+        retry_sqlite_race: bool,
+    ) -> Result<Self, AgentError> {
+        match Self::start_once(binary_path, launch_env, processes).await {
+            Err(AgentError::Protocol(message))
+                if retry_sqlite_race && message.contains(SQLITE_RACE) =>
+            {
+                log::warn!("codex app-server lost the first-start sqlite race; retrying once");
+                smol::Timer::after(SQLITE_RACE_RETRY_DELAY).await;
+                Self::start_once(binary_path, launch_env, processes).await
+            }
+            started => started,
+        }
+    }
+
+    async fn start_once(
+        binary_path: Option<&Path>,
+        launch_env: &LaunchEnv,
+        processes: Option<&crate::SessionProcesses>,
+    ) -> Result<Self, AgentError> {
+        let (child, stdin, lines, stderr_tail) = spawn_server(binary_path, &[], launch_env)?;
+        let child = match processes {
+            Some(processes) => processes.hold(child),
+            None => child,
+        };
+        let mut client = Self {
+            child: Some(child),
+            stdin: Some(stdin),
+            lines,
+            stderr_tail,
+            next_id: 2,
+        };
+        let stdin = client.stdin.as_mut().expect("the server has not stopped");
+        match initialize(stdin, &client.lines).await {
+            Ok(()) => Ok(client),
+            Err(error) => client.close(Err(error)).await,
+        }
+    }
+
+    pub(super) async fn request(
+        &mut self,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, AgentError> {
+        self.requests(vec![(method, params)])
+            .await?
+            .pop()
+            .expect("one reply per request")
+    }
+
+    pub(super) async fn requests(
+        &mut self,
+        batch: Vec<(&str, Value)>,
+    ) -> Result<Vec<Result<Value, AgentError>>, AgentError> {
+        let first = self.next_id;
+        let stdin = self.stdin.as_mut().expect("the server has not stopped");
+        for (method, params) in &batch {
+            send_json(
+                stdin,
+                &json!({ "id": self.next_id, "method": method, "params": params }),
+            )?;
+            self.next_id += 1;
+        }
+        let mut replies: Vec<Option<Result<Value, AgentError>>> =
+            batch.iter().map(|_| None).collect();
+        let mut pending = replies.len();
+        while pending > 0 {
+            let line = match self.lines.recv().await {
+                Ok(ChildOutput::Line(line)) => line,
+                Ok(ChildOutput::Eof) | Err(_) => {
+                    return Err(AgentError::Protocol(EXITED_BEFORE_ANSWERING.into()));
+                }
+                Ok(ChildOutput::Error(error)) => return Err(AgentError::Protocol(error)),
+            };
+            let value: Value = serde_json::from_str(&line).map_err(|error| {
+                AgentError::Protocol(format!("invalid JSON from codex: {error}: {line}"))
+            })?;
+            if value.get("method").is_some() {
+                continue;
+            }
+            let Some(slot) = value
+                .i64_at("id")
+                .and_then(|id| usize::try_from(id - first).ok())
+                .and_then(|index| replies.get_mut(index))
+                .filter(|slot| slot.is_none())
+            else {
+                continue;
+            };
+            *slot = Some(match value.get("error") {
+                Some(error) => Err(AgentError::Provider(describe_rpc_error(error))),
+                None => value.get("result").cloned().ok_or_else(|| {
+                    AgentError::Protocol(format!("response omitted result: {line}"))
+                }),
+            });
+            pending -= 1;
+        }
+        Ok(replies.into_iter().flatten().collect())
+    }
+
+    async fn close<T>(mut self, result: Result<T, AgentError>) -> Result<T, AgentError> {
+        match (self.child.take(), self.stdin.take(), result) {
+            (Some(child), Some(stdin), Err(error)) => {
+                let (mut child, exit) = exit_status_once_gone(child, &error).await;
+                stop_child(&mut child, stdin);
+                Err(enrich_startup_error(error, exit, &mut self.stderr_tail))
+            }
+            (Some(mut child), Some(stdin), other) => {
+                stop_child(&mut child, stdin);
+                other
+            }
+            (_, _, other) => other,
+        }
+    }
+}
+
+impl Drop for RpcClient {
+    fn drop(&mut self) {
+        if let (Some(mut child), Some(stdin)) = (self.child.take(), self.stdin.take()) {
+            stop_child(&mut child, stdin);
+        }
+    }
+}
+
+pub(super) async fn with_rpc<T>(
+    binary_path: Option<&Path>,
+    launch_env: &LaunchEnv,
+    processes: Option<&crate::SessionProcesses>,
+    retry_sqlite_race: bool,
+    work: impl AsyncFnOnce(&mut RpcClient) -> Result<T, AgentError>,
+) -> Result<T, AgentError> {
+    let mut client =
+        RpcClient::start(binary_path, launch_env, processes, retry_sqlite_race).await?;
+    let result = work(&mut client).await;
+    client.close(result).await
+}
+
 pub async fn list_models(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
     read_usage: bool,
     processes: &crate::SessionProcesses,
 ) -> Result<(Vec<ModelSpec>, Option<Result<Value, AgentError>>), AgentError> {
-    let (child, mut stdin, lines, mut stderr_tail) =
-        spawn_server(binary_path.as_deref(), &[], &launch_env)?;
-    let child = processes.hold(child);
-    let result = async {
-        initialize(&mut stdin, &lines).await?;
-        let mut next_id = 2;
-        let entries =
-            list_models_raw(&mut stdin, &lines, &mut next_id, false, &mut Vec::new()).await?;
-        let usage = match read_usage {
-            true => Some(request_rate_limits(&mut stdin, &lines, next_id).await),
-            false => None,
-        };
-        Ok((map_models(&entries, &launch_env), usage))
-    }
-    .await;
-    finish_one_shot(child, stdin, &mut stderr_tail, result).await
+    with_rpc(
+        binary_path.as_deref(),
+        &launch_env,
+        Some(processes),
+        false,
+        async |client| {
+            let stdin = client.stdin.as_mut().expect("the server has not stopped");
+            let entries = list_models_raw(
+                stdin,
+                &client.lines,
+                &mut client.next_id,
+                false,
+                &mut Vec::new(),
+            )
+            .await?;
+            let usage = match read_usage {
+                true => Some(client.request("account/rateLimits/read", json!({})).await),
+                false => None,
+            };
+            Ok((map_models(&entries, &launch_env), usage))
+        },
+    )
+    .await
 }
 
 pub async fn read_rate_limits(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
 ) -> Result<Value, AgentError> {
-    let (child, mut stdin, lines, mut stderr_tail) =
-        spawn_server(binary_path.as_deref(), &[], &launch_env)?;
-    let result = async {
-        initialize(&mut stdin, &lines).await?;
-        request_rate_limits(&mut stdin, &lines, 2).await
-    }
-    .await;
-    finish_one_shot(child, stdin, &mut stderr_tail, result).await
-}
-
-async fn request_rate_limits(
-    stdin: &mut BufWriter<ChildStdin>,
-    lines: &Receiver<ChildOutput>,
-    id: i64,
-) -> Result<Value, AgentError> {
-    send_json(
-        stdin,
-        &json!({ "id": id, "method": "account/rateLimits/read", "params": {} }),
-    )?;
-    wait_for_response(lines, id).await
-}
-
-async fn finish_one_shot<T>(
-    child: ProcessTree<Child>,
-    stdin: BufWriter<ChildStdin>,
-    stderr_tail: &mut StderrTail,
-    result: Result<T, AgentError>,
-) -> Result<T, AgentError> {
-    match result {
-        Ok(value) => {
-            let mut child = child;
-            stop_child(&mut child, stdin);
-            Ok(value)
-        }
-        Err(err) => {
-            let (mut child, status) = exit_status_once_gone(child, &err).await;
-            stop_child(&mut child, stdin);
-            Err(enrich_startup_error(err, status, stderr_tail))
-        }
-    }
+    with_rpc(
+        binary_path.as_deref(),
+        &launch_env,
+        None,
+        false,
+        async |client| client.request("account/rateLimits/read", json!({})).await,
+    )
+    .await
 }
 
 async fn initialize(
@@ -342,28 +459,25 @@ fn map_models(entries: &[Value], launch_env: &LaunchEnv) -> Vec<ModelSpec> {
         .collect()
 }
 
-async fn list_models_raw(
+async fn paginate_data(
     stdin: &mut BufWriter<ChildStdin>,
     lines: &Receiver<ChildOutput>,
     next_id: &mut i64,
-    include_hidden: bool,
+    method: &str,
+    mut base_params: Value,
     said: &mut Vec<String>,
 ) -> Result<Vec<Value>, AgentError> {
     let mut entries = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
-        let mut params = match &cursor {
-            Some(cursor) => json!({ "cursor": cursor }),
-            None => json!({}),
-        };
-        if include_hidden {
-            params["includeHidden"] = json!(true);
+        if let Some(cursor) = &cursor {
+            base_params["cursor"] = json!(cursor);
         }
         let id = *next_id;
         *next_id += 1;
         send_json(
             stdin,
-            &json!({ "id": id, "method": "model/list", "params": params }),
+            &json!({ "id": id, "method": method, "params": base_params }),
         )?;
         let response = wait_for_answer(lines, id, said).await?;
         if let Some(data) = response.array_at("data") {
@@ -377,6 +491,21 @@ async fn list_models_raw(
             return Ok(entries);
         }
     }
+}
+
+async fn list_models_raw(
+    stdin: &mut BufWriter<ChildStdin>,
+    lines: &Receiver<ChildOutput>,
+    next_id: &mut i64,
+    include_hidden: bool,
+    said: &mut Vec<String>,
+) -> Result<Vec<Value>, AgentError> {
+    let params = if include_hidden {
+        json!({ "includeHidden": true })
+    } else {
+        json!({})
+    };
+    paginate_data(stdin, lines, next_id, "model/list", params, said).await
 }
 
 fn map_model(model: &Value, windows: Option<&model_windows::ModelWindows>) -> Option<ModelSpec> {
@@ -407,30 +536,18 @@ fn map_model(model: &Value, windows: Option<&model_windows::ModelWindows>) -> Op
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned);
                 Some(SelectOption {
-                    unavailable: None,
-                    value,
-                    label,
                     description,
-                    speed: None,
-                    summary: None,
-                    approval: None,
-                    apply: None,
+                    ..SelectOption::new(value, label)
                 })
             })
             .collect();
         if !select_options.is_empty() {
             let default_value = model.str_at("defaultReasoningEffort").map(str::to_owned);
-            options.push(OptionDescriptor::Select {
-                role: crate::OptionRole::Effort,
-                apply: Default::default(),
-                recommended: None,
-                permissive: None,
-                id: crate::EFFORT_OPTION_ID.into(),
-                label: "Reasoning".into(),
-                options: select_options,
-                default_value,
-                minimum: None,
-            });
+            options.push(
+                OptionDescriptor::select(crate::EFFORT_OPTION_ID, "Reasoning", select_options)
+                    .with_role(crate::OptionRole::Effort)
+                    .with_default(default_value),
+            );
         }
     }
 
@@ -442,28 +559,13 @@ fn map_model(model: &Value, windows: Option<&model_windows::ModelWindows>) -> Op
             .map(str::to_owned)
             .unwrap_or_else(|| "default".into());
         let mut select_options = Vec::with_capacity(tiers.len() + 1);
-        select_options.push(SelectOption {
-            unavailable: None,
-            value: "default".into(),
-            label: "Standard".into(),
-            description: None,
-            speed: None,
-            summary: None,
-            approval: None,
-            apply: None,
-        });
+        select_options.push(SelectOption::new("default", "Standard"));
         select_options.extend(tiers);
-        options.push(OptionDescriptor::Select {
-            role: crate::OptionRole::Speed,
-            apply: Default::default(),
-            recommended: None,
-            permissive: None,
-            id: "serviceTier".into(),
-            label: "Service Tier".into(),
-            options: select_options,
-            default_value: Some(default_value),
-            minimum: None,
-        });
+        options.push(
+            OptionDescriptor::select("serviceTier", "Service Tier", select_options)
+                .with_role(crate::OptionRole::Speed)
+                .with_default(Some(default_value)),
+        );
     }
     options.push(context_window_descriptor(windows));
 
@@ -478,16 +580,7 @@ fn map_model(model: &Value, windows: Option<&model_windows::ModelWindows>) -> Op
 fn context_window_descriptor(windows: Option<&model_windows::ModelWindows>) -> OptionDescriptor {
     let preset = |tokens: u64| {
         let label = crate::context_window::format(tokens);
-        SelectOption {
-            value: label.to_ascii_lowercase(),
-            label,
-            description: None,
-            unavailable: None,
-            speed: None,
-            summary: None,
-            approval: None,
-            apply: None,
-        }
+        SelectOption::new(label.to_ascii_lowercase(), label)
     };
     let (options, default_value) = match windows {
         Some(windows) => {
@@ -500,17 +593,9 @@ fn context_window_descriptor(windows: Option<&model_windows::ModelWindows>) -> O
         }
         None => (Vec::new(), None),
     };
-    OptionDescriptor::Select {
-        role: crate::OptionRole::ContextWindow,
-        apply: Default::default(),
-        recommended: None,
-        permissive: None,
-        id: crate::context_window::OPTION_ID.into(),
-        label: "Context Window".into(),
-        options,
-        default_value,
-        minimum: None,
-    }
+    OptionDescriptor::select(crate::context_window::OPTION_ID, "Context Window", options)
+        .with_role(crate::OptionRole::ContextWindow)
+        .with_default(default_value)
 }
 
 fn service_tiers(model: &Value) -> Vec<SelectOption> {
@@ -527,14 +612,9 @@ fn service_tiers(model: &Value) -> Vec<SelectOption> {
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned);
                 Some(SelectOption {
-                    unavailable: None,
                     speed: tier_speed(&value, &label),
-                    value,
-                    label,
                     description,
-                    summary: None,
-                    approval: None,
-                    apply: None,
+                    ..SelectOption::new(value, label)
                 })
             })
             .collect();
@@ -696,25 +776,7 @@ struct PendingApproval {
 struct PendingElicitation {
     rpc_id: Value,
     questions: Vec<UserInputQuestion>,
-    fields: Vec<ElicitField>,
-}
-
-struct ElicitField {
-    key: String,
-    kind: ElicitFieldKind,
-    required: bool,
-    values: HashMap<String, String>,
-}
-
-#[derive(Clone, Copy)]
-enum ElicitFieldKind {
-    Text,
-    Number,
-    Integer,
-    Boolean,
-    Enum,
-    MultiEnum,
-    UrlAck,
+    fields: Vec<crate::elicitation::FormField>,
 }
 
 struct Actor {
@@ -1097,8 +1159,10 @@ impl SessionActor for Actor {
                 if let Some(json_rpc_id) = self.user_inputs.remove(&request_id) {
                     let mut wire_answers = serde_json::Map::new();
                     for (qid, value) in &answers {
-                        wire_answers
-                            .insert(qid.clone(), json!({ "answers": strings(Some(value)) }));
+                        wire_answers.insert(
+                            qid.clone(),
+                            json!({ "answers": crate::tool_output::value_strings(Some(value)) }),
+                        );
                     }
                     send_json(
                         &mut self.stdin,
@@ -1106,41 +1170,42 @@ impl SessionActor for Actor {
                     )
                     .map_err(|e| e.to_string())?;
                 } else if let Some(pending) = self.elicitations.get_mut(&request_id) {
-                    let result = match elicitation_result(&pending.fields, &answers) {
-                        Ok(result) => result,
-                        Err(unusable) => {
-                            for question in &mut pending.questions {
-                                question.prefill = answers
-                                    .get(&question.id)
-                                    .and_then(Value::as_str)
-                                    .map(str::to_owned);
+                    let result =
+                        match crate::elicitation::encode_codex_result(&pending.fields, &answers) {
+                            Ok(result) => result,
+                            Err(unusable) => {
+                                for question in &mut pending.questions {
+                                    question.prefill = answers
+                                        .get(&question.id)
+                                        .and_then(Value::as_str)
+                                        .map(str::to_owned);
+                                }
+                                let headers: Vec<&str> = pending
+                                    .questions
+                                    .iter()
+                                    .filter(|question| unusable.contains(&question.id))
+                                    .map(|question| question.header.as_str())
+                                    .collect();
+                                let questions = pending.questions.clone();
+                                self.events
+                                    .emit(AgentEvent::Warning {
+                                        message: format!(
+                                            "Check these answers and try again: {}",
+                                            headers.join(", ")
+                                        ),
+                                    })
+                                    .await;
+                                self.events
+                                    .emit(AgentEvent::UserInputRequested {
+                                        request_id,
+                                        parent_item_id: None,
+                                        questions,
+                                        delivery: UserInputDelivery::Blocking,
+                                    })
+                                    .await;
+                                return Ok(());
                             }
-                            let headers: Vec<&str> = pending
-                                .questions
-                                .iter()
-                                .filter(|question| unusable.contains(&question.id))
-                                .map(|question| question.header.as_str())
-                                .collect();
-                            let questions = pending.questions.clone();
-                            self.events
-                                .emit(AgentEvent::Warning {
-                                    message: format!(
-                                        "Check these answers and try again: {}",
-                                        headers.join(", ")
-                                    ),
-                                })
-                                .await;
-                            self.events
-                                .emit(AgentEvent::UserInputRequested {
-                                    request_id,
-                                    parent_item_id: None,
-                                    questions,
-                                    delivery: UserInputDelivery::Blocking,
-                                })
-                                .await;
-                            return Ok(());
-                        }
-                    };
+                        };
                     let rpc_id = pending.rpc_id.clone();
                     self.elicitations.remove(&request_id);
                     send_json(&mut self.stdin, &json!({ "id": rpc_id, "result": result }))
@@ -1611,25 +1676,15 @@ async fn request_permission_profiles(
     next_id: &mut i64,
     said: &mut Vec<String>,
 ) -> Result<Vec<Value>, AgentError> {
-    let mut cursor = Value::Null;
-    let mut profiles = Vec::new();
-    loop {
-        let id = *next_id;
-        *next_id += 1;
-        send_json(
-            stdin,
-            &json!({"id":id, "method":"permissionProfile/list", "params":{"cwd":cwd.to_string_lossy(), "cursor":cursor}}),
-        )?;
-        let result = wait_for_answer(lines, id, said).await?;
-        if let Some(entries) = result.array_at("data") {
-            profiles.extend(entries.iter().cloned());
-        }
-        cursor = result.get("nextCursor").cloned().unwrap_or(Value::Null);
-        if cursor.as_str().is_none_or(str::is_empty) {
-            break;
-        }
-    }
-    Ok(profiles)
+    paginate_data(
+        stdin,
+        lines,
+        next_id,
+        "permissionProfile/list",
+        json!({ "cwd": cwd.to_string_lossy(), "cursor": Value::Null }),
+        said,
+    )
+    .await
 }
 
 async fn request_codex_skills(
@@ -1800,12 +1855,7 @@ impl Actor {
         match smol::fs::read(&path).await {
             Ok(bytes) => {
                 *image = crate::tool_output::image(
-                    Some(match path.extension().and_then(|ext| ext.to_str()) {
-                        Some("jpg" | "jpeg") => "image/jpeg",
-                        Some("webp") => "image/webp",
-                        Some("gif") => "image/gif",
-                        _ => "image/png",
-                    }),
+                    Some(crate::tool_output::image_mime_for_extension(&path)),
                     &base64::engine::general_purpose::STANDARD.encode(bytes),
                 );
                 self.items.insert(item.id.clone(), item.clone());
@@ -1835,10 +1885,9 @@ impl Actor {
             "approved" => ItemStatus::Completed,
             _ => ItemStatus::Failed,
         };
-        let item = ThreadItem {
-            id: id.into(),
-            parent_item_id: None,
-            content: ItemContent::ToolCall {
+        let item = ThreadItem::new(
+            id,
+            ItemContent::ToolCall {
                 image_reads: Vec::new(),
                 name: "Auto-reviewer".into(),
                 input,
@@ -1846,7 +1895,7 @@ impl Actor {
                 status: item_status,
                 family: Some(Box::new(family)),
             },
-        };
+        );
         self.events
             .emit(if item_status == ItemStatus::InProgress {
                 AgentEvent::ItemStarted(item)
@@ -1886,11 +1935,11 @@ impl Actor {
                 },
                 reason: None,
                 blocked_path: None,
-                options: vec![ApprovalOption {
-                    id: "thread/approveGuardianDeniedAction".into(),
-                    label: "Approve this action".into(),
-                    kind: ApprovalOptionKind::AllowOnce,
-                }],
+                options: vec![ApprovalOption::new(
+                    "thread/approveGuardianDeniedAction",
+                    "Approve this action",
+                    ApprovalOptionKind::AllowOnce,
+                )],
             }))
             .await;
     }

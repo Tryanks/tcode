@@ -5,7 +5,7 @@ use smol::channel::Sender;
 
 use super::subagents::ProactiveTracker;
 use crate::acp_session::{State, TurnEnd};
-use crate::{AgentEvent, Clock, SessionProcesses, TurnStatus};
+use crate::{AgentEvent, Clock, MutexExt as _, SessionProcesses, TurnStatus};
 
 pub(super) const SILENCE: Duration = Duration::from_secs(15 * 60);
 
@@ -18,11 +18,11 @@ pub(super) struct Watchdog {
 
 impl Watchdog {
     pub(super) fn hear(&self, now: Instant) {
-        *self.heard.lock().unwrap_or_else(|held| held.into_inner()) = Some(now);
+        *self.heard.lock_recover() = Some(now);
     }
 
     pub(super) fn silent(&self, state: &State, subagents: bool, now: Instant) -> bool {
-        let mut heard = self.heard.lock().unwrap_or_else(|held| held.into_inner());
+        let mut heard = self.heard.lock_recover();
         if state.turn().is_none() {
             *heard = None;
             return false;
@@ -52,11 +52,8 @@ pub(super) async fn run(
     loop {
         clock.timer_at(clock.now() + CHECK).await;
         let ended = {
-            let mut state = state.lock().unwrap_or_else(|held| held.into_inner());
-            let subagents = proactive
-                .lock()
-                .unwrap_or_else(|held| held.into_inner())
-                .subagents_running;
+            let mut state = state.lock_recover();
+            let subagents = proactive.lock_recover().subagents_running;
             match state.turn().map(str::to_owned) {
                 Some(turn) if watchdog.silent(&state, subagents, clock.now()) => {
                     let usage = state.usage();
