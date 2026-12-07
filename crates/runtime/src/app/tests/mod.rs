@@ -2,9 +2,11 @@ use super::test_support::*;
 use super::*;
 use super::{active_session::*, events::*, orchestrate::*, providers::*};
 
+use agent::test_support::{ev, item};
 use tcode_core::notice::CHILD_REPORT_REMINDER;
 use tcode_core::project::ChildExpectation;
 use tcode_core::settings::{SettingsPatch, ThemeMode};
+use tcode_core::test_support::stored;
 use tcode_protocol::{BackgroundTaskStatus, Command, CommandResponse, HostMessage, Subscription};
 
 fn published_activity(
@@ -30,11 +32,7 @@ fn has_record(view: &ClientView, id: &str, matches: impl Fn(&AgentEvent) -> bool
 }
 
 fn turn_completed(turn_id: &str, status: TurnStatus) -> AgentEvent {
-    AgentEvent::TurnCompleted {
-        turn_id: turn_id.into(),
-        status,
-        usage: None,
-    }
+    ev::turn_end(turn_id, status)
 }
 
 fn is_turn_end(event: &AgentEvent) -> bool {
@@ -163,34 +161,19 @@ fn native_mirror_parent(evict: bool, late: bool, end: MirrorEnd) -> String {
 }
 
 fn native_mirror_parent_item(status: ItemStatus) -> AgentEvent {
-    let item = ThreadItem {
-        id: "spawn-1".into(),
-        parent_item_id: None,
-        content: ItemContent::Subagent {
-            agent_type: "explorer".into(),
-            description: "Inspect routing".into(),
-            status,
-            summary: None,
-            model: None,
-            effort: None,
-        },
-    };
+    let it = item::subagent("spawn-1", None, "explorer", "Inspect routing", status);
     if status == ItemStatus::InProgress {
-        AgentEvent::ItemStarted(item)
+        ev::started(it)
     } else {
-        AgentEvent::ItemCompleted(item)
+        ev::completed(it)
     }
 }
 
 fn native_mirror_child_item(i: usize) -> AgentEvent {
-    AgentEvent::ItemCompleted(ThreadItem {
-        id: format!("child-{i}"),
-        parent_item_id: Some("spawn-1".into()),
-        content: ItemContent::AssistantMessage {
-            text: format!("answer {i}"),
-            summarized: false,
-        },
-    })
+    ev::completed(item::with_parent(
+        item::assistant(&format!("child-{i}"), &format!("answer {i}")),
+        "spawn-1",
+    ))
 }
 
 fn subagent_item(
@@ -200,18 +183,7 @@ fn subagent_item(
     description: &str,
     status: ItemStatus,
 ) -> ThreadItem {
-    ThreadItem {
-        id: id.into(),
-        parent_item_id: parent_item_id.map(str::to_owned),
-        content: ItemContent::Subagent {
-            agent_type: agent_type.into(),
-            description: description.into(),
-            status,
-            summary: None,
-            model: None,
-            effort: None,
-        },
-    }
+    item::subagent(id, parent_item_id, agent_type, description, status)
 }
 
 struct Fleet {
@@ -307,26 +279,17 @@ impl Fleet {
 }
 
 fn report_result_event(id: &str, text: &str) -> AgentEvent {
-    AgentEvent::ItemCompleted(ThreadItem {
-        id: id.into(),
-        parent_item_id: None,
-        content: ItemContent::ToolCall {
-            image_reads: Vec::new(),
-            name: "mcp__tcode_control__report_result".into(),
-            input: serde_json::json!({ "text": text }),
-            output: Some("{\"ok\":true}".into()),
-            status: ItemStatus::Completed,
-            family: None,
-        },
-    })
+    ev::completed(item::tool(
+        id,
+        "mcp__tcode_control__report_result",
+        serde_json::json!({ "text": text }),
+        Some("{\"ok\":true}"),
+        ItemStatus::Completed,
+    ))
 }
 
 fn completed_turn(turn_id: &str) -> AgentEvent {
-    AgentEvent::TurnCompleted {
-        turn_id: turn_id.into(),
-        status: TurnStatus::Completed,
-        usage: None,
-    }
+    ev::turn_done(turn_id)
 }
 
 fn played_thread(
@@ -906,14 +869,7 @@ fn assert_drawer_closed_without_terminals(state: &TestEntity, status: &SessionSt
 }
 
 fn persisted_assistant_event(text: &str) -> AgentEvent {
-    AgentEvent::ItemCompleted(ThreadItem {
-        id: format!("item-{text}"),
-        parent_item_id: None,
-        content: ItemContent::AssistantMessage {
-            text: text.into(),
-            summarized: false,
-        },
-    })
+    ev::assistant(&format!("item-{text}"), text)
 }
 
 fn init_git_repo(root: &Path) {
@@ -936,28 +892,15 @@ fn streamed_turn_events(turns: u64) -> Vec<(u64, AgentEvent)> {
     (0..turns)
         .flat_map(|turn| {
             let mut events = vec![
-                AgentEvent::ItemCompleted(ThreadItem {
-                    id: format!("user-{turn}"),
-                    parent_item_id: None,
-                    content: ItemContent::UserMessage {
-                        text: format!("question {turn}"),
-                        attachments: Vec::new(),
-                    },
-                }),
-                AgentEvent::TurnStarted {
-                    turn_id: format!("turn-{turn}"),
-                },
+                ev::user(&format!("user-{turn}"), &format!("question {turn}")),
+                ev::turn_started(&format!("turn-{turn}")),
             ];
-            events.extend((0..300).map(|_| AgentEvent::Delta {
-                item_id: "pi-assistant-0:0".into(),
-                kind: agent::DeltaKind::AssistantText,
-                text: "word ".into(),
-            }));
-            events.push(AgentEvent::TurnCompleted {
-                turn_id: format!("turn-{turn}"),
-                status: TurnStatus::Completed,
-                usage: None,
-            });
+            events.extend(
+                (0..300).map(|_| {
+                    ev::delta("pi-assistant-0:0", agent::DeltaKind::AssistantText, "word ")
+                }),
+            );
+            events.push(ev::turn_done(&format!("turn-{turn}")));
             events
                 .into_iter()
                 .enumerate()
@@ -976,24 +919,16 @@ fn persist_streamed_turns(store: &SessionStore, id: &str, turns: u64) -> Vec<Sto
 }
 
 fn tool_call(id: &str, output: String) -> StoredEvent {
-    StoredEvent {
-        origin: None,
-        author: None,
-        ts: Some(1),
-        event: AgentEvent::ItemCompleted(ThreadItem {
-            id: id.into(),
-            parent_item_id: None,
-            content: ItemContent::ToolCall {
-                image_reads: Vec::new(),
-                name: "screenshot".into(),
-                input: serde_json::json!({}),
-                output: Some(output),
-                status: ItemStatus::Completed,
-                family: None,
-            },
-        }),
-        elided: None,
-    }
+    stored(
+        1,
+        ev::completed(item::tool(
+            id,
+            "screenshot",
+            serde_json::json!({}),
+            Some(&output),
+            ItemStatus::Completed,
+        )),
+    )
 }
 
 fn stored_snapshot(ts: u64, turn: &str, diff: &str) -> String {
@@ -1305,6 +1240,101 @@ fn a_message_after_its_process_went_mid_turn_runs_a_turn_of_its_own(restarted: b
             None,
         )
     );
+}
+
+fn write_files(base: &Path, files: &[(&str, &str)]) {
+    for (rel, body) in files {
+        let p = base.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    }
+}
+
+fn connect_mux_link(mux: &tcode_traverse::HostMux) -> tcode_client::HostLink {
+    let conn = mux.attach(
+        tcode_protocol::Principal::Full,
+        tcode_client::attachment::AttachmentPolicy::network(),
+    );
+    let link = tcode_client::HostLink::new(conn.to_host, conn.from_host);
+    smol::spawn({
+        let link = link.clone();
+        async move { link.pump().await }
+    })
+    .detach();
+    link
+}
+
+fn seed_family(
+    store: &SessionStore,
+    members: &[(&str, Option<&str>)],
+    ts: u64,
+    events: &[AgentEvent],
+) {
+    for (id, parent) in members {
+        stored_thread(store, id, ProviderKind::Codex, store.root(), |m| {
+            m.parent_session_id = parent.map(str::to_owned);
+        });
+        for event in events {
+            store.append_event(id, ts, event).unwrap();
+        }
+    }
+}
+
+struct IndexHost {
+    host: crate::pipe::SpawnedHost,
+    link: tcode_client::HostLink,
+    events: async_channel::Receiver<EventEnvelope>,
+}
+
+impl IndexHost {
+    fn spawn(store: SessionStore, clock: Option<crate::clock::HostClock>) -> Self {
+        let mut services = crate::pipe::HostServices::default();
+        if let Some(c) = clock {
+            services.clock = c;
+        }
+        let host = crate::pipe::spawn_host(store, services).unwrap();
+        let link = host.link();
+        let events = crate::pipe::p4b_tests::observed_events(&link);
+        link.subscribe(Subscription::new(Topic::Index)).unwrap();
+        Self { host, link, events }
+    }
+
+    fn next_snapshot(&self) -> tcode_protocol::IndexSnapshot {
+        loop {
+            if let ServerEvent::IndexSnapshot(snapshot) = next_host_event(&self.events).event {
+                return snapshot;
+            }
+        }
+    }
+
+    fn wait_settled(&self, id: &str, settled_at: u64) {
+        loop {
+            if let ServerEvent::IndexUpsertSession(meta) = next_host_event(&self.events).event
+                && meta.id == id
+                && meta.is_settled()
+            {
+                assert_eq!(meta.settled_at, Some(settled_at));
+                break;
+            }
+        }
+    }
+
+    fn settled_threads(&self) -> tcode_protocol::SessionPage {
+        match smol::block_on(self.link.query(tcode_protocol::Query::SettledSessions {
+            scope: Default::default(),
+            before: None,
+            limit: u32::MAX,
+        })) {
+            Ok(QueryResponse::SettledSessions(page)) => page,
+            other => panic!("the settled threads could not be read: {other:?}"),
+        }
+    }
+
+    fn shutdown(self) {
+        self.link.shutdown_blocking().unwrap();
+        self.host.to_host.close();
+        self.host.stopped.recv_blocking().unwrap();
+    }
 }
 
 mod acp_catalog;

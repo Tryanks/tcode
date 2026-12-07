@@ -1,12 +1,34 @@
 use super::*;
 
+fn acp_agent(id: &str, name: &str, version: &str, launch: agent::AcpLaunch) -> InstalledAgent {
+    InstalledAgent {
+        id: id.into(),
+        name: name.into(),
+        version: version.into(),
+        icon: None,
+        launch,
+        enabled: true,
+        env: Vec::new(),
+        launch_args: None,
+    }
+}
+
+fn fav_row(provider: ProviderKind, profile_id: Option<&str>, acp: Option<&str>) -> FavoriteModel {
+    FavoriteModel::Row {
+        provider,
+        profile_id: profile_id.map(str::to_owned),
+        acp_agent_id: acp.map(str::to_owned),
+        model: "model".into(),
+    }
+}
+
 #[test]
 fn settings_patches_preserve_top_level_and_nested_siblings_over_the_pipe() {
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("tcode-settings-patch-isolation");
     let state = cx.new_entity(TestClientState::new((*store).clone()));
-    state.update(cx, |state, cx| {
-        state.update_settings(
+    state.update(cx, |s, cx| {
+        s.update_settings(
             Settings {
                 sidebar_collapsed: true,
                 ..Settings::default()
@@ -30,7 +52,7 @@ fn settings_patches_preserve_top_level_and_nested_siblings_over_the_pipe() {
     let outgoing = cx.drain_outgoing();
     let accepted: Vec<_> = outgoing
         .iter()
-        .filter_map(|message| match message {
+        .filter_map(|m| match m {
             HostMessage::Ack {
                 id,
                 result: Ok(CommandResponse::Unit),
@@ -39,14 +61,7 @@ fn settings_patches_preserve_top_level_and_nested_siblings_over_the_pipe() {
         })
         .collect();
     assert_eq!(accepted, [41, 42, 43]);
-    assert!(outgoing.iter().any(|message| matches!(message,
-        HostMessage::Event(EventEnvelope {
-            request_id: None, topic: Topic::Settings,
-            event: ServerEvent::SettingsReplaced(settings), ..
-        }) if settings.sidebar_collapsed && settings.theme_mode == ThemeMode::Dark
-            && settings.browser.home_url.as_deref() == Some("https://example.com")
-            && !settings.browser.allow_evaluate
-    )));
+    assert!(outgoing.iter().any(|m| matches!(m, HostMessage::Event(EventEnvelope { request_id: None, topic: Topic::Settings, event: ServerEvent::SettingsReplaced(s), .. }) if s.sidebar_collapsed && s.theme_mode == ThemeMode::Dark && s.browser.home_url.as_deref() == Some("https://example.com") && !s.browser.allow_evaluate)));
 }
 
 #[test]
@@ -54,22 +69,23 @@ fn reset_settings_clears_preferences_but_keeps_credentials_installs_and_unknown_
     let cx = &mut TestAppContext::default();
     let test_store = TestStore::new("tcode-reset-settings-scope-test");
     let state = cx.new_entity(TestClientState::new((*test_store).clone()));
-
     let mut settings = Settings {
         theme_mode: ThemeMode::Dark,
         language: Some("zh-CN".into()),
         word_wrap_diffs: true,
+        codex_binary: Some(PathBuf::from("/custom/codex")),
+        claude_binary: Some(PathBuf::from("/custom/claude")),
+        sidebar_collapsed: true,
+        project_sort: tcode_core::settings::ProjectSort::NameAsc,
+        sidebar_layout: tcode_core::settings::SidebarLayout::Grouped,
         ..Settings::default()
     };
     settings.browser.home_url = Some("https://example.com".into());
-    settings
-        .provider_mut(ProviderKind::Codex)
-        .env
-        .push(tcode_core::settings::EnvVar {
-            name: "OPENAI_API_KEY".into(),
-            value: "secret".into(),
-            sensitive: true,
-        });
+    settings.provider_mut(ProviderKind::Codex).env.push(EnvVar {
+        name: "OPENAI_API_KEY".into(),
+        value: "secret".into(),
+        sensitive: true,
+    });
     settings.profiles.insert(
         "work-claude".into(),
         ProviderProfile {
@@ -77,24 +93,18 @@ fn reset_settings_clears_preferences_but_keeps_credentials_installs_and_unknown_
             settings: ProviderSettings::default(),
         },
     );
-    settings.codex_binary = Some(PathBuf::from("/custom/codex"));
-    settings.claude_binary = Some(PathBuf::from("/custom/claude"));
     settings.acp_agents.insert(
         "first".into(),
-        InstalledAgent {
-            id: "first".into(),
-            name: "First".into(),
-            version: "1.2.3".into(),
-            icon: None,
-            launch: agent::AcpLaunch::Npx {
+        acp_agent(
+            "first",
+            "First",
+            "1.2.3",
+            agent::AcpLaunch::Npx {
                 package: "first-agent".into(),
-                args: Vec::new(),
-                env: Vec::new(),
+                args: vec![],
+                env: vec![],
             },
-            enabled: true,
-            env: Vec::new(),
-            launch_args: None,
-        },
+        ),
     );
     settings.collapsed_projects.push("project".into());
     let favorite = FavoriteModel::Row {
@@ -104,49 +114,54 @@ fn reset_settings_clears_preferences_but_keeps_credentials_installs_and_unknown_
         model: "gpt-5.6-sol".into(),
     };
     settings.favorite_models.push(favorite.clone());
-    settings.sidebar_collapsed = true;
-    settings.project_sort = tcode_core::settings::ProjectSort::NameAsc;
-    settings.sidebar_layout = tcode_core::settings::SidebarLayout::Grouped;
     settings.last_visited.insert("session".into(), 42);
     settings
         .unknown
         .insert("future_key".into(), serde_json::json!({"kept": true}));
 
-    state.update(cx, |state, cx| {
-        state.update_settings(settings, cx);
-        state.reset_settings(cx);
-
-        let reset = &state.settings;
-        assert_eq!(reset.theme_mode, ThemeMode::System);
-        assert_eq!(reset.language, None);
-        assert!(!reset.word_wrap_diffs);
-        assert_eq!(reset.browser.home_url, None);
-
+    state.update(cx, |s, cx| {
+        s.update_settings(settings, cx);
+        s.reset_settings(cx);
+        let r = &s.settings;
         assert_eq!(
-            reset.provider(ProviderKind::Codex).env[0].value,
-            "secret",
-            "provider credentials must survive a restore"
+            (
+                r.theme_mode,
+                &r.language,
+                r.word_wrap_diffs,
+                &r.browser.home_url
+            ),
+            (ThemeMode::System, &None, false, &None)
         );
-        assert!(reset.profiles.contains_key("work-claude"));
-        assert_eq!(reset.codex_binary, Some(PathBuf::from("/custom/codex")));
-        assert_eq!(reset.claude_binary, Some(PathBuf::from("/custom/claude")));
-        assert!(reset.acp_agents.contains_key("first"));
-        assert_eq!(reset.collapsed_projects, vec!["project".to_string()]);
-        assert_eq!(reset.favorite_models, [favorite]);
-        assert!(reset.sidebar_collapsed);
-        assert_eq!(
-            reset.project_sort,
-            tcode_core::settings::ProjectSort::NameAsc
+        assert_eq!(r.provider(ProviderKind::Codex).env[0].value, "secret");
+        assert!(
+            r.profiles.contains_key("work-claude")
+                && r.acp_agents.contains_key("first")
+                && r.sidebar_collapsed
         );
         assert_eq!(
-            reset.sidebar_layout,
-            tcode_core::settings::SidebarLayout::Grouped
+            (&r.codex_binary, &r.claude_binary),
+            (
+                &Some(PathBuf::from("/custom/codex")),
+                &Some(PathBuf::from("/custom/claude"))
+            )
         );
-        assert_eq!(reset.last_visited.get("session"), Some(&42));
         assert_eq!(
-            reset.unknown.get("future_key"),
-            Some(&serde_json::json!({"kept": true})),
-            "forward-compat keys must not be destroyed by a restore"
+            (
+                &r.collapsed_projects,
+                &r.favorite_models[..],
+                r.project_sort,
+                r.sidebar_layout
+            ),
+            (
+                &vec!["project".to_string()],
+                std::slice::from_ref(&favorite),
+                tcode_core::settings::ProjectSort::NameAsc,
+                tcode_core::settings::SidebarLayout::Grouped
+            )
+        );
+        assert_eq!(
+            (r.last_visited.get("session"), r.unknown.get("future_key")),
+            (Some(&42), Some(&serde_json::json!({"kept": true})))
         );
     });
 }
@@ -159,28 +174,15 @@ fn unreadable_secrets_are_reported_and_never_written_over() {
     std::fs::write(test_store.root().join("secrets.json"), torn).unwrap();
     let cx = &mut TestAppContext::default();
     let state = cx.new_entity(TestClientState::new((*test_store).clone()));
-    state.deliver(
-        cx,
-        1000,
-        tcode_protocol::ClientPayload::Subscribe(Subscription::new(Topic::Providers)),
-    );
-    cx.run_until_parked();
-    let unreadable = cx
-        .drain_outgoing()
-        .into_iter()
-        .find_map(|message| match message {
-            HostMessage::Event(EventEnvelope {
-                event: ServerEvent::ProvidersReplaced(status),
-                ..
-            }) => Some(status.secrets_unreadable),
-            _ => None,
-        });
+    state.subscribe(cx, Topic::Providers);
     assert!(
-        unreadable
-            .flatten()
-            .is_some_and(|error| error.contains("secrets.json")),
-        "the providers status says the secrets could not be read"
+        cx.seen()
+            .providers()
+            .secrets_unreadable
+            .as_ref()
+            .is_some_and(|e| e.contains("secrets.json"))
     );
+    cx.drain_outgoing();
     state.dispatch_command(
         cx,
         43,
@@ -192,21 +194,9 @@ fn unreadable_secrets_are_reported_and_never_written_over() {
     );
     cx.run_until_parked();
     let outgoing = cx.drain_outgoing();
-    assert!(outgoing.iter().any(|message| matches!(
-        message,
-        HostMessage::Event(EventEnvelope {
-            event: ServerEvent::Runtime(RuntimeEvent::Error(RuntimeError::FileUnreadable { error })),
-            ..
-        }) if error.contains("secrets.json")
-    )));
-    assert!(!outgoing.iter().any(|message| matches!(
-        message,
-        HostMessage::Event(EventEnvelope {
-            event: ServerEvent::ProvidersReplaced(status),
-            ..
-        }) if status.secret_names.get("codex").is_some_and(|names| !names.is_empty())
-    )));
-    state.update(cx, |state, _| state.close_store().unwrap());
+    assert!(outgoing.iter().any(|m| matches!(m, HostMessage::Event(EventEnvelope { event: ServerEvent::Runtime(RuntimeEvent::Error(RuntimeError::FileUnreadable { error })), .. }) if error.contains("secrets.json"))));
+    assert!(!outgoing.iter().any(|m| matches!(m, HostMessage::Event(EventEnvelope { event: ServerEvent::ProvidersReplaced(s), .. }) if s.secret_names.get("codex").is_some_and(|n| !n.is_empty()))));
+    state.update(cx, |s, _| s.close_store().unwrap());
     assert_eq!(
         std::fs::read_to_string(test_store.root().join("secrets.json")).unwrap(),
         torn
@@ -218,12 +208,13 @@ fn a_turn_refreshes_only_its_profiles_usage_from_its_running_harness() {
     let cx = &mut TestAppContext::default();
     let test_store = TestStore::new("tcode-turn-usage");
     let account = test_store.root().join("account");
-    std::fs::create_dir_all(&account).unwrap();
-    std::fs::write(
-        account.join(".claude.json"),
-        r#"{"oauthAccount":{"organizationType":"claude_max","planDisplayName":"Ultra"}}"#,
-    )
-    .unwrap();
+    write_files(
+        &account,
+        &[(
+            ".claude.json",
+            r#"{"oauthAccount":{"organizationType":"claude_max","planDisplayName":"Ultra"}}"#,
+        )],
+    );
     let mut settings = Settings::default();
     settings.provider_mut(ProviderKind::ClaudeCode).home_path = Some(account);
     SettingsStore::new(test_store.root().clone())
@@ -250,61 +241,65 @@ fn a_turn_refreshes_only_its_profiles_usage_from_its_running_harness() {
         cx.seen().providers().usage_checking,
         HashSet::from(["claude".to_string()])
     );
-    reply
-        .try_send(Ok(serde_json::json!({
-            "subscription_type": "max",
-            "rate_limits_available": true,
-            "rate_limits": {"five_hour": {"utilization": 94, "resets_at": "2026-09-04T21:20:00+00:00"}}
-        })))
-        .unwrap();
-    cx.run_until_seen(|view| view.providers().usage_checking.is_empty());
+    reply.try_send(Ok(serde_json::json!({"subscription_type":"max","rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":94,"resets_at":"2026-09-04T21:20:00+00:00"}}}))).unwrap();
+    cx.run_until_seen(|v| v.providers().usage_checking.is_empty());
     let usage = &cx.seen().providers().provider_usage;
     assert_eq!(usage.keys().collect::<Vec<_>>(), ["claude"]);
-    assert_eq!(usage["claude"].plan.as_deref(), Some("Ultra"));
-    assert_eq!(usage["claude"].windows.len(), 1);
-    assert_eq!(providers.count(), 1, "no other harness is started for it");
+    assert_eq!(
+        (
+            usage["claude"].plan.as_deref(),
+            usage["claude"].windows.len(),
+            providers.count()
+        ),
+        (Some("Ultra"), 1, 1)
+    );
 }
 
 #[cfg(unix)]
 #[test]
 fn another_claude_account_inherits_configuration_but_not_the_account() {
     let test_store = TestStore::new("tcode-account-profile-test");
-    let default = test_store.root().join("claude-default");
-    let shared = test_store.root().join("shared");
-    for (path, contents) in [
-        (
-            default.join("settings.json"),
-            r#"{"model":"opus","apiKeyHelper":"/bin/key","permissions":{"allow":["Bash(ls)"]},"env":{"ANTHROPIC_API_KEY":"sk","ANTHROPIC_AUTH_TOKEN":"t","ANTHROPIC_BASE_URL":"https://proxy.test","FOO":"bar"}}"#,
-        ),
-        (default.join("commands/ship.md"), "Ship it."),
-        (default.join("skills/review/SKILL.md"), "Review the diff."),
-        (
-            default.join("plugins/known_marketplaces.json"),
-            r#"{"official":{}}"#,
-        ),
-        (default.join(".credentials.json"), r#"{"claudeAiOauth":{}}"#),
-        (
-            default.join(".claude.json"),
-            r#"{"oauthAccount":{"emailAddress":"work@example.com"}}"#,
-        ),
-        (default.join("projects/-repo/x.jsonl"), "{}"),
-        (default.join("history.jsonl"), "{}"),
-        (shared.join("CLAUDE.md"), "Answer briefly."),
-        (shared.join("agents/reviewer.md"), "Review."),
-        (shared.join("skills/linked/SKILL.md"), "Linked."),
-    ] {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, contents).unwrap();
-    }
+    let (default, shared) = (
+        test_store.root().join("claude-default"),
+        test_store.root().join("shared"),
+    );
+    write_files(
+        &default,
+        &[
+            (
+                "settings.json",
+                r#"{"model":"opus","apiKeyHelper":"/bin/key","permissions":{"allow":["Bash(ls)"]},"env":{"ANTHROPIC_API_KEY":"sk","ANTHROPIC_AUTH_TOKEN":"t","ANTHROPIC_BASE_URL":"https://proxy.test","FOO":"bar"}}"#,
+            ),
+            ("commands/ship.md", "Ship it."),
+            ("skills/review/SKILL.md", "Review the diff."),
+            ("plugins/known_marketplaces.json", r#"{"official":{}}"#),
+            (".credentials.json", r#"{"claudeAiOauth":{}}"#),
+            (
+                ".claude.json",
+                r#"{"oauthAccount":{"emailAddress":"work@example.com"}}"#,
+            ),
+            ("projects/-repo/x.jsonl", "{}"),
+            ("history.jsonl", "{}"),
+        ],
+    );
+    write_files(
+        &shared,
+        &[
+            ("CLAUDE.md", "Answer briefly."),
+            ("agents/reviewer.md", "Review."),
+            ("skills/linked/SKILL.md", "Linked."),
+        ],
+    );
     std::os::unix::fs::symlink("../shared/CLAUDE.md", default.join("CLAUDE.md")).unwrap();
     std::os::unix::fs::symlink(shared.join("agents"), default.join("agents")).unwrap();
     std::os::unix::fs::symlink("../../shared/skills/linked", default.join("skills/linked"))
         .unwrap();
     std::os::unix::fs::symlink("..", default.join("skills/review/up")).unwrap();
+
     let mut host = TestClientState::new((*test_store).clone());
     let claude = host.settings.provider_mut(ProviderKind::ClaudeCode);
     claude.binary_path = Some(test_store.root().join("no-claude"));
-    claude.home_path = Some(default.clone());
+    claude.home_path = Some(default);
     let cx = &mut TestAppContext::default();
     let state = cx.new_entity(host);
     let create = |provider| Command::CreateAccountProfile {
@@ -312,33 +307,27 @@ fn another_claude_account_inherits_configuration_but_not_the_account() {
         name: "Claude Personal".into(),
         inherit_config: true,
     };
-
-    state.dispatch_command(cx, 1, create(ProviderKind::Pi));
-    let (code, _) = cx.run_until_sent(|message| match message {
-        HostMessage::Ack {
-            id: 1,
-            result: Err(error),
-        } => Some(error.code.clone()),
-        _ => None,
-    });
-    assert_eq!(code, "no_account_login");
-
-    state.dispatch_command(cx, 2, create(ProviderKind::ClaudeCode));
-    let (id, _) = cx.run_until_sent(|message| match message {
-        HostMessage::Ack {
-            id: 2,
-            result: Ok(CommandResponse::ProfileId(id)),
-        } => Some(id.clone()),
-        _ => None,
-    });
-    let home = test_store.root().join("profile-homes").join(&id);
-    let profile = state.read(|state| state.settings.resolved_profile(&id).unwrap());
-    assert_eq!(profile.kind, ProviderKind::ClaudeCode);
     assert_eq!(
-        profile.settings.display_name.as_deref(),
-        Some("Claude Personal")
+        state.cmd_err_code(cx, create(ProviderKind::Pi)),
+        "no_account_login"
     );
-    assert_eq!(profile.settings.home_path.as_ref(), Some(&home));
+    let CommandResponse::ProfileId(id) = state.cmd_ok(cx, create(ProviderKind::ClaudeCode)) else {
+        panic!("profile")
+    };
+    let home = test_store.root().join("profile-homes").join(&id);
+    let profile = state.read(|s| s.settings.resolved_profile(&id).unwrap());
+    assert_eq!(
+        (
+            profile.kind,
+            profile.settings.display_name.as_deref(),
+            profile.settings.home_path.as_ref()
+        ),
+        (
+            ProviderKind::ClaudeCode,
+            Some("Claude Personal"),
+            Some(&home)
+        )
+    );
     assert_eq!(
         std::fs::read_to_string(home.join(".claude.json")).unwrap(),
         r#"{"hasCompletedOnboarding":true}"#
@@ -348,11 +337,7 @@ fn another_claude_account_inherits_configuration_but_not_the_account() {
             .unwrap();
     assert_eq!(
         settings,
-        serde_json::json!({
-            "model": "opus",
-            "permissions": {"allow": ["Bash(ls)"]},
-            "env": {"FOO": "bar"},
-        })
+        serde_json::json!({"model":"opus","permissions":{"allow":["Bash(ls)"]},"env":{"FOO":"bar"}})
     );
     for (copied, contents) in [
         ("CLAUDE.md", "Answer briefly."),
@@ -372,7 +357,7 @@ fn another_claude_account_inherits_configuration_but_not_the_account() {
             !std::fs::symlink_metadata(home.join(copy))
                 .unwrap()
                 .is_symlink(),
-            "{copy} must be a copy, not a link"
+            "{copy}"
         );
     }
     for kept in [
@@ -382,54 +367,42 @@ fn another_claude_account_inherits_configuration_but_not_the_account() {
         "plugins",
         "skills/review/up",
     ] {
-        assert!(!home.join(kept).exists(), "{kept} must not be copied");
+        assert!(!home.join(kept).exists(), "{kept}");
     }
 }
 
 #[test]
 fn another_codex_account_inherits_configuration_but_not_the_account() {
     let test_store = TestStore::new("tcode-codex-account-test");
-    let binary = test_store.root().join("no-codex");
     let default = test_store.root().join("codex-default");
-    for (path, contents) in [
-        (default.join("config.toml"), "model = \"gpt-6\"\n"),
-        (default.join("AGENTS.md"), "Answer briefly."),
-        (default.join("auth.json"), r#"{"tokens":{}}"#),
-        (default.join("sessions/rollout.jsonl"), "{}"),
-    ] {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, contents).unwrap();
-    }
+    write_files(
+        &default,
+        &[
+            ("config.toml", "model = \"gpt-6\"\n"),
+            ("AGENTS.md", "Answer briefly."),
+            ("auth.json", r#"{"tokens":{}}"#),
+            ("sessions/rollout.jsonl", "{}"),
+        ],
+    );
     let mut host = TestClientState::new((*test_store).clone());
     let codex = host.settings.provider_mut(ProviderKind::Codex);
-    codex.binary_path = Some(binary);
-    codex.home_path = Some(default.clone());
+    codex.binary_path = Some(test_store.root().join("no-codex"));
+    codex.home_path = Some(default);
     let cx = &mut TestAppContext::default();
     let state = cx.new_entity(host);
-    state.dispatch_command(
+    let CommandResponse::ProfileId(id) = state.cmd_ok(
         cx,
-        1,
         Command::CreateAccountProfile {
             provider: ProviderKind::Codex,
             name: "Codex Work".into(),
             inherit_config: true,
         },
-    );
-    let (id, _) = cx.run_until_sent(|message| match message {
-        HostMessage::Ack {
-            id: 1,
-            result: Ok(CommandResponse::ProfileId(id)),
-        } => Some(id.clone()),
-        _ => None,
-    });
+    ) else {
+        panic!("profile")
+    };
     let home = test_store.root().join("profile-homes").join(&id);
     assert_eq!(
-        state.read(|state| state
-            .settings
-            .resolved_profile(&id)
-            .unwrap()
-            .settings
-            .home_path),
+        state.read(|s| s.settings.resolved_profile(&id).unwrap().settings.home_path),
         Some(home.clone())
     );
     for (copied, contents) in [
@@ -442,7 +415,7 @@ fn another_codex_account_inherits_configuration_but_not_the_account() {
         );
     }
     for kept in ["auth.json", "sessions"] {
-        assert!(!home.join(kept).exists(), "{kept} must not be copied");
+        assert!(!home.join(kept).exists(), "{kept}");
     }
 }
 
@@ -468,7 +441,7 @@ fn a_settings_edit_writes_the_field_it_names() {
         value: value.into(),
         sensitive: false,
     };
-    for (id, (profile, patch)) in [
+    for (profile, patch) in [
         (
             "claude",
             ProfileSettingsPatch::SetBinaryPath(Some("/opt/claude".into())),
@@ -504,44 +477,51 @@ fn a_settings_edit_writes_the_field_it_names() {
             "claude",
             ProfileSettingsPatch::SetHarnessEnabled { enabled: false },
         ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        state.dispatch_command(
+    ] {
+        state.cmd_ok(
             cx,
-            id as u64 + 1,
             Command::UpdateProfileSettings {
                 profile_id: profile.into(),
                 patch,
             },
         );
     }
-    cx.run_until_parked();
-    state.read(|state| {
-        let claude = state.settings.provider(ProviderKind::ClaudeCode);
-        let work = state.settings.resolved_profile("work").unwrap();
-        assert_eq!(claude.binary_path, Some(PathBuf::from("/opt/claude")));
+    state.read(|s| {
+        let claude = s.settings.provider(ProviderKind::ClaudeCode);
+        let work = s.settings.resolved_profile("work").unwrap();
         assert_eq!(
-            work.settings.binary_path,
-            Some(PathBuf::from("/opt/claude"))
+            (
+                &claude.binary_path,
+                &work.settings.binary_path,
+                &s.settings.profiles["work"].settings.binary_path
+            ),
+            (
+                &Some(PathBuf::from("/opt/claude")),
+                &Some(PathBuf::from("/opt/claude")),
+                &None
+            )
         );
-        assert_eq!(state.settings.profiles["work"].settings.binary_path, None);
-        assert_eq!(work.settings.home_path, Some(home.clone()));
-        assert_eq!(claude.home_path, Some(PathBuf::from("/home/.claude")));
-        assert_eq!(claude.shared_env, vec![var("A", "1")]);
-        assert_eq!(work.shared_env, vec![var("A", "1")]);
-        assert!(work.settings.shared_env.is_empty());
-        assert_eq!(work.settings.display_name.as_deref(), Some("Office"));
+        assert_eq!(
+            (&work.settings.home_path, &claude.home_path),
+            (&Some(home.clone()), &Some(PathBuf::from("/home/.claude")))
+        );
+        assert_eq!(
+            (&claude.shared_env, &work.shared_env),
+            (&vec![var("A", "1")], &vec![var("A", "1")])
+        );
         assert!(
-            state
-                .settings
+            work.settings.shared_env.is_empty()
+                && work.settings.display_name.as_deref() == Some("Office")
+        );
+        assert!(
+            s.settings
                 .provider(ProviderKind::Pi)
                 .pi
                 .trust_project_extensions
+                && !claude.enabled
+                && !work.settings.enabled
+                && s.settings.provider(ProviderKind::Codex).enabled
         );
-        assert!(!claude.enabled && !work.settings.enabled);
-        assert!(state.settings.provider(ProviderKind::Codex).enabled);
     });
 }
 
@@ -550,111 +530,78 @@ fn installed_acp_duplicates_of_native_providers_only_serve_their_existing_sessio
     let cx = &mut TestAppContext::default();
     let test_store = TestStore::new("tcode-native-acp-duplicates");
     let state = cx.new_entity(TestClientState::new((*test_store).clone()));
-    let installed = |id: &str| InstalledAgent {
-        id: id.into(),
-        name: id.into(),
-        version: String::new(),
-        icon: None,
-        launch: agent::AcpLaunch::Custom {
-            command: id.into(),
-            args: Vec::new(),
-            env: Vec::new(),
-        },
-        enabled: true,
-        env: Vec::new(),
-        launch_args: None,
-    };
-    let draft = state.update(cx, |state, cx| {
+    let draft = state.update(cx, |s, cx| {
         for id in ["cursor", "grok-build", "gemini"] {
-            state.settings.acp_agents.insert(id.into(), installed(id));
+            s.settings.acp_agents.insert(
+                id.into(),
+                acp_agent(
+                    id,
+                    id,
+                    "",
+                    agent::AcpLaunch::Custom {
+                        command: id.into(),
+                        args: vec![],
+                        env: vec![],
+                    },
+                ),
+            );
         }
-        state.start_draft("project".into(), PathBuf::from("/tmp/project"), cx);
-        state.selected.clone().unwrap()
+        s.start_draft("project".into(), PathBuf::from("/tmp/project"), cx);
+        s.selected.clone().unwrap()
     });
-    for (request, id, selected) in [
+    for (req, id, selected) in [
         (1, "cursor", None),
         (2, "grok-build", None),
         (3, "gemini", Some("gemini")),
     ] {
         state.dispatch_command(
             cx,
-            request,
+            req,
             Command::SetActiveAcpAgent {
                 session_id: draft.clone(),
                 id: id.into(),
                 model: None,
             },
         );
-        state.read(|state| {
+        state.read(|s| {
             assert_eq!(
-                state.resident(&draft).unwrap().meta.acp_agent_id.as_deref(),
+                s.resident(&draft).unwrap().meta.acp_agent_id.as_deref(),
                 selected,
                 "{id}"
-            );
+            )
         });
     }
-
     let mut existing = SessionMeta::new(ProviderKind::Acp, PathBuf::from("/tmp/project"), None);
     existing.acp_agent_id = Some("cursor".into());
-    state.read(|state| {
+    state.read(|s| {
         let opts = session_options(
             &existing,
-            &state.settings,
+            &s.settings,
             LaunchEnv::default(),
             McpServers::default(),
         )
         .unwrap();
-        assert_eq!(opts.acp.map(|agent| agent.id).as_deref(), Some("cursor"));
+        assert_eq!(opts.acp.map(|a| a.id).as_deref(), Some("cursor"));
     });
 }
 
 #[test]
 fn marketplace_items_are_runtime_owned_views() {
     let test_store = TestStore::new("tcode-marketplace-view-test");
-    let store = (*test_store).clone();
-    let mut state = TestClientState::new(store);
-    *state.acp_registry = Some(
-        serde_json::from_value(serde_json::json!({
-            "agents": [
-                {
-                    "id": "first",
-                    "name": "First",
-                    "version": "1.2.3",
-                    "description": "Supported agent",
-                    "distribution": { "npx": { "package": "first-agent" } }
-                },
-                {
-                    "id": "claude-acp",
-                    "name": "Hidden",
-                    "distribution": { "npx": { "package": "hidden-agent" } }
-                },
-                {
-                    "id": "last",
-                    "name": "Last",
-                    "version": "4.5.6",
-                    "description": "Unsupported agent",
-                    "distribution": {}
-                }
-            ]
-        }))
-        .unwrap(),
-    );
+    let mut state = TestClientState::new((*test_store).clone());
+    *state.acp_registry = Some(serde_json::from_str(r#"{"agents":[{"id":"first","name":"First","version":"1.2.3","description":"Supported agent","distribution":{"npx":{"package":"first-agent"}}},{"id":"claude-acp","name":"Hidden","distribution":{"npx":{"package":"hidden-agent"}}},{"id":"last","name":"Last","version":"4.5.6","description":"Unsupported agent","distribution":{}}]}"#).unwrap());
     state.settings.acp_agents.insert(
         "first".into(),
-        InstalledAgent {
-            id: "first".into(),
-            name: "First".into(),
-            version: "1.2.3".into(),
-            icon: None,
-            launch: agent::AcpLaunch::Npx {
+        acp_agent(
+            "first",
+            "First",
+            "1.2.3",
+            agent::AcpLaunch::Npx {
                 package: "first-agent".into(),
-                args: Vec::new(),
-                env: Vec::new(),
+                args: vec![],
+                env: vec![],
             },
-            enabled: true,
-            env: Vec::new(),
-            launch_args: None,
-        },
+        ),
     );
     state.acp_installing.insert(
         "last".into(),
@@ -664,10 +611,9 @@ fn marketplace_items_are_runtime_owned_views() {
             cancelled: Default::default(),
         },
     );
-
     assert_eq!(
         state.acp_marketplace_items(),
-        vec![
+        [
             AcpMarketplaceItem {
                 id: "first".into(),
                 name: "First".into(),
@@ -675,7 +621,7 @@ fn marketplace_items_are_runtime_owned_views() {
                 description: "Supported agent".into(),
                 installed: true,
                 installing: false,
-                supported: true,
+                supported: true
             },
             AcpMarketplaceItem {
                 id: "last".into(),
@@ -684,7 +630,7 @@ fn marketplace_items_are_runtime_owned_views() {
                 description: "Unsupported agent".into(),
                 installed: false,
                 installing: true,
-                supported: false,
+                supported: false
             },
         ]
     );
@@ -698,8 +644,7 @@ fn an_unreadable_settings_file_is_never_written_over() {
     std::fs::write(&path, newer).unwrap();
     let cx = &mut TestAppContext::default();
     let state = cx.new_entity(TestClientState::new((*store).clone()));
-    assert!(state.read(|state| state.settings.profiles.is_empty()));
-
+    assert!(state.read(|s| s.settings.profiles.is_empty()));
     for (id, wrap) in [(1, true), (2, false)] {
         state.dispatch_command(
             cx,
@@ -713,9 +658,9 @@ fn an_unreadable_settings_file_is_never_written_over() {
     let refusals = cx
         .drain_outgoing()
         .into_iter()
-        .filter(|message| {
+        .filter(|m| {
             matches!(
-                message,
+                m,
                 HostMessage::Event(EventEnvelope {
                     event: ServerEvent::Runtime(RuntimeEvent::Error(
                         RuntimeError::SettingsUnreadable { .. }
@@ -726,7 +671,7 @@ fn an_unreadable_settings_file_is_never_written_over() {
         })
         .count();
     assert_eq!(refusals, 2);
-    state.update(cx, |state, _| state.close_store().unwrap());
+    state.update(cx, |s, _| s.close_store().unwrap());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
 }
 
@@ -735,15 +680,17 @@ fn a_new_profile_never_takes_over_a_directory_left_in_profile_homes() {
     let store = TestStore::new("tcode-profile-home-left");
     let left = store.root().join("profile-homes").join("work");
     let account = r#"{"oauthAccount":{"emailAddress":"work@example.com"}}"#;
-    std::fs::create_dir_all(left.join("projects/-repo")).unwrap();
-    std::fs::write(left.join(".claude.json"), account).unwrap();
-    std::fs::write(left.join("projects/-repo/session.jsonl"), "{}").unwrap();
+    write_files(
+        &left,
+        &[
+            (".claude.json", account),
+            ("projects/-repo/session.jsonl", "{}"),
+        ],
+    );
     let cx = &mut TestAppContext::default();
     let state = cx.new_entity(TestClientState::new((*store).clone()));
-
-    state.dispatch_command(
+    state.cmd_ok(
         cx,
-        1,
         Command::CreateThirdPartyProfile {
             provider: ProviderKind::ClaudeCode,
             name: "Work".into(),
@@ -753,23 +700,20 @@ fn a_new_profile_never_takes_over_a_directory_left_in_profile_homes() {
             inherit_config: false,
         },
     );
-    cx.run_until(|state| !state.settings.profiles.is_empty());
-    let (id, home) = state.read(|state| {
-        let (id, profile) = state.settings.profiles.iter().next().unwrap();
-        (id.clone(), profile.settings.home_path.clone().unwrap())
+    cx.run_until(|s| !s.settings.profiles.is_empty());
+    let (id, home) = state.read(|s| {
+        let (id, p) = s.settings.profiles.iter().next().unwrap();
+        (id.clone(), p.settings.home_path.clone().unwrap())
     });
     assert_ne!(home, left);
     assert_eq!(home, store.root().join("profile-homes").join(&id));
     assert!(home.join(".claude.json").is_file());
-
-    state.dispatch_command(cx, 2, Command::DeleteProfile { profile_id: id });
-    answered(cx, 2);
-    assert!(!home.exists());
-    assert_eq!(
-        std::fs::read_to_string(left.join(".claude.json")).unwrap(),
-        account
+    state.cmd_ok(cx, Command::DeleteProfile { profile_id: id });
+    assert!(
+        !home.exists()
+            && std::fs::read_to_string(left.join(".claude.json")).unwrap() == account
+            && left.join("projects/-repo/session.jsonl").is_file()
     );
-    assert!(left.join("projects/-repo/session.jsonl").is_file());
 }
 
 #[test]
@@ -777,79 +721,56 @@ fn deleting_a_profile_takes_its_stars_with_it() {
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("tcode-delete-profile-stars");
     let state = cx.new_entity(TestClientState::new((*store).clone()));
-    state.update(cx, |state, cx| {
-        state.settings.profiles.insert(
+    state.update(cx, |s, cx| {
+        s.settings.profiles.insert(
             "second-account".into(),
             ProviderProfile {
                 kind: ProviderKind::Codex,
                 settings: Default::default(),
             },
         );
-        for profile_id in [Some("second-account".to_owned()), None] {
-            state.toggle_favorite_model(ProviderKind::Codex, profile_id, None, "model".into(), cx);
+        for pid in [Some("second-account".to_owned()), None] {
+            s.toggle_favorite_model(ProviderKind::Codex, pid, None, "model".into(), cx);
         }
-        state.settings.acp_agents.insert(
+        s.settings.acp_agents.insert(
             "custom:alpha".into(),
-            tcode_core::acp::InstalledAcpAgent {
-                id: "custom:alpha".into(),
-                name: "Alpha".into(),
-                version: String::new(),
-                icon: None,
-                launch: agent::AcpLaunch::Custom {
+            acp_agent(
+                "custom:alpha",
+                "Alpha",
+                "",
+                agent::AcpLaunch::Custom {
                     command: "alpha".into(),
-                    args: Vec::new(),
-                    env: Vec::new(),
+                    args: vec![],
+                    env: vec![],
                 },
-                enabled: true,
-                env: Vec::new(),
-                launch_args: None,
-            },
+            ),
         );
-        state.toggle_favorite_model(
+        s.toggle_favorite_model(
             ProviderKind::Acp,
             None,
             Some("custom:alpha".into()),
             "model".into(),
             cx,
         );
-        state
-            .settings
+        s.settings
             .favorite_models
             .push(FavoriteModel::Id("older".into()));
 
-        state.delete_profile("second-account", cx).detach();
-
+        s.delete_profile("second-account", cx).detach();
         assert_eq!(
-            state.settings.favorite_models,
+            s.settings.favorite_models,
             [
-                FavoriteModel::Row {
-                    provider: ProviderKind::Codex,
-                    profile_id: None,
-                    acp_agent_id: None,
-                    model: "model".into(),
-                },
-                FavoriteModel::Row {
-                    provider: ProviderKind::Acp,
-                    profile_id: None,
-                    acp_agent_id: Some("custom:alpha".into()),
-                    model: "model".into(),
-                },
-                FavoriteModel::Id("older".into()),
+                fav_row(ProviderKind::Codex, None, None),
+                fav_row(ProviderKind::Acp, None, Some("custom:alpha")),
+                FavoriteModel::Id("older".into())
             ]
         );
-
-        state.remove_acp_agent("custom:alpha", cx);
-
+        s.remove_acp_agent("custom:alpha", cx);
         assert_eq!(
-            state.settings.favorite_models,
+            s.settings.favorite_models,
             [
-                FavoriteModel::Row {
-                    provider: ProviderKind::Codex,
-                    profile_id: None,
-                    acp_agent_id: None,
-                    model: "model".into(),
-                },
-                FavoriteModel::Id("older".into()),
+                fav_row(ProviderKind::Codex, None, None),
+                FavoriteModel::Id("older".into())
             ]
         );
     });
@@ -861,64 +782,49 @@ fn a_token_the_server_cannot_be_asked_about_is_saved_only_when_saved_anyway() {
     let store = TestStore::new("tcode-verify-host-token");
     let secrets = || -> serde_json::Value {
         std::fs::read(store.root().join("secrets.json"))
-            .map(|bytes| serde_json::from_slice(&bytes).unwrap())
+            .map(|b| serde_json::from_slice(&b).unwrap())
             .unwrap_or_default()
     };
     let state = cx.new_entity(TestClientState::new((*store).clone()));
-    state.update(cx, |state, _| {
-        state.forge = tcode_services::forge::connect(SettingsStore::new(store.root().clone()), []);
+    state.update(cx, |s, _| {
+        s.forge = tcode_services::forge::connect(SettingsStore::new(store.root().clone()), [])
     });
     let host = "127.0.0.1:1";
-    state.dispatch_command(
+    state.patch(
         cx,
-        701,
-        Command::PatchSettings {
-            patch: SettingsPatch::SourceControlHost {
-                host: host.into(),
-                kind: tcode_core::pull_request::HostKind::Gitlab,
-                enabled: Some(true),
-                account: None,
-            },
-        },
-    );
-    state.dispatch_command(
-        cx,
-        702,
-        Command::VerifyHostToken {
+        SettingsPatch::SourceControlHost {
             host: host.into(),
-            token: "unasked-token".into(),
-            email: None,
+            kind: tcode_core::pull_request::HostKind::Gitlab,
+            enabled: Some(true),
+            account: None,
         },
     );
-    let (result, _) = cx.run_until_sent(|message| match message {
-        HostMessage::Ack { id: 702, result } => Some(result.clone()),
-        _ => None,
-    });
     assert_eq!(
-        result,
-        Ok(CommandResponse::TokenCheck(
-            tcode_core::settings::TokenCheck::Unreachable { status: None }
-        ))
+        state.cmd_ok(
+            cx,
+            Command::VerifyHostToken {
+                host: host.into(),
+                token: "unasked-token".into(),
+                email: None
+            }
+        ),
+        CommandResponse::TokenCheck(tcode_core::settings::TokenCheck::Unreachable { status: None })
     );
     assert!(secrets().get("@gitlab").is_none());
-    state.dispatch_command(
+    state.cmd_ok(
         cx,
-        703,
         Command::SetHostToken {
             host: host.into(),
             token: Some("unasked-token".into()),
             email: None,
         },
     );
-    cx.run_until(|state| {
-        state
-            .settings_snapshot()
+    cx.run_until(|s| {
+        s.settings_snapshot()
             .source_control
             .status
             .get(host)
-            .is_some_and(|status| {
-                status.problem == Some(tcode_core::settings::HostProblem::Unverified)
-            })
+            .is_some_and(|st| st.problem == Some(tcode_core::settings::HostProblem::Unverified))
     });
     assert_eq!(secrets()["@gitlab"][host], "unasked-token");
 }
@@ -931,34 +837,34 @@ fn github_secret_command_persists_separately_and_settings_never_replicate_it() {
     let persisted = || -> serde_json::Value {
         serde_json::from_slice(&std::fs::read(store.root().join("secrets.json")).unwrap()).unwrap()
     };
-    let mut legacy_settings = Settings::default();
-    legacy_settings.profiles.insert(
+    let mut legacy = Settings::default();
+    legacy.profiles.insert(
         "github".into(),
         ProviderProfile {
             kind: ProviderKind::ClaudeCode,
             settings: ProviderSettings::default(),
         },
     );
-    settings_store.save(&legacy_settings).unwrap();
+    settings_store.save(&legacy).unwrap();
     std::fs::write(
         store.root().join("secrets.json"),
         r#"{"github":{"ANTHROPIC_API_KEY":"legacy-provider-secret"}}"#,
     )
     .unwrap();
     let state = cx.new_entity(TestClientState::new((*store).clone()));
-    state.update(cx, |state, _| {
-        state.forge = tcode_services::forge::connect(SettingsStore::new(store.root().clone()), []);
+    state.update(cx, |s, _| {
+        s.forge = tcode_services::forge::connect(SettingsStore::new(store.root().clone()), [])
     });
-    state.dispatch_command(
+
+    state.cmd_ok(
         cx,
-        638,
         Command::SetHostToken {
             host: "GITHUB.COM".into(),
             token: Some("github-writer-secret".into()),
             email: None,
         },
     );
-    cx.run_until(|_| persisted()["@github"]["github.com"] == "github-writer-secret");
+    assert_eq!(persisted()["@github"]["github.com"], "github-writer-secret");
     serde_json::from_value::<
         std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     >(persisted())
@@ -967,92 +873,77 @@ fn github_secret_command_persists_separately_and_settings_never_replicate_it() {
         settings_store.profile_secrets("github").unwrap()["ANTHROPIC_API_KEY"],
         "legacy-provider-secret"
     );
-    state.dispatch_command(
+
+    state.cmd_ok(
         cx,
-        642,
         Command::SetProfileSecret {
             profile_id: "github".into(),
             name: "ANTHROPIC_API_KEY".into(),
             value: Some("provider-replacement-secret".into()),
         },
     );
-    cx.run_until(|_| {
-        settings_store
-            .profile_secrets("github")
-            .unwrap()
-            .get("ANTHROPIC_API_KEY")
-            .map(String::as_str)
-            == Some("provider-replacement-secret")
-    });
+    assert_eq!(
+        settings_store.profile_secrets("github").unwrap()["ANTHROPIC_API_KEY"],
+        "provider-replacement-secret"
+    );
     assert_eq!(persisted()["@github"]["github.com"], "github-writer-secret");
-    state.dispatch_command(
+
+    state.patch(
         cx,
-        639,
-        Command::PatchSettings {
-            patch: SettingsPatch::SourceControlHost {
-                host: "github.com".into(),
-                kind: tcode_core::pull_request::HostKind::Github,
-                enabled: Some(false),
-                account: Some(Some("sample".into())),
-            },
+        SettingsPatch::SourceControlHost {
+            host: "github.com".into(),
+            kind: tcode_core::pull_request::HostKind::Github,
+            enabled: Some(false),
+            account: Some(Some("sample".into())),
         },
     );
-    state.dispatch_command(
+    state.patch(
         cx,
-        640,
-        Command::PatchSettings {
-            patch: SettingsPatch::SourceControlHost {
-                host: "git.example.com".into(),
-                kind: tcode_core::pull_request::HostKind::Github,
-                enabled: Some(true),
-                account: None,
-            },
+        SettingsPatch::SourceControlHost {
+            host: "git.example.com".into(),
+            kind: tcode_core::pull_request::HostKind::Github,
+            enabled: Some(true),
+            account: None,
         },
     );
-    cx.run_until_parked();
-    state.update(cx, |state, _| {
-        let snapshot = state.settings_snapshot();
-        assert!(!snapshot.source_control.hosts["github.com"].enabled);
-        assert_eq!(
-            snapshot.source_control.hosts["github.com"]
-                .account
-                .as_deref(),
-            Some("sample")
-        );
-        assert!(snapshot.source_control.hosts["git.example.com"].enabled);
+    state.update(cx, |s, _| {
+        let snap = s.settings_snapshot();
         assert!(
-            !serde_json::to_string(&snapshot)
+            !snap.source_control.hosts["github.com"].enabled
+                && snap.source_control.hosts["github.com"].account.as_deref() == Some("sample")
+                && snap.source_control.hosts["git.example.com"].enabled
+        );
+        assert!(
+            !serde_json::to_string(&snap)
                 .unwrap()
                 .contains("github-writer-secret")
         );
     });
-    state.dispatch_command(
+
+    state.cmd_ok(
         cx,
-        641,
         Command::SetHostToken {
             host: "github.com".into(),
             token: None,
             email: None,
         },
     );
-    cx.run_until(|_| persisted().get("@github").is_none());
+    assert!(persisted().get("@github").is_none());
     assert_eq!(
         settings_store.profile_secrets("github").unwrap()["ANTHROPIC_API_KEY"],
         "provider-replacement-secret"
     );
-    state.dispatch_command(
+    state.cmd_ok(
         cx,
-        643,
         Command::SetProfileSecret {
             profile_id: "github".into(),
             name: "ANTHROPIC_API_KEY".into(),
             value: None,
         },
     );
-    cx.run_until(|_| settings_store.profile_secrets("github").unwrap().is_empty());
-    let outgoing = cx.drain_outgoing();
+    assert!(settings_store.profile_secrets("github").unwrap().is_empty());
     assert!(
-        !serde_json::to_string(&outgoing)
+        !serde_json::to_string(&cx.drain_outgoing())
             .unwrap()
             .contains("github-writer-secret")
     );
@@ -1061,21 +952,20 @@ fn github_secret_command_persists_separately_and_settings_never_replicate_it() {
             .unwrap()
             .contains("github-writer-secret")
     );
+
     let unreadable = r#"{"version":1,"profiles":{"claude":{"KEY":"unread-secret"}}}"#;
     std::fs::write(store.root().join("secrets.json"), unreadable).unwrap();
-    state.dispatch_command(
-        cx,
-        644,
-        Command::SetHostToken {
-            host: "github.com".into(),
-            token: Some("replacement".into()),
-            email: None,
-        },
+    assert_eq!(
+        state.cmd_err_code(
+            cx,
+            Command::SetHostToken {
+                host: "github.com".into(),
+                token: Some("replacement".into()),
+                email: None
+            }
+        ),
+        "settings_write_failed"
     );
-    cx.run_until_sent(|message| {
-        matches!(message, HostMessage::Ack { id: 644, result: Err(error) } if error.code == "settings_write_failed")
-            .then_some(())
-    });
     assert_eq!(
         std::fs::read_to_string(store.root().join("secrets.json")).unwrap(),
         unreadable

@@ -511,22 +511,38 @@ impl TestEntity {
         cx.after_input(&mut state);
     }
 
+    fn send_cmd(
+        &self,
+        cx: &mut TestAppContext,
+        principal: Option<Principal>,
+        key: Option<String>,
+        command: Command,
+    ) -> Result<CommandResponse, ProtocolError> {
+        let id = cx.request_id();
+        self.deliver_as(cx, id, principal, key, ClientPayload::Command(command));
+        cx.run_until_seen(|view| view.acks.contains_key(&id));
+        cx.view.acks.remove(&id).unwrap()
+    }
+
+    fn send_query(
+        &self,
+        cx: &mut TestAppContext,
+        principal: Option<Principal>,
+        query: Query,
+    ) -> Result<QueryResponse, ProtocolError> {
+        let id = cx.request_id();
+        self.deliver_as(cx, id, principal, None, ClientPayload::Query(query));
+        cx.run_until_seen(|view| view.answers.contains_key(&id));
+        cx.view.answers.remove(&id).unwrap()
+    }
+
     pub(super) fn command_keyed(
         &self,
         cx: &mut TestAppContext,
         key: &str,
         command: Command,
     ) -> Result<CommandResponse, ProtocolError> {
-        let id = cx.request_id();
-        self.deliver_as(
-            cx,
-            id,
-            None,
-            Some(key.into()),
-            ClientPayload::Command(command),
-        );
-        cx.run_until_seen(|view| view.acks.contains_key(&id));
-        cx.view.acks.remove(&id).unwrap()
+        self.send_cmd(cx, None, Some(key.into()), command)
     }
 
     pub(super) fn command_as(
@@ -535,16 +551,7 @@ impl TestEntity {
         principal: Principal,
         command: Command,
     ) -> Result<CommandResponse, ProtocolError> {
-        let id = cx.request_id();
-        self.deliver_as(
-            cx,
-            id,
-            Some(principal),
-            None,
-            ClientPayload::Command(command),
-        );
-        cx.run_until_seen(|view| view.acks.contains_key(&id));
-        cx.view.acks.remove(&id).unwrap()
+        self.send_cmd(cx, Some(principal), None, command)
     }
 
     pub(super) fn query_as(
@@ -553,10 +560,7 @@ impl TestEntity {
         principal: Principal,
         query: Query,
     ) -> Result<QueryResponse, ProtocolError> {
-        let id = cx.request_id();
-        self.deliver_as(cx, id, Some(principal), None, ClientPayload::Query(query));
-        cx.run_until_seen(|view| view.answers.contains_key(&id));
-        cx.view.answers.remove(&id).unwrap()
+        self.send_query(cx, Some(principal), query)
     }
 
     pub(super) fn update<R>(
@@ -577,10 +581,36 @@ impl TestEntity {
         cx: &mut TestAppContext,
         command: Command,
     ) -> Result<CommandResponse, ProtocolError> {
-        let id = cx.request_id();
-        self.deliver(cx, id, ClientPayload::Command(command));
-        cx.run_until_seen(|view| view.acks.contains_key(&id));
-        cx.view.acks.remove(&id).unwrap()
+        self.send_cmd(cx, None, None, command)
+    }
+
+    pub(super) fn cmd_ok(&self, cx: &mut TestAppContext, command: Command) -> CommandResponse {
+        self.command(cx, command).unwrap()
+    }
+
+    pub(super) fn cmd_err_code(&self, cx: &mut TestAppContext, command: Command) -> String {
+        self.command(cx, command).unwrap_err().code
+    }
+
+    pub(super) fn patch(
+        &self,
+        cx: &mut TestAppContext,
+        patch: tcode_core::settings::SettingsPatch,
+    ) {
+        self.cmd_ok(cx, Command::PatchSettings { patch });
+    }
+
+    pub(super) fn control_op(
+        &self,
+        cx: &mut TestAppContext,
+        caller: &str,
+        op: control_mcp::ControlOp,
+    ) -> Result<serde_json::Value, String> {
+        let (reply, response) = smol::channel::bounded(1);
+        self.update(cx, |state, cx| {
+            state.handle_control_call(caller.into(), op, None, reply, cx)
+        });
+        cx.run_until_recv(&response)
     }
 
     pub(super) fn query(
@@ -588,10 +618,7 @@ impl TestEntity {
         cx: &mut TestAppContext,
         query: Query,
     ) -> Result<QueryResponse, ProtocolError> {
-        let id = cx.request_id();
-        self.deliver(cx, id, ClientPayload::Query(query));
-        cx.run_until_seen(|view| view.answers.contains_key(&id));
-        cx.view.answers.remove(&id).unwrap()
+        self.send_query(cx, None, query)
     }
 
     pub(super) fn subscribe(&self, cx: &mut TestAppContext, topic: Topic) {
