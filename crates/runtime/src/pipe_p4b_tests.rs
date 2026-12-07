@@ -1,5 +1,8 @@
+use super::tests::PipeHost;
 use super::*;
-use std::path::{Path, PathBuf};
+use agent::test_support::ev;
+use std::path::Path;
+use tcode_protocol::test_support::{cmd, status_topic};
 use tcode_protocol::{ExternalImportState, ExternalImportStatus, ExternalThread, SourceTool};
 use tcode_traverse::HostMux;
 
@@ -35,53 +38,24 @@ pub(crate) fn observed_events(link: &HostLink) -> async_channel::Receiver<EventE
 }
 
 #[cfg(unix)]
-pub(super) fn fixture_on(
-    clock: crate::clock::HostClock,
-) -> (SpawnedHost, HostMux, HostLink, String) {
-    let (host, mux, link, session_id, _) = fixture_in_project(clock);
-    (host, mux, link, session_id)
-}
-
-fn fixture_in_project(
-    clock: crate::clock::HostClock,
-) -> (SpawnedHost, HostMux, HostLink, String, PathBuf) {
-    fixture_with_services(HostServices {
+pub(super) fn fixture_on(clock: crate::clock::HostClock) -> (PipeHost, String) {
+    let (pipe, session_id, _) = fixture_with_services(HostServices {
         clock,
         ..HostServices::default()
-    })
+    });
+    (pipe, session_id)
 }
 
-fn fixture_with_services(
-    services: HostServices,
-) -> (SpawnedHost, HostMux, HostLink, String, PathBuf) {
-    let root = std::env::temp_dir().join(format!("tcode-p4b-{}", uuid::Uuid::new_v4()));
-    let project = root.join("project");
-    std::fs::create_dir_all(&project).unwrap();
-    let host = spawn_host(SessionStore::open_at(root).unwrap(), services).unwrap();
-    let mux = HostMux::new(host.attachments.clone(), host.from_host.clone());
-    let link = linked(&mux);
-    let CommandResponse::ProjectId(Some(project_id)) = link
-        .command_blocking(Command::CreateProject {
-            root: project.clone(),
-        })
-        .unwrap()
-    else {
-        panic!("no project");
-    };
-    let CommandResponse::SessionId(Some(session_id)) = link
-        .command_blocking(Command::StartDraft {
-            project_id,
-            cwd: project.clone(),
-        })
-        .unwrap()
-    else {
+fn fixture_with_services(services: HostServices) -> (PipeHost, String, std::path::PathBuf) {
+    let (pipe, project_id, project) = project_fixture_over("p4b", |_, _| {}, services);
+    let CommandResponse::SessionId(Some(session_id)) = pipe.cmd(Command::StartDraft {
+        project_id,
+        cwd: project.clone(),
+    }) else {
         panic!("no session");
     };
-    link.subscribe(Subscription::new(Topic::SessionStatus {
-        session_id: session_id.clone(),
-    }))
-    .unwrap();
-    (host, mux, link, session_id, project)
+    pipe.sub(status_topic(&session_id));
+    (pipe, session_id, project)
 }
 
 pub(super) fn next(
@@ -101,32 +75,21 @@ fn preview_client(link: &HostLink, name: &str, on_host: bool) -> tcode_protocol:
         client: client.clone(),
     }))
     .unwrap();
-    link.command_blocking(Command::OpenLatestSession).unwrap(); // subscription barrier
+    link.command_blocking(Command::OpenLatestSession).unwrap();
     client
 }
 
-fn preview_fixture() -> (
-    SpawnedHost,
-    HostMux,
-    HostLink,
-    String,
-    agent::McpRegistration,
-) {
+fn preview_fixture() -> (PipeHost, String, agent::McpRegistration) {
     let mut mcp = mcp_host::Host::bind().unwrap();
     let preview = preview_mcp::start(&mut mcp);
     mcp.start().unwrap();
     let provider = crate::app::scripted_provider(agent::ProviderKind::ClaudeCode);
-    let (host, mux, link, session_id, _) = fixture_with_services(HostServices {
+    let (pipe, session_id, _) = fixture_with_services(HostServices {
         preview: Some(preview),
         provider_launcher: provider.launcher.clone(),
         ..HostServices::default()
     });
-    link.command_blocking(Command::SendTurn {
-        session_id: session_id.clone(),
-        text: "check the page".into(),
-        attachment_paths: Vec::new(),
-    })
-    .unwrap();
+    pipe.cmd(cmd::send(&session_id, "check the page"));
     let options = provider.launches.recv_blocking().unwrap();
     let Ok(agent::SessionCommand::SendTurn { delivery_id, .. }) =
         crate::app::next_command_blocking(&provider.commands)
@@ -135,19 +98,17 @@ fn preview_fixture() -> (
     };
     for event in [
         agent::AgentEvent::TurnAccepted { delivery_id },
-        agent::AgentEvent::TurnStarted {
-            turn_id: "turn".into(),
-        },
+        ev::turn_started("turn"),
     ] {
         provider.events.try_send(event).unwrap();
     }
     let registration = options
         .mcp_servers
         .into_iter()
-        .find(|server| server.name == agent::McpRegistration::SERVER_NAME_PREVIEW)
+        .find(|s| s.name == agent::McpRegistration::SERVER_NAME_PREVIEW)
         .expect("the provider is given the preview tools");
     std::mem::forget(provider);
-    (host, mux, link, session_id, registration)
+    (pipe, session_id, registration)
 }
 
 struct AgentCall {
@@ -174,15 +135,13 @@ impl AgentCall {
 }
 
 fn agent_call(registration: &agent::McpRegistration, op: preview_mcp::PreviewOp) -> AgentCall {
-    let tool = match op {
-        preview_mcp::PreviewOp::Status => "preview_status",
-        preview_mcp::PreviewOp::Snapshot => "preview_snapshot",
-        preview_mcp::PreviewOp::Navigate { .. } => "preview_navigate",
+    let (tool, arguments) = match op {
+        preview_mcp::PreviewOp::Status => ("preview_status", serde_json::json!({})),
+        preview_mcp::PreviewOp::Snapshot => ("preview_snapshot", serde_json::json!({})),
+        preview_mcp::PreviewOp::Navigate { url } => {
+            ("preview_navigate", serde_json::json!({ "url": url }))
+        }
         other => panic!("no call made for {other:?}"),
-    };
-    let arguments = match op {
-        preview_mcp::PreviewOp::Navigate { url } => serde_json::json!({ "url": url }),
-        _ => serde_json::json!({}),
     };
     let (url, token) = (&registration.url, &registration.bearer_token);
     let (_, session) = crate::app::rpc(
@@ -245,12 +204,9 @@ fn show_here(
 
 fn rendering(event: &ServerEvent) -> Option<Vec<String>> {
     match event {
-        ServerEvent::PreviewRenderingReplaced(sessions) => Some(
-            sessions
-                .iter()
-                .map(|session| session.session_id.clone())
-                .collect(),
-        ),
+        ServerEvent::PreviewRenderingReplaced(sessions) => {
+            Some(sessions.iter().map(|s| s.session_id.clone()).collect())
+        }
         _ => None,
     }
 }
@@ -286,7 +242,7 @@ fn request_id(event: ServerEvent) -> u64 {
 
 #[test]
 fn an_agent_preview_request_reaches_only_the_client_rendering_its_thread() {
-    let (_host, mux, desk, session_id, preview) = preview_fixture();
+    let (pipe, session_id, preview) = preview_fixture();
     let refused = agent_call(&preview, preview_mcp::PreviewOp::Status);
     assert!(
         refused
@@ -295,12 +251,11 @@ fn an_agent_preview_request_reaches_only_the_client_rendering_its_thread() {
             .unwrap_err()
             .contains("no connected client has a preview browser")
     );
-    let laptop = linked(&mux);
-    let desk_events = observed_events(&desk);
+    let laptop = linked(&pipe.mux);
     let laptop_events = observed_events(&laptop);
-    let desk_client = preview_client(&desk, "Desk", true);
+    let desk_client = preview_client(&pipe.link, "Desk", true);
     preview_client(&laptop, "Laptop", false);
-    show_here(&desk, &session_id, &desk_client, false);
+    show_here(&pipe.link, &session_id, &desk_client, false);
 
     let answered = agent_call(
         &preview,
@@ -312,9 +267,7 @@ fn an_agent_preview_request_reaches_only_the_client_rendering_its_thread() {
         request_id,
         session_id: delivered,
         request,
-    } = next(&desk_events, |event| {
-        matches!(event, ServerEvent::PreviewRequest { .. })
-    })
+    } = pipe.next(|e| matches!(e, ServerEvent::PreviewRequest { .. }))
     else {
         unreachable!()
     };
@@ -326,89 +279,74 @@ fn an_agent_preview_request_reaches_only_the_client_rendering_its_thread() {
         }
     );
     watch_session(&laptop, &session_id);
-    let seen = next(&laptop_events, |event| {
+    let seen = next(&laptop_events, |e| {
         matches!(
-            event,
+            e,
             ServerEvent::PreviewRequest { .. } | ServerEvent::PreviewSessionReplaced(_)
         )
     });
     assert_eq!(
-        session_replaced(&seen).and_then(|session| session.renderer.clone()),
-        Some(desk_client.clone()),
+        session_replaced(&seen).and_then(|s| s.renderer.clone()),
+        Some(desk_client),
         "only the rendering client receives the request"
     );
     let json = serde_json::json!({"url":"http://host.lan:5173"});
-    answer(&desk, request_id, json.clone());
+    answer(&pipe.link, request_id, json.clone());
     assert_eq!(
         answered.recv_blocking().unwrap(),
         Ok(preview_mcp::PreviewReply::Json(json))
     );
 
-    desk.command_blocking(Command::ShutdownAllAndFlush).unwrap();
+    pipe.cmd(Command::ShutdownAllAndFlush);
 }
 
 #[test]
 fn a_preview_call_given_up_is_cancelled_on_the_rendering_client() {
-    let (_host, _mux, desk, session_id, preview) = preview_fixture();
-    let desk_events = observed_events(&desk);
-    let desk_client = preview_client(&desk, "Desk", true);
-    show_here(&desk, &session_id, &desk_client, false);
+    let (pipe, session_id, preview) = preview_fixture();
+    let desk_client = preview_client(&pipe.link, "Desk", true);
+    show_here(&pipe.link, &session_id, &desk_client, false);
 
-    let answer = agent_call(&preview, preview_mcp::PreviewOp::Status);
-    let asked = request_id(next(&desk_events, |event| {
-        matches!(event, ServerEvent::PreviewRequest { .. })
-    }));
-    answer.give_up();
+    let call = agent_call(&preview, preview_mcp::PreviewOp::Status);
+    let asked = request_id(pipe.next(|e| matches!(e, ServerEvent::PreviewRequest { .. })));
+    call.give_up();
     assert_eq!(
-        next(&desk_events, |event| {
-            matches!(event, ServerEvent::PreviewRequestCancelled { .. })
-        }),
+        pipe.next(|e| matches!(e, ServerEvent::PreviewRequestCancelled { .. })),
         ServerEvent::PreviewRequestCancelled { request_id: asked }
     );
 
-    let answer = agent_call(&preview, preview_mcp::PreviewOp::Status);
-    let asked = request_id(next(&desk_events, |event| {
-        matches!(event, ServerEvent::PreviewRequest { .. })
-    }));
-    desk.command_blocking(Command::Interrupt {
-        session_id: session_id.clone(),
-    })
-    .unwrap();
+    let call = agent_call(&preview, preview_mcp::PreviewOp::Status);
+    let asked = request_id(pipe.next(|e| matches!(e, ServerEvent::PreviewRequest { .. })));
+    pipe.cmd(Command::Interrupt { session_id });
     assert!(
-        answer.recv_blocking().unwrap().is_err(),
+        call.recv_blocking().unwrap().is_err(),
         "the harness's call ends"
     );
     assert_eq!(
-        next(&desk_events, |event| {
-            matches!(event, ServerEvent::PreviewRequestCancelled { .. })
-        }),
+        pipe.next(|e| matches!(e, ServerEvent::PreviewRequestCancelled { .. })),
         ServerEvent::PreviewRequestCancelled { request_id: asked }
     );
-
-    desk.command_blocking(Command::ShutdownAllAndFlush).unwrap();
+    pipe.cmd(Command::ShutdownAllAndFlush);
 }
 
 #[test]
 fn show_here_moves_rendering_and_the_page_with_it() {
-    let (_host, mux, desk, session_id, preview) = preview_fixture();
-    let laptop = linked(&mux);
-    let desk_events = observed_events(&desk);
+    let (pipe, session_id, preview) = preview_fixture();
+    let laptop = linked(&pipe.mux);
     let laptop_events = observed_events(&laptop);
-    let desk_client = preview_client(&desk, "Desk", true);
+    let desk_client = preview_client(&pipe.link, "Desk", true);
     let laptop_client = preview_client(&laptop, "Laptop", false);
-    show_here(&desk, &session_id, &desk_client, false);
+    show_here(&pipe.link, &session_id, &desk_client, false);
     let tab = tcode_protocol::PreviewTab {
         url: Some("http://localhost:5173/settings".into()),
         canvas: Some((390, 844)),
     };
-    desk.command_blocking(Command::ReportPreviewTabs {
+    pipe.cmd(Command::ReportPreviewTabs {
         session_id: session_id.clone(),
         client_id: desk_client.id.clone(),
         tabs: vec![tab.clone()],
-    })
-    .unwrap();
+    });
     watch_session(&laptop, &session_id);
-    let watched = next(&laptop_events, |event| session_replaced(event).is_some());
+    let watched = next(&laptop_events, |e| session_replaced(e).is_some());
     assert_eq!(
         session_replaced(&watched).unwrap().renderer,
         Some(desk_client.clone())
@@ -426,105 +364,100 @@ fn show_here_moves_rendering_and_the_page_with_it() {
         url: Some("http://localhost:5173/profile".into()),
         ..tab
     };
-    desk.command_blocking(Command::ReportPreviewTabs {
+    pipe.cmd(Command::ReportPreviewTabs {
         session_id: session_id.clone(),
         client_id: desk_client.id.clone(),
         tabs: vec![tab.clone()],
-    })
-    .unwrap();
-    let changed = next(&laptop_events, |event| session_replaced(event).is_some());
+    });
+    let changed = next(&laptop_events, |e| session_replaced(e).is_some());
     let changed = session_replaced(&changed).unwrap();
-    assert_eq!(changed.renderer, Some(desk_client.clone()));
-    assert_eq!(changed.tabs, std::slice::from_ref(&tab));
+    assert_eq!(
+        (&changed.renderer, changed.tabs.as_slice()),
+        (&Some(desk_client), std::slice::from_ref(&tab))
+    );
 
     show_here(&laptop, &session_id, &laptop_client, true);
-    let ServerEvent::PreviewRenderingReplaced(taken) = next(&laptop_events, |event| {
-        rendering(event).is_some_and(|sessions| !sessions.is_empty())
+    let ServerEvent::PreviewRenderingReplaced(taken) = next(&laptop_events, |e| {
+        rendering(e).is_some_and(|s| !s.is_empty())
     }) else {
         unreachable!()
     };
     assert_eq!(taken.len(), 1);
-    assert_eq!(taken[0].session_id, session_id);
-    assert_eq!(taken[0].tabs, [tab], "the page reopens where it was");
-    assert_eq!(taken[0].renderer, Some(laptop_client.clone()));
-    next(&desk_events, |event| {
-        rendering(event).is_some_and(|sessions| sessions.is_empty())
-    });
+    assert_eq!(
+        (&taken[0].session_id, &taken[0].tabs[..], &taken[0].renderer),
+        (&session_id, &[tab][..], &Some(laptop_client))
+    );
+    pipe.next(|e| rendering(e).is_some_and(|s| s.is_empty()));
 
     let answered = agent_call(&preview, preview_mcp::PreviewOp::Status);
-    let request_id = request_id(next(&laptop_events, |event| {
-        matches!(event, ServerEvent::PreviewRequest { .. })
+    let req = request_id(next(&laptop_events, |e| {
+        matches!(e, ServerEvent::PreviewRequest { .. })
     }));
-    answer(&laptop, request_id, serde_json::json!({}));
+    answer(&laptop, req, serde_json::json!({}));
     assert_eq!(
         answered.recv_blocking().unwrap().unwrap(),
-        preview_mcp::PreviewReply::Json(serde_json::json!({
-            "userActedSinceSnapshot": false,
-            "renderedOn": "Laptop",
-        }))
+        preview_mcp::PreviewReply::Json(
+            serde_json::json!({ "userActedSinceSnapshot": false, "renderedOn": "Laptop" })
+        )
     );
-    watch_session(&desk, &session_id);
-    let seen = next(&desk_events, |event| {
+    watch_session(&pipe.link, &session_id);
+    let seen = pipe.next(|e| {
         matches!(
-            event,
+            e,
             ServerEvent::PreviewRequest { .. } | ServerEvent::PreviewSessionReplaced(_)
         )
     });
     assert!(session_replaced(&seen).is_some());
-    desk.command_blocking(Command::ShutdownAllAndFlush).unwrap();
+    pipe.cmd(Command::ShutdownAllAndFlush);
 }
 
 #[test]
 fn an_agent_preview_nobody_renders_opens_in_the_host_window_before_a_later_device() {
-    let (_host, mux, desk, session_id, preview) = preview_fixture();
-    let phone = linked(&mux);
-    let desk_events = observed_events(&desk);
+    let (pipe, session_id, preview) = preview_fixture();
+    let phone = linked(&pipe.mux);
     let phone_events = observed_events(&phone);
-    let desk_client = preview_client(&desk, "Desk", true);
+    let desk_client = preview_client(&pipe.link, "Desk", true);
     preview_client(&phone, "Phone", false);
 
     let answered = agent_call(&preview, preview_mcp::PreviewOp::Status);
-    let request_id = request_id(next(&desk_events, |event| {
-        matches!(event, ServerEvent::PreviewRequest { .. })
-    }));
+    let req = request_id(pipe.next(|e| matches!(e, ServerEvent::PreviewRequest { .. })));
     watch_session(&phone, &session_id);
-    let seen = next(&phone_events, |event| {
+    let seen = next(&phone_events, |e| {
         matches!(
-            event,
+            e,
             ServerEvent::PreviewRequest { .. } | ServerEvent::PreviewSessionReplaced(_)
         )
     });
     assert_eq!(
-        session_replaced(&seen).and_then(|session| session.renderer.clone()),
+        session_replaced(&seen).and_then(|s| s.renderer.clone()),
         Some(desk_client),
         "the phone neither renders the thread nor receives the request"
     );
-    answer(&desk, request_id, serde_json::json!({}));
+    answer(&pipe.link, req, serde_json::json!({}));
     assert!(answered.recv_blocking().unwrap().is_ok());
-    desk.command_blocking(Command::ShutdownAllAndFlush).unwrap();
+    pipe.cmd(Command::ShutdownAllAndFlush);
 }
 
 #[test]
 fn user_input_on_the_rendering_page_reaches_the_agent_until_it_snapshots() {
-    let (_host, mux, desk, session_id, preview) = preview_fixture();
-    let laptop = linked(&mux);
-    let desk_events = observed_events(&desk);
+    let (pipe, session_id, preview) = preview_fixture();
+    let laptop = linked(&pipe.mux);
     let laptop_events = observed_events(&laptop);
-    let desk_client = preview_client(&desk, "Desk", true);
+    let desk_client = preview_client(&pipe.link, "Desk", true);
     let laptop_client = preview_client(&laptop, "Laptop", false);
-    show_here(&desk, &session_id, &desk_client, false);
+    show_here(&pipe.link, &session_id, &desk_client, false);
     watch_session(&laptop, &session_id);
+    let call_check = |op: preview_mcp::PreviewOp, reply: serde_json::Value| {
+        let answered = agent_call(&preview, op);
+        let req = request_id(pipe.next(|e| matches!(e, ServerEvent::PreviewRequest { .. })));
+        answer(&pipe.link, req, reply);
+        answered.recv_blocking().unwrap().unwrap()
+    };
     let status = |expected: bool| {
-        let answered = agent_call(&preview, preview_mcp::PreviewOp::Status);
-        let request_id = request_id(next(&desk_events, |event| {
-            matches!(event, ServerEvent::PreviewRequest { .. })
-        }));
-        answer(
-            &desk,
-            request_id,
+        let preview_mcp::PreviewReply::Json(value) = call_check(
+            preview_mcp::PreviewOp::Status,
             serde_json::json!({"url": "http://localhost:5173/"}),
-        );
-        let Ok(preview_mcp::PreviewReply::Json(value)) = answered.recv_blocking().unwrap() else {
+        ) else {
             panic!("status failed");
         };
         assert_eq!(value["userActedSinceSnapshot"], expected, "{value}");
@@ -533,41 +466,41 @@ fn user_input_on_the_rendering_page_reaches_the_agent_until_it_snapshots() {
     laptop
         .command_blocking(Command::ReportPreviewInput {
             session_id: session_id.clone(),
-            client_id: laptop_client.id.clone(),
+            client_id: laptop_client.id,
         })
         .unwrap();
     status(false);
-    desk.command_blocking(Command::ReportPreviewInput {
-        session_id: session_id.clone(),
-        client_id: desk_client.id.clone(),
-    })
-    .unwrap();
-    next(&laptop_events, |event| {
-        session_replaced(event).is_some_and(|session| session.user_acted_since_snapshot)
+    pipe.cmd(Command::ReportPreviewInput {
+        session_id,
+        client_id: desk_client.id,
+    });
+    next(&laptop_events, |e| {
+        session_replaced(e).is_some_and(|s| s.user_acted_since_snapshot)
     });
     status(true);
 
-    let snapshot = agent_call(&preview, preview_mcp::PreviewOp::Snapshot);
-    let request_id = request_id(next(&desk_events, |event| {
-        matches!(event, ServerEvent::PreviewRequest { .. })
-    }));
-    answer(&desk, request_id, serde_json::json!({"elements": []}));
-    assert!(snapshot.recv_blocking().unwrap().is_ok());
-    next(&laptop_events, |event| {
-        session_replaced(event).is_some_and(|session| !session.user_acted_since_snapshot)
+    call_check(
+        preview_mcp::PreviewOp::Snapshot,
+        serde_json::json!({"elements": []}),
+    );
+    next(&laptop_events, |e| {
+        session_replaced(e).is_some_and(|s| !s.user_acted_since_snapshot)
     });
     status(false);
-    desk.command_blocking(Command::ShutdownAllAndFlush).unwrap();
+    pipe.cmd(Command::ShutdownAllAndFlush);
 }
 
 #[test]
 fn runtime_read_budget_comes_from_the_attachment() {
-    let root = std::env::temp_dir().join(format!("tcode-policy-{}", uuid::Uuid::new_v4()));
-    let store = SessionStore::open_at(root.clone()).unwrap();
-    let path = root.join("original.bin");
+    let dir = agent::test_support::TempDir::new("policy");
+    let host = spawn_host(
+        SessionStore::open_at(dir.path().to_path_buf()).unwrap(),
+        HostServices::default(),
+    )
+    .unwrap();
+    let path = dir.path().join("original.bin");
     let bytes = b"original";
     std::fs::write(&path, bytes).unwrap();
-    let host = spawn_host(store, HostServices::default()).unwrap();
     let line = tcode_protocol::encode_line(&ClientMessage {
         id: 1,
         key: None,
@@ -598,34 +531,35 @@ fn runtime_read_budget_comes_from_the_attachment() {
                 break result;
             }
         };
-        assert_eq!(result.map_err(|error| error.code), expected);
+        assert_eq!(result.map_err(|e| e.code), expected);
     }
     host.shutdown_blocking().unwrap();
-    let _ = std::fs::remove_dir_all(root);
-}
-
-fn project_fixture() -> (SpawnedHost, HostMux, HostLink, PathBuf, String) {
-    project_fixture_over(|_, _| {})
 }
 
 fn project_fixture_over(
+    prefix: &str,
     seed: impl FnOnce(&SessionStore, &Path),
-) -> (SpawnedHost, HostMux, HostLink, PathBuf, String) {
-    let root = std::env::temp_dir().join(format!("tcode-p4b-{}", uuid::Uuid::new_v4()));
-    let project = root.join("project");
-    std::fs::create_dir_all(&project).unwrap();
-    let store = SessionStore::open_at(root.clone()).unwrap();
-    seed(&store, &root);
-    let host = spawn_host(store, HostServices::default()).unwrap();
-    let mux = HostMux::new(host.attachments.clone(), host.from_host.clone());
-    let link = linked(&mux);
-    let CommandResponse::ProjectId(Some(project_id)) = link
-        .command_blocking(Command::CreateProject { root: project })
-        .unwrap()
+    services: HostServices,
+) -> (PipeHost, String, std::path::PathBuf) {
+    let pipe = PipeHost::new(
+        prefix,
+        |store, root| {
+            std::fs::create_dir_all(root.join("project")).unwrap();
+            seed(store, root);
+        },
+        services,
+    );
+    let project = pipe.dir.path().join("project");
+    let CommandResponse::ProjectId(Some(project_id)) = pipe.cmd(cmd::create_project(&project))
     else {
         panic!("no project");
     };
-    (host, mux, link, root, project_id)
+    (pipe, project_id, project)
+}
+
+fn project_fixture() -> (PipeHost, String) {
+    let (pipe, project_id, _) = project_fixture_over("p4b", |_, _| {}, HostServices::default());
+    (pipe, project_id)
 }
 
 fn claude_thread(dir: &Path, id: &str, text: &str) -> ExternalThread {
@@ -636,22 +570,14 @@ fn claude_thread(dir: &Path, id: &str, text: &str) -> ExternalThread {
         format!(
             "{}\n{}\n",
             serde_json::json!({
-                "type": "user",
-                "message": {"role": "user", "content": text},
-                "uuid": "00000000-0000-4000-8000-000000000001",
-                "parentUuid": null,
-                "timestamp": "2026-01-02T03:04:05.006Z",
-                "cwd": "/synthetic",
-                "sessionId": id,
+                "type": "user", "message": {"role": "user", "content": text},
+                "uuid": "00000000-0000-4000-8000-000000000001", "parentUuid": null,
+                "timestamp": "2026-01-02T03:04:05.006Z", "cwd": "/synthetic", "sessionId": id,
             }),
             serde_json::json!({
-                "type": "assistant",
-                "message": {"role": "assistant", "content": [{"type": "text", "text": "acknowledged"}]},
-                "uuid": "00000000-0000-4000-8000-000000000002",
-                "parentUuid": "00000000-0000-4000-8000-000000000001",
-                "timestamp": "2026-01-02T03:04:06.006Z",
-                "cwd": "/synthetic",
-                "sessionId": id,
+                "type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "acknowledged"}]},
+                "uuid": "00000000-0000-4000-8000-000000000002", "parentUuid": "00000000-0000-4000-8000-000000000001",
+                "timestamp": "2026-01-02T03:04:06.006Z", "cwd": "/synthetic", "sessionId": id,
             }),
         ),
     )
@@ -676,17 +602,11 @@ fn import_status(event: &ServerEvent) -> Option<&ExternalImportStatus> {
 #[cfg(unix)]
 #[test]
 fn a_running_import_refuses_another_for_its_project() {
-    let (_host, _mux, link, root, project_id) = project_fixture();
-    let events = observed_events(&link);
-    link.subscribe(Subscription {
-        known_index: None,
-        after: None,
-        topic: Topic::ExternalImport {
-            project_id: project_id.clone(),
-        },
-    })
-    .unwrap();
-    let history = root.join("history");
+    let (pipe, project_id) = project_fixture();
+    pipe.sub(Topic::ExternalImport {
+        project_id: project_id.clone(),
+    });
+    let history = pipe.dir.path().join("history");
     let written = claude_thread(
         &history,
         "being-written",
@@ -698,7 +618,7 @@ fn a_running_import_refuses_another_for_its_project() {
     // SAFETY: `fifo` is a NUL-terminated path.
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
     let start = |threads| {
-        link.command_blocking(Command::StartExternalImport {
+        pipe.link.command_blocking(Command::StartExternalImport {
             project_id: project_id.clone(),
             threads,
         })
@@ -709,9 +629,9 @@ fn a_running_import_refuses_another_for_its_project() {
     );
     assert_eq!(start(Vec::new()).unwrap_err().code, "import_in_progress");
     std::fs::write(&written.file, contents).unwrap();
-    let finished = next(&events, |event| {
+    let finished = pipe.next(|e| {
         matches!(
-            import_status(event).map(|status| &status.state),
+            import_status(e).map(|s| &s.state),
             Some(ExternalImportState::Finished { .. })
         )
     });
@@ -720,47 +640,40 @@ fn a_running_import_refuses_another_for_its_project() {
         ExternalImportState::Finished {
             imported: 1,
             skipped: 0,
-            failed: Vec::new(),
+            failed: Vec::new()
         }
     );
     assert_eq!(
         start(Vec::new()).unwrap(),
         CommandResponse::ExternalImportStarted(true)
     );
-    link.command_blocking(Command::ShutdownAllAndFlush).unwrap();
+    pipe.cmd(Command::ShutdownAllAndFlush);
 }
 
 #[test]
 fn import_status_survives_clients_and_gates_new_runs_by_lifecycle() {
-    let (_host, mux, link, _root, project_id) = project_fixture();
-    let events = observed_events(&link);
-    link.subscribe(Subscription {
-        known_index: None,
-        after: None,
-        topic: Topic::ExternalImport {
-            project_id: project_id.clone(),
-        },
-    })
-    .unwrap();
+    let (pipe, project_id) = project_fixture();
+    let import_topic = Topic::ExternalImport {
+        project_id: project_id.clone(),
+    };
+    pipe.sub(import_topic.clone());
     assert!(
-        import_status(&next(&events, |event| matches!(
-            event,
-            ServerEvent::ExternalImportStatusReplaced { .. }
-        )))
+        import_status(
+            &pipe.next(|e| matches!(e, ServerEvent::ExternalImportStatusReplaced { .. }))
+        )
         .is_none()
     );
 
     assert_eq!(
-        link.command_blocking(Command::StartExternalImport {
+        pipe.cmd(Command::StartExternalImport {
             project_id: project_id.clone(),
-            threads: Vec::new(),
-        })
-        .unwrap(),
+            threads: Vec::new()
+        }),
         CommandResponse::ExternalImportStarted(true)
     );
-    let finished = next(&events, |event| {
+    let finished = pipe.next(|e| {
         matches!(
-            import_status(event).map(|status| &status.state),
+            import_status(e).map(|s| &s.state),
             Some(ExternalImportState::Finished { .. })
         )
     });
@@ -770,22 +683,15 @@ fn import_status_survives_clients_and_gates_new_runs_by_lifecycle() {
         ExternalImportState::Finished {
             imported: 0,
             skipped: 0,
-            failed: Vec::new(),
+            failed: Vec::new()
         }
     );
 
-    let late = linked(&mux);
+    let late = linked(&pipe.mux);
     let late_events = observed_events(&late);
-    late.subscribe(Subscription {
-        known_index: None,
-        after: None,
-        topic: Topic::ExternalImport {
-            project_id: project_id.clone(),
-        },
-    })
-    .unwrap();
-    let recovered = next(&late_events, |event| {
-        matches!(event, ServerEvent::ExternalImportStatusReplaced { .. })
+    late.subscribe(Subscription::new(import_topic)).unwrap();
+    let recovered = next(&late_events, |e| {
+        matches!(e, ServerEvent::ExternalImportStatusReplaced { .. })
     });
     assert_eq!(import_status(&recovered).unwrap().run_id, run_id);
     assert_eq!(
@@ -793,53 +699,54 @@ fn import_status_survives_clients_and_gates_new_runs_by_lifecycle() {
         ExternalImportState::Finished {
             imported: 0,
             skipped: 0,
-            failed: Vec::new(),
+            failed: Vec::new()
         }
     );
 
     assert_eq!(
-        link.command_blocking(Command::StartExternalImport {
+        pipe.cmd(Command::StartExternalImport {
             project_id,
-            threads: Vec::new(),
-        })
-        .unwrap(),
+            threads: Vec::new()
+        }),
         CommandResponse::ExternalImportStarted(true)
     );
     assert_eq!(
-        link.command_blocking(Command::StartExternalImport {
+        pipe.cmd(Command::StartExternalImport {
             project_id: "missing".into(),
-            threads: Vec::new(),
-        })
-        .unwrap(),
+            threads: Vec::new()
+        }),
         CommandResponse::ExternalImportStarted(false)
     );
-    link.command_blocking(Command::ShutdownAllAndFlush).unwrap();
+    pipe.cmd(Command::ShutdownAllAndFlush);
 }
 
 #[test]
 fn import_finalizes_the_index_before_finished_even_after_the_initiator_disconnects() {
-    let (_host, mux, watcher, root, project_id) = project_fixture_over(|store, root| {
-        let mut owner = tcode_core::project::SessionMeta::new(
-            agent::ProviderKind::ClaudeCode,
-            root.join("project"),
-            None,
-        );
-        owner.id = "archived-owner".into();
-        owner.archived_at = Some(1);
-        owner.worktree = Some(tcode_core::project::WorktreeInfo {
-            root_project_path: root.join("repo"),
-            base: "main".into(),
-            branch: "tcode/owner".into(),
-        });
-        store.upsert_meta(&owner).unwrap();
-    });
-    let QueryResponse::ArchivedSessions(before) =
-        smol::block_on(watcher.query(Query::ArchivedSessions)).unwrap()
+    let (pipe, project_id, _) = project_fixture_over(
+        "p4b",
+        |store, root| {
+            let mut owner = tcode_core::project::SessionMeta::new(
+                agent::ProviderKind::ClaudeCode,
+                root.join("project"),
+                None,
+            );
+            owner.id = "archived-owner".into();
+            owner.archived_at = Some(1);
+            owner.worktree = Some(tcode_core::project::WorktreeInfo {
+                root_project_path: root.join("repo"),
+                base: "main".into(),
+                branch: "tcode/owner".into(),
+            });
+            store.upsert_meta(&owner).unwrap();
+        },
+        HostServices::default(),
+    );
+    let QueryResponse::ArchivedSessions(before) = pipe.query(Query::ArchivedSessions).unwrap()
     else {
         panic!("expected archived sessions");
     };
     assert!(!before.worktree_shared.contains("archived-owner"));
-    let history = root.join("history");
+    let history = pipe.dir.path().join("history");
     let threads = vec![
         claude_thread(&history, "thread-a", "first imported conversation"),
         ExternalThread {
@@ -848,26 +755,13 @@ fn import_finalizes_the_index_before_finished_even_after_the_initiator_disconnec
         },
     ];
 
-    let events = observed_events(&watcher);
-    for topic in [
-        Topic::Index,
-        Topic::ExternalImport {
-            project_id: project_id.clone(),
-        },
-    ] {
-        watcher
-            .subscribe(Subscription {
-                known_index: None,
-                after: None,
-                topic,
-            })
-            .unwrap();
-    }
-    next(&events, |event| {
-        matches!(event, ServerEvent::ExternalImportStatusReplaced { .. })
+    pipe.sub(Topic::Index);
+    pipe.sub(Topic::ExternalImport {
+        project_id: project_id.clone(),
     });
+    pipe.next(|e| matches!(e, ServerEvent::ExternalImportStatusReplaced { .. }));
 
-    let initiator = mux.attach(
+    let initiator = pipe.mux.attach(
         tcode_protocol::Principal::Full,
         tcode_client::attachment::AttachmentPolicy::network(),
     );
@@ -902,7 +796,7 @@ fn import_finalizes_the_index_before_finished_even_after_the_initiator_disconnec
     let mut imported_ids = std::collections::HashSet::new();
     let mut profiles = std::collections::BTreeMap::new();
     loop {
-        let envelope = super::tests::next_event(&events, |_| true);
+        let envelope = super::tests::next_event(&pipe.events, |_| true);
         match &envelope.event {
             ServerEvent::IndexUpsertSession(meta)
                 if meta.project_id.as_deref() == Some(project_id.as_str()) =>
@@ -934,20 +828,16 @@ fn import_finalizes_the_index_before_finished_even_after_the_initiator_disconnec
         profiles,
         [
             (Some("claude:thread-a".to_owned()), None),
-            (Some("claude:thread-b".to_owned()), Some("work".to_owned())),
+            (Some("claude:thread-b".to_owned()), Some("work".to_owned()))
         ]
         .into()
     );
-    let QueryResponse::ArchivedSessions(after) =
-        smol::block_on(watcher.query(Query::ArchivedSessions)).unwrap()
+    let QueryResponse::ArchivedSessions(after) = pipe.query(Query::ArchivedSessions).unwrap()
     else {
         panic!("expected archived sessions");
     };
-    assert!(after.revision > before.revision);
-    assert!(after.worktree_shared.contains("archived-owner"));
-    watcher
-        .command_blocking(Command::ShutdownAllAndFlush)
-        .unwrap();
+    assert!(after.revision > before.revision && after.worktree_shared.contains("archived-owner"));
+    pipe.cmd(Command::ShutdownAllAndFlush);
 }
 
 #[test]
@@ -967,9 +857,8 @@ fn dev_server_process() {
 #[test]
 fn a_remote_client_sees_the_dev_servers_the_host_machine_runs() {
     use std::io::BufRead as _;
-    let (_host, mux, desk, session_id, project) =
-        fixture_in_project(crate::clock::HostClock::default());
-    let phone = linked(&mux);
+    let (pipe, session_id, project) = fixture_with_services(HostServices::default());
+    let phone = linked(&pipe.mux);
     let events = observed_events(&phone);
     let executable = std::env::current_exe().unwrap();
     let mut server = tcode_services::process::command(&executable)
@@ -989,16 +878,14 @@ fn a_remote_client_sees_the_dev_servers_the_host_machine_runs() {
         .find_map(|line| line.unwrap().strip_prefix("listening:")?.parse().ok())
         .unwrap();
     phone
-        .subscribe(Subscription::new(Topic::DevServers {
-            session_id: session_id.clone(),
-        }))
+        .subscribe(Subscription::new(Topic::DevServers { session_id }))
         .unwrap();
     let listed = |event: &ServerEvent| match event {
         ServerEvent::DevServersReplaced(servers) => Some(servers.clone()),
         _ => None,
     };
-    let servers = listed(&next(&events, |event| {
-        listed(event).is_some_and(|servers| servers.iter().any(|server| server.port == port))
+    let servers = listed(&next(&events, |e| {
+        listed(e).is_some_and(|s| s.iter().any(|d| d.port == port))
     }))
     .unwrap();
     let name = if cfg!(windows) {
@@ -1006,7 +893,7 @@ fn a_remote_client_sees_the_dev_servers_the_host_machine_runs() {
     } else {
         executable.file_name()
     };
-    let position = servers.iter().position(|server| server.port == port);
+    let position = servers.iter().position(|s| s.port == port);
     if !cfg!(windows) {
         assert_eq!(
             position,
@@ -1026,5 +913,5 @@ fn a_remote_client_sees_the_dev_servers_the_host_machine_runs() {
 
     drop(server.stdin.take());
     server.wait().unwrap();
-    desk.command_blocking(Command::ShutdownAllAndFlush).unwrap();
+    pipe.cmd(Command::ShutdownAllAndFlush);
 }

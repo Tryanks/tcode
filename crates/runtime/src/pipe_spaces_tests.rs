@@ -1,9 +1,11 @@
 use super::*;
-use agent::{AgentEvent, ItemContent, ProviderKind, SessionCommand, ThreadItem, TurnStatus};
+use agent::test_support::{TempDir, ev};
+use agent::{AgentEvent, ItemContent, ProviderKind, SessionCommand};
 use std::path::PathBuf;
 use tcode_core::project::{Project, SessionMeta};
 use tcode_core::session::Author;
 use tcode_core::settings::{EnvVar, ProviderProfile, ProviderSettings, Settings};
+use tcode_protocol::test_support::{cmd, session_topic, status_topic};
 use tcode_protocol::{
     AgentGrant, AgentScope, IndexSnapshot, ModelGrant, Scope, SpaceApproval, SpacePolicy,
 };
@@ -11,6 +13,7 @@ use tcode_services::settings::SettingsStore;
 use tcode_services::store::Mutation;
 
 struct SpaceHost {
+    dir: TempDir,
     host: SpawnedHost,
     store: SessionStore,
     a: Project,
@@ -22,14 +25,17 @@ struct SpaceHost {
 
 impl SpaceHost {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("tcode-spaces-{}", uuid::Uuid::new_v4()));
-        let a = Project::from_root(root.join("A"));
-        let b = Project::from_root(root.join("B"));
+        let dir = TempDir::new("spaces");
+        let root = dir.path();
+        let (a, b) = (
+            Project::from_root(root.join("A")),
+            Project::from_root(root.join("B")),
+        );
         std::fs::create_dir_all(&a.root).unwrap();
         std::fs::create_dir_all(&b.root).unwrap();
         std::fs::write(a.root.join("visible.txt"), b"A").unwrap();
         std::fs::write(b.root.join("private.txt"), b"B").unwrap();
-        let store = SessionStore::open_at(root).unwrap();
+        let store = SessionStore::open_at(root.to_path_buf()).unwrap();
         let mut mutations = vec![
             Mutation::upsert_project(a.clone()),
             Mutation::upsert_project(b.clone()),
@@ -49,19 +55,8 @@ impl SpaceHost {
             meta.resume_cursor = Some(agent::ResumeCursor(serde_json::json!({"thread_id": id})));
             mutations.push(Mutation::upsert_meta(meta));
             mutations.push(
-                Mutation::append_event(
-                    id,
-                    updated_at,
-                    &AgentEvent::ItemCompleted(ThreadItem {
-                        id: format!("user-{id}"),
-                        parent_item_id: None,
-                        content: ItemContent::UserMessage {
-                            text: "needle".into(),
-                            attachments: Vec::new(),
-                        },
-                    }),
-                )
-                .unwrap(),
+                Mutation::append_event(id, updated_at, &ev::user(&format!("user-{id}"), "needle"))
+                    .unwrap(),
             );
         }
         store.apply(&mutations).unwrap();
@@ -118,6 +113,7 @@ impl SpaceHost {
         )
         .unwrap();
         Self {
+            dir,
             host,
             store,
             a,
@@ -129,7 +125,7 @@ impl SpaceHost {
     }
 
     fn member(&self, device: &str) -> Principal {
-        self.member_under(device, 1, tcode_protocol::SpacePolicy::unrestricted())
+        self.member_under(device, 1, SpacePolicy::unrestricted())
     }
 
     fn member_under(&self, device: &str, revision: u64, policy: SpacePolicy) -> Principal {
@@ -157,12 +153,10 @@ impl SpaceHost {
             .unwrap();
         self.provider
             .events
-            .send_blocking(AgentEvent::TurnStarted {
-                turn_id: turn_id.into(),
-            })
+            .send_blocking(ev::turn_started(turn_id))
             .unwrap();
         let turn = turn_id.to_owned();
-        self.event(|event| matches!(&event.event, ServerEvent::SessionEvent(record) if matches!(&record.event, AgentEvent::TurnStarted { turn_id } if *turn_id == turn)));
+        self.event(|e| matches!(&e.event, ServerEvent::SessionEvent(r) if matches!(&r.event, AgentEvent::TurnStarted { turn_id } if *turn_id == turn)));
         text
     }
 
@@ -227,11 +221,7 @@ impl SpaceHost {
         assert!(matches!(
             self.request(
                 principal,
-                ClientPayload::Subscribe(Subscription {
-                    known_index: None,
-                    topic,
-                    after: None
-                })
+                ClientPayload::Subscribe(Subscription::new(topic))
             ),
             HostMessage::Ack { result: Ok(_), .. }
         ));
@@ -266,22 +256,18 @@ impl SpaceHost {
         drop(self.host);
         stopped.recv_blocking().unwrap();
         drop(self.store);
-        let reopened = SessionStore::open_at(root.clone()).unwrap();
+        let reopened = SessionStore::open_at(root).unwrap();
         let records = reopened.read_events("a").unwrap();
         reopened.close().unwrap();
-        let _ = std::fs::remove_dir_all(root);
+        let _ = &self.dir;
         records
     }
 }
 
 fn denied(reply: HostMessage) {
     let error = match reply {
-        HostMessage::Ack {
-            result: Err(error), ..
-        }
-        | HostMessage::QueryResult {
-            result: Err(error), ..
-        } => error,
+        HostMessage::Ack { result: Err(e), .. }
+        | HostMessage::QueryResult { result: Err(e), .. } => e,
         reply => panic!("expected refusal: {reply:?}"),
     };
     assert_eq!(error.code, "out_of_scope");
@@ -301,25 +287,27 @@ fn space_index_and_scope_project_only_the_members_projects() {
         sessions,
         summary,
     }) = host
-        .event(|event| event.topic == topic && event.request_id.is_some())
+        .event(|e| e.topic == topic && e.request_id.is_some())
         .event
     else {
         panic!("index snapshot")
     };
     assert_eq!(projects, [host.a.clone()]);
     assert_eq!(
-        sessions
-            .iter()
-            .map(|meta| meta.id.as_str())
-            .collect::<Vec<_>>(),
+        sessions.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
         ["a"]
     );
-    assert_eq!(summary.archived_counts.get(&host.a.id), Some(&1));
-    assert_eq!(summary.archived_counts.len(), 1);
+    assert_eq!(
+        (
+            summary.archived_counts.get(&host.a.id),
+            summary.archived_counts.len()
+        ),
+        (Some(&1), 1)
+    );
     assert_eq!(summary.activity.keys().collect::<Vec<_>>(), ["a"]);
 
     host.subscribe(member.clone(), Topic::Scope);
-    let scope = host.event(|event| event.topic == Topic::Scope && event.request_id.is_some());
+    let scope = host.event(|e| e.topic == Topic::Scope && e.request_id.is_some());
     let ServerEvent::ScopeSnapshot {
         scope: Scope::Space {
             projects,
@@ -334,14 +322,16 @@ fn space_index_and_scope_project_only_the_members_projects() {
     assert_eq!(projects, &[host.a.clone()]);
     let profile = providers
         .iter()
-        .find(|choice| choice.profile_id.as_deref() == Some("shared-profile"))
+        .find(|c| c.profile_id.as_deref() == Some("shared-profile"))
         .unwrap();
     assert_eq!(profile.name, "Codex (Team model)");
-    assert!(profile.models.iter().any(|model| model.id == "team-model"));
+    assert!(profile.models.iter().any(|m| m.id == "team-model"));
     let wire = serde_json::to_string(&scope).unwrap();
-    assert!(!wire.contains("private-endpoint"));
-    assert!(!wire.contains("BASE_URL"));
-    assert!(!wire.contains("secrets"));
+    assert!(
+        !wire.contains("private-endpoint")
+            && !wire.contains("BASE_URL")
+            && !wire.contains("secrets")
+    );
 
     host.events.clear();
     let mut stale = member.clone();
@@ -363,9 +353,7 @@ fn space_index_and_scope_project_only_the_members_projects() {
     }
     host.request(
         stale,
-        ClientPayload::Unsubscribe(Subscription::new(Topic::SessionStatus {
-            session_id: "b".into(),
-        })),
+        ClientPayload::Unsubscribe(Subscription::new(status_topic("b"))),
     );
     host.command(
         Principal::Full,
@@ -376,35 +364,23 @@ fn space_index_and_scope_project_only_the_members_projects() {
     );
     let extra = host.b.root.join("extra");
     std::fs::create_dir_all(&extra).unwrap();
-    host.command(Principal::Full, Command::CreateProject { root: extra });
+    host.command(Principal::Full, cmd::create_project(extra));
     host.query(Principal::Full, Query::Ping);
-    assert!(!host.events.iter().any(|event| event.topic == topic));
-    assert!(!host.events.iter().any(|event| event.topic == Topic::Scope));
+    assert!(
+        !host
+            .events
+            .iter()
+            .any(|e| e.topic == topic || e.topic == Topic::Scope)
+    );
     let b = host.draft(Principal::Full, host.b.clone(), host.b.root.clone());
-    host.command(
-        Principal::Full,
-        Command::ScheduleTurn {
-            session_id: b,
-            text: "later B".into(),
-            attachment_paths: Vec::new(),
-            due: tcode_protocol::TurnDue::AtUnixSecs(u64::from(u32::MAX)),
-        },
-    );
+    let far_future = tcode_protocol::TurnDue::AtUnixSecs(u64::from(u32::MAX));
+    host.command(Principal::Full, cmd::schedule(&b, "later B", far_future));
     host.query(member.clone(), Query::Ping);
-    assert!(!host.events.iter().any(|event| event.topic == topic));
+    assert!(!host.events.iter().any(|e| e.topic == topic));
     let a = host.draft(member.clone(), host.a.clone(), host.a.root.clone());
-    host.command(
-        member,
-        Command::ScheduleTurn {
-            session_id: a.clone(),
-            text: "later A".into(),
-            attachment_paths: Vec::new(),
-            due: tcode_protocol::TurnDue::AtUnixSecs(u64::from(u32::MAX)),
-        },
-    );
-    let added = host.event(|event| {
-        event.topic == topic
-            && matches!(&event.event, ServerEvent::IndexUpsertSession(meta) if meta.id == a)
+    host.command(member, cmd::schedule(&a, "later A", far_future));
+    let added = host.event(|e| {
+        e.topic == topic && matches!(&e.event, ServerEvent::IndexUpsertSession(m) if m.id == a)
     });
     assert!(added.request_id.is_none());
     host.query(Principal::Full, Query::Ping);
@@ -416,7 +392,7 @@ fn space_index_and_scope_project_only_the_members_projects() {
         },
     );
     host.query(Principal::Full, Query::Ping);
-    assert!(!host.events.iter().any(|event| event.topic == topic));
+    assert!(!host.events.iter().any(|e| e.topic == topic));
     let mut revision = summary.archived_revision;
     for (command, count) in [
         (
@@ -441,7 +417,12 @@ fn space_index_and_scope_project_only_the_members_projects() {
         host.events.clear();
         host.command(Principal::Full, command);
         let project_id = host.a.id.clone();
-        let ServerEvent::IndexSummaryReplaced(summary) = host.event(|event| event.topic == topic && matches!(&event.event, ServerEvent::IndexSummaryReplaced(summary) if summary.archived_counts.get(&project_id) == Some(&count))).event else { panic!("space archive summary") };
+        let ServerEvent::IndexSummaryReplaced(summary) = host
+            .event(|e| e.topic == topic && matches!(&e.event, ServerEvent::IndexSummaryReplaced(s) if s.archived_counts.get(&project_id) == Some(&count)))
+            .event
+        else {
+            panic!("space archive summary")
+        };
         assert!(summary.archived_revision > revision);
         revision = summary.archived_revision;
         let QueryResponse::ArchivedSessions(archive) =
@@ -457,13 +438,12 @@ fn space_index_and_scope_project_only_the_members_projects() {
     );
     host.subscribe(host.member("one"), topic.clone());
     let ServerEvent::IndexSnapshot(index) = host
-        .event(|event| event.topic == topic && event.request_id.is_some())
+        .event(|e| e.topic == topic && e.request_id.is_some())
         .event
     else {
         panic!("reconnected index")
     };
-    assert!(index.summary.archived_revision >= revision);
-    assert_eq!(index.projects, [host.a.clone()]);
+    assert!(index.summary.archived_revision >= revision && index.projects == [host.a.clone()]);
     host.finish();
 }
 
@@ -528,38 +508,24 @@ fn space_refuses_foreign_sessions_paths_terminals_and_host_subscriptions() {
         Topic::SpaceIndex {
             space_id: "other".into(),
         },
-        Topic::SessionEvents {
-            session_id: "b".into(),
-        },
-        Topic::SessionStatus {
-            session_id: "b".into(),
-        },
+        session_topic("b"),
+        status_topic("b"),
         Topic::SessionPlan {
             session_id: "b".into(),
         },
         Topic::GitStatus {
             session_id: "b".into(),
         },
-        Topic::SessionEvents {
-            session_id: "unknown".into(),
-        },
+        session_topic("unknown"),
     ] {
         denied(host.request(
             member.clone(),
-            ClientPayload::Subscribe(Subscription {
-                known_index: None,
-                topic,
-                after: None,
-            }),
+            ClientPayload::Subscribe(Subscription::new(topic)),
         ));
     }
     denied(host.request(
         member.clone(),
-        ClientPayload::Command(Command::SendTurn {
-            session_id: "b".into(),
-            text: "forged".into(),
-            attachment_paths: Vec::new(),
-        }),
+        ClientPayload::Command(cmd::send("b", "forged")),
     ));
     denied(host.request(
         member.clone(),
@@ -596,12 +562,7 @@ fn space_refuses_foreign_sessions_paths_terminals_and_host_subscriptions() {
         ),
         QueryResponse::FileBytes(b"A".to_vec())
     );
-    host.subscribe(
-        member.clone(),
-        Topic::SessionStatus {
-            session_id: "a".into(),
-        },
-    );
+    host.subscribe(member.clone(), status_topic("a"));
     denied(host.request(
         member.clone(),
         ClientPayload::Command(Command::SendTurn {
@@ -625,7 +586,10 @@ fn space_refuses_foreign_sessions_paths_terminals_and_host_subscriptions() {
         }),
     ));
     let ServerEvent::SessionStatusReplaced(status) = host
-        .event(|event| matches!(&event.event, ServerEvent::SessionStatusReplaced(status) if status.session_id == "a") && event.request_id.is_some())
+        .event(|e| {
+            matches!(&e.event, ServerEvent::SessionStatusReplaced(s) if s.session_id == "a")
+                && e.request_id.is_some()
+        })
         .event
     else {
         panic!("session status")
@@ -646,7 +610,7 @@ fn space_refuses_foreign_sessions_paths_terminals_and_host_subscriptions() {
             Command::SendTurn {
                 session_id: "a".into(),
                 text: "attachment".into(),
-                attachment_paths: vec![path],
+                attachment_paths: vec![path]
             },
         ),
         CommandResponse::Unit
@@ -666,20 +630,17 @@ fn space_refuses_foreign_sessions_paths_terminals_and_host_subscriptions() {
             }),
         ));
     }
-    host.subscribe(
-        Principal::Full,
-        Topic::SessionStatus {
-            session_id: "b".into(),
-        },
-    );
+    host.subscribe(Principal::Full, status_topic("b"));
     host.command(
         Principal::Full,
         Command::NewTerminal {
             session_id: "b".into(),
         },
     );
-    let status = host.event(|event| matches!(&event.event, ServerEvent::SessionStatusReplaced(status) if status.session_id == "b" && !status.terminals.is_empty()));
-    let ServerEvent::SessionStatusReplaced(status) = status.event else {
+    let ServerEvent::SessionStatusReplaced(status) = host
+        .event(|e| matches!(&e.event, ServerEvent::SessionStatusReplaced(s) if s.session_id == "b" && !s.terminals.is_empty()))
+        .event
+    else {
         unreachable!()
     };
     let terminal_id = status.terminals[0].id;
@@ -707,32 +668,27 @@ fn space_refuses_foreign_sessions_paths_terminals_and_host_subscriptions() {
 #[test]
 fn space_drafts_are_bound_to_workspace_and_device_and_search_filters_before_limit() {
     let mut host = SpaceHost::new();
-    let one = host.member("one");
-    let two = host.member("two");
+    let (one, two) = (host.member("one"), host.member("two"));
     let mut both = one.clone();
     if let Principal::Space { project_ids, .. } = &mut both {
         project_ids.push(host.b.id.clone());
     }
-    denied(host.request(
-        both,
-        ClientPayload::Command(Command::StartDraft {
-            project_id: host.a.id.clone(),
-            cwd: host.b.root.clone(),
-        }),
-    ));
-    denied(host.request(
-        one.clone(),
-        ClientPayload::Command(Command::StartDraft {
-            project_id: host.a.id.clone(),
-            cwd: host.b.root.clone(),
-        }),
-    ));
+    for p in [both, one.clone()] {
+        denied(host.request(
+            p,
+            ClientPayload::Command(Command::StartDraft {
+                project_id: host.a.id.clone(),
+                cwd: host.b.root.clone(),
+            }),
+        ));
+    }
     let a = host.draft(one.clone(), host.a.clone(), host.a.root.clone());
-    let repeated = host.draft(one.clone(), host.a.clone(), host.a.root.clone());
-    let b = host.draft(two, host.a.clone(), host.a.root.clone());
-    assert_eq!(a, repeated);
-    assert_ne!(a, b);
-    host.subscribe(one.clone(), Topic::SessionStatus { session_id: a });
+    assert_eq!(
+        host.draft(one.clone(), host.a.clone(), host.a.root.clone()),
+        a
+    );
+    assert_ne!(host.draft(two, host.a.clone(), host.a.root.clone()), a);
+    host.subscribe(one.clone(), status_topic(&a));
     let QueryResponse::SessionContentHits(owner_hits) = host.query(
         Principal::Full,
         Query::SearchSessionContent {
@@ -752,8 +708,10 @@ fn space_drafts_are_bound_to_workspace_and_device_and_search_filters_before_limi
     ) else {
         panic!("space search")
     };
-    assert_eq!(hits.hits.len(), 1);
-    assert_eq!(hits.hits[0].session_id, "a");
+    assert_eq!(
+        (hits.hits.len(), hits.hits[0].session_id.as_str()),
+        (1, "a")
+    );
     let QueryResponse::ArchivedSessions(archived) =
         host.query(one.clone(), Query::ArchivedSessions)
     else {
@@ -763,7 +721,7 @@ fn space_drafts_are_bound_to_workspace_and_device_and_search_filters_before_limi
         archived
             .sessions
             .iter()
-            .map(|meta| meta.id.as_str())
+            .map(|m| m.id.as_str())
             .collect::<Vec<_>>(),
         ["archived-a"]
     );
@@ -776,83 +734,35 @@ fn space_drafts_are_bound_to_workspace_and_device_and_search_filters_before_limi
     ) else {
         panic!("fork response")
     };
-    host.subscribe(
-        one.clone(),
-        Topic::SessionStatus {
-            session_id: fork.clone(),
-        },
-    );
-    host.subscribe(
-        one.clone(),
-        Topic::SessionEvents {
-            session_id: fork.clone(),
-        },
-    );
-    host.event(|event| {
-        event.request_id.is_some()
-            && matches!(&event.topic, Topic::SessionStatus { session_id } if session_id == &fork)
-    });
-    let ServerEvent::SessionSnapshot { records, .. } = host.event(|event| {
-        event.request_id.is_some()
-            && matches!(&event.topic, Topic::SessionEvents { session_id } if session_id == &fork)
-    }).event else { panic!("fork history snapshot") };
-    assert!(records.iter().any(|record| matches!(&record.event,
-        AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::UserMessage { text, .. }, .. }) if text == "needle")));
+    host.subscribe(one.clone(), status_topic(&fork));
+    host.subscribe(one, session_topic(&fork));
+    host.event(|e| e.request_id.is_some() && e.topic == status_topic(&fork));
+    let ServerEvent::SessionSnapshot { records, .. } = host
+        .event(|e| e.request_id.is_some() && e.topic == session_topic(&fork))
+        .event
+    else {
+        panic!("fork history snapshot")
+    };
+    assert!(records.iter().any(|r| matches!(&r.event, AgentEvent::ItemCompleted(agent::ThreadItem { content: ItemContent::UserMessage { text, .. }, .. }) if text == "needle")));
     host.finish();
 }
 
 #[test]
 fn space_turns_keep_the_sending_author_through_provider_delivery_and_queueing() {
     let mut host = SpaceHost::new();
-    host.subscribe(
-        Principal::Full,
-        Topic::SessionEvents {
-            session_id: "a".into(),
-        },
-    );
-    host.subscribe(
-        Principal::Full,
-        Topic::SessionStatus {
-            session_id: "a".into(),
-        },
-    );
+    host.subscribe(Principal::Full, session_topic("a"));
+    host.subscribe(Principal::Full, status_topic("a"));
     for (device, text) in [("one", "first"), ("two", "queued")] {
         let member = host.member(device);
-        host.command(
-            member,
-            Command::SendTurn {
-                session_id: "a".into(),
-                text: text.into(),
-                attachment_paths: Vec::new(),
-            },
-        );
+        host.command(member, cmd::send("a", text));
         if text == "first" {
-            let SessionCommand::SendTurn { delivery_id, .. } =
-                crate::app::next_command_blocking(&host.provider.commands).unwrap()
-            else {
-                panic!("send command")
-            };
-            host.provider
-                .events
-                .send_blocking(AgentEvent::TurnAccepted { delivery_id })
-                .unwrap();
-            host.provider
-                .events
-                .send_blocking(AgentEvent::TurnStarted {
-                    turn_id: "first".into(),
-                })
-                .unwrap();
-            host.event(|event| matches!(&event.event, ServerEvent::SessionEvent(record) if matches!(&record.event, AgentEvent::TurnStarted { turn_id } if turn_id == "first")));
+            host.start_next_turn("first");
         }
     }
     host.query(Principal::Full, Query::Ping);
     host.provider
         .events
-        .send_blocking(AgentEvent::TurnCompleted {
-            turn_id: "first".into(),
-            status: TurnStatus::Completed,
-            usage: None,
-        })
+        .send_blocking(ev::turn_done("first"))
         .unwrap();
     let SessionCommand::SendTurn { delivery_id, .. } =
         crate::app::next_command_blocking(&host.provider.commands).unwrap()
@@ -863,10 +773,10 @@ fn space_turns_keep_the_sending_author_through_provider_delivery_and_queueing() 
         .events
         .send_blocking(AgentEvent::TurnAccepted { delivery_id })
         .unwrap();
-    host.event(|event| matches!(&event.event, ServerEvent::SessionEvent(record) if matches!(&record.event, AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::UserMessage { text, .. }, .. }) if text == "queued")));
+    host.event(|e| matches!(&e.event, ServerEvent::SessionEvent(r) if matches!(&r.event, AgentEvent::ItemCompleted(agent::ThreadItem { content: ItemContent::UserMessage { text, .. }, .. }) if text == "queued")));
     let records = host.finish();
     for (text, device) in [("first", "one"), ("queued", "two")] {
-        let record = records.iter().find(|record| matches!(&record.event, AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::UserMessage { text: actual, .. }, .. }) if actual == text)).unwrap();
+        let record = records.iter().find(|r| matches!(&r.event, AgentEvent::ItemCompleted(agent::ThreadItem { content: ItemContent::UserMessage { text: actual, .. }, .. }) if actual == text)).unwrap();
         assert_eq!(
             record.author,
             Some(Author {
@@ -889,12 +799,7 @@ fn refused_by_policy(reply: HostMessage) {
 #[test]
 fn space_policy_refuses_what_it_withholds() {
     let mut host = SpaceHost::new();
-    host.subscribe(
-        Principal::Full,
-        Topic::SessionEvents {
-            session_id: "a".into(),
-        },
-    );
+    host.subscribe(Principal::Full, session_topic("a"));
     let policy = SpacePolicy {
         agents: AgentScope::Only(vec![
             AgentGrant {
@@ -912,17 +817,9 @@ fn space_policy_refuses_what_it_withholds() {
         ..SpacePolicy::new_space()
     };
     let member = host.member_under("one", 1, policy);
-    let model = |provider, model: &str, profile: Option<&str>| Command::SetActiveModel {
-        session_id: "a".into(),
-        provider,
-        model: Some(model.into()),
-        profile_id: profile.map(Into::into),
-    };
-    let permission = |value: &str| Command::SetActiveOption {
-        session_id: "a".into(),
-        id: "permissions".into(),
-        value: Some(value.into()),
-    };
+    let model =
+        |provider, m: &str, profile: Option<&str>| cmd::set_model("a", provider, Some(m), profile);
+    let permission = |value: &str| cmd::set_option("a", "permissions", Some(value.into()));
     for refused in [
         model(ProviderKind::Codex, "other-model", Some("shared-profile")),
         model(ProviderKind::ClaudeCode, "sonnet", None),
@@ -948,15 +845,13 @@ fn space_policy_refuses_what_it_withholds() {
     for model in ["other-model", "team-model"] {
         host.command(
             Principal::Full,
-            Command::PatchSettings {
-                patch: tcode_core::settings::SettingsPatch::TitleGeneration(Some(
-                    tcode_core::settings::TitleGenerationSettings {
-                        provider: ProviderKind::Codex,
-                        model: model.into(),
-                        profile_id: Some("shared-profile".into()),
-                    },
-                )),
-            },
+            cmd::patch(tcode_core::settings::SettingsPatch::TitleGeneration(Some(
+                tcode_core::settings::TitleGenerationSettings {
+                    provider: ProviderKind::Codex,
+                    model: model.into(),
+                    profile_id: Some("shared-profile".into()),
+                },
+            ))),
         );
         let title = Command::RegenerateSessionTitle {
             session_id: "a".into(),
@@ -968,65 +863,42 @@ fn space_policy_refuses_what_it_withholds() {
         }
     }
     host.command(Principal::Full, permission("full_access"));
-    refused_by_policy(host.request(
-        member,
-        ClientPayload::Command(Command::SendTurn {
-            session_id: "a".into(),
-            text: "hello".into(),
-            attachment_paths: Vec::new(),
-        }),
-    ));
+    refused_by_policy(host.request(member, ClientPayload::Command(cmd::send("a", "hello"))));
     host.finish();
 }
 
 #[test]
 fn a_queued_message_waits_for_its_space_to_allow_the_thread() {
     let mut host = SpaceHost::new();
-    host.subscribe(
-        Principal::Full,
-        Topic::SessionEvents {
-            session_id: "a".into(),
-        },
-    );
-    host.subscribe(
-        Principal::Full,
-        Topic::SessionStatus {
-            session_id: "a".into(),
-        },
-    );
+    host.subscribe(Principal::Full, session_topic("a"));
+    host.subscribe(Principal::Full, status_topic("a"));
     let open = SpacePolicy::unrestricted();
     let reviewed = SpacePolicy {
         approval: SpaceApproval::ReviewedOnly,
         ..SpacePolicy::unrestricted()
     };
-    let send = |text: &str| Command::SendTurn {
-        session_id: "a".into(),
-        text: text.into(),
-        attachment_paths: Vec::new(),
-    };
-    host.command(host.member_under("one", 1, open.clone()), send("first"));
+    host.command(
+        host.member_under("one", 1, open.clone()),
+        cmd::send("a", "first"),
+    );
     assert_eq!(host.start_next_turn("first"), "first");
-    host.command(host.member_under("two", 1, open.clone()), send("queued"));
+    host.command(
+        host.member_under("two", 1, open.clone()),
+        cmd::send("a", "queued"),
+    );
     host.query(host.member_under("three", 2, reviewed.clone()), Query::Ping);
     host.provider
         .events
-        .send_blocking(AgentEvent::TurnCompleted {
-            turn_id: "first".into(),
-            status: TurnStatus::Completed,
-            usage: None,
-        })
+        .send_blocking(ev::turn_done("first"))
         .unwrap();
-    let held = host.event(|event| {
-        matches!(&event.event, ServerEvent::SessionStatusReplaced(status)
-            if status.running_turn.is_none()
-                && status.queued_messages.len() == 1
-                && status.queued_messages[0].space_held)
-    });
-    let ServerEvent::SessionStatusReplaced(status) = held.event else {
+    let ServerEvent::SessionStatusReplaced(status) = host
+        .event(|e| matches!(&e.event, ServerEvent::SessionStatusReplaced(s) if s.running_turn.is_none() && s.queued_messages.len() == 1 && s.queued_messages[0].space_held))
+        .event
+    else {
         unreachable!()
     };
     refused_by_policy(host.request(
-        host.member_under("two", 2, reviewed.clone()),
+        host.member_under("two", 2, reviewed),
         ClientPayload::Command(Command::SteerQueued {
             session_id: "a".into(),
             id: status.queued_messages[0].id,
@@ -1034,7 +906,7 @@ fn a_queued_message_waits_for_its_space_to_allow_the_thread() {
     ));
     assert!(
         !std::iter::from_fn(|| host.provider.commands.try_recv().ok())
-            .any(|command| matches!(command, SessionCommand::SendTurn { .. })),
+            .any(|c| matches!(c, SessionCommand::SendTurn { .. })),
         "a held message must not be sent"
     );
     host.query(host.member_under("three", 3, open), Query::Ping);
@@ -1050,12 +922,7 @@ fn a_queued_message_waits_for_its_space_to_allow_the_thread() {
 #[test]
 fn a_reviewed_only_space_declines_what_its_members_turns_ask() {
     let mut host = SpaceHost::new();
-    host.subscribe(
-        Principal::Full,
-        Topic::SessionEvents {
-            session_id: "a".into(),
-        },
-    );
+    host.subscribe(Principal::Full, session_topic("a"));
     let member = host.member_under(
         "one",
         1,
@@ -1066,20 +933,9 @@ fn a_reviewed_only_space_declines_what_its_members_turns_ask() {
     );
     host.command(
         member.clone(),
-        Command::SetActiveOption {
-            session_id: "a".into(),
-            id: "permissions".into(),
-            value: Some("auto_review".into()),
-        },
+        cmd::set_option("a", "permissions", Some("auto_review".into())),
     );
-    host.command(
-        member,
-        Command::SendTurn {
-            session_id: "a".into(),
-            text: "go".into(),
-            attachment_paths: Vec::new(),
-        },
-    );
+    host.command(member, cmd::send("a", "go"));
     host.start_next_turn("turn");
     let request = |id: &str, kind| {
         AgentEvent::ApprovalRequested(agent::ApprovalRequest {
@@ -1124,8 +980,7 @@ fn a_reviewed_only_space_declines_what_its_members_turns_ask() {
     }
     let answer = crate::app::next_command_blocking(&host.provider.commands).unwrap();
     assert!(
-        matches!(&answer, SessionCommand::RespondApproval { request_id, decision: agent::ApprovalDecision::Option(option) }
-            if request_id == "command" && option == "deny"),
+        matches!(&answer, SessionCommand::RespondApproval { request_id, decision: agent::ApprovalDecision::Option(o) } if request_id == "command" && o == "deny"),
         "{answer:?}"
     );
     host.finish();
@@ -1148,16 +1003,8 @@ fn a_members_draft_starts_on_what_the_space_allows() {
         },
     );
     let project = host.a.clone();
-    let root = project.root.clone();
-    let draft = host.draft(member.clone(), project, root);
-    host.command(
-        member,
-        Command::SendTurn {
-            session_id: draft,
-            text: "hello".into(),
-            attachment_paths: Vec::new(),
-        },
-    );
+    let draft = host.draft(member.clone(), project.clone(), project.root);
+    host.command(member, cmd::send(&draft, "hello"));
     host.finish();
 }
 
@@ -1171,34 +1018,19 @@ fn unavailable_accounts_refuse_input_and_retain_pending_turns() {
     ] {
         for running in [false, true] {
             let mut host = SpaceHost::new();
-            host.subscribe(
-                Principal::Full,
-                Topic::SessionEvents {
-                    session_id: "a".into(),
-                },
-            );
-            host.subscribe(
-                Principal::Full,
-                Topic::SessionStatus {
-                    session_id: "a".into(),
-                },
-            );
+            host.subscribe(Principal::Full, session_topic("a"));
+            host.subscribe(Principal::Full, status_topic("a"));
             if profile_id == "shared-profile" {
                 host.command(
                     Principal::Full,
-                    Command::SetActiveModel {
-                        session_id: "a".into(),
-                        provider: ProviderKind::Codex,
-                        profile_id: Some(profile_id.into()),
-                        model: Some("team-model".into()),
-                    },
+                    cmd::set_model(
+                        "a",
+                        ProviderKind::Codex,
+                        Some("team-model"),
+                        Some(profile_id),
+                    ),
                 );
             }
-            let send = |text: &str| Command::SendTurn {
-                session_id: "a".into(),
-                text: text.into(),
-                attachment_paths: Vec::new(),
-            };
             let toggle = |enabled| Command::UpdateProfileSettings {
                 profile_id: profile_id.into(),
                 patch: if running {
@@ -1208,9 +1040,9 @@ fn unavailable_accounts_refuse_input_and_retain_pending_turns() {
                 },
             };
             if running {
-                host.command(Principal::Full, send("first"));
+                host.command(Principal::Full, cmd::send("a", "first"));
                 assert_eq!(host.start_next_turn("first"), "first");
-                host.command(Principal::Full, send("queued"));
+                host.command(Principal::Full, cmd::send("a", "queued"));
             }
             host.command(
                 Principal::Full,
@@ -1227,18 +1059,10 @@ fn unavailable_accounts_refuse_input_and_retain_pending_turns() {
             } else {
                 "provider_disabled"
             };
-            for command in [
-                send("refused"),
-                Command::Steer {
-                    session_id: "a".into(),
-                    text: "refused steer".into(),
-                    attachment_paths: Vec::new(),
-                },
-            ] {
+            for command in [cmd::send("a", "refused"), cmd::steer("a", "refused steer")] {
                 let refused = host.request(Principal::Full, ClientPayload::Command(command));
                 assert!(
-                    matches!(refused, HostMessage::Ack { result: Err(ref error), .. }
-                    if error.code == expected),
+                    matches!(refused, HostMessage::Ack { result: Err(ref e), .. } if e.code == expected),
                     "{refused:?}"
                 );
             }
@@ -1255,20 +1079,13 @@ fn unavailable_accounts_refuse_input_and_retain_pending_turns() {
                 ));
                 host.provider
                     .events
-                    .send_blocking(AgentEvent::TurnCompleted {
-                        turn_id: "first".into(),
-                        status: TurnStatus::Completed,
-                        usage: None,
-                    })
+                    .send_blocking(ev::turn_done("first"))
                     .unwrap();
-                host.event(|event| {
-                    matches!(&event.event, ServerEvent::SessionStatusReplaced(status)
-                    if status.running_turn.is_none() && status.queued_messages.len() == 1)
-                });
+                host.event(|e| matches!(&e.event, ServerEvent::SessionStatusReplaced(s) if s.running_turn.is_none() && s.queued_messages.len() == 1));
                 assert!(
                     !std::iter::from_fn(|| host.provider.commands.try_recv().ok()).any(
-                        |command| matches!(
-                            command,
+                        |c| matches!(
+                            c,
                             SessionCommand::SendTurn { .. } | SessionCommand::Steer { .. }
                         )
                     )
@@ -1277,7 +1094,7 @@ fn unavailable_accounts_refuse_input_and_retain_pending_turns() {
             if !deleted {
                 host.command(Principal::Full, toggle(true));
                 if !running {
-                    host.command(Principal::Full, send("resumed"));
+                    host.command(Principal::Full, cmd::send("a", "resumed"));
                 }
                 assert_eq!(
                     host.start_next_turn("resumed"),

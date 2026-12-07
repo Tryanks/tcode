@@ -1,62 +1,61 @@
+use super::tests::PipeHost;
 use super::*;
 use agent::ProviderKind;
 use std::path::PathBuf;
 use tcode_core::project::{IndexFile, Project, SessionMeta, WorktreeInfo};
+use tcode_protocol::test_support::cmd;
 use tcode_services::store::Mutation;
 
 struct Fixture {
-    host: SpawnedHost,
-    link: HostLink,
-    events: async_channel::Receiver<EventEnvelope>,
-    temp: PathBuf,
+    pipe: PipeHost,
     project: Project,
 }
 
 fn fixture() -> Fixture {
-    let temp = std::env::temp_dir().join(format!("tcode-project-root-{}", uuid::Uuid::new_v4()));
-    let project = Project::from_root(temp.join("old"));
-    std::fs::create_dir_all(project.root.join("src")).unwrap();
-    std::fs::write(project.root.join("src/main.rs"), "fn main() {}\n").unwrap();
-    std::fs::create_dir_all(temp.join("worktrees/wt")).unwrap();
-    let store = SessionStore::open_at(temp.join("data")).unwrap();
-    let mut mutations = vec![Mutation::upsert_project(project.clone())];
-    for (id, cwd, worktree) in [
-        ("root", project.root.clone(), None),
-        ("sub", project.root.join("src"), None),
-        (
-            "wt",
-            temp.join("worktrees/wt"),
-            Some(WorktreeInfo {
-                root_project_path: project.root.clone(),
-                base: "main".into(),
-                branch: "tcode/wt".into(),
-            }),
-        ),
-    ] {
-        let mut meta = SessionMeta::new(ProviderKind::Codex, cwd, None);
-        meta.id = id.into();
-        meta.title = id.into();
-        meta.project_id = Some(project.id.clone());
-        meta.worktree = worktree;
-        meta.resume_cursor = Some(agent::ResumeCursor(serde_json::json!({"thread_id": id})));
-        mutations.push(Mutation::upsert_meta(meta));
-    }
-    store.apply(&mutations).unwrap();
-    let host = spawn_host(store.clone(), HostServices::default()).unwrap();
-    let link = host.link();
-    let events = super::p4b_tests::observed_events(&link);
-    link.subscribe(Subscription::new(Topic::Index)).unwrap();
-    Fixture {
-        host,
-        link,
-        events,
-        temp,
-        project,
-    }
+    let mut project = None;
+    let pipe = PipeHost::new(
+        "project-root",
+        |store, root| {
+            let p = Project::from_root(root.join("old"));
+            let mut mutations = vec![Mutation::upsert_project(p.clone())];
+            std::fs::create_dir_all(root.join("old/src")).unwrap();
+            std::fs::write(root.join("old/src/main.rs"), "fn main() {}\n").unwrap();
+            std::fs::create_dir_all(root.join("worktrees/wt")).unwrap();
+            for (id, cwd, worktree) in [
+                ("root", root.join("old"), None),
+                ("sub", root.join("old/src"), None),
+                (
+                    "wt",
+                    root.join("worktrees/wt"),
+                    Some(WorktreeInfo {
+                        root_project_path: root.join("old"),
+                        base: "main".into(),
+                        branch: "tcode/wt".into(),
+                    }),
+                ),
+            ] {
+                let mut meta = SessionMeta::new(ProviderKind::Codex, cwd, None);
+                meta.id = id.into();
+                meta.title = id.into();
+                meta.project_id = Some(p.id.clone());
+                meta.worktree = worktree;
+                meta.resume_cursor =
+                    Some(agent::ResumeCursor(serde_json::json!({"thread_id": id})));
+                mutations.push(Mutation::upsert_meta(meta));
+            }
+            store.apply(&mutations).unwrap();
+            project = Some(p);
+        },
+        HostServices::default(),
+    );
+    let project = project.unwrap();
+    pipe.sub(Topic::Index);
+    Fixture { pipe, project }
 }
 
 fn set_root(fixture: &Fixture, root: PathBuf, move_files: bool) -> Result<(), ProtocolError> {
     fixture
+        .pipe
         .link
         .command_blocking(Command::SetProjectRoot {
             project_id: fixture.project.id.clone(),
@@ -66,9 +65,9 @@ fn set_root(fixture: &Fixture, root: PathBuf, move_files: bool) -> Result<(), Pr
         .map(|response| assert_eq!(response, CommandResponse::Unit))
 }
 
-fn stored(fixture: &Fixture) -> IndexFile {
-    fixture.host.shutdown_blocking().unwrap();
-    SessionStore::open_at(fixture.temp.join("data"))
+fn stored(fixture: Fixture) -> IndexFile {
+    let dir = fixture.pipe.shutdown();
+    SessionStore::open_at(dir.path().to_path_buf())
         .unwrap()
         .read_file()
         .unwrap()
@@ -79,7 +78,7 @@ fn cwds(stored: &IndexFile) -> Vec<(String, PathBuf, Option<String>)> {
         .sessions
         .iter()
         .cloned()
-        .map(|meta| (meta.id, meta.cwd, meta.project_id))
+        .map(|m| (m.id, m.cwd, m.project_id))
         .collect();
     metas.sort();
     metas
@@ -88,7 +87,8 @@ fn cwds(stored: &IndexFile) -> Vec<(String, PathBuf, Option<String>)> {
 #[test]
 fn moving_a_project_carries_its_directory_and_threads_to_the_new_root() {
     let fixture = fixture();
-    let new_root = fixture.temp.join("moved");
+    let temp = fixture.pipe.dir.path().to_path_buf();
+    let new_root = temp.join("moved");
     set_root(&fixture, new_root.clone(), true).unwrap();
 
     assert!(!fixture.project.root.exists());
@@ -96,51 +96,56 @@ fn moving_a_project_carries_its_directory_and_threads_to_the_new_root() {
         std::fs::read_to_string(new_root.join("src/main.rs")).unwrap(),
         "fn main() {}\n"
     );
-    let event = super::tests::next_event(
-        &fixture.events,
-        |event| matches!(&event.event, ServerEvent::IndexUpsertProject(project) if project.root == new_root),
-    );
-    let ServerEvent::IndexUpsertProject(project) = event.event else {
+    let ServerEvent::IndexUpsertProject(project) = fixture
+        .pipe
+        .next(|e| matches!(e, ServerEvent::IndexUpsertProject(p) if p.root == new_root))
+    else {
         unreachable!()
     };
-    assert_eq!(project.id, fixture.project.id);
-    assert_eq!(project.name, "moved");
-    let stored = stored(&fixture);
+    assert_eq!(
+        (&project.id, project.name.as_str()),
+        (&fixture.project.id, "moved")
+    );
+    let pid = fixture.project.id.clone();
+    let stored = stored(fixture);
     assert_eq!(stored.projects[0].root, new_root);
-    let project_id = Some(fixture.project.id.clone());
     assert_eq!(
         cwds(&stored),
         [
-            ("root".to_string(), new_root.clone(), project_id.clone()),
-            ("sub".to_string(), new_root.join("src"), project_id.clone()),
-            (
-                "wt".to_string(),
-                fixture.temp.join("worktrees/wt"),
-                project_id
-            ),
+            ("root".to_string(), new_root.clone(), Some(pid.clone())),
+            ("sub".to_string(), new_root.join("src"), Some(pid.clone())),
+            ("wt".to_string(), temp.join("worktrees/wt"), Some(pid)),
         ]
     );
-    let worktree = stored
+    let wt = stored
         .sessions
         .iter()
-        .find(|meta| meta.id == "wt")
-        .and_then(|meta| meta.worktree.clone())
+        .find(|m| m.id == "wt")
+        .and_then(|m| m.worktree.clone())
         .unwrap();
-    assert_eq!(worktree.root_project_path, new_root);
-    let _ = std::fs::remove_dir_all(&fixture.temp);
+    assert_eq!(wt.root_project_path, new_root);
 }
 
 #[test]
 fn repointing_after_a_manual_move_keeps_threads_and_refuses_absent_or_relative_roots() {
     let fixture = fixture();
-    let new_root = fixture.temp.join("elsewhere");
+    let new_root = fixture.pipe.dir.path().join("elsewhere");
     std::fs::rename(&fixture.project.root, &new_root).unwrap();
 
-    let missing = set_root(&fixture, fixture.temp.join("nowhere"), false).unwrap_err();
-    assert_eq!(missing.code, "invalid_project_root");
-    let relative = set_root(&fixture, PathBuf::from("relative/path"), false).unwrap_err();
-    assert_eq!(relative.code, "invalid_project_root");
+    assert_eq!(
+        set_root(&fixture, fixture.pipe.dir.path().join("nowhere"), false)
+            .unwrap_err()
+            .code,
+        "invalid_project_root"
+    );
+    assert_eq!(
+        set_root(&fixture, PathBuf::from("relative/path"), false)
+            .unwrap_err()
+            .code,
+        "invalid_project_root"
+    );
     let unknown = fixture
+        .pipe
         .link
         .command_blocking(Command::SetProjectRoot {
             project_id: "missing".into(),
@@ -151,46 +156,43 @@ fn repointing_after_a_manual_move_keeps_threads_and_refuses_absent_or_relative_r
     assert_eq!(unknown.code, "unknown_project");
 
     set_root(&fixture, new_root.clone(), false).unwrap();
-    let stored = stored(&fixture);
-    let project_id = Some(fixture.project.id.clone());
+    let pid = Some(fixture.project.id.clone());
+    let stored = stored(fixture);
     assert_eq!(
         cwds(&stored)[..2],
         [
-            ("root".to_string(), new_root.clone(), project_id.clone()),
-            ("sub".to_string(), new_root.join("src"), project_id),
+            ("root".to_string(), new_root.clone(), pid.clone()),
+            ("sub".to_string(), new_root.join("src"), pid),
         ]
     );
-    let _ = std::fs::remove_dir_all(&fixture.temp);
 }
 
 #[test]
 fn a_project_already_at_the_new_root_absorbs_the_moved_one() {
     let fixture = fixture();
-    let other = Project::from_root(fixture.temp.join("other"));
+    let temp = fixture.pipe.dir.path().to_path_buf();
+    let other = Project::from_root(temp.join("other"));
     std::fs::create_dir_all(&other.root).unwrap();
-    let CommandResponse::ProjectId(Some(other_id)) = fixture
-        .link
-        .command_blocking(Command::CreateProject {
-            root: other.root.clone(),
-        })
-        .unwrap()
+    let CommandResponse::ProjectId(Some(other_id)) =
+        fixture.pipe.cmd(cmd::create_project(&other.root))
     else {
         panic!("expected project id");
     };
 
-    let occupied = set_root(&fixture, other.root.clone(), true).unwrap_err();
-    assert_eq!(occupied.code, "invalid_project_root");
+    assert_eq!(
+        set_root(&fixture, other.root.clone(), true)
+            .unwrap_err()
+            .code,
+        "invalid_project_root"
+    );
     assert!(
         fixture.project.root.is_dir(),
         "a refused move touches nothing"
     );
 
     set_root(&fixture, other.root.clone(), false).unwrap();
-    super::tests::next_event(
-        &fixture.events,
-        |event| matches!(&event.event, ServerEvent::IndexRemoveProject { project_id } if *project_id == fixture.project.id),
-    );
-    let stored = stored(&fixture);
+    fixture.pipe.next(|e| matches!(e, ServerEvent::IndexRemoveProject { project_id } if *project_id == fixture.project.id));
+    let stored = stored(fixture);
     assert_eq!(
         stored
             .projects
@@ -205,12 +207,7 @@ fn a_project_already_at_the_new_root_absorbs_the_moved_one() {
         [
             ("root".to_string(), other.root.clone(), other_id.clone()),
             ("sub".to_string(), other.root.join("src"), other_id.clone()),
-            (
-                "wt".to_string(),
-                fixture.temp.join("worktrees/wt"),
-                other_id
-            ),
+            ("wt".to_string(), temp.join("worktrees/wt"), other_id),
         ]
     );
-    let _ = std::fs::remove_dir_all(&fixture.temp);
 }

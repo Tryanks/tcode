@@ -847,14 +847,93 @@ fn io_protocol_error(error: std::io::Error) -> ProtocolError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent::ProviderKind;
+    use agent::test_support::{TempDir, ev, item};
+    use std::path::Path;
+    use tcode_core::test_support::meta as session_meta;
+    use tcode_protocol::test_support::{cmd, session_topic};
+    use tcode_traverse::HostMux;
+
+    pub(super) struct PipeHost {
+        pub(super) dir: TempDir,
+        pub(super) store: SessionStore,
+        pub(super) host: SpawnedHost,
+        pub(super) mux: HostMux,
+        pub(super) link: HostLink,
+        pub(super) events: async_channel::Receiver<EventEnvelope>,
+    }
+
+    impl PipeHost {
+        pub(super) fn new(
+            prefix: &str,
+            seed: impl FnOnce(&SessionStore, &Path),
+            services: HostServices,
+        ) -> Self {
+            Self::with_services(prefix, |root| {
+                let store = SessionStore::open_at(root.to_path_buf()).expect("open session store");
+                seed(&store, root);
+                (store, services)
+            })
+        }
+
+        pub(super) fn with_services(
+            prefix: &str,
+            make: impl FnOnce(&Path) -> (SessionStore, HostServices),
+        ) -> Self {
+            let dir = TempDir::new(prefix);
+            let (store, services) = make(dir.path());
+            let host = spawn_host(store.clone(), services).expect("spawn host");
+            let mux = HostMux::new(host.attachments.clone(), host.from_host.clone());
+            let link = p4b_tests::linked(&mux);
+            let events = p4b_tests::observed_events(&link);
+            Self {
+                dir,
+                store,
+                host,
+                mux,
+                link,
+                events,
+            }
+        }
+
+        pub(super) fn empty(prefix: &str) -> Self {
+            Self::new(prefix, |_, _| {}, HostServices::default())
+        }
+
+        pub(super) fn cmd(&self, command: Command) -> CommandResponse {
+            self.link.command_blocking(command).unwrap()
+        }
+
+        pub(super) fn sub(&self, topic: Topic) {
+            self.link.subscribe(Subscription::new(topic)).unwrap();
+        }
+
+        pub(super) fn next(&self, predicate: impl Fn(&ServerEvent) -> bool) -> ServerEvent {
+            next_event(&self.events, |event| predicate(&event.event)).event
+        }
+
+        pub(super) fn query(&self, query: Query) -> Result<QueryResponse, ProtocolError> {
+            smol::block_on(self.link.query(query))
+        }
+
+        pub(super) fn shutdown(self) -> TempDir {
+            self.link.shutdown_blocking().expect("stop host");
+            self.host.to_host.close();
+            self.host
+                .stopped
+                .recv_blocking()
+                .expect("host thread stopped");
+            drop(self.store);
+            self.dir
+        }
+    }
 
     #[cfg(unix)]
     #[test]
     fn a_quit_that_stops_waiting_for_the_host_still_ends_every_harness() {
         use std::os::unix::fs::PermissionsExt as _;
-        let root =
-            std::env::temp_dir().join(format!("tcode-abandoned-stop-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
+        let dir = TempDir::new("abandoned-stop");
+        let root = dir.path();
         let stuck = root.join("ignores-signals");
         let pid_file = root.join("ignores-signals.pid");
         let fifo = std::ffi::CString::new(pid_file.as_os_str().as_encoded_bytes()).unwrap();
@@ -929,7 +1008,6 @@ mod tests {
         working.join().unwrap().unwrap();
         assert!(catalog.join().unwrap().is_err());
         host.stopped.recv_blocking().unwrap();
-        let _ = std::fs::remove_dir_all(root);
     }
 
     pub(super) fn next_event(
@@ -948,90 +1026,60 @@ mod tests {
 
     #[test]
     fn a_message_to_a_missing_thread_is_refused_over_the_pipe() {
-        let root =
-            std::env::temp_dir().join(format!("tcode-missing-thread-{}", uuid::Uuid::new_v4()));
-        let host = spawn_host(
-            SessionStore::open_at(root.clone()).unwrap(),
-            HostServices::default(),
-        )
-        .unwrap();
-        let link = host.link();
+        let pipe = PipeHost::empty("missing-thread");
         for command in [
-            Command::SendTurn {
-                session_id: "gone".into(),
-                text: "must not disappear".into(),
-                attachment_paths: Vec::new(),
-            },
-            Command::ScheduleTurn {
-                session_id: "gone".into(),
-                text: "hi".into(),
-                attachment_paths: Vec::new(),
-                due: tcode_protocol::TurnDue::AtUnixSecs(1),
-            },
-            Command::Steer {
-                session_id: "gone".into(),
-                text: "hi".into(),
-                attachment_paths: Vec::new(),
-            },
-            Command::ConfirmRelayAndSend {
-                session_id: "gone".into(),
-                text: "hi".into(),
-                attachment_paths: Vec::new(),
-            },
+            cmd::send("gone", "must not disappear"),
+            cmd::schedule("gone", "hi", tcode_protocol::TurnDue::AtUnixSecs(1)),
+            cmd::steer("gone", "hi"),
+            cmd::confirm_relay("gone", "hi"),
         ] {
             assert_eq!(
-                link.command_blocking(command).unwrap_err().code,
+                pipe.link.command_blocking(command).unwrap_err().code,
                 "unknown_session"
             );
         }
-        drop(link);
-        host.shutdown_blocking().unwrap();
-        let _ = std::fs::remove_dir_all(root);
+        pipe.shutdown();
     }
 
     #[test]
     fn an_original_of_a_subscribed_session_streams_in_full_blocks() {
         use base64::Engine as _;
         use tcode_client::original::OriginalBackend as _;
-        let data_root =
-            std::env::temp_dir().join(format!("tcode-original-pipe-{}", uuid::Uuid::new_v4()));
-        let store = SessionStore::open_at(data_root.clone()).expect("open session store");
-        let mut meta = tcode_core::project::SessionMeta::new(
-            agent::ProviderKind::Codex,
-            data_root.join("workspace"),
-            None,
-        );
-        meta.id = "pictured".into();
-        store.upsert_meta(&meta).expect("write meta");
         let bytes = include_bytes!("../../../docs/images/acp-marketplace.png").to_vec();
-        store
-            .append_event(
-                &meta.id,
-                1,
-                &agent::AgentEvent::ItemCompleted(agent::ThreadItem {
-                    id: "recorded-image".into(),
-                    parent_item_id: None,
-                    content: agent::ItemContent::ImageRead {
-                        path: "screen.png".into(),
-                        image: Some(agent::Attachment {
-                            media_type: "image/png".into(),
-                            data_base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
-                            source_path: None,
+        let pipe = PipeHost::new(
+            "original-pipe",
+            |store, root| {
+                store
+                    .upsert_meta(&session_meta("pictured", ProviderKind::Codex, None))
+                    .unwrap();
+                let _ = root;
+                store
+                    .append_event(
+                        "pictured",
+                        1,
+                        &ev::completed(agent::ThreadItem {
+                            id: "recorded-image".into(),
+                            parent_item_id: None,
+                            content: agent::ItemContent::ImageRead {
+                                path: "screen.png".into(),
+                                image: Some(agent::Attachment {
+                                    media_type: "image/png".into(),
+                                    data_base64: base64::engine::general_purpose::STANDARD
+                                        .encode(&bytes),
+                                    source_path: None,
+                                }),
+                            },
                         }),
-                    },
-                }),
-            )
-            .expect("append image");
-        let host = spawn_host(store, HostServices::default()).expect("spawn host");
-        let link = host.link();
-        link.subscribe(Subscription::new(Topic::SessionEvents {
-            session_id: meta.id.clone(),
-        }))
-        .expect("subscribe to the thread");
-        let source = smol::block_on(host.open(
+                    )
+                    .unwrap();
+            },
+            HostServices::default(),
+        );
+        pipe.sub(session_topic("pictured"));
+        let source = smol::block_on(pipe.host.open(
             tcode_protocol::Principal::Full,
             tcode_protocol::OriginalTarget::Item {
-                session_id: meta.id.clone(),
+                session_id: "pictured".into(),
                 item_id: "recorded-image".into(),
                 image_index: 0,
             },
@@ -1039,17 +1087,10 @@ mod tests {
         .expect("open the original");
         assert_eq!(source.metadata.len, bytes.len() as u64);
         assert_eq!(source.metadata.dimensions, Some((1968, 1360)));
-        let mut received = Vec::new();
-        let mut block_lens = Vec::new();
-        loop {
-            let block = source
-                .blocks
-                .recv_blocking()
-                .expect("original stream")
-                .expect("original block");
-            if block.is_empty() {
-                break;
-            }
+        let (mut received, mut block_lens) = (Vec::new(), Vec::new());
+        while let Some(block) =
+            Some(source.blocks.recv_blocking().unwrap().unwrap()).filter(|b| !b.is_empty())
+        {
             block_lens.push(block.len());
             received.extend(block);
         }
@@ -1062,52 +1103,46 @@ mod tests {
         );
 
         drop(source);
-        link.shutdown_blocking().expect("stop host");
-        host.stopped.recv_blocking().expect("host thread stopped");
-        drop(host);
-        let _ = std::fs::remove_dir_all(data_root);
+        pipe.shutdown();
     }
 
     #[test]
     fn a_withheld_record_is_read_whole_from_its_row() {
         use tcode_client::original::OriginalBackend as _;
-        let data_root =
-            std::env::temp_dir().join(format!("tcode-original-record-{}", uuid::Uuid::new_v4()));
-        let store = SessionStore::open_at(data_root.clone()).expect("open session store");
-        let mut meta = tcode_core::project::SessionMeta::new(
-            agent::ProviderKind::Codex,
-            data_root.join("workspace"),
-            None,
+        let long = agent::AgentEvent::Warning {
+            message: "w".repeat(64 * 1024 * 3 + 5),
+        };
+        let pipe = PipeHost::new(
+            "original-record",
+            |store, _| {
+                store
+                    .upsert_meta(&session_meta("long", ProviderKind::Codex, None))
+                    .unwrap();
+                store
+                    .append_event(
+                        "long",
+                        1,
+                        &agent::AgentEvent::Warning {
+                            message: "short".into(),
+                        },
+                    )
+                    .unwrap();
+                store.append_event("long", 2, &long).unwrap();
+            },
+            HostServices::default(),
         );
-        meta.id = "long".into();
-        store.upsert_meta(&meta).expect("write meta");
-        let warning = |message: String| agent::AgentEvent::Warning { message };
-        store
-            .append_event(&meta.id, 1, &warning("short".into()))
-            .expect("append the first record");
-        let long = warning("w".repeat(64 * 1024 * 3 + 5));
-        store
-            .append_event(&meta.id, 2, &long)
-            .expect("append the long record");
-        let host = spawn_host(store, HostServices::default()).expect("spawn host");
-        let source = smol::block_on(host.open(
+        let source = smol::block_on(pipe.host.open(
             tcode_protocol::Principal::Full,
             tcode_protocol::OriginalTarget::Record {
-                session_id: meta.id.clone(),
+                session_id: "long".into(),
                 row: 1,
             },
         ))
         .expect("open the record");
         let mut received = Vec::new();
-        loop {
-            let block = source
-                .blocks
-                .recv_blocking()
-                .expect("original stream")
-                .expect("original block");
-            if block.is_empty() {
-                break;
-            }
+        while let Some(block) =
+            Some(source.blocks.recv_blocking().unwrap().unwrap()).filter(|b| !b.is_empty())
+        {
             received.extend(block);
         }
         assert_eq!(source.metadata.len, received.len() as u64);
@@ -1116,122 +1151,97 @@ mod tests {
         assert_eq!(record.event, long);
 
         drop(source);
-        host.link().shutdown_blocking().expect("stop host");
-        host.stopped.recv_blocking().expect("host thread stopped");
-        drop(host);
-        let _ = std::fs::remove_dir_all(data_root);
+        pipe.shutdown();
     }
 
     #[test]
     fn command_output_is_rendered_per_width_and_pushed_while_it_grows() {
         use tcode_protocol::terminal::{CellFlags, TerminalColor, TerminalFrame};
 
-        let data_root =
-            std::env::temp_dir().join(format!("tcode-command-output-{}", uuid::Uuid::new_v4()));
-        let store = SessionStore::open_at(data_root.clone()).expect("open session store");
-        let mut meta = tcode_core::project::SessionMeta::new(
-            agent::ProviderKind::ClaudeCode,
-            data_root.join("workspace"),
-            Some("opus".into()),
-        );
-        meta.id = "command-output-session".into();
-        store
-            .append_event(
-                &meta.id,
-                1,
-                &agent::AgentEvent::ItemCompleted(agent::ThreadItem {
-                    id: "cmd-1".into(),
-                    parent_item_id: None,
-                    content: agent::ItemContent::CommandExecution {
-                        command: "echo red".into(),
-                        input: Vec::new(),
-                        output: "\u{1b}[1;31mabcdefghijklmnopqrstuvwxy\u{1b}[0m\nplain\r\nend\n"
-                            .into(),
-                        exit_code: Some(0),
-                        status: agent::ItemStatus::Completed,
-                    },
-                }),
-            )
-            .expect("append event");
-        store
-            .append_event(
-                &meta.id,
-                2,
-                &agent::AgentEvent::ItemCompleted(agent::ThreadItem {
-                    id: "empty-output".into(),
-                    parent_item_id: None,
-                    content: agent::ItemContent::CommandExecution {
-                        command: "true".into(),
-                        input: Vec::new(),
-                        output: String::new(),
-                        exit_code: Some(0),
-                        status: agent::ItemStatus::Completed,
-                    },
-                }),
-            )
-            .expect("append empty command output");
-        store.upsert_meta(&meta).expect("write meta");
-
         let provider = crate::app::scripted_provider(agent::ProviderKind::ClaudeCode);
-        let host = spawn_host(
-            store,
+        let pipe = PipeHost::new(
+            "command-output",
+            |store, _| {
+                let mut meta = session_meta(
+                    "command-output-session",
+                    agent::ProviderKind::ClaudeCode,
+                    None,
+                );
+                meta.model = Some("opus".into());
+                store
+                    .append_event(
+                        "command-output-session",
+                        1,
+                        &ev::completed(item::cmd_done(
+                            "cmd-1",
+                            "echo red",
+                            "\u{1b}[1;31mabcdefghijklmnopqrstuvwxy\u{1b}[0m\nplain\r\nend\n",
+                            Some(0),
+                        )),
+                    )
+                    .unwrap();
+                store
+                    .append_event(
+                        "command-output-session",
+                        2,
+                        &ev::completed(item::cmd_done("empty-output", "true", "", Some(0))),
+                    )
+                    .unwrap();
+                store.upsert_meta(&meta).unwrap();
+            },
             HostServices {
                 provider_launcher: provider.launcher.clone(),
                 ..HostServices::default()
             },
-        )
-        .expect("spawn host");
-        let link = host.link();
-        let events = super::p4b_tests::observed_events(&link);
-        let session_topic = Topic::SessionEvents {
-            session_id: meta.id.clone(),
-        };
-        link.subscribe(tcode_protocol::Subscription::new(session_topic.clone()))
-            .expect("subscribe to the session");
-        next_event(&events, |event| {
-            event.topic == session_topic
-                && matches!(event.event, ServerEvent::SessionSnapshot { .. })
-        });
+        );
+        let s_topic = session_topic("command-output-session");
+        pipe.sub(s_topic.clone());
+        pipe.next(|e| matches!(e, ServerEvent::SessionSnapshot { .. }));
 
         let topic = |item_id: &str, cols: u16| Topic::CommandOutput {
-            session_id: meta.id.clone(),
+            session_id: "command-output-session".into(),
             item_id: item_id.into(),
             cols,
-        };
-        let subscribe = |topic: &Topic| {
-            link.subscribe(tcode_protocol::Subscription::new(topic.clone()))
-                .expect("subscribe to command output");
         };
         let frame_of = |event: EventEnvelope| match event.event {
             ServerEvent::CommandOutputReplaced(frame) => *frame,
             other => panic!("unexpected command output event: {other:?}"),
         };
-        let reply = |topic: &Topic| {
-            subscribe(topic);
-            frame_of(next_event(&events, |event| {
-                event.topic == *topic && event.request_id.is_some()
+        let reply = |t: &Topic| {
+            pipe.sub(t.clone());
+            frame_of(next_event(&pipe.events, |e| {
+                e.topic == *t && e.request_id.is_some()
             }))
         };
         let text = |frame: &TerminalFrame, row: usize| {
             frame.visible[row]
                 .cells
                 .iter()
-                .map(|cell| cell.text.as_str())
+                .map(|c| c.text.as_str())
                 .collect::<String>()
         };
 
         for (requested, cols, first_line_rows) in [(20, 20, 2), (40, 40, 1), (4000, 400, 1)] {
             let rendered = reply(&topic("cmd-1", requested));
-            assert_eq!(rendered.cols, cols);
-            assert_eq!(usize::from(rendered.rows), first_line_rows + 2);
+            assert_eq!(
+                (rendered.cols, usize::from(rendered.rows)),
+                (cols, first_line_rows + 2)
+            );
             if cols == 20 {
-                assert_eq!(text(&rendered, 0), "abcdefghijklmnopqrst");
-                assert_eq!(text(&rendered, 1), "uvwxy");
+                assert_eq!(
+                    (text(&rendered, 0).as_str(), text(&rendered, 1).as_str()),
+                    ("abcdefghijklmnopqrst", "uvwxy")
+                );
             } else {
                 assert_eq!(text(&rendered, 0), "abcdefghijklmnopqrstuvwxy");
             }
-            assert_eq!(text(&rendered, first_line_rows), "plain");
-            assert_eq!(text(&rendered, first_line_rows + 1), "end");
+            assert_eq!(
+                (
+                    text(&rendered, first_line_rows).as_str(),
+                    text(&rendered, first_line_rows + 1).as_str()
+                ),
+                ("plain", "end")
+            );
             for row in &rendered.visible[..first_line_rows] {
                 for cell in &row.cells {
                     let style = rendered.style(cell);
@@ -1249,48 +1259,29 @@ mod tests {
         }
         assert_eq!(reply(&topic("empty-output", 40)).rows, 0);
 
-        link.command_blocking(Command::SendTurn {
-            session_id: meta.id.clone(),
-            text: "build it".into(),
-            attachment_paths: Vec::new(),
-        })
-        .expect("send");
+        pipe.cmd(cmd::send("command-output-session", "build it"));
         assert!(matches!(
             crate::app::next_command_blocking(&provider.commands),
             Ok(agent::SessionCommand::SendTurn { .. })
         ));
-        let play = |played: Vec<agent::AgentEvent>| {
+        let record = |played: Vec<agent::AgentEvent>| {
+            let count = played.len();
             for event in played {
                 provider.events.try_send(event).expect("play the provider");
             }
-        };
-        let record = |played: Vec<agent::AgentEvent>| {
-            let count = played.len();
-            play(played);
             for _ in 0..count {
-                next_event(&events, |event| {
-                    event.topic == session_topic
-                        && matches!(event.event, ServerEvent::SessionEvent(_))
+                next_event(&pipe.events, |e| {
+                    e.topic == s_topic && matches!(e.event, ServerEvent::SessionEvent(_))
                 });
             }
         };
 
-        let delta = |text: &str| agent::AgentEvent::Delta {
-            item_id: "run-1".into(),
-            kind: agent::DeltaKind::CommandOutput,
-            text: text.into(),
-        };
-        record(vec![agent::AgentEvent::ItemStarted(agent::ThreadItem {
-            id: "run-1".into(),
-            parent_item_id: None,
-            content: agent::ItemContent::CommandExecution {
-                command: "build".into(),
-                input: Vec::new(),
-                output: String::new(),
-                exit_code: None,
-                status: agent::ItemStatus::InProgress,
-            },
-        })]);
+        let delta = |text: &str| ev::delta("run-1", agent::DeltaKind::CommandOutput, text);
+        record(vec![ev::started(item::cmd(
+            "run-1",
+            "build",
+            agent::ItemStatus::InProgress,
+        ))]);
         let running = topic("run-1", 40);
         let mut held = reply(&running);
         assert_eq!(held.rows, 0);
@@ -1300,11 +1291,13 @@ mod tests {
             .collect::<Vec<_>>();
         growth.push(delta("100%\n\u{1b}[32mok\u{1b}[0m\n"));
         let deltas = growth.len();
-        play(growth);
+        for event in growth {
+            provider.events.try_send(event).expect("play the provider");
+        }
         let mut pushes = 0;
         let latest = loop {
-            match next_event(&events, |event| event.topic == running).event {
-                ServerEvent::CommandOutputDelta(delta) => held.apply(&delta),
+            match next_event(&pipe.events, |e| e.topic == running).event {
+                ServerEvent::CommandOutputDelta(d) => held.apply(&d),
                 other => panic!("a push after the answer sent {other:?}"),
             }
             pushes += 1;
@@ -1313,40 +1306,33 @@ mod tests {
             }
         };
         assert!(pushes < deltas, "{pushes} pushes for {deltas} deltas");
-        assert_eq!(text(&latest, 0), "100%");
-        assert_eq!(text(&latest, 1), "ok");
+        assert_eq!(
+            (text(&latest, 0).as_str(), text(&latest, 1).as_str()),
+            ("100%", "ok")
+        );
         assert_eq!(
             latest.style(&latest.visible[1].cells[0]).fg,
             TerminalColor::Indexed(2)
         );
 
-        link.unsubscribe(tcode_protocol::Subscription::new(running.clone()))
-            .expect("unsubscribe");
+        pipe.link
+            .unsubscribe(Subscription::new(running.clone()))
+            .unwrap();
         record(vec![delta("unseen\n")]);
-        subscribe(&running);
-        let resubscribed = next_event(&events, |event| event.topic == running);
+        pipe.sub(running.clone());
+        let resubscribed = next_event(&pipe.events, |e| e.topic == running);
         assert!(
             resubscribed.request_id.is_some(),
             "pushed after unsubscribe"
         );
         assert_eq!(text(&frame_of(resubscribed), 2), "unseen");
 
-        link.shutdown_blocking().expect("stop host");
-        host.stopped.recv_blocking().expect("host thread stopped");
-        drop(host);
-        let _ = std::fs::remove_dir_all(data_root);
+        pipe.shutdown();
     }
 
     #[test]
     fn scope_and_space_index_subscriptions_reply_over_the_host_pipe() {
-        let root = std::env::temp_dir().join(format!("tcode-scope-{}", uuid::Uuid::new_v4()));
-        let host = spawn_host(
-            SessionStore::open_at(root.clone()).unwrap(),
-            HostServices::default(),
-        )
-        .unwrap();
-        let link = host.link();
-        let events = super::p4b_tests::observed_events(&link);
+        let pipe = PipeHost::empty("scope");
         for (topic, expected) in [
             (
                 Topic::Scope,
@@ -1360,75 +1346,30 @@ mod tests {
                 Topic::SpaceIndex {
                     space_id: "shared".into(),
                 },
-                ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
-                    summary: tcode_protocol::IndexSummary::default(),
-                    projects: vec![],
-                    sessions: vec![],
-                }),
+                tcode_protocol::test_support::index_snapshot(vec![], vec![]),
             ),
         ] {
-            link.subscribe(Subscription::new(topic.clone())).unwrap();
-            let mut snapshot = next_event(&events, |event| event.topic == topic);
+            pipe.sub(topic.clone());
+            let mut snapshot = next_event(&pipe.events, |e| e.topic == topic);
             if let ServerEvent::ScopeSnapshot { host_unix_ms, .. } = &mut snapshot.event {
                 *host_unix_ms = 0;
             }
             assert_eq!(snapshot.event, expected);
             assert!(snapshot.request_id.is_some());
         }
-        link.shutdown_blocking().unwrap();
-        host.stopped.recv_blocking().unwrap();
-        drop(host);
-        let _ = std::fs::remove_dir_all(root);
+        pipe.shutdown();
     }
 
     const LEGACY_START_DIR: &str = "TCODE_LEGACY_START_DIR";
     const LEGACY_START_REPORT: &str = "legacy start: ";
 
     fn legacy_events() -> [(Option<u64>, agent::AgentEvent); 5] {
-        use agent::{AgentEvent, ItemContent, ThreadItem, TurnStatus};
-
-        let item = |id: &str, content| {
-            AgentEvent::ItemCompleted(ThreadItem {
-                id: id.into(),
-                parent_item_id: None,
-                content,
-            })
-        };
+        use agent::{AgentEvent, TurnStatus};
         [
-            (
-                None,
-                AgentEvent::TurnStarted {
-                    turn_id: "t1".into(),
-                },
-            ),
-            (
-                None,
-                item(
-                    "user",
-                    ItemContent::UserMessage {
-                        text: "What changed?".into(),
-                        attachments: vec![],
-                    },
-                ),
-            ),
-            (
-                Some(1_000),
-                item(
-                    "assistant",
-                    ItemContent::AssistantMessage {
-                        text: "The parser.".into(),
-                        summarized: false,
-                    },
-                ),
-            ),
-            (
-                Some(2_000),
-                AgentEvent::TurnCompleted {
-                    turn_id: "t1".into(),
-                    status: TurnStatus::Completed,
-                    usage: None,
-                },
-            ),
+            (None, ev::turn_started("t1")),
+            (None, ev::user("user", "What changed?")),
+            (Some(1_000), ev::assistant("assistant", "The parser.")),
+            (Some(2_000), ev::turn_end("t1", TurnStatus::Completed)),
             (
                 Some(3_000),
                 AgentEvent::Warning {
@@ -1440,22 +1381,21 @@ mod tests {
 
     #[test]
     fn legacy_files_migrated_at_startup_serve_the_same_timelines() {
-        let data_root =
-            std::env::temp_dir().join(format!("tcode-host-migration-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&data_root).unwrap();
+        let dir = TempDir::new("host-migration");
+        let data_root = dir.path();
         let events = legacy_events();
         let line = |(ts, event): &(Option<u64>, agent::AgentEvent)| match ts {
             None => serde_json::to_string(event).unwrap(),
             Some(ts) => serde_json::json!({"ts": ts, "event": event}).to_string(),
         };
-        let log = format!(
-            "{}\n{}\n\n{{torn\n{}\r\n{}\n{}",
-            line(&events[0]),
-            line(&events[1]),
-            line(&events[2]),
-            line(&events[3]),
-            line(&events[4]),
-        );
+        let log = events
+            .iter()
+            .take(2)
+            .map(line)
+            .chain(std::iter::once("\n{torn".into()))
+            .chain(events[2..].iter().map(line))
+            .collect::<Vec<_>>()
+            .join("\n");
         std::fs::write(data_root.join("legacy-thread.jsonl"), &log).unwrap();
         std::fs::write(
             data_root.join("sessions.json"),
@@ -1478,7 +1418,7 @@ mod tests {
                     "--ignored",
                     "--nocapture",
                 ])
-                .env(LEGACY_START_DIR, &data_root)
+                .env(LEGACY_START_DIR, data_root)
                 .output()
                 .unwrap();
             let stdout = String::from_utf8_lossy(&output.stdout);
@@ -1494,7 +1434,6 @@ mod tests {
             assert!(!data_root.join("sessions.json").exists(), "{start}");
             assert!(!data_root.join("legacy-thread.jsonl").exists(), "{start}");
         }
-        let _ = std::fs::remove_dir_all(data_root);
     }
 
     #[test]
@@ -1512,22 +1451,20 @@ mod tests {
         }
         let host = spawn_host(store, HostServices::default()).unwrap();
         let link = host.link();
-        let stream = super::p4b_tests::observed_events(&link);
-        let topic = Topic::SessionEvents {
-            session_id: "legacy-thread".into(),
-        };
+        let stream = p4b_tests::observed_events(&link);
+        let topic = session_topic("legacy-thread");
         link.subscribe(Subscription::new(topic.clone())).unwrap();
-        let snapshot = next_event(&stream, |event| {
-            event.topic == topic && matches!(event.event, ServerEvent::SessionSnapshot { .. })
-        });
         let ServerEvent::SessionSnapshot {
             records,
             end,
             total,
             ..
-        } = snapshot.event
+        } = next_event(&stream, |e| {
+            e.topic == topic && matches!(e.event, ServerEvent::SessionSnapshot { .. })
+        })
+        .event
         else {
-            unreachable!("filtered to snapshots")
+            unreachable!()
         };
         assert_eq!(end, total, "the window reaches the end of the log");
         let mut logged: Vec<_> = legacy_events().into();
@@ -1551,48 +1488,45 @@ mod tests {
             }))
         );
         host.shutdown_blocking().unwrap();
-        let start = if migrating { "migrating" } else { "restarted" };
-        println!("{LEGACY_START_REPORT}{start}");
+        println!(
+            "{LEGACY_START_REPORT}{}",
+            if migrating { "migrating" } else { "restarted" }
+        );
     }
 
     #[test]
     fn dedicated_host_round_trips_commands_queries_events_and_quit_barrier() {
-        let data_root =
-            std::env::temp_dir().join(format!("tcode-host-pipe-test-{}", uuid::Uuid::new_v4()));
-        let project_root = data_root.join("project");
-        std::fs::create_dir_all(&project_root).expect("create project root");
-        let store = SessionStore::open_at(data_root.clone()).expect("open session store");
-        let host = spawn_host(store, HostServices::default()).expect("spawn host");
+        let dir = TempDir::new("host-pipe-test");
+        let root = dir.path();
+        let project_root = root.join("project");
+        std::fs::create_dir_all(&project_root).unwrap();
+        let store = SessionStore::open_at(root.to_path_buf()).unwrap();
+        let host = spawn_host(store, HostServices::default()).unwrap();
 
         host.to_host
             .try_send("{not valid ndjson}\n".into())
-            .expect("send malformed client line");
+            .unwrap();
         let decode_error = loop {
             if let HostMessage::Ack {
                 id: 0,
                 result: Err(error),
-            } = tcode_protocol::decode_host_line(
-                &host
-                    .from_host
-                    .recv_blocking()
-                    .expect("receive protocol-error response"),
-            )
-            .expect("decode protocol-error response")
+            } =
+                tcode_protocol::decode_host_line(&host.from_host.recv_blocking().unwrap()).unwrap()
             {
                 break error;
             }
         };
         assert_eq!(decode_error.code, "decode_error");
-        let link = host.link();
-        let events = super::p4b_tests::observed_events(&link);
 
-        link.subscribe(Subscription::new(Topic::Index))
-            .expect("send subscription");
-        let snapshot = next_event(&events, |event| {
-            event.topic == Topic::Index && matches!(&event.event, ServerEvent::IndexSnapshot(_))
-        });
+        let link = host.link();
+        let events = p4b_tests::observed_events(&link);
+        link.subscribe(Subscription::new(Topic::Index)).unwrap();
+        let snapshot = next_event(&events, |e| {
+            matches!(&e.event, ServerEvent::IndexSnapshot(_))
+        })
+        .event;
         assert!(matches!(
-            snapshot.event,
+            snapshot,
             ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
                 ref sessions,
                 ref projects,
@@ -1600,41 +1534,28 @@ mod tests {
             }) if sessions.is_empty() && projects.is_empty()
         ));
 
-        let project_id = match link
-            .command_blocking(Command::CreateProject {
-                root: project_root.clone(),
-            })
-            .expect("create project over command pipe")
-        {
-            CommandResponse::ProjectId(Some(project_id)) => project_id,
-            other => panic!("unexpected create-project response: {other:?}"),
+        let CommandResponse::ProjectId(Some(project_id)) = link
+            .command_blocking(cmd::create_project(&project_root))
+            .unwrap()
+        else {
+            panic!("expected project id")
         };
-        let upsert = next_event(&events, |event| {
-            event.topic == Topic::Index
-                && matches!(
-                    &event.event,
-                    ServerEvent::IndexUpsertProject(project) if project.id == project_id
-                )
-        });
-        let ServerEvent::IndexUpsertProject(project) = upsert.event else {
-            unreachable!("filtered to project upserts")
+        let ServerEvent::IndexUpsertProject(project) = next_event(
+            &events,
+            |e| matches!(&e.event, ServerEvent::IndexUpsertProject(p) if p.id == project_id),
+        )
+        .event
+        else {
+            unreachable!()
         };
         assert_eq!(project.root, project_root);
 
         let rejected = link
-            .command_blocking(Command::CreateProject {
-                root: project_root.join("does-not-exist"),
-            })
-            .expect_err("missing project root must be refused");
+            .command_blocking(cmd::create_project(project_root.join("does-not-exist")))
+            .unwrap_err();
         assert_eq!(rejected.code, "invalid_project_root");
 
-        link.shutdown_blocking()
-            .expect("drain quit barrier and stop host");
-        host.stopped
-            .recv_blocking()
-            .expect("wait for host thread to stop");
-        drop(host);
-        let _ = std::fs::remove_dir_all(data_root);
+        host.shutdown_blocking().unwrap();
     }
 }
 

@@ -1,12 +1,13 @@
 use std::time::{Duration, Instant};
 
 use super::p4b_tests::{fixture_on, linked, next, observed_events};
+use super::tests::PipeHost;
 use super::*;
 use crate::clock::ManualClock;
 use tcode_protocol::terminal::{
     CellWidth, HISTORY_LIMIT, TerminalCell, TerminalFrame, TerminalLink, TerminalRow, TerminalStyle,
 };
-use tcode_traverse::HostMux;
+use tcode_protocol::test_support::status_topic;
 
 struct Replica {
     frame: TerminalFrame,
@@ -24,9 +25,9 @@ impl Replica {
     ) -> Self {
         link.subscribe(Subscription::new(Topic::Terminal { terminal_id }))
             .unwrap();
-        let ServerEvent::TerminalFrame { frame, .. } = next(&events, |event| {
-            matches!(event, ServerEvent::TerminalFrame { .. })
-        }) else {
+        let ServerEvent::TerminalFrame { frame, .. } =
+            next(&events, |e| matches!(e, ServerEvent::TerminalFrame { .. }))
+        else {
             unreachable!()
         };
         Self {
@@ -42,11 +43,15 @@ impl Replica {
             ServerEvent::TerminalDelta {
                 terminal_id,
                 ref delta,
-            } if terminal_id == self.terminal_id => self.frame.apply(delta),
+            } if terminal_id == self.terminal_id => {
+                self.frame.apply(delta);
+            }
             ServerEvent::TerminalFrame {
                 terminal_id,
                 ref frame,
-            } if terminal_id == self.terminal_id => self.frame = (**frame).clone(),
+            } if terminal_id == self.terminal_id => {
+                self.frame = (**frame).clone();
+            }
             _ => {}
         }
     }
@@ -90,7 +95,7 @@ fn host_frame(terminal: &term::Terminal) -> TerminalFrame {
     let snapshot = terminal.peek_snapshot();
     let mut projector = term::Projector::default();
     let visible = (0..snapshot.screen_lines)
-        .map(|row| projector.visible_row(&snapshot, row))
+        .map(|r| projector.visible_row(&snapshot, r))
         .collect();
     TerminalFrame {
         cols: snapshot.cols as u16,
@@ -184,9 +189,7 @@ fn frame_text(frame: &TerminalFrame) -> Vec<String> {
 }
 
 struct Session {
-    _host: SpawnedHost,
-    mux: HostMux,
-    link: HostLink,
+    pipe: PipeHost,
     watch: Replica,
     session_id: String,
     terminal_id: u64,
@@ -197,29 +200,25 @@ struct Session {
 fn terminal_session() -> Session {
     let clock =
         ManualClock::starting_at(std::time::UNIX_EPOCH + Duration::from_secs(1_780_000_000));
-    let (host, mux, link, session_id) = fixture_on(clock.host_clock());
-    let events = observed_events(&link);
-    link.command_blocking(Command::ToggleTerminalPanel {
+    let (pipe, session_id) = fixture_on(clock.host_clock());
+    pipe.cmd(Command::ToggleTerminalPanel {
         session_id: session_id.clone(),
-    })
-    .unwrap();
-    let ServerEvent::SessionStatusReplaced(status) = next(
-        &events,
-        |event| matches!(event, ServerEvent::SessionStatusReplaced(status) if !status.terminals.is_empty()),
-    ) else {
+    });
+    let ServerEvent::SessionStatusReplaced(status) = pipe
+        .next(|e| matches!(e, ServerEvent::SessionStatusReplaced(s) if !s.terminals.is_empty()))
+    else {
         unreachable!()
     };
     let terminal_id = status.terminals[0].id;
     let terminal = smol::block_on(
-        host.update_state_for_test(move |state, _| state.terminal_handle(terminal_id)),
+        pipe.host
+            .update_state_for_test(move |s, _| s.terminal_handle(terminal_id)),
     )
     .unwrap()
     .expect("a spawned terminal");
-    let watch = Replica::attach(&link, events, terminal_id, &clock);
+    let watch = Replica::attach(&pipe.link, pipe.events.clone(), terminal_id, &clock);
     Session {
-        _host: host,
-        mux,
-        link,
+        pipe,
         watch,
         session_id,
         terminal_id,
@@ -230,39 +229,32 @@ fn terminal_session() -> Session {
 
 impl Session {
     fn send(&self, bytes: &str) {
-        self.link
-            .command_blocking(Command::TerminalInput {
-                terminal_id: self.terminal_id,
-                bytes: bytes.as_bytes().to_vec(),
-            })
-            .unwrap();
+        self.pipe.cmd(Command::TerminalInput {
+            terminal_id: self.terminal_id,
+            bytes: bytes.as_bytes().to_vec(),
+        });
     }
 
     fn resize(&self, cols: u16, rows: u16) {
-        self.link
-            .command_blocking(Command::ResizeTerminal {
-                terminal_id: self.terminal_id,
-                cols,
-                rows,
-                cell_width: 8,
-                cell_height: 17,
-            })
-            .unwrap();
+        self.pipe.cmd(Command::ResizeTerminal {
+            terminal_id: self.terminal_id,
+            cols,
+            rows,
+            cell_width: 8,
+            cell_height: 17,
+        });
     }
 
     fn wait_for(&mut self, needle: &str) {
         loop {
             self.watch.pump();
             let frame = &self.watch.frame;
-            let sentinel_row = frame_text(frame)
-                .iter()
-                .position(|row| row.contains(needle));
-            let settled = sentinel_row.is_some_and(|row| {
+            let sentinel_row = frame_text(frame).iter().position(|r| r.contains(needle));
+            if sentinel_row.is_some_and(|row| {
                 frame
                     .cursor
-                    .is_some_and(|cursor| (usize::from(cursor.row), cursor.col) == (row + 1, 0))
-            });
-            if settled {
+                    .is_some_and(|c| (usize::from(c.row), c.col) == (row + 1, 0))
+            }) {
                 return;
             }
             self.watch.next();
@@ -277,10 +269,15 @@ impl Session {
         self.wait_for("READY");
     }
 
+    fn attach_client(&self) -> (HostLink, Replica) {
+        let link = linked(&self.pipe.mux);
+        let events = observed_events(&link);
+        let replica = Replica::attach(&link, events, self.terminal_id, &self.clock);
+        (link, replica)
+    }
+
     fn shutdown(self) {
-        self.link
-            .command_blocking(Command::ShutdownAllAndFlush)
-            .unwrap();
+        self.pipe.shutdown();
     }
 }
 
@@ -301,9 +298,7 @@ fn late_attach_and_live_bursts_reproduce_modes_resize_and_retained_history() {
     session.send("printf '\\122\\123\\132\\117\\113\\n'\r");
     session.wait_for("RSZOK");
 
-    let late = linked(&session.mux);
-    let late_events = observed_events(&late);
-    let mut replica = Replica::attach(&late, late_events, session.terminal_id, &session.clock);
+    let (_late, mut replica) = session.attach_client();
     let host = host_frame(&session.terminal);
     assert_eq!(
         difference(&replica.frame, &host),
@@ -311,22 +306,23 @@ fn late_attach_and_live_bursts_reproduce_modes_resize_and_retained_history() {
         "a late subscriber must reproduce the host grid"
     );
     assert_eq!((host.cols, host.rows), (100, 30));
-    assert!(host.modes.mode().contains(TerminalMode::ALT_SCREEN));
-    assert!(host.modes.mode().contains(TerminalMode::BRACKETED_PASTE));
+    assert!(
+        host.modes
+            .mode()
+            .contains(TerminalMode::ALT_SCREEN | TerminalMode::BRACKETED_PASTE)
+    );
     assert_eq!(
-        host.cursor.map(|cursor| cursor.shape),
+        host.cursor.map(|c| c.shape),
         Some(CursorShape::Beam),
         "DECSCUSR 6 selects a bar cursor"
     );
     assert!(
         frame_text(&replica.frame)
             .iter()
-            .any(|row| row.contains("RSZOK"))
+            .any(|r| r.contains("RSZOK"))
     );
 
-    session.send(
-        "printf '\\033[?1049l'; yes | head -n 2000; printf '\\120\\122\\111\\115\\101\\122\\131\\n'\r",
-    );
+    session.send("printf '\\033[?1049l'; yes | head -n 2000; printf '\\120\\122\\111\\115\\101\\122\\131\\n'\r");
     session.wait_for("PRIMARY");
     replica.settle(&session.terminal);
     while replica.frame.history.len() != HISTORY_LIMIT {
@@ -357,14 +353,7 @@ fn two_mux_clients_share_one_grid_and_one_pty() {
     session.plain_shell();
     session.watch.settle(&session.terminal);
 
-    let second_link = linked(&session.mux);
-    let second_events = observed_events(&second_link);
-    let mut second = Replica::attach(
-        &second_link,
-        second_events,
-        session.terminal_id,
-        &session.clock,
-    );
+    let (second_link, mut second) = session.attach_client();
     assert_eq!(difference(&second.frame, &session.watch.frame), None);
 
     session.send("printf '\\114\\111\\126\\105\\n'\r");
@@ -401,30 +390,23 @@ fn two_mux_clients_share_one_grid_and_one_pty() {
     rejoined.settle(&session.terminal);
     assert_eq!(difference(&session.watch.frame, &rejoined.frame), None);
 
-    let watcher = linked(&session.mux);
+    let watcher = linked(&session.pipe.mux);
     let watcher_events = observed_events(&watcher);
     watcher
-        .subscribe(Subscription::new(Topic::SessionStatus {
-            session_id: session.session_id.clone(),
-        }))
+        .subscribe(Subscription::new(status_topic(&session.session_id)))
         .unwrap();
-    session
-        .link
-        .command_blocking(Command::CaptureTerminalSelection {
-            session_id: session.session_id.clone(),
-            terminal_id: session.terminal_id,
-            selection: Some(tcode_protocol::TerminalSelection {
-                line_start: 2,
-                line_end: 3,
-                text: "text selected in one client".into(),
-            }),
-        })
-        .unwrap();
-    next(&watcher_events, |event| {
-        matches!(event, ServerEvent::SessionStatusReplaced(status)
-            if status.terminal_contexts.iter().any(|context|
-                context.text == "text selected in one client"
-                    && context.line_start == 2 && context.line_end == 3))
+    session.pipe.cmd(Command::CaptureTerminalSelection {
+        session_id: session.session_id.clone(),
+        terminal_id: session.terminal_id,
+        selection: Some(tcode_protocol::TerminalSelection {
+            line_start: 2,
+            line_end: 3,
+            text: "text selected in one client".into(),
+        }),
+    });
+    next(&watcher_events, |e| {
+        matches!(e, ServerEvent::SessionStatusReplaced(s)
+            if s.terminal_contexts.iter().any(|c| c.text == "text selected in one client" && c.line_start == 2 && c.line_end == 3))
     });
 
     session.shutdown();
@@ -439,9 +421,7 @@ fn attachment_between_output_chunks_and_resize_preserves_contiguous_history() {
         "awk 'BEGIN{for(i=0;i<1500;i++) print \"line-\" i}'; printf '\\120\\101\\125\\123\\105\\104\\n'; read release; awk 'BEGIN{for(i=1500;i<3000;i++) print \"line-\" i}'; printf '\\102\\125\\123\\131\\n'\r",
     );
     session.wait_for("PAUSED");
-    let late = linked(&session.mux);
-    let late_events = observed_events(&late);
-    let mut replica = Replica::attach(&late, late_events, session.terminal_id, &session.clock);
+    let (_late, mut replica) = session.attach_client();
     session.resize(88, 21);
     session.send("continue\r");
     session.wait_for("BUSY");
@@ -458,27 +438,26 @@ fn attachment_between_output_chunks_and_resize_preserves_contiguous_history() {
     let first_on_screen = host
         .visible
         .iter()
-        .find_map(|row| number(&host, row))
+        .find_map(|r| number(&host, r))
         .expect("the burst's last lines are on screen");
     while replica
         .frame
         .history
         .last()
-        .and_then(|row| number(&replica.frame, row))
+        .and_then(|r| number(&replica.frame, r))
         != Some(first_on_screen - 1)
     {
         replica.next();
     }
-    assert!(replica.frame.history.len() > 100, "the burst scrolled");
-    let numbers = replica
+    let numbers: Vec<_> = replica
         .frame
         .history
         .iter()
-        .filter_map(|row| number(&replica.frame, row))
-        .collect::<Vec<_>>();
+        .filter_map(|r| number(&replica.frame, r))
+        .collect();
     assert!(numbers.len() > 100, "{numbers:?}");
     assert!(
-        numbers.windows(2).all(|pair| pair[1] == pair[0] + 1),
+        numbers.windows(2).all(|p| p[1] == p[0] + 1),
         "scrollback arrived out of order or with a gap: {numbers:?}"
     );
 
@@ -490,9 +469,11 @@ fn attachment_between_output_chunks_and_resize_preserves_contiguous_history() {
 fn projection_sends_changed_rows_and_defers_bursty_history_until_a_stable_gap() {
     use crate::terminal::{TerminalProjection, TerminalUpdate};
 
-    let mut session = terminal_session();
+    let session = terminal_session();
+    let mut session = session;
     session.plain_shell();
     session
+        .pipe
         .link
         .unsubscribe(Subscription::new(Topic::Terminal {
             terminal_id: session.terminal_id,
@@ -502,15 +483,30 @@ fn projection_sends_changed_rows_and_defers_bursty_history_until_a_stable_gap() 
     let start = Instant::now();
     let mut projection = TerminalProjection::new();
     let mut replica = projection.reset(&session.terminal, start);
+    let apply_delta = |update: Option<TerminalUpdate>,
+                       replica: &mut TerminalFrame,
+                       want_history: Option<bool>|
+     -> usize {
+        let Some(TerminalUpdate::Delta(delta)) = update else {
+            panic!("changed content must produce a delta");
+        };
+        if let Some(has_history) = want_history {
+            assert_eq!(delta.history.is_some(), has_history);
+        }
+        replica.apply(&delta);
+        tcode_protocol::encode_line(&ServerEvent::TerminalDelta {
+            terminal_id: session.terminal_id,
+            delta: Box::new(delta),
+        })
+        .unwrap()
+        .len()
+    };
+
     session.terminal.grid().feed(b"one row\r\n");
     let Some(TerminalUpdate::Delta(delta)) = projection.update(&session.terminal, start) else {
         panic!("changed content must produce a delta");
     };
-    assert!(!delta.rows_replaced.is_empty());
-    assert!(
-        delta.rows_replaced.len() < 30,
-        "a single line must not replace the screen"
-    );
+    assert!(!delta.rows_replaced.is_empty() && delta.rows_replaced.len() < 30);
     replica.apply(&delta);
     assert!(difference(&replica, &host_frame(&session.terminal)).is_none());
     let frame = start + Duration::from_millis(16);
@@ -519,10 +515,11 @@ fn projection_sends_changed_rows_and_defers_bursty_history_until_a_stable_gap() 
         "a quiet grid has no content to send"
     );
     session.terminal.grid().feed(&b"filler\r\n".repeat(40));
-    let Some(TerminalUpdate::Delta(delta)) = projection.update(&session.terminal, frame) else {
-        panic!("changed content must produce a delta");
-    };
-    replica.apply(&delta);
+    apply_delta(
+        projection.update(&session.terminal, frame),
+        &mut replica,
+        None,
+    );
     session.terminal.grid().feed(b"one more row\r\n");
     let Some(TerminalUpdate::Delta(delta)) = projection.update(&session.terminal, frame) else {
         panic!("changed content must produce a delta");
@@ -535,6 +532,7 @@ fn projection_sends_changed_rows_and_defers_bursty_history_until_a_stable_gap() 
     );
     replica.apply(&delta);
     assert!(difference(&replica, &host_frame(&session.terminal)).is_none());
+
     let start = start + Duration::from_millis(32);
     let chunk = b"y\r\n".repeat(10_000);
     let mut bytes = 0;
@@ -551,13 +549,11 @@ fn projection_sends_changed_rows_and_defers_bursty_history_until_a_stable_gap() 
                     delta.history.is_none(),
                     "a one-frame gap republished scrollback"
                 );
-                bytes += tcode_protocol::encode_line(&ServerEvent::TerminalDelta {
-                    terminal_id: session.terminal_id,
-                    delta: Box::new(delta.clone()),
-                })
-                .unwrap()
-                .len();
-                replica.apply(&delta);
+                bytes += apply_delta(
+                    Some(TerminalUpdate::Delta(delta)),
+                    &mut replica,
+                    Some(false),
+                );
             }
             Some(TerminalUpdate::Frame(_)) => panic!("the burst replaced the whole frame"),
             None => {}
@@ -565,38 +561,22 @@ fn projection_sends_changed_rows_and_defers_bursty_history_until_a_stable_gap() 
     }
     session.terminal.grid().feed(b"tail\r\n");
     last_output += Duration::from_millis(32);
-    let Some(TerminalUpdate::Delta(delta)) = projection.update(&session.terminal, last_output)
-    else {
-        panic!("the tail must update the visible screen");
-    };
-    assert!(delta.history.is_none());
-    bytes += tcode_protocol::encode_line(&ServerEvent::TerminalDelta {
-        terminal_id: session.terminal_id,
-        delta: Box::new(delta.clone()),
-    })
-    .unwrap()
-    .len();
-    replica.apply(&delta);
+    bytes += apply_delta(
+        projection.update(&session.terminal, last_output),
+        &mut replica,
+        Some(false),
+    );
     assert!(
         projection
             .update(&session.terminal, last_output + Duration::from_millis(99))
             .is_none()
     );
-    let Some(TerminalUpdate::Delta(delta)) =
-        projection.update(&session.terminal, last_output + Duration::from_millis(100))
-    else {
-        panic!("a stable gap must flush the retained history");
-    };
-    assert!(
-        matches!(&delta.history, Some(tcode_protocol::terminal::TerminalHistoryUpdate::Replaced(rows)) if rows.len() == HISTORY_LIMIT)
-    );
-    bytes += tcode_protocol::encode_line(&ServerEvent::TerminalDelta {
-        terminal_id: session.terminal_id,
-        delta: Box::new(delta.clone()),
-    })
-    .unwrap()
-    .len();
-    replica.apply(&delta);
+    let update = projection.update(&session.terminal, last_output + Duration::from_millis(100));
+    assert!(matches!(
+        &update,
+        Some(TerminalUpdate::Delta(d)) if matches!(&d.history, Some(tcode_protocol::terminal::TerminalHistoryUpdate::Replaced(rows)) if rows.len() == HISTORY_LIMIT)
+    ));
+    bytes += apply_delta(update, &mut replica, Some(true));
     assert!(!projection.owes_history());
     assert!(difference(&replica, &host_frame(&session.terminal)).is_none());
     assert!(
