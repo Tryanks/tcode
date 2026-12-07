@@ -1143,28 +1143,18 @@ fn render_model_pane(
         )
         .child(list);
     if let Some(note) = selected.note.clone() {
-        pane = pane.child(
-            div()
-                .px_3()
-                .py_1p5()
-                .border_t_1()
-                .border_color(cx.theme().border)
-                .text_secondary(compact, cx)
-                .child(note),
-        );
+        pane = pane.child(footer_note_bar(note, compact, cx));
     }
     pane = pane.child(folding_note(
         "model-restart-note",
         pending_restart,
         move |cx| {
-            div()
-                .px_3()
-                .py_1p5()
-                .border_t_1()
-                .border_color(cx.theme().border)
-                .text_secondary(compact, cx)
-                .child(crate::tr!("composer.restart_note"))
-                .into_any_element()
+            footer_note_bar(
+                crate::tr!("composer.restart_note").into_owned(),
+                compact,
+                cx,
+            )
+            .into_any_element()
         },
     ));
 
@@ -1792,26 +1782,22 @@ fn render_permission_pane(
         .when(!compact, |pane| pane.w(px(280.)))
         .child(list);
     if let Some(note) = control.note.clone() {
-        pane = pane.child(
-            div()
-                .px_3()
-                .py_1p5()
-                .border_t_1()
-                .border_color(cx.theme().border)
-                .child(caption(note)),
-        );
+        pane = pane.child(footer_note_bar(caption(note), compact, cx));
     }
     if let Some(hint) = control.apply_hint() {
-        pane = pane.child(
-            div()
-                .px_3()
-                .py_1p5()
-                .border_t_1()
-                .border_color(cx.theme().border)
-                .child(caption(hint.into())),
-        );
+        pane = pane.child(footer_note_bar(caption(hint.into()), compact, cx));
     }
     pane.into_any_element()
+}
+
+fn footer_note_bar(content: impl IntoElement, compact: bool, cx: &App) -> gpui::Div {
+    div()
+        .px_3()
+        .py_1p5()
+        .border_t_1()
+        .border_color(cx.theme().border)
+        .text_secondary(compact, cx)
+        .child(content)
 }
 
 fn render_effort_slider(
@@ -2007,6 +1993,51 @@ fn render_traits_pane(
 
     let mut pane = v_flex().w_full().p_1().gap_0p5();
 
+    let trait_row = |id: &str,
+                     index: usize,
+                     text: String,
+                     flags: (bool, bool),
+                     value: serde_json::Value,
+                     cx: &mut Context<PopoverState>| {
+        let (is_selected, is_pending) = flags;
+        let store = store_entity.clone();
+        let session_id = session_id.clone();
+        let pop = popover.clone();
+        let opt_id = id.to_owned();
+        crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
+            .id(gpui::SharedString::from(format!("trait-opt-{id}-{index}")))
+            .flex_none()
+            .w_full()
+            .items_center()
+            .cursor_pointer()
+            .text_body(compact, cx)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(crate::widgets::fade_text(text)),
+            )
+            .child(pending_mark(
+                format!("trait-opt-pending-{id}-{index}"),
+                is_pending,
+            ))
+            .when(is_selected, |this| {
+                this.child(Icon::new(IconName::Check).text_color(primary))
+            })
+            .on_click(move |_, window, cx| {
+                let opt_id = opt_id.clone();
+                let value = value.clone();
+                store.update(cx, |store, _cx| {
+                    store.set_active_option_for(
+                        session_id.clone().unwrap_or_default(),
+                        opt_id,
+                        Some(value),
+                    );
+                });
+                pop.update(cx, |st, cx| st.dismiss(window, cx));
+            })
+    };
     let fast = FastMode::of(spec);
     for descriptor in &spec.options {
         let fast_owned = fast
@@ -2049,56 +2080,21 @@ fn render_traits_pane(
                 let pending = states.pending(id).and_then(serde_json::Value::as_str);
                 for (index, opt) in options.iter().enumerate() {
                     let is_default = default_value.as_deref() == Some(opt.value.as_str());
-                    let is_selected = running == Some(opt.value.as_str());
-                    let is_pending = pending == Some(opt.value.as_str());
                     let mut text = opt.label.clone();
                     if is_default {
                         text.push_str(&default_suffix);
                     }
-                    let store = store_entity.clone();
-                    let session_id = session_id.clone();
-                    let pop = popover.clone();
-                    let opt_id = id.clone();
-                    let opt_value = opt.value.clone();
-                    pane = pane.child(
-                        crate::material::menu_item_frame(
-                            compact,
-                            crate::material::ItemFill::Hover,
-                            cx,
-                        )
-                        .id(gpui::SharedString::from(format!("trait-opt-{id}-{index}")))
-                        .flex_none()
-                        .w_full()
-                        .items_center()
-                        .cursor_pointer()
-                        .text_body(compact, cx)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .child(crate::widgets::fade_text(text)),
-                        )
-                        .child(pending_mark(
-                            format!("trait-opt-pending-{id}-{index}"),
-                            is_pending,
-                        ))
-                        .when(is_selected, |this| {
-                            this.child(Icon::new(IconName::Check).text_color(primary))
-                        })
-                        .on_click(move |_, window, cx| {
-                            let opt_id = opt_id.clone();
-                            let opt_value = opt_value.clone();
-                            store.update(cx, |store, _cx| {
-                                store.set_active_option_for(
-                                    session_id.clone().unwrap_or_default(),
-                                    opt_id,
-                                    Some(serde_json::Value::String(opt_value)),
-                                );
-                            });
-                            pop.update(cx, |st, cx| st.dismiss(window, cx));
-                        }),
-                    );
+                    pane = pane.child(trait_row(
+                        id,
+                        index,
+                        text,
+                        (
+                            running == Some(opt.value.as_str()),
+                            pending == Some(opt.value.as_str()),
+                        ),
+                        serde_json::Value::String(opt.value.clone()),
+                        cx,
+                    ));
                 }
             }
             OptionDescriptor::Boolean { id, label, .. } => {
@@ -2118,50 +2114,14 @@ fn render_traits_pane(
                 .into_iter()
                 .enumerate()
                 {
-                    let is_selected = running == Some(value);
-                    let is_pending = pending == Some(value);
-                    let store = store_entity.clone();
-                    let session_id = session_id.clone();
-                    let pop = popover.clone();
-                    let opt_id = id.clone();
-                    pane = pane.child(
-                        crate::material::menu_item_frame(
-                            compact,
-                            crate::material::ItemFill::Hover,
-                            cx,
-                        )
-                        .id(gpui::SharedString::from(format!("trait-opt-{id}-{index}")))
-                        .flex_none()
-                        .w_full()
-                        .items_center()
-                        .cursor_pointer()
-                        .text_body(compact, cx)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .child(crate::widgets::fade_text(text)),
-                        )
-                        .child(pending_mark(
-                            format!("trait-opt-pending-{id}-{index}"),
-                            is_pending,
-                        ))
-                        .when(is_selected, |this| {
-                            this.child(Icon::new(IconName::Check).text_color(primary))
-                        })
-                        .on_click(move |_, window, cx| {
-                            let opt_id = opt_id.clone();
-                            store.update(cx, |store, _cx| {
-                                store.set_active_option_for(
-                                    session_id.clone().unwrap_or_default(),
-                                    opt_id,
-                                    Some(serde_json::Value::Bool(value)),
-                                );
-                            });
-                            pop.update(cx, |st, cx| st.dismiss(window, cx));
-                        }),
-                    );
+                    pane = pane.child(trait_row(
+                        id,
+                        index,
+                        text,
+                        (running == Some(value), pending == Some(value)),
+                        serde_json::Value::Bool(value),
+                        cx,
+                    ));
                 }
             }
         }

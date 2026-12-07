@@ -1321,6 +1321,29 @@ impl Composer {
         } else {
             &[DesktopAction::Send]
         };
+        let buttons = self.button_motion();
+        let composer = cx.entity();
+        let arrow = |id: &'static str, aria: &'static str, tip: Option<String>| {
+            let composer = composer.clone();
+            Button::new(id)
+                .motion(&buttons)
+                .debug_selector(move || id.into())
+                .primary()
+                .with_size(px(SEND_SIZE))
+                .rounded(px(SEND_SIZE / 2.))
+                .icon(IconName::ArrowUp)
+                .aria_label(crate::tr!(aria))
+                .when_some(tip, |button, tip| button.tooltip(tip))
+                .disabled(!has_text)
+                .loading(awaiting)
+                .on_click(move |_, window, cx| {
+                    composer.update(cx, |this, cx| {
+                        let input = this.input.clone();
+                        this.submit(&input, false, window, cx);
+                    })
+                })
+                .into_any_element()
+        };
         crate::motion::keyed::keyed_owned(
             &self.motion,
             self.motion_key("send-or-stop"),
@@ -1336,29 +1359,17 @@ impl Composer {
                     DesktopAction::Spinner => {
                         Spinner::new().color(cx.theme().primary).into_any_element()
                     }
-                    DesktopAction::Steer => {
-                        let queue_hint = crate::tr!(
-                            "composer.queue_hint",
-                            shortcut = format_secondary_shortcut("enter", cx)
-                        )
-                        .into_owned();
-                        Button::new("steer-turn")
-                            .motion(&self.button_motion())
-                            .debug_selector(|| "steer-turn".into())
-                            .primary()
-                            .with_size(px(SEND_SIZE))
-                            .rounded(px(SEND_SIZE / 2.))
-                            .icon(IconName::ArrowUp)
-                            .aria_label(crate::tr!("composer.steer_tooltip"))
-                            .tooltip(queue_hint)
-                            .disabled(!has_text)
-                            .loading(awaiting)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let input = this.input.clone();
-                                this.submit(&input, false, window, cx);
-                            }))
-                            .into_any_element()
-                    }
+                    DesktopAction::Steer => arrow(
+                        "steer-turn",
+                        "composer.steer_tooltip",
+                        Some(
+                            crate::tr!(
+                                "composer.queue_hint",
+                                shortcut = format_secondary_shortcut("enter", cx)
+                            )
+                            .into_owned(),
+                        ),
+                    ),
                     DesktopAction::Stop => self.render_stop(cx).into_any_element(),
                     DesktopAction::Preparing => div()
                         .whitespace_nowrap()
@@ -1367,21 +1378,7 @@ impl Composer {
                             "composer.preparing_worktree"
                         )))
                         .into_any_element(),
-                    DesktopAction::Send => Button::new("send-message")
-                        .motion(&self.button_motion())
-                        .debug_selector(|| "send-message".into())
-                        .primary()
-                        .with_size(px(SEND_SIZE))
-                        .rounded(px(SEND_SIZE / 2.))
-                        .icon(IconName::ArrowUp)
-                        .aria_label(crate::tr!("composer.send"))
-                        .disabled(!has_text)
-                        .loading(awaiting)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            let input = this.input.clone();
-                            this.submit(&input, false, window, cx);
-                        }))
-                        .into_any_element(),
+                    DesktopAction::Send => arrow("send-message", "composer.send", None),
                 };
                 h_flex()
                     .pl_2()
@@ -1515,6 +1512,42 @@ impl Composer {
         .render(v_flex().w_full())
     }
 
+    fn context_chip(
+        &self,
+        id: gpui::ElementId,
+        label: String,
+        text: String,
+        remove_menu: ComposerMenu,
+        on_remove: impl Fn(&mut WorkspaceStore, String) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        Button::new(id)
+            .motion(&self.button_motion())
+            .ghost()
+            .small()
+            .chip()
+            .text_meta_mono(self.compact, cx)
+            .label(label)
+            .tooltip(text.clone())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.workspace_store.update(cx, |store, _cx| {
+                    on_remove(store, this.session_id.clone().unwrap_or_default())
+                });
+            }))
+            .context_menu(move |menu, _, _| {
+                menu.menu(
+                    crate::tr!("chat.copy_text").into_owned(),
+                    Box::new(CopyText(text.clone())),
+                )
+                .separator()
+                .menu(
+                    crate::tr!("composer.remove_context").into_owned(),
+                    Box::new(remove_menu.clone()),
+                )
+            })
+            .into_any_element()
+    }
+
     fn terminal_context_chip(
         &self,
         context: &tcode_protocol::TerminalContextStatus,
@@ -1526,35 +1559,14 @@ impl Composer {
         } else {
             format!("L{}-L{}", context.line_start, context.line_end)
         };
-        let text = context.text.clone();
-        Button::new(("terminal-context-chip", id))
-            .motion(&self.button_motion())
-            .ghost()
-            .small()
-            .chip()
-            .text_meta_mono(self.compact, cx)
-            .label(format!("{} · {}  ×", context.terminal_label, range))
-            .tooltip(context.text.clone())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.workspace_store.update(cx, |store, _cx| {
-                    store.remove_terminal_context_for(
-                        this.session_id.clone().unwrap_or_default(),
-                        id,
-                    )
-                });
-            }))
-            .context_menu(move |menu, _, _| {
-                menu.menu(
-                    crate::tr!("chat.copy_text").into_owned(),
-                    Box::new(CopyText(text.clone())),
-                )
-                .separator()
-                .menu(
-                    crate::tr!("composer.remove_context").into_owned(),
-                    Box::new(ComposerMenu::RemoveTerminalContext(id)),
-                )
-            })
-            .into_any_element()
+        self.context_chip(
+            ("terminal-context-chip", id).into(),
+            format!("{} · {}  ×", context.terminal_label, range),
+            context.text.clone(),
+            ComposerMenu::RemoveTerminalContext(id),
+            move |store, session| store.remove_terminal_context_for(session, id),
+            cx,
+        )
     }
 
     fn review_comment_chip(
@@ -1569,35 +1581,17 @@ impl Composer {
         } else {
             format!("L{}-L{}", comment.line_start, comment.line_end)
         };
-        let text = comment.text.clone();
-        Button::new(gpui::ElementId::NamedChild(
-            std::sync::Arc::new("review-comment-chip".into()),
-            key.clone(),
-        ))
-        .motion(&self.button_motion())
-        .ghost()
-        .small()
-        .chip()
-        .text_meta_mono(self.compact, cx)
-        .label(format!("{} {}  ×", comment.file, range))
-        .tooltip(comment.text.clone())
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.workspace_store.update(cx, |store, _cx| {
-                store.remove_review_comment_for(this.session_id.clone().unwrap_or_default(), index)
-            });
-        }))
-        .context_menu(move |menu, _, _| {
-            menu.menu(
-                crate::tr!("chat.copy_text").into_owned(),
-                Box::new(CopyText(text.clone())),
-            )
-            .separator()
-            .menu(
-                crate::tr!("composer.remove_context").into_owned(),
-                Box::new(ComposerMenu::RemoveReviewComment(index)),
-            )
-        })
-        .into_any_element()
+        self.context_chip(
+            gpui::ElementId::NamedChild(
+                std::sync::Arc::new("review-comment-chip".into()),
+                key.clone(),
+            ),
+            format!("{} {}  ×", comment.file, range),
+            comment.text.clone(),
+            ComposerMenu::RemoveReviewComment(index),
+            move |store, session| store.remove_review_comment_for(session, index),
+            cx,
+        )
     }
 }
 

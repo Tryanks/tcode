@@ -223,17 +223,27 @@ impl ChatView {
         let whole = strip.progress() < 1.;
         let gap = cx.theme().tokens.spacing.xs;
         let radius = crate::material::radius_chip(cx);
+        fn finish_fold<T>(
+            pill: crate::motion::Shown<T>,
+            chip: gpui::Div,
+            whole: bool,
+            gap: Option<gpui::Pixels>,
+        ) -> AnyElement {
+            if whole {
+                chip.into_any_element()
+            } else if let Some(gap) = gap {
+                pill.fold_across_gap(gap, chip)
+            } else {
+                pill.fold_across(chip)
+            }
+        }
         let background = self
             .motion
             .shown("phone-background-pill-fold", background, STEP, window, cx)
             .and_then(|pill| {
                 let chip = floating_backing(radius, cx)
                     .child(self.render_background_pill(pill.value, compact, cx)?);
-                Some(if whole {
-                    chip.into_any_element()
-                } else {
-                    pill.fold_across(chip)
-                })
+                Some(finish_fold(pill, chip, whole, None))
             });
         let agents = self
             .motion
@@ -246,11 +256,7 @@ impl ChatView {
                     self.render_panel_pill(RightTab::Agents, count, cue, window, cx)
                 };
                 let chip = floating_backing(radius, cx).child(pill_element);
-                if whole {
-                    chip.into_any_element()
-                } else {
-                    pill.fold_across_gap(gap, chip)
-                }
+                finish_fold(pill, chip, whole, Some(gap))
             });
         let started = (!started.is_empty()).then(|| {
             let (store, host) = (self.workspace_store.clone(), self.agent_host(cx));
@@ -328,22 +334,14 @@ impl ChatView {
                     compact,
                     cx,
                 )?);
-                Some(if whole {
-                    chip.into_any_element()
-                } else {
-                    pill.fold_across_gap(gap, chip)
-                })
+                Some(finish_fold(pill, chip, whole, Some(gap)))
             });
         let fork = self
             .motion
             .shown("phone-fork-pill-fold", fork.then_some(()), STEP, window, cx)
             .and_then(|pill| {
                 let chip = floating_backing(radius, cx).child(self.render_fork_pill(cx)?);
-                Some(if whole {
-                    chip.into_any_element()
-                } else {
-                    pill.fold_across_gap(gap, chip)
-                })
+                Some(finish_fold(pill, chip, whole, Some(gap)))
             });
         let progress = strip.progress();
         Some((
@@ -479,22 +477,19 @@ impl ChatView {
         Some(popover.into_any_element())
     }
 
-    fn render_panel_pill(
+    fn agents_pill_button(
         &self,
-        tab: RightTab,
         count: usize,
         cue: Option<gpui::Hsla>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Button {
         let label: SharedString = match count {
             0 => crate::tr!("agents.title").into_owned(),
             1 => crate::tr!("agents.pill_one").into_owned(),
             count => crate::tr!("agents.pill", count = count).into_owned(),
         }
         .into();
-        let store = self.workspace_store.clone();
-        let session_id = self.session_id.clone();
         Button::new("agents-pill")
             .motion(&self.motion)
             .debug_selector(|| "agents-pill".into())
@@ -505,6 +500,19 @@ impl ChatView {
             .icon(IconName::Bot)
             .label(label)
             .children(cue_in_pill(cue, &self.motion, window, cx))
+    }
+
+    fn render_panel_pill(
+        &self,
+        tab: RightTab,
+        count: usize,
+        cue: Option<gpui::Hsla>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let store = self.workspace_store.clone();
+        let session_id = self.session_id.clone();
+        self.agents_pill_button(count, cue, window, cx)
             .on_click(move |_, _, cx| {
                 if let Some(session_id) = session_id.clone() {
                     store.update(cx, |store, cx| {
@@ -522,24 +530,9 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let label: SharedString = match count {
-            0 => crate::tr!("agents.title").into_owned(),
-            1 => crate::tr!("agents.pill_one").into_owned(),
-            count => crate::tr!("agents.pill", count = count).into_owned(),
-        }
-        .into();
         let panel = self.agents.clone();
         let shown = self.agents.downgrade();
-        let pill = Button::new("agents-pill")
-            .motion(&self.motion)
-            .debug_selector(|| "agents-pill".into())
-            .ghost()
-            .outline()
-            .chip()
-            .text_body(false, cx)
-            .icon(IconName::Bot)
-            .label(label)
-            .children(cue_in_pill(cue, &self.motion, window, cx));
+        let pill = self.agents_pill_button(count, cue, window, cx);
         let view = cx.entity().downgrade();
         crate::widgets::Popover::new("agents-sheet")
             .bottom_sheet(crate::tr!("agents.title"))
@@ -565,6 +558,36 @@ impl ChatView {
             .into_any_element()
     }
 
+    fn parent_link_button(
+        &self,
+        title: String,
+        labelled: bool,
+        disabled: bool,
+        tip: Option<SharedString>,
+    ) -> Button {
+        let name: SharedString = crate::tr!("agents.back_to_parent", title = title.as_str())
+            .into_owned()
+            .into();
+        Button::new("agent-parent-link")
+            .motion(&self.motion)
+            .debug_selector(|| "agent-parent-link".into())
+            .on_mouse_down(gpui::MouseButton::Left, stop_press)
+            .ghost()
+            .xsmall()
+            .icon(IconName::ArrowLeft)
+            .disabled(disabled)
+            .when(labelled, |link| {
+                link.max_w(px(160.)).child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .child(crate::widgets::fade_text(title)),
+                )
+            })
+            .aria_label(name.clone())
+            .tooltip(tip.unwrap_or(name))
+    }
+
     fn parent_link(&self, labelled: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let store = self.workspace_store.read(cx);
         let Some((parent_id, title)) = parent_session(store, self.session_id.as_deref())
@@ -573,38 +596,12 @@ impl ChatView {
             let parent = remote_parent(store, self.session_id.as_deref())?.clone();
             return Some(self.remote_parent_link(parent, labelled, cx));
         };
-        let name: SharedString = crate::tr!("agents.back_to_parent", title = title)
-            .into_owned()
-            .into();
+        let store = self.workspace_store.clone();
+        let agent = self.session_id.clone();
         Some(
-            Button::new("agent-parent-link")
-                .motion(&self.motion)
-                .debug_selector(|| "agent-parent-link".into())
-                .on_mouse_down(gpui::MouseButton::Left, stop_press)
-                .ghost()
-                .xsmall()
-                .icon(IconName::ArrowLeft)
-                .when(labelled, |link| {
-                    link.max_w(px(160.)).child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .child(crate::widgets::fade_text(title.clone())),
-                    )
-                })
-                .aria_label(name.clone())
-                .tooltip(name)
-                .on_click({
-                    let store = self.workspace_store.clone();
-                    let agent = self.session_id.clone();
-                    move |_, _, cx| {
-                        crate::agents_panel::back_to_lead(
-                            &store,
-                            parent_id.clone(),
-                            agent.clone(),
-                            cx,
-                        );
-                    }
+            self.parent_link_button(title, labelled, false, None)
+                .on_click(move |_, _, cx| {
+                    crate::agents_panel::back_to_lead(&store, parent_id.clone(), agent.clone(), cx);
                 })
                 .into_any_element(),
         )
@@ -618,33 +615,8 @@ impl ChatView {
     ) -> AnyElement {
         let machine = crate::machines::machine(&parent.machine, cx);
         let open = machine.store.is_some();
-        let title = parent.title.clone();
-        let name: SharedString = crate::tr!("agents.back_to_parent", title = title.as_str())
-            .into_owned()
-            .into();
-        let tip: SharedString = if open {
-            name.clone()
-        } else {
-            crate::machines::not_open(&machine.name)
-        };
-        Button::new("agent-parent-link")
-            .motion(&self.motion)
-            .debug_selector(|| "agent-parent-link".into())
-            .on_mouse_down(gpui::MouseButton::Left, stop_press)
-            .ghost()
-            .xsmall()
-            .icon(IconName::ArrowLeft)
-            .disabled(!open)
-            .when(labelled, |link| {
-                link.max_w(px(160.)).child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(crate::widgets::fade_text(SharedString::from(title))),
-                )
-            })
-            .aria_label(name)
-            .tooltip(tip)
+        let tip = (!open).then(|| crate::machines::not_open(&machine.name));
+        self.parent_link_button(parent.title.clone(), labelled, !open, tip)
             .on_click(move |_, _, cx| {
                 crate::machines::open_thread(&parent.machine, &parent.thread_id, None, cx);
             })
@@ -729,42 +701,33 @@ impl ChatView {
                     ),
                 )
             });
+        let pill = Button::new("phone-pr-pill")
+            .motion(&self.motion)
+            .debug_selector(|| "phone-pr-pill".into())
+            .ghost()
+            .outline()
+            .chip()
+            .aria_label(label)
+            .child(numbers);
         if !compact {
             let store = self.workspace_store.clone();
             let session_id = self.session_id.clone();
             return Some(
-                Button::new("phone-pr-pill")
-                    .motion(&self.motion)
-                    .debug_selector(|| "phone-pr-pill".into())
-                    .ghost()
-                    .outline()
-                    .chip()
-                    .aria_label(label)
-                    .child(numbers)
-                    .on_click(move |_, _, cx| {
-                        if let Some(session_id) = session_id.clone() {
-                            store.update(cx, |store, cx| {
-                                store.toggle_tab_panel_for(&session_id, RightTab::PullRequests, cx)
-                            });
-                        }
-                    })
-                    .into_any_element(),
+                pill.on_click(move |_, _, cx| {
+                    if let Some(session_id) = session_id.clone() {
+                        store.update(cx, |store, cx| {
+                            store.toggle_tab_panel_for(&session_id, RightTab::PullRequests, cx)
+                        });
+                    }
+                })
+                .into_any_element(),
             );
         }
         let panel = self.pull_requests.clone();
         Some(
             crate::widgets::Popover::new("phone-pull-requests")
                 .bottom_sheet(crate::tr!("pull_requests.title").into_owned())
-                .trigger(
-                    Button::new("phone-pr-pill")
-                        .motion(&self.motion)
-                        .debug_selector(|| "phone-pr-pill".into())
-                        .ghost()
-                        .outline()
-                        .chip()
-                        .aria_label(label)
-                        .child(numbers),
-                )
+                .trigger(pill)
                 .content(move |_, _, _| panel.clone())
                 .into_any_element(),
         )
@@ -1065,40 +1028,27 @@ impl ChatView {
                                 .flex_none()
                                 .gap_1()
                                 .when(terminals, |row| {
-                                    row.child(
-                                        Button::new("panel-layout")
-                                            .motion(&self.motion)
-                                            .on_mouse_down(gpui::MouseButton::Left, stop_press)
-                                            .ghost()
-                                            .small()
-                                            .compact()
-                                            .icon(IconName::PanelBottom)
-                                            .selected(terminal_open)
-                                            .tooltip(crate::tr!("chat.toggle_terminal"))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.on_toggle_panel(
-                                                    &TogglePanel::Terminal,
-                                                    window,
-                                                    cx,
-                                                )
-                                            })),
-                                    )
+                                    row.child(self.panel_toggle(
+                                        ("panel-layout", None),
+                                        IconName::PanelBottom,
+                                        (
+                                            terminal_open,
+                                            crate::tr!("chat.toggle_terminal").into(),
+                                            TogglePanel::Terminal,
+                                        ),
+                                        cx,
+                                    ))
                                 })
-                                .child(
-                                    Button::new("plan-panel")
-                                        .motion(&self.motion)
-                                        .debug_selector(|| "plan-panel".into())
-                                        .on_mouse_down(gpui::MouseButton::Left, stop_press)
-                                        .ghost()
-                                        .small()
-                                        .compact()
-                                        .icon(IconName::Map)
-                                        .selected(plan_showing)
-                                        .tooltip(crate::tr!("chat.toggle_tasks"))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.on_toggle_panel(&TogglePanel::Plan, window, cx)
-                                        })),
-                                )
+                                .child(self.panel_toggle(
+                                    ("plan-panel", Some("plan-panel")),
+                                    IconName::Map,
+                                    (
+                                        plan_showing,
+                                        crate::tr!("chat.toggle_tasks").into(),
+                                        TogglePanel::Plan,
+                                    ),
+                                    cx,
+                                ))
                                 .children(agents_toggle.map(|toggle| {
                                     toggle.fold_across_gap(
                                         toggle_gap,
@@ -1108,39 +1058,28 @@ impl ChatView {
                                 .children(preview_toggle.map(|toggle| {
                                     toggle.fold_across_gap(
                                         toggle_gap,
-                                        Button::new("preview-panel")
-                                            .motion(&self.motion)
-                                            .on_mouse_down(gpui::MouseButton::Left, stop_press)
-                                            .ghost()
-                                            .small()
-                                            .compact()
-                                            .icon(IconName::Globe)
-                                            .selected(preview_showing)
-                                            .tooltip(crate::tr!("chat.toggle_preview"))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.on_toggle_panel(
-                                                    &TogglePanel::Preview,
-                                                    window,
-                                                    cx,
-                                                )
-                                            })),
+                                        self.panel_toggle(
+                                            ("preview-panel", None),
+                                            IconName::Globe,
+                                            (
+                                                preview_showing,
+                                                crate::tr!("chat.toggle_preview").into(),
+                                                TogglePanel::Preview,
+                                            ),
+                                            cx,
+                                        ),
                                     )
                                 }))
-                                .child(
-                                    Button::new("diff-panel")
-                                        .motion(&self.motion)
-                                        .debug_selector(|| "diff-panel".into())
-                                        .on_mouse_down(gpui::MouseButton::Left, stop_press)
-                                        .ghost()
-                                        .small()
-                                        .compact()
-                                        .icon(IconName::PanelRight)
-                                        .selected(diff_showing)
-                                        .tooltip(crate::tr!("chat.toggle_diff"))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.on_toggle_panel(&TogglePanel::Diff, window, cx)
-                                        })),
-                                )
+                                .child(self.panel_toggle(
+                                    ("diff-panel", Some("diff-panel")),
+                                    IconName::PanelRight,
+                                    (
+                                        diff_showing,
+                                        crate::tr!("chat.toggle_diff").into(),
+                                        TogglePanel::Diff,
+                                    ),
+                                    cx,
+                                ))
                                 .children(
                                     self.pane_controls
                                         .map(|panes| pane_menu(panes, &self.motion)),
@@ -1355,6 +1294,31 @@ impl ChatView {
         })
     }
 
+    fn panel_toggle(
+        &self,
+        ids: (&'static str, Option<&'static str>),
+        icon: IconName,
+        state: (bool, SharedString, TogglePanel),
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let (selected, tooltip, panel) = state;
+        Button::new(ids.0)
+            .motion(&self.motion)
+            .when_some(ids.1, |button, selector| {
+                button.debug_selector(move || selector.into())
+            })
+            .on_mouse_down(gpui::MouseButton::Left, stop_press)
+            .ghost()
+            .small()
+            .compact()
+            .icon(icon)
+            .selected(selected)
+            .tooltip(tooltip)
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.on_toggle_panel(&panel, window, cx)),
+            )
+    }
+
     fn agents_toggle_button(
         &self,
         agents_showing: bool,
@@ -1363,21 +1327,16 @@ impl ChatView {
     ) -> gpui::Div {
         div()
             .relative()
-            .child(
-                Button::new("agents-panel")
-                    .motion(&self.motion)
-                    .debug_selector(|| "agents-panel".into())
-                    .on_mouse_down(gpui::MouseButton::Left, stop_press)
-                    .ghost()
-                    .small()
-                    .compact()
-                    .icon(IconName::Bot)
-                    .selected(agents_showing)
-                    .tooltip(crate::tr!("agents.toggle"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.on_toggle_panel(&TogglePanel::Agents, window, cx)
-                    })),
-            )
+            .child(self.panel_toggle(
+                ("agents-panel", Some("agents-panel")),
+                IconName::Bot,
+                (
+                    agents_showing,
+                    crate::tr!("agents.toggle").into(),
+                    TogglePanel::Agents,
+                ),
+                cx,
+            ))
             .children(cue)
     }
 
@@ -1646,9 +1605,19 @@ impl ChatView {
                 menu.into_any_element()
             });
 
+        Self::split_action_group(border, main, chevron, cx)
+    }
+
+    fn split_action_group(
+        border: gpui::Hsla,
+        main: impl IntoElement,
+        chevron: impl IntoElement,
+        cx: &App,
+    ) -> Option<AnyElement> {
         Some(
             h_flex()
                 .flex_none()
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .items_center()
                 .rounded(crate::material::radius_input(cx))
                 .text_body(false, cx)
@@ -1656,7 +1625,6 @@ impl ChatView {
                 .border_color(border)
                 .overflow_hidden()
                 .child(main)
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(div().w_px().h(px(16.)).bg(border))
                 .child(chevron)
                 .into_any_element(),
@@ -1750,38 +1718,30 @@ impl ChatView {
             .icon(IconName::ChevronDown)
             .dropdown_menu(move |menu, _, _| directory_items(menu, &menu_cwd, Some(zed), &host));
 
-        h_flex()
-            .flex_none()
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .items_center()
-            .rounded(crate::material::radius_input(cx))
-            .text_body(false, cx)
-            .border_1()
-            .border_color(border)
-            .overflow_hidden()
-            .child(
-                Button::new("open-main")
-                    .motion(motion)
-                    .ghost()
-                    .small()
-                    .rounded_corners(segment_corners(true, cx))
-                    .aria_label(crate::tr!("chat.open"))
-                    .icon(Icon::new(IconName::ExternalLink).text_color(cx.theme().muted_foreground))
-                    .map(|main| {
-                        if labelled {
-                            main.label(crate::tr!("chat.open"))
-                        } else {
-                            main.tooltip(crate::tr!("chat.open"))
-                        }
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let store = this.workspace_store.clone();
-                        crate::remote::open_host_path_in_zed(&store, &main_cwd, window, cx);
-                    })),
-            )
-            .child(div().w_px().h(px(16.)).bg(border))
-            .child(chevron)
-            .into_any_element()
+        Self::split_action_group(
+            border,
+            Button::new("open-main")
+                .motion(motion)
+                .ghost()
+                .small()
+                .rounded_corners(segment_corners(true, cx))
+                .aria_label(crate::tr!("chat.open"))
+                .icon(Icon::new(IconName::ExternalLink).text_color(cx.theme().muted_foreground))
+                .map(|main| {
+                    if labelled {
+                        main.label(crate::tr!("chat.open"))
+                    } else {
+                        main.tooltip(crate::tr!("chat.open"))
+                    }
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let store = this.workspace_store.clone();
+                    crate::remote::open_host_path_in_zed(&store, &main_cwd, window, cx);
+                })),
+            chevron,
+            cx,
+        )
+        .unwrap()
     }
 }
 
