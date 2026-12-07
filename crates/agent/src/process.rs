@@ -1,4 +1,6 @@
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
@@ -662,6 +664,125 @@ impl StderrTail {
             let _ = reader.join();
         }
         self.lines.lock().unwrap().join("\n")
+    }
+}
+
+pub(crate) struct PipedChild<C: Leader, I, O, E> {
+    pub child: ProcessTree<C>,
+    pub stdin: I,
+    pub stdout: O,
+    pub stderr: E,
+}
+
+pub(crate) type AsyncPipes = PipedChild<
+    smol::process::Child,
+    smol::process::ChildStdin,
+    smol::process::ChildStdout,
+    smol::process::ChildStderr,
+>;
+
+fn missing_pipe<T>(pipe: Option<T>, label: &str, stream: &str) -> Result<T, AgentError> {
+    pipe.ok_or_else(|| AgentError::Spawn(format!("{label} child {stream} missing")))
+}
+
+macro_rules! define_spawn_piped {
+    ($fn_name:ident, $cmd:ty, $child:ty, $stdin:ty, $stdout:ty, $stderr:ty) => {
+        pub(crate) fn $fn_name(
+            cmd: &mut $cmd,
+            provider: crate::ProviderKind,
+            launch_env: &crate::LaunchEnv,
+            binary: &Path,
+            label: &str,
+            processes: Option<&SessionProcesses>,
+        ) -> Result<PipedChild<$child, $stdin, $stdout, $stderr>, AgentError> {
+            cmd.stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            for (key, value) in launch_env.pairs(provider) {
+                cmd.env(key, value);
+            }
+            refuse_batch_line_breaks(cmd.get_program(), cmd.get_args())?;
+            let tree = ProcessTree::new(cmd.spawn().map_err(|err| {
+                AgentError::Spawn(format!("spawning `{}`: {err}", binary.display()))
+            })?);
+            let mut child = match processes {
+                Some(processes) => processes.hold(tree),
+                None => tree,
+            };
+            Ok(PipedChild {
+                stdin: missing_pipe(child.stdin.take(), label, "stdin")?,
+                stdout: missing_pipe(child.stdout.take(), label, "stdout")?,
+                stderr: missing_pipe(child.stderr.take(), label, "stderr")?,
+                child,
+            })
+        }
+    };
+}
+
+define_spawn_piped!(
+    spawn_piped_sync,
+    std::process::Command,
+    std::process::Child,
+    std::process::ChildStdin,
+    std::process::ChildStdout,
+    std::process::ChildStderr
+);
+
+define_spawn_piped!(
+    spawn_piped_async,
+    smol::process::Command,
+    smol::process::Child,
+    smol::process::ChildStdin,
+    smol::process::ChildStdout,
+    smol::process::ChildStderr
+);
+
+#[derive(Default)]
+pub(crate) struct JsonlTailer {
+    pub path: PathBuf,
+    pub offset: u64,
+}
+
+impl JsonlTailer {
+    pub(crate) fn new(path: PathBuf) -> Self {
+        Self { path, offset: 0 }
+    }
+
+    pub(crate) fn read_lines(&mut self, mut on_line: impl FnMut(&str)) -> std::io::Result<()> {
+        let mut file = std::fs::File::open(&self.path)?;
+        let len = file.metadata()?.len();
+        if len < self.offset {
+            self.offset = 0;
+        }
+        if len <= self.offset {
+            return Ok(());
+        }
+        file.seek(SeekFrom::Start(self.offset))?;
+        let mut reader = BufReader::new(file);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let bytes = reader.read_line(&mut line)?;
+            if bytes == 0 || !line.ends_with('\n') {
+                return Ok(());
+            }
+            self.offset += bytes as u64;
+            on_line(&line);
+        }
+    }
+
+    pub(crate) fn read_json<T: serde::de::DeserializeOwned>(
+        &mut self,
+        mut on_item: impl FnMut(T),
+    ) -> std::io::Result<()> {
+        self.read_lines(|line| {
+            let trimmed = line.trim();
+            if !trimmed.is_empty()
+                && let Ok(item) = serde_json::from_str::<T>(trimmed)
+            {
+                on_item(item);
+            }
+        })
     }
 }
 

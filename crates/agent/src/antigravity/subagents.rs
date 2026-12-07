@@ -1,7 +1,5 @@
 use crate::{JsonValueExt as _, MutexExt as _};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -14,6 +12,7 @@ use smol::future;
 
 use super::record;
 use crate::acp_session::{State, TurnEnd};
+use crate::process::JsonlTailer;
 use crate::{AgentEvent, Attachment, ItemContent, ItemStatus, ThreadItem, ToolFamily, TurnStatus};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
@@ -25,6 +24,22 @@ pub(super) struct SpawnedSubagent {
     pub(super) description: String,
     pub(super) prompt: Option<String>,
     pub(super) model: Option<String>,
+}
+
+impl SpawnedSubagent {
+    pub(super) fn item(self, status: ItemStatus, summary: Option<String>) -> ThreadItem {
+        ThreadItem::new(
+            self.tool_call_id,
+            ItemContent::Subagent {
+                agent_type: self.agent_type,
+                description: self.description,
+                status,
+                summary,
+                model: self.model,
+                effort: None,
+            },
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,35 +191,31 @@ pub(super) fn parse_spawn_ack(
     None
 }
 
-fn parse_spawn_ack_value(value: &Value) -> Option<SpawnAck> {
-    let payload: SpawnAckPayload = serde_json::from_value(value.clone()).ok()?;
-    let conversation_id = payload.conversation_id.trim().to_owned();
-    if conversation_id.is_empty() {
-        return None;
+impl SpawnAckPayload {
+    fn into_ack(self) -> Option<SpawnAck> {
+        let conversation_id = self.conversation_id.trim().to_owned();
+        if conversation_id.is_empty() {
+            return None;
+        }
+        Some(SpawnAck {
+            conversation_id,
+            workspace_dir: first_workspace_dir(&self.workspace_uris),
+        })
     }
-    let workspace_dir = first_workspace_dir(&payload.workspace_uris);
-    Some(SpawnAck {
-        conversation_id,
-        workspace_dir,
-    })
+}
+
+fn parse_spawn_ack_value(value: &Value) -> Option<SpawnAck> {
+    serde_json::from_value::<SpawnAckPayload>(value.clone())
+        .ok()?
+        .into_ack()
 }
 
 fn parse_spawn_ack_text(text: &str) -> Option<SpawnAck> {
-    let start = text.find('{')?;
-    let end = text.rfind('}')?;
-    if end <= start {
-        return None;
-    }
-    let payload: SpawnAckPayload = serde_json::from_str(&text[start..=end]).ok()?;
-    let conversation_id = payload.conversation_id.trim().to_owned();
-    if conversation_id.is_empty() {
-        return None;
-    }
-    let workspace_dir = first_workspace_dir(&payload.workspace_uris);
-    Some(SpawnAck {
-        conversation_id,
-        workspace_dir,
-    })
+    let (start, end) = (text.find('{')?, text.rfind('}')?);
+    (end > start)
+        .then(|| serde_json::from_str::<SpawnAckPayload>(&text[start..=end]).ok())
+        .flatten()?
+        .into_ack()
 }
 
 fn first_workspace_dir(uris: &[String]) -> Option<PathBuf> {
@@ -468,13 +479,13 @@ fn is_transient_retry_error(message: Option<&str>) -> bool {
         || message.starts_with("A response attempt was blocked")
 }
 
+#[derive(Default)]
 pub(super) struct ChildTailer {
     parent_item_id: String,
     child_id: String,
-    transcript_path: PathBuf,
+    tail: JsonlTailer,
     db_path: PathBuf,
     mcp_servers: Arc<Mutex<Vec<String>>>,
-    offset: u64,
     pending_tools: VecDeque<PendingChildTool>,
     background_tasks: HashMap<i64, BackgroundChildTool>,
     pending_parent_messages: VecDeque<String>,
@@ -500,24 +511,13 @@ impl ChildTailer {
     ) -> Self {
         Self {
             parent_item_id,
-            transcript_path: record::transcript_path(state_dir, &child_id),
+            tail: JsonlTailer::new(record::transcript_path(state_dir, &child_id)),
             db_path: record::path(state_dir, &child_id),
             child_id,
             mcp_servers,
-            offset: 0,
-            pending_tools: VecDeque::new(),
-            background_tasks: HashMap::new(),
-            pending_parent_messages: VecDeque::new(),
-            discovered_nested_spawns: Vec::new(),
             model: initial_model,
-            last_reported: None,
-            last_assistant: None,
-            last_error: None,
-            last_error_transient: false,
             last_step_index: -1,
-            last_error_step: None,
-            planner_yielded: false,
-            saw_activity: false,
+            ..Self::default()
         }
     }
 
@@ -539,35 +539,12 @@ impl ChildTailer {
 
     pub(super) fn poll(&mut self) -> Vec<AgentEvent> {
         self.saw_activity = false;
-        let Ok(mut file) = File::open(&self.transcript_path) else {
-            return Vec::new();
-        };
-        if file.seek(SeekFrom::Start(self.offset)).is_err() {
-            return Vec::new();
-        }
-        let mut reader = BufReader::new(file);
-        let mut events = Vec::new();
-        loop {
-            let mut line = String::new();
-            let Ok(read) = reader.read_line(&mut line) else {
-                break;
-            };
-            if read == 0 {
-                break;
-            }
-            if !line.ends_with('\n') {
-                break;
-            }
-            self.offset += read as u64;
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            if let Ok(step) = serde_json::from_str::<ChildStep>(trimmed) {
-                events.extend(self.apply_step(step));
-            }
-        }
-        events
+        let mut steps = Vec::new();
+        let _ = self.tail.read_json::<ChildStep>(|step| steps.push(step));
+        steps
+            .into_iter()
+            .flat_map(|step| self.apply_step(step))
+            .collect()
     }
 
     fn apply_step(&mut self, step: ChildStep) -> Vec<AgentEvent> {
@@ -955,6 +932,11 @@ impl TrackedSubagent {
             },
         )
     }
+
+    fn finish(&mut self, status: ItemStatus, summary: Option<String>) -> AgentEvent {
+        self.status = status;
+        AgentEvent::ItemCompleted(self.snapshot(status, summary))
+    }
 }
 
 pub(super) struct WatcherState {
@@ -1107,25 +1089,14 @@ impl WatcherState {
         for child in self.children.values_mut() {
             if child.status == ItemStatus::InProgress {
                 events.extend(child.tailer.finish_open_tools_interrupted());
-                child.status = ItemStatus::Interrupted;
                 let summary = child.tailer.summary();
-                events.push(AgentEvent::ItemCompleted(
-                    child.snapshot(ItemStatus::Interrupted, summary),
-                ));
+                events.push(child.finish(ItemStatus::Interrupted, summary));
             }
         }
         for spawn in self.unmatched_spawns.drain(..) {
-            events.push(AgentEvent::ItemCompleted(ThreadItem::new(
-                spawn.tool_call_id,
-                ItemContent::Subagent {
-                    agent_type: spawn.agent_type,
-                    description: spawn.description,
-                    status: ItemStatus::Interrupted,
-                    summary: None,
-                    model: spawn.model,
-                    effort: None,
-                },
-            )));
+            events.push(AgentEvent::ItemCompleted(
+                spawn.item(ItemStatus::Interrupted, None),
+            ));
         }
         events
     }
@@ -1302,26 +1273,17 @@ impl WatcherState {
 
             if killed {
                 events.extend(child.tailer.finish_open_tools_interrupted());
-                child.status = ItemStatus::Interrupted;
                 let summary = child.tailer.summary();
-                events.push(AgentEvent::ItemCompleted(
-                    child.snapshot(ItemStatus::Interrupted, summary),
-                ));
+                events.push(child.finish(ItemStatus::Interrupted, summary));
             } else if child.tailer.planner_yielded && !has_running_work {
-                child.status = ItemStatus::Completed;
                 let summary = child.tailer.summary();
-                events.push(AgentEvent::ItemCompleted(
-                    child.snapshot(ItemStatus::Completed, summary),
-                ));
+                events.push(child.finish(ItemStatus::Completed, summary));
             } else if !has_running_work
                 && !child.tailer.last_error_transient
                 && child.tailer.failed_in_db(db_state)
             {
-                child.status = ItemStatus::Failed;
                 let summary = child.tailer.failure_summary();
-                events.push(AgentEvent::ItemCompleted(
-                    child.snapshot(ItemStatus::Failed, summary),
-                ));
+                events.push(child.finish(ItemStatus::Failed, summary));
             }
         }
 

@@ -101,13 +101,7 @@ pub(super) fn file_changes(name: &str, input: &Value) -> Vec<FileChange> {
             vec![FileChange {
                 path,
                 kind: FileChangeKind::Create,
-                diff: (!content.is_empty()).then(|| {
-                    content
-                        .lines()
-                        .map(|l| format!("+{l}"))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                }),
+                diff: crate::tool_output::plus_diff(content),
             }]
         }
         "Edit" => {
@@ -319,26 +313,7 @@ pub(super) fn is_todo_tool(name: &str) -> bool {
 }
 
 pub(super) fn extract_plan_steps_from_todo(input: &Value) -> Option<Vec<PlanStep>> {
-    let todos = input.array_at("todos")?;
-    let steps = todos
-        .iter()
-        .filter(|todo| todo.is_object())
-        .map(|todo| {
-            let step = todo
-                .str_at("content")
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("Task")
-                .to_owned();
-            let status = match todo.str_at("status") {
-                Some("completed") => PlanStepStatus::Completed,
-                Some("in_progress") => PlanStepStatus::InProgress,
-                _ => PlanStepStatus::Pending,
-            };
-            PlanStep { step, status }
-        })
-        .collect();
-    Some(steps)
+    crate::tool_output::parse_plan_steps(input.get("todos")?, Some("Task"))
 }
 
 pub(super) fn has_boolean_option(spec: &ModelSpec, id: &str) -> bool {

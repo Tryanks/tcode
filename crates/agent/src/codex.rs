@@ -8,7 +8,7 @@ use std::io::BufWriter;
 #[cfg(test)]
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, ChildStdin};
 
 use serde_json::{Value, json};
 use smol::channel::{Receiver, Sender};
@@ -1463,38 +1463,25 @@ fn spawn_server(
 ) -> Result<Spawned, AgentError> {
     let binary = crate::resolve_binary(binary_path, "codex")?;
     let mut cmd = crate::process::harness_command(&binary);
-    cmd.arg("app-server")
-        .args(extra_args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (key, value) in launch_env.pairs(ProviderKind::Codex) {
-        cmd.env(key, value);
-    }
+    cmd.arg("app-server").args(extra_args);
     if let Some(home) = &launch_env.home
         && let Err(err) = std::fs::create_dir_all(home)
     {
         log::warn!("could not create CODEX_HOME {}: {err}", home.display());
     }
-    crate::process::refuse_batch_line_breaks(cmd.get_program(), cmd.get_args())?;
-    let mut child = ProcessTree::new(
-        cmd.spawn()
-            .map_err(|err| AgentError::Spawn(err.to_string()))?,
-    );
-    let stdin = BufWriter::new(
-        child
-            .stdin
-            .take()
-            .ok_or_else(|| AgentError::Spawn("missing child stdin".into()))?,
-    );
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| AgentError::Spawn("missing child stdout".into()))?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| AgentError::Spawn("missing child stderr".into()))?;
+    let crate::process::PipedChild {
+        child,
+        stdin,
+        stdout,
+        stderr,
+    } = crate::process::spawn_piped_sync(
+        &mut cmd,
+        ProviderKind::Codex,
+        launch_env,
+        &binary,
+        "codex",
+        None,
+    )?;
     let (rx, reader) = spawn_line_reader(
         stdout,
         "codex-app-server-stdout",
@@ -1506,7 +1493,7 @@ fn spawn_server(
     stderr_tail
         .spawn(stderr, "codex-app-server-stderr", "codex app-server")
         .map_err(|err| AgentError::Spawn(err.to_string()))?;
-    Ok((child, stdin, rx, stderr_tail))
+    Ok((child, BufWriter::new(stdin), rx, stderr_tail))
 }
 
 struct OpenedThread {

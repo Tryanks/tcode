@@ -1,12 +1,11 @@
 use crate::JsonValueExt as _;
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use crate::claude::{ToolItem, is_agent_tool, is_handback_note, spawned_subagent};
+use crate::process::JsonlTailer;
 use crate::{AgentEvent, ItemContent, ItemStatus, ThreadItem};
 
 enum ChildTool {
@@ -230,16 +229,14 @@ fn launch_acknowledged(value: &Value, output: &str) -> bool {
 }
 
 pub(crate) struct TailReader {
-    path: PathBuf,
-    offset: u64,
+    tail: JsonlTailer,
     mapper: TranscriptMapper,
 }
 
 impl TailReader {
     pub(crate) fn new(path: PathBuf, parent_id: impl Into<String>) -> Self {
         Self {
-            path,
-            offset: 0,
+            tail: JsonlTailer::new(path),
             mapper: TranscriptMapper::new(parent_id),
         }
     }
@@ -249,29 +246,10 @@ impl TailReader {
     }
 
     pub(crate) fn read_appended(&mut self) -> std::io::Result<Vec<AgentEvent>> {
-        let mut file = File::open(&self.path)?;
-        if file.metadata()?.len() < self.offset {
-            self.offset = 0;
-        }
-        file.seek(SeekFrom::Start(self.offset))?;
-        let mut reader = BufReader::new(file);
         let mut events = Vec::new();
-        loop {
-            let start = self.offset;
-            let mut line = String::new();
-            let bytes = reader.read_line(&mut line)?;
-            if bytes == 0 {
-                break;
-            }
-            if !line.ends_with('\n') {
-                self.offset = start;
-                break;
-            }
-            self.offset += bytes as u64;
-            if let Ok(value) = serde_json::from_str::<Value>(&line) {
-                events.extend(self.mapper.map_value(&value));
-            }
-        }
+        self.tail.read_json::<Value>(|value| {
+            events.extend(self.mapper.map_value(&value));
+        })?;
         Ok(events)
     }
 }
@@ -425,6 +403,7 @@ fn content_text(value: Option<&Value>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::File;
     use std::io::Write;
 
     use super::*;

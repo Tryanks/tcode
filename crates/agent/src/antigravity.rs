@@ -19,7 +19,7 @@ use crate::acp_session::{
 use crate::{
     AgentError, AgentEvent, Attachment, ItemContent, ItemStatus, LaunchEnv, ModelSpec,
     OptionDescriptor, OptionRole, ProviderKind, ResumeCursor, SessionHandle, SessionOptions,
-    SessionProcesses, ThreadItem, TokenUsage,
+    SessionProcesses, ThreadItem,
 };
 
 pub fn state_dirs(launch_env: &LaunchEnv) -> Vec<PathBuf> {
@@ -118,25 +118,17 @@ async fn outside_a_thread<R: Send + 'static>(
     + Send
     + 'static,
 ) -> Result<R, AgentError> {
-    let cwd = std::env::temp_dir().join(format!("tcode-agy-probe-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&cwd).map_err(|err| {
-        AgentError::Spawn(format!(
-            "could not make a directory to start Antigravity in: {err}"
-        ))
-    })?;
-    let opts = SessionOptions::for_query(cwd.clone(), binary_path, launch_env, processes.clone());
-    let session_cwd = cwd.clone();
-    let answer = acp_session::query(
+    let opts =
+        SessionOptions::for_query(PathBuf::new(), binary_path, launch_env, processes.clone());
+    acp_session::probe_in_temp_dir(
+        "tcode-agy-probe",
+        "could not make a directory to start Antigravity in",
         ProviderKind::Antigravity,
         Antigravity::default(),
         opts,
-        async move |connection, init| ask(connection, init, &session_cwd).await,
+        ask,
     )
-    .await;
-    if let Err(err) = crate::process::unblock(move || std::fs::remove_dir_all(&cwd)).await {
-        log::warn!("could not remove Antigravity's probe directory: {err}");
-    }
-    answer
+    .await
 }
 
 async fn create_session(
@@ -168,17 +160,7 @@ async fn close_session(
     init: &acp::InitializeResponse,
     session_id: &acp::SessionId,
 ) {
-    if init.agent_capabilities.session_capabilities.close.is_some()
-        && let Err(err) = connection
-            .send_request(acp::CloseSessionRequest::new(session_id.clone()))
-            .block_task()
-            .await
-    {
-        log::debug!(
-            "antigravity: session/close after a probe failed: {}",
-            describe(&err)
-        );
-    }
+    acp_session::close_if_supported(connection, init, session_id, "antigravity").await;
 }
 
 async fn open_session(
@@ -513,27 +495,12 @@ impl Antigravity {
         match update {
             acp::SessionUpdate::AgentMessageChunk(chunk)
             | acp::SessionUpdate::AgentThoughtChunk(chunk) => !chunk_is_empty(&chunk.content),
-            acp::SessionUpdate::ToolCall(call) => {
-                !state.has_tool(&call.tool_call_id.0)
-                    && !self
-                        .spawned_subagents
-                        .lock_recover()
-                        .contains_key(call.tool_call_id.0.as_ref())
-                    && !self
-                        .plan_mode_calls
-                        .lock_recover()
-                        .contains_key(call.tool_call_id.0.as_ref())
-            }
-            acp::SessionUpdate::ToolCallUpdate(update) => {
-                !state.has_tool(&update.tool_call_id.0)
-                    && !self
-                        .spawned_subagents
-                        .lock_recover()
-                        .contains_key(update.tool_call_id.0.as_ref())
-                    && !self
-                        .plan_mode_calls
-                        .lock_recover()
-                        .contains_key(update.tool_call_id.0.as_ref())
+            acp::SessionUpdate::ToolCall(acp::ToolCall { tool_call_id, .. })
+            | acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate { tool_call_id, .. }) => {
+                let id = tool_call_id.0.as_ref();
+                !state.has_tool(id)
+                    && !self.spawned_subagents.lock_recover().contains_key(id)
+                    && !self.plan_mode_calls.lock_recover().contains_key(id)
             }
             _ => false,
         }
@@ -895,17 +862,9 @@ impl Dialect for Antigravity {
                     if call.status == acp::ToolCallStatus::Failed {
                         let summary =
                             tool_error_summary(Some(&call.content), call.raw_output.as_ref());
-                        events.push(AgentEvent::ItemCompleted(ThreadItem::new(
-                            spawn.tool_call_id,
-                            ItemContent::Subagent {
-                                agent_type: spawn.agent_type,
-                                description: spawn.description,
-                                status: ItemStatus::Failed,
-                                summary,
-                                model: spawn.model,
-                                effort: None,
-                            },
-                        )));
+                        events.push(AgentEvent::ItemCompleted(
+                            spawn.item(ItemStatus::Failed, summary),
+                        ));
                     } else {
                         events.extend(subagents::spawn_events(&spawn));
                         let tool_call_id = spawn.tool_call_id.clone();
@@ -964,17 +923,9 @@ impl Dialect for Antigravity {
                             update.fields.content.as_deref(),
                             update.fields.raw_output.as_ref(),
                         );
-                        events.push(AgentEvent::ItemCompleted(ThreadItem::new(
-                            spawn.tool_call_id,
-                            ItemContent::Subagent {
-                                agent_type: spawn.agent_type,
-                                description: spawn.description,
-                                status: ItemStatus::Failed,
-                                summary,
-                                model: spawn.model,
-                                effort: None,
-                            },
-                        )));
+                        events.push(AgentEvent::ItemCompleted(
+                            spawn.item(ItemStatus::Failed, summary),
+                        ));
                     } else if update.fields.status == Some(acp::ToolCallStatus::Completed)
                         && let Some(ack) = subagents::parse_spawn_ack(
                             update.fields.content.as_deref(),
@@ -1007,30 +958,26 @@ impl Dialect for Antigravity {
                 if let Some(plan_call) = plan_update {
                     events.extend(state.flush_text());
                     let item_id = id.to_owned();
-                    match update.fields.status {
+                    let event = match update.fields.status {
                         Some(acp::ToolCallStatus::Failed) => {
                             let summary = tool_error_summary(
                                 update.fields.content.as_deref(),
                                 update.fields.raw_output.as_ref(),
                             );
-                            events.push(AgentEvent::ItemCompleted(ThreadItem::new(
+                            AgentEvent::ItemCompleted(ThreadItem::new(
                                 item_id,
                                 plan_call.failed_tool_call(summary),
-                            )));
+                            ))
                         }
-                        Some(acp::ToolCallStatus::Completed) => {
-                            events.push(AgentEvent::ItemCompleted(ThreadItem::new(
-                                item_id,
-                                plan_call.item_content(),
-                            )));
-                        }
-                        _ => {
-                            events.push(AgentEvent::ItemUpdated(ThreadItem::new(
-                                item_id,
-                                plan_call.item_content(),
-                            )));
-                        }
-                    }
+                        Some(acp::ToolCallStatus::Completed) => AgentEvent::ItemCompleted(
+                            ThreadItem::new(item_id, plan_call.item_content()),
+                        ),
+                        _ => AgentEvent::ItemUpdated(ThreadItem::new(
+                            item_id,
+                            plan_call.item_content(),
+                        )),
+                    };
+                    events.push(event);
                     return events;
                 }
                 if state.tool_title(id) == Some("Run manage_subagents") {
@@ -1136,26 +1083,10 @@ impl Dialect for Antigravity {
                 tracker.seen = Some(last.index);
             }
         }
-        let context = state.usage();
-        let usage = result
-            .ok()
-            .and_then(|response| response.usage)
-            .map(|usage| TokenUsage {
-                freshness: crate::ContextFreshness::Current,
-                turn_processed_tokens: Some(usage.total_tokens),
-                input_tokens: Some(usage.input_tokens),
-                cached_input_tokens: usage.cached_read_tokens,
-                output_tokens: Some(usage.output_tokens),
-                used_tokens: context.and_then(|context| context.used_tokens),
-                context_window: context.and_then(|context| context.context_window),
-                cost_usd: context.and_then(|context| context.cost_usd),
-                ..TokenUsage::default()
-            })
-            .or(context);
         TurnEnd {
             status,
             message,
-            usage,
+            usage: acp_session::merge_prompt_usage(state, result.as_ref().ok(), false),
         }
     }
 

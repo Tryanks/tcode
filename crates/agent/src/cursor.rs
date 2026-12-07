@@ -16,9 +16,9 @@ use crate::acp_session::{
     prompt_status,
 };
 use crate::{
-    AgentError, AgentEvent, ApprovalDecision, ApprovalOptionKind, Attachment, LaunchEnv, ModelSpec,
-    PlanStep, PlanStepStatus, ProviderKind, ResumeCursor, SessionHandle, SessionOptions,
-    TurnStatus, UserInputOption, UserInputQuestion,
+    AgentError, AgentEvent, ApprovalDecision, ApprovalOptionKind, LaunchEnv, ModelSpec, PlanStep,
+    PlanStepStatus, ProviderKind, ResumeCursor, SessionHandle, SessionOptions, TurnStatus,
+    UserInputOption, UserInputQuestion,
 };
 
 use updates::Updates;
@@ -292,16 +292,6 @@ impl Dialect for Cursor {
             message,
             usage: None,
         }
-    }
-
-    async fn steer(
-        &self,
-        _session: &Session,
-        _session_id: &acp::SessionId,
-        _request_id: String,
-        _text: String,
-        _attachments: Vec<Attachment>,
-    ) {
     }
 
     fn handles_request(&self, method: &str) -> bool {

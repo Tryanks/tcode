@@ -319,8 +319,7 @@ fn judge_tool_result(update: &mut acp::SessionUpdate) -> Option<String> {
     if fields.status != Some(acp::ToolCallStatus::Completed) {
         return None;
     }
-    let flag = |key: &str| raw.get(key).and_then(Value::as_bool) == Some(true);
-    if flag("rejected") || flag("permissionDenied") {
+    if raw.flag("rejected") || raw.flag("permissionDenied") {
         fields.status = Some(acp::ToolCallStatus::Failed);
         return Some(update.tool_call_id.0.to_string());
     }
@@ -333,11 +332,11 @@ fn judge_tool_result(update: &mut acp::SessionUpdate) -> Option<String> {
 }
 
 fn shell_output(raw: &Value) -> Option<String> {
-    let stream = |key: &str| raw.get(key).and_then(Value::as_str);
-    if stream("stdout").is_none() && stream("stderr").is_none() {
+    let (out, err) = (raw.str_at("stdout"), raw.str_at("stderr"));
+    if out.is_none() && err.is_none() {
         return None;
     }
-    let output = [stream("stdout"), stream("stderr")]
+    let output = [out, err]
         .into_iter()
         .flatten()
         .filter(|text| !text.is_empty())

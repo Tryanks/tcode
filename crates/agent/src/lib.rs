@@ -77,6 +77,24 @@ impl<T> MutexExt<T> for std::sync::Mutex<T> {
     }
 }
 
+#[cfg(feature = "process")]
+pub(crate) fn same_directory(left: &Path, right: &Path) -> bool {
+    left == right
+        || matches!(
+            (left.canonicalize(), right.canonicalize()),
+            (Ok(left), Ok(right)) if left == right
+        )
+}
+
+#[cfg(feature = "process")]
+pub(crate) fn title_case(value: &str) -> String {
+    let mut characters = value.chars();
+    characters
+        .next()
+        .map(|first| first.to_uppercase().collect::<String>() + characters.as_str())
+        .unwrap_or_default()
+}
+
 pub trait JsonValueExt {
     fn get_val(&self, key: &str) -> Option<&serde_json::Value>;
     fn ptr_at(&self, pointer: &str) -> Option<&serde_json::Value>;
@@ -377,17 +395,31 @@ impl ProviderKind {
     ];
 
     pub fn caps(&self) -> Caps {
+        const REWIND_THREE_MODES: &[RewindMode] = &[
+            RewindMode::FilesAndConversation,
+            RewindMode::Conversation,
+            RewindMode::Files,
+        ];
+        const PLUGINS_CORE: &[PluginActionKind] = &[
+            PluginActionKind::Install,
+            PluginActionKind::Uninstall,
+            PluginActionKind::Enable,
+            PluginActionKind::Disable,
+        ];
+        const PLUGINS_SOURCE: &[PluginActionKind] = &[
+            PluginActionKind::Install,
+            PluginActionKind::Uninstall,
+            PluginActionKind::Update,
+        ];
+        const USER_ONLY: &[PluginScope] = &[PluginScope::User];
+
         match self {
             ProviderKind::ClaudeCode => Caps {
                 supports_steering: true,
                 supports_fork: true,
                 fork_at: true,
                 rewind: Some(RewindControl {
-                    modes: &[
-                        RewindMode::FilesAndConversation,
-                        RewindMode::Conversation,
-                        RewindMode::Files,
-                    ],
+                    modes: REWIND_THREE_MODES,
                     first_turn_conversation: true,
                     steer_targets: true,
                     later_history: LaterHistory::Truncated,
@@ -457,14 +489,9 @@ impl ProviderKind {
                 native_computer_use: true,
                 launch_args: false,
                 plugin_management: PluginManagement {
-                    actions: &[
-                        PluginActionKind::Install,
-                        PluginActionKind::Uninstall,
-                        PluginActionKind::Enable,
-                        PluginActionKind::Disable,
-                    ],
+                    actions: PLUGINS_CORE,
                     marketplaces: true,
-                    scopes: &[PluginScope::User],
+                    scopes: USER_ONLY,
                     ..PluginManagement::NONE
                 },
                 instruction_channel: InstructionChannel::DeveloperContext,
@@ -499,11 +526,7 @@ impl ProviderKind {
                 mcp_server_instructions: false,
                 trust_project_extensions: true,
                 plugin_management: PluginManagement {
-                    actions: &[
-                        PluginActionKind::Install,
-                        PluginActionKind::Uninstall,
-                        PluginActionKind::Update,
-                    ],
+                    actions: PLUGINS_SOURCE,
                     scopes: &[PluginScope::User, PluginScope::Project],
                     source_install: true,
                     ..PluginManagement::NONE
@@ -534,12 +557,8 @@ impl ProviderKind {
                 live_settings: true,
                 home_path: false,
                 plugin_management: PluginManagement {
-                    actions: &[
-                        PluginActionKind::Install,
-                        PluginActionKind::Uninstall,
-                        PluginActionKind::Update,
-                    ],
-                    scopes: &[PluginScope::User],
+                    actions: PLUGINS_SOURCE,
+                    scopes: USER_ONLY,
                     source_install: true,
                     ..PluginManagement::NONE
                 },
@@ -566,11 +585,7 @@ impl ProviderKind {
                 supports_fork: true,
                 fork_at: true,
                 rewind: Some(RewindControl {
-                    modes: &[
-                        RewindMode::FilesAndConversation,
-                        RewindMode::Conversation,
-                        RewindMode::Files,
-                    ],
+                    modes: REWIND_THREE_MODES,
                     first_turn_conversation: true,
                     steer_targets: false,
                     later_history: LaterHistory::Truncated,
@@ -586,13 +601,9 @@ impl ProviderKind {
                 }),
                 option_descriptors: OptionDescriptors::Wire,
                 plugin_management: PluginManagement {
-                    actions: &[
-                        PluginActionKind::Install,
-                        PluginActionKind::Uninstall,
-                        PluginActionKind::Update,
-                    ],
+                    actions: PLUGINS_SOURCE,
                     marketplaces: true,
-                    scopes: &[PluginScope::User],
+                    scopes: USER_ONLY,
                     ..PluginManagement::NONE
                 },
                 instruction_channel: InstructionChannel::PerPromptUserBlock,
@@ -614,13 +625,8 @@ impl ProviderKind {
                 option_descriptors: OptionDescriptors::Wire,
                 home_path: false,
                 plugin_management: PluginManagement {
-                    actions: &[
-                        PluginActionKind::Install,
-                        PluginActionKind::Uninstall,
-                        PluginActionKind::Enable,
-                        PluginActionKind::Disable,
-                    ],
-                    scopes: &[PluginScope::User],
+                    actions: PLUGINS_CORE,
+                    scopes: USER_ONLY,
                     source_install: true,
                     ..PluginManagement::NONE
                 },
@@ -3061,6 +3067,28 @@ pub enum ItemContent {
         provider_kind: String,
         summary: String,
     },
+}
+
+impl ItemContent {
+    pub fn status(&self) -> Option<ItemStatus> {
+        match self {
+            Self::CommandExecution { status, .. }
+            | Self::FileChange { status, .. }
+            | Self::ToolCall { status, .. }
+            | Self::Subagent { status, .. } => Some(*status),
+            _ => None,
+        }
+    }
+
+    pub fn set_status(&mut self, next: ItemStatus) {
+        match self {
+            Self::CommandExecution { status, .. }
+            | Self::FileChange { status, .. }
+            | Self::ToolCall { status, .. }
+            | Self::Subagent { status, .. } => *status = next,
+            _ => {}
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

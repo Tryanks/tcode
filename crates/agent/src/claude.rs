@@ -20,11 +20,10 @@ use crate::{
     AgentError, AgentEvent, ApprovalDecision, ApprovalKind, ApprovalOption, ApprovalOptionKind,
     ApprovalRequest, AskedQuestion, Attachment, AttachmentKind, CatalogRefresh, DeltaKind,
     FileChange, FileChangeKind, GoalStatus, ItemContent, ItemStatus, LaunchEnv, ModelSpec,
-    OptionDescriptor, OptionSelection, PlanStep, PlanStepStatus, ProviderCommand,
-    ProviderCommandKind, ProviderKind, ResumeCursor, RewindMode, SearchHit, SearchScope,
-    SessionCommand, SessionHandle, SessionOptions, ThreadItem, TokenUsage, ToolFamily, ToolOutput,
-    TurnStatus, UserInputDelivery, UserInputOption, WebLink, WorktreeAnswer, WorktreeRequest,
-    selection_bool, selection_str,
+    OptionDescriptor, OptionSelection, PlanStep, ProviderCommand, ProviderCommandKind,
+    ProviderKind, ResumeCursor, RewindMode, SearchHit, SearchScope, SessionCommand, SessionHandle,
+    SessionOptions, ThreadItem, TokenUsage, ToolFamily, ToolOutput, TurnStatus, UserInputDelivery,
+    UserInputOption, WebLink, WorktreeAnswer, WorktreeRequest, selection_bool, selection_str,
 };
 
 const WORKTREE_CREATE_CALLBACK: &str = "tcode-worktree-create";
@@ -340,35 +339,22 @@ impl ClaudeActor {
         );
 
         cmd.current_dir(&opts.cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
             .env_remove("CLAUDECODE")
             .env_remove("CLAUDE_CODE_ENTRYPOINT")
             .env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1");
-        for (key, value) in opts.launch_env.pairs(ProviderKind::ClaudeCode) {
-            cmd.env(key, value);
-        }
-
-        crate::process::refuse_batch_line_breaks(cmd.get_program(), cmd.get_args())?;
-        let mut child = opts
-            .processes
-            .hold(crate::process::ProcessTree::new(cmd.spawn().map_err(
-                |e| AgentError::Spawn(format!("spawning `{binary}`: {e}")),
-            )?));
-
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| AgentError::Spawn("child stdin missing".into()))?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| AgentError::Spawn("child stdout missing".into()))?;
-        let stderr = child
-            .stderr
-            .take()
-            .ok_or_else(|| AgentError::Spawn("child stderr missing".into()))?;
+        let crate::process::PipedChild {
+            child,
+            stdin,
+            stdout,
+            stderr,
+        } = crate::process::spawn_piped_async(
+            &mut cmd,
+            ProviderKind::ClaudeCode,
+            &opts.launch_env,
+            Path::new(&binary),
+            "claude",
+            Some(&opts.processes),
+        )?;
 
         let (transport_tx, transport) = smol::channel::unbounded::<ClaudeTransport>();
         smol::spawn({
@@ -1368,14 +1354,6 @@ async fn resolve_response<T>(
     }
 }
 
-fn same_directory(left: &Path, right: &Path) -> bool {
-    left == right
-        || matches!(
-            (left.canonicalize(), right.canonicalize()),
-            (Ok(left), Ok(right)) if left == right
-        )
-}
-
 fn control_response(request_id: &str, body: Value) -> Value {
     json!({
         "type": "control_response",
@@ -1835,6 +1813,7 @@ struct AssistantMessageState {
     model: Option<String>,
 }
 
+#[derive(Default)]
 pub(crate) struct Mapper {
     session_id: Option<String>,
     current_message_id: Option<String>,
@@ -1900,62 +1879,10 @@ impl Mapper {
     }
 
     fn new_configured(applied_permission_mode: String) -> Self {
-        Mapper {
-            session_id: None,
-            current_message_id: None,
-            assistant_messages: HashMap::new(),
-            turn_counter: 0,
-            current_turn_id: None,
-            awaiting_turn_checkpoint: false,
-            control_counter: 0,
-            tool_items: HashMap::new(),
-            task_tools: HashMap::new(),
-            child_mappers: HashMap::new(),
-            tail_requests: Vec::new(),
-            tailed: HashSet::new(),
-            pending_subagent_terminals: HashMap::new(),
-            child_items: HashMap::new(),
-            pending_approvals: HashMap::new(),
-            pending_user_input: HashMap::new(),
-            interrupt_pending: false,
+        Self {
             applied_permission_mode,
-            auto_unavailable: None,
-            pending_permission_modes: HashMap::new(),
-            pending_background_moves: HashMap::new(),
-            deferred_background_moves: HashSet::new(),
-            pending_usage_reads: HashMap::new(),
-            pending_initialize: None,
-            pending_worktrees: HashMap::new(),
-            subagent_worktrees: HashMap::new(),
-            launch_cwd: None,
-            cwd: None,
-            worktrees: Vec::new(),
-            before_worktree: None,
-            outgoing: Vec::new(),
             request_usage: json!({}),
-            latest_usage: TokenUsage::default(),
-            usage_message_id: None,
-            usage_message_ids: HashSet::new(),
-            result_ids: HashSet::new(),
-            pending_steers: VecDeque::new(),
-            saw_requesting: false,
-            background_tasks: Vec::new(),
-            background_drain_withheld: false,
-            applied_settings: ClaudeLaunchOptions::default(),
-            pending_settings: None,
-            pending_settings_read: None,
-            pending_window_read: None,
-            compact_window: None,
-            skills: Vec::new(),
-            reported_model: None,
-            reported_fast_mode: None,
-            pending_rewinds: HashMap::new(),
-            rewind_previews: HashMap::new(),
-            steer_uuids: HashMap::new(),
-            last_served_model: None,
-            limit_resets_at: None,
-            warned_stop_reason: None,
-            pending_edit_diff: None,
+            ..Self::default()
         }
     }
 
@@ -2201,7 +2128,7 @@ impl Mapper {
             .filter(|cwd| {
                 self.worktrees
                     .iter()
-                    .any(|worktree| same_directory(worktree, Path::new(cwd)))
+                    .any(|worktree| crate::same_directory(worktree, Path::new(cwd)))
             })
             .and_then(|cwd| self.move_session(PathBuf::from(cwd)));
         let fast_mode = self.observe_fast_mode(msg.get("fast_mode_state"));

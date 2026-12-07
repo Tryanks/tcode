@@ -1,5 +1,5 @@
 use super::*;
-use crate::UserInputQuestion;
+use crate::{PlanStepStatus, UserInputQuestion};
 
 struct TempDir(PathBuf);
 

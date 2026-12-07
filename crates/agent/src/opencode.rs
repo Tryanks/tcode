@@ -3,7 +3,7 @@ use crate::{ForkPoint, LaterHistory, RewindFailure, RewindFailureReason, RewindF
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, ChildStdin};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -18,10 +18,10 @@ use crate::{
     AgentError, AgentEvent, ApprovalDecision, ApprovalKind, ApprovalOption, ApprovalOptionKind,
     ApprovalRequest, AskedQuestion, Attachment, BackgroundKind, BackgroundTask, ChangeCompleteness,
     Compaction, DeltaKind, FileChange, FileChangeKind, ItemContent, ItemStatus, LaunchEnv,
-    ModelSpec, OptionDescriptor, OptionSelection, PlanStep, PlanStepStatus, ProviderCommand,
-    ProviderCommandKind, ProviderKind, ResumeCursor, RewindMode, SearchHit, SearchScope,
-    SelectOption, SessionCommand, SessionHandle, SessionOptions, ThreadItem, TokenUsage,
-    ToolFamily, ToolOutput, UserInputDelivery, UserInputQuestion, WebLink,
+    ModelSpec, OptionDescriptor, OptionSelection, PlanStep, ProviderCommand, ProviderCommandKind,
+    ProviderKind, ResumeCursor, RewindMode, SearchHit, SearchScope, SelectOption, SessionCommand,
+    SessionHandle, SessionOptions, ThreadItem, TokenUsage, ToolFamily, ToolOutput,
+    UserInputDelivery, UserInputQuestion, WebLink,
 };
 
 pub fn data_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
@@ -276,7 +276,7 @@ fn open_session(http: &Http, opts: &SessionOptions) -> Result<SessionSetup, Agen
     {
         Some(directory) => {
             let directory = Path::new(directory);
-            if resumed.is_some() && !same_directory(directory, &opts.cwd) {
+            if resumed.is_some() && !crate::same_directory(directory, &opts.cwd) {
                 http.post_empty(
                     &format!("/api/session/{session_id}/move"),
                     &move_body(&opts.cwd),
@@ -514,7 +514,7 @@ fn map_models(models: &Value, default: &Value) -> Vec<ModelSpec> {
                 .then(|| {
                     let opts = variants
                         .into_iter()
-                        .map(|v| SelectOption::new(v.clone(), title_case(&v)))
+                        .map(|v| SelectOption::new(v.clone(), crate::title_case(&v)))
                         .collect();
                     OptionDescriptor::select(EFFORT, "Thinking", opts)
                         .with_role(crate::OptionRole::Effort)
@@ -545,14 +545,6 @@ fn context_windows(models: &Value) -> HashMap<String, u64> {
             ))
         })
         .collect()
-}
-
-fn title_case(value: &str) -> String {
-    let mut characters = value.chars();
-    characters
-        .next()
-        .map(|first| first.to_uppercase().collect::<String>() + characters.as_str())
-        .unwrap_or_default()
 }
 
 struct OpenCodeActor {
@@ -977,6 +969,23 @@ impl OpenCodeActor {
             .await;
     }
 
+    async fn send_permission_reply(
+        &self,
+        session_id: &str,
+        request_id: &str,
+        reply: &str,
+        message: Option<&str>,
+    ) -> Result<(), AgentError> {
+        let mut body = json!({ "decision": reply });
+        if let Some(message) = message {
+            body["message"] = json!(message);
+        }
+        self.http.post_empty(
+            &format!("/api/session/{session_id}/permission/{request_id}/reply"),
+            &body,
+        )
+    }
+
     async fn respond_approval(
         &mut self,
         request_id: String,
@@ -990,15 +999,8 @@ impl OpenCodeActor {
         let Some(session_id) = self.permissions.remove(&request_id) else {
             return Ok(());
         };
-        let mut body = json!({ "decision": reply });
-        if let Some(message) = message {
-            body["message"] = json!(message);
-        }
-        self.http
-            .post_empty(
-                &format!("/api/session/{session_id}/permission/{request_id}/reply"),
-                &body,
-            )
+        self.send_permission_reply(&session_id, &request_id, reply, message)
+            .await
             .map_err(|err| err.to_string())?;
         self.events
             .emit(AgentEvent::ApprovalResolved {
@@ -1013,14 +1015,10 @@ impl OpenCodeActor {
         let Some(session_id) = self.permissions.get(request_id).cloned() else {
             return;
         };
-        let mut body = json!({ "decision": reply });
-        if let Some(message) = message {
-            body["message"] = json!(message);
-        }
-        match self.http.post_empty(
-            &format!("/api/session/{session_id}/permission/{request_id}/reply"),
-            &body,
-        ) {
+        match self
+            .send_permission_reply(&session_id, request_id, reply, message)
+            .await
+        {
             Ok(()) => {
                 self.permissions.remove(request_id);
                 self.events
@@ -1513,14 +1511,6 @@ fn move_body(directory: &Path) -> Value {
     json!({ "directory": directory.to_string_lossy(), "delivery": "queue" })
 }
 
-fn same_directory(a: &Path, b: &Path) -> bool {
-    a == b
-        || matches!(
-            (std::fs::canonicalize(a), std::fs::canonicalize(b)),
-            (Ok(a), Ok(b)) if a == b
-        )
-}
-
 fn prompt_body(text: String, attachments: &[Attachment], delivery: &str) -> Value {
     let (text, files) = crate::fold_attachments(&text, attachments, |attachment| {
         matches!(
@@ -1733,6 +1723,7 @@ struct Mapped {
     actions: Vec<Action>,
 }
 
+#[derive(Default)]
 struct ToolCall {
     name: String,
     input: Value,
@@ -1753,6 +1744,7 @@ struct ShellEnd {
     exit: Option<i32>,
 }
 
+#[derive(Default)]
 struct Mapper {
     root: String,
     mcp_servers: Vec<String>,
@@ -1779,22 +1771,8 @@ impl Mapper {
         Self {
             root,
             mcp_servers,
-            children: HashMap::new(),
-            tools: HashMap::new(),
             context_windows,
-            served_model: None,
-            context_window: None,
-            active_turn: None,
-            undelivered: HashMap::new(),
-            synthetic: HashMap::new(),
-            held_turn: None,
-            last_turn: None,
-            turn_usage: None,
-            turn_processed: 0,
-            turn_cost: None,
-            turn_failed: false,
-            interrupted: false,
-            last_error: None,
+            ..Self::default()
         }
     }
 
@@ -2056,21 +2034,14 @@ impl Mapper {
             }
             "session.tool.input.started" => {
                 let item_id = tool_item_id(message_id, data);
-                let name = self.tool_name(data["name"].as_str().unwrap_or("tool"));
+                let name = self.tool_name(data.str_at("name").unwrap_or("tool"));
                 self.tools.insert(
                     item_id.clone(),
                     ToolCall {
                         name,
                         input: json!({}),
                         parent_item_id,
-                        live_output: String::new(),
-                        child_session: None,
-                        child_model: None,
-                        background: false,
-                        shell_id: None,
-                        shell_directory: None,
-                        polling: false,
-                        shell_end: None,
+                        ..ToolCall::default()
                     },
                 );
                 let item = self.tool_item(&item_id, ItemStatus::InProgress, None, None);
@@ -2083,17 +2054,9 @@ impl Mapper {
                     .tools
                     .entry(item_id.clone())
                     .or_insert_with(|| ToolCall {
-                        name: data["name"].as_str().unwrap_or("tool").to_owned(),
-                        input: Value::Null,
+                        name: data.str_at("name").unwrap_or("tool").to_owned(),
                         parent_item_id,
-                        live_output: String::new(),
-                        child_session: None,
-                        child_model: None,
-                        background: false,
-                        shell_id: None,
-                        shell_directory: None,
-                        polling: false,
-                        shell_end: None,
+                        ..ToolCall::default()
                     });
                 tool.input = data["input"].clone();
                 let item = self.tool_item(&item_id, ItemStatus::InProgress, None, None);
@@ -2808,17 +2771,11 @@ fn file_changes(
         return Vec::new();
     };
     if name == "write" && text.is_some_and(|text| text.starts_with("Created file")) {
-        let content = input["content"].as_str().unwrap_or_default();
+        let content = input.str_at("content").unwrap_or_default();
         return vec![FileChange {
             path,
             kind: FileChangeKind::Create,
-            diff: (!content.is_empty()).then(|| {
-                content
-                    .lines()
-                    .map(|line| format!("+{line}"))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            }),
+            diff: crate::tool_output::plus_diff(content),
         }];
     }
     vec![FileChange {
@@ -2856,21 +2813,7 @@ fn patch_targets(patch: &str) -> Vec<FileChange> {
 }
 
 fn plan_steps(todos: &Value) -> Option<Vec<PlanStep>> {
-    let steps: Vec<PlanStep> = todos
-        .as_array()?
-        .iter()
-        .filter_map(|todo| {
-            Some(PlanStep {
-                step: todo["content"].as_str()?.trim().to_owned(),
-                status: match todo["status"].as_str() {
-                    Some("completed") => PlanStepStatus::Completed,
-                    Some("in_progress") => PlanStepStatus::InProgress,
-                    _ => PlanStepStatus::Pending,
-                },
-            })
-        })
-        .collect();
-    Some(steps)
+    crate::tool_output::parse_plan_steps(todos, None)
 }
 
 fn step_usage(tokens: &Value) -> Option<TokenUsage> {
@@ -2927,27 +2870,23 @@ impl Server {
             .args(extra_args)
             .args(["--stdio", "--hostname", "127.0.0.1"])
             .current_dir(cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        for (key, value) in launch_env.pairs(ProviderKind::OpenCode) {
-            command.env(key, value);
-        }
-        command.env("OPENCODE_PASSWORD", &password);
+            .env("OPENCODE_PASSWORD", &password);
         if let Some(config) = config_content(launch_env, registrations)? {
             command.env("OPENCODE_CONFIG_CONTENT", config);
         }
-        crate::process::refuse_batch_line_breaks(command.get_program(), command.get_args())?;
-        let mut child = processes.hold(crate::process::ProcessTree::new(command.spawn().map_err(
-            |err| AgentError::Spawn(format!("spawning `{}`: {err}", binary.display())),
-        )?));
-        let (Some(stdin), Some(stdout), Some(stderr)) =
-            (child.stdin.take(), child.stdout.take(), child.stderr.take())
-        else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(AgentError::Spawn("OpenCode child stdio missing".into()));
-        };
+        let crate::process::PipedChild {
+            child,
+            stdin,
+            stdout,
+            stderr,
+        } = crate::process::spawn_piped_sync(
+            &mut command,
+            ProviderKind::OpenCode,
+            launch_env,
+            &binary,
+            "OpenCode",
+            Some(processes),
+        )?;
         let tail = crate::process::StderrTail::default();
         let _ = tail.spawn(stderr, "opencode-stderr", "OpenCode");
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -3160,7 +3099,7 @@ impl Http {
     }
 
     fn get(&self, path: &str) -> Result<Value, AgentError> {
-        parse_response(self.answer(self.request("GET", path), None)?)
+        self.send("GET", path, None)
     }
 
     fn status(&self, path: &str) -> Result<u16, AgentError> {
@@ -3170,24 +3109,24 @@ impl Http {
             .as_u16())
     }
 
-    fn send(&self, method: &str, path: &str, body: &Value) -> Result<Value, AgentError> {
-        parse_response(self.answer(self.request(method, path), Some(body))?)
+    fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, AgentError> {
+        parse_response(self.answer(self.request(method, path), body)?)
     }
 
     fn post(&self, path: &str, body: &Value) -> Result<Value, AgentError> {
-        self.send("POST", path, body)
+        self.send("POST", path, Some(body))
     }
 
     fn post_empty(&self, path: &str, body: &Value) -> Result<(), AgentError> {
-        self.send("POST", path, body).map(drop)
+        self.send("POST", path, Some(body)).map(drop)
     }
 
     fn put(&self, path: &str, body: &Value) -> Result<(), AgentError> {
-        self.send("PUT", path, body).map(drop)
+        self.send("PUT", path, Some(body)).map(drop)
     }
 
     fn delete(&self, path: &str) -> Result<(), AgentError> {
-        parse_response(self.answer(self.request("DELETE", path), None)?).map(drop)
+        self.send("DELETE", path, None).map(drop)
     }
 }
 

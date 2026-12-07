@@ -167,14 +167,16 @@ pub(crate) trait Dialect: Send + Sync + 'static {
         Vec::new()
     }
 
-    async fn steer(
+    fn steer(
         &self,
-        session: &Session,
-        session_id: &acp::SessionId,
-        request_id: String,
-        text: String,
-        attachments: Vec<Attachment>,
-    );
+        _session: &Session,
+        _session_id: &acp::SessionId,
+        _request_id: String,
+        _text: String,
+        _attachments: Vec<Attachment>,
+    ) -> impl Future<Output = ()> + Send {
+        async {}
+    }
 
     fn handles_request(&self, _method: &str) -> bool {
         false
@@ -748,6 +750,88 @@ pub(crate) async fn start<D: Dialect>(
     })
 }
 
+pub(crate) async fn close_if_supported(
+    connection: &Connection,
+    init: &acp::InitializeResponse,
+    session_id: &acp::SessionId,
+    context: &str,
+) {
+    if init.agent_capabilities.session_capabilities.close.is_some()
+        && let Err(err) = connection
+            .send_request(acp::CloseSessionRequest::new(session_id.clone()))
+            .block_task()
+            .await
+    {
+        log::debug!(
+            "{context}: session/close after the probe failed: {}",
+            describe(&err)
+        );
+    }
+}
+
+pub(crate) fn merge_prompt_usage(
+    state: &State,
+    response: Option<&acp::PromptResponse>,
+    cumulative: bool,
+) -> Option<TokenUsage> {
+    let context = state.usage();
+    response
+        .and_then(|response| response.usage.as_ref())
+        .map(|usage| TokenUsage {
+            freshness: crate::ContextFreshness::Current,
+            total_processed_tokens: cumulative.then_some(usage.total_tokens),
+            turn_processed_tokens: (!cumulative).then_some(usage.total_tokens),
+            input_tokens: Some(usage.input_tokens),
+            cached_input_tokens: usage.cached_read_tokens,
+            output_tokens: Some(usage.output_tokens),
+            used_tokens: context.and_then(|context| context.used_tokens),
+            context_window: context.and_then(|context| context.context_window),
+            cost_usd: context.and_then(|context| context.cost_usd),
+            ..TokenUsage::default()
+        })
+        .or(context)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn probe_in_temp_dir<D, R>(
+    prefix: &str,
+    dir_error: &str,
+    provider: ProviderKind,
+    dialect: D,
+    opts: SessionOptions,
+    ask: impl AsyncFnOnce(&Connection, &acp::InitializeResponse, &Path) -> Result<R, AgentError>
+    + Send
+    + 'static,
+) -> Result<R, AgentError>
+where
+    D: Dialect,
+    R: Send + 'static,
+{
+    let cwd = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&cwd)
+        .map_err(|err| AgentError::Spawn(format!("{dir_error}: {err}")))?;
+    let mut probe_opts = SessionOptions::for_query(
+        cwd.clone(),
+        opts.binary_path,
+        opts.launch_env,
+        opts.processes,
+    );
+    probe_opts.extra_args = opts.extra_args;
+    probe_opts.acp = opts.acp;
+    let session_cwd = cwd.clone();
+    let answer = query(
+        provider,
+        dialect,
+        probe_opts,
+        async move |connection, init| ask(connection, init, &session_cwd).await,
+    )
+    .await;
+    if let Err(err) = crate::process::unblock(move || std::fs::remove_dir_all(&cwd)).await {
+        log::warn!("could not remove `{prefix}` probe directory: {err}");
+    }
+    answer
+}
+
 pub(crate) async fn query<D, R>(
     provider: ProviderKind,
     dialect: D,
@@ -769,15 +853,12 @@ where
                 let launch = dialect.launch(&opts)?;
                 let name = dialect.name().to_string();
                 let client_services = dialect.client_services();
-                let mut child = spawn_agent(&name, provider, &launch, &opts)?;
-                let (Some(stdin), Some(stdout), Some(stderr)) =
-                    (child.stdin.take(), child.stdout.take(), child.stderr.take())
-                else {
-                    let _ = child.kill();
-                    return Err(AgentError::Spawn(format!(
-                        "ACP agent `{name}` started without piped stdio"
-                    )));
-                };
+                let crate::process::PipedChild {
+                    mut child,
+                    stdin,
+                    stdout,
+                    stderr,
+                } = spawn_agent(&name, provider, &launch, &opts)?;
                 smol::spawn(crate::process::StderrTail::drain_async(
                     None, stderr, "", false,
                 ))
@@ -831,17 +912,10 @@ fn spawn_agent(
     provider: ProviderKind,
     launch: &Launch,
     opts: &SessionOptions,
-) -> Result<crate::process::ProcessTree<smol::process::Child>, AgentError> {
+) -> Result<crate::process::AsyncPipes, AgentError> {
     let mut cmd = crate::process::async_harness_command(&launch.program);
-    cmd.args(&launch.args)
-        .current_dir(&opts.cwd)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
+    cmd.args(&launch.args).current_dir(&opts.cwd);
     for (key, value) in &launch.env {
-        cmd.env(key, value);
-    }
-    for (key, value) in opts.launch_env.pairs(provider) {
         cmd.env(key, value);
     }
     log::debug!(
@@ -849,15 +923,14 @@ fn spawn_agent(
         launch.program.display(),
         launch.args
     );
-    crate::process::refuse_batch_line_breaks(cmd.get_program(), cmd.get_args())?;
-    cmd.spawn()
-        .map(|child| opts.processes.hold(crate::process::ProcessTree::new(child)))
-        .map_err(|err| {
-            AgentError::Spawn(format!(
-                "could not launch ACP agent `{name}` ({}): {err}",
-                launch.program.display()
-            ))
-        })
+    crate::process::spawn_piped_async(
+        &mut cmd,
+        provider,
+        &opts.launch_env,
+        &launch.program,
+        name,
+        Some(&opts.processes),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -878,36 +951,17 @@ async fn run_actor<D: Dialect>(
         }
     };
     let name = dialect.name().to_string();
-    let mut child = match spawn_agent(&name, provider, &launch, &opts) {
-        Ok(child) => child,
+    let crate::process::PipedChild {
+        mut child,
+        stdin,
+        stdout,
+        stderr,
+    } = match spawn_agent(&name, provider, &launch, &opts) {
+        Ok(pipes) => pipes,
         Err(err) => {
             let _ = ready.send(Err(err)).await;
             return;
         }
-    };
-    let Some(stdin) = child.stdin.take() else {
-        let _ = ready
-            .send(Err(AgentError::Spawn(format!(
-                "ACP agent `{name}` started without piped stdin"
-            ))))
-            .await;
-        return;
-    };
-    let Some(stdout) = child.stdout.take() else {
-        let _ = ready
-            .send(Err(AgentError::Spawn(format!(
-                "ACP agent `{name}` started without piped stdout"
-            ))))
-            .await;
-        return;
-    };
-    let Some(stderr) = child.stderr.take() else {
-        let _ = ready
-            .send(Err(AgentError::Spawn(format!(
-                "ACP agent `{name}` started without piped stderr"
-            ))))
-            .await;
-        return;
     };
 
     let stderr_tail = crate::process::StderrTail::default();
@@ -2056,6 +2110,12 @@ struct OptionRegistry {
     launch_override: Option<(String, Value)>,
 }
 
+impl Default for OptionRegistry {
+    fn default() -> Self {
+        Self::new(ProviderKind::Acp)
+    }
+}
+
 struct OptionRecord {
     descriptor: OptionDescriptor,
     selection: OptionSelection,
@@ -2380,6 +2440,7 @@ struct TextStream {
     text: String,
 }
 
+#[derive(Default)]
 pub(crate) struct State {
     cwd: PathBuf,
     turn: Option<String>,
@@ -2409,27 +2470,8 @@ impl State {
     pub(crate) fn new(provider: ProviderKind, cwd: PathBuf) -> Self {
         Self {
             cwd,
-            turn: None,
-            prompt_generation: 0,
-            loading: false,
-            tools: HashMap::new(),
-            text: None,
-            approvals: HashMap::new(),
-            approval_seq: 0,
-            inputs: HashMap::new(),
-            input_seq: 0,
-            terminal_seq: 0,
-            terminals: HashMap::new(),
-            usage: None,
             options: OptionRegistry::new(provider),
-            reported_models: Vec::new(),
-            owned_options: &[],
-            next_turn: None,
-            modes: None,
-            instructions: None,
-            journal: None,
-            checkpoint: None,
-            prompt_capabilities: acp::PromptCapabilities::default(),
+            ..Self::default()
         }
     }
 
@@ -2686,46 +2728,21 @@ impl State {
             acp::SessionUpdate::ToolCall(call) => {
                 let mut events = self.flush_text();
                 let id = call.tool_call_id.0.to_string();
-                let previous = self.tools.get_mut(&id);
-                let journalled = previous.as_ref().is_some_and(|tool| tool.journalled);
-                let writes = match previous {
-                    Some(previous) => std::mem::take(&mut previous.writes),
-                    None => Vec::new(),
-                };
-                let name = tool_name(call.meta.as_ref(), call.raw_input.as_ref()).or_else(|| {
-                    resolve_tool_name(&call.title, call.meta.as_ref(), call.raw_input.as_ref())
-                });
-                let tool = ToolState {
-                    name,
-                    title: call.title,
-                    kind: call.kind,
-                    status: call.status,
-                    content: call.content,
-                    locations: call.locations,
-                    raw_input: call.raw_input,
-                    raw_output: call.raw_output,
-                    announced: true,
-                    journalled,
-                    turn: self.turn.clone(),
-                    writes,
-                };
-                let terminal = matches!(
-                    tool.status,
-                    acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed
-                );
-                let item = self.tool_item(&id, &tool);
-                let existed = self
-                    .tools
-                    .insert(id.clone(), tool)
-                    .is_some_and(|previous| previous.announced);
-                self.journal_diffs(&id);
-                events.push(if terminal {
-                    AgentEvent::ItemCompleted(item)
-                } else if existed {
-                    AgentEvent::ItemUpdated(item)
-                } else {
-                    AgentEvent::ItemStarted(item)
-                });
+                let entry = self.tools.entry(id.clone()).or_default();
+                entry.title = call.title;
+                entry.kind = call.kind;
+                entry.status = call.status;
+                entry.content = call.content;
+                entry.locations = call.locations;
+                entry.raw_input = call.raw_input;
+                entry.raw_output = call.raw_output;
+                entry.turn = self.turn.clone();
+                events.push(self.finish_tool_call(
+                    &id,
+                    call.meta.as_ref(),
+                    true,
+                    &resolve_tool_name,
+                ));
                 events
             }
             acp::SessionUpdate::ToolCallUpdate(update) => {
@@ -2755,33 +2772,12 @@ impl State {
                 if let Some(raw_output) = fields.raw_output {
                     entry.raw_output = Some(raw_output);
                 }
-                if let Some(name) = tool_name(update.meta.as_ref(), entry.raw_input.as_ref())
-                    .or_else(|| {
-                        resolve_tool_name(
-                            &entry.title,
-                            update.meta.as_ref(),
-                            entry.raw_input.as_ref(),
-                        )
-                    })
-                {
-                    entry.name = Some(name);
-                }
-                let announced = std::mem::replace(&mut entry.announced, true);
-                let status = entry.status;
-                let tool = entry.clone();
-                self.journal_diffs(&id);
-                let item = self.tool_item(&id, &tool);
-                let terminal = matches!(
-                    status,
-                    acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed
-                );
-                events.push(if terminal {
-                    AgentEvent::ItemCompleted(item)
-                } else if announced {
-                    AgentEvent::ItemUpdated(item)
-                } else {
-                    AgentEvent::ItemStarted(item)
-                });
+                events.push(self.finish_tool_call(
+                    &id,
+                    update.meta.as_ref(),
+                    false,
+                    &resolve_tool_name,
+                ));
                 events
             }
             acp::SessionUpdate::Plan(plan) => vec![AgentEvent::PlanUpdated {
@@ -2836,6 +2832,36 @@ impl State {
                 vec![AgentEvent::TokenUsage(usage)]
             }
             _ => Vec::new(),
+        }
+    }
+
+    fn finish_tool_call(
+        &mut self,
+        id: &str,
+        meta: Option<&acp::Meta>,
+        clear_name: bool,
+        resolve_tool_name: &impl Fn(&str, Option<&acp::Meta>, Option<&Value>) -> Option<String>,
+    ) -> AgentEvent {
+        let entry = self.tools.get_mut(id).expect("tool entry present");
+        let name = tool_name(meta, entry.raw_input.as_ref())
+            .or_else(|| resolve_tool_name(&entry.title, meta, entry.raw_input.as_ref()));
+        if clear_name || name.is_some() {
+            entry.name = name;
+        }
+        let announced = std::mem::replace(&mut entry.announced, true);
+        let status = entry.status;
+        let tool = entry.clone();
+        self.journal_diffs(id);
+        let item = self.tool_item(id, &tool);
+        if matches!(
+            status,
+            acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed
+        ) {
+            AgentEvent::ItemCompleted(item)
+        } else if announced {
+            AgentEvent::ItemUpdated(item)
+        } else {
+            AgentEvent::ItemStarted(item)
         }
     }
 

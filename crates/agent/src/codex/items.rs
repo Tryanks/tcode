@@ -342,13 +342,7 @@ pub(super) fn find_subagent_activity(value: &Value) -> Option<&Value> {
 }
 
 pub(super) fn item_status(content: &ItemContent) -> ItemStatus {
-    match content {
-        ItemContent::CommandExecution { status, .. }
-        | ItemContent::FileChange { status, .. }
-        | ItemContent::ToolCall { status, .. }
-        | ItemContent::Subagent { status, .. } => *status,
-        _ => ItemStatus::Completed,
-    }
+    content.status().unwrap_or(ItemStatus::Completed)
 }
 
 pub(super) fn item_summary(content: &ItemContent) -> Option<String> {
@@ -428,35 +422,27 @@ pub(super) fn goal_status_wire(status: GoalStatus) -> &'static str {
 
 pub fn rollout_plan(arguments: &Value) -> Option<(Option<String>, Vec<PlanStep>)> {
     let steps = arguments
-        .get("plan")?
-        .as_array()?
+        .array_at("plan")?
         .iter()
-        .filter_map(|step| {
-            let status = match step.get("status")?.as_str()? {
-                "pending" => PlanStepStatus::Pending,
-                "in_progress" => PlanStepStatus::InProgress,
-                "completed" => PlanStepStatus::Completed,
-                _ => return None,
-            };
-            Some(PlanStep {
-                step: step.get("step")?.as_str()?.to_owned(),
-                status,
-            })
-        })
+        .filter_map(|step| parse_plan_step(step, "in_progress"))
         .collect();
     let explanation = arguments.str_at("explanation").map(str::to_owned);
     Some((explanation, steps))
 }
 
 pub(super) fn map_plan_step(step: &Value) -> Option<PlanStep> {
-    let status = match step.get("status")?.as_str()? {
+    parse_plan_step(step, "inProgress")
+}
+
+fn parse_plan_step(step: &Value, in_progress_key: &str) -> Option<PlanStep> {
+    let status = match step.str_at("status")? {
         "pending" => PlanStepStatus::Pending,
-        "inProgress" => PlanStepStatus::InProgress,
+        s if s == in_progress_key => PlanStepStatus::InProgress,
         "completed" => PlanStepStatus::Completed,
         _ => return None,
     };
     Some(PlanStep {
-        step: step.get("step")?.as_str()?.to_owned(),
+        step: step.str_at("step")?.to_owned(),
         status,
     })
 }

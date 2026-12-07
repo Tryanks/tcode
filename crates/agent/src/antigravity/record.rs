@@ -1,11 +1,10 @@
 use std::collections::HashSet;
-use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use turso::Value;
 
+use crate::process::JsonlTailer;
 use crate::{AgentEvent, ContextFreshness, TokenUsage, TurnStatus};
 
 const ERROR_STEP: i64 = 17;
@@ -258,16 +257,14 @@ struct ModelStepLine {
 }
 
 pub(super) struct ParentModelTailer {
-    path: PathBuf,
-    offset: u64,
+    tail: JsonlTailer,
     last_model: Option<String>,
 }
 
 impl ParentModelTailer {
     pub(super) fn open(path: PathBuf, initial_model: Option<String>) -> Self {
         let mut tailer = Self {
-            path,
-            offset: 0,
+            tail: JsonlTailer::new(path),
             last_model: initial_model
                 .as_deref()
                 .map(normalize_served_model)
@@ -282,38 +279,10 @@ impl ParentModelTailer {
     }
 
     fn drain_models(&mut self, emit: bool) -> Vec<AgentEvent> {
-        let Ok(meta) = std::fs::metadata(&self.path) else {
-            return Vec::new();
-        };
-        if meta.len() <= self.offset {
-            return Vec::new();
-        }
-        let Ok(mut file) = File::open(&self.path) else {
-            return Vec::new();
-        };
-        if file.seek(SeekFrom::Start(self.offset)).is_err() {
-            return Vec::new();
-        }
-        let mut reader = BufReader::new(file);
         let mut events = Vec::new();
-        loop {
-            let mut line = String::new();
-            let Ok(read) = reader.read_line(&mut line) else {
-                break;
-            };
-            if read == 0 || !line.ends_with('\n') {
-                break;
-            }
-            self.offset += read as u64;
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let Ok(step) = serde_json::from_str::<ModelStepLine>(trimmed) else {
-                continue;
-            };
+        let _ = self.tail.read_json::<ModelStepLine>(|step| {
             if step.kind != "PLANNER_RESPONSE" {
-                continue;
+                return;
             }
             let Some(model) = step
                 .model
@@ -321,10 +290,10 @@ impl ParentModelTailer {
                 .map(normalize_served_model)
                 .filter(|m| !m.is_empty())
             else {
-                continue;
+                return;
             };
             if self.last_model.as_deref() == Some(model.as_str()) {
-                continue;
+                return;
             }
             let from = self.last_model.replace(model.clone());
             if emit && from.is_some() {
@@ -334,7 +303,7 @@ impl ParentModelTailer {
                     reason: None,
                 });
             }
-        }
+        });
         events
     }
 }

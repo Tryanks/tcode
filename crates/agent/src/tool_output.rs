@@ -81,6 +81,49 @@ fn block_part(block: &Value) -> Part {
     part.unwrap_or_else(|| Part::Text(block.to_string()))
 }
 
+#[cfg(feature = "process")]
+pub(crate) fn plus_diff(content: &str) -> Option<String> {
+    (!content.is_empty()).then(|| {
+        content
+            .lines()
+            .map(|line| format!("+{line}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
+}
+
+#[cfg(feature = "process")]
+pub(crate) fn parse_plan_steps(
+    todos: &Value,
+    default_empty_task: Option<&str>,
+) -> Option<Vec<crate::PlanStep>> {
+    let steps = todos
+        .as_array()?
+        .iter()
+        .filter(|todo| default_empty_task.is_none() || todo.is_object())
+        .filter_map(|todo| {
+            let step = match default_empty_task {
+                Some(fallback) => todo
+                    .str_at("content")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(fallback),
+                None => todo.str_at("content")?.trim(),
+            };
+            let status = match todo.str_at("status") {
+                Some("completed") => crate::PlanStepStatus::Completed,
+                Some("in_progress") => crate::PlanStepStatus::InProgress,
+                _ => crate::PlanStepStatus::Pending,
+            };
+            Some(crate::PlanStep {
+                step: step.to_owned(),
+                status,
+            })
+        })
+        .collect();
+    Some(steps)
+}
+
 pub(crate) fn data_url(url: &str) -> Option<Attachment> {
     let (mime, data) = url.strip_prefix("data:")?.split_once(";base64,")?;
     image(Some(mime), data)

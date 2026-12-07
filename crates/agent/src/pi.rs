@@ -3,7 +3,7 @@ use crate::{LaterHistory, RewindFailure, RewindFailureReason, RewindMode};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, ChildStdin};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -61,29 +61,21 @@ fn list_models_blocking(
 ) -> Result<Vec<ModelSpec>, AgentError> {
     let binary = crate::resolve_binary(binary_path, "pi")?;
     let mut cmd = crate::process::harness_command(&binary);
-    cmd.arg("--mode")
-        .arg("rpc")
-        .arg("--no-session")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (key, value) in launch_env.pairs(ProviderKind::Pi) {
-        cmd.env(key, value);
-    }
-    let mut child = processes
-        .hold(ProcessTree::new(cmd.spawn().map_err(|err| {
-            AgentError::Spawn(format!("spawning `{}`: {err}", binary.display()))
-        })?));
-    let mut stdin = BufWriter::new(
-        child
-            .stdin
-            .take()
-            .ok_or_else(|| AgentError::Spawn("pi child stdin missing".into()))?,
-    );
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| AgentError::Spawn("pi child stdout missing".into()))?;
+    cmd.arg("--mode").arg("rpc").arg("--no-session");
+    let crate::process::PipedChild {
+        mut child,
+        stdin,
+        stdout,
+        stderr: _stderr,
+    } = crate::process::spawn_piped_sync(
+        &mut cmd,
+        ProviderKind::Pi,
+        launch_env,
+        &binary,
+        "pi",
+        Some(processes),
+    )?;
+    let mut stdin = BufWriter::new(stdin);
     send_json(&mut stdin, &json!({"id":"state","type":"get_state"}))?;
     send_json(
         &mut stdin,
@@ -273,56 +265,27 @@ async fn run_actor(
     if let Some(extension) = &launch_files.extension {
         cmd.arg("--extension").arg(extension.path());
     }
-    cmd.current_dir(&opts.cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (key, value) in opts.launch_env.pairs(ProviderKind::Pi) {
-        cmd.env(key, value);
-    }
-    if let Err(err) = crate::process::refuse_batch_line_breaks(cmd.get_program(), cmd.get_args()) {
-        let _ = ready.send(Err(err)).await;
-        return;
-    }
-    let mut child = match cmd.spawn() {
-        Ok(child) => opts.processes.hold(ProcessTree::new(child)),
+    cmd.current_dir(&opts.cwd);
+    let crate::process::PipedChild {
+        child,
+        stdin,
+        stdout,
+        stderr,
+    } = match crate::process::spawn_piped_sync(
+        &mut cmd,
+        ProviderKind::Pi,
+        &opts.launch_env,
+        &binary,
+        "pi",
+        Some(&opts.processes),
+    ) {
+        Ok(pipes) => pipes,
         Err(err) => {
-            let _ = ready
-                .send(Err(AgentError::Spawn(format!(
-                    "spawning `{}`: {err}",
-                    binary.display()
-                ))))
-                .await;
+            let _ = ready.send(Err(err)).await;
             return;
         }
     };
-    let stdin = match child.stdin.take() {
-        Some(stdin) => BufWriter::new(stdin),
-        None => {
-            let _ = ready
-                .send(Err(AgentError::Spawn("pi child stdin missing".into())))
-                .await;
-            return;
-        }
-    };
-    let stdout = match child.stdout.take() {
-        Some(stdout) => stdout,
-        None => {
-            let _ = ready
-                .send(Err(AgentError::Spawn("pi child stdout missing".into())))
-                .await;
-            return;
-        }
-    };
-    let stderr = match child.stderr.take() {
-        Some(stderr) => stderr,
-        None => {
-            let _ = ready
-                .send(Err(AgentError::Spawn("pi child stderr missing".into())))
-                .await;
-            return;
-        }
-    };
+    let stdin = BufWriter::new(stdin);
     let (line_rx, _) = spawn_line_reader(stdout, "pi-rpc-stdout", None, true);
     let stderr_tail = crate::process::StderrTail::default();
     let _ = stderr_tail.spawn(stderr, "pi-rpc-stderr", "pi");
@@ -489,7 +452,7 @@ impl SessionActor for PiActor {
                     request["streamingBehavior"] = json!("followUp");
                 }
                 attach_images(&mut request, &text, &attachments);
-                send_json(&mut self.stdin, &request).map_err(|err| err.to_string())?;
+                self.send(&request)?;
                 self.events
                     .emit(AgentEvent::TurnAccepted { delivery_id })
                     .await;
@@ -503,18 +466,18 @@ impl SessionActor for PiActor {
                 let native_id = self.request_id();
                 let mut request = json!({
                     "id": native_id,
-                    "type":"prompt",
-                    "streamingBehavior":"steer"
+                    "type": "prompt",
+                    "streamingBehavior": "steer",
                 });
                 attach_images(&mut request, &text, &attachments);
-                send_json(&mut self.stdin, &request).map_err(|err| err.to_string())?;
+                self.send(&request)?;
                 self.pending_steers.insert(native_id, request_id);
                 Ok(())
             }
             SessionCommand::Interrupt => {
                 self.mapper.interrupt_pending = true;
                 self.cancel_pending_ui().await?;
-                send_json(&mut self.stdin, &json!({"type":"abort"})).map_err(|err| err.to_string())
+                self.send(&json!({"type":"abort"}))
             }
             SessionCommand::RespondApproval {
                 request_id,
@@ -525,16 +488,13 @@ impl SessionActor for PiActor {
                 if !self.pending_approvals.remove(&request_id) {
                     return Ok(());
                 }
-                send_json(
-                    &mut self.stdin,
+                self.send(
                     &json!({"type":"extension_ui_response","id":request_id,"confirmed":confirmed}),
-                )
-                .map_err(|err| err.to_string())?;
+                )?;
                 if decision == ApprovalDecision::Cancel {
                     self.mapper.interrupt_pending = true;
                     self.cancel_pending_ui().await?;
-                    send_json(&mut self.stdin, &json!({"type":"abort"}))
-                        .map_err(|err| err.to_string())?;
+                    self.send(&json!({"type":"abort"}))?;
                 }
                 self.events
                     .emit(AgentEvent::ApprovalResolved {
@@ -549,11 +509,7 @@ impl SessionActor for PiActor {
                     return Ok(());
                 };
                 let request_id = self.request_id();
-                send_json(
-                    &mut self.stdin,
-                    &json!({"id":request_id,"type":"set_thinking_level","level":level}),
-                )
-                .map_err(|err| err.to_string())
+                self.send(&json!({"id":request_id,"type":"set_thinking_level","level":level}))
             }
             SessionCommand::RespondUserInput {
                 request_id,
@@ -581,11 +537,7 @@ impl SessionActor for PiActor {
                     self.mapper.interrupt_pending = true;
                 }
                 let id = self.request_id();
-                send_json(
-                    &mut self.stdin,
-                    &json!({"id":id,"type":"fork","entryId":checkpoint_id}),
-                )
-                .map_err(|err| err.to_string())?;
+                self.send(&json!({"id":id,"type":"fork","entryId":checkpoint_id}))?;
                 self.requests.insert(
                     id,
                     PiRequest::Fork {
@@ -601,11 +553,7 @@ impl SessionActor for PiActor {
                 undo_token,
             } => {
                 let id = self.request_id();
-                send_json(
-                    &mut self.stdin,
-                    &json!({"id":id,"type":"switch_session","sessionPath":undo_token}),
-                )
-                .map_err(|err| err.to_string())?;
+                self.send(&json!({"id":id,"type":"switch_session","sessionPath":undo_token}))?;
                 self.requests
                     .insert(id, PiRequest::Return { checkpoint_id });
                 Ok(())
@@ -618,11 +566,7 @@ impl SessionActor for PiActor {
                 }
                 Ok(())
             }
-            SessionCommand::Compact => send_json(
-                &mut self.stdin,
-                &json!({"id":"tcode-compact","type":"compact"}),
-            )
-            .map_err(|err| err.to_string()),
+            SessionCommand::Compact => self.send(&json!({"id":"tcode-compact","type":"compact"})),
             SessionCommand::ApplySettings {
                 model,
                 option_selections,
@@ -663,6 +607,10 @@ impl SessionActor for PiActor {
 }
 
 impl PiActor {
+    fn send(&mut self, request: &Value) -> Result<(), String> {
+        send_json(&mut self.stdin, request).map_err(|err| err.to_string())
+    }
+
     async fn initialize(&mut self) -> Result<(), AgentError> {
         if let Some((entry_id, thinking)) = self.fork_at.take() {
             let request = match entry_id {
@@ -1188,7 +1136,7 @@ impl PiActor {
             applied: true,
         });
         for (_, request) in requests {
-            send_json(&mut self.stdin, &request).map_err(|err| err.to_string())?;
+            self.send(&request)?;
         }
         Ok(())
     }
@@ -1237,6 +1185,7 @@ impl PiActor {
     }
 }
 
+#[derive(Default)]
 struct PiMapper {
     turn_counter: u64,
     current_turn: Option<String>,
@@ -1261,19 +1210,7 @@ struct PiTool {
 
 impl PiMapper {
     fn new() -> Self {
-        Self {
-            turn_counter: 0,
-            current_turn: None,
-            turn_usage: None,
-            cumulative_processed: 0,
-            context_window: None,
-            interrupt_pending: false,
-            failed: false,
-            failure: None,
-            tool_items: HashMap::new(),
-            assistant_ids: HashMap::new(),
-            streaming_assistant: None,
-        }
+        Self::default()
     }
 
     fn on_message(&mut self, message: &Value) -> Vec<AgentEvent> {
@@ -1627,14 +1564,7 @@ fn tool_item(id: &str, tool: &PiTool, status: ItemStatus) -> ThreadItem {
                         diff: if name == "write" {
                             input
                                 .str_at("content")
-                                .filter(|content| !content.is_empty())
-                                .map(|content| {
-                                    content
-                                        .lines()
-                                        .map(|line| format!("+{line}"))
-                                        .collect::<Vec<_>>()
-                                        .join("\n")
-                                })
+                                .and_then(crate::tool_output::plus_diff)
                         } else {
                             result
                                 .and_then(|result| result.pointer("/details/patch"))

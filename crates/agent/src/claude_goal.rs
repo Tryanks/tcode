@@ -1,6 +1,5 @@
 use crate::JsonValueExt as _;
-use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use crate::process::JsonlTailer;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -10,8 +9,7 @@ use crate::{Goal, GoalStatus};
 pub(crate) struct GoalTranscript {
     claude_dir: PathBuf,
     session_id: String,
-    path: Option<PathBuf>,
-    offset: u64,
+    tail: Option<JsonlTailer>,
     history: bool,
     goal: Option<Goal>,
 }
@@ -21,8 +19,7 @@ impl GoalTranscript {
         Self {
             claude_dir,
             session_id,
-            path: None,
-            offset: 0,
+            tail: None,
             history: resumed,
             goal: None,
         }
@@ -41,13 +38,16 @@ impl GoalTranscript {
     }
 
     pub(crate) fn read_appended(&mut self) -> Option<Option<Goal>> {
-        if self.path.is_none() {
-            self.path = find_session_transcript(&self.claude_dir, &self.session_id);
-        }
-        let path = self.path.as_ref()?;
+        let tail = match &mut self.tail {
+            Some(tail) => tail,
+            None => self.tail.insert(JsonlTailer::new(find_session_transcript(
+                &self.claude_dir,
+                &self.session_id,
+            )?)),
+        };
         let before = self.goal.clone();
         let live = !self.history;
-        match read_lines_from(path, &mut self.offset, |line| {
+        match tail.read_lines(|line| {
             if !line.contains("\"goal_status\"") {
                 return;
             }
@@ -69,29 +69,6 @@ pub(crate) fn find_session_transcript(claude_dir: &Path, session_id: &str) -> Op
         .flatten()
         .map(|entry| entry.path().join(&name))
         .find(|path| path.is_file())
-}
-
-fn read_lines_from(
-    path: &Path,
-    offset: &mut u64,
-    mut each: impl FnMut(&str),
-) -> std::io::Result<()> {
-    let mut file = File::open(path)?;
-    if file.metadata()?.len() < *offset {
-        *offset = 0;
-    }
-    file.seek(SeekFrom::Start(*offset))?;
-    let mut reader = BufReader::new(file);
-    let mut line = String::new();
-    loop {
-        line.clear();
-        let bytes = reader.read_line(&mut line)?;
-        if bytes == 0 || !line.ends_with('\n') {
-            return Ok(());
-        }
-        *offset += bytes as u64;
-        each(&line);
-    }
 }
 
 fn fold(goal: &mut Option<Goal>, record: &Value, live: bool) {

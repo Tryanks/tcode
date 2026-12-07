@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::{PluginOp, ProviderKind};
+use crate::{AgentError, PluginOp, PluginScope, ProviderKind};
 
 pub fn plugin_op_command(
     provider: ProviderKind,
@@ -236,12 +236,7 @@ pub(crate) mod claude {
     }
 
     pub(crate) fn operand(value: &str) -> Result<String, AgentError> {
-        if value.is_empty() || value.starts_with('-') {
-            return Err(AgentError::Protocol(format!(
-                "refusing to pass {value:?} to `claude plugin`"
-            )));
-        }
-        Ok(value.to_string())
+        super::operand_for(value, "to `claude plugin`", false)
     }
 
     fn scope_arg(scope: PluginScope) -> Result<&'static str, AgentError> {
@@ -261,11 +256,9 @@ pub(crate) mod grok {
     use crate::{AgentError, PluginOp, PluginScope};
 
     pub(crate) fn op_args(op: &PluginOp) -> Result<Vec<String>, AgentError> {
-        let plugin = |verb: &str, target: String, scope: PluginScope| match scope {
-            PluginScope::User => Ok(vec!["plugin".into(), verb.into(), target]),
-            other => Err(AgentError::Protocol(format!(
-                "Grok installs plugins for the user only, not in the {other:?} scope"
-            ))),
+        let plugin = |verb: &str, target: String, scope: PluginScope| {
+            super::require_user_scope(scope, "Grok installs plugins for the user only")?;
+            Ok(vec!["plugin".into(), verb.into(), target])
         };
         let marketplace = |verb: &str, target: &str| {
             Ok(vec![
@@ -288,23 +281,11 @@ pub(crate) mod grok {
     }
 
     fn name(id: &str) -> Result<String, AgentError> {
-        operand(split_id(id).0)
+        operand(super::split_plugin_id(id))
     }
 
     pub(crate) fn operand(value: &str) -> Result<String, AgentError> {
-        if value.is_empty() || value.starts_with('-') {
-            return Err(AgentError::Protocol(format!(
-                "refusing to pass {value:?} to `grok plugin`"
-            )));
-        }
-        Ok(value.to_string())
-    }
-
-    fn split_id(id: &str) -> (&str, Option<&str>) {
-        match id.rsplit_once('@') {
-            Some((name, marketplace)) if !name.is_empty() => (name, Some(marketplace)),
-            _ => (id, None),
-        }
+        super::operand_for(value, "to `grok plugin`", false)
     }
 }
 
@@ -350,12 +331,7 @@ pub(crate) mod pi {
     }
 
     pub(super) fn source_operand(value: &str) -> Result<String, AgentError> {
-        if value.trim().is_empty() || value.starts_with('-') {
-            return Err(AgentError::Protocol(format!(
-                "refusing to pass {value:?} as a package source"
-            )));
-        }
-        Ok(value.to_string())
+        super::operand_for(value, "as a package source", true)
     }
 }
 
@@ -390,26 +366,20 @@ pub(crate) mod opencode {
 
 pub(crate) mod antigravity {
     use super::pi::source_operand;
-    use crate::{AgentError, PluginOp, PluginScope};
+    use crate::{AgentError, PluginOp};
 
     pub(crate) fn op_args(op: &PluginOp) -> Result<Vec<String>, AgentError> {
-        let user_only = |scope: PluginScope| match scope {
-            PluginScope::User => Ok(()),
-            other => Err(AgentError::Protocol(format!(
-                "Antigravity manages plugins for the user only, not in the {other:?} scope"
-            ))),
-        };
         match op {
             PluginOp::Install { id, scope, .. } => {
-                user_only(*scope)?;
+                super::require_user_scope(*scope, "Antigravity manages plugins for the user only")?;
                 Ok(vec!["plugin".into(), "install".into(), source_operand(id)?])
             }
             PluginOp::Uninstall { id, scope } => {
-                user_only(*scope)?;
+                super::require_user_scope(*scope, "Antigravity manages plugins for the user only")?;
                 Ok(vec!["plugin".into(), "uninstall".into(), name(id)?])
             }
             PluginOp::SetEnabled { id, scope, enabled } => {
-                user_only(*scope)?;
+                super::require_user_scope(*scope, "Antigravity manages plugins for the user only")?;
                 let verb = if *enabled { "enable" } else { "disable" };
                 Ok(vec!["plugin".into(), verb.into(), name(id)?])
             }
@@ -426,11 +396,37 @@ pub(crate) mod antigravity {
     }
 
     fn name(id: &str) -> Result<String, AgentError> {
-        let base = match id.rsplit_once('@') {
-            Some((name, _)) if !name.is_empty() => name,
-            _ => id,
-        };
-        source_operand(base)
+        source_operand(super::split_plugin_id(id))
+    }
+}
+
+fn operand_for(value: &str, what: &str, trim: bool) -> Result<String, AgentError> {
+    let invalid = if trim {
+        value.trim().is_empty()
+    } else {
+        value.is_empty()
+    };
+    if invalid || value.starts_with('-') {
+        return Err(AgentError::Protocol(format!(
+            "refusing to pass {value:?} {what}"
+        )));
+    }
+    Ok(value.to_string())
+}
+
+fn require_user_scope(scope: PluginScope, prefix: &str) -> Result<(), AgentError> {
+    match scope {
+        PluginScope::User => Ok(()),
+        other => Err(AgentError::Protocol(format!(
+            "{prefix}, not in the {other:?} scope"
+        ))),
+    }
+}
+
+fn split_plugin_id(id: &str) -> &str {
+    match id.rsplit_once('@') {
+        Some((name, _)) if !name.is_empty() => name,
+        _ => id,
     }
 }
 

@@ -4,12 +4,12 @@ use agent_client_protocol::v1::schema as acp;
 use serde_json::{Value, json};
 
 use crate::acp_session::{
-    self, Dialect, Established, Launch, Session, Setup, State, TurnEnd, describe, is_auth_required,
+    self, Dialect, Established, Launch, Setup, State, TurnEnd, describe, is_auth_required,
     prompt_status,
 };
 use crate::{
-    AcpAgent, AcpCatalog, AcpLaunch, AgentError, AgentEvent, Attachment, LaunchEnv, ProviderKind,
-    ResumeCursor, SessionHandle, SessionOptions, SessionProcesses, TokenUsage,
+    AcpAgent, AcpCatalog, AcpLaunch, AgentError, AgentEvent, LaunchEnv, ProviderKind, ResumeCursor,
+    SessionHandle, SessionOptions, SessionProcesses,
 };
 
 pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
@@ -32,26 +32,24 @@ pub async fn probe_catalog(
     launch_env: LaunchEnv,
     processes: &SessionProcesses,
 ) -> Result<AcpCatalog, AgentError> {
-    let cwd = std::env::temp_dir().join(format!("tcode-acp-probe-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&cwd).map_err(|err| {
-        AgentError::Spawn(format!(
-            "could not make a directory to ask `{}` for its models: {err}",
-            agent.name
-        ))
-    })?;
-    let mut opts = SessionOptions::for_query(cwd.clone(), None, launch_env, processes.clone());
+    let mut opts = SessionOptions::for_query(PathBuf::new(), None, launch_env, processes.clone());
     opts.extra_args = extra_args;
     opts.acp = Some(agent.clone());
-    let session_cwd = cwd.clone();
-    let probed = acp_session::query(
+    let error = format!(
+        "could not make a directory to ask `{}` for its models",
+        agent.name
+    );
+    acp_session::probe_in_temp_dir(
+        "tcode-acp-probe",
+        &error,
         ProviderKind::Acp,
         Registry {
             agent: agent.clone(),
         },
         opts,
-        async move |connection, init| {
+        async move |connection, init, cwd| {
             let new = connection
-                .send_request(acp::NewSessionRequest::new(session_cwd))
+                .send_request(acp::NewSessionRequest::new(cwd.to_path_buf()))
                 .block_task()
                 .await
                 .map_err(|err| {
@@ -65,18 +63,13 @@ pub async fn probe_catalog(
                         ))
                     }
                 })?;
-            if init.agent_capabilities.session_capabilities.close.is_some()
-                && let Err(err) = connection
-                    .send_request(acp::CloseSessionRequest::new(new.session_id.clone()))
-                    .block_task()
-                    .await
-            {
-                log::debug!(
-                    "acp[{}]: session/close after the probe failed: {}",
-                    agent.id,
-                    describe(&err)
-                );
-            }
+            acp_session::close_if_supported(
+                connection,
+                init,
+                &new.session_id,
+                &format!("acp[{}]", agent.id),
+            )
+            .await;
             Ok(acp_session::catalog(
                 ProviderKind::Acp,
                 new.modes.as_ref(),
@@ -84,11 +77,7 @@ pub async fn probe_catalog(
             ))
         },
     )
-    .await;
-    if let Err(err) = crate::process::unblock(move || std::fs::remove_dir_all(&cwd)).await {
-        log::warn!("could not remove the ACP probe's directory: {err}");
-    }
-    probed
+    .await
 }
 
 struct Registry {
@@ -193,37 +182,11 @@ impl Dialect for Registry {
         result: Result<acp::PromptResponse, agent_client_protocol::Error>,
     ) -> TurnEnd {
         let (status, message) = prompt_status(&result);
-        let context = state.usage();
-        let usage = result
-            .ok()
-            .and_then(|response| response.usage)
-            .map(|usage| TokenUsage {
-                freshness: crate::ContextFreshness::Current,
-                total_processed_tokens: Some(usage.total_tokens),
-                input_tokens: Some(usage.input_tokens),
-                cached_input_tokens: usage.cached_read_tokens,
-                output_tokens: Some(usage.output_tokens),
-                used_tokens: context.and_then(|context| context.used_tokens),
-                context_window: context.and_then(|context| context.context_window),
-                cost_usd: context.and_then(|context| context.cost_usd),
-                ..TokenUsage::default()
-            })
-            .or(context);
         TurnEnd {
             status,
             message,
-            usage,
+            usage: acp_session::merge_prompt_usage(state, result.as_ref().ok(), true),
         }
-    }
-
-    async fn steer(
-        &self,
-        _session: &Session,
-        _session_id: &acp::SessionId,
-        _request_id: String,
-        _text: String,
-        _attachments: Vec<Attachment>,
-    ) {
     }
 
     fn owned_config_options(&self) -> &'static [&'static str] {

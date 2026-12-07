@@ -558,11 +558,11 @@ impl Mapper {
 
     pub(super) fn move_session(&mut self, to: PathBuf) -> Option<AgentEvent> {
         let from = self.cwd.as_ref()?;
-        if same_directory(from, &to) {
+        if crate::same_directory(from, &to) {
             return None;
         }
         let to = match &self.launch_cwd {
-            Some(launch) if same_directory(launch, &to) => launch.clone(),
+            Some(launch) if crate::same_directory(launch, &to) => launch.clone(),
             _ => to,
         };
         let from = self.cwd.replace(to.clone())?;

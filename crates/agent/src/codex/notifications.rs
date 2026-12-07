@@ -32,12 +32,7 @@ impl Actor {
                     .entry(thread_id.to_owned())
                     .or_insert_with(|| format!("codex-subagent:{thread_id}"));
                 item.parent_item_id = Some(parent_id.clone());
-                let event = match method {
-                    "item/started" => AgentEvent::ItemStarted(item),
-                    "item/updated" => AgentEvent::ItemUpdated(item),
-                    _ => AgentEvent::ItemCompleted(item),
-                };
-                self.events.emit(event).await;
+                self.events.emit(item_lifecycle_event(method, item)).await;
             }
             return;
         }
@@ -260,12 +255,7 @@ impl Actor {
                         };
                     }
                     self.items.insert(item.id.clone(), item.clone());
-                    let event = match method {
-                        "item/started" => AgentEvent::ItemStarted(item),
-                        "item/updated" => AgentEvent::ItemUpdated(item),
-                        _ => AgentEvent::ItemCompleted(item),
-                    };
-                    self.events.emit(event).await;
+                    self.events.emit(item_lifecycle_event(method, item)).await;
                 }
                 if method == "item/completed"
                     && let Some(item) = item_value
@@ -343,11 +333,7 @@ impl Actor {
                 if let Some(message) = params.str_at("message")
                     && !self.config_warnings.contains(message)
                 {
-                    self.events
-                        .emit(AgentEvent::Warning {
-                            message: message.into(),
-                        })
-                        .await;
+                    self.warn(message).await;
                 }
             }
             "configWarning" | "deprecationNotice" => {
@@ -355,22 +341,14 @@ impl Actor {
                     if method == "configWarning" {
                         self.config_warnings.insert(summary.to_owned());
                     }
-                    self.events
-                        .emit(AgentEvent::Warning {
-                            message: notice_text(summary, params),
-                        })
-                        .await;
+                    self.warn(notice_text(summary, params)).await;
                 }
             }
             "mcpServer/startupStatus/updated" => {
                 if params.str_at("status") == Some("failed")
                     && let Some(error) = params.str_at("error")
                 {
-                    self.events
-                        .emit(AgentEvent::Warning {
-                            message: error.into(),
-                        })
-                        .await;
+                    self.warn(error).await;
                 }
             }
             "thread/goal/updated" => {
@@ -387,13 +365,25 @@ impl Actor {
             }
             "thread/reverted" => {}
             "thread/closed" => {
-                self.events
-                    .emit(AgentEvent::Warning {
-                        message: "Codex thread was closed by the server".into(),
-                    })
-                    .await;
+                self.warn("Codex thread was closed by the server").await;
             }
             _ => log::trace!("ignored Codex notification {method}: {params}"),
         }
+    }
+
+    async fn warn(&self, message: impl Into<String>) {
+        self.events
+            .emit(AgentEvent::Warning {
+                message: message.into(),
+            })
+            .await;
+    }
+}
+
+fn item_lifecycle_event(method: &str, item: ThreadItem) -> AgentEvent {
+    match method {
+        "item/started" => AgentEvent::ItemStarted(item),
+        "item/updated" => AgentEvent::ItemUpdated(item),
+        _ => AgentEvent::ItemCompleted(item),
     }
 }
