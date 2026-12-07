@@ -256,6 +256,7 @@ pub(crate) mod machines;
 mod options;
 mod orchestrate;
 mod plugins;
+pub(crate) use plugins::plugin_command_op;
 mod preview;
 mod providers;
 mod pull_request_stacks;

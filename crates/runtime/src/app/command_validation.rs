@@ -28,6 +28,38 @@ impl AppState {
     ) -> Result<(), tcode_protocol::ProtocolError> {
         use tcode_protocol::Command;
         let error = |code: &str, message: &str| tcode_protocol::ProtocolError::new(code, message);
+        let unknown_session = || {
+            error(
+                "unknown_session",
+                "This thread is no longer available on the host.",
+            )
+        };
+        let unknown_project = || error("unknown_project", "This project is no longer available.");
+        let unknown_profile = || {
+            error(
+                "unknown_profile",
+                "This provider profile is no longer available.",
+            )
+        };
+        let unknown_terminal =
+            || error("unknown_terminal", "This terminal is no longer available.");
+        macro_rules! bail_if {
+            ($cond:expr, $err:expr) => {
+                if $cond {
+                    return Err($err);
+                }
+            };
+            ($cond:expr, $code:expr, $msg:expr) => {
+                if $cond {
+                    return Err(error($code, $msg));
+                }
+            };
+        }
+        macro_rules! meta_only {
+            ($cmd:expr; $($v:ident)*) => {
+                matches!($cmd, $(Command::$v { .. })|*)
+            };
+        }
         if let Some(refused) = self.move_refusal(command) {
             return Err(refused);
         }
@@ -43,19 +75,14 @@ impl AppState {
                 title.acp_agent_id.as_deref(),
             )?;
         }
-
         if let Command::PatchSettings { patch } = command {
             if let SettingsPatch::ProjectSettlement { project_id, .. }
             | SettingsPatch::ProjectMergeMethod { project_id, .. } = patch
-                && !self
-                    .projects
-                    .iter()
-                    .any(|project| &project.id == project_id)
             {
-                return Err(error(
-                    "unknown_project",
-                    "This project is no longer available.",
-                ));
+                bail_if!(
+                    !self.projects.iter().any(|p| &p.id == project_id),
+                    unknown_project()
+                );
             }
             self.settings
                 .clone()
@@ -64,12 +91,12 @@ impl AppState {
         }
         let host_kind = match command {
             Command::SetHostToken { host, .. } | Command::VerifyHostToken { host, .. } => {
-                let Some(kind) = self.settings.source_control.kind(host) else {
-                    return Err(error(
+                let kind = self.settings.source_control.kind(host).ok_or_else(|| {
+                    error(
                         "unknown_host_kind",
                         "Choose what kind of host this is before giving it a token.",
-                    ));
-                };
+                    )
+                })?;
                 Some((host, kind))
             }
             Command::PatchSettings {
@@ -110,16 +137,13 @@ impl AppState {
             | Command::ResizeTerminal { terminal_id, .. }
                 if self.terminal_handle(*terminal_id).is_none() =>
             {
-                return Err(error(
-                    "unknown_terminal",
-                    "This terminal is no longer available.",
-                ));
+                return Err(unknown_terminal());
             }
             Command::CancelAgent { session_id }
                 if !self
                     .sessions
                     .iter()
-                    .any(|meta| &meta.id == session_id && meta.is_dispatched()) =>
+                    .any(|m| &m.id == session_id && m.is_dispatched()) =>
             {
                 return Err(error(
                     "not_an_agent",
@@ -131,10 +155,10 @@ impl AppState {
                 machine,
                 thread_id,
                 ..
-            } if !self.find_meta(session_id).is_some_and(|meta| {
-                meta.remote_children
+            } if !self.find_meta(session_id).is_some_and(|m| {
+                m.remote_children
                     .iter()
-                    .any(|child| &child.machine == machine && &child.thread_id == thread_id)
+                    .any(|c| &c.machine == machine && &c.thread_id == thread_id)
             }) =>
             {
                 return Err(error(
@@ -147,21 +171,12 @@ impl AppState {
             | Command::SetProjectIcon { project_id, .. }
             | Command::SetProjectRoot { project_id, .. }
             | Command::DeleteProject { project_id }
-                if !self
-                    .projects
-                    .iter()
-                    .any(|project| &project.id == project_id) =>
+                if !self.projects.iter().any(|p| &p.id == project_id) =>
             {
-                return Err(error(
-                    "unknown_project",
-                    "This project is no longer available.",
-                ));
+                return Err(unknown_project());
             }
             Command::CreateThirdPartyProfile { provider, .. }
-                if !provider
-                    .harness()
-                    .endpoint
-                    .is_some_and(|endpoint| endpoint.profiles) =>
+                if !provider.harness().endpoint.is_some_and(|e| e.profiles) =>
             {
                 return Err(error(
                     "no_endpoint_profiles",
@@ -171,10 +186,7 @@ impl AppState {
             Command::SetProfileSecret { profile_id, .. }
                 if !self.settings.owns_secrets(profile_id) =>
             {
-                return Err(error(
-                    "unknown_profile",
-                    "This provider profile is no longer available.",
-                ));
+                return Err(unknown_profile());
             }
             Command::UpdateProfileSettings { profile_id, .. }
             | Command::DeleteProfile { profile_id }
@@ -184,14 +196,8 @@ impl AppState {
             | Command::LogoutProvider { profile_id }
                 if self.settings.resolved_profile(profile_id).is_none() =>
             {
-                return Err(error(
-                    "unknown_profile",
-                    "This provider profile is no longer available.",
-                ));
+                return Err(unknown_profile());
             }
-            _ => {}
-        }
-        match command {
             Command::InstallAcpAgent { id } if self.acp_installing.contains_key(id) => {
                 return Err(error(
                     "acp_installing",
@@ -218,10 +224,10 @@ impl AppState {
                     .settings
                     .acp_agents
                     .get(id)
-                    .is_some_and(|agent| !agent.offered_for_new_sessions())
-                    && self.resident(session_id).is_none_or(|session| {
-                        session.meta.acp_agent_id.as_deref() != Some(id.as_str())
-                    }) =>
+                    .is_some_and(|a| !a.offered_for_new_sessions())
+                    && self
+                        .resident(session_id)
+                        .is_none_or(|s| s.meta.acp_agent_id.as_deref() != Some(id.as_str())) =>
             {
                 return Err(error(
                     "native_acp_agent",
@@ -238,10 +244,7 @@ impl AppState {
             }
             Command::MergeWorktree { session_id } => {
                 return match self.find_meta(session_id) {
-                    None => Err(error(
-                        "unknown_session",
-                        "This thread is no longer available on the host.",
-                    )),
+                    None => Err(unknown_session()),
                     Some(meta) if meta.worktree.is_none() => Err(error(
                         "no_worktree",
                         "This thread has no worktree to merge.",
@@ -254,99 +257,69 @@ impl AppState {
         let Some(session_id) = command.session_id() else {
             return Ok(());
         };
-        if matches!(
-            command,
-            Command::SettleSession { .. }
-                | Command::UnsettleSession { .. }
-                | Command::PinSession { .. }
-                | Command::UnpinSession { .. }
-                | Command::ReorderPinned { .. }
-        ) && self
-            .find_meta(session_id)
-            .is_some_and(|meta| meta.archived_at.is_some())
-        {
-            return Err(error(
-                "archived_session",
-                "Unarchive this thread before changing its lifecycle.",
-            ));
-        }
+        bail_if!(
+            matches!(
+                command,
+                Command::SettleSession { .. }
+                    | Command::UnsettleSession { .. }
+                    | Command::PinSession { .. }
+                    | Command::UnpinSession { .. }
+                    | Command::ReorderPinned { .. }
+            ) && self
+                .find_meta(session_id)
+                .is_some_and(|m| m.archived_at.is_some()),
+            "archived_session",
+            "Unarchive this thread before changing its lifecycle."
+        );
         if let Command::PinSession {
             order_key: Some(order_key),
             ..
         }
         | Command::ReorderPinned { order_key, .. } = command
-            && order_key.is_empty()
         {
-            return Err(error("invalid_order_key", "An order key cannot be empty."));
+            bail_if!(
+                order_key.is_empty(),
+                "invalid_order_key",
+                "An order key cannot be empty."
+            );
         }
-        if matches!(command, Command::ReorderPinned { .. })
-            && self.find_meta(session_id).is_some_and(|meta| {
-                tcode_core::thread_sort::thread_section(&meta) != ThreadSection::Pinned
-            })
-        {
-            return Err(error("not_pinned", "This thread is not pinned."));
-        }
-        if matches!(command, Command::SettleSession { .. }) && self.settle_thread_busy(session_id) {
-            return Err(error(
-                "thread_busy",
-                "Wait for this thread to finish before settling.",
-            ));
-        }
-        if matches!(command, Command::ArchiveSession { .. }) && self.turn_running_for(session_id) {
-            return Err(error(
-                "thread_busy",
-                "Wait for this thread to finish before archiving.",
-            ));
-        }
-        if matches!(
-            command,
-            Command::SettleChildren { .. }
-                | Command::SettleSession { .. }
-                | Command::CancelAgent { .. }
-                | Command::ControlRemoteChild { .. }
-                | Command::UnsettleSession { .. }
-                | Command::SetAutoSettle { .. }
-                | Command::PinSession { .. }
-                | Command::UnpinSession { .. }
-                | Command::ReorderPinned { .. }
-                | Command::ArchiveSession { .. }
-                | Command::UnarchiveSession { .. }
-                | Command::RenameSession { .. }
-                | Command::RegenerateSessionTitle { .. }
-                | Command::CancelTitleGeneration { .. }
-                | Command::DeleteSession { .. }
-                | Command::MarkSessionUnread { .. }
-                | Command::MarkSessionRead { .. }
-                | Command::ForkThread { .. }
-                | Command::MoveSession { .. }
-                | Command::WatchPullRequest { .. }
-                | Command::SetPullRequestWatchesPaused { .. }
-                | Command::RunPullRequestAction { .. }
-                | Command::StopStackRebase { .. }
-                | Command::EditPullRequestReviewDraft { .. }
-                | Command::SetFollowUp { .. }
-                | Command::SetParked { .. }
-                | Command::DismissSettleSuggestion { .. }
-                | Command::RevokeSelfSettle { .. }
-                | Command::StopWatchingThreads { .. }
-        ) {
-            return if self.sessions.iter().any(|meta| meta.id == session_id)
+        bail_if!(
+            matches!(command, Command::ReorderPinned { .. })
+                && self.find_meta(session_id).is_some_and(|m| {
+                    tcode_core::thread_sort::thread_section(&m) != ThreadSection::Pinned
+                }),
+            "not_pinned",
+            "This thread is not pinned."
+        );
+        bail_if!(
+            matches!(command, Command::SettleSession { .. }) && self.settle_thread_busy(session_id),
+            "thread_busy",
+            "Wait for this thread to finish before settling."
+        );
+        bail_if!(
+            matches!(command, Command::ArchiveSession { .. }) && self.turn_running_for(session_id),
+            "thread_busy",
+            "Wait for this thread to finish before archiving."
+        );
+        if meta_only! {
+            command;
+            SettleChildren SettleSession CancelAgent ControlRemoteChild UnsettleSession
+            SetAutoSettle PinSession UnpinSession ReorderPinned ArchiveSession UnarchiveSession
+            RenameSession RegenerateSessionTitle CancelTitleGeneration DeleteSession
+            MarkSessionUnread MarkSessionRead ForkThread MoveSession WatchPullRequest
+            SetPullRequestWatchesPaused RunPullRequestAction StopStackRebase
+            EditPullRequestReviewDraft SetFollowUp SetParked DismissSettleSuggestion
+            RevokeSelfSettle StopWatchingThreads
+        } {
+            return if self.sessions.iter().any(|m| m.id == session_id)
                 || self.resident(session_id).is_some()
             {
                 Ok(())
             } else {
-                Err(error(
-                    "unknown_session",
-                    "This thread is no longer available on the host.",
-                ))
+                Err(unknown_session())
             };
         }
-        let active = self.resident(session_id).ok_or_else(|| {
-            error(
-                "unknown_session",
-                "This thread is no longer available on the host.",
-            )
-        })?;
+        let active = self.resident(session_id).ok_or_else(unknown_session)?;
         if matches!(
             command,
             Command::SendTurn { .. }
@@ -383,7 +356,9 @@ impl AppState {
             }
             Command::CaptureTerminalSelection {
                 selection: None, ..
-            } => return Err(error("no_selection", "Select terminal text first.")),
+            } => {
+                return Err(error("no_selection", "Select terminal text first."));
+            }
             Command::NewTerminal { .. } | Command::SplitTerminal { .. }
                 if self.terminal_limit_reached(active) =>
             {
@@ -451,17 +426,14 @@ impl AppState {
             | Command::CaptureTerminalSelection { terminal_id, .. }
                 if active.terminal_workspace.terminal(*terminal_id).is_none() =>
             {
-                return Err(error(
-                    "unknown_terminal",
-                    "This terminal is no longer available.",
-                ));
+                return Err(unknown_terminal());
             }
             Command::RemoveTerminalContext { context_id, .. }
                 if !active
                     .terminal_workspace
                     .contexts
                     .iter()
-                    .any(|context| context.id == *context_id) =>
+                    .any(|c| c.id == *context_id) =>
             {
                 return Err(error(
                     "unknown_terminal_context",
@@ -484,16 +456,13 @@ impl AppState {
                 decision,
                 ..
             } => {
-                let Some(request) = self
+                let request = self
                     .approval_requests(session_id)
                     .iter()
                     .find(|request| &request.id == request_id)
-                else {
-                    return Err(error(
-                        "unknown_approval",
-                        "This approval is no longer pending.",
-                    ));
-                };
+                    .ok_or_else(|| {
+                        error("unknown_approval", "This approval is no longer pending.")
+                    })?;
                 if let ApprovalDecision::Option(option) = decision
                     && !request.options.iter().any(|offered| &offered.id == option)
                 {
@@ -530,17 +499,15 @@ impl AppState {
             }
             _ => {}
         }
-        if matches!(command, Command::Interrupt { .. })
-            && !active.turn_in_flight
-            && !active.preparing_turn()
-            && !active.timeline.turn_running
-            && active.background_task_count == 0
-        {
-            return Err(error(
-                "no_running_turn",
-                "There is no running turn to interrupt.",
-            ));
-        }
+        bail_if!(
+            matches!(command, Command::Interrupt { .. })
+                && !active.turn_in_flight
+                && !active.preparing_turn()
+                && !active.timeline.turn_running
+                && active.background_task_count == 0,
+            "no_running_turn",
+            "There is no running turn to interrupt."
+        );
         if matches!(
             command,
             Command::Interrupt { .. }
@@ -565,20 +532,17 @@ impl AppState {
                 | Command::ConfirmRelayAndSend { .. }
                 | Command::Steer { .. }
         ) {
-            if Self::conversation_read_only(&active.meta) {
-                return Err(error(
-                    "read_only_session",
-                    "This thread is a read-only mirror.",
-                ));
-            }
-            if !matches!(command, Command::ConfirmRelayAndSend { .. })
-                && self.relay_confirmation(session_id).is_some()
-            {
-                return Err(error(
-                    "relay_confirmation_required",
-                    "Confirm the provider change before sending.",
-                ));
-            }
+            bail_if!(
+                Self::conversation_read_only(&active.meta),
+                "read_only_session",
+                "This thread is a read-only mirror."
+            );
+            bail_if!(
+                !matches!(command, Command::ConfirmRelayAndSend { .. })
+                    && self.relay_confirmation(session_id).is_some(),
+                "relay_confirmation_required",
+                "Confirm the provider change before sending."
+            );
         }
         Ok(())
     }

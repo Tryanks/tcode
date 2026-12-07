@@ -83,6 +83,29 @@ fn quoted(text: &str) -> String {
 }
 
 impl AppState {
+    fn prepare_watch_targets(
+        &self,
+        caller: &Caller,
+        mut thread_ids: Vec<String>,
+    ) -> (Vec<(String, SessionMeta)>, Vec<BatchResult>) {
+        thread_ids.sort();
+        thread_ids.dedup();
+        let mut skipped = Vec::new();
+        let mut ready = Vec::new();
+        for target in thread_ids {
+            match self.batch_target(caller, &target) {
+                Ok(meta) => ready.push((target, meta)),
+                Err(reason) => skipped.push(BatchResult {
+                    target,
+                    outcome: Outcome::Skipped,
+                    reason: Some(reason),
+                    side_effects: None,
+                }),
+            }
+        }
+        (ready, skipped)
+    }
+
     pub(super) fn op_notify_when(
         &mut self,
         caller: &Caller,
@@ -106,22 +129,8 @@ impl AppState {
         }) {
             return Ok(serde_json::json!(WatchAnswer::from(watch)));
         }
-        let mut thread_ids = params.thread_ids;
-        thread_ids.sort();
-        thread_ids.dedup();
-        let mut skipped = Vec::new();
-        thread_ids.retain(|target| match self.batch_target(caller, target) {
-            Ok(_) => true,
-            Err(reason) => {
-                skipped.push(BatchResult {
-                    target: target.clone(),
-                    outcome: Outcome::Skipped,
-                    reason: Some(reason),
-                    side_effects: None,
-                });
-                false
-            }
-        });
+        let (targets, skipped) = self.prepare_watch_targets(caller, params.thread_ids);
+        let thread_ids: Vec<String> = targets.into_iter().map(|(id, _)| id).collect();
         if thread_ids.is_empty() {
             return Ok(serde_json::json!({ "skipped": skipped }));
         }
@@ -164,25 +173,10 @@ impl AppState {
         let id = params
             .request_id
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let mut thread_ids = params.thread_ids;
-        thread_ids.sort();
-        thread_ids.dedup();
         let events: BTreeSet<WatchEvent> = params.events.into_iter().collect();
-        let mut skipped = Vec::new();
+        let (targets, skipped) = self.prepare_watch_targets(caller, params.thread_ids);
         let mut watched = Vec::new();
-        for target in thread_ids {
-            let mut meta = match self.batch_target(caller, &target) {
-                Ok(meta) => meta,
-                Err(reason) => {
-                    skipped.push(BatchResult {
-                        target,
-                        outcome: Outcome::Skipped,
-                        reason: Some(reason),
-                        side_effects: None,
-                    });
-                    continue;
-                }
-            };
+        for (target, mut meta) in targets {
             let held = meta.remote_watches.iter().any(|watch| {
                 watch.id == id && watch.machine == machine && watch.thread_id == caller.thread_id
             });

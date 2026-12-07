@@ -68,13 +68,7 @@ impl DomainDiff {
                 listed.iter().filter(|meta| meta.draft_text.is_none()),
                 listed.iter().filter(|meta| meta.draft_text.is_some()),
             );
-            let in_scope = |meta: &&SessionMeta| {
-                visible.is_none_or(|ids| {
-                    meta.project_id
-                        .as_deref()
-                        .is_some_and(|id| ids.contains(id))
-                })
-            };
+            let in_scope = |meta: &&SessionMeta| in_projects(meta, visible);
             (!sessions_changed
                 || threads.eq(state
                     .sessions
@@ -254,77 +248,57 @@ impl DomainDiff {
                 _ => None,
             })
             .collect();
-        for (id, status) in &git_status {
-            if self.subscriptions.contains(&Topic::GitStatus {
-                session_id: id.clone(),
-            }) && self.git_status.get(id) != Some(status)
-            {
-                emit_replacement(
-                    Topic::GitStatus {
-                        session_id: id.clone(),
-                    },
-                    ServerEvent::GitStatusReplaced(status.clone()),
-                    cx,
-                );
-            }
-        }
+        emit_changed_topics(
+            &self.subscriptions,
+            &mut self.git_status,
+            &git_status,
+            |id| Topic::GitStatus {
+                session_id: id.to_string(),
+            },
+            |topic, _, status| {
+                emit_replacement(topic, ServerEvent::GitStatusReplaced(status.clone()), cx);
+            },
+        );
         self.git_status = git_status;
 
         let session_statuses = state.subscribed_session_status_snapshots();
-        let mut changed_ids: Vec<_> = session_statuses
-            .iter()
-            .filter_map(|(id, status)| {
-                (self.subscriptions.contains(&Topic::SessionStatus {
-                    session_id: id.clone(),
-                }) && self.session_statuses.get(id) != Some(status))
-                .then_some(id.as_str())
-            })
-            .collect();
-        changed_ids.sort_unstable();
-        for id in changed_ids {
-            let status = &session_statuses[id];
-            let usage_only = self.session_statuses.get_mut(id).is_some_and(|previous| {
-                previous.usage = status.usage;
-                previous.context_window = status.context_window;
-                previous == status
-            });
-            let event = if usage_only {
-                ServerEvent::SessionUsageChanged {
-                    usage: status.usage,
-                    context_window: status.context_window,
-                }
-            } else {
-                ServerEvent::SessionStatusReplaced(Box::new(status.clone()))
-            };
-            emit_replacement(
-                Topic::SessionStatus {
-                    session_id: id.to_string(),
-                },
-                event,
-                cx,
-            );
-        }
+        emit_changed_topics(
+            &self.subscriptions,
+            &mut self.session_statuses,
+            &session_statuses,
+            |id| Topic::SessionStatus {
+                session_id: id.to_string(),
+            },
+            |topic, previous, status| {
+                let usage_only = previous.is_some_and(|previous| {
+                    previous.usage = status.usage;
+                    previous.context_window = status.context_window;
+                    previous == status
+                });
+                let event = if usage_only {
+                    ServerEvent::SessionUsageChanged {
+                        usage: status.usage,
+                        context_window: status.context_window,
+                    }
+                } else {
+                    ServerEvent::SessionStatusReplaced(Box::new(status.clone()))
+                };
+                emit_replacement(topic, event, cx);
+            },
+        );
         self.session_statuses = session_statuses;
         let session_plans = state.subscribed_session_plan_snapshots();
-        let mut changed_ids: Vec<_> = session_plans
-            .iter()
-            .filter_map(|(id, plan)| {
-                (self.subscriptions.contains(&Topic::SessionPlan {
-                    session_id: id.clone(),
-                }) && self.session_plans.get(id) != Some(plan))
-                .then_some(id.as_str())
-            })
-            .collect();
-        changed_ids.sort_unstable();
-        for id in changed_ids {
-            emit_replacement(
-                Topic::SessionPlan {
-                    session_id: id.to_string(),
-                },
-                ServerEvent::SessionPlanReplaced(session_plans[id].clone()),
-                cx,
-            );
-        }
+        emit_changed_topics(
+            &self.subscriptions,
+            &mut self.session_plans,
+            &session_plans,
+            |id| Topic::SessionPlan {
+                session_id: id.to_string(),
+            },
+            |topic, _, plan| {
+                emit_replacement(topic, ServerEvent::SessionPlanReplaced(plan.clone()), cx);
+            },
+        );
         self.session_plans = session_plans;
         self.summary_revisions = summary_revisions;
         self.residents_seen = residents_seen;
@@ -427,6 +401,34 @@ fn running_model(session: &ActiveSession) -> (Option<String>, bool) {
         Some(Some(model)) => (Some(model.clone()), false),
         Some(None) => (session.live_model.clone(), true),
         None => (None, false),
+    }
+}
+
+fn in_projects(meta: &SessionMeta, projects: Option<&HashSet<&str>>) -> bool {
+    projects.is_none_or(|ids| {
+        meta.project_id
+            .as_deref()
+            .is_some_and(|id| ids.contains(id))
+    })
+}
+
+fn emit_changed_topics<V: PartialEq>(
+    previous_subs: &HashSet<Topic>,
+    old: &mut HashMap<String, V>,
+    new: &HashMap<String, V>,
+    topic: impl Fn(&str) -> Topic,
+    mut emit: impl FnMut(Topic, Option<&mut V>, &V),
+) {
+    let mut changed: Vec<_> = new
+        .iter()
+        .filter_map(|(id, val)| {
+            let key = topic(id);
+            (previous_subs.contains(&key) && old.get(id) != Some(val)).then_some((id.clone(), key))
+        })
+        .collect();
+    changed.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+    for (id, topic) in changed {
+        emit(topic, old.get_mut(&id), &new[&id]);
     }
 }
 
@@ -934,13 +936,7 @@ impl AppState {
             .iter()
             .filter(|meta| meta.archived_at.is_none())
             .chain(self.listed_drafts())
-            .filter(|meta| {
-                ids.as_ref().is_none_or(|ids| {
-                    meta.project_id
-                        .as_deref()
-                        .is_some_and(|id| ids.contains(id))
-                })
-            })
+            .filter(|meta| in_projects(meta, ids.as_ref()))
             .cloned()
             .collect();
         IndexSnapshot {
@@ -954,13 +950,7 @@ impl AppState {
         let activity = ActivityProjection::new(self);
         let ids: Option<HashSet<&str>> =
             space_id.map(|_| projects.iter().map(|p| p.id.as_str()).collect());
-        let in_scope = |meta: &SessionMeta| {
-            ids.as_ref().is_none_or(|ids| {
-                meta.project_id
-                    .as_deref()
-                    .is_some_and(|id| ids.contains(id))
-            })
-        };
+        let in_scope = |meta: &SessionMeta| in_projects(meta, ids.as_ref());
         let mut summary = IndexSummary {
             title_generating: if space_id.is_none() {
                 self.title_generating.keys().cloned().collect()
@@ -1095,13 +1085,7 @@ impl AppState {
         let ids: Option<HashSet<&str>> = projects
             .as_ref()
             .map(|projects| projects.iter().map(|p| p.id.as_str()).collect());
-        let in_scope = |meta: &SessionMeta| {
-            ids.as_ref().is_none_or(|ids| {
-                meta.project_id
-                    .as_deref()
-                    .is_some_and(|id| ids.contains(id))
-            })
-        };
+        let in_scope = |meta: &SessionMeta| in_projects(meta, ids.as_ref());
         let metas: Vec<_> = self.sessions.iter().filter(|meta| in_scope(meta)).collect();
         let residents = self
             .residents

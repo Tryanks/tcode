@@ -823,16 +823,45 @@ impl AppState {
             self.audit(caller, target, action::CANCEL, None, cx);
             return Ok(("cancelled; its result is not delivered", None));
         }
-        let (command, key, detail) = match &op {
-            RunOp::Interrupt => (Command::Interrupt { session_id }, action::INTERRUPT, None),
-            RunOp::Retry { turn } => (
-                Command::RetryTurn {
-                    session_id,
-                    turn_id: turn.clone(),
-                },
-                action::RETRY,
-                Some(turn.clone()),
-            ),
+        let validate = |state: &Self, command: &Command| {
+            state
+                .validate_command_target(command)
+                .map_err(|error| skipped(error.message))
+        };
+        let mut new_thread_id = None;
+        let (done, key, detail) = match op {
+            RunOp::Interrupt => {
+                validate(self, &Command::Interrupt { session_id })?;
+                let running = self
+                    .resident(target)
+                    .is_some_and(|session| session.turn_in_flight || session.timeline.turn_running);
+                let preparing = !running
+                    && self
+                        .resident(target)
+                        .is_some_and(|session| session.preparing_turn());
+                self.interrupt(target, false, cx)
+                    .map_err(|error| failed(error.message))?;
+                let msg = if running {
+                    "interrupted"
+                } else if preparing {
+                    "the provider is still getting ready; its queued messages stay queued"
+                } else {
+                    "nothing was running"
+                };
+                (msg, action::INTERRUPT, None)
+            }
+            RunOp::Retry { turn } => {
+                validate(
+                    self,
+                    &Command::RetryTurn {
+                        session_id,
+                        turn_id: turn.clone(),
+                    },
+                )?;
+                self.retry_turn(target, turn.clone(), cx)
+                    .map_err(|error| failed(error.message))?;
+                ("retrying", action::RETRY, Some(turn))
+            }
             RunOp::Compact => {
                 if !meta.provider.caps().manual_compaction {
                     return Err(skipped(format!(
@@ -840,84 +869,113 @@ impl AppState {
                         meta.provider.display_name()
                     )));
                 }
-                (
-                    Command::CompactContext { session_id },
-                    action::COMPACT,
+                validate(self, &Command::CompactContext { session_id })?;
+                self.compact_context(target, cx)
+                    .map_err(|error| failed(error.message))?;
+                ("compacting", action::COMPACT, None)
+            }
+            RunOp::SetModel { model } => {
+                validate(
+                    self,
+                    &Command::SetActiveModel {
+                        session_id,
+                        provider: meta.provider,
+                        model: Some(model.clone()),
+                        profile_id: meta.profile_id.clone(),
+                    },
+                )?;
+                self.control_agents_allow(
+                    meta.provider,
+                    meta.profile_id.as_deref(),
                     None,
+                    Some(&model),
+                )
+                .map_err(skipped)?;
+                self.set_active_model(
+                    target,
+                    meta.provider,
+                    Some(model.clone()),
+                    meta.profile_id.clone(),
+                    cx,
+                );
+                self.release_policy_holds(target, cx);
+                (
+                    "model set; it takes effect from the next turn",
+                    action::SET_MODEL,
+                    Some(model),
                 )
             }
-            RunOp::SetModel { model } => (
-                Command::SetActiveModel {
-                    session_id,
-                    provider: meta.provider,
-                    model: Some(model.clone()),
-                    profile_id: meta.profile_id.clone(),
-                },
-                action::SET_MODEL,
-                Some(model.clone()),
-            ),
             RunOp::SetOption { id, value } => {
-                if let Some(refusal) = approval_option_refusal(meta.provider, id) {
+                if let Some(refusal) = approval_option_refusal(meta.provider, &id) {
                     return Err(failed(refusal));
                 }
-                (
-                    Command::SetActiveOption {
+                validate(
+                    self,
+                    &Command::SetActiveOption {
                         session_id,
                         id: id.clone(),
                         value: Some(value.clone()),
                     },
-                    action::SET_OPTION,
-                    Some(id.clone()),
-                )
+                )?;
+                self.set_active_option(target, &id, Some(value), cx);
+                self.release_policy_holds(target, cx);
+                ("option set", action::SET_OPTION, Some(id))
             }
-            RunOp::Fork => {
-                if let Some(refusal) = fork_refusal(Self::session_fork_availability(
-                    &meta,
-                    self.resident(target),
-                )) {
-                    return Err(failed(refusal.into()));
-                }
-                (
-                    Command::ForkThread {
-                        id: session_id,
-                        at: None,
-                    },
-                    action::FORK,
-                    None,
-                )
-            }
-            RunOp::ForkAt { turn } => {
-                let turn = *turn;
-                let active = self.resident(target).ok_or_else(|| {
-                    failed("this thread's history is not loaded on the host".into())
-                })?;
-                let checkpoint_id = active
-                    .timeline
-                    .turns
-                    .get(turn)
-                    .ok_or_else(|| failed(format!("there is no turn {turn}")))?
-                    .provider_checkpoint_id
-                    .clone();
-                let at = tcode_protocol::ForkAt {
-                    turn,
-                    checkpoint_id,
+            RunOp::Fork | RunOp::ForkAt { .. } => {
+                let (at, detail) = match op {
+                    RunOp::Fork => {
+                        if let Some(refusal) = fork_refusal(Self::session_fork_availability(
+                            &meta,
+                            self.resident(target),
+                        )) {
+                            return Err(failed(refusal.into()));
+                        }
+                        (None, None)
+                    }
+                    RunOp::ForkAt { turn } => {
+                        let active = self.resident(target).ok_or_else(|| {
+                            failed("this thread's history is not loaded on the host".into())
+                        })?;
+                        let checkpoint_id = active
+                            .timeline
+                            .turns
+                            .get(turn)
+                            .ok_or_else(|| failed(format!("there is no turn {turn}")))?
+                            .provider_checkpoint_id
+                            .clone();
+                        let at = tcode_protocol::ForkAt {
+                            turn,
+                            checkpoint_id,
+                        };
+                        if self.fork_plan(active, &at).is_none() {
+                            return Err(failed(format!(
+                                "this thread cannot fork through turn {turn}"
+                            )));
+                        }
+                        (Some(at), Some(turn.to_string()))
+                    }
+                    _ => unreachable!(),
                 };
-                if self.fork_plan(active, &at).is_none() {
-                    return Err(failed(format!(
-                        "this thread cannot fork through turn {turn}"
-                    )));
-                }
-                (
-                    Command::ForkThread {
+                validate(
+                    self,
+                    &Command::ForkThread {
                         id: session_id,
-                        at: Some(at),
+                        at: at.clone(),
                     },
-                    action::FORK,
-                    Some(turn.to_string()),
-                )
+                )?;
+                let fork = match at {
+                    Some(at) => self
+                        .fork_thread_at(target, &at, cx)
+                        .ok_or_else(|| failed("the fork could not be made".into())),
+                    None => self
+                        .fork_thread(target, cx)
+                        .map_err(|refusal| failed(refusal.into())),
+                };
+                new_thread_id = Some(fork?);
+                ("forked", action::FORK, detail)
             }
             RunOp::SteerQueued { id } | RunOp::DropQueued { id } => {
-                let id = *id;
+                let drop_msg = matches!(op, RunOp::DropQueued { .. });
                 let editable = self
                     .resident(target)
                     .and_then(|session| {
@@ -930,92 +988,17 @@ impl AppState {
                         "queued message {id} is being delivered or is the host's own"
                     )));
                 }
-                if matches!(op, RunOp::DropQueued { .. }) {
-                    (
-                        Command::DropQueued { session_id, id },
-                        action::DROP_QUEUED,
-                        Some(id.to_string()),
-                    )
+                if drop_msg {
+                    validate(self, &Command::DropQueued { session_id, id })?;
+                    self.drop_queued(target, id, cx);
+                    ("dropped", action::DROP_QUEUED, Some(id.to_string()))
                 } else {
-                    (
-                        Command::SteerQueued { session_id, id },
-                        action::STEER_QUEUED,
-                        Some(id.to_string()),
-                    )
+                    validate(self, &Command::SteerQueued { session_id, id })?;
+                    self.steer_queued(target, id, cx);
+                    ("steered", action::STEER_QUEUED, Some(id.to_string()))
                 }
             }
             RunOp::Cancel => unreachable!("cancel is answered above"),
-        };
-        self.validate_command_target(&command)
-            .map_err(|error| skipped(error.message))?;
-        let mut new_thread_id = None;
-        let done = match command {
-            Command::Interrupt { .. } => {
-                let running = self
-                    .resident(target)
-                    .is_some_and(|session| session.turn_in_flight || session.timeline.turn_running);
-                let preparing = !running
-                    && self
-                        .resident(target)
-                        .is_some_and(|session| session.preparing_turn());
-                self.interrupt(target, false, cx)
-                    .map_err(|error| failed(error.message))?;
-                if running {
-                    "interrupted"
-                } else if preparing {
-                    "the provider is still getting ready; its queued messages stay queued"
-                } else {
-                    "nothing was running"
-                }
-            }
-            Command::RetryTurn { turn_id, .. } => {
-                self.retry_turn(target, turn_id, cx)
-                    .map_err(|error| failed(error.message))?;
-                "retrying"
-            }
-            Command::CompactContext { .. } => {
-                self.compact_context(target, cx)
-                    .map_err(|error| failed(error.message))?;
-                "compacting"
-            }
-            Command::SetActiveModel {
-                provider,
-                model,
-                profile_id,
-                ..
-            } => {
-                self.control_agents_allow(provider, profile_id.as_deref(), None, model.as_deref())
-                    .map_err(skipped)?;
-                self.set_active_model(target, provider, model, profile_id, cx);
-                self.release_policy_holds(target, cx);
-                "model set; it takes effect from the next turn"
-            }
-            Command::SetActiveOption { id, value, .. } => {
-                self.set_active_option(target, &id, value, cx);
-                self.release_policy_holds(target, cx);
-                "option set"
-            }
-            Command::ForkThread { at, .. } => {
-                let fork = match at {
-                    Some(at) => self
-                        .fork_thread_at(target, &at, cx)
-                        .ok_or_else(|| failed("the fork could not be made".into())),
-                    None => self
-                        .fork_thread(target, cx)
-                        .map_err(|refusal| failed(refusal.into())),
-                };
-                new_thread_id = Some(fork?);
-                "forked"
-            }
-            Command::SteerQueued { id, .. } => {
-                self.steer_queued(target, id, cx);
-                "steered"
-            }
-            Command::DropQueued { id, .. } => {
-                self.drop_queued(target, id, cx);
-                "dropped"
-            }
-            _ => unreachable!("every run op maps to one of these commands"),
         };
         self.audit(caller, target, key, detail, cx);
         Ok((done, new_thread_id))

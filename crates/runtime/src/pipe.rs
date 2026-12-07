@@ -536,777 +536,202 @@ fn pending_unit(
     )
 }
 
+macro_rules! dispatch_arm {
+    (unit, $resp:ident, $cx:ident, $body:expr) => {{
+        $body;
+    }};
+    (resp, $resp:ident, $cx:ident, $body:expr) => {
+        $resp = $body
+    };
+    (imm, $resp:ident, $cx:ident, $body:expr) => {
+        return CommandOutcome::Immediate($body)
+    };
+    (imm_unit, $resp:ident, $cx:ident, $body:expr) => {
+        return immediate_unit($body)
+    };
+    (pend, $resp:ident, $cx:ident, $body:expr) => {
+        return CommandOutcome::Pending($body)
+    };
+    (pend_unit, $resp:ident, $cx:ident, $body:expr) => {{
+        let task = $body;
+        return pending_unit($cx, task);
+    }};
+}
+
+macro_rules! dispatch_commands {
+    ($cmd:expr, $resp:ident, $cx:ident; $($kind:ident $var:ident $({ $($f:ident)* })? => $body:expr;)* ; $($tail:tt)*) => {
+        match $cmd {
+            $(Command::$var $({ $($f),* })? => dispatch_arm!($kind, $resp, $cx, $body),)*
+            $($tail)*
+        }
+    };
+}
+
+macro_rules! dispatch_queries {
+    ($q:expr, $cx:ident; $($var:ident $({ $($f:ident)* })? => $body:expr;)* ; $($tail:tt)*) => {
+        match $q {
+            $(Query::$var $({ $($f),* })? => $body,)*
+            $($tail)*
+        }
+    };
+}
+
 fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> CommandOutcome {
     if let Err(error) = app.validate_command_target(&command) {
         return CommandOutcome::Immediate(Err(error));
     }
     let mut response = CommandResponse::Unit;
-    match command {
-        Command::TerminalInput { terminal_id, bytes } => {
-            app.write_terminal_input(terminal_id, bytes, cx)
-        }
-        Command::ResizeTerminal {
-            terminal_id,
-            cols,
-            rows,
-            cell_width,
-            cell_height,
-        } => app.resize_terminal(terminal_id, cols, rows, cell_width, cell_height, cx),
-        Command::ClearTerminal { terminal_id } => app.clear_terminal(terminal_id, cx),
-        Command::PreviewReply {
-            request_id,
-            response,
-        } => app.resolve_preview(request_id, response, cx),
-        Command::ShowPreviewHere {
-            session_id,
-            client_id,
-            take_over,
-        } => {
-            if let Err(error) = app.show_preview_here(&session_id, &client_id, take_over, cx) {
-                return CommandOutcome::Immediate(Err(error));
-            }
-        }
-        Command::ReportPreviewTabs {
-            session_id,
-            client_id,
-            tabs,
-        } => app.report_preview_tabs(&session_id, &client_id, tabs, cx),
-        Command::ReportPreviewInput {
-            session_id,
-            client_id,
-        } => app.report_preview_input(&session_id, &client_id, cx),
-        Command::ApplyPendingRelaunch => {
-            let (section, session_id) = app.apply_pending_relaunch();
-            response = CommandResponse::PendingRelaunchSection {
-                section,
-                session_id,
-            };
-        }
-        Command::OpenLatestSession => {
-            response = CommandResponse::SessionId(app.sessions.first().map(|m| m.id.clone()));
-        }
-        Command::ShutdownAllAndFlush => {
-            app.shutdown_all(cx);
-            return CommandOutcome::StoreBarrier(app.store_write_barrier(cx));
-        }
-        Command::ReloadProvider => app.reload_provider(cx),
-        Command::LinkPullRequest {
-            session_id,
-            reference,
-        } => {
-            return CommandOutcome::Pending(app.link_pull_request(
-                &session_id,
-                reference,
-                tcode_core::pull_request::PullRequestSource::Manual,
-                cx,
-            ));
-        }
-        Command::RefreshPullRequest { session_id, key } => {
-            return immediate_unit(app.refresh_pull_request(&session_id, key, cx));
-        }
-        Command::SetPullRequestFilesViewed {
-            session_id,
-            key,
-            paths,
-            viewed,
-        } => {
-            return CommandOutcome::Pending(app.set_pull_request_files_viewed(
-                &session_id,
-                key,
-                paths,
-                viewed,
-                cx,
-            ));
-        }
+    dispatch_commands! {
+        command, response, cx;
+        unit TerminalInput { terminal_id bytes } => app.write_terminal_input(terminal_id, bytes, cx);
+        unit ResizeTerminal { terminal_id cols rows cell_width cell_height } => app.resize_terminal(terminal_id, cols, rows, cell_width, cell_height, cx);
+        unit ClearTerminal { terminal_id } => app.clear_terminal(terminal_id, cx);
+        unit PreviewReply { request_id response } => app.resolve_preview(request_id, response, cx);
+        unit ShowPreviewHere { session_id client_id take_over } => if let Err(error) = app.show_preview_here(&session_id, &client_id, take_over, cx) { return CommandOutcome::Immediate(Err(error)); };
+        unit ReportPreviewTabs { session_id client_id tabs } => app.report_preview_tabs(&session_id, &client_id, tabs, cx);
+        unit ReportPreviewInput { session_id client_id } => app.report_preview_input(&session_id, &client_id, cx);
+        resp ApplyPendingRelaunch => { let (section, session_id) = app.apply_pending_relaunch(); CommandResponse::PendingRelaunchSection { section, session_id } };
+        resp OpenLatestSession => CommandResponse::SessionId(app.sessions.first().map(|m| m.id.clone()));
+        unit ShutdownAllAndFlush => { app.shutdown_all(cx); return CommandOutcome::StoreBarrier(app.store_write_barrier(cx)); };
+        unit ReloadProvider => app.reload_provider(cx);
+        pend LinkPullRequest { session_id reference } => app.link_pull_request(&session_id, reference, tcode_core::pull_request::PullRequestSource::Manual, cx);
+        imm_unit RefreshPullRequest { session_id key } => app.refresh_pull_request(&session_id, key, cx);
+        pend SetPullRequestFilesViewed { session_id key paths viewed } => app.set_pull_request_files_viewed(&session_id, key, paths, viewed, cx);
+        pend RunPullRequestAction { session_id key action } => app.run_pull_request_action(&session_id, key, action, cx);
+        pend EditPullRequestReviewDraft { session_id key edit } => app.edit_pull_request_review_draft(&session_id, key, edit, cx);
+        unit UnlinkPullRequest { session_id key } => app.unlink_pull_request(&session_id, &key, cx);
+        imm WatchPullRequest { session_id key watching } => app.watch_pull_request(&session_id, &key, watching, cx);
+        unit SetPullRequestWatchesPaused { session_id paused } => app.set_pull_request_watches_paused(&session_id, paused, cx);
+        unit RefreshHostCredentials => app.identify_host_credentials(cx);
+        pend SetHostToken { host token email } => app.set_host_token(host, token, email, cx);
+        pend VerifyHostToken { host token email } => app.verify_host_token(host, token, email, cx);
+        unit SetProfileSecret { profile_id name value } => app.set_profile_secret(&profile_id, &name, value.as_deref(), cx);
+        unit UpdateProfileSettings { profile_id patch } => app.update_profile_settings(&profile_id, patch, cx);
+        unit CreateThirdPartyProfile { provider name base_url model api_key inherit_config } => app.create_third_party_profile(provider, crate::app::NewEndpointProfile { name: &name, base_url: &base_url, model: model.as_deref(), api_key: &api_key }, inherit_config, cx);
+        pend CreateAccountProfile { provider name inherit_config } => { let task = app.create_account_profile(provider, &name, inherit_config, cx); cx.spawn_background(async move { task.await.map(CommandResponse::ProfileId) }) };
+        pend DeleteProfile { profile_id } => { let removed = app.delete_profile(&profile_id, cx); cx.spawn_background(async move { removed.await; Ok(CommandResponse::Unit) }) };
+        unit StartProviderLogin { profile_id } => app.start_provider_login(&profile_id, cx);
+        unit SubmitProviderLoginCode { profile_id code } => app.submit_provider_login_code(&profile_id, &code);
+        unit CancelProviderLogin { profile_id } => app.cancel_provider_login(&profile_id);
+        unit LogoutProvider { profile_id } => app.logout_provider(&profile_id, cx);
+        unit RefreshProviderStatus => app.refresh_provider_status(cx);
+        unit RefreshProviderUsage => app.refresh_provider_usage(cx);
+        unit CheckProviderVersions => app.check_provider_versions(cx);
+        unit MeasureDiskUsage => app.measure_disk_usage(cx);
+        unit UpdateProviders { providers } => app.update_providers(providers, cx);
+        unit CancelProviderUpdate => app.cancel_provider_update(cx);
+        unit SetSidebarCollapsed { collapsed } => app.set_sidebar_collapsed(collapsed, cx);
+        unit RunGitAction { session_id action message included feature_branch } => app.run_git_action(&session_id, action, message, included, feature_branch, cx);
+        unit RefreshAcpRegistry => app.refresh_acp_registry(cx);
+        unit InstallAcpAgent { id } => app.install_acp_agent(id, cx);
+        unit CancelAcpInstall { id } => app.cancel_acp_install(&id, cx);
+        unit RemoveAcpAgent { id } => app.remove_acp_agent(&id, cx);
+        unit AddCustomAcpAgent { name command args } => app.add_custom_acp_agent(name, command, args, cx);
+        unit UpdateAcpAgent { id patch } => app.update_acp_agent(&id, patch, cx);
+        unit SetActiveAcpAgent { session_id id model } => { app.set_collaboration(&session_id, None, cx); app.set_active_acp_agent(&session_id, &id, model, cx); app.release_policy_holds(&session_id, cx); };
+        unit RefreshModels { provider } => app.refresh_models(provider, cx);
+        unit RefreshAcpCatalog { id } => app.refresh_acp_catalog(&id, cx);
+        unit RefreshProviderPlugins { profile_id cwd } => app.refresh_provider_plugins(&profile_id, cwd, cx);
+        imm_unit ResolvePluginChallenge { op_id accept } => app.resolve_plugin_challenge(op_id, accept, cx);
+        unit CancelPluginOperation { profile_id } => app.cancel_plugin_operation(&profile_id, cx);
+        unit StopPluginListing { profile_id } => app.stop_plugin_listing(&profile_id);
+        unit ResetSettings => app.reset_settings(cx);
+        unit WriteRelaunchMarker { session_id reopen_settings } => if let Err(error) = app.write_relaunch_marker(session_id.as_deref(), &reopen_settings) { return CommandOutcome::Immediate(Err(ProtocolError::new("relaunch_marker", format!("could not write the relaunch marker: {error}")))); };
+        unit ClearRelaunchMarker => if let Err(error) = app.clear_relaunch_marker() { return CommandOutcome::Immediate(Err(ProtocolError::new("relaunch_marker", format!("could not clear the relaunch marker: {error}")))); };
+        unit SetTerminalHeight { session_id height } => app.set_terminal_height(&session_id, height, cx);
+        unit ToggleTerminalPanel { session_id } => app.toggle_terminal_panel(&session_id, cx);
+        unit CloseTerminalPanel { session_id } => app.close_terminal_panel(&session_id, cx);
+        unit RestartTerminal { session_id } => app.restart_terminal(&session_id, cx);
+        unit NewTerminal { session_id } => app.new_terminal(&session_id, cx);
+        unit SplitTerminal { session_id direction } => app.split_terminal(&session_id, direction, cx);
+        unit ActivateTerminal { session_id terminal_id } => app.activate_terminal(&session_id, terminal_id, cx);
+        unit CloseTerminal { session_id terminal_id } => app.close_terminal(&session_id, terminal_id, cx);
+        unit CaptureTerminalSelection { session_id terminal_id selection } => app.capture_terminal_selection(&session_id, terminal_id, selection, cx);
+        unit RemoveTerminalContext { session_id context_id } => app.remove_terminal_context(&session_id, context_id, cx);
+        unit AddReviewComment { session_id comment } => app.add_review_comment(&session_id, comment, cx);
+        unit RemoveReviewComment { session_id index } => app.remove_review_comment(&session_id, index, cx);
+        unit CycleProjectSort => app.cycle_project_sort(cx);
+        unit SetProjectIcon { project_id png } => if let Err(error) = app.set_project_icon(&project_id, png, cx) { return CommandOutcome::Immediate(Err(io_protocol_error(error))); };
+        resp CreateProject { root } => match app.create_project(root, cx) { Ok(project_id) => CommandResponse::ProjectId(Some(project_id)), Err(error) => return CommandOutcome::Immediate(Err(error)) };
+        pend CreateNewProject { name parent } => { let task = app.create_new_project(name, parent, cx); cx.spawn_background(async move { task.await.map(|id| CommandResponse::ProjectId(Some(id))) }) };
+        pend_unit SetProjectRoot { project_id root move_files } => app.set_project_root(&project_id, root, move_files, cx);
+        pend StartScratchDraft => { let task = app.start_scratch_draft(cx); cx.spawn_background(async move { task.await.map(|id| CommandResponse::SessionId(Some(id))) }) };
+        resp StartExternalImport { project_id threads } => match app.start_external_import(&project_id, threads, cx) { Ok(started) => CommandResponse::ExternalImportStarted(started), Err(error) => return CommandOutcome::Immediate(Err(error)) };
+        unit ToggleProjectCollapsed { project_id } => app.toggle_project_collapsed(&project_id, cx);
+        unit PatchSettings { patch } => { app.patch_settings(patch, cx); app.space_policy_changed(cx); };
+        resp SettleChildren { session_id } => CommandResponse::ChildrenSettled(app.settle_children(&session_id, cx));
+        unit SettleSession { session_id } => app.settle_session(&session_id, cx);
+        unit SetFollowUp { session_id on note } => app.set_follow_up(&session_id, on, note, cx);
+        unit SetParked { session_id parked } => app.set_parked(&session_id, parked, cx);
+        unit DismissSettleSuggestion { session_id } => app.dismiss_settle_suggestion(&session_id, cx);
+        unit RevokeSelfSettle { session_id } => app.revoke_self_settle(&session_id, cx);
+        unit StopWatchingThreads { session_id thread_ids } => app.stop_watching_threads(&session_id, &thread_ids, cx);
+        unit CancelAgent { session_id } => app.cancel_child(&session_id, cx);
+        pend_unit ControlRemoteChild { session_id machine thread_id op } => app.control_remote_child(&session_id, &machine, &thread_id, op, cx);
+        unit SetAutoSettle { session_id enabled } => app.set_auto_settle(&session_id, enabled, cx);
+        unit UnsettleSession { session_id } => app.unsettle_session(&session_id, cx);
+        unit PinSession { session_id order_key } => app.pin_session(&session_id, order_key, cx);
+        unit UnpinSession { session_id } => app.unpin_session(&session_id, cx);
+        unit ReorderPinned { session_id order_key } => app.reorder_pinned(&session_id, order_key, cx);
+        unit ArchiveSession { session_id } => app.archive_session(&session_id, cx);
+        unit UnarchiveSession { session_id } => app.unarchive_session(&session_id, cx);
+        unit RenameSession { session_id title } => app.rename_session(&session_id, &title, cx);
+        unit RegenerateSessionTitle { session_id } => app.regenerate_session_title(&session_id, cx);
+        unit CancelTitleGeneration { session_id } => app.cancel_title_generation(&session_id);
+        resp ForkThread { id at } => match at { None => match app.fork_thread(&id, cx) { Ok(forked) => CommandResponse::SessionId(Some(forked)), Err(refusal) => return CommandOutcome::Immediate(Err(ProtocolError::new("fork_unavailable", refusal))) }, Some(at) => match app.fork_thread_at(&id, &at, cx) { Some(forked) => CommandResponse::SessionId(Some(forked)), None => return CommandOutcome::Immediate(Err(ProtocolError::new("fork_unavailable", "This thread cannot be forked through that turn now."))) } };
+        pend_unit MoveSession { session_id project_id cwd } => app.move_session(session_id, project_id, cwd, cx);
+        unit MergeWorktree { session_id } => app.merge_worktree(&session_id, cx);
+        pend_unit DeleteSession { session_id remove_worktree } => app.delete_session(&session_id, remove_worktree, cx);
+        pend_unit DeleteProject { project_id } => app.delete_project(&project_id, cx);
+        pend_unit MoveProject { project_id machine root include_ignored } => app.move_project(&project_id, &machine, &root, include_ignored, cx);
+        pend_unit ResumeProjectMove { project_id } => app.resume_project_move(&project_id, cx);
+        pend_unit CancelProjectMove { project_id force } => app.cancel_project_move(&project_id, force, cx);
+        unit MarkSessionUnread { session_id } => app.mark_session_unread(&session_id, cx);
+        unit MarkSessionRead { session_id through } => app.mark_session_read(&session_id, through, cx);
+        resp StartDraft { project_id cwd } => { let id = match app.start_draft(project_id, cwd, cx) { Ok(id) => id, Err(error) => return CommandOutcome::Immediate(Err(error)) }; app.fit_draft_to_space(&id, cx); CommandResponse::SessionId(Some(id)) };
+        unit RestoreDraft { session_id } => app.restore_draft(&session_id, cx);
+        unit SetDraftText { session_id text } => app.set_draft_text(&session_id, text, cx);
+        unit SetDraftWorkspace { session_id mode } => app.set_draft_workspace(&session_id, mode, cx);
+        unit SendTurn { session_id text attachment_paths } => app.send_turn(&session_id, text, attachment_paths, cx);
+        unit ScheduleTurn { session_id text attachment_paths due } => app.schedule_turn(&session_id, text, attachment_paths, due, cx);
+        unit ConfirmRelayAndSend { session_id text attachment_paths } => app.confirm_relay_and_send(&session_id, text, attachment_paths, cx);
+        unit Steer { session_id text attachment_paths } => app.steer(&session_id, text, attachment_paths, cx);
+        unit SteerQueued { session_id id } => app.steer_queued(&session_id, id, cx);
+        unit DropQueued { session_id id } => app.drop_queued(&session_id, id, cx);
+        unit MoveQueued { session_id id before } => app.move_queued(&session_id, id, before);
+        imm_unit RetryTurn { session_id turn_id } => app.retry_turn(&session_id, turn_id, cx);
+        imm Interrupt { session_id } => app.interrupt(&session_id, true, cx).map(|unsent| if unsent.is_empty() { CommandResponse::Unit } else { CommandResponse::Unsent(unsent) });
+        imm_unit ForceTerminate { session_id } => app.force_terminate(&session_id, cx);
+        imm_unit MoveToBackground { session_id item_id } => app.move_to_background(&session_id, item_id);
+        imm_unit StopBackgroundTask { session_id task_id } => app.stop_background_task(&session_id, task_id, cx);
+        imm_unit CompactContext { session_id } => app.compact_context(&session_id, cx);
+        imm_unit SetGoal { session_id objective status } => app.change_goal(&session_id, agent::SessionCommand::SetGoal { objective, status }, cx);
+        imm_unit ClearGoal { session_id } => app.change_goal(&session_id, agent::SessionCommand::ClearGoal, cx);
+        imm_unit RespondApproval { session_id request_id decision } => app.respond_approval(&session_id, request_id, decision, cx);
+        imm_unit RespondUserInput { session_id request_id answers } => app.respond_user_input(&session_id, request_id, answers, cx);
+        unit SetActiveModel { session_id provider model profile_id } => { let target = session_id.clone(); return after_timeline_settles(app, &target, "The host stopped before the model could change.", move |app, cx| { app.set_collaboration(&session_id, None, cx); app.set_active_model(&session_id, provider, model, profile_id, cx); app.release_policy_holds(&session_id, cx); Ok(CommandResponse::Unit) }, cx); };
+        unit SetActiveCollaboration { session_id collaboration_id } => { let target = session_id.clone(); return after_timeline_settles(app, &target, "The host stopped before the model could change.", move |app, cx| { app.set_active_collaboration(&session_id, &collaboration_id, cx); app.release_policy_holds(&session_id, cx); Ok(CommandResponse::Unit) }, cx); };
+        pend ResearchModel { model lead } => { let opened = app.research_model(model, lead, cx); cx.spawn_background(async move { opened.await.map(|id| CommandResponse::SessionId(Some(id))) }) };
+        pend_unit RefreshCollaborationTemplates => app.refresh_collaboration_templates(cx);
+        unit SetActiveOption { session_id id value } => { app.set_active_option(&session_id, &id, value, cx); app.release_policy_holds(&session_id, cx); };
+        pend_unit LoadBranches { session_id } => app.load_branches(&session_id, cx);
+        unit CheckoutBranch { session_id branch } => app.checkout_branch(&session_id, branch, cx);
+        unit ToggleFavoriteModel { provider profile_id acp_agent_id model } => app.toggle_favorite_model(provider, profile_id, acp_agent_id, model, cx);
+        unit RewindTurn { session_id turn steer checkpoint_id mode client_id } => { let target = session_id.clone(); return after_timeline_settles(app, &target, "The host stopped before the rewind could start.", move |app, cx| { let at = crate::app::RewindAt { turn, steer: steer.as_deref(), checkpoint: checkpoint_id.as_deref() }; app.rewind_turn(&session_id, at, mode, client_id, cx).map(|_| CommandResponse::Unit).ok_or_else(|| ProtocolError::new("rewind_unavailable", "This turn cannot be restored now.")) }, cx); };
+        pend PreviewRewind { session_id turn steer checkpoint_id mode } => { let at = crate::app::RewindAt { turn, steer: steer.as_deref(), checkpoint: checkpoint_id.as_deref() }; let answer = app.preview_rewind(&session_id, at, mode, cx); cx.spawn_background(async move { answer.recv().await.map(CommandResponse::RewindPreview).map_err(|error| ProtocolError::new("rewind_preview_unanswered", error.to_string())) }) };
+        unit UndoRewind { session_id checkpoint_id } => app.undo_rewind(&session_id, &checkpoint_id, cx);
+        resp OpenRewoundBranch { session_id turn checkpoint_id } => CommandResponse::SessionId(app.open_rewound_branch(&session_id, turn, &checkpoint_id, cx));
+        ;
         Command::StopStackRebase { key, stack, .. } => app.stop_stack_rebase(&key, stack),
-        Command::RunPullRequestAction {
-            session_id,
-            key,
-            action,
-        } => {
-            return CommandOutcome::Pending(app.run_pull_request_action(
-                &session_id,
-                key,
-                action,
-                cx,
-            ));
-        }
-        Command::EditPullRequestReviewDraft {
-            session_id,
-            key,
-            edit,
-        } => {
-            return CommandOutcome::Pending(app.edit_pull_request_review_draft(
-                &session_id,
-                key,
-                edit,
-                cx,
-            ));
-        }
-        Command::UnlinkPullRequest { session_id, key } => {
-            app.unlink_pull_request(&session_id, &key, cx);
-        }
-        Command::WatchPullRequest {
-            session_id,
-            key,
-            watching,
-        } => {
-            return CommandOutcome::Immediate(app.watch_pull_request(
-                &session_id,
-                &key,
-                watching,
-                cx,
-            ));
-        }
-        Command::SetPullRequestWatchesPaused { session_id, paused } => {
-            app.set_pull_request_watches_paused(&session_id, paused, cx);
-        }
-        Command::RefreshHostCredentials => app.identify_host_credentials(cx),
-        Command::SetHostToken { host, token, email } => {
-            return CommandOutcome::Pending(app.set_host_token(host, token, email, cx));
-        }
-        Command::VerifyHostToken { host, token, email } => {
-            return CommandOutcome::Pending(app.verify_host_token(host, token, email, cx));
-        }
-        Command::SetProfileSecret {
-            profile_id,
-            name,
-            value,
-        } => app.set_profile_secret(&profile_id, &name, value.as_deref(), cx),
-        Command::UpdateProfileSettings { profile_id, patch } => {
-            app.update_profile_settings(&profile_id, patch, cx)
-        }
-        Command::CreateThirdPartyProfile {
-            provider,
-            name,
-            base_url,
-            model,
-            api_key,
-            inherit_config,
-        } => app.create_third_party_profile(
-            provider,
-            crate::app::NewEndpointProfile {
-                name: &name,
-                base_url: &base_url,
-                model: model.as_deref(),
-                api_key: &api_key,
-            },
-            inherit_config,
-            cx,
-        ),
-        Command::CreateAccountProfile {
-            provider,
-            name,
-            inherit_config,
-        } => {
-            let task = app.create_account_profile(provider, &name, inherit_config, cx);
-            return CommandOutcome::Pending(
-                cx.spawn_background(async move { task.await.map(CommandResponse::ProfileId) }),
-            );
-        }
-        Command::DeleteProfile { profile_id } => {
-            let removed = app.delete_profile(&profile_id, cx);
-            return CommandOutcome::Pending(cx.spawn_background(async move {
-                removed.await;
-                Ok(CommandResponse::Unit)
-            }));
-        }
-        Command::StartProviderLogin { profile_id } => app.start_provider_login(&profile_id, cx),
-        Command::SubmitProviderLoginCode { profile_id, code } => {
-            app.submit_provider_login_code(&profile_id, &code)
-        }
-        Command::CancelProviderLogin { profile_id } => app.cancel_provider_login(&profile_id),
-        Command::LogoutProvider { profile_id } => app.logout_provider(&profile_id, cx),
-        Command::RefreshProviderStatus => app.refresh_provider_status(cx),
-        Command::RefreshProviderUsage => app.refresh_provider_usage(cx),
-        Command::CheckProviderVersions => app.check_provider_versions(cx),
-        Command::MeasureDiskUsage => app.measure_disk_usage(cx),
-        Command::UpdateProviders { providers } => app.update_providers(providers, cx),
-        Command::CancelProviderUpdate => app.cancel_provider_update(cx),
-        Command::SetSidebarCollapsed { collapsed } => app.set_sidebar_collapsed(collapsed, cx),
-        Command::RunGitAction {
-            session_id,
-            action,
-            message,
-            included,
-            feature_branch,
-        } => {
-            app.run_git_action(&session_id, action, message, included, feature_branch, cx);
-        }
-        Command::RefreshAcpRegistry => app.refresh_acp_registry(cx),
-        Command::InstallAcpAgent { id } => app.install_acp_agent(id, cx),
-        Command::CancelAcpInstall { id } => app.cancel_acp_install(&id, cx),
-        Command::RemoveAcpAgent { id } => app.remove_acp_agent(&id, cx),
-        Command::AddCustomAcpAgent {
-            name,
-            command,
-            args,
-        } => app.add_custom_acp_agent(name, command, args, cx),
-        Command::UpdateAcpAgent { id, patch } => app.update_acp_agent(&id, patch, cx),
-        Command::SetActiveAcpAgent {
-            session_id,
-            id,
-            model,
-        } => {
-            app.set_collaboration(&session_id, None, cx);
-            app.set_active_acp_agent(&session_id, &id, model, cx);
-            app.release_policy_holds(&session_id, cx);
-        }
-        Command::RefreshModels { provider } => app.refresh_models(provider, cx),
-        Command::RefreshAcpCatalog { id } => app.refresh_acp_catalog(&id, cx),
-        Command::RefreshProviderPlugins { profile_id, cwd } => {
-            app.refresh_provider_plugins(&profile_id, cwd, cx)
-        }
         cmd @ (Command::InstallProviderPlugin { .. }
         | Command::UninstallProviderPlugin { .. }
         | Command::SetProviderPluginEnabled { .. }
         | Command::UpdateProviderPlugin { .. }
         | Command::AddProviderMarketplace { .. }
         | Command::RemoveProviderMarketplace { .. }) => {
-            let (profile_id, cwd, op) = match cmd {
-                Command::InstallProviderPlugin {
-                    profile_id,
-                    entry_id,
-                    scope,
-                    cwd,
-                } => (
-                    profile_id,
-                    cwd,
-                    agent::PluginOp::Install {
-                        id: entry_id,
-                        scope,
-                        accept_command: None,
-                    },
-                ),
-                Command::UninstallProviderPlugin {
-                    profile_id,
-                    entry_id,
-                    scope,
-                    cwd,
-                } => (
-                    profile_id,
-                    cwd,
-                    agent::PluginOp::Uninstall {
-                        id: entry_id,
-                        scope,
-                    },
-                ),
-                Command::SetProviderPluginEnabled {
-                    profile_id,
-                    entry_id,
-                    scope,
-                    enabled,
-                    cwd,
-                } => (
-                    profile_id,
-                    cwd,
-                    agent::PluginOp::SetEnabled {
-                        id: entry_id,
-                        scope,
-                        enabled,
-                    },
-                ),
-                Command::UpdateProviderPlugin {
-                    profile_id,
-                    entry_id,
-                    scope,
-                    cwd,
-                } => (
-                    profile_id,
-                    cwd,
-                    agent::PluginOp::Update {
-                        id: entry_id,
-                        scope,
-                        accept_command: None,
-                    },
-                ),
-                Command::AddProviderMarketplace {
-                    profile_id,
-                    source,
-                    cwd,
-                } => (
-                    profile_id,
-                    cwd,
-                    agent::PluginOp::AddMarketplace {
-                        source: source.trim().to_string(),
-                    },
-                ),
-                Command::RemoveProviderMarketplace {
-                    profile_id,
-                    name,
-                    cwd,
-                } => (profile_id, cwd, agent::PluginOp::RemoveMarketplace { name }),
-                _ => unreachable!(),
-            };
-            app.start_plugin_operation(&profile_id, cwd, op, cx);
-        }
-        Command::ResolvePluginChallenge { op_id, accept } => {
-            return immediate_unit(app.resolve_plugin_challenge(op_id, accept, cx));
-        }
-        Command::CancelPluginOperation { profile_id } => {
-            app.cancel_plugin_operation(&profile_id, cx)
-        }
-        Command::StopPluginListing { profile_id } => app.stop_plugin_listing(&profile_id),
-        Command::ResetSettings => app.reset_settings(cx),
-        Command::WriteRelaunchMarker {
-            session_id,
-            reopen_settings,
-        } => {
-            if let Err(error) = app.write_relaunch_marker(session_id.as_deref(), &reopen_settings) {
-                return CommandOutcome::Immediate(Err(ProtocolError {
-                    code: "relaunch_marker".into(),
-                    message: format!("could not write the relaunch marker: {error}"),
-                }));
-            }
-        }
-        Command::ClearRelaunchMarker => {
-            if let Err(error) = app.clear_relaunch_marker() {
-                return CommandOutcome::Immediate(Err(ProtocolError {
-                    code: "relaunch_marker".into(),
-                    message: format!("could not clear the relaunch marker: {error}"),
-                }));
-            }
-        }
-        Command::SetTerminalHeight { session_id, height } => {
-            app.set_terminal_height(&session_id, height, cx)
-        }
-        Command::ToggleTerminalPanel { session_id } => app.toggle_terminal_panel(&session_id, cx),
-        Command::CloseTerminalPanel { session_id } => app.close_terminal_panel(&session_id, cx),
-        Command::RestartTerminal { session_id } => app.restart_terminal(&session_id, cx),
-        Command::NewTerminal { session_id } => app.new_terminal(&session_id, cx),
-        Command::SplitTerminal {
-            session_id,
-            direction,
-        } => app.split_terminal(&session_id, direction, cx),
-        Command::ActivateTerminal {
-            session_id,
-            terminal_id,
-        } => app.activate_terminal(&session_id, terminal_id, cx),
-        Command::CloseTerminal {
-            session_id,
-            terminal_id,
-        } => app.close_terminal(&session_id, terminal_id, cx),
-        Command::CaptureTerminalSelection {
-            session_id,
-            terminal_id,
-            selection,
-        } => app.capture_terminal_selection(&session_id, terminal_id, selection, cx),
-        Command::RemoveTerminalContext {
-            session_id,
-            context_id,
-        } => app.remove_terminal_context(&session_id, context_id, cx),
-        Command::AddReviewComment {
-            session_id,
-            comment,
-        } => app.add_review_comment(&session_id, comment, cx),
-        Command::RemoveReviewComment { session_id, index } => {
-            app.remove_review_comment(&session_id, index, cx)
-        }
-        Command::CycleProjectSort => app.cycle_project_sort(cx),
-        Command::SetProjectIcon { project_id, png } => {
-            if let Err(error) = app.set_project_icon(&project_id, png, cx) {
-                return CommandOutcome::Immediate(Err(io_protocol_error(error)));
-            }
-        }
-        Command::CreateProject { root } => match app.create_project(root, cx) {
-            Ok(project_id) => response = CommandResponse::ProjectId(Some(project_id)),
-            Err(error) => return CommandOutcome::Immediate(Err(error)),
-        },
-        Command::CreateNewProject { name, parent } => {
-            let task = app.create_new_project(name, parent, cx);
-            return CommandOutcome::Pending(cx.spawn_background(async move {
-                task.await.map(|id| CommandResponse::ProjectId(Some(id)))
-            }));
-        }
-        Command::SetProjectRoot {
-            project_id,
-            root,
-            move_files,
-        } => {
-            let task = app.set_project_root(&project_id, root, move_files, cx);
-            return pending_unit(cx, task);
-        }
-        Command::StartScratchDraft => {
-            let task = app.start_scratch_draft(cx);
-            return CommandOutcome::Pending(cx.spawn_background(async move {
-                task.await.map(|id| CommandResponse::SessionId(Some(id)))
-            }));
-        }
-        Command::StartExternalImport {
-            project_id,
-            threads,
-        } => match app.start_external_import(&project_id, threads, cx) {
-            Ok(started) => response = CommandResponse::ExternalImportStarted(started),
-            Err(error) => return CommandOutcome::Immediate(Err(error)),
-        },
-        Command::ToggleProjectCollapsed { project_id } => {
-            app.toggle_project_collapsed(&project_id, cx)
-        }
-        Command::PatchSettings { patch } => {
-            app.patch_settings(patch, cx);
-            app.space_policy_changed(cx);
-        }
-        Command::SettleChildren { session_id } => {
-            response = CommandResponse::ChildrenSettled(app.settle_children(&session_id, cx));
-        }
-        Command::SettleSession { session_id } => {
-            app.settle_session(&session_id, cx);
-        }
-        Command::SetFollowUp {
-            session_id,
-            on,
-            note,
-        } => app.set_follow_up(&session_id, on, note, cx),
-        Command::SetParked { session_id, parked } => app.set_parked(&session_id, parked, cx),
-        Command::DismissSettleSuggestion { session_id } => {
-            app.dismiss_settle_suggestion(&session_id, cx)
-        }
-        Command::RevokeSelfSettle { session_id } => app.revoke_self_settle(&session_id, cx),
-        Command::StopWatchingThreads {
-            session_id,
-            thread_ids,
-        } => app.stop_watching_threads(&session_id, &thread_ids, cx),
-        Command::CancelAgent { session_id } => app.cancel_child(&session_id, cx),
-        Command::ControlRemoteChild {
-            session_id,
-            machine,
-            thread_id,
-            op,
-        } => {
-            let task = app.control_remote_child(&session_id, &machine, &thread_id, op, cx);
-            return pending_unit(cx, task);
-        }
-        Command::SetAutoSettle {
-            session_id,
-            enabled,
-        } => app.set_auto_settle(&session_id, enabled, cx),
-        Command::UnsettleSession { session_id } => app.unsettle_session(&session_id, cx),
-        Command::PinSession {
-            session_id,
-            order_key,
-        } => app.pin_session(&session_id, order_key, cx),
-        Command::UnpinSession { session_id } => app.unpin_session(&session_id, cx),
-        Command::ReorderPinned {
-            session_id,
-            order_key,
-        } => app.reorder_pinned(&session_id, order_key, cx),
-        Command::ArchiveSession { session_id } => app.archive_session(&session_id, cx),
-        Command::UnarchiveSession { session_id } => app.unarchive_session(&session_id, cx),
-        Command::RenameSession { session_id, title } => app.rename_session(&session_id, &title, cx),
-        Command::RegenerateSessionTitle { session_id } => {
-            app.regenerate_session_title(&session_id, cx)
-        }
-        Command::CancelTitleGeneration { session_id } => app.cancel_title_generation(&session_id),
-        Command::ForkThread { id, at: None } => match app.fork_thread(&id, cx) {
-            Ok(forked) => response = CommandResponse::SessionId(Some(forked)),
-            Err(refusal) => {
-                return CommandOutcome::Immediate(Err(ProtocolError::new(
-                    "fork_unavailable",
-                    refusal,
-                )));
-            }
-        },
-        Command::ForkThread { id, at: Some(at) } => {
-            let Some(forked) = app.fork_thread_at(&id, &at, cx) else {
-                return CommandOutcome::Immediate(Err(ProtocolError::new(
-                    "fork_unavailable",
-                    "This thread cannot be forked through that turn now.",
-                )));
-            };
-            response = CommandResponse::SessionId(Some(forked));
-        }
-        Command::MoveSession {
-            session_id,
-            project_id,
-            cwd,
-        } => {
-            let moved = app.move_session(session_id, project_id, cwd, cx);
-            return pending_unit(cx, moved);
-        }
-        Command::MergeWorktree { session_id } => {
-            app.merge_worktree(&session_id, cx);
-        }
-        Command::DeleteSession {
-            session_id,
-            remove_worktree,
-        } => {
-            let uploads = app.delete_session(&session_id, remove_worktree, cx);
-            return pending_unit(cx, uploads);
-        }
-        Command::DeleteProject { project_id } => {
-            let uploads = app.delete_project(&project_id, cx);
-            return pending_unit(cx, uploads);
-        }
-        Command::MoveProject {
-            project_id,
-            machine,
-            root,
-            include_ignored,
-        } => {
-            let task = app.move_project(&project_id, &machine, &root, include_ignored, cx);
-            return pending_unit(cx, task);
-        }
-        Command::ResumeProjectMove { project_id } => {
-            let task = app.resume_project_move(&project_id, cx);
-            return pending_unit(cx, task);
-        }
-        Command::CancelProjectMove { project_id, force } => {
-            let task = app.cancel_project_move(&project_id, force, cx);
-            return pending_unit(cx, task);
-        }
-        Command::MarkSessionUnread { session_id } => app.mark_session_unread(&session_id, cx),
-        Command::MarkSessionRead {
-            session_id,
-            through,
-        } => app.mark_session_read(&session_id, through, cx),
-        Command::StartDraft { project_id, cwd } => {
-            let id = match app.start_draft(project_id, cwd, cx) {
-                Ok(id) => id,
-                Err(error) => return CommandOutcome::Immediate(Err(error)),
-            };
-            app.fit_draft_to_space(&id, cx);
-            response = CommandResponse::SessionId(Some(id));
-        }
-        Command::RestoreDraft { session_id } => app.restore_draft(&session_id, cx),
-        Command::SetDraftText { session_id, text } => app.set_draft_text(&session_id, text, cx),
-        Command::SetDraftWorkspace { session_id, mode } => {
-            app.set_draft_workspace(&session_id, mode, cx)
-        }
-        Command::SendTurn {
-            session_id,
-            text,
-            attachment_paths,
-        } => app.send_turn(&session_id, text, attachment_paths, cx),
-        Command::ScheduleTurn {
-            session_id,
-            text,
-            attachment_paths,
-            due,
-        } => app.schedule_turn(&session_id, text, attachment_paths, due, cx),
-        Command::ConfirmRelayAndSend {
-            session_id,
-            text,
-            attachment_paths,
-        } => app.confirm_relay_and_send(&session_id, text, attachment_paths, cx),
-        Command::Steer {
-            session_id,
-            text,
-            attachment_paths,
-        } => app.steer(&session_id, text, attachment_paths, cx),
-        Command::SteerQueued { session_id, id } => app.steer_queued(&session_id, id, cx),
-        Command::DropQueued { session_id, id } => app.drop_queued(&session_id, id, cx),
-        Command::MoveQueued {
-            session_id,
-            id,
-            before,
-        } => app.move_queued(&session_id, id, before),
-        Command::RetryTurn {
-            session_id,
-            turn_id,
-        } => {
-            return immediate_unit(app.retry_turn(&session_id, turn_id, cx));
-        }
-        Command::Interrupt { session_id } => {
-            return CommandOutcome::Immediate(app.interrupt(&session_id, true, cx).map(|unsent| {
-                if unsent.is_empty() {
-                    CommandResponse::Unit
-                } else {
-                    CommandResponse::Unsent(unsent)
-                }
-            }));
-        }
-        Command::ForceTerminate { session_id } => {
-            return immediate_unit(app.force_terminate(&session_id, cx));
-        }
-        Command::MoveToBackground {
-            session_id,
-            item_id,
-        } => {
-            return immediate_unit(app.move_to_background(&session_id, item_id));
-        }
-        Command::StopBackgroundTask {
-            session_id,
-            task_id,
-        } => {
-            return immediate_unit(app.stop_background_task(&session_id, task_id, cx));
-        }
-        Command::CompactContext { session_id } => {
-            return immediate_unit(app.compact_context(&session_id, cx));
-        }
-        Command::SetGoal {
-            session_id,
-            objective,
-            status,
-        } => {
-            return immediate_unit(app.change_goal(
-                &session_id,
-                agent::SessionCommand::SetGoal { objective, status },
-                cx,
-            ));
-        }
-        Command::ClearGoal { session_id } => {
-            return immediate_unit(app.change_goal(
-                &session_id,
-                agent::SessionCommand::ClearGoal,
-                cx,
-            ));
-        }
-        Command::RespondApproval {
-            session_id,
-            request_id,
-            decision,
-        } => {
-            return immediate_unit(app.respond_approval(&session_id, request_id, decision, cx));
-        }
-        Command::RespondUserInput {
-            session_id,
-            request_id,
-            answers,
-        } => {
-            return immediate_unit(app.respond_user_input(&session_id, request_id, answers, cx));
-        }
-        Command::SetActiveModel {
-            session_id,
-            provider,
-            model,
-            profile_id,
-        } => {
-            let target = session_id.clone();
-            let switch = move |app: &mut AppState, cx: &mut HostCx| {
-                app.set_collaboration(&session_id, None, cx);
-                app.set_active_model(&session_id, provider, model, profile_id, cx);
-                app.release_policy_holds(&session_id, cx);
-                Ok(CommandResponse::Unit)
-            };
-            return after_timeline_settles(
-                app,
-                &target,
-                "The host stopped before the model could change.",
-                switch,
-                cx,
-            );
-        }
-        Command::SetActiveCollaboration {
-            session_id,
-            collaboration_id,
-        } => {
-            let target = session_id.clone();
-            let switch = move |app: &mut AppState, cx: &mut HostCx| {
-                app.set_active_collaboration(&session_id, &collaboration_id, cx);
-                app.release_policy_holds(&session_id, cx);
-                Ok(CommandResponse::Unit)
-            };
-            return after_timeline_settles(
-                app,
-                &target,
-                "The host stopped before the model could change.",
-                switch,
-                cx,
-            );
-        }
-        Command::ResearchModel { model, lead } => {
-            let opened = app.research_model(model, lead, cx);
-            return CommandOutcome::Pending(cx.spawn_background(async move {
-                opened.await.map(|id| CommandResponse::SessionId(Some(id)))
-            }));
-        }
-        Command::RefreshCollaborationTemplates => {
-            let refreshed = app.refresh_collaboration_templates(cx);
-            return pending_unit(cx, refreshed);
-        }
-        Command::SetActiveOption {
-            session_id,
-            id,
-            value,
-        } => {
-            app.set_active_option(&session_id, &id, value, cx);
-            app.release_policy_holds(&session_id, cx);
-        }
-        Command::LoadBranches { session_id } => {
-            let loaded = app.load_branches(&session_id, cx);
-            return pending_unit(cx, loaded);
-        }
-        Command::CheckoutBranch { session_id, branch } => {
-            app.checkout_branch(&session_id, branch, cx);
-        }
-        Command::ToggleFavoriteModel {
-            provider,
-            profile_id,
-            acp_agent_id,
-            model,
-        } => app.toggle_favorite_model(provider, profile_id, acp_agent_id, model, cx),
-        Command::RewindTurn {
-            session_id,
-            turn,
-            steer,
-            checkpoint_id,
-            mode,
-            client_id,
-        } => {
-            let target = session_id.clone();
-            let rewind = move |app: &mut AppState, cx: &mut HostCx| {
-                let at = crate::app::RewindAt {
-                    turn,
-                    steer: steer.as_deref(),
-                    checkpoint: checkpoint_id.as_deref(),
-                };
-                app.rewind_turn(&session_id, at, mode, client_id, cx)
-                    .map(|_| CommandResponse::Unit)
-                    .ok_or_else(|| {
-                        ProtocolError::new(
-                            "rewind_unavailable",
-                            "This turn cannot be restored now.",
-                        )
-                    })
-            };
-            return after_timeline_settles(
-                app,
-                &target,
-                "The host stopped before the rewind could start.",
-                rewind,
-                cx,
-            );
-        }
-        Command::PreviewRewind {
-            session_id,
-            turn,
-            steer,
-            checkpoint_id,
-            mode,
-        } => {
-            let at = crate::app::RewindAt {
-                turn,
-                steer: steer.as_deref(),
-                checkpoint: checkpoint_id.as_deref(),
-            };
-            let answer = app.preview_rewind(&session_id, at, mode, cx);
-            return CommandOutcome::Pending(cx.spawn_background(async move {
-                answer
-                    .recv()
-                    .await
-                    .map(CommandResponse::RewindPreview)
-                    .map_err(|error| {
-                        ProtocolError::new("rewind_preview_unanswered", error.to_string())
-                    })
-            }));
-        }
-        Command::UndoRewind {
-            session_id,
-            checkpoint_id,
-        } => {
-            app.undo_rewind(&session_id, &checkpoint_id, cx);
-        }
-        Command::OpenRewoundBranch {
-            session_id,
-            turn,
-            checkpoint_id,
-        } => {
-            response = CommandResponse::SessionId(app.open_rewound_branch(
-                &session_id,
-                turn,
-                &checkpoint_id,
-                cx,
-            ));
+            let (profile_id, cwd, op) =
+                crate::app::plugin_command_op(&cmd).expect("validated plugin command");
+            app.start_plugin_operation(profile_id, cwd.cloned(), op, cx);
         }
     }
     CommandOutcome::Immediate(Ok(response))
@@ -1360,298 +785,53 @@ fn dispatch_query(
     query: Query,
     policy: AttachmentPolicy,
 ) -> crate::host::HostTask<Result<QueryResponse, ProtocolError>> {
-    match query {
-        Query::SessionHistoryPage {
-            session_id,
-            before,
-            limit,
-        } => app.session_history_page(&session_id, before, limit, policy.line_limit(), cx),
-        Query::Hosting { .. } => query_value(
-            cx,
-            Err(ProtocolError::new(
-                "unsupported",
-                "this host has no remote hosting controls",
-            )),
-        ),
-        Query::ComputerUsePermissions => query_value(
-            cx,
-            Ok(QueryResponse::ComputerUsePermissions(
-                computer_use_mcp::permissions::host_status(),
-            )),
-        ),
-        Query::Ping => query_value(cx, Ok(QueryResponse::Pong)),
-        Query::ListActiveWorkspace { session_id } => app.list_workspace(&session_id, cx),
-        Query::ScanExternalHistory => {
-            let task = app.scan_external_history(cx);
-            cx.spawn_background(async move { Ok(QueryResponse::ExternalHistory(task.await)) })
-        }
-        Query::GenerateCommitMessage {
-            session_id,
-            included,
-        } => {
-            let task = app.generate_commit_message(&session_id, included, cx);
-            cx.spawn_background(async move {
-                task.await
-                    .map(QueryResponse::CommitMessage)
-                    .map_err(|message| ProtocolError::new("commit_message_failed", message))
-            })
-        }
-        Query::LoadGitDiff {
-            cwd,
-            scope,
-            base,
-            ignore_whitespace,
-        } => {
-            let task = cx.unblock(move || {
-                tcode_services::git::load_git_diff(&cwd, scope, base.as_deref(), ignore_whitespace)
-            });
-            cx.spawn_background(async move { Ok(QueryResponse::GitDiff(task.await)) })
-        }
-        Query::BrowseIconImages { directory } => unblock_io(
-            cx,
-            move || tcode_services::project_icons::browse(&directory),
-            std::convert::identity,
-        ),
-        Query::BrowseDirectories { path } => {
-            let directories = app.user_directories().clone();
-            unblock_io(
-                cx,
-                move || directories.browse_directories(&path),
-                QueryResponse::Directories,
-            )
-        }
-        Query::ReadIconImage { path } => unblock_io(
-            cx,
-            move || tcode_services::project_icons::thumbnail(&path),
-            QueryResponse::FileBytes,
-        ),
-        Query::ReadImagePreview {
-            path,
-            pixels,
-            cover,
-        } => app.image_preview(path, pixels, cover, cx),
-        Query::ReadProjectIcon { project_id, pixels } => {
-            let project = app.projects.iter().find(|p| p.id == project_id).cloned();
-            unblock_io(
-                cx,
-                move || {
-                    let project =
-                        project.ok_or_else(|| std::io::Error::other("unknown project"))?;
-                    tcode_services::project_icons::read_project_icon(&project, pixels)
-                },
-                QueryResponse::FileBytes,
-            )
-        }
-        Query::ReadFilePreview { path } => {
-            let limit = policy
-                .read_limit(Some(tcode_services::git::MAX_FILE_TEXT_BYTES))
-                .unwrap();
-            unblock_io(
-                cx,
-                move || tcode_services::user_files::read_bounded(&path, limit),
-                QueryResponse::FileBytes,
-            )
-        }
-        Query::ReadFileBytes { path, max_bytes } => {
-            let max_bytes = policy.read_limit(max_bytes);
-            let task = cx.unblock(move || match max_bytes {
-                Some(limit) => tcode_services::user_files::read_bounded(&path, limit),
-                None => std::fs::read(path),
-            });
-            cx.spawn_background(async move {
-                task.await.map(QueryResponse::FileBytes).map_err(|error| {
-                    if error.kind() == std::io::ErrorKind::FileTooLarge {
-                        ProtocolError::new("file_too_large", error.to_string())
-                    } else {
-                        io_protocol_error(error)
-                    }
-                })
-            })
-        }
-        Query::SaveAttachment { dir, bytes, ext } => {
-            if bytes.len() as u64 > tcode_core::attachments::MAX_BYTES
-                || !app.accepts_attachment(&dir, &ext)
-            {
-                return query_value(
-                    cx,
-                    Err(ProtocolError::new(
-                        "invalid_attachment",
-                        "attachment too large or outside the host's attachments directory",
-                    )),
-                );
-            }
-            unblock_io(
-                cx,
-                move || AppState::save_attachment_to_dir(&dir, &bytes, &ext),
-                QueryResponse::SavedAttachment,
-            )
-        }
-        Query::RemoveUserFile { path } => unblock_io(
-            cx,
-            move || std::fs::remove_file(&path),
-            |()| QueryResponse::UserFileRemoved,
-        ),
-        Query::BeginUpload {
-            session_id,
-            name,
-            size,
-        } => {
-            if size > tcode_core::attachments::MAX_UPLOAD_BYTES {
-                return query_value(cx, Err(upload_refused("file too large")));
-            }
-            if app.find_meta(&session_id).is_none() {
-                return query_value(cx, Err(upload_refused("unknown thread")));
-            }
-            let directories = app.user_directories().clone();
-            let today = cx.clock().today();
-            unblock_io(
-                cx,
-                move || directories.reserve_upload(&session_id, &name, today),
-                QueryResponse::UploadBegun,
-            )
-        }
-        Query::WriteUpload {
-            session_id,
-            path,
-            offset,
-            bytes,
-        } => {
-            let end = offset.saturating_add(bytes.len() as u64);
-            if end > tcode_core::attachments::MAX_UPLOAD_BYTES
-                || !app.user_directories().is_upload_of(&session_id, &path)
-            {
-                return query_value(cx, Err(upload_refused("not an open upload")));
-            }
-            unblock_io(
-                cx,
-                move || tcode_services::user_files::append_upload(&path, offset, &bytes),
-                |_| QueryResponse::UploadWritten,
-            )
-        }
-        Query::DiscardUpload { session_id, path } => {
-            if !app.user_directories().is_upload_of(&session_id, &path) {
-                return query_value(cx, Err(upload_refused("not an upload")));
-            }
-            unblock_io(
-                cx,
-                move || tcode_services::user_files::discard_upload(&path),
-                |()| QueryResponse::UploadDiscarded,
-            )
-        }
-        Query::RenderThreadExport { session_id, format } => {
-            app.render_thread_export(&session_id, format, cx)
-        }
-        Query::SearchSessionContent { query, limit } => {
-            let task = app.search_session_content(query, limit, cx);
-            cx.spawn_background(async move { Ok(QueryResponse::SessionContentHits(task.await)) })
-        }
-        Query::ReadItemOutput {
-            session_id,
-            item_id,
-        } => app.item_output(&session_id, item_id, policy.line_limit(), cx),
-        Query::ThreadAnchorTurn {
-            session_id,
-            position,
-        } => app.thread_anchor_turn(&session_id, position, cx),
-        Query::ThreadTurnMarks { session_id } => app.thread_turn_marks(&session_id, cx),
-        Query::ReadItemImage {
-            session_id,
-            item_id,
-            image_index,
-            max_bytes,
-        } => app.item_image(
-            &session_id,
-            item_id,
-            image_index,
-            policy.read_limit(max_bytes),
-            cx,
-        ),
-        Query::ReadItemImagePreview {
-            session_id,
-            item_id,
-            image_index,
-            width,
-            height,
-        } => app.item_image_preview(&session_id, item_id, image_index, width, height, cx),
-        Query::PullRequest {
-            session_id,
-            key,
-            read,
-        } => app.read_pull_request(&session_id, key, read, cx),
-        Query::ArchivedSessions => {
-            let archived = app.scoped_archived_sessions(&cx.principal);
-            query_value(cx, Ok(QueryResponse::ArchivedSessions(archived)))
-        }
-        Query::SettledSessions {
-            scope,
-            before,
-            limit,
-        } => {
-            let page = app.settled_sessions(&cx.principal, &scope, before.as_ref(), limit as usize);
-            query_value(cx, Ok(QueryResponse::SettledSessions(page)))
-        }
-        Query::FindSettledSessions { query, limit } => {
-            let page = app.find_settled_sessions(&cx.principal, &query, limit as usize);
-            query_value(cx, Ok(QueryResponse::SettledSessions(page)))
-        }
-        Query::ThreadFamily { session_id } => query_value(
-            cx,
-            app.thread_family(&cx.principal, &session_id)
-                .map(QueryResponse::ThreadFamily)
-                .ok_or_else(|| {
-                    ProtocolError::new(
-                        "thread_not_found",
-                        format!("no thread {session_id} to read"),
-                    )
-                }),
-        ),
-        Query::ControlActivity { limit, filter } => {
-            let activity = app.control_activity(&filter, limit as usize);
-            query_value(cx, Ok(QueryResponse::ControlActivity(activity)))
-        }
-        Query::CollaborationTemplates => {
-            let templates = app.collaboration_templates();
-            query_value(cx, Ok(QueryResponse::CollaborationTemplates(templates)))
-        }
-        Query::NativeMcpServers { profile_id } => {
-            let servers = app.native_mcp_servers(profile_id, cx);
-            cx.spawn_background(async move {
-                servers
-                    .await
-                    .map(QueryResponse::NativeMcpServers)
-                    .map_err(|message| ProtocolError::new("native_mcp_unreadable", message))
-            })
-        }
+    dispatch_queries! {
+        query, cx;
+        SessionHistoryPage { session_id before limit } => app.session_history_page(&session_id, before, limit, policy.line_limit(), cx);
+        ComputerUsePermissions => query_value(cx, Ok(QueryResponse::ComputerUsePermissions(computer_use_mcp::permissions::host_status())));
+        Ping => query_value(cx, Ok(QueryResponse::Pong));
+        ListActiveWorkspace { session_id } => app.list_workspace(&session_id, cx);
+        ScanExternalHistory => { let task = app.scan_external_history(cx); cx.spawn_background(async move { Ok(QueryResponse::ExternalHistory(task.await)) }) };
+        GenerateCommitMessage { session_id included } => { let task = app.generate_commit_message(&session_id, included, cx); cx.spawn_background(async move { task.await.map(QueryResponse::CommitMessage).map_err(|message| ProtocolError::new("commit_message_failed", message)) }) };
+        LoadGitDiff { cwd scope base ignore_whitespace } => { let task = cx.unblock(move || tcode_services::git::load_git_diff(&cwd, scope, base.as_deref(), ignore_whitespace)); cx.spawn_background(async move { Ok(QueryResponse::GitDiff(task.await)) }) };
+        BrowseIconImages { directory } => unblock_io(cx, move || tcode_services::project_icons::browse(&directory), std::convert::identity);
+        BrowseDirectories { path } => { let directories = app.user_directories().clone(); unblock_io(cx, move || directories.browse_directories(&path), QueryResponse::Directories) };
+        ReadIconImage { path } => unblock_io(cx, move || tcode_services::project_icons::thumbnail(&path), QueryResponse::FileBytes);
+        ReadImagePreview { path pixels cover } => app.image_preview(path, pixels, cover, cx);
+        ReadProjectIcon { project_id pixels } => { let project = app.projects.iter().find(|p| p.id == project_id).cloned(); unblock_io(cx, move || { let project = project.ok_or_else(|| std::io::Error::other("unknown project"))?; tcode_services::project_icons::read_project_icon(&project, pixels) }, QueryResponse::FileBytes) };
+        ReadFilePreview { path } => { let limit = policy.read_limit(Some(tcode_services::git::MAX_FILE_TEXT_BYTES)).unwrap(); unblock_io(cx, move || tcode_services::user_files::read_bounded(&path, limit), QueryResponse::FileBytes) };
+        ReadFileBytes { path max_bytes } => { let max_bytes = policy.read_limit(max_bytes); let task = cx.unblock(move || match max_bytes { Some(limit) => tcode_services::user_files::read_bounded(&path, limit), None => std::fs::read(path) }); cx.spawn_background(async move { task.await.map(QueryResponse::FileBytes).map_err(|error| if error.kind() == std::io::ErrorKind::FileTooLarge { ProtocolError::new("file_too_large", error.to_string()) } else { io_protocol_error(error) }) }) };
+        SaveAttachment { dir bytes ext } => { if bytes.len() as u64 > tcode_core::attachments::MAX_BYTES || !app.accepts_attachment(&dir, &ext) { return query_value(cx, Err(ProtocolError::new("invalid_attachment", "attachment too large or outside the host's attachments directory"))); } unblock_io(cx, move || AppState::save_attachment_to_dir(&dir, &bytes, &ext), QueryResponse::SavedAttachment) };
+        RemoveUserFile { path } => unblock_io(cx, move || std::fs::remove_file(&path), |()| QueryResponse::UserFileRemoved);
+        BeginUpload { session_id name size } => { if size > tcode_core::attachments::MAX_UPLOAD_BYTES { return query_value(cx, Err(upload_refused("file too large"))); } else if app.find_meta(&session_id).is_none() { return query_value(cx, Err(upload_refused("unknown thread"))); } let directories = app.user_directories().clone(); let today = cx.clock().today(); unblock_io(cx, move || directories.reserve_upload(&session_id, &name, today), QueryResponse::UploadBegun) };
+        WriteUpload { session_id path offset bytes } => { let end = offset.saturating_add(bytes.len() as u64); if end > tcode_core::attachments::MAX_UPLOAD_BYTES || !app.user_directories().is_upload_of(&session_id, &path) { return query_value(cx, Err(upload_refused("not an open upload"))); } unblock_io(cx, move || tcode_services::user_files::append_upload(&path, offset, &bytes), |_| QueryResponse::UploadWritten) };
+        DiscardUpload { session_id path } => { if !app.user_directories().is_upload_of(&session_id, &path) { return query_value(cx, Err(upload_refused("not an upload"))); } unblock_io(cx, move || tcode_services::user_files::discard_upload(&path), |()| QueryResponse::UploadDiscarded) };
+        RenderThreadExport { session_id format } => app.render_thread_export(&session_id, format, cx);
+        SearchSessionContent { query limit } => { let task = app.search_session_content(query, limit, cx); cx.spawn_background(async move { Ok(QueryResponse::SessionContentHits(task.await)) }) };
+        ReadItemOutput { session_id item_id } => app.item_output(&session_id, item_id, policy.line_limit(), cx);
+        ThreadAnchorTurn { session_id position } => app.thread_anchor_turn(&session_id, position, cx);
+        ThreadTurnMarks { session_id } => app.thread_turn_marks(&session_id, cx);
+        ReadItemImage { session_id item_id image_index max_bytes } => app.item_image(&session_id, item_id, image_index, policy.read_limit(max_bytes), cx);
+        ReadItemImagePreview { session_id item_id image_index width height } => app.item_image_preview(&session_id, item_id, image_index, width, height, cx);
+        PullRequest { session_id key read } => app.read_pull_request(&session_id, key, read, cx);
+        ArchivedSessions => query_value(cx, Ok(QueryResponse::ArchivedSessions(app.scoped_archived_sessions(&cx.principal))));
+        SettledSessions { scope before limit } => query_value(cx, Ok(QueryResponse::SettledSessions(app.settled_sessions(&cx.principal, &scope, before.as_ref(), limit as usize))));
+        FindSettledSessions { query limit } => query_value(cx, Ok(QueryResponse::SettledSessions(app.find_settled_sessions(&cx.principal, &query, limit as usize))));
+        ThreadFamily { session_id } => query_value(cx, app.thread_family(&cx.principal, &session_id).map(QueryResponse::ThreadFamily).ok_or_else(|| ProtocolError::new("thread_not_found", format!("no thread {session_id} to read"))));
+        ControlActivity { limit filter } => query_value(cx, Ok(QueryResponse::ControlActivity(app.control_activity(&filter, limit as usize))));
+        CollaborationTemplates => query_value(cx, Ok(QueryResponse::CollaborationTemplates(app.collaboration_templates())));
+        NativeMcpServers { profile_id } => { let servers = app.native_mcp_servers(profile_id, cx); cx.spawn_background(async move { servers.await.map(QueryResponse::NativeMcpServers).map_err(|message| ProtocolError::new("native_mcp_unreadable", message)) }) };
+        ProjectMovePreview { project_id machine } => { let task = app.project_move_preview(&project_id, &machine, cx); cx.spawn_background(async move { task.await.map(QueryResponse::ProjectMovePreview) }) };
+        MovedThread { thread_id } => query_value(cx, Ok(QueryResponse::MovedThread(app.moved_thread_machine(&thread_id).map(str::to_owned))));
+        ;
+        Query::Hosting { .. } => query_value(cx, Err(ProtocolError::new("unsupported", "this host has no remote hosting controls"))),
         Query::Machine(request) => {
-            let Principal::Machine {
-                machine_id,
-                machine_name,
-            } = cx.principal.clone()
-            else {
-                return query_value(
-                    cx,
-                    Err(ProtocolError::out_of_scope(
-                        "only another machine of the group sends machine requests",
-                    )),
-                );
+            let Principal::Machine { machine_id, machine_name } = cx.principal.clone() else {
+                return query_value(cx, Err(ProtocolError::out_of_scope("only another machine of the group sends machine requests")));
             };
-            let peer = crate::app::machines::MachinePeer {
-                id: machine_id,
-                name: machine_name,
-            };
+            let peer = crate::app::machines::MachinePeer { id: machine_id, name: machine_name };
             let task = app.handle_machine_request(&peer, request, cx);
             cx.spawn_background(async move { task.await.map(QueryResponse::Machine) })
-        }
-        Query::ProjectMovePreview {
-            project_id,
-            machine,
-        } => {
-            let task = app.project_move_preview(&project_id, &machine, cx);
-            cx.spawn_background(async move { task.await.map(QueryResponse::ProjectMovePreview) })
-        }
-        Query::MovedThread { thread_id } => {
-            let machine = app.moved_thread_machine(&thread_id).map(str::to_owned);
-            query_value(cx, Ok(QueryResponse::MovedThread(machine)))
         }
     }
 }

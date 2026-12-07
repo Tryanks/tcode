@@ -66,6 +66,106 @@ fn native_message(error: AgentError) -> String {
     }
 }
 
+pub(crate) fn plugin_command_op(command: &Command) -> Option<(&str, Option<&PathBuf>, PluginOp)> {
+    Some(match command {
+        Command::InstallProviderPlugin {
+            profile_id,
+            entry_id,
+            scope,
+            cwd,
+        } => (
+            profile_id,
+            cwd.as_ref(),
+            PluginOp::Install {
+                id: entry_id.clone(),
+                scope: *scope,
+                accept_command: None,
+            },
+        ),
+        Command::UninstallProviderPlugin {
+            profile_id,
+            entry_id,
+            scope,
+            cwd,
+        } => (
+            profile_id,
+            cwd.as_ref(),
+            PluginOp::Uninstall {
+                id: entry_id.clone(),
+                scope: *scope,
+            },
+        ),
+        Command::SetProviderPluginEnabled {
+            profile_id,
+            entry_id,
+            scope,
+            enabled,
+            cwd,
+        } => (
+            profile_id,
+            cwd.as_ref(),
+            PluginOp::SetEnabled {
+                id: entry_id.clone(),
+                scope: *scope,
+                enabled: *enabled,
+            },
+        ),
+        Command::UpdateProviderPlugin {
+            profile_id,
+            entry_id,
+            scope,
+            cwd,
+        } => (
+            profile_id,
+            cwd.as_ref(),
+            PluginOp::Update {
+                id: entry_id.clone(),
+                scope: *scope,
+                accept_command: None,
+            },
+        ),
+        Command::AddProviderMarketplace {
+            profile_id,
+            source,
+            cwd,
+        } => (
+            profile_id,
+            cwd.as_ref(),
+            PluginOp::AddMarketplace {
+                source: source.trim().to_string(),
+            },
+        ),
+        Command::RemoveProviderMarketplace {
+            profile_id,
+            name,
+            cwd,
+        } => (
+            profile_id,
+            cwd.as_ref(),
+            PluginOp::RemoveMarketplace { name: name.clone() },
+        ),
+        _ => return None,
+    })
+}
+
+fn emit_plugin_failed(
+    cx: &mut HostCx,
+    operation: RuntimeOperationId,
+    profile_id: &str,
+    target: PluginOperationTarget,
+    detail: String,
+) {
+    emit_runtime(
+        cx,
+        RuntimeEvent::Toast(RuntimeToast::PluginOperationFailed {
+            operation,
+            profile_id: profile_id.to_string(),
+            target,
+            detail,
+        }),
+    );
+}
+
 impl AppState {
     fn plugin_launch(&self, profile_id: &str) -> Option<PluginLaunch> {
         let profile = self.settings.resolved_profile(profile_id)?;
@@ -125,6 +225,19 @@ impl AppState {
         self.list_plugins(&key, cx);
     }
 
+    fn find_plugin_challenge(&self, op_id: RuntimeOperationId) -> Option<CatalogKey> {
+        self.plugin_catalogs
+            .iter()
+            .find(|(_, catalog)| {
+                catalog
+                    .operation
+                    .as_ref()
+                    .and_then(|operation| operation.challenge.as_ref())
+                    .is_some_and(|challenge| challenge.op_id == op_id)
+            })
+            .map(|(key, _)| key.clone())
+    }
+
     fn abandon_challenge(profile_id: &str, operation: PluginOperation, cx: &mut HostCx) {
         if !operation.started {
             return;
@@ -133,15 +246,7 @@ impl AppState {
             .challenge
             .and_then(|challenge| challenge.native_text)
             .unwrap_or_default();
-        emit_runtime(
-            cx,
-            RuntimeEvent::Toast(RuntimeToast::PluginOperationFailed {
-                operation: operation.id,
-                profile_id: profile_id.to_string(),
-                target: operation.target,
-                detail,
-            }),
-        );
+        emit_plugin_failed(cx, operation.id, profile_id, operation.target, detail);
     }
 
     fn list_plugins(&mut self, key: &CatalogKey, cx: &mut HostCx) {
@@ -199,35 +304,11 @@ impl AppState {
     }
 
     pub(super) fn validate_plugin_command(&self, command: &Command) -> Result<(), ProtocolError> {
-        let (profile_id, cwd) = match command {
-            Command::RefreshProviderPlugins { profile_id, .. } => (profile_id, None),
-            Command::InstallProviderPlugin {
-                profile_id, cwd, ..
-            }
-            | Command::UninstallProviderPlugin {
-                profile_id, cwd, ..
-            }
-            | Command::SetProviderPluginEnabled {
-                profile_id, cwd, ..
-            }
-            | Command::UpdateProviderPlugin {
-                profile_id, cwd, ..
-            }
-            | Command::AddProviderMarketplace {
-                profile_id, cwd, ..
-            }
-            | Command::RemoveProviderMarketplace {
-                profile_id, cwd, ..
-            } => (profile_id, Some(cwd)),
-            Command::ResolvePluginChallenge { op_id, .. } => {
-                let pending = self.plugin_catalogs.values().any(|catalog| {
-                    catalog
-                        .operation
-                        .as_ref()
-                        .and_then(|operation| operation.challenge.as_ref())
-                        .is_some_and(|challenge| challenge.op_id == *op_id)
-                });
-                return if pending {
+        let (profile_id, op_and_cwd) =
+            if let Command::RefreshProviderPlugins { profile_id, .. } = command {
+                (profile_id.as_str(), None)
+            } else if let Command::ResolvePluginChallenge { op_id, .. } = command {
+                return if self.find_plugin_challenge(*op_id).is_some() {
                     Ok(())
                 } else {
                     Err(error(
@@ -235,9 +316,11 @@ impl AppState {
                         "This confirmation is no longer pending.",
                     ))
                 };
-            }
-            _ => return Ok(()),
-        };
+            } else if let Some((profile_id, cwd, op)) = plugin_command_op(command) {
+                (profile_id, Some((op, cwd)))
+            } else {
+                return Ok(());
+            };
         let Some(launch) = self.plugin_launch(profile_id) else {
             return Err(error(
                 "unknown_profile",
@@ -251,13 +334,13 @@ impl AppState {
                 "This provider's plugins cannot be managed from Tcode.",
             ));
         }
-        let Some(cwd) = cwd else {
+        let Some((op, cwd)) = op_and_cwd else {
             return Ok(());
         };
         let catalog = self
             .plugin_catalogs
-            .get(&CatalogKey::new(profile_id, cwd.as_ref()))
-            .filter(|catalog| catalog.context_cwd == *cwd && catalog.launch == launch)
+            .get(&CatalogKey::new(profile_id, cwd))
+            .filter(|catalog| catalog.context_cwd.as_ref() == cwd && catalog.launch == launch)
             .ok_or_else(|| {
                 error(
                     "plugin_catalog_stale",
@@ -267,7 +350,7 @@ impl AppState {
         if self
             .plugin_catalogs
             .iter()
-            .any(|(key, catalog)| key.profile_id == *profile_id && catalog.operation.is_some())
+            .any(|(key, catalog)| key.profile_id == profile_id && catalog.operation.is_some())
         {
             return Err(error(
                 "plugin_operation_in_flight",
@@ -282,45 +365,38 @@ impl AppState {
                     .iter()
                     .any(|entry| entry.id == entry_id && entry.actions.contains(&action))
         };
-        let available = match command {
-            Command::InstallProviderPlugin {
-                entry_id, scope, ..
-            } if management.source_install => {
-                !entry_id.trim().is_empty() && management.scopes.contains(scope)
+        let available = match &op {
+            PluginOp::Install { id, scope, .. } if management.source_install => {
+                !id.trim().is_empty() && management.scopes.contains(scope)
             }
-            Command::InstallProviderPlugin {
-                entry_id, scope, ..
-            } => offered(entry_id, PluginAction::Install { scope: *scope }),
-            Command::UninstallProviderPlugin {
-                entry_id, scope, ..
-            } => offered(entry_id, PluginAction::Uninstall { scope: *scope }),
-            Command::SetProviderPluginEnabled {
-                entry_id,
-                scope,
-                enabled: true,
-                ..
-            } => offered(entry_id, PluginAction::Enable { scope: *scope }),
-            Command::SetProviderPluginEnabled {
-                entry_id,
-                scope,
-                enabled: false,
-                ..
-            } => offered(entry_id, PluginAction::Disable { scope: *scope }),
-            Command::UpdateProviderPlugin {
-                entry_id, scope, ..
-            } => offered(entry_id, PluginAction::Update { scope: *scope }),
-            Command::AddProviderMarketplace { source, .. } => {
+            PluginOp::Install { id, scope, .. } => {
+                offered(id, PluginAction::Install { scope: *scope })
+            }
+            PluginOp::Uninstall { id, scope } => {
+                offered(id, PluginAction::Uninstall { scope: *scope })
+            }
+            PluginOp::SetEnabled { id, scope, enabled } => offered(
+                id,
+                if *enabled {
+                    PluginAction::Enable { scope: *scope }
+                } else {
+                    PluginAction::Disable { scope: *scope }
+                },
+            ),
+            PluginOp::Update { id, scope, .. } => {
+                offered(id, PluginAction::Update { scope: *scope })
+            }
+            PluginOp::AddMarketplace { source } => {
                 management.marketplaces
-                    && !source.trim().is_empty()
+                    && !source.is_empty()
                     && catalog
                         .listing
                         .marketplace_actions
                         .contains(&MarketplaceAction::Add)
             }
-            Command::RemoveProviderMarketplace { name, .. } => {
+            PluginOp::RemoveMarketplace { name } => {
                 management.marketplaces && removal(&catalog.listing, name).is_some()
             }
-            _ => true,
         };
         if available {
             Ok(())
@@ -602,18 +678,7 @@ impl AppState {
                 "This confirmation is no longer pending.",
             )
         };
-        let key = self
-            .plugin_catalogs
-            .iter()
-            .find(|(_, catalog)| {
-                catalog
-                    .operation
-                    .as_ref()
-                    .and_then(|operation| operation.challenge.as_ref())
-                    .is_some_and(|challenge| challenge.op_id == op_id)
-            })
-            .map(|(key, _)| key.clone())
-            .ok_or_else(unknown)?;
+        let key = self.find_plugin_challenge(op_id).ok_or_else(unknown)?;
         let profile_id = key.profile_id.clone();
         let current = self.plugin_launch(&profile_id);
         let next_challenge_id = self.next_operation_id();

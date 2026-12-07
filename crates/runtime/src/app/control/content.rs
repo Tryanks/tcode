@@ -338,32 +338,40 @@ impl AppState {
         }))
     }
 
+    fn read_indexed_turn_query(
+        &mut self,
+        thread_id: &str,
+        error_code: &'static str,
+        cx: &mut HostCx,
+        map: impl FnOnce(&IndexedLog) -> tcode_protocol::QueryResponse + Send + 'static,
+    ) -> HostTask<Result<tcode_protocol::QueryResponse, tcode_protocol::ProtocolError>> {
+        let logs = self.indexed_logs(&[thread_id], cx);
+        cx.spawn_background(async move {
+            match logs {
+                Logs::Ready(logs) => Ok(map(&logs[0])),
+                Logs::Reading(task) => task.await.map(|logs| map(&logs[0])).map_err(|message| {
+                    tcode_protocol::ProtocolError {
+                        code: error_code.into(),
+                        message,
+                    }
+                }),
+            }
+        })
+    }
+
     pub(crate) fn thread_anchor_turn(
         &mut self,
         thread_id: &str,
         position: u64,
         cx: &mut HostCx,
     ) -> HostTask<Result<tcode_protocol::QueryResponse, tcode_protocol::ProtocolError>> {
-        let turn = move |logs: &[IndexedLog]| {
+        self.read_indexed_turn_query(thread_id, "thread_anchor_unreadable", cx, move |log| {
             tcode_protocol::QueryResponse::ThreadAnchorTurn(
-                logs[0]
-                    .entries()
+                log.entries()
                     .filter(|(at, _)| *at <= position)
                     .max_by_key(|(at, _)| *at)
                     .map(|(_, entry)| entry.turn),
             )
-        };
-        let logs = self.indexed_logs(&[thread_id], cx);
-        cx.spawn_background(async move {
-            match logs {
-                Logs::Ready(logs) => Ok(turn(&logs)),
-                Logs::Reading(task) => task.await.map(|logs| turn(&logs)).map_err(|message| {
-                    tcode_protocol::ProtocolError {
-                        code: "thread_anchor_unreadable".into(),
-                        message,
-                    }
-                }),
-            }
         })
     }
 
@@ -372,22 +380,10 @@ impl AppState {
         thread_id: &str,
         cx: &mut HostCx,
     ) -> HostTask<Result<tcode_protocol::QueryResponse, tcode_protocol::ProtocolError>> {
-        let marks = |logs: &[IndexedLog]| {
+        self.read_indexed_turn_query(thread_id, "thread_turn_marks_unreadable", cx, |log| {
             tcode_protocol::QueryResponse::ThreadTurnMarks(tcode_core::turn_marks::turn_marks(
-                logs[0].timeline(),
+                log.timeline(),
             ))
-        };
-        let logs = self.indexed_logs(&[thread_id], cx);
-        cx.spawn_background(async move {
-            match logs {
-                Logs::Ready(logs) => Ok(marks(&logs)),
-                Logs::Reading(task) => task.await.map(|logs| marks(&logs)).map_err(|message| {
-                    tcode_protocol::ProtocolError {
-                        code: "thread_turn_marks_unreadable".into(),
-                        message,
-                    }
-                }),
-            }
         })
     }
 
