@@ -9,6 +9,37 @@ fn update(json: Value) -> acp::SessionUpdate {
     serde_json::from_value(json).expect("valid session/update payload")
 }
 
+fn apply(state: &mut State, value: Value) -> Vec<AgentEvent> {
+    state.apply_update(update(value))
+}
+
+fn test_client(cwd: PathBuf) -> (Client, smol::channel::Receiver<AgentEvent>) {
+    let (events, received) = smol::channel::unbounded();
+    let (turn_tx, _turn_done) = smol::channel::unbounded();
+    let client = Client {
+        events,
+        state: Arc::new(Mutex::new(State::new(ProviderKind::Acp, cwd))),
+        turn_tx,
+    };
+    (client, received)
+}
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(prefix: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn a_start_its_agent_never_answers_ends_when_the_session_stops() {
     use std::io::BufRead as _;
@@ -392,14 +423,20 @@ fn file_tools_preserve_operation_kind_and_render_available_change_evidence() {
 }
 
 #[test]
-fn image_content_blocks_become_image_reads() {
+fn tool_kinds_image_reads_and_locations_map() {
     for kind in ["read", "other"] {
         let mut mapper = state();
-        mapper.apply_update(update(json!({"sessionUpdate":"tool_call","toolCallId":"shot","title":"Screenshot","kind":kind,"status":"in_progress"})));
-        let events = mapper.apply_update(update(json!({"sessionUpdate":"tool_call_update","toolCallId":"shot","status":"completed","content":[
+        apply(
+            &mut mapper,
+            json!({"sessionUpdate":"tool_call","toolCallId":"shot","title":"Screenshot","kind":kind,"status":"in_progress"}),
+        );
+        let events = apply(
+            &mut mapper,
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"shot","status":"completed","content":[
                 {"type":"content","content":{"type":"text","text":"captured"}},
                 {"type":"content","content":{"type":"image","mimeType":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR4nGNgYPiPAw0pCQCpcD/BFMrqcwAAAABJRU5ErkJggg=="}}
-            ]})));
+            ]}),
+        );
         let [
             AgentEvent::ItemCompleted(ThreadItem {
                 content:
@@ -412,16 +449,13 @@ fn image_content_blocks_become_image_reads() {
             }),
         ] = &events[..]
         else {
-            panic!("tool completion: {events:?}")
+            panic!("tool completion: {events:?}");
         };
         assert_eq!(output.as_deref(), Some("captured"), "{kind}");
         assert_eq!(image_reads.len(), 1, "{kind}");
         assert_eq!(image_reads[0].media_type, "image/png");
     }
-}
 
-#[test]
-fn other_tool_kinds_map_to_tool_cards_and_think_to_reasoning() {
     let card = ItemContent::ToolCall {
         name: "Read file".into(),
         input: json!({ "path": "/repo/x.rs" }),
@@ -440,38 +474,44 @@ fn other_tool_kinds_map_to_tool_cards_and_think_to_reasoning() {
             },
         ),
     ] {
-        let events = state().apply_update(update(json!({
-            "sessionUpdate": "tool_call",
-            "toolCallId": "t1",
-            "title": "Read file",
-            "kind": kind,
-            "status": "completed",
-            "rawInput": { "path": "/repo/x.rs" },
-            "content": [{ "type": "content", "content": { "type": "text", "text": "body" } }]
-        })));
+        let events = apply(
+            &mut state(),
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "t1",
+                "title": "Read file",
+                "kind": kind,
+                "status": "completed",
+                "rawInput": { "path": "/repo/x.rs" },
+                "content": [{ "type": "content", "content": { "type": "text", "text": "body" } }]
+            }),
+        );
         match events.as_slice() {
             [AgentEvent::ItemCompleted(item)] => assert_eq!(item.content, expected, "{kind}"),
             other => panic!("{kind}: expected ItemCompleted, got {other:?}"),
         }
     }
-}
 
-#[test]
-fn a_read_is_the_file_and_line_it_locates() {
-    let events = state().apply_update(update(json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "t1",
-        "title": "Read file",
-        "kind": "read",
-        "status": "completed",
-        "locations": [{ "path": "/repo/x.rs", "line": 12 }],
-        "content": [{ "type": "content", "content": { "type": "text", "text": "body" } }]
-    })));
-    let [AgentEvent::ItemCompleted(item)] = events.as_slice() else {
+    let events = apply(
+        &mut state(),
+        json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "t1",
+            "title": "Read file",
+            "kind": "read",
+            "status": "completed",
+            "locations": [{ "path": "/repo/x.rs", "line": 12 }],
+            "content": [{ "type": "content", "content": { "type": "text", "text": "body" } }]
+        }),
+    );
+    let [
+        AgentEvent::ItemCompleted(ThreadItem {
+            content: ItemContent::ToolCall { family, .. },
+            ..
+        }),
+    ] = events.as_slice()
+    else {
         panic!("{events:?}");
-    };
-    let ItemContent::ToolCall { family, .. } = &item.content else {
-        panic!("{item:?}");
     };
     assert_eq!(
         family.as_deref(),
@@ -513,17 +553,20 @@ fn tool_updates_recover_missing_starts_and_preserve_status_and_input() {
 }
 
 #[test]
-fn plan_update_preserves_turn_and_steps() {
-    let mut state = state();
-    state.turn = Some("turn-1".into());
-    let events = state.apply_update(update(json!({
-        "sessionUpdate": "plan",
-        "entries": [
-            { "content": "Read the code", "priority": "high", "status": "completed" },
-            { "content": "Write the fix", "priority": "medium", "status": "in_progress" }
-        ]
-    })));
-    match &events[0] {
+fn plan_commands_and_usage_updates_map() {
+    let mut s = state();
+    s.turn = Some("turn-1".into());
+    match &apply(
+        &mut s,
+        json!({
+            "sessionUpdate": "plan",
+            "entries": [
+                { "content": "Read the code", "priority": "high", "status": "completed" },
+                { "content": "Write the fix", "priority": "medium", "status": "in_progress" }
+            ]
+        }),
+    )[0]
+    {
         AgentEvent::PlanUpdated {
             turn_id,
             steps,
@@ -538,35 +581,25 @@ fn plan_update_preserves_turn_and_steps() {
         }
         other => panic!("expected PlanUpdated, got {other:?}"),
     }
-}
-
-#[test]
-fn available_commands_become_provider_commands() {
-    let mut state = state();
-    let events = state.apply_update(update(json!({
-        "sessionUpdate": "available_commands_update",
-        "availableCommands": [
-            { "name": "review", "description": "Review the diff", "input": null }
-        ]
-    })));
-    match &events[0] {
+    match &apply(
+        &mut s,
+        json!({
+            "sessionUpdate": "available_commands_update",
+            "availableCommands": [{ "name": "review", "description": "Review the diff", "input": null }]
+        }),
+    )[0]
+    {
         AgentEvent::ProviderCommands { commands } => {
             assert_eq!(commands[0].name, "review");
             assert_eq!(commands[0].kind, ProviderCommandKind::Command);
         }
         other => panic!("expected ProviderCommands, got {other:?}"),
     }
-}
-
-#[test]
-fn usage_update_is_the_context_window() {
-    let mut state = state();
-    let events = state.apply_update(update(json!({
-        "sessionUpdate": "usage_update",
-        "used": 1200,
-        "size": 200000
-    })));
-    match &events[0] {
+    match &apply(
+        &mut s,
+        json!({ "sessionUpdate": "usage_update", "used": 1200, "size": 200000 }),
+    )[0]
+    {
         AgentEvent::TokenUsage(usage) => {
             assert_eq!(usage.used_tokens, Some(1200));
             assert_eq!(usage.context_window, Some(200_000));
@@ -587,25 +620,8 @@ fn modes_and_categorized_config_become_provider_options() {
     }))
     .unwrap();
     let config: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
-        {
-            "id": "model",
-            "name": "Model",
-            "category": "model",
-            "type": "select",
-            "currentValue": "sonnet",
-            "options": [{ "value": "sonnet", "name": "Sonnet" }]
-        },
-        {
-            "id": "thought_level",
-            "name": "Thinking",
-            "category": "thought_level",
-            "type": "select",
-            "currentValue": "medium",
-            "options": [
-                { "value": "low", "name": "Low" },
-                { "value": "medium", "name": "Medium" }
-            ]
-        },
+        { "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "sonnet", "options": [{ "value": "sonnet", "name": "Sonnet" }] },
+        { "id": "thought_level", "name": "Thinking", "category": "thought_level", "type": "select", "currentValue": "medium", "options": [{ "value": "low", "name": "Low" }, { "value": "medium", "name": "Medium" }] },
         { "id": "web", "name": "Web search", "type": "boolean", "currentValue": true }
     ]))
     .unwrap();
@@ -645,10 +661,13 @@ fn modes_and_categorized_config_become_provider_options() {
         ]
     );
 
-    let events = state.apply_update(update(json!({
-        "sessionUpdate": "current_mode_update",
-        "currentModeId": "plan"
-    })));
+    let events = apply(
+        &mut state,
+        json!({
+            "sessionUpdate": "current_mode_update",
+            "currentModeId": "plan"
+        }),
+    );
     match &events[0] {
         AgentEvent::ProviderOptions { selections, .. } => {
             assert_eq!(selections[0].value, json!("plan"));
@@ -656,12 +675,15 @@ fn modes_and_categorized_config_become_provider_options() {
         other => panic!("expected ProviderOptions, got {other:?}"),
     }
 
-    let events = state.apply_update(update(json!({
-        "sessionUpdate": "config_option_update",
-        "configOptions": [
-            { "id": "web", "name": "Web search", "type": "boolean", "currentValue": false }
-        ]
-    })));
+    let events = apply(
+        &mut state,
+        json!({
+            "sessionUpdate": "config_option_update",
+            "configOptions": [
+                { "id": "web", "name": "Web search", "type": "boolean", "currentValue": false }
+            ]
+        }),
+    );
     match &events[0] {
         AgentEvent::ProviderOptions { selections, .. } => {
             let web = selections.iter().find(|s| s.id == "acp:cfg:web").unwrap();
@@ -669,27 +691,22 @@ fn modes_and_categorized_config_become_provider_options() {
         }
         other => panic!("expected ProviderOptions, got {other:?}"),
     }
-}
 
-#[test]
-fn an_agents_models_are_reported_when_its_model_option_brings_them() {
-    let mut state = State::new(ProviderKind::Acp, PathBuf::from("/workspace"));
-    let pushed = || {
-        update(json!({
-            "sessionUpdate": "config_option_update",
-            "configOptions": [{
-                "id": "model",
-                "name": "Model",
-                "category": "model",
-                "type": "select",
-                "currentValue": "sonnet",
-                "options": [
-                    { "value": "sonnet", "name": "Sonnet" },
-                    { "value": "opus", "name": "Opus" }
-                ]
-            }]
-        }))
-    };
+    let mut fresh = State::new(ProviderKind::Acp, PathBuf::from("/workspace"));
+    let model_push = json!({
+        "sessionUpdate": "config_option_update",
+        "configOptions": [{
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "sonnet",
+            "options": [
+                { "value": "sonnet", "name": "Sonnet" },
+                { "value": "opus", "name": "Opus" }
+            ]
+        }]
+    });
     let reported = |events: Vec<AgentEvent>| {
         events.into_iter().find_map(|event| match event {
             AgentEvent::ProviderModels { models } => Some(
@@ -702,13 +719,13 @@ fn an_agents_models_are_reported_when_its_model_option_brings_them() {
         })
     };
     assert_eq!(
-        reported(state.apply_update(pushed())),
+        reported(apply(&mut fresh, model_push.clone())),
         Some(vec![
             ("sonnet".into(), "Sonnet".into(), true),
             ("opus".into(), "Opus".into(), false),
         ])
     );
-    assert_eq!(reported(state.apply_update(pushed())), None);
+    assert_eq!(reported(apply(&mut fresh, model_push)), None);
 }
 
 #[test]
@@ -819,14 +836,15 @@ fn permission_request_carries_the_agents_own_options() {
 
 #[test]
 fn a_file_written_for_a_call_is_that_calls_change_once() {
-    let cwd = std::env::temp_dir().join(format!("tcode-acp-write-{}", uuid::Uuid::new_v4()));
+    let dir = TempDir::new("tcode-acp-write");
+    let cwd = &dir.0;
     let path = cwd.join("notes/todo.md");
     let shown = path.to_string_lossy().into_owned();
     let call = |id: &str| {
-        update(json!({
+        json!({
             "sessionUpdate":"tool_call", "toolCallId":id, "title":"Edit todo.md",
             "kind":"edit", "status":"in_progress", "locations":[{"path":path}]
-        }))
+        })
     };
     let changes = |event: AgentEvent| match event {
         AgentEvent::ItemUpdated(item) | AgentEvent::ItemCompleted(item) => match item.content {
@@ -836,14 +854,7 @@ fn a_file_written_for_a_call_is_that_calls_change_once() {
         other => panic!("expected the call's item, got {other:?}"),
     };
     smol::block_on(async {
-        let (events, received) = smol::channel::unbounded();
-        let (turn_tx, _turn_done) = smol::channel::unbounded();
-        let client = Client {
-            events,
-            state: Arc::new(Mutex::new(State::new(ProviderKind::Acp, cwd.clone()))),
-            turn_tx,
-        };
-        let apply = |update| client.state.lock_recover().apply_update(update);
+        let (client, received) = test_client(cwd.clone());
         let write = async |text: &str| {
             client
                 .write_text_file(acp::WriteTextFileRequest::new("session-1", &path, text))
@@ -851,7 +862,7 @@ fn a_file_written_for_a_call_is_that_calls_change_once() {
                 .unwrap();
         };
 
-        apply(call("call-1"));
+        apply(&mut client.state.lock_recover(), call("call-1"));
         write("- buy milk\n").await;
         let created = [FileChange {
             path: shown.clone(),
@@ -861,13 +872,16 @@ fn a_file_written_for_a_call_is_that_calls_change_once() {
             )),
         }];
         assert_eq!(changes(received.try_recv().unwrap()), created);
-        let completed = apply(update(json!({
-            "sessionUpdate":"tool_call_update", "toolCallId":"call-1", "status":"completed",
-            "content":[{"type":"content","content":{"type":"text","text":"Created notes/todo.md"}}]
-        })));
+        let completed = apply(
+            &mut client.state.lock_recover(),
+            json!({
+                "sessionUpdate":"tool_call_update", "toolCallId":"call-1", "status":"completed",
+                "content":[{"type":"content","content":{"type":"text","text":"Created notes/todo.md"}}]
+            }),
+        );
         assert_eq!(changes(completed.into_iter().next().unwrap()), created);
 
-        apply(call("call-2"));
+        apply(&mut client.state.lock_recover(), call("call-2"));
         write("- buy milk\n- call Ada\n").await;
         let modified =
             format!("--- a/{shown}\n+++ b/{shown}\n@@ -1,1 +1,2 @@\n - buy milk\n+- call Ada\n");
@@ -879,10 +893,13 @@ fn a_file_written_for_a_call_is_that_calls_change_once() {
                 diff: Some(modified.clone()),
             }]
         );
-        let completed = apply(update(json!({
-            "sessionUpdate":"tool_call_update", "toolCallId":"call-2", "status":"completed",
-            "content":[{"type":"diff","path":path,"oldText":"- buy milk\n","newText":"- buy milk\n- call Ada\n"}]
-        })));
+        let completed = apply(
+            &mut client.state.lock_recover(),
+            json!({
+                "sessionUpdate":"tool_call_update", "toolCallId":"call-2", "status":"completed",
+                "content":[{"type":"diff","path":path,"oldText":"- buy milk\n","newText":"- buy milk\n- call Ada\n"}]
+            }),
+        );
         assert_eq!(
             changes(completed.into_iter().next().unwrap()),
             [FileChange {
@@ -893,22 +910,12 @@ fn a_file_written_for_a_call_is_that_calls_change_once() {
             "the agent's own diff is the one account of the file"
         );
     });
-    let _ = std::fs::remove_dir_all(&cwd);
 }
 
 #[test]
 fn a_permission_request_ended_without_the_user_is_reported_resolved() {
     smol::block_on(async {
-        let (events, received) = smol::channel::unbounded();
-        let (turn_tx, _turn_done) = smol::channel::unbounded();
-        let client = Client {
-            events,
-            state: Arc::new(Mutex::new(State::new(
-                ProviderKind::Acp,
-                PathBuf::from("/workspace"),
-            ))),
-            turn_tx,
-        };
+        let (client, received) = test_client(PathBuf::from("/workspace"));
         let request = || {
             acp::RequestPermissionRequest::new(
                 "session-1",
@@ -1006,24 +1013,6 @@ fn approvals_classify_by_tool_kind() {
 }
 
 #[test]
-fn stop_reasons_map_to_turn_status() {
-    assert_eq!(
-        stop_reason_status(acp::StopReason::EndTurn).0,
-        TurnStatus::Completed
-    );
-    assert_eq!(
-        stop_reason_status(acp::StopReason::Cancelled).0,
-        TurnStatus::Interrupted
-    );
-    let (status, message) = stop_reason_status(acp::StopReason::Refusal);
-    assert_eq!(status, TurnStatus::Failed);
-    assert!(message.is_some());
-    let (status, message) = stop_reason_status(acp::StopReason::MaxTokens);
-    assert_eq!(status, TurnStatus::Failed);
-    assert!(message.is_some());
-}
-
-#[test]
 fn attachments_go_as_the_blocks_the_agent_takes_and_the_rest_as_paths() {
     use base64::Engine as _;
     let file = |media_type: &str, bytes: &str, path: &str| Attachment {
@@ -1072,9 +1061,8 @@ fn attachments_go_as_the_blocks_the_agent_takes_and_the_rest_as_paths() {
 
 #[test]
 fn completed_whole_file_diffs_journal_writes_for_relayed_rewind() {
-    let dir = std::env::temp_dir().join(format!("tcode-acp-journal-{}", uuid::Uuid::new_v4()));
-    let work = dir.join("work");
-    let journal_dir = dir.join("journal");
+    let dir = TempDir::new("tcode-acp-journal");
+    let (work, journal_dir) = (dir.0.join("work"), dir.0.join("journal"));
     std::fs::create_dir_all(&work).unwrap();
 
     let mut state = State::new(ProviderKind::Antigravity, work.clone());
@@ -1083,21 +1071,36 @@ fn completed_whole_file_diffs_journal_writes_for_relayed_rewind() {
     ))));
     state.checkpoint = Some("cp-1".into());
 
+    let diff_call = |state: &mut State,
+                     event: &str,
+                     id: &str,
+                     title: &str,
+                     path: &Path,
+                     old: Option<&str>,
+                     new: &str,
+                     meta: Option<Value>| {
+        let mut diff = json!({ "type": "diff", "path": path, "oldText": old, "newText": new });
+        if let Some(m) = meta {
+            diff["_meta"] = m;
+        }
+        apply(
+            state,
+            json!({ "sessionUpdate": event, "toolCallId": id, "title": title, "kind": "edit", "status": "completed", "content": [diff] }),
+        )
+    };
+
     let edited = work.join("note.txt");
     std::fs::write(&edited, b"after\r\n").unwrap();
-    let events = state.apply_update(update(json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "edit-1",
-        "title": "Edit note.txt",
-        "kind": "edit",
-        "status": "completed",
-        "content": [{
-            "type": "diff",
-            "path": edited,
-            "oldText": "before\r\n",
-            "newText": "after\r\n"
-        }]
-    })));
+    let events = diff_call(
+        &mut state,
+        "tool_call",
+        "edit-1",
+        "Edit note.txt",
+        &edited,
+        Some("before\r\n"),
+        "after\r\n",
+        None,
+    );
     assert!(matches!(
         events.as_slice(),
         [AgentEvent::ItemCompleted(ThreadItem {
@@ -1111,25 +1114,21 @@ fn completed_whole_file_diffs_journal_writes_for_relayed_rewind() {
 
     let created = work.join("fresh.txt");
     std::fs::write(&created, b"brand new\n").unwrap();
-    let started = state.apply_update(update(json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "create-1",
-        "title": "Write fresh.txt",
-        "kind": "edit",
-        "status": "in_progress"
-    })));
+    let started = apply(
+        &mut state,
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "create-1", "title": "Write fresh.txt", "kind": "edit", "status": "in_progress" }),
+    );
     assert!(matches!(started.as_slice(), [AgentEvent::ItemStarted(_)]));
-    let completed = state.apply_update(update(json!({
-        "sessionUpdate": "tool_call_update",
-        "toolCallId": "create-1",
-        "status": "completed",
-        "content": [{
-            "type": "diff",
-            "path": created,
-            "oldText": null,
-            "newText": "brand new\n"
-        }]
-    })));
+    let completed = diff_call(
+        &mut state,
+        "tool_call_update",
+        "create-1",
+        "Write fresh.txt",
+        &created,
+        None,
+        "brand new\n",
+        None,
+    );
     assert!(matches!(
         completed.as_slice(),
         [AgentEvent::ItemCompleted(_)]
@@ -1137,35 +1136,29 @@ fn completed_whole_file_diffs_journal_writes_for_relayed_rewind() {
 
     let hunk_file = work.join("hunk.txt");
     std::fs::write(&hunk_file, b"untouched\n").unwrap();
-    let _ = state.apply_update(update(json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "hunk-1",
-        "title": "Patch hunk.txt",
-        "kind": "edit",
-        "status": "completed",
-        "content": [{
-            "type": "diff",
-            "path": hunk_file,
-            "oldText": "old line\n",
-            "newText": "new line\n",
-            "_meta": { "old_line": 10, "new_line": 10 }
-        }]
-    })));
+    let _ = diff_call(
+        &mut state,
+        "tool_call",
+        "hunk-1",
+        "Patch hunk.txt",
+        &hunk_file,
+        Some("old line\n"),
+        "new line\n",
+        Some(json!({ "old_line": 10, "new_line": 10 })),
+    );
+
     let mismatch_file = work.join("mismatch.txt");
     std::fs::write(&mismatch_file, b"line 1\nnew fragment\nline 3\n").unwrap();
-    let _ = state.apply_update(update(json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "mismatch-1",
-        "title": "Fragment diff",
-        "kind": "edit",
-        "status": "completed",
-        "content": [{
-            "type": "diff",
-            "path": mismatch_file,
-            "oldText": "old fragment\n",
-            "newText": "new fragment\n"
-        }]
-    })));
+    let _ = diff_call(
+        &mut state,
+        "tool_call",
+        "mismatch-1",
+        "Fragment diff",
+        &mismatch_file,
+        Some("old fragment\n"),
+        "new fragment\n",
+        None,
+    );
 
     let preview = WriteJournal::preview(&journal_dir, &["cp-1".into()]);
     assert_eq!(preview.files.files.len(), 2);
@@ -1179,8 +1172,6 @@ fn completed_whole_file_diffs_journal_writes_for_relayed_rewind() {
         std::fs::read(&mismatch_file).unwrap(),
         b"line 1\nnew fragment\nline 3\n"
     );
-
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

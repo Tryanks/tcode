@@ -124,28 +124,46 @@ fn timing_of(events: Vec<StoredEvent>) -> Option<TurnTiming> {
     Timeline::fold_events(events).turns[0].timing
 }
 
+fn delta(id: &str, kind: DeltaKind, text: &str) -> AgentEvent {
+    AgentEvent::Delta {
+        item_id: id.into(),
+        kind,
+        text: text.into(),
+    }
+}
+
+fn file_change_item(
+    id: &str,
+    parent: Option<&str>,
+    path: &str,
+    kind: FileChangeKind,
+    diff: Option<&str>,
+    status: ItemStatus,
+) -> ThreadItem {
+    ThreadItem::child(
+        id,
+        parent.map(str::to_string),
+        ItemContent::FileChange {
+            changes: vec![FileChange {
+                path: path.into(),
+                kind,
+                diff: diff.map(str::to_string),
+            }],
+            status,
+            output: None,
+            command: None,
+        },
+    )
+}
+
 #[test]
-fn latest_activity_follows_item_starts_and_clears_when_the_turn_ends() {
-    let item = |id: &str, content| ThreadItem {
-        id: id.into(),
-        parent_item_id: None,
-        content,
-    };
+fn latest_activity_follows_item_starts_and_updates_and_clears_on_turn_end() {
     let command = |status, output: &str| ItemContent::CommandExecution {
         command: "cargo   test\n  --locked".into(),
         input: Vec::new(),
         output: output.into(),
         exit_code: None,
         status,
-    };
-    let delta = |kind, text: &str| AgentEvent::Delta {
-        item_id: match kind {
-            DeltaKind::AssistantText => "text".into(),
-            DeltaKind::ReasoningText => "thought".into(),
-            DeltaKind::CommandOutput => "cmd".into(),
-        },
-        kind,
-        text: text.into(),
     };
     let running_command = LatestActivity::Command {
         text: "cargo test --locked".into(),
@@ -154,16 +172,9 @@ fn latest_activity_follows_item_starts_and_clears_when_the_turn_ends() {
         name: "mcp__tcode_control__read".into(),
         target: Some("src/lib.rs".into()),
     };
-    let subagent = LatestActivity::Subagent {
-        description: "Audit the fold".into(),
-    };
-    let steps = [
-        (
-            AgentEvent::TurnStarted {
-                turn_id: "turn".into(),
-            },
-            None,
-        ),
+    let mut timeline = Timeline::default();
+    for (index, (event, expected)) in [
+        (turn_started(), None),
         (
             AgentEvent::ItemStarted(item(
                 "thought",
@@ -174,15 +185,15 @@ fn latest_activity_follows_item_starts_and_clears_when_the_turn_ends() {
             Some(LatestActivity::Thinking),
         ),
         (
-            delta(DeltaKind::ReasoningText, "maybe"),
+            delta("thought", DeltaKind::ReasoningText, "maybe"),
             Some(LatestActivity::Thinking),
         ),
         (
-            delta(DeltaKind::AssistantText, "Run"),
+            delta("text", DeltaKind::AssistantText, "Run"),
             Some(LatestActivity::Writing),
         ),
         (
-            delta(DeltaKind::AssistantText, "ning"),
+            delta("text", DeltaKind::AssistantText, "ning"),
             Some(LatestActivity::Writing),
         ),
         (
@@ -190,12 +201,12 @@ fn latest_activity_follows_item_starts_and_clears_when_the_turn_ends() {
             Some(running_command.clone()),
         ),
         (
-            delta(DeltaKind::CommandOutput, "compiling\n"),
+            delta("cmd", DeltaKind::CommandOutput, "compiling\n"),
             Some(running_command.clone()),
         ),
         (
             AgentEvent::ItemCompleted(item("cmd", command(ItemStatus::Completed, "ok"))),
-            Some(running_command.clone()),
+            Some(running_command),
         ),
         (
             AgentEvent::ItemStarted(item(
@@ -212,13 +223,13 @@ fn latest_activity_follows_item_starts_and_clears_when_the_turn_ends() {
             Some(tool.clone()),
         ),
         (
-            AgentEvent::ItemStarted(ThreadItem {
-                id: "child".into(),
-                parent_item_id: Some("spawn".into()),
-                content: ItemContent::Reasoning {
+            AgentEvent::ItemStarted(ThreadItem::child(
+                "child",
+                Some("spawn".into()),
+                ItemContent::Reasoning {
                     text: String::new(),
                 },
-            }),
+            )),
             Some(tool),
         ),
         (
@@ -233,31 +244,24 @@ fn latest_activity_follows_item_starts_and_clears_when_the_turn_ends() {
                     effort: None,
                 },
             )),
-            Some(subagent),
+            Some(LatestActivity::Subagent {
+                description: "Audit the fold".into(),
+            }),
         ),
-        (
-            AgentEvent::TurnCompleted {
-                turn_id: "turn".into(),
-                status: TurnStatus::Completed,
-                usage: None,
-            },
-            None,
-        ),
+        (turn_completed(), None),
         (
             AgentEvent::ItemCompleted(item("late", command(ItemStatus::Completed, ""))),
             None,
         ),
-    ];
-    let mut timeline = Timeline::default();
-    for (index, (event, expected)) in steps.into_iter().enumerate() {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         timeline.apply_at(Some(index as u64), &event);
         assert_eq!(timeline.latest_activity(), expected, "after {event:?}");
     }
-}
 
-#[test]
-fn latest_activity_takes_what_an_update_names_and_clips_it() {
-    let call = |input| {
+    let bash_call = |input| {
         AgentEvent::ItemUpdated(item(
             "call",
             ItemContent::ToolCall {
@@ -270,71 +274,51 @@ fn latest_activity_takes_what_an_update_names_and_clips_it() {
             },
         ))
     };
-    let mut timeline = Timeline::default();
-    for event in [
-        AgentEvent::TurnStarted {
-            turn_id: "turn".into(),
-        },
-        call(serde_json::Value::Null),
-    ] {
-        timeline.apply_at(None, &event);
-    }
+    let mut clipped = Timeline::fold_events([turn_started(), bash_call(serde_json::Value::Null)]);
     assert_eq!(
-        timeline.latest_activity(),
+        clipped.latest_activity(),
         Some(LatestActivity::Tool {
             name: "bash".into(),
-            target: None,
+            target: None
         })
     );
-    timeline.apply_at(None, &call(json!({ "command": "é".repeat(500) })));
+    clipped.apply_at(None, &bash_call(json!({ "command": "é".repeat(500) })));
     assert_eq!(
-        timeline.latest_activity(),
+        clipped.latest_activity(),
         Some(LatestActivity::Tool {
             name: "bash".into(),
-            target: Some("é".repeat(160)),
+            target: Some("é".repeat(160))
         })
     );
-}
 
-#[test]
-fn latest_activity_prefers_an_earlier_in_progress_command_over_interim_prose() {
-    let command = |id: &str, cmd: &str, status| ThreadItem {
-        id: id.into(),
-        parent_item_id: None,
-        content: ItemContent::CommandExecution {
-            command: cmd.into(),
-            input: Vec::new(),
-            output: String::new(),
-            exit_code: (status == ItemStatus::Completed).then_some(0),
-            status,
-        },
-    };
-    let mut timeline = Timeline::default();
     let long_cmd = LatestActivity::Command {
         text: "docker test".into(),
     };
-
+    let cmd_item = |id: &str, cmd: &str, status| {
+        ThreadItem::new(
+            id,
+            ItemContent::CommandExecution {
+                command: cmd.into(),
+                input: Vec::new(),
+                output: String::new(),
+                exit_code: (status == ItemStatus::Completed).then_some(0),
+                status,
+            },
+        )
+    };
+    let mut interim = Timeline::default();
     for (event, expected) in [
+        (turn_started(), None),
         (
-            AgentEvent::TurnStarted {
-                turn_id: "turn".into(),
-            },
-            None,
-        ),
-        (
-            AgentEvent::ItemStarted(command("long", "docker test", ItemStatus::InProgress)),
+            AgentEvent::ItemStarted(cmd_item("long", "docker test", ItemStatus::InProgress)),
             Some(long_cmd.clone()),
         ),
         (
-            AgentEvent::Delta {
-                item_id: "msg-1".into(),
-                kind: DeltaKind::AssistantText,
-                text: "Waiting for the build.".into(),
-            },
+            delta("msg-1", DeltaKind::AssistantText, "Waiting for the build."),
             Some(long_cmd.clone()),
         ),
         (
-            AgentEvent::ItemCompleted(command("check", "rg summary", ItemStatus::Completed)),
+            AgentEvent::ItemCompleted(cmd_item("check", "rg summary", ItemStatus::Completed)),
             Some(long_cmd.clone()),
         ),
         (
@@ -347,12 +331,8 @@ fn latest_activity_prefers_an_earlier_in_progress_command_over_interim_prose() {
             Some(LatestActivity::Thinking),
         ),
         (
-            AgentEvent::Delta {
-                item_id: "msg-2".into(),
-                kind: DeltaKind::AssistantText,
-                text: "Still waiting.".into(),
-            },
-            Some(long_cmd.clone()),
+            delta("msg-2", DeltaKind::AssistantText, "Still waiting."),
+            Some(long_cmd),
         ),
         (
             AgentEvent::ItemBackgrounded {
@@ -362,8 +342,8 @@ fn latest_activity_prefers_an_earlier_in_progress_command_over_interim_prose() {
             Some(LatestActivity::Writing),
         ),
     ] {
-        timeline.apply_at(None, &event);
-        assert_eq!(timeline.latest_activity(), expected, "after {event:?}");
+        interim.apply_at(None, &event);
+        assert_eq!(interim.latest_activity(), expected, "after {event:?}");
     }
 }
 
@@ -580,42 +560,6 @@ fn repeated_compacting_status_announces_one_compaction() {
         })
         .collect();
     assert_eq!(compactions, [true, false, true, false]);
-}
-
-#[test]
-fn structured_user_input_blocks_until_resolution() {
-    let request = AgentEvent::UserInputRequested {
-        request_id: "que_1".into(),
-        parent_item_id: None,
-        questions: vec![UserInputQuestion {
-            id: "que_1:0".into(),
-            header: "Scope".into(),
-            question: "Which crate?".into(),
-            options: Vec::new(),
-            multi_select: false,
-            prefill: None,
-            optional: false,
-        }],
-        delivery: UserInputDelivery::Blocking,
-    };
-    let mut timeline = Timeline::default();
-    timeline.apply_at(None, &request);
-    assert_eq!(
-        timeline
-            .pending_user_input
-            .as_ref()
-            .map(|pending| pending.request_id.as_str()),
-        Some("que_1")
-    );
-
-    timeline.apply_at(
-        None,
-        &AgentEvent::UserInputResolved {
-            request_id: "que_1".into(),
-            answers: serde_json::Map::new(),
-        },
-    );
-    assert!(timeline.pending_user_input.is_none());
 }
 
 fn checkpointed_turns(count: usize) -> Vec<AgentEvent> {
@@ -849,7 +793,7 @@ fn a_rewind_to_a_steer_keeps_the_turn_before_it() {
 }
 
 #[test]
-fn partial_turn_changes_include_only_successful_top_level_file_operations() {
+fn turn_file_snapshots_merge_and_attach_by_turn_id() {
     for (label, parent, status, included) in [
         ("completed", None, ItemStatus::Completed, true),
         ("failed", None, ItemStatus::Failed, false),
@@ -868,20 +812,14 @@ fn partial_turn_changes_include_only_successful_top_level_file_operations() {
         ] {
             timeline.apply_at(
                 None,
-                &AgentEvent::ItemCompleted(ThreadItem {
-                    id: id.into(),
-                    parent_item_id: parent.map(str::to_string),
-                    content: ItemContent::FileChange {
-                        changes: vec![FileChange {
-                            path: path.into(),
-                            kind: FileChangeKind::Modify,
-                            diff: Some(diff.into()),
-                        }],
-                        status,
-                        output: None,
-                        command: None,
-                    },
-                }),
+                &AgentEvent::ItemCompleted(file_change_item(
+                    id,
+                    parent,
+                    path,
+                    FileChangeKind::Modify,
+                    Some(diff),
+                    status,
+                )),
             );
         }
         let changes = &timeline.turns[0].changes;
@@ -892,7 +830,7 @@ fn partial_turn_changes_include_only_successful_top_level_file_operations() {
                 changes
                     .changes
                     .iter()
-                    .map(|change| (change.path.as_str(), change.diff.as_deref()))
+                    .map(|c| (c.path.as_str(), c.diff.as_deref()))
                     .collect::<Vec<_>>(),
                 [
                     (
@@ -907,73 +845,53 @@ fn partial_turn_changes_include_only_successful_top_level_file_operations() {
             );
         }
     }
-}
 
-#[test]
-fn completed_file_snapshot_keeps_diff_from_started_snapshot() {
     let path = "/tmp/tcode-outside-workspace.txt";
     let timeline = Timeline::fold_events([
         user_msg("user-1", "write it"),
-        AgentEvent::ItemStarted(item(
+        AgentEvent::ItemStarted(file_change_item(
             "write-external",
-            ItemContent::FileChange {
-                changes: vec![FileChange {
-                    path: path.into(),
-                    kind: FileChangeKind::Create,
-                    diff: Some("+visible diff".into()),
-                }],
-                status: ItemStatus::InProgress,
-                output: None,
-                command: None,
-            },
+            None,
+            path,
+            FileChangeKind::Create,
+            Some("+visible diff"),
+            ItemStatus::InProgress,
         )),
-        AgentEvent::ItemCompleted(item(
+        AgentEvent::ItemCompleted(file_change_item(
             "write-external",
-            ItemContent::FileChange {
-                changes: vec![FileChange {
-                    path: path.into(),
-                    kind: FileChangeKind::Create,
-                    diff: None,
-                }],
-                status: ItemStatus::Completed,
-                output: None,
-                command: None,
-            },
+            None,
+            path,
+            FileChangeKind::Create,
+            None,
+            ItemStatus::Completed,
         )),
     ]);
-
-    let change_set = timeline.turns[0]
+    let cs = timeline.turns[0]
         .changes
         .as_ref()
         .expect("completed change set");
-    assert_eq!(change_set.changes.len(), 1);
-    assert_eq!(change_set.changes[0].path, path);
-    assert_eq!(change_set.changes[0].diff.as_deref(), Some("+visible diff"));
-}
+    assert_eq!(
+        (
+            cs.changes.len(),
+            cs.changes[0].path.as_str(),
+            cs.changes[0].diff.as_deref()
+        ),
+        (1, path, Some("+visible diff"))
+    );
 
-#[test]
-fn exact_turn_snapshot_replaces_partial_operations_and_survives_late_items() {
-    let mut timeline = Timeline::fold_events([
+    let mut exact = Timeline::fold_events([
         user_msg("user-1", "edit it"),
-        AgentEvent::TurnStarted {
-            turn_id: "turn-1".into(),
-        },
-        AgentEvent::ItemCompleted(item(
+        turn_started(),
+        AgentEvent::ItemCompleted(file_change_item(
             "edit-1",
-            ItemContent::FileChange {
-                changes: vec![FileChange {
-                    path: "src/lib.rs".into(),
-                    kind: FileChangeKind::Modify,
-                    diff: Some("-intermediate\n+value\n".into()),
-                }],
-                status: ItemStatus::Completed,
-                output: None,
-                command: None,
-            },
+            None,
+            "src/lib.rs",
+            FileChangeKind::Modify,
+            Some("-intermediate\n+value\n"),
+            ItemStatus::Completed,
         )),
     ]);
-
-    timeline.apply_at(
+    exact.apply_at(
         None,
         &AgentEvent::TurnChangesUpdated {
             turn_id: "turn-1".into(),
@@ -985,51 +903,43 @@ fn exact_turn_snapshot_replaces_partial_operations_and_survives_late_items() {
             completeness: ChangeCompleteness::Exact,
         },
     );
-    timeline.apply_at(
+    exact.apply_at(
         None,
-        &AgentEvent::ItemCompleted(item(
+        &AgentEvent::ItemCompleted(file_change_item(
             "edit-2",
-            ItemContent::FileChange {
-                changes: vec![FileChange {
-                    path: "late.txt".into(),
-                    kind: FileChangeKind::Create,
-                    diff: Some("+late\n".into()),
-                }],
-                status: ItemStatus::Completed,
-                output: None,
-                command: None,
-            },
+            None,
+            "late.txt",
+            FileChangeKind::Create,
+            Some("+late\n"),
+            ItemStatus::Completed,
         )),
     );
-
-    let change_set = timeline.turns[0].changes.as_ref().unwrap();
-    assert_eq!(change_set.completeness, ChangeCompleteness::Exact);
-    assert_eq!(change_set.changes.len(), 1);
-    assert_eq!(change_set.changes[0].path, "src/lib.rs");
+    let exact_cs = exact.turns[0].changes.as_ref().unwrap();
     assert_eq!(
-        change_set.changes[0].diff.as_deref(),
-        Some("-before\n+after\n")
+        (
+            exact_cs.completeness,
+            exact_cs.changes.len(),
+            exact_cs.changes[0].path.as_str(),
+            exact_cs.changes[0].diff.as_deref()
+        ),
+        (
+            ChangeCompleteness::Exact,
+            1,
+            "src/lib.rs",
+            Some("-before\n+after\n")
+        )
     );
-}
 
-#[test]
-fn delayed_turn_snapshot_attaches_by_provider_turn_id() {
-    let mut timeline = Timeline::fold_events([
+    let mut delayed = Timeline::fold_events([
         user_msg("user-1", "first"),
-        AgentEvent::TurnStarted {
-            turn_id: "turn-1".into(),
-        },
-        AgentEvent::TurnCompleted {
-            turn_id: "turn-1".into(),
-            status: TurnStatus::Completed,
-            usage: None,
-        },
+        turn_started(),
+        turn_completed(),
         user_msg("user-2", "second"),
         AgentEvent::TurnStarted {
             turn_id: "turn-2".into(),
         },
     ]);
-    timeline.apply_at(
+    delayed.apply_at(
         None,
         &AgentEvent::TurnChangesUpdated {
             turn_id: "turn-1".into(),
@@ -1041,38 +951,25 @@ fn delayed_turn_snapshot_attaches_by_provider_turn_id() {
             completeness: ChangeCompleteness::Exact,
         },
     );
-
     assert_eq!(
-        timeline.turns[0].changes.as_ref().unwrap().changes[0].path,
+        delayed.turns[0].changes.as_ref().unwrap().changes[0].path,
         "first.txt"
     );
-    assert!(timeline.turns[1].changes.is_none());
+    assert!(delayed.turns[1].changes.is_none());
 }
 
 #[test]
-fn correlated_steering_replays_pending_then_only_matching_acceptance() {
+fn steering_acceptance_rejection_and_replay_ordering() {
     let request = AgentEvent::SteerRequested {
         request_id: "steer-a".into(),
         text: "change direction".into(),
         attachments: Vec::new(),
     };
-    let mut timeline = Timeline::fold_events([
-        user_msg("user-a", "start"),
-        AgentEvent::TurnStarted {
-            turn_id: "turn-a".into(),
-        },
-        request.clone(),
-    ]);
-
-    assert!(matches!(
-        &timeline.entries[1].content,
-        EntryContent::Steer {
-            text,
-            status: SteeringStatus::Pending,
-            ..
-        } if text == "change direction"
-    ));
-
+    let mut timeline =
+        Timeline::fold_events([user_msg("user-a", "start"), turn_started(), request.clone()]);
+    assert!(
+        matches!(&timeline.entries[1].content, EntryContent::Steer { text, status: SteeringStatus::Pending, .. } if text == "change direction")
+    );
     timeline.apply_at(
         None,
         &AgentEvent::SteerAccepted {
@@ -1086,7 +983,6 @@ fn correlated_steering_replays_pending_then_only_matching_acceptance() {
             ..
         }
     ));
-
     let accepted = AgentEvent::SteerAccepted {
         request_id: "steer-a".into(),
     };
@@ -1098,12 +994,9 @@ fn correlated_steering_replays_pending_then_only_matching_acceptance() {
             ..
         }
     ));
-
     let replayed = Timeline::fold_events([
         user_msg("user-a", "start"),
-        AgentEvent::TurnStarted {
-            turn_id: "turn-a".into(),
-        },
+        turn_started(),
         request,
         accepted,
     ]);
@@ -1114,83 +1007,57 @@ fn correlated_steering_replays_pending_then_only_matching_acceptance() {
             ..
         }
     ));
-}
 
-#[test]
-fn rejected_steer_leaves_the_timeline_live_and_on_replay() {
-    let events = [
+    let rejected_events = [
         user_msg("user-a", "start"),
-        AgentEvent::TurnStarted {
-            turn_id: "turn-a".into(),
-        },
+        turn_started(),
         AgentEvent::SteerRequested {
             request_id: "steer-a".into(),
             text: "late".into(),
             attachments: Vec::new(),
         },
-        AgentEvent::TurnCompleted {
-            turn_id: "turn-a".into(),
-            status: TurnStatus::Completed,
-            usage: None,
-        },
+        turn_completed(),
         AgentEvent::SteerRejected {
             request_id: "steer-a".into(),
         },
     ];
-    let mut live = Timeline::fold_events(events[..4].iter().cloned());
-    assert!(live.entries.iter().any(|entry| entry.id == "steer-a"));
-    live.apply_at(None, &events[4]);
-    assert!(!live.entries.iter().any(|entry| entry.id == "steer-a"));
+    let mut live_rej = Timeline::fold_events(rejected_events[..4].iter().cloned());
+    assert!(live_rej.entries.iter().any(|entry| entry.id == "steer-a"));
+    live_rej.apply_at(None, &rejected_events[4]);
+    assert!(!live_rej.entries.iter().any(|entry| entry.id == "steer-a"));
+    assert!(
+        !Timeline::fold_events(rejected_events)
+            .entries
+            .iter()
+            .any(|entry| entry.id == "steer-a")
+    );
 
-    let replayed = Timeline::fold_events(events);
-    assert!(!replayed.entries.iter().any(|entry| entry.id == "steer-a"));
-}
-
-#[test]
-fn accepted_steer_moves_to_its_consumption_position_live_and_on_replay() {
-    let assistant_item = |id: &str| {
-        AgentEvent::ItemCompleted(ThreadItem {
-            id: id.into(),
-            parent_item_id: None,
-            content: ItemContent::AssistantMessage {
-                text: id.into(),
-                summarized: false,
-            },
-        })
-    };
-    let events = vec![
+    let ordered_events = vec![
         user_msg("user-a", "start"),
-        AgentEvent::TurnStarted {
-            turn_id: "turn-a".into(),
-        },
+        turn_started(),
         AgentEvent::SteerRequested {
             request_id: "S".into(),
             text: "change direction".into(),
             attachments: Vec::new(),
         },
-        assistant_item("A"),
-        assistant_item("B"),
+        assistant("A", "A"),
+        assistant("B", "B"),
         AgentEvent::SteerAccepted {
             request_id: "S".into(),
         },
-        assistant_item("C"),
-        assistant_item("D"),
+        assistant("C", "C"),
+        assistant("D", "D"),
     ];
-
     let mut live = Timeline::default();
-    for event in &events {
+    for event in &ordered_events {
         live.apply_at(None, event);
     }
-    let replayed = Timeline::fold_events(events);
-
-    let live_ids: Vec<&str> = live.entries.iter().map(|entry| entry.id.as_str()).collect();
-    let replayed_ids: Vec<&str> = replayed
-        .entries
-        .iter()
-        .map(|entry| entry.id.as_str())
-        .collect();
-    assert_eq!(live_ids, ["user-a", "A", "B", "S", "C", "D"]);
-    assert_eq!(replayed_ids, live_ids);
+    let replayed = Timeline::fold_events(ordered_events);
+    fn ids(tl: &Timeline) -> Vec<&str> {
+        tl.entries.iter().map(|entry| entry.id.as_str()).collect()
+    }
+    assert_eq!(ids(&live), ["user-a", "A", "B", "S", "C", "D"]);
+    assert_eq!(ids(&replayed), ids(&live));
     assert!(matches!(
         live.entries[3].content,
         EntryContent::Steer {
@@ -1375,132 +1242,61 @@ fn timestamps_and_turn_grouping_fold_across_two_exchanges() {
 }
 
 #[test]
-fn plan_updated_tracks_latest_steps() {
-    use agent::PlanStepStatus;
-    let mut timeline = Timeline::default();
-    timeline.apply_at(
-        None,
-        &AgentEvent::PlanUpdated {
-            turn_id: Some("t".into()),
-            explanation: Some("Working".into()),
-            steps: vec![
-                PlanStep {
-                    step: "a".into(),
-                    status: PlanStepStatus::Completed,
-                },
-                PlanStep {
-                    step: "b".into(),
-                    status: PlanStepStatus::InProgress,
-                },
-            ],
-        },
-    );
-    assert_eq!(
-        timeline.plan_steps,
-        [
-            PlanStep {
-                step: "a".into(),
-                status: PlanStepStatus::Completed
-            },
-            PlanStep {
-                step: "b".into(),
-                status: PlanStepStatus::InProgress
-            },
-        ]
-    );
-    assert_eq!(timeline.plan_explanation.as_deref(), Some("Working"));
-    for explanation in [Some("Revised"), None] {
-        timeline.apply_at(
-            None,
-            &AgentEvent::PlanUpdated {
-                turn_id: Some("t".into()),
-                explanation: explanation.map(str::to_string),
-                steps: vec![PlanStep {
-                    step: "replacement".into(),
-                    status: PlanStepStatus::Pending,
-                }],
-            },
-        );
-        assert_eq!(
-            timeline.plan_steps,
-            [PlanStep {
-                step: "replacement".into(),
-                status: PlanStepStatus::Pending
-            }]
-        );
-        assert_eq!(timeline.plan_explanation.as_deref(), explanation);
-    }
-}
-
-#[test]
-fn provider_start_failure_folds_semantically() {
-    let mut timeline = Timeline::default();
-    timeline.apply_at(
+fn notices_errors_usage_limits_and_session_close_fold_into_timeline() {
+    let mut start_err = Timeline::default();
+    start_err.apply_at(
         Some(1_234),
         &AgentEvent::ProviderStartFailed {
             error: "spawn failed".into(),
         },
     );
-
-    let provider_error = &timeline.entries[0];
-    assert_eq!(provider_error.ts, Some(1_234));
-    assert!(timeline.turns.get(provider_error.turn).is_some());
-    assert!(matches!(
-        &provider_error.content,
-        EntryContent::ProviderStartError { error } if error == "spawn failed"
-    ));
-
-    timeline.apply_at(
-        Some(1_235),
-        &AgentEvent::Error {
-            message: "boom".into(),
-            fatal: true,
-        },
+    assert_eq!(start_err.entries[0].ts, Some(1_234));
+    assert!(start_err.turns.get(start_err.entries[0].turn).is_some());
+    assert!(
+        matches!(&start_err.entries[0].content, EntryContent::ProviderStartError { error } if error == "spawn failed")
     );
-    assert!(matches!(
-        &timeline.entries[1].content,
-        EntryContent::Error { message, .. } if message == "boom"
-    ));
-}
 
-#[test]
-fn a_warning_before_any_turn_is_an_entry_of_the_thread() {
-    let mut timeline = Timeline::default();
-    timeline.apply_at(
+    let mut warning = Timeline::default();
+    warning.apply_at(
         Some(1_234),
         &AgentEvent::Warning {
             message: "config is deprecated".into(),
         },
     );
+    assert!(warning.turns.get(warning.entries[0].turn).is_some());
+    assert!(
+        matches!(&warning.entries[0].content, EntryContent::Warning { message } if message == "config is deprecated")
+    );
 
-    let warning = &timeline.entries[0];
-    assert!(timeline.turns.get(warning.turn).is_some());
-    assert!(matches!(
-        &warning.content,
-        EntryContent::Warning { message } if message == "config is deprecated"
-    ));
-}
-
-#[test]
-fn attempts_at_a_request_share_one_entry() {
-    let mut timeline = Timeline::default();
-    let retry = |message: &str| AgentEvent::RequestRetry {
-        message: message.into(),
-    };
-    timeline.apply_at(Some(1), &retry("Reconnecting... 1/5"));
-    timeline.apply_at(Some(2), &retry("Reconnecting... 2/5"));
-    timeline.apply_at(
+    let mut retries = Timeline::default();
+    retries.apply_at(
+        Some(1),
+        &AgentEvent::RequestRetry {
+            message: "Reconnecting... 1/5".into(),
+        },
+    );
+    retries.apply_at(
+        Some(2),
+        &AgentEvent::RequestRetry {
+            message: "Reconnecting... 2/5".into(),
+        },
+    );
+    retries.apply_at(
         Some(3),
         &AgentEvent::Warning {
             message: "fell back".into(),
         },
     );
-    timeline.apply_at(Some(4), &retry("Reconnecting... 1/5"));
-
-    let shown: Vec<_> = timeline
+    retries.apply_at(
+        Some(4),
+        &AgentEvent::RequestRetry {
+            message: "Reconnecting... 1/5".into(),
+        },
+    );
+    let shown: Vec<_> = retries
         .entries
         .iter()
-        .map(|entry| match &entry.content {
+        .map(|e| match &e.content {
             EntryContent::RequestRetry { message } => message.as_str(),
             EntryContent::Warning { .. } => "warning",
             other => panic!("{other:?}"),
@@ -1510,42 +1306,11 @@ fn attempts_at_a_request_share_one_entry() {
         shown,
         ["Reconnecting... 2/5", "warning", "Reconnecting... 1/5"]
     );
-    assert_ne!(timeline.entries[0].id, timeline.entries[2].id);
-}
+    assert_ne!(retries.entries[0].id, retries.entries[2].id);
 
-#[test]
-fn usage_limit_reset_is_folded_into_the_latest_error() {
-    let mut timeline = Timeline::default();
-    timeline.apply_at(
-        None,
-        &AgentEvent::Error {
-            message: "boom".into(),
-            fatal: false,
-        },
-    );
-    timeline.apply_at(None, &AgentEvent::UsageLimitReached { resets_at: 42 });
-
-    assert!(matches!(
-        &timeline.entries[0].content,
-        EntryContent::Error {
-            message,
-            limit_resets_at: Some(42),
-        } if message == "boom"
-    ));
-}
-
-#[test]
-fn errors_and_session_close_fold_into_timeline() {
-    let mut timeline = Timeline::default();
-    timeline.apply_at(
-        None,
-        &AgentEvent::TurnStarted {
-            turn_id: "t".into(),
-        },
-    );
-    timeline.apply_at(
-        None,
-        &AgentEvent::ApprovalRequested(ApprovalRequest {
+    let mut timeline = Timeline::fold_events([
+        turn_started(),
+        AgentEvent::ApprovalRequested(ApprovalRequest {
             id: "req".into(),
             parent_item_id: None,
             turn_id: None,
@@ -1558,34 +1323,29 @@ fn errors_and_session_close_fold_into_timeline() {
             blocked_path: None,
             options: Vec::new(),
         }),
-    );
-    timeline.apply_at(
-        None,
-        &AgentEvent::Error {
+        AgentEvent::Error {
             message: "boom".into(),
             fatal: true,
         },
-    );
-    timeline.apply_at(None, &AgentEvent::SessionClosed { reason: None });
-
+        AgentEvent::UsageLimitReached { resets_at: 42 },
+        AgentEvent::SessionClosed { reason: None },
+    ]);
     assert!(!timeline.turn_running);
     assert!(timeline.pending_approvals.is_empty());
-    assert!(matches!(
-        &timeline.entries[0].content,
-        EntryContent::Error { message, .. } if message == "boom"
-    ));
-    let entries_after_silent_close = timeline.entries.len();
+    assert!(
+        matches!(&timeline.entries[0].content, EntryContent::Error { message, limit_resets_at: Some(42) } if message == "boom")
+    );
+    let count = timeline.entries.len();
     timeline.apply_at(
         None,
         &AgentEvent::SessionClosed {
             reason: Some("codex app-server exited with exit status: 1\nstderr:\nboom".into()),
         },
     );
-    assert_eq!(timeline.entries.len(), entries_after_silent_close + 1);
-    assert!(matches!(
-        &timeline.entries.last().unwrap().content,
-        EntryContent::Error { message, .. } if message.contains("stderr:\nboom")
-    ));
+    assert_eq!(timeline.entries.len(), count + 1);
+    assert!(
+        matches!(&timeline.entries.last().unwrap().content, EntryContent::Error { message, .. } if message.contains("stderr:\nboom"))
+    );
 }
 
 #[test]

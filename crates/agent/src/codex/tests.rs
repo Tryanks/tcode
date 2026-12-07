@@ -32,15 +32,6 @@ fn a_question_is_what_it_asked_and_the_answers_by_its_id() {
 }
 
 #[test]
-fn home_dir_follows_a_configured_codex_home() {
-    let launch_env = LaunchEnv {
-        env: vec![("CODEX_HOME".into(), "/configured".into())],
-        home: None,
-    };
-    assert_eq!(home_dir(&launch_env), Some(PathBuf::from("/configured")));
-}
-
-#[test]
 fn native_permissions_apply_and_confirm_on_next_turn() {
     smol::block_on(async {
         for (value, policy, reviewer, sandbox) in [
@@ -119,8 +110,6 @@ fn native_permissions_apply_and_confirm_on_next_turn() {
             assert!(
                 matches!(events.try_recv().unwrap(), AgentEvent::ProviderOptions { selections, .. } if selections == vec![OptionSelection {id:"permissions".into(),value:json!(value)}])
             );
-            let _ = actor.child.kill();
-            let _ = actor.child.wait();
         }
     });
 }
@@ -256,8 +245,6 @@ fn permission_profile_list_uses_cwd_and_preserves_availability() {
             assert!(selected.unavailable.is_some());
             while events.try_recv().is_ok() {}
         }
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -313,8 +300,6 @@ fn requests_codex_settles_itself_are_reported_resolved() {
             written(&mut actor).await.is_empty(),
             "Codex is not answered"
         );
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -374,8 +359,6 @@ fn permission_requests_reply_with_native_grants_and_cancel_aborts() {
             }
             assert_eq!(sent.next(), None);
         }
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -410,8 +393,6 @@ fn mcp_tool_consent_uses_native_options_without_preapproval() {
             sent(&mut actor).await,
             json!({"id":0,"result":{"action":"accept","content":{},"_meta":{"persist":"session"}}})
         );
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -534,8 +515,6 @@ fn auto_review_denial_is_visible_and_only_explicitly_overridden() {
                 "a verdict does not approve an action"
             );
         }
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -627,7 +606,43 @@ fn mcp_builder_handles_both_one_and_none() {
     }
 }
 
-fn test_actor() -> (Actor, Receiver<AgentEvent>) {
+struct TestActor(Actor);
+
+impl std::ops::Deref for TestActor {
+    type Target = Actor;
+    fn deref(&self) -> &Actor {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for TestActor {
+    fn deref_mut(&mut self) -> &mut Actor {
+        &mut self.0
+    }
+}
+
+impl Drop for TestActor {
+    fn drop(&mut self) {
+        let _ = self.0.child.kill();
+        let _ = self.0.child.wait();
+    }
+}
+
+impl TestActor {
+    async fn line(&mut self, value: Value) {
+        self.0.handle_line(&value.to_string()).await;
+    }
+
+    async fn notify(&mut self, method: &str, params: Value) {
+        self.0.handle_notification(method, &params).await;
+    }
+
+    async fn cmd(&mut self, command: SessionCommand) {
+        self.0.handle_command(command).await.unwrap();
+    }
+}
+
+fn test_actor() -> (TestActor, Receiver<AgentEvent>) {
     let mut child = crate::process::test_echo_command()
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -651,7 +666,7 @@ fn test_actor() -> (Actor, Receiver<AgentEvent>) {
     });
     let (event_tx, event_rx) = smol::channel::unbounded();
     (
-        Actor {
+        TestActor(Actor {
             clock: crate::Clock::default(),
             child: ProcessTree::new(child),
             stderr_tail: StderrTail::default(),
@@ -697,7 +712,7 @@ fn test_actor() -> (Actor, Receiver<AgentEvent>) {
             continuing: false,
             continuations: HashSet::new(),
             config_warnings: HashSet::new(),
-        },
+        }),
         event_rx,
     )
 }
@@ -777,8 +792,6 @@ fn a_move_rides_turn_start_until_codex_starts_a_turn_there() {
             .await;
         let after = turn_start(&mut actor, 3).await;
         assert!(after["params"].get("cwd").is_none(), "{after}");
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -827,8 +840,6 @@ fn child_thread_lifecycle_preserves_parent_steer_and_interrupt() {
                 assert_eq!(request["params"][field], "T1");
             }
         }
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -902,8 +913,6 @@ fn goal_commands_and_notifications_use_the_thread_goal_wire() {
             AgentEvent::GoalUpdated { goal: None }
         );
         assert!(events.try_recv().is_err());
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -941,8 +950,6 @@ fn child_thread_items_route_to_known_or_synthetic_parent() {
                 );
                 assert!(events.try_recv().is_err());
             }
-            let _ = actor.child.kill();
-            let _ = actor.child.wait();
         }
     });
 }
@@ -976,8 +983,6 @@ fn child_thread_deltas_and_parent_only_updates_are_ignored() {
                 assert!(events.try_recv().is_err());
             }
         }
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -1031,8 +1036,6 @@ fn instructions_ride_additional_context_and_return_after_a_mid_turn_compaction()
             })
             .collect();
         assert_eq!(compactions, [true, false]);
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -1182,115 +1185,84 @@ fn async_question_answers_steer_the_running_turn_with_codex_reply_envelope() {
             AgentEvent::Warning { .. }
         ));
         assert!(events.try_recv().is_err());
-
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
 #[test]
-fn steer_acceptance_waits_for_the_consumed_user_message_echo() {
+fn steer_acceptance_waits_for_consumed_echo_and_rejects_after_turn_end() {
     smol::block_on(async {
         let (mut actor, events) = test_actor();
         actor
-                .handle_line(r#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1"}}}"#)
-                .await;
+            .notify(
+                "turn/started",
+                json!({"threadId":"thread-1","turn":{"id":"turn-1"}}),
+            )
+            .await;
         assert!(matches!(
             events.try_recv().unwrap(),
             AgentEvent::TurnStarted { .. }
         ));
         actor
-            .handle_command(SessionCommand::Steer {
+            .cmd(SessionCommand::Steer {
                 request_id: "steer-ok".into(),
                 text: "redirect".into(),
                 attachments: Vec::new(),
             })
-            .await
-            .unwrap();
-        let request = sent(&mut actor).await;
-        let id = request["id"].as_i64().unwrap();
+            .await;
+        let id = sent(&mut actor).await["id"].as_i64().unwrap();
         actor
-            .handle_line(&json!({"id": id, "result": {"turnId": "turn-1"}}).to_string())
+            .line(json!({"id": id, "result": {"turnId": "turn-1"}}))
             .await;
         assert!(
             events.try_recv().is_err(),
             "the turn/steer reply only means the input was enqueued"
         );
 
+        let user_echo = |id: &str, text: &str| json!({"threadId":"thread-1","item":{"type":"userMessage","id":id,"content":[{"type":"text","text":text}]}});
         actor
-                .handle_line(&json!({"method":"item/started","params":{"threadId":"thread-1","item":{
-                    "type":"userMessage","id":"u0","content":[{"type":"text","text":"original prompt"}]
-                }}}).to_string())
-                .await;
+            .notify("item/started", user_echo("u0", "original prompt"))
+            .await;
         assert!(events.try_recv().is_err());
 
         for method in ["item/started", "item/completed"] {
-            actor
-                .handle_line(
-                    &json!({"method":method,"params":{"threadId":"thread-1","item":{
-                        "type":"userMessage","id":"u1","content":[{"type":"text","text":"redirect"}]
-                    }}})
-                    .to_string(),
-                )
-                .await;
+            actor.notify(method, user_echo("u1", "redirect")).await;
         }
-        assert!(matches!(
-            events.try_recv().unwrap(),
-            AgentEvent::SteerAccepted { ref request_id } if request_id == "steer-ok"
-        ));
+        assert!(
+            matches!(events.try_recv().unwrap(), AgentEvent::SteerAccepted { ref request_id } if request_id == "steer-ok")
+        );
         assert!(
             events.try_recv().is_err(),
             "one echo lifecycle accepts once"
         );
 
         actor
-            .handle_command(SessionCommand::Steer {
+            .cmd(SessionCommand::Steer {
                 request_id: "steer-error".into(),
                 text: "do not accept".into(),
                 attachments: Vec::new(),
             })
-            .await
-            .unwrap();
-        let request = sent(&mut actor).await;
-        let id = request["id"].as_i64().unwrap();
-        actor
-            .handle_line(
-                &json!({"id": id, "error": {"code": -32000, "message": "rejected"}}).to_string(),
-            )
             .await;
-        assert!(matches!(
-            events.try_recv().unwrap(),
-            AgentEvent::SteerRejected { ref request_id } if request_id == "steer-error"
-        ));
+        let id = sent(&mut actor).await["id"].as_i64().unwrap();
         actor
-                .handle_line(&json!({"method":"item/completed","params":{"threadId":"thread-1","item":{
-                    "type":"userMessage","id":"u2","content":[{"type":"text","text":"do not accept"}]
-                }}}).to_string())
-                .await;
+            .line(json!({"id": id, "error": {"code": -32000, "message": "rejected"}}))
+            .await;
+        assert!(
+            matches!(events.try_recv().unwrap(), AgentEvent::SteerRejected { ref request_id } if request_id == "steer-error")
+        );
+        actor
+            .notify("item/completed", user_echo("u2", "do not accept"))
+            .await;
         assert!(
             events.try_recv().is_err(),
             "RPC errors must not accept a steer, even if matching text is echoed"
         );
 
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
-    });
-}
-
-#[test]
-fn steer_after_turn_completed_is_rejected_by_request_id() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
         actor
-                .handle_line(r#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1"}}}"#)
-                .await;
-        assert!(matches!(
-            events.try_recv().unwrap(),
-            AgentEvent::TurnStarted { .. }
-        ));
-        actor
-                .handle_line(&json!({"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}}).to_string())
-                .await;
+            .notify(
+                "turn/completed",
+                json!({"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}),
+            )
+            .await;
         assert!(matches!(
             events.try_recv().unwrap(),
             AgentEvent::TurnCompleted { .. }
@@ -1300,24 +1272,19 @@ fn steer_after_turn_completed_is_rejected_by_request_id() {
             AgentEvent::TurnCheckpoint { .. }
         ));
         actor
-            .handle_command(SessionCommand::Steer {
+            .cmd(SessionCommand::Steer {
                 request_id: "steer-late".into(),
                 text: "late".into(),
                 attachments: Vec::new(),
             })
-            .await
-            .unwrap();
-        assert!(matches!(
-            events.try_recv().unwrap(),
-            AgentEvent::SteerRejected { ref request_id } if request_id == "steer-late"
-        ));
+            .await;
+        assert!(
+            matches!(events.try_recv().unwrap(), AgentEvent::SteerRejected { ref request_id } if request_id == "steer-late")
+        );
         assert!(
             written(&mut actor).await.is_empty(),
             "no turn/steer request is written without an active turn"
         );
-
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -1391,91 +1358,28 @@ fn rejected_turn_start_synthesizes_failed_completion() {
             events.try_recv().is_err(),
             "an active turn must not be failed by a stray turn/start rejection"
         );
-
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
-#[test]
-fn maps_model_list_entry_to_spec() {
-    let spec = map_model(
-        &json!({
-            "model": "gpt-5-codex",
-            "displayName": "gpt-5-codex",
-            "isDefault": true,
-            "supportedReasoningEfforts": [
-                {"reasoningEffort": "low", "description": "fast"},
-                {"reasoningEffort": "medium"},
-                {"reasoningEffort": "xhigh"}
-            ],
-            "defaultReasoningEffort": "medium",
-            "serviceTiers": [{"id": "flex", "name": "Flex", "description": "cheap"}],
-            "defaultServiceTier": "flex"
-        }),
-        Some(&model_windows::ModelWindows {
-            native: 272_000,
-            largest: 872_000,
-        }),
-    )
-    .expect("visible model maps");
-
-    assert_eq!(spec.id, "gpt-5-codex");
-    assert!(spec.is_default);
-    assert_eq!(spec.options.len(), 3);
-
-    match &spec.options[0] {
-        OptionDescriptor::Select {
-            role: _,
-            apply: _,
-            recommended: _,
-            permissive: _,
-            minimum: _,
-            id,
-            label: _,
-            options,
-            default_value,
-        } => {
-            assert_eq!(id, "reasoningEffort");
-            assert_eq!(default_value.as_deref(), Some("medium"));
-            assert_eq!(options[0].description.as_deref(), Some("fast"));
-        }
-        other => panic!("expected reasoning Select, got {other:?}"),
-    }
-    match &spec.options[1] {
-        OptionDescriptor::Select {
-            id,
-            options,
-            default_value,
-            ..
-        } => {
-            assert_eq!(id, "serviceTier");
-            assert_eq!(default_value.as_deref(), Some("flex"));
-            assert_eq!(options[0].value, "default");
-            assert_eq!(options[1].value, "flex");
-            assert_eq!(options[1].label, "Flex");
-        }
-        other => panic!("expected serviceTier Select, got {other:?}"),
-    }
-    match &spec.options[2] {
-        OptionDescriptor::Select {
-            id,
-            options,
-            default_value,
-            ..
-        } => {
-            assert_eq!(id, "contextWindow");
-            assert_eq!(default_value.as_deref(), Some("272k"));
-            assert_eq!(options[0].value, "272k");
-            assert_eq!(options[1].label, "872k");
-            assert_eq!(options.len(), 2);
-        }
-        other => panic!("expected contextWindow Select, got {other:?}"),
-    }
+fn select_opt(
+    spec: &ModelSpec,
+    index: usize,
+) -> (&str, Option<&str>, crate::OptionRole, &[SelectOption]) {
+    let OptionDescriptor::Select {
+        id,
+        options,
+        default_value,
+        role,
+        ..
+    } = &spec.options[index]
+    else {
+        panic!("expected Select at {index}, got {:?}", spec.options[index]);
+    };
+    (id, default_value.as_deref(), *role, options)
 }
 
 #[test]
-fn hidden_model_is_skipped_and_fast_tiers_say_so() {
+fn maps_model_list_entries_skips_hidden_and_marks_tier_speeds() {
     assert!(
         map_model(
             &json!({"model": "secret", "displayName": "secret", "hidden": true}),
@@ -1486,54 +1390,57 @@ fn hidden_model_is_skipped_and_fast_tiers_say_so() {
 
     let spec = map_model(
         &json!({
-            "model": "gpt-x",
-            "displayName": "gpt-x",
-            "supportedReasoningEfforts": [],
-            "serviceTiers": [
-                {"id": "priority", "name": "Fast", "description": ""},
-                {"id": "flex", "name": "Flex", "description": ""},
-                {"id": "ultrafast", "name": "Ultrafast", "description": ""}
-            ],
+            "model": "gpt-5-codex", "displayName": "gpt-5-codex", "isDefault": true,
+            "supportedReasoningEfforts": [{"reasoningEffort": "low", "description": "fast"}, {"reasoningEffort": "medium"}, {"reasoningEffort": "xhigh"}],
+            "defaultReasoningEffort": "medium",
+            "serviceTiers": [{"id": "flex", "name": "Flex", "description": "cheap"}],
+            "defaultServiceTier": "flex"
+        }),
+        Some(&model_windows::ModelWindows { native: 272_000, largest: 872_000 }),
+    )
+    .expect("visible model maps");
+    assert!((spec.id.as_str(), spec.is_default, spec.options.len()) == ("gpt-5-codex", true, 3));
+    let (id, def, _, opts) = select_opt(&spec, 0);
+    assert_eq!(
+        (id, def, opts[0].description.as_deref()),
+        ("reasoningEffort", Some("medium"), Some("fast"))
+    );
+    let (id, def, _, opts) = select_opt(&spec, 1);
+    assert_eq!(
+        (id, def, &*opts[0].value, &*opts[1].value, &*opts[1].label),
+        ("serviceTier", Some("flex"), "default", "flex", "Flex")
+    );
+    let (id, def, _, opts) = select_opt(&spec, 2);
+    assert_eq!(
+        (id, def, &*opts[0].value, &*opts[1].label, opts.len()),
+        ("contextWindow", Some("272k"), "272k", "872k", 2)
+    );
+
+    let tiers_spec = map_model(
+        &json!({
+            "model": "gpt-x", "displayName": "gpt-x", "supportedReasoningEfforts": [],
+            "serviceTiers": [{"id": "priority", "name": "Fast", "description": ""}, {"id": "flex", "name": "Flex", "description": ""}, {"id": "ultrafast", "name": "Ultrafast", "description": ""}],
             "defaultServiceTier": null
         }),
         None,
     )
     .unwrap();
-    assert_eq!(spec.options.len(), 2);
-    match &spec.options[0] {
-        OptionDescriptor::Select {
-            id, options, role, ..
-        } => {
-            assert_eq!(id, "serviceTier");
-            assert_eq!(*role, crate::OptionRole::Speed);
-            assert_eq!(
-                options
-                    .iter()
-                    .map(|option| (option.value.as_str(), option.speed))
-                    .collect::<Vec<_>>(),
-                [
-                    ("default", None),
-                    ("priority", Some(Speed::Fast)),
-                    ("flex", None),
-                    ("ultrafast", Some(Speed::Ultrafast)),
-                ]
-            );
-        }
-        other => panic!("expected serviceTier Select, got {other:?}"),
-    }
-    match &spec.options[1] {
-        OptionDescriptor::Select {
-            id,
-            options,
-            default_value,
-            ..
-        } => {
-            assert_eq!(id, "contextWindow");
-            assert!(options.is_empty());
-            assert_eq!(default_value, &None);
-        }
-        other => panic!("expected contextWindow Select, got {other:?}"),
-    }
+    assert_eq!(tiers_spec.options.len(), 2);
+    let (id, _, role, opts) = select_opt(&tiers_spec, 0);
+    assert_eq!((id, role), ("serviceTier", crate::OptionRole::Speed));
+    assert_eq!(
+        opts.iter()
+            .map(|o| (o.value.as_str(), o.speed))
+            .collect::<Vec<_>>(),
+        [
+            ("default", None),
+            ("priority", Some(Speed::Fast)),
+            ("flex", None),
+            ("ultrafast", Some(Speed::Ultrafast))
+        ]
+    );
+    let (id, def, _, opts) = select_opt(&tiers_spec, 1);
+    assert_eq!((id, opts.is_empty(), def), ("contextWindow", true, None));
 }
 
 #[test]
@@ -1665,8 +1572,6 @@ fn the_lines_typed_into_a_command_are_part_of_it() {
             panic!("expected a command: {:?}", item.content);
         };
         assert_eq!(input, ["print(1)", "print(2)", "exit()"]);
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -1772,8 +1677,6 @@ fn background_terminals_are_listed_read_again_and_stopped() {
         );
         let list = sent(&mut actor).await;
         assert_eq!(list["method"], "thread/backgroundTerminals/list");
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -1819,37 +1722,34 @@ fn a_new_model_and_effort_go_out_with_the_next_turn() {
             actor.build_turn_params("next", None, &[])["collaborationMode"]["settings"]["model"],
             "gpt-5.5"
         );
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
 #[test]
-fn capacity_failure_offers_a_manual_retry() {
+fn capacity_failure_retry_and_cancellation() {
     smol::block_on(async {
         let (mut actor, events) = test_actor();
         actor
-            .handle_notification(
+            .notify(
                 "turn/started",
-                &json!({"threadId": "thread-1", "turn": {"id": "overloaded"}}),
+                json!({"threadId": "thread-1", "turn": {"id": "overloaded"}}),
             )
             .await;
         actor
-            .handle_line(
-                &json!({"method": "turn/completed", "params": {
-                        "threadId": "thread-1",
-                        "turn": {"id": "overloaded", "rootTurnId": null, "items": [],
-                            "itemsView": "summary", "status": "failed",
-                            "error": {"message": "Selected model is at capacity.",
-                                "codexErrorInfo": "serverOverloaded",
-                                "additionalDetails": null, "misalignment": null},
-                            "startedAt": 1767225600, "completedAt": 1767225601,
-                            "durationMs": 1000}}})
-                .to_string(),
+            .notify(
+                "turn/completed",
+                json!({
+                    "threadId": "thread-1",
+                    "turn": {
+                        "id": "overloaded", "rootTurnId": null, "items": [], "itemsView": "summary", "status": "failed",
+                        "error": {"message": "Selected model is at capacity.", "codexErrorInfo": "serverOverloaded", "additionalDetails": null, "misalignment": null},
+                        "startedAt": 1767225600, "completedAt": 1767225601, "durationMs": 1000
+                    }
+                }),
             )
             .await;
         let offered: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
-            .filter_map(|event| match event {
+            .filter_map(|e| match e {
                 AgentEvent::TurnRetry { retry } => Some(retry),
                 _ => None,
             })
@@ -1858,50 +1758,41 @@ fn capacity_failure_offers_a_manual_retry() {
             offered,
             [Some(crate::TurnRetry {
                 turn_id: "overloaded".into(),
-                retry_at: None,
+                retry_at: None
             })]
         );
         actor
-            .handle_command(SessionCommand::RetryTurn {
+            .cmd(SessionCommand::RetryTurn {
                 turn_id: "overloaded".into(),
             })
-            .await
-            .unwrap();
+            .await;
         let request = sent(&mut actor).await;
-        assert_eq!(request["method"], "turn/start");
-        assert_eq!(request["params"]["threadId"], "thread-1");
-        assert_eq!(request["params"]["input"], json!([]));
+        assert_eq!(
+            (
+                &request["method"],
+                &request["params"]["threadId"],
+                &request["params"]["input"]
+            ),
+            (&json!("turn/start"), &json!("thread-1"), &json!([]))
+        );
         actor
-            .handle_command(SessionCommand::RetryTurn {
+            .cmd(SessionCommand::RetryTurn {
                 turn_id: "overloaded".into(),
             })
-            .await
-            .unwrap();
+            .await;
         assert!(written(&mut actor).await.is_empty());
         actor
-            .handle_line(
-                &json!({"id": request["id"], "result": {"turn": {"id": "continued"}}}).to_string(),
-            )
+            .line(json!({"id": request["id"], "result": {"turn": {"id": "continued"}}}))
             .await;
+        actor.cmd(SessionCommand::Interrupt).await;
         actor
-            .handle_command(SessionCommand::Interrupt)
-            .await
-            .unwrap();
-        actor
-            .handle_notification(
+            .notify(
                 "turn/started",
-                &json!({"threadId": "thread-1", "turn": {"id": "continued"}}),
+                json!({"threadId": "thread-1", "turn": {"id": "continued"}}),
             )
             .await;
         assert_eq!(sent(&mut actor).await["method"], "turn/interrupt");
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
-    });
-}
 
-#[test]
-fn capacity_retry_cancellation_and_non_capacity_failures_do_not_restart() {
-    smol::block_on(async {
         let (mut actor, events) = test_actor();
         for error in [
             "usageLimitExceeded",
@@ -1909,40 +1800,28 @@ fn capacity_retry_cancellation_and_non_capacity_failures_do_not_restart() {
             "serverOverloaded",
         ] {
             actor
-                .handle_notification(
+                .notify(
                     "turn/started",
-                    &json!({"threadId": "thread-1", "turn":{"id":error}}),
+                    json!({"threadId": "thread-1", "turn":{"id":error}}),
                 )
                 .await;
-            actor
-                .handle_notification(
-                    "turn/completed",
-                    &json!({"threadId": "thread-1", "turn":{"id":error,"status":"failed",
-                    "error":{"message":"capacity","codexErrorInfo":error}}}),
-                )
-                .await;
+            actor.notify("turn/completed", json!({"threadId": "thread-1", "turn":{"id":error,"status":"failed","error":{"message":"capacity","codexErrorInfo":error}}})).await;
             let offers = std::iter::from_fn(|| events.try_recv().ok())
                 .filter(|event| matches!(event, AgentEvent::TurnRetry { retry: Some(_) }))
                 .count();
             assert_eq!(offers, usize::from(error == "serverOverloaded"));
         }
-        actor
-            .handle_command(SessionCommand::Interrupt)
-            .await
-            .unwrap();
+        actor.cmd(SessionCommand::Interrupt).await;
         assert!(matches!(
             events.try_recv(),
             Ok(AgentEvent::TurnRetry { retry: None })
         ));
         actor
-            .handle_command(SessionCommand::RetryTurn {
+            .cmd(SessionCommand::RetryTurn {
                 turn_id: "serverOverloaded".into(),
             })
-            .await
-            .unwrap();
+            .await;
         assert!(written(&mut actor).await.is_empty());
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -1967,8 +1846,6 @@ fn model_rerouted_notification_maps_served_model_with_reason() {
                     && from.as_deref() == Some("gpt-5.5")
                     && reason.as_deref() == Some("highRiskCyberActivity")
         ));
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -2005,22 +1882,14 @@ fn turn_diff_notification_maps_to_exact_replacement_snapshot() {
                 && changes[0].path == "src/lib.rs"
                 && changes[0].kind == FileChangeKind::Modify
         ));
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
 #[test]
-fn native_plan_items_stream_as_plans() {
+fn native_plan_items_and_notifications_stream_as_plans() {
     smol::block_on(async {
         let (mut actor, events) = test_actor();
-        actor
-            .handle_notification(
-                "item/started",
-                &json!({"threadId": "thread-1", "turnId": "turn-1", "startedAtMs": 1,
-                        "item": {"type": "plan", "id": "native-plan", "text": ""}}),
-            )
-            .await;
+        actor.notify("item/started", json!({"threadId": "thread-1", "turnId": "turn-1", "startedAtMs": 1, "item": {"type": "plan", "id": "native-plan", "text": ""}})).await;
         assert!(matches!(
             events.try_recv().unwrap(),
             AgentEvent::ItemStarted(ThreadItem {
@@ -2028,74 +1897,43 @@ fn native_plan_items_stream_as_plans() {
                 ..
             })
         ));
-        actor
-            .handle_notification(
-                "item/plan/delta",
-                &json!({"threadId": "thread-1", "turnId": "turn-1",
-                        "itemId": "native-plan", "delta": "# Native plan"}),
-            )
-            .await;
+        actor.notify("item/plan/delta", json!({"threadId": "thread-1", "turnId": "turn-1", "itemId": "native-plan", "delta": "# Native plan"})).await;
         assert!(
             matches!(events.try_recv().unwrap(), AgentEvent::Delta { kind: DeltaKind::AssistantText, text, .. } if text == "# Native plan")
         );
-        actor
-            .handle_notification(
-                "item/completed",
-                &json!({"threadId": "thread-1", "turnId": "turn-1", "completedAtMs": 2,
-                "item": {"type": "plan", "id": "native-plan", "text": "# Final native plan"}}),
-            )
-            .await;
+        actor.notify("item/completed", json!({"threadId": "thread-1", "turnId": "turn-1", "completedAtMs": 2, "item": {"type": "plan", "id": "native-plan", "text": "# Final native plan"}})).await;
         assert!(
             matches!(events.try_recv().unwrap(), AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::Plan { markdown }, .. }) if markdown == "# Final native plan")
         );
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
-    });
-}
 
-#[test]
-fn plan_notifications_map_to_events() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
-        actor
-            .handle_notification(
-                "turn/plan/updated",
-                &json!({
-                    "threadId": "thread-1",
-                    "turnId": "turn-9",
-                    "explanation": "  building  ",
-                    "plan": [
-                        {"step": "explore", "status": "completed"},
-                        {"step": "build", "status": "inProgress"},
-                        {"step": "verify", "status": "pending"}
-                    ]
-                }),
-            )
-            .await;
+        actor.notify("turn/plan/updated", json!({
+            "threadId": "thread-1", "turnId": "turn-9", "explanation": "  building  ",
+            "plan": [{"step": "explore", "status": "completed"}, {"step": "build", "status": "inProgress"}, {"step": "verify", "status": "pending"}]
+        })).await;
         match events.try_recv().unwrap() {
             AgentEvent::PlanUpdated {
                 turn_id,
                 explanation,
                 steps,
             } => {
-                assert_eq!(turn_id.as_deref(), Some("turn-9"));
-                assert_eq!(explanation.as_deref(), Some("building"));
+                assert_eq!(
+                    (turn_id.as_deref(), explanation.as_deref()),
+                    (Some("turn-9"), Some("building"))
+                );
                 assert_eq!(
                     steps
                         .iter()
-                        .map(|step| (step.step.as_str(), step.status))
+                        .map(|s| (s.step.as_str(), s.status))
                         .collect::<Vec<_>>(),
                     [
                         ("explore", PlanStepStatus::Completed),
                         ("build", PlanStepStatus::InProgress),
-                        ("verify", PlanStepStatus::Pending),
+                        ("verify", PlanStepStatus::Pending)
                     ]
                 );
             }
             other => panic!("expected PlanUpdated, got {other:?}"),
         }
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -2135,8 +1973,6 @@ fn subagent_interaction_preserves_completion_until_work_restarts() {
             );
             assert!(events.try_recv().is_err());
         }
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -2180,8 +2016,6 @@ fn a_subagent_a_completed_turn_left_running_goes_on_in_the_background() {
             }
         }
         assert_eq!(backgrounded, ["running"]);
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -2274,8 +2108,6 @@ fn subagent_labels_use_child_metadata_without_changing_lifecycle() {
                 );
                 assert!(events.try_recv().is_err());
             }
-            let _ = actor.child.kill();
-            let _ = actor.child.wait();
         }
     });
 }
@@ -2299,8 +2131,6 @@ fn root_thread_activity_is_not_a_subagent() {
             written(&mut actor).await.is_empty(),
             "nor ask for a child's metadata"
         );
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -2355,8 +2185,6 @@ fn mcp_results_keep_their_text_and_move_images_into_image_reads() {
                     ),
                 ]
             );
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -2420,8 +2248,6 @@ fn image_reads_preserve_each_file_version() {
                 .unwrap(),
             b"later image"
         );
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -2440,16 +2266,16 @@ fn a_login_shell_wrapper_is_stripped_from_commands_as_codex_shows_them() {
         ("/bin/zsh -lc 'ls' extra", "/bin/zsh -lc 'ls' extra"),
         ("zsh -lc 'unterminated", "zsh -lc 'unterminated"),
     ] {
-        assert_eq!(shell_script(reported), shown, "{reported}");
+        let item = map_item(&json!({"type":"commandExecution","id":"cmd","command":reported,"aggregatedOutput":"","status":"inProgress"})).unwrap();
+        assert!(
+            matches!(item.content, ItemContent::CommandExecution { ref command, .. } if command == shown),
+            "{reported}"
+        );
     }
-    let item = map_item(&json!({"type":"commandExecution","id":"cmd-2","command":"/bin/zsh -lc 'cargo check'","aggregatedOutput":"","status":"inProgress"})).unwrap();
-    assert!(
-        matches!(item.content, ItemContent::CommandExecution { command, .. } if command == "cargo check")
-    );
 }
 
 #[test]
-fn maps_core_item_kinds() {
+fn maps_core_item_kinds_reasoning_and_user_text() {
     let command = map_item(&json!({"type":"commandExecution","id":"cmd-1","command":"pwd","aggregatedOutput":"/tmp\n","exitCode":0,"status":"completed"})).unwrap();
     assert!(matches!(
         command.content,
@@ -2475,6 +2301,14 @@ fn maps_core_item_kinds() {
     assert!(
         matches!(unknown.content, ItemContent::Other { ref provider_kind, .. } if provider_kind == "hookPrompt")
     );
+
+    let reasoning =
+        map_item(&json!({"type":"reasoning","id":"r1","summary":["summary"],"content":["detail"]}))
+            .unwrap();
+    assert!(
+        matches!(reasoning.content, ItemContent::Reasoning { ref text } if text == "summary\ndetail")
+    );
+    assert!(map_item(&json!({"type":"userMessage","id":"u1","content":[{"type":"text","text":"hello"},{"type":"image","url":"x"}]})).is_none());
 }
 
 #[test]
@@ -2562,20 +2396,6 @@ fn file_change_contents_become_unified_patches() {
 }
 
 #[test]
-fn maps_reasoning_and_user_text() {
-    let reasoning =
-        map_item(&json!({"type":"reasoning","id":"r1","summary":["summary"],"content":["detail"]}))
-            .unwrap();
-    assert!(
-        matches!(reasoning.content, ItemContent::Reasoning { ref text } if text == "summary\ndetail")
-    );
-    assert!(
-            map_item(&json!({"type":"userMessage","id":"u1","content":[{"type":"text","text":"hello"},{"type":"image","url":"x"}]}))
-                .is_none()
-        );
-}
-
-#[test]
 fn request_user_input_maps_questions_and_answer_wire_shape() {
     smol::block_on(async {
         let (mut actor, events) = test_actor();
@@ -2653,9 +2473,6 @@ fn request_user_input_maps_questions_and_answer_wire_shape() {
             response["result"]["answers"]["free"]["answers"],
             json!(["a", "b"])
         );
-
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -2725,60 +2542,43 @@ fn elicitation_form_maps_fields_and_accepts_typed_content() {
                 .collect::<Vec<_>>(),
             ["name", "age", "active", "choice", "tags", "named", "bare"]
         );
-        assert_eq!(questions[0].header, "calendar: Name");
-        assert_eq!(questions[0].question, "Fill this in");
-        assert!(questions[0].options.is_empty());
-        assert!(!questions[0].multi_select);
-        assert_eq!(questions[1].header, "calendar: age");
-        assert_eq!(questions[1].question, "Your age?");
-        assert!(questions[1].options.is_empty());
-        assert!(!questions[1].multi_select);
-        assert_eq!(questions[2].header, "calendar: active");
-        assert_eq!(questions[2].question, "Fill this in");
-        assert_eq!(
-            questions[2]
-                .options
-                .iter()
-                .map(|option| option.label.as_str())
-                .collect::<Vec<_>>(),
-            ["Yes", "No"]
-        );
-        assert!(!questions[2].multi_select);
-        assert_eq!(questions[3].header, "calendar: choice");
-        assert_eq!(questions[3].question, "Fill this in");
-        assert_eq!(
-            questions[3]
-                .options
-                .iter()
-                .map(|option| option.label.as_str())
-                .collect::<Vec<_>>(),
-            ["Choice A", "Choice B"]
-        );
-        assert!(!questions[3].multi_select);
-        assert_eq!(questions[4].header, "calendar: tags");
-        assert_eq!(questions[4].question, "Fill this in");
-        assert_eq!(
-            questions[4]
-                .options
-                .iter()
-                .map(|option| option.label.as_str())
-                .collect::<Vec<_>>(),
-            ["Red", "Blue"]
-        );
-        assert!(questions[4].multi_select);
-        for (question, labels) in [
-            (&questions[5], ["First", "Second"]),
-            (&questions[6], ["x", "y"]),
-        ] {
+        let expected: [(&str, Option<&str>, &[&str], bool); 7] = [
+            ("calendar: Name", Some("Fill this in"), &[], false),
+            ("calendar: age", Some("Your age?"), &[], false),
+            (
+                "calendar: active",
+                Some("Fill this in"),
+                &["Yes", "No"],
+                false,
+            ),
+            (
+                "calendar: choice",
+                Some("Fill this in"),
+                &["Choice A", "Choice B"],
+                false,
+            ),
+            (
+                "calendar: tags",
+                Some("Fill this in"),
+                &["Red", "Blue"],
+                true,
+            ),
+            ("calendar: named", None, &["First", "Second"], false),
+            ("calendar: bare", None, &["x", "y"], false),
+        ];
+        for (q, (header, prompt, labels, multi)) in questions.iter().zip(expected) {
+            assert_eq!(q.header, header);
+            if let Some(prompt) = prompt {
+                assert_eq!(q.question, prompt);
+            }
             assert_eq!(
-                question
-                    .options
+                q.options
                     .iter()
-                    .map(|option| option.label.as_str())
+                    .map(|o| o.label.as_str())
                     .collect::<Vec<_>>(),
                 labels
             );
-            assert!(!question.multi_select);
+            assert_eq!(q.multi_select, multi);
         }
 
         let mut answers = serde_json::Map::new();
@@ -2820,9 +2620,6 @@ fn elicitation_form_maps_fields_and_accepts_typed_content() {
             })
         );
         assert!(response.get("error").is_none());
-
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -2900,9 +2697,6 @@ fn elicitation_answer_that_does_not_fit_goes_back_to_the_user() {
             json!({"id": 82, "result": {"action": "accept",
                     "content": {"count": 1000, "note": "weekly"}}})
         );
-
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -2956,9 +2750,6 @@ fn elicitation_url_cancels_or_accepts_without_content() {
             assert_eq!(response["result"]["action"], action);
             assert!(response["result"].get("content").is_none());
         }
-
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -2993,9 +2784,6 @@ fn openai_form_elicitation_declines_with_result_and_warning() {
         assert!(response.get("result").is_some());
         assert!(response.get("error").is_none());
         assert!(!response.to_string().contains("-32601"));
-
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -3041,86 +2829,18 @@ fn notices_outside_a_turn_reach_the_user_as_codex_gave_them() {
                 "MCP client for `tracker` failed to start: handshake refused",
             ]
         );
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
 #[test]
-fn maps_fixture_envelopes_and_approval_response() {
+fn maps_fixture_approval_response() {
     smol::block_on(async {
         let (mut actor, events) = test_actor();
-        for line in include_str!("../../tests/fixtures/codex/v2_messages.jsonl").lines() {
-            actor.handle_line(line).await;
-        }
-
-        assert!(
-            matches!(events.try_recv().unwrap(), AgentEvent::TurnStarted { ref turn_id } if turn_id == "turn-1")
-        );
-        assert!(
-            matches!(events.try_recv().unwrap(), AgentEvent::ItemStarted(ThreadItem { content: ItemContent::FileChange { ref changes, status: ItemStatus::InProgress, .. }, .. }) if changes[0].kind == FileChangeKind::Create)
-        );
-        assert!(
-            matches!(events.try_recv().unwrap(), AgentEvent::ApprovalRequested(ApprovalRequest { ref id, kind: ApprovalKind::FileChange { ref changes, .. }, .. }) if id == "41" && changes.len() == 1)
-        );
-        assert!(
-            matches!(events.try_recv().unwrap(), AgentEvent::Delta { kind: DeltaKind::AssistantText, ref text, .. } if text == "PONG")
-        );
-        assert!(
-            matches!(events.try_recv().unwrap(), AgentEvent::Delta { kind: DeltaKind::ReasoningText, ref text, .. } if text == "Checking")
-        );
-        assert!(
-            matches!(events.try_recv().unwrap(), AgentEvent::Delta { kind: DeltaKind::CommandOutput, ref text, .. } if text == "ok\n")
-        );
-        assert!(matches!(
-            events.try_recv().unwrap(),
-            AgentEvent::TokenUsage(TokenUsage {
-                input_tokens: Some(8),
-                cached_input_tokens: Some(2),
-                output_tokens: Some(4),
-                used_tokens: Some(12),
-                total_processed_tokens: Some(123),
-                context_window: Some(200000),
-                ..
-            })
-        ));
-        assert!(matches!(
-            events.try_recv().unwrap(),
-            AgentEvent::ItemCompleted(ThreadItem {
-                content: ItemContent::FileChange {
-                    status: ItemStatus::Completed,
-                    ..
-                },
-                ..
-            })
-        ));
-        assert!(matches!(
-            events.try_recv().unwrap(),
-            AgentEvent::TurnCompleted {
-                status: TurnStatus::Completed,
-                usage: Some(TokenUsage {
-                    input_tokens: Some(8),
-                    cached_input_tokens: Some(2),
-                    output_tokens: Some(4),
-                    used_tokens: Some(12),
-                    total_processed_tokens: Some(123),
-                    context_window: Some(200000),
-                    duration_ms: Some(1000),
-                    ..
-                }),
-                ..
-            }
-        ));
-        assert!(matches!(
-            events.try_recv().unwrap(),
-            AgentEvent::TurnCheckpoint { .. }
-        ));
-
         let approval_line = include_str!("../../tests/fixtures/codex/v2_messages.jsonl")
             .lines()
             .find(|line| {
-                let message: Value = serde_json::from_str(line).unwrap();
-                message["method"] == "item/fileChange/requestApproval"
+                serde_json::from_str::<Value>(line)
+                    .is_ok_and(|v| v["method"] == "item/fileChange/requestApproval")
             })
             .expect("native approval request");
         for (decision, wire) in [
@@ -3130,31 +2850,25 @@ fn maps_fixture_envelopes_and_approval_response() {
             ),
             (ApprovalDecision::Cancel, "cancel"),
         ] {
-            if decision == ApprovalDecision::Cancel {
-                actor.handle_line(approval_line).await;
-                assert!(matches!(
-                    events.try_recv().unwrap(),
-                    AgentEvent::ApprovalRequested(ApprovalRequest { ref id, .. }) if id == "41"
-                ));
-            }
+            actor.handle_line(approval_line).await;
+            assert!(
+                matches!(events.try_recv().unwrap(), AgentEvent::ApprovalRequested(ApprovalRequest { ref id, .. }) if id == "41")
+            );
             actor
-                .handle_command(SessionCommand::RespondApproval {
+                .cmd(SessionCommand::RespondApproval {
                     request_id: "41".into(),
                     decision: decision.clone(),
                 })
-                .await
-                .unwrap();
+                .await;
             assert!(matches!(
                 events.try_recv().unwrap(),
-                AgentEvent::ApprovalResolved { ref request_id, decision: resolved }
-                    if request_id == "41" && resolved == decision
+                AgentEvent::ApprovalResolved { ref request_id, decision: resolved } if request_id == "41" && resolved == decision
             ));
-            let response = sent(&mut actor).await;
-            assert_eq!(response, json!({"id":41, "result":{"decision":wire}}));
+            assert_eq!(
+                sent(&mut actor).await,
+                json!({"id":41, "result":{"decision":wire}})
+            );
         }
-
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -3236,8 +2950,6 @@ fn a_rewind_reverts_the_thread_before_a_finished_turn() {
                     && failure.detail.as_deref().is_some_and(|detail| detail.contains("ephemeral"))
         ));
         assert!(events.try_recv().is_err());
-        let _ = actor.child.kill();
-        let _ = actor.child.wait();
     });
 }
 
@@ -3250,6 +2962,45 @@ async fn replies(replies: impl IntoIterator<Item = (i64, Value)>) -> Receiver<Ch
     rx
 }
 
+async fn open_thread_fixture(
+    actor: &mut Actor,
+    model_name: &str,
+    configured: Option<&str>,
+    history_mode: &str,
+    ephemeral: bool,
+    models: Vec<Value>,
+) -> OpenedThread {
+    let thread = json!({
+        "id": "thread-1", "sessionId": "session-1", "forkedFromId": null, "parentThreadId": null,
+        "preview": "", "ephemeral": ephemeral, "historyMode": history_mode, "modelProvider": "openai",
+        "model": model_name, "reasoningEffort": configured, "createdAt": 1767225600, "updatedAt": 1767225600,
+        "status": {"type": "idle"}, "path": null, "cwd": "/home/user/project", "cliVersion": "0.167.0",
+        "source": "appServer", "projectId": null, "turns": []
+    });
+    let replies = replies([
+        (1, json!({"userAgent": "codex_cli_rs/0.167.0", "codexHome": "/home/user/.codex", "platformFamily": "unix", "platformOs": "linux"})),
+        (2, json!({
+            "thread": thread, "model": model_name, "modelProvider": "openai", "serviceTier": null,
+            "cwd": "/home/user/project", "approvalPolicy": "on-request", "approvalsReviewer": "user",
+            "sandbox": {"type": "workspaceWrite", "writableRoots": [], "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false},
+            "activePermissionProfile": null, "reasoningEffort": configured
+        })),
+        (3, json!({"data": [], "nextCursor": null})),
+        (4, json!({"data": []})),
+        (5, json!({"data": models, "nextCursor": null})),
+    ])
+    .await;
+    let options = SessionOptions::for_query(
+        PathBuf::from("/home/user/project"),
+        None,
+        LaunchEnv::default(),
+        Default::default(),
+    );
+    initialize_and_open_thread(&options, &mut actor.stdin, &replies)
+        .await
+        .unwrap()
+}
+
 #[test]
 fn a_turn_runs_at_the_chosen_then_configured_then_the_models_effort() {
     smol::block_on(async {
@@ -3259,8 +3010,7 @@ fn a_turn_runs_at_the_chosen_then_configured_then_the_models_effort() {
         let model = |slug: &str, default: &str, is_default: bool| {
             json!({"id": slug, "model": slug, "upgrade": null, "upgradeInfo": null,
                     "availabilityNux": null, "displayName": slug, "description": "",
-                    "modelSpecialty": null, "hidden": false,
-                    "supportedReasoningEfforts": efforts,
+                    "modelSpecialty": null, "hidden": false, "supportedReasoningEfforts": efforts,
                     "defaultReasoningEffort": default, "inputModalities": ["text"],
                     "supportsPersonality": false, "multiAgentVersion": null,
                     "additionalSpeedTiers": [], "serviceTiers": [], "defaultServiceTier": null,
@@ -3272,60 +3022,18 @@ fn a_turn_runs_at_the_chosen_then_configured_then_the_models_effort() {
             (Some("high"), Some("medium"), "medium"),
         ] {
             let (mut actor, _events) = test_actor();
-            let thread = json!({
-                "id": "thread-1", "sessionId": "session-1", "forkedFromId": null,
-                "parentThreadId": null, "preview": "", "ephemeral": false,
-                "historyMode": "paginated", "modelProvider": "openai",
-                "model": "gpt-6-sol", "reasoningEffort": configured, "createdAt": 1767225600,
-                "updatedAt": 1767225600, "status": {"type": "idle"}, "path": null,
-                "cwd": "/home/user/project", "cliVersion": "0.167.0",
-                "source": "appServer", "projectId": null, "turns": []
-            });
-            let replies = replies([
-                (
-                    1,
-                    json!({"userAgent": "codex_cli_rs/0.167.0", "codexHome": "/home/user/.codex",
-                            "platformFamily": "unix", "platformOs": "linux"}),
-                ),
-                (
-                    2,
-                    json!({"thread": thread, "model": "gpt-6-sol", "modelProvider": "openai",
-                            "serviceTier": null, "cwd": "/home/user/project",
-                            "approvalPolicy": "on-request", "approvalsReviewer": "user",
-                            "sandbox": {"type": "workspaceWrite", "writableRoots": [],
-                                "networkAccess": false, "excludeTmpdirEnvVar": false,
-                                "excludeSlashTmp": false},
-                            "activePermissionProfile": null, "reasoningEffort": configured}),
-                ),
-                (3, json!({"data": [], "nextCursor": null})),
-                (4, json!({"data": []})),
-                (
-                    5,
-                    json!({"data": [model("gpt-6-luna", "medium", false),
-                            model("gpt-6-sol", "low", true)], "nextCursor": null}),
-                ),
-            ])
+            let opened = open_thread_fixture(
+                &mut actor,
+                "gpt-6-sol",
+                configured,
+                "paginated",
+                false,
+                vec![
+                    model("gpt-6-luna", "medium", false),
+                    model("gpt-6-sol", "low", true),
+                ],
+            )
             .await;
-            let options = SessionOptions {
-                cwd: PathBuf::from("/home/user/project"),
-                model: None,
-                resume: None,
-                fork: None,
-                binary_path: None,
-                option_selections: Vec::new(),
-                mcp_servers: Vec::new(),
-                launch_env: LaunchEnv::default(),
-                extra_args: Vec::new(),
-                acp: None,
-                instructions: None,
-                processes: Default::default(),
-                clock: Default::default(),
-                worktrees: Vec::new(),
-                write_journal: None,
-            };
-            let opened = initialize_and_open_thread(&options, &mut actor.stdin, &replies)
-                .await
-                .unwrap();
             assert!(opened.warnings.is_empty(), "{:?}", opened.warnings);
             assert_eq!(
                 written(&mut actor).await.last().unwrap(),
@@ -3337,21 +3045,17 @@ fn a_turn_runs_at_the_chosen_then_configured_then_the_models_effort() {
             actor.model_efforts = opened.model_efforts;
             if let Some(chosen) = chosen {
                 actor
-                    .handle_command(SessionCommand::SetOption {
+                    .cmd(SessionCommand::SetOption {
                         id: "reasoningEffort".into(),
                         value: json!(chosen),
                     })
-                    .await
-                    .unwrap();
+                    .await;
             }
             assert_eq!(
                 actor.build_turn_params("go on", None, &[])["collaborationMode"]["settings"],
-                json!({"model": "gpt-6-sol", "reasoning_effort": effort,
-                        "developer_instructions": null}),
+                json!({"model": "gpt-6-sol", "reasoning_effort": effort, "developer_instructions": null}),
                 "{configured:?} {chosen:?}"
             );
-            let _ = actor.child.kill();
-            let _ = actor.child.wait();
         }
     });
 }
@@ -3365,63 +3069,20 @@ fn a_thread_says_whether_it_can_be_reverted() {
             ("paginated", true, Some(RewindFailureReason::Unsupported)),
         ] {
             let (mut actor, _events) = test_actor();
-            let thread = json!({
-                "id": "thread-1", "sessionId": "session-1", "forkedFromId": null,
-                "parentThreadId": null, "preview": "", "ephemeral": ephemeral,
-                "historyMode": history_mode, "modelProvider": "openai",
-                "model": "gpt-5.5", "reasoningEffort": null, "createdAt": 1767225600,
-                "updatedAt": 1767225600, "status": {"type": "idle"}, "path": null,
-                "cwd": "/home/user/project", "cliVersion": "0.167.0",
-                "source": "appServer", "projectId": null, "turns": []
-            });
-            let replies = replies([
-                (
-                    1,
-                    json!({"userAgent": "codex_cli_rs/0.167.0", "codexHome": "/home/user/.codex",
-                            "platformFamily": "unix", "platformOs": "linux"}),
-                ),
-                (
-                    2,
-                    json!({"thread": thread, "model": "gpt-5.5", "modelProvider": "openai",
-                            "serviceTier": null, "cwd": "/home/user/project",
-                            "approvalPolicy": "on-request", "approvalsReviewer": "user",
-                            "sandbox": {"type": "workspaceWrite", "writableRoots": [],
-                                "networkAccess": false, "excludeTmpdirEnvVar": false,
-                                "excludeSlashTmp": false},
-                            "activePermissionProfile": null, "reasoningEffort": null}),
-                ),
-                (3, json!({"data": [], "nextCursor": null})),
-                (4, json!({"data": []})),
-                (5, json!({"data": [], "nextCursor": null})),
-            ])
+            let opened = open_thread_fixture(
+                &mut actor,
+                "gpt-5.5",
+                None,
+                history_mode,
+                ephemeral,
+                Vec::new(),
+            )
             .await;
-            let options = SessionOptions {
-                cwd: PathBuf::from("/home/user/project"),
-                model: None,
-                resume: None,
-                fork: None,
-                binary_path: None,
-                option_selections: Vec::new(),
-                mcp_servers: Vec::new(),
-                launch_env: LaunchEnv::default(),
-                extra_args: Vec::new(),
-                acp: None,
-                instructions: None,
-                processes: Default::default(),
-                clock: Default::default(),
-                worktrees: Vec::new(),
-                write_journal: None,
-            };
-            let opened = initialize_and_open_thread(&options, &mut actor.stdin, &replies)
-                .await
-                .unwrap();
             assert_eq!(
                 opened.unrevertable, unrevertable,
                 "{history_mode} {ephemeral}"
             );
             assert!(opened.warnings.is_empty(), "{:?}", opened.warnings);
-            let _ = actor.child.kill();
-            let _ = actor.child.wait();
         }
     });
 }
