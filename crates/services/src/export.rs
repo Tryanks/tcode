@@ -199,23 +199,25 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use agent::{
-        AgentEvent, ItemContent, ItemStatus, PlanStep, PlanStepStatus, ProviderKind, ThreadItem,
-        TurnStatus,
-    };
+    use agent::test_support::{ev, item};
+    use agent::{AgentEvent, ItemContent, ItemStatus, PlanStep, PlanStepStatus, ProviderKind};
 
     use super::*;
 
-    fn temp_root(label: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("tcode-export-{label}-{}", uuid::Uuid::new_v4()))
+    struct Dir(PathBuf);
+
+    impl Dir {
+        fn new(label: &str) -> Self {
+            Self(
+                std::env::temp_dir().join(format!("tcode-export-{label}-{}", uuid::Uuid::new_v4())),
+            )
+        }
     }
 
-    fn item(id: &str, content: ItemContent) -> AgentEvent {
-        AgentEvent::ItemCompleted(ThreadItem {
-            id: id.into(),
-            parent_item_id: None,
-            content,
-        })
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
     }
 
     fn fixture(store: &SessionStore) -> SessionMeta {
@@ -226,31 +228,23 @@ mod tests {
         );
         meta.id = "session-export-1".into();
         meta.title = "Export fixture".into();
-        meta.created_at = 100;
-        meta.updated_at = 200;
+        (meta.created_at, meta.updated_at) = (100, 200);
         let events = [
-            AgentEvent::ItemCompleted(ThreadItem {
-                id: "user-1".into(),
-                parent_item_id: None,
-                content: ItemContent::UserMessage {
+            ev::completed(agent::ThreadItem::new(
+                "user-1",
+                ItemContent::UserMessage {
                     text: "Inspect the project".into(),
                     attachments: vec!["/work/project/screenshot.png".into()],
                 },
-            }),
-            AgentEvent::TurnStarted {
-                turn_id: "turn-1".into(),
-            },
-            item(
+            )),
+            ev::turn_started("turn-1"),
+            ev::completed(item::tool(
                 "tool-1",
-                ItemContent::ToolCall {
-                    image_reads: Vec::new(),
-                    name: "read_file".into(),
-                    input: serde_json::json!({"path": "src/main.rs"}),
-                    output: Some("read 12 lines".into()),
-                    status: ItemStatus::Completed,
-                    family: None,
-                },
-            ),
+                "read_file",
+                serde_json::json!({"path": "src/main.rs"}),
+                Some("read 12 lines"),
+                ItemStatus::Completed,
+            )),
             AgentEvent::PlanUpdated {
                 turn_id: Some("turn-1".into()),
                 explanation: Some("Implementation order".into()),
@@ -265,22 +259,12 @@ mod tests {
                     },
                 ],
             },
-            item(
-                "assistant-1",
-                ItemContent::AssistantMessage {
-                    text: "The project is ready.".into(),
-                    summarized: false,
-                },
-            ),
-            AgentEvent::TurnCompleted {
-                turn_id: "turn-1".into(),
-                status: TurnStatus::Completed,
-                usage: None,
-            },
+            ev::assistant("assistant-1", "The project is ready."),
+            ev::turn_done("turn-1"),
         ];
-        for (index, event) in events.iter().enumerate() {
+        for (i, event) in events.iter().enumerate() {
             store
-                .append_event(&meta.id, 1_000 + index as u64, event)
+                .append_event(&meta.id, 1_000 + i as u64, event)
                 .unwrap();
         }
         store.upsert_meta(&meta).unwrap();
@@ -289,16 +273,16 @@ mod tests {
 
     #[test]
     fn rows_of_types_no_build_writes_any_more_read_as_stored_and_export() {
-        let root = temp_root("legacy-plan");
-        fs::create_dir_all(&root).unwrap();
+        let dir = Dir::new("legacy-plan");
+        fs::create_dir_all(&dir.0).unwrap();
         let mut meta =
-            serde_json::to_value(SessionMeta::new(ProviderKind::Codex, root.clone(), None))
+            serde_json::to_value(SessionMeta::new(ProviderKind::Codex, dir.0.clone(), None))
                 .unwrap();
         meta["id"] = serde_json::json!("legacy-plan");
         meta["interaction_mode"] = serde_json::json!("plan");
         meta["approval_mode"] = serde_json::json!("full_access");
         fs::write(
-            root.join("sessions.json"),
+            dir.0.join("sessions.json"),
             serde_json::to_vec(&serde_json::json!([meta])).unwrap(),
         )
         .unwrap();
@@ -311,8 +295,8 @@ mod tests {
 {"ts":7,"event":{"type":"approval_resolved","request_id":"old-denied","decision":"deny"}}
 {"ts":8,"event":{"type":"turn_completed","turn_id":"old-turn","status":"completed","usage":null}}
 "##;
-        fs::write(root.join("legacy-plan.jsonl"), log).unwrap();
-        let store = SessionStore::open_at(root.clone()).unwrap();
+        fs::write(dir.0.join("legacy-plan.jsonl"), log).unwrap();
+        let store = SessionStore::open_at(dir.0.clone()).unwrap();
         store
             .migrate(|_| {}, &std::sync::atomic::AtomicBool::new(false))
             .unwrap();
@@ -320,60 +304,64 @@ mod tests {
         let events = store.read_events(&meta.id).unwrap();
         let unreadable: Vec<&str> = events
             .iter()
-            .filter_map(|stored| match &stored.event {
+            .filter_map(|s| match &s.event {
                 AgentEvent::UnreadableRecord { line } => Some(line.as_str()),
                 _ => None,
             })
             .collect();
         let lines: Vec<&str> = std::str::from_utf8(log).unwrap().lines().collect();
-        assert_eq!(events.len(), 8);
-        assert_eq!(unreadable, lines[1..7]);
+        assert_eq!((events.len(), unreadable), (8, lines[1..7].to_vec()));
         let timeline = Timeline::fold_events(events);
         let shown: Vec<&str> = timeline
             .entries
             .iter()
-            .filter_map(|entry| match &entry.content {
+            .filter_map(|e| match &e.content {
                 EntryContent::Unreadable { line } => Some(line.as_str()),
                 _ => None,
             })
             .collect();
-        assert_eq!(shown, lines[1..7]);
-        assert_eq!(timeline.turns.len(), 1);
+        assert_eq!((shown, timeline.turns.len()), (lines[1..7].to_vec(), 1));
         render_thread(&store, &meta, ThreadExportFormat::Markdown).unwrap();
         let export = render_thread(&store, &meta, ThreadExportFormat::Jsonl).unwrap();
         let (_, exported_log) =
-            export.split_at(export.iter().position(|byte| *byte == b'\n').unwrap() + 1);
+            export.split_at(export.iter().position(|b| *b == b'\n').unwrap() + 1);
         assert_eq!(exported_log, log);
-        drop(store);
-        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
     fn jsonl_export_is_its_header_and_then_the_event_log() {
-        let root = temp_root("source");
-        let source = SessionStore::open_at(root.clone()).unwrap();
+        let dir = Dir::new("source");
+        let source = SessionStore::open_at(dir.0.clone()).unwrap();
         let meta = fixture(&source);
         let exported =
             String::from_utf8(render_thread(&source, &meta, ThreadExportFormat::Jsonl).unwrap())
                 .unwrap();
         let header: serde_json::Value =
             serde_json::from_str(exported.lines().next().unwrap()).unwrap();
-        assert_eq!(header["type"], "tcode_thread");
-        assert_eq!(header["version"], 1);
-        assert_eq!(header["attachments"], "references_only");
-        assert_eq!(header["redaction"], "none");
+        assert_eq!(
+            (
+                &header["type"],
+                &header["version"],
+                &header["attachments"],
+                &header["redaction"]
+            ),
+            (
+                &serde_json::json!("tcode_thread"),
+                &serde_json::json!(1),
+                &serde_json::json!("references_only"),
+                &serde_json::json!("none")
+            )
+        );
         assert_eq!(
             exported.split_once('\n').unwrap().1.as_bytes(),
             source.read_event_log(&meta.id).unwrap()
         );
-        drop(source);
-        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
     fn markdown_is_deterministic_and_matches_fixture_snapshot() {
-        let root = temp_root("markdown");
-        let store = SessionStore::open_at(root.clone()).unwrap();
+        let dir = Dir::new("markdown");
+        let store = SessionStore::open_at(dir.0.clone()).unwrap();
         let meta = fixture(&store);
         let rendered = render_thread(&store, &meta, ThreadExportFormat::Markdown).unwrap();
         assert_eq!(
@@ -408,36 +396,21 @@ mod tests {
                 "- `/work/project/screenshot.png`\n",
             )
         );
-        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
     fn markdown_keeps_the_full_tool_heavy_timeline() {
-        let mut events = vec![item(
-            "user",
-            ItemContent::UserMessage {
-                text: "Run every check".into(),
-                attachments: Vec::new(),
-            },
-        )];
-        for index in 0..512 {
-            events.push(item(
-                &format!("tool-{index}"),
-                ItemContent::ToolCall {
-                    image_reads: Vec::new(),
-                    name: format!("check-{index}"),
-                    input: serde_json::json!({"path": format!("file-{index}.rs")}),
-                    output: Some(format!("result-{index}")),
-                    status: ItemStatus::Completed,
-                    family: None,
-                },
-            ));
+        let mut events = vec![ev::user("user", "Run every check")];
+        for i in 0..512 {
+            events.push(ev::completed(item::tool(
+                &format!("tool-{i}"),
+                &format!("check-{i}"),
+                serde_json::json!({"path": format!("file-{i}.rs")}),
+                Some(&format!("result-{i}")),
+                ItemStatus::Completed,
+            )));
         }
-        events.push(AgentEvent::TurnCompleted {
-            turn_id: "turn".into(),
-            status: TurnStatus::Completed,
-            usage: None,
-        });
+        events.push(ev::turn_done("turn"));
         let timeline = Timeline::fold_events(events);
         let mut meta = SessionMeta::new(ProviderKind::Codex, PathBuf::from("/work"), None);
         meta.title = "Tool-heavy".into();

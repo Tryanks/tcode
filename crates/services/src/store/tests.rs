@@ -1,10 +1,12 @@
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
+use agent::test_support::ev;
 use agent::{ProviderCommand, ProviderCommandKind, TurnStatus};
 use tcode_core::project::SettledOverride;
-
-use std::sync::atomic::AtomicBool;
 
 use super::*;
 
@@ -32,13 +34,29 @@ impl DataDir {
     }
 }
 
+impl Drop for DataDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 fn migrate(store: &SessionStore) -> io::Result<Migration> {
     store.migrate(|_| {}, &AtomicBool::new(false))
 }
 
-impl Drop for DataDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+fn meta_at(id: &str, cwd: impl Into<PathBuf>) -> SessionMeta {
+    let mut m = SessionMeta::new(ProviderKind::Codex, cwd.into(), None);
+    m.id = id.into();
+    m
+}
+
+fn write_files(root: &Path, files: &[(&str, &[u8])]) {
+    for (rel, bytes) in files {
+        let path = root.join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, bytes).unwrap();
     }
 }
 
@@ -52,32 +70,27 @@ const MIXED_LOG: &[u8] = b"{\"type\":\"turn_started\",\"turn_id\":\"legacy\"}\n\
 {\"type\":\"turn_started";
 
 const SUBAGENT_ROW: &str = "{\"ts\":1500,\"event\":{\"type\":\"item_completed\",\"id\":\"spawn:text-1\",\"parent_item_id\":\"spawn\",\"content\":{\"kind\":\"assistant_message\",\"text\":\"child reply\"}}}";
-
 const ORPHAN_LOG: &[u8] =
     b"{\"ts\":1,\"event\":{\"type\":\"turn_started\",\"turn_id\":\"orphan\"}}\n";
+const LEGACY_FILES: [&str; 4] = [
+    "sessions.json",
+    "mixed.jsonl",
+    "empty.jsonl",
+    "orphan.jsonl",
+];
+const LEGACY_DIR_NAME: &str = "legacy";
 
 fn legacy_index() -> serde_json::Value {
     serde_json::json!({
-        "projects": [
-            {"id": "p1", "name": "alpha", "root": "/work/alpha", "created_at": 1}
-        ],
+        "projects": [{"id": "p1", "name": "alpha", "root": "/work/alpha", "created_at": 1}],
         "sessions": [
             {
                 "id": "mixed", "title": "Mixed", "provider": "codex", "cwd": "/work/alpha",
-                "project_id": "p1", "created_at": 1, "updated_at": 30,
-                "forked_from": "source",
+                "project_id": "p1", "created_at": 1, "updated_at": 30, "forked_from": "source",
                 "checkpoints": [{"turn": 2, "commit": "deadbeef", "event_offset": 7}],
-                "control_grant": {
-                    "scope": "host", "tiers": ["observe", "organize", "operate"],
-                    "categories": ["delete"]
-                },
-                "control_grant_requests": [{
-                    "id": "r1", "reason": "clean up", "requested_at": 5,
-                    "grant": {"scope": "project", "tiers": [], "categories": ["terminal"]}
-                }],
-                "references": [{
-                    "thread_id": "empty", "by": "user", "created_at": 3, "boundary_notice": true
-                }]
+                "control_grant": {"scope": "host", "tiers": ["observe", "organize", "operate"], "categories": ["delete"]},
+                "control_grant_requests": [{"id": "r1", "reason": "clean up", "requested_at": 5, "grant": {"scope": "project", "tiers": [], "categories": ["terminal"]}}],
+                "references": [{"thread_id": "empty", "by": "user", "created_at": 3, "boundary_notice": true}]
             },
             {
                 "id": "empty", "title": "Empty", "provider": "claude_code",
@@ -88,24 +101,23 @@ fn legacy_index() -> serde_json::Value {
 }
 
 fn write_legacy_fixture(root: &Path) {
-    fs::write(root.join("sessions.json"), legacy_index().to_string()).unwrap();
-    fs::write(root.join("mixed.jsonl"), MIXED_LOG).unwrap();
-    fs::write(root.join("empty.jsonl"), b"").unwrap();
-    fs::write(root.join("orphan.jsonl"), ORPHAN_LOG).unwrap();
+    let index = legacy_index().to_string();
+    write_files(
+        root,
+        &[
+            ("sessions.json", index.as_bytes()),
+            ("mixed.jsonl", MIXED_LOG),
+            ("empty.jsonl", b""),
+            ("orphan.jsonl", ORPHAN_LOG),
+        ],
+    );
 }
-
-const LEGACY_FILES: [&str; 4] = [
-    "sessions.json",
-    "mixed.jsonl",
-    "empty.jsonl",
-    "orphan.jsonl",
-];
 
 fn turn_ids(events: &[StoredEvent]) -> Vec<(Option<u64>, String)> {
     events
         .iter()
-        .map(|stored| {
-            let id = match &stored.event {
+        .map(|s| {
+            let id = match &s.event {
                 AgentEvent::TurnStarted { turn_id } => format!("started {turn_id}"),
                 AgentEvent::TurnCompleted {
                     turn_id,
@@ -115,32 +127,44 @@ fn turn_ids(events: &[StoredEvent]) -> Vec<(Option<u64>, String)> {
                 AgentEvent::UnreadableRecord { line } => format!("unreadable {line}"),
                 other => format!("{other:?}"),
             };
-            (stored.ts, id)
+            (s.ts, id)
         })
         .collect()
 }
 
 fn assert_fixture_migrated(store: &SessionStore, root: &Path) {
     let file = store.read_file().unwrap();
-    assert_eq!(file.projects.len(), 2);
-    assert_eq!(file.projects[0].id, "p1");
-    let derived = &file.projects[1];
-    assert_eq!(derived.root, Path::new("/work/beta"));
-    assert_eq!(derived.name, "beta");
     assert_eq!(
-        file.sessions
-            .iter()
-            .map(|meta| (meta.id.as_str(), meta.project_id.as_deref()))
-            .collect::<Vec<_>>(),
+        (file.projects.len(), file.projects[0].id.as_str()),
+        (2, "p1")
+    );
+    let derived = &file.projects[1];
+    assert_eq!(
+        (derived.root.as_path(), derived.name.as_str()),
+        (Path::new("/work/beta"), "beta")
+    );
+    let metas: Vec<_> = file
+        .sessions
+        .iter()
+        .map(|m| (m.id.as_str(), m.project_id.as_deref()))
+        .collect();
+    assert_eq!(
+        metas,
         [("mixed", Some("p1")), ("empty", Some(derived.id.as_str()))]
     );
-    let mixed = &file.sessions[0];
-    assert_eq!(mixed.title, "Mixed");
-    assert_eq!(mixed.archived_at, None);
-    assert_eq!(mixed.settled_override, None);
-    let empty = &file.sessions[1];
-    assert_eq!(empty.settled_at, Some(15));
-    assert_eq!(empty.settled_override, Some(SettledOverride::Settled));
+    let (mixed_meta, empty_meta) = (&file.sessions[0], &file.sessions[1]);
+    assert_eq!(
+        (
+            mixed_meta.title.as_str(),
+            mixed_meta.archived_at,
+            mixed_meta.settled_override
+        ),
+        ("Mixed", None, None)
+    );
+    assert_eq!(
+        (empty_meta.settled_at, empty_meta.settled_override),
+        (Some(15), Some(SettledOverride::Settled))
+    );
 
     assert_eq!(store.read_event_log("mixed").unwrap(), MIXED_LOG);
     assert_eq!(store.read_event_log("orphan").unwrap(), ORPHAN_LOG);
@@ -149,27 +173,25 @@ fn assert_fixture_migrated(store: &SessionStore, root: &Path) {
     assert_eq!(
         turn_ids(&mixed),
         [
-            (None, "started legacy".to_owned()),
+            (None, "started legacy".into()),
             (Some(1500), format!("unreadable {SUBAGENT_ROW}")),
-            (Some(2000), "completed legacy".to_owned()),
-            (None, "unreadable {not valid json}".to_owned()),
+            (Some(2000), "completed legacy".into()),
+            (None, "unreadable {not valid json}".into()),
             (
                 None,
                 "unreadable \u{FFFD}\u{FFFD}{\"type\":\"turn_started\",\"turn_id\":\"not-utf8\"}"
-                    .to_owned()
+                    .into()
             ),
-            (Some(2500), "started second".to_owned()),
-            (None, "unreadable {\"type\":\"turn_started".to_owned()),
+            (Some(2500), "started second".into()),
+            (None, "unreadable {\"type\":\"turn_started".into()),
         ]
     );
     let timeline = tcode_core::session::Timeline::fold_events(mixed);
-    let shown: Vec<(usize, &str)> = timeline
+    let shown: Vec<_> = timeline
         .entries
         .iter()
-        .filter_map(|entry| match &entry.content {
-            tcode_core::session::EntryContent::Unreadable { line } => {
-                Some((entry.turn, line.as_str()))
-            }
+        .filter_map(|e| match &e.content {
+            tcode_core::session::EntryContent::Unreadable { line } => Some((e.turn, line.as_str())),
             _ => None,
         })
         .collect();
@@ -185,16 +207,16 @@ fn assert_fixture_migrated(store: &SessionStore, root: &Path) {
             (1, "{\"type\":\"turn_started"),
         ]
     );
-    let markdown = crate::export::render_thread(
+    let md = crate::export::render_thread(
         store,
         &file.sessions[0],
         tcode_protocol::ThreadExportFormat::Markdown,
     )
     .unwrap();
-    assert!(String::from_utf8(markdown).unwrap().contains("Mixed"));
+    assert!(String::from_utf8(md).unwrap().contains("Mixed"));
     assert_eq!(
         turn_ids(&store.read_events("orphan").unwrap()),
-        [(Some(1), "started orphan".to_owned())]
+        [(Some(1), "started orphan".into())]
     );
 
     for name in LEGACY_FILES {
@@ -212,7 +234,6 @@ fn assert_fixture_migrated(store: &SessionStore, root: &Path) {
 
 #[test]
 fn pinned_history_cuts_survive_mutation_and_close_releases_readers() {
-    use std::borrow::Cow;
     let dir = DataDir::new();
     let store = dir.store();
     let old = AgentEvent::SessionModel {
@@ -245,16 +266,16 @@ fn pinned_history_cuts_survive_mutation_and_close_releases_readers() {
         false,
         "fixture-preview",
         128,
-        |record| {
+        |r| {
             Cow::Owned(StoredEvent {
                 event: AgentEvent::SessionModel {
                     model: "old-preview".into(),
                 },
-                ..record.clone()
+                ..r.clone()
             })
         },
-        |row, record| {
-            seen.push((row, record.event));
+        |row, r| {
+            seen.push((row, r.event));
             true
         },
     )
@@ -269,11 +290,9 @@ fn pinned_history_cuts_survive_mutation_and_close_releases_readers() {
         )]
     );
     let publication = cut.take_publication();
+    let repl = b"{\"type\":\"session_model\",\"model\":\"replacement\"}\n".to_vec();
     store
-        .apply(&[Mutation::replace_event_log(
-            "thread",
-            b"{\"type\":\"session_model\",\"model\":\"replacement\"}\n".to_vec(),
-        )])
+        .apply(&[Mutation::replace_event_log("thread", repl)])
         .unwrap();
     publication.publish().unwrap();
     let current = store.snapshot_log("thread").unwrap();
@@ -284,9 +303,9 @@ fn pinned_history_cuts_survive_mutation_and_close_releases_readers() {
             false,
             "fixture-preview",
             128,
-            |record| Cow::Borrowed(record),
-            |_, record| {
-                seen.push(record.event);
+            |r| Cow::Borrowed(r),
+            |_, r| {
+                seen.push(r.event);
                 true
             },
         )
@@ -305,7 +324,7 @@ fn pinned_history_cuts_survive_mutation_and_close_releases_readers() {
                 false,
                 "fixture-preview",
                 128,
-                |record| Cow::Borrowed(record),
+                |r| Cow::Borrowed(r),
                 |_, _| true
             )
             .is_err()
@@ -325,13 +344,7 @@ fn first_start_migrates_the_json_index_and_every_log_byte_for_byte() {
     assert_fixture_migrated(&store, dir.path());
 
     store
-        .append_event(
-            "mixed",
-            3000,
-            &AgentEvent::TurnStarted {
-                turn_id: "next".into(),
-            },
-        )
+        .append_event("mixed", 3000, &ev::turn_started("next"))
         .unwrap();
     let mut expected = MIXED_LOG.to_vec();
     expected.extend_from_slice(
@@ -341,8 +354,10 @@ fn first_start_migrates_the_json_index_and_every_log_byte_for_byte() {
     store.close().unwrap();
     assert!(store.read_file().is_err(), "a closed store serves nothing");
 
-    fs::write(dir.path().join("sessions.json"), b"[]").unwrap();
-    fs::write(dir.path().join("mixed.jsonl"), b"").unwrap();
+    write_files(
+        dir.path(),
+        &[("sessions.json", b"[]"), ("mixed.jsonl", b"")],
+    );
     let reopened = dir.store();
     assert!(!reopened.needs_migration().unwrap());
     assert_eq!(reopened.read_event_log("mixed").unwrap(), expected);
@@ -354,18 +369,9 @@ fn first_start_migrates_the_json_index_and_every_log_byte_for_byte() {
 fn legacy_bare_array_index_migrates_with_one_derived_project_per_root() {
     let dir = DataDir::new();
     let legacy = serde_json::json!([
-        {
-            "id": "s1", "title": "One", "provider": "claude_code",
-            "cwd": "/work/alpha", "created_at": 1, "updated_at": 10
-        },
-        {
-            "id": "s2", "title": "Two", "provider": "codex",
-            "cwd": "/work/alpha", "created_at": 2, "updated_at": 20
-        },
-        {
-            "id": "s3", "title": "Three", "provider": "codex",
-            "cwd": "/work/beta", "created_at": 3, "updated_at": 30
-        }
+        {"id": "s1", "title": "One", "provider": "claude_code", "cwd": "/work/alpha", "created_at": 1, "updated_at": 10},
+        {"id": "s2", "title": "Two", "provider": "codex", "cwd": "/work/alpha", "created_at": 2, "updated_at": 20},
+        {"id": "s3", "title": "Three", "provider": "codex", "cwd": "/work/beta", "created_at": 3, "updated_at": 30}
     ]);
     fs::write(dir.path().join("sessions.json"), legacy.to_string()).unwrap();
 
@@ -377,34 +383,37 @@ fn legacy_bare_array_index_migrates_with_one_derived_project_per_root() {
         .find(|p| p.root == Path::new("/work/alpha"))
         .unwrap();
     assert_eq!(alpha.name, "alpha");
-    let project_of = |id: &str| {
+    let proj_of = |id: &str| {
         file.sessions
             .iter()
-            .find(|session| session.id == id)
+            .find(|s| s.id == id)
             .unwrap()
             .project_id
-            .clone()
+            .as_deref()
     };
-    assert_eq!(project_of("s1"), Some(alpha.id.clone()));
-    assert_eq!(project_of("s2"), project_of("s1"));
-    assert_ne!(project_of("s3"), project_of("s1"));
-    assert_eq!(
-        dir.store()
-            .load_index()
-            .unwrap()
-            .iter()
-            .map(|meta| meta.id.as_str())
-            .collect::<Vec<_>>(),
-        ["s3", "s2", "s1"]
-    );
+    assert_eq!(proj_of("s1"), Some(alpha.id.as_str()));
+    assert_eq!(proj_of("s2"), proj_of("s1"));
+    assert_ne!(proj_of("s3"), proj_of("s1"));
+    let ids: Vec<_> = dir
+        .store()
+        .load_index()
+        .unwrap()
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
+    assert_eq!(ids, ["s3", "s2", "s1"]);
 }
 
 #[test]
 fn an_unparseable_index_stops_the_migration_and_changes_nothing() {
     let dir = DataDir::new();
-    let corrupt = b"not valid session json";
-    fs::write(dir.path().join("sessions.json"), corrupt).unwrap();
-    fs::write(dir.path().join("orphan.jsonl"), ORPHAN_LOG).unwrap();
+    write_files(
+        dir.path(),
+        &[
+            ("sessions.json", b"not valid session json"),
+            ("orphan.jsonl", ORPHAN_LOG),
+        ],
+    );
     let store = dir.store();
     let mut before = snapshot(dir.path());
 
@@ -416,8 +425,6 @@ fn an_unparseable_index_stops_the_migration_and_changes_nothing() {
     assert_eq!(after, before);
 }
 
-const LEGACY_DIR_NAME: &str = "legacy";
-
 fn archive_list(names: &[&str]) -> Vec<u8> {
     serde_json::to_vec(names).unwrap()
 }
@@ -426,8 +433,13 @@ fn archive_list(names: &[&str]) -> Vec<u8> {
 fn a_start_after_an_interrupted_migration_discards_the_staging_files_and_starts_over() {
     let dir = DataDir::new();
     write_legacy_fixture(dir.path());
-    fs::write(dir.path().join("tcode.db.migrating"), b"partial").unwrap();
-    fs::write(dir.path().join("tcode.db.migrating-wal"), b"torn frames").unwrap();
+    write_files(
+        dir.path(),
+        &[
+            ("tcode.db.migrating", b"partial"),
+            ("tcode.db.migrating-wal", b"torn frames"),
+        ],
+    );
     let store = dir.migrated();
     assert_fixture_migrated(&store, dir.path());
     store.close().unwrap();
@@ -443,11 +455,10 @@ fn a_start_after_an_interrupted_migration_discards_the_staging_files_and_starts_
         archive_list(&LEGACY_FILES),
     )
     .unwrap();
-    let store = dir.migrated();
-    assert_fixture_migrated(&store, dir.path());
+    assert_fixture_migrated(&dir.migrated(), dir.path());
 }
 
-fn snapshot(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+fn snapshot(root: &Path) -> BTreeMap<String, Vec<u8>> {
     fs::read_dir(root)
         .unwrap()
         .map(|entry| {
@@ -483,16 +494,12 @@ fn a_cancelled_migration_changes_no_source_and_the_next_one_completes() {
 
     type Stop = fn(&MigrationProgress) -> bool;
     let stops: [(&str, Stop); 3] = [
-        ("scanning", |progress| {
-            progress.phase == MigrationPhase::Scanning
+        ("scanning", |p| p.phase == MigrationPhase::Scanning),
+        ("inside a log", |p| {
+            p.phase == MigrationPhase::Importing && p.bytes_done > 0 && p.threads_done == 0
         }),
-        ("inside a log", |progress| {
-            progress.phase == MigrationPhase::Importing
-                && progress.bytes_done > 0
-                && progress.threads_done == 0
-        }),
-        ("between logs", |progress| {
-            progress.phase == MigrationPhase::Importing && progress.threads_done == 2
+        ("between logs", |p| {
+            p.phase == MigrationPhase::Importing && p.threads_done == 2
         }),
     ];
     for (point, stop) in stops {
@@ -500,9 +507,9 @@ fn a_cancelled_migration_changes_no_source_and_the_next_one_completes() {
         let mut seen = None;
         let outcome = store
             .migrate(
-                |progress| {
-                    if !cancel.load(Ordering::Relaxed) && stop(&progress) {
-                        seen = Some(progress);
+                |p| {
+                    if !cancel.load(Ordering::Relaxed) && stop(&p) {
+                        seen = Some(p);
                         cancel.store(true, Ordering::Relaxed);
                     }
                 },
@@ -519,13 +526,10 @@ fn a_cancelled_migration_changes_no_source_and_the_next_one_completes() {
 
     let mut reports = Vec::new();
     let outcome = store
-        .migrate(|progress| reports.push(progress), &AtomicBool::new(false))
+        .migrate(|p| reports.push(p), &AtomicBool::new(false))
         .unwrap();
     assert_eq!(outcome, Migration::Completed);
-    let mut phases = reports
-        .iter()
-        .map(|progress| progress.phase)
-        .collect::<Vec<_>>();
+    let mut phases: Vec<_> = reports.iter().map(|p| p.phase).collect();
     phases.dedup();
     assert_eq!(
         phases,
@@ -537,16 +541,16 @@ fn a_cancelled_migration_changes_no_source_and_the_next_one_completes() {
         ]
     );
     let log_bytes = (MIXED_LOG.len() + ORPHAN_LOG.len() + bulk.len()) as u64;
-    let last = reports
+    let imp = reports
         .iter()
-        .rfind(|progress| progress.phase == MigrationPhase::Importing)
+        .rfind(|p| p.phase == MigrationPhase::Importing)
         .unwrap();
     assert_eq!(
         (
-            last.threads_done,
-            last.threads_total,
-            last.bytes_done,
-            last.bytes_total
+            imp.threads_done,
+            imp.threads_total,
+            imp.bytes_done,
+            imp.bytes_total
         ),
         (4, 4, log_bytes, log_bytes)
     );
@@ -575,17 +579,19 @@ fn a_start_after_an_interrupted_archival_finishes_it_and_loses_no_source() {
         dir.path().join("orphan.jsonl"),
     )
     .unwrap();
-    fs::write(dir.path().join("legacy/orphan.jsonl"), b"older copy").unwrap();
-    fs::write(
-        dir.path().join("tcode.db.archive"),
-        archive_list(&LEGACY_FILES),
-    )
-    .unwrap();
+    write_files(
+        dir.path(),
+        &[
+            ("legacy/orphan.jsonl", b"older copy"),
+            ("tcode.db.archive", &archive_list(&LEGACY_FILES)),
+        ],
+    );
 
     let store = dir.store();
     store.open().unwrap();
-    assert!(!dir.path().join("tcode.db.archive").exists());
-    assert!(!dir.path().join("mixed.jsonl").exists());
+    assert!(
+        !dir.path().join("tcode.db.archive").exists() && !dir.path().join("mixed.jsonl").exists()
+    );
     assert_eq!(
         fs::read(dir.path().join("orphan.jsonl")).unwrap(),
         ORPHAN_LOG
@@ -598,8 +604,8 @@ fn a_start_after_an_interrupted_archival_finishes_it_and_loses_no_source() {
 fn an_unfinished_newer_or_corrupt_database_is_refused_and_left_untouched() {
     let set_version = |root: &Path, version: i64| {
         let db = db::Db::open(&root.join(DB_FILE), None).unwrap();
-        db.write(|db, connection| {
-            db.execute(connection, &format!("PRAGMA user_version = {version}"), ())
+        db.write(|db, c| {
+            db.execute(c, &format!("PRAGMA user_version = {version}"), ())
                 .map(drop)
         })
         .unwrap();
@@ -612,8 +618,7 @@ fn an_unfinished_newer_or_corrupt_database_is_refused_and_left_untouched() {
             .unwrap();
         dir.store().close().unwrap();
         set_version(dir.path(), version);
-        fs::create_dir(dir.path().join(LEGACY_DIR_NAME)).unwrap();
-        fs::write(dir.path().join("legacy/mixed.jsonl"), MIXED_LOG).unwrap();
+        write_files(dir.path(), &[("legacy/mixed.jsonl", MIXED_LOG)]);
         let before = fs::read(dir.path().join(DB_FILE)).unwrap();
         let error = dir.store().open().unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
@@ -645,35 +650,34 @@ fn session_index_upserts_orders_and_removes_only_the_selected_session() {
     store.upsert_meta(&b).unwrap();
 
     let index = store.load_index().unwrap();
-    assert_eq!(index.len(), 2);
-    assert_eq!(index[0].id, b.id);
-    assert_eq!(index[1].id, a.id);
+    assert_eq!(
+        (index.len(), index[0].id.as_str(), index[1].id.as_str()),
+        (2, b.id.as_str(), a.id.as_str())
+    );
 
     let mut a2 = a.clone();
     a2.title = "renamed".into();
     store.upsert_meta(&a2).unwrap();
     let index = store.load_index().unwrap();
-    assert_eq!(index.len(), 2);
     assert_eq!(
-        index.iter().find(|m| m.id == a.id).unwrap().title,
-        "renamed"
+        (
+            index.len(),
+            index.iter().find(|m| m.id == a.id).unwrap().title.as_str()
+        ),
+        (2, "renamed")
     );
     for (meta, ts) in [(&a, 1), (&b, 2)] {
         store
-            .append_event(
-                &meta.id,
-                ts,
-                &AgentEvent::TurnStarted {
-                    turn_id: format!("turn-{ts}"),
-                },
-            )
+            .append_event(&meta.id, ts, &ev::turn_started(&format!("turn-{ts}")))
             .unwrap();
     }
     store.remove_session(&a.id).unwrap();
     store.remove_session(&a.id).unwrap();
     let remaining = store.load_index().unwrap();
-    assert_eq!(remaining.len(), 1);
-    assert_eq!(remaining[0].id, b.id);
+    assert_eq!(
+        (remaining.len(), remaining[0].id.as_str()),
+        (1, b.id.as_str())
+    );
     assert!(store.read_event_log(&a.id).unwrap().is_empty());
     assert_eq!(
         store.read_event_log(&b.id).unwrap(),
@@ -698,8 +702,13 @@ fn a_cloned_or_imported_log_keeps_its_exact_bytes() {
             Mutation::clone_events("missing", "empty-fork"),
         ])
         .unwrap();
-    assert_eq!(store.read_event_log("source").unwrap(), log);
-    assert_eq!(store.read_event_log(&fork.id).unwrap(), log);
+    assert_eq!(
+        (
+            store.read_event_log("source").unwrap(),
+            store.read_event_log(&fork.id).unwrap()
+        ),
+        (log.clone(), log)
+    );
     let records = store.read_events(&fork.id).unwrap();
     assert_eq!(
         records.last().unwrap().author,
@@ -711,7 +720,7 @@ fn a_cloned_or_imported_log_keeps_its_exact_bytes() {
     assert!(
         records[..records.len() - 1]
             .iter()
-            .all(|record| record.author.is_none())
+            .all(|r| r.author.is_none())
     );
     assert!(store.read_event_log("empty-fork").unwrap().is_empty());
     assert_eq!(store.load_index().unwrap(), [fork]);
@@ -744,7 +753,6 @@ fn removing_project_cleans_only_managed_icons() {
 #[test]
 fn command_cache_is_kept_per_native_home_and_acp_agent() {
     let dir = DataDir::new();
-    let root = dir.path().to_path_buf();
     let store = dir.store();
     let native = vec![ProviderCommand {
         name: "review".into(),
@@ -770,7 +778,7 @@ fn command_cache_is_kept_per_native_home_and_acp_agent() {
     store.save_commands(&default_home, &native).unwrap();
     store.save_commands(&agent, &acp).unwrap();
 
-    let reopened = SessionStore::open_at(root.clone()).unwrap();
+    let reopened = SessionStore::open_at(dir.path().to_path_buf()).unwrap();
     assert_eq!(reopened.load_commands(&default_home), native);
     assert!(reopened.load_commands(&shadow_home).is_empty());
     assert_eq!(reopened.load_commands(&agent), acp);
@@ -809,8 +817,8 @@ impl Child {
             ])
             .env("TCODE_DATA_DIR", root)
             .env_remove("LEGACY_TCODE_DATA_DIR");
-        if let Some(previous) = previous {
-            command.env("LEGACY_TCODE_DATA_DIR", previous);
+        if let Some(prev) = previous {
+            command.env("LEGACY_TCODE_DATA_DIR", prev);
         }
         command
             .stdin(std::process::Stdio::piped())
@@ -821,8 +829,7 @@ impl Child {
 
     fn report(mut process: std::process::Child) -> Self {
         let mut stdout = BufReader::new(process.stdout.take().unwrap());
-        let mut line = String::new();
-        let mut phases = Vec::new();
+        let (mut line, mut phases) = (String::new(), Vec::new());
         let report = loop {
             line.clear();
             assert!(
@@ -862,10 +869,10 @@ fn store_owner_process() {
         if needed {
             let mut last = None;
             let outcome = store.migrate(
-                |progress| {
-                    if last != Some(progress.phase) {
-                        println!("{OWNER_PHASE}{:?}", progress.phase);
-                        last = Some(progress.phase);
+                |p| {
+                    if last != Some(p.phase) {
+                        println!("{OWNER_PHASE}{:?}", p.phase);
+                        last = Some(p.phase);
                     }
                 },
                 &AtomicBool::new(false),
@@ -920,79 +927,76 @@ fn two_simultaneous_first_launches_migrate_once() {
     let dir = DataDir::new();
     write_legacy_fixture(dir.path());
     let (first, second) = (
-        Child::spawn(dir.path(), None),
-        Child::spawn(dir.path(), None),
+        Child::report(Child::spawn(dir.path(), None)),
+        Child::report(Child::spawn(dir.path(), None)),
     );
-    let (first, second) = (Child::report(first), Child::report(second));
     let mut reports = [first.report.clone(), second.report.clone()];
     reports.sort();
     assert_eq!(reports[1], "OPEN", "{reports:?}");
     assert!(reports[0].starts_with("ERR ResourceBusy"), "{reports:?}");
     first.release();
     second.release();
-
-    let store = dir.store();
-    assert_fixture_migrated(&store, dir.path());
+    assert_fixture_migrated(&dir.store(), dir.path());
 }
 
-pub(super) fn tree(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
-    fn walk(root: &Path, dir: &Path, out: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>) {
+pub(super) fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             let kind = fs::symlink_metadata(&path).unwrap().file_type();
-            let relative = path.strip_prefix(root).unwrap().to_owned();
+            let rel = path.strip_prefix(root).unwrap().to_owned();
             if kind.is_symlink() {
-                let target = fs::read_link(&path).unwrap();
-                out.insert(relative, target.to_string_lossy().as_bytes().to_vec());
+                out.insert(
+                    rel,
+                    fs::read_link(&path)
+                        .unwrap()
+                        .to_string_lossy()
+                        .as_bytes()
+                        .to_vec(),
+                );
             } else if kind.is_dir() {
-                out.insert(relative, b"<dir>".to_vec());
+                out.insert(rel, b"<dir>".to_vec());
                 walk(root, &path, out);
             } else {
-                out.insert(relative, fs::read(&path).unwrap());
+                out.insert(rel, fs::read(&path).unwrap());
             }
         }
     }
-    let mut out = std::collections::BTreeMap::new();
+    let mut out = BTreeMap::new();
     walk(root, root, &mut out);
     out
 }
 
 pub(super) fn write_older_data_dir(previous: &Path) {
-    fs::create_dir_all(previous.join("attachments/session-1")).unwrap();
-    fs::create_dir_all(previous.join("project-icons")).unwrap();
-    fs::create_dir_all(previous.join("profile-homes/claude/.claude")).unwrap();
-    fs::create_dir_all(previous.join("legacy")).unwrap();
-    fs::write(previous.join("settings.json"), br#"{"locale":"en"}"#).unwrap();
-    fs::write(previous.join("traverse.json"), br#"{"key":"machine"}"#).unwrap();
-    fs::write(
-        previous.join("attachments/session-1/a.png"),
-        [0x89, b'P', b'N', b'G'],
-    )
-    .unwrap();
-    fs::write(previous.join("project-icons/p1.png"), b"icon").unwrap();
-    fs::write(
-        previous.join("profile-homes/claude/.claude/settings.json"),
-        b"{}",
-    )
-    .unwrap();
-    fs::write(previous.join("legacy/older.jsonl"), ORPHAN_LOG).unwrap();
-    fs::write(previous.join(".DS_Store"), b"finder").unwrap();
+    write_files(
+        previous,
+        &[
+            ("settings.json", br#"{"locale":"en"}"#),
+            ("traverse.json", br#"{"key":"machine"}"#),
+            ("attachments/session-1/a.png", &[0x89, b'P', b'N', b'G']),
+            ("project-icons/p1.png", b"icon"),
+            ("profile-homes/claude/.claude/settings.json", b"{}"),
+            ("legacy/older.jsonl", ORPHAN_LOG),
+            (".DS_Store", b"finder"),
+        ],
+    );
 }
 
 #[test]
 fn a_start_moves_an_older_data_dir_in_then_migrates_it_and_leaves_nothing_behind() {
     let home = DataDir::new();
-    let previous = home.path().join("Application Support/tcode");
-    let root = home.path().join(".tcode");
+    let (previous, root) = (
+        home.path().join("Application Support/tcode"),
+        home.path().join(".tcode"),
+    );
     write_older_data_dir(&previous);
     write_legacy_fixture(&previous);
-    fs::create_dir_all(root.join("worktrees/thread-1")).unwrap();
-    fs::write(root.join("worktrees/thread-1/README"), b"checkout").unwrap();
+    write_files(&root, &[("worktrees/thread-1/README", b"checkout")]);
     let mut expected = tree(&previous);
-    expected.retain(|path, _| {
-        !path.starts_with("legacy")
-            && path != Path::new(".DS_Store")
-            && !LEGACY_FILES.iter().any(|name| path == Path::new(name))
+    expected.retain(|p, _| {
+        !p.starts_with("legacy")
+            && p != Path::new(".DS_Store")
+            && !LEGACY_FILES.iter().any(|n| p == Path::new(n))
     });
     expected.extend(tree(&root));
 
@@ -1005,17 +1009,15 @@ fn a_start_moves_an_older_data_dir_in_then_migrates_it_and_leaves_nothing_behind
             MigrationPhase::Scanning,
             MigrationPhase::Importing,
             MigrationPhase::Publishing,
-            MigrationPhase::Archiving,
+            MigrationPhase::Archiving
         ]
-        .map(|phase| format!("{phase:?}"))
+        .map(|p| format!("{p:?}"))
     );
     owner.release();
 
     assert!(!previous.exists(), "the older data dir is left behind");
     let mut after = tree(&root);
-    after.retain(|path, _| {
-        path != Path::new(LOCK_FILE) && !path.to_string_lossy().starts_with(DB_FILE)
-    });
+    after.retain(|p, _| p != Path::new(LOCK_FILE) && !p.to_string_lossy().starts_with(DB_FILE));
     assert_eq!(after, expected);
     assert_fixture_migrated(&SessionStore::open_at(root.clone()).unwrap(), &root);
 }
@@ -1042,7 +1044,7 @@ fn rows(store: &SessionStore, id: &str) -> Vec<Vec<u8>> {
     store
         .read_event_log(id)
         .unwrap()
-        .split_inclusive(|byte| *byte == b'\n')
+        .split_inclusive(|b| *b == b'\n')
         .map(<[u8]>::to_vec)
         .collect()
 }
@@ -1051,11 +1053,9 @@ fn rows(store: &SessionStore, id: &str) -> Vec<Vec<u8>> {
 fn superseded_snapshots_lose_their_diffs_in_place_once() {
     let dir = DataDir::new();
     let mut store = dir.store();
-    let mut meta = SessionMeta::new(ProviderKind::Codex, PathBuf::from("/w"), None);
-    meta.id = "codex".into();
     store
         .apply(&[
-            Mutation::upsert_meta(meta),
+            Mutation::upsert_meta(meta_at("codex", "/w")),
             Mutation::replace_event_log("codex", SNAPSHOT_LOG.to_vec()),
             Mutation::replace_event_log("orphan", SNAPSHOT_LOG.to_vec()),
         ])
@@ -1068,11 +1068,10 @@ fn superseded_snapshots_lose_their_diffs_in_place_once() {
         panic!("superseded snapshots lose their diffs")
     };
     assert_eq!(rewritten, 2);
-    let after = rows(&store, "codex");
-    let mut expected = before.clone();
+    let mut expected = before;
     expected[1] = b"{\"type\":\"turn_changes_updated\",\"turn_id\":\"t1\",\"changes\":[{\"path\":\"f\",\"kind\":\"modify\",\"diff\":null}],\"completeness\":\"exact\"}\n".to_vec();
     expected[6] = b"{\"author\":{\"device_id\":\"phone\",\"name\":\"Alice\"},\"ts\":6,\"event\":{\"type\":\"turn_changes_updated\",\"turn_id\":\"t2\",\"changes\":[{\"path\":\"g\",\"kind\":\"create\",\"diff\":null}],\"completeness\":\"exact\"}}\n".to_vec();
-    assert_eq!(after, expected);
+    assert_eq!(rows(&store, "codex"), expected);
     assert_eq!(
         tcode_core::session::Timeline::fold_events(store.read_events("codex").unwrap()),
         folded
@@ -1084,40 +1083,30 @@ fn superseded_snapshots_lose_their_diffs_in_place_once() {
     store = dir.store();
     assert!(store.threads_to_compact().unwrap().is_empty());
     store.backfill_thread_activity(&["codex".into()]).unwrap();
-    let snapshot = parse_stored_line(
-        std::str::from_utf8(
-            SNAPSHOT_LOG
-                .split_inclusive(|byte| *byte == b'\n')
-                .next_back()
-                .unwrap(),
-        )
-        .unwrap(),
+    let last_line = std::str::from_utf8(
+        SNAPSHOT_LOG
+            .split_inclusive(|b| *b == b'\n')
+            .next_back()
+            .unwrap(),
     )
-    .unwrap()
-    .event;
-    store.append_event("codex", 8, &snapshot).unwrap();
+    .unwrap();
+    store
+        .append_event("codex", 8, &parse_stored_line(last_line).unwrap().event)
+        .unwrap();
     let snapshots: Vec<_> = store
         .read_events("codex")
         .unwrap()
         .into_iter()
-        .filter_map(|record| match record.event {
+        .filter_map(|r| match r.event {
             AgentEvent::TurnChangesUpdated { changes, .. } => Some(changes[0].diff.is_some()),
             _ => None,
         })
         .collect();
     assert_eq!(snapshots, [false, true, false, false, true]);
     assert!(store.threads_to_compact().unwrap().is_empty());
-    let mut fresh = SessionMeta::new(ProviderKind::Codex, PathBuf::from("/w"), None);
-    fresh.id = "fresh".into();
-    store.upsert_meta(&fresh).unwrap();
+    store.upsert_meta(&meta_at("fresh", "/w")).unwrap();
     store
-        .append_event(
-            "fresh",
-            1,
-            &AgentEvent::TurnStarted {
-                turn_id: "fresh".into(),
-            },
-        )
+        .append_event("fresh", 1, &ev::turn_started("fresh"))
         .unwrap();
     assert!(store.threads_to_compact().unwrap().is_empty());
     store
@@ -1131,16 +1120,14 @@ fn superseded_snapshots_lose_their_diffs_in_place_once() {
 fn a_thread_with_an_undecodable_row_keeps_every_row() {
     let dir = DataDir::new();
     let store = dir.store();
-    let mut meta = SessionMeta::new(ProviderKind::Codex, PathBuf::from("/w"), None);
-    meta.id = "codex".into();
-    store.upsert_meta(&meta).unwrap();
+    store.upsert_meta(&meta_at("codex", "/w")).unwrap();
     for (label, bad) in [
         ("unparseable", &b"{not valid json}\n"[..]),
         ("not UTF-8", &b"\xff\xfe{}\n"[..]),
     ] {
         let mut log = SNAPSHOT_LOG.to_vec();
         let at: usize = SNAPSHOT_LOG
-            .split_inclusive(|byte| *byte == b'\n')
+            .split_inclusive(|b| *b == b'\n')
             .take(5)
             .map(<[u8]>::len)
             .sum();
@@ -1165,12 +1152,13 @@ fn appended_turn_boundaries_match_replay_across_restarts_imports_and_forks() {
     const LOG: &str = include_str!("fixtures/turn-index.jsonl");
     let dir = DataDir::new();
     let mut store = dir.store();
-    let mut fold = Timeline::default();
-    let mut starts = tcode_core::session::TurnStarts::default();
+    let (mut fold, mut starts) = (
+        Timeline::default(),
+        tcode_core::session::TurnStarts::default(),
+    );
     for (row, line) in LOG.lines().enumerate() {
         let record = parse_stored_line(line).unwrap();
         starts.apply(&fold.apply_stored(&record), row as u64);
-        let starts = starts.rows().to_vec();
         store
             .append_event("thread", row as u64, &record.event)
             .unwrap();
@@ -1178,7 +1166,7 @@ fn appended_turn_boundaries_match_replay_across_restarts_imports_and_forks() {
             store.turn_index("thread").unwrap(),
             Some(TurnIndex {
                 turns: fold.turns.len() as u64,
-                starts: starts.clone(),
+                starts: starts.rows().to_vec()
             }),
             "row {row}"
         );
@@ -1199,9 +1187,7 @@ fn appended_turn_boundaries_match_replay_across_restarts_imports_and_forks() {
         ])
         .unwrap();
     assert!(store.turn_index("import").unwrap().is_none());
-    let mut imported = SessionMeta::new(ProviderKind::Codex, dir.path().to_owned(), None);
-    imported.id = "import".into();
-    store.upsert_meta(&imported).unwrap();
+    store.upsert_meta(&meta_at("import", dir.path())).unwrap();
     store.backfill_thread_activity(&["import".into()]).unwrap();
     for id in ["import", "fork"] {
         assert_eq!(store.turn_index(id).unwrap(), Some(expected.clone()));
@@ -1219,28 +1205,18 @@ fn appended_turn_boundaries_match_replay_across_restarts_imports_and_forks() {
             store.turn_index(id).unwrap(),
             Some(TurnIndex {
                 turns: starts.len() as u64,
-                starts,
+                starts
             }),
-            "{id}: its own index, which appends go on from"
+            "{id}: its own index"
         );
     }
     store
         .run("seed an older fold version", |st| {
-            st.write(|st, connection| {
-                st.execute(
-                    connection,
-                    "UPDATE turn_index SET fold_version = 0 \
-                     WHERE thread = (SELECT key FROM threads WHERE id = 'thread')",
-                    (),
-                )?;
-                Ok(())
-            })
+            st.write(|st, c| st.execute(c, "UPDATE turn_index SET fold_version = 0 WHERE thread = (SELECT key FROM threads WHERE id = 'thread')", ()).map(drop))
         })
         .unwrap();
     assert!(store.turn_index("thread").unwrap().is_none());
-    let mut meta = SessionMeta::new(ProviderKind::Codex, dir.path().to_owned(), None);
-    meta.id = "thread".into();
-    store.upsert_meta(&meta).unwrap();
+    store.upsert_meta(&meta_at("thread", dir.path())).unwrap();
     store.backfill_thread_activity(&["thread".into()]).unwrap();
     assert_eq!(store.turn_index("thread").unwrap(), Some(expected));
     store.remove_session("thread").unwrap();
@@ -1259,8 +1235,7 @@ fn item_rows_recorded_before_canonical_items_are_read() {
     .concat();
     let dir = DataDir::new();
     let store = dir.store();
-    let mut meta = SessionMeta::new(ProviderKind::Codex, PathBuf::from("/w"), None);
-    meta.id = "legacy".into();
+    let meta = meta_at("legacy", "/w");
     store
         .apply(&[
             Mutation::upsert_meta(meta.clone()),
@@ -1269,9 +1244,11 @@ fn item_rows_recorded_before_canonical_items_are_read() {
         .unwrap();
     let ids: Vec<String> = legacy
         .lines()
-        .map(|line| {
-            let row: serde_json::Value = serde_json::from_str(line).unwrap();
-            row["event"]["id"].as_str().unwrap().to_owned()
+        .map(|l| {
+            serde_json::from_str::<serde_json::Value>(l).unwrap()["event"]["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
         })
         .collect();
 
@@ -1279,7 +1256,7 @@ fn item_rows_recorded_before_canonical_items_are_read() {
     let read: Vec<&str> = log
         .records
         .iter()
-        .map(|record| match &record.event {
+        .map(|r| match &r.event {
             AgentEvent::ItemCompleted(item) => item.id.as_str(),
             other => panic!("{other:?}"),
         })
@@ -1287,17 +1264,13 @@ fn item_rows_recorded_before_canonical_items_are_read() {
     assert_eq!(read, ids);
     let distinct: HashSet<&str> = ids.iter().map(String::as_str).collect();
     let timeline = tcode_core::session::Timeline::fold_stored(&log.records);
-    let shown: HashSet<&str> = timeline
-        .entries
-        .iter()
-        .map(|entry| entry.id.as_str())
-        .collect();
+    let shown: HashSet<&str> = timeline.entries.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(shown, distinct);
     let searched = crate::session_search::extract_searchable_entries(&log);
     assert_eq!(
         searched
             .iter()
-            .map(|entry| entry.entry_id.as_str())
+            .map(|e| e.entry_id.as_str())
             .collect::<HashSet<_>>(),
         distinct
     );
@@ -1310,26 +1283,19 @@ fn item_rows_recorded_before_canonical_items_are_read() {
 fn decoded_rows(store: &SessionStore, id: &str) -> (Vec<(u64, Vec<u8>)>, usize) {
     store
         .run("read rows", |st| {
-            st.read(|st, connection| {
+            st.read(|st, conn| {
                 let mut out = (Vec::new(), 0);
-                let Some(thread) = rows::thread(st, connection, id)? else {
+                let Some(thread) = rows::thread(st, conn, id)? else {
                     return Ok(out);
                 };
                 let codec = st.codec();
                 let mut decoder = codec.decoder();
-                rows::visit(
-                    st,
-                    connection,
-                    &thread,
-                    0..u64::MAX,
-                    false,
-                    |position, row| {
-                        let decoded = st.decode(&mut decoder, &row, Mode::Full)?;
-                        out.1 += usize::from(decoded.missing);
-                        out.0.push((position, decoded.bytes));
-                        Ok(true)
-                    },
-                )?;
+                rows::visit(st, conn, &thread, 0..u64::MAX, false, |pos, row| {
+                    let decoded = st.decode(&mut decoder, &row, Mode::Full)?;
+                    out.1 += usize::from(decoded.missing);
+                    out.0.push((pos, decoded.bytes));
+                    Ok(true)
+                })?;
                 Ok(out)
             })
         })
@@ -1361,7 +1327,7 @@ fn image_bytes(seed: u32, len: usize) -> Vec<u8> {
 fn images_log() -> Vec<u8> {
     use base64::Engine as _;
     let mut log = include_str!("fixtures/legacy-images.jsonl").to_owned();
-    for (index, (name, len)) in [
+    let specs = [
         ("A", 10_000),
         ("B", 38_000),
         ("C", 30_000),
@@ -1369,19 +1335,16 @@ fn images_log() -> Vec<u8> {
         ("E", 5_000),
         ("F", 3_100),
         ("G", 600),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let run = base64::engine::general_purpose::STANDARD.encode(image_bytes(index as u32, len));
+    ];
+    for (i, (name, len)) in specs.into_iter().enumerate() {
+        let run = base64::engine::general_purpose::STANDARD.encode(image_bytes(i as u32, len));
         log = log.replace(&format!("@{name}@"), &run);
     }
     log.replace("@H@", &"A".repeat(5_001)).into_bytes()
 }
 
 fn stream_log(turns: usize) -> Vec<u8> {
-    let mut log = String::new();
-    let mut ts = 1;
+    let (mut log, mut ts) = (String::new(), 1);
     let mut line = |event: String| {
         ts += 1;
         log.push_str(&format!("{{\"ts\":{ts},\"event\":{event}}}\n"));
@@ -1427,29 +1390,28 @@ fn stream_log(turns: usize) -> Vec<u8> {
 fn older_data_dir(logs: &[(&str, Vec<u8>)]) -> DataDir {
     let dir = DataDir::new();
     let db = db::Db::open(&dir.path().join(DB_FILE), Some(db::V1_SCHEMA)).unwrap();
-    db.write(|db, connection| {
+    db.write(|db, conn| {
         db.execute(
-            connection,
+            conn,
             "CREATE TABLE kept_worktrees (path TEXT PRIMARY KEY)",
             (),
         )?;
         for (id, log) in logs {
-            let mut meta = SessionMeta::new(ProviderKind::Codex, PathBuf::from("/w"), None);
-            meta.id = (*id).to_owned();
+            let meta = meta_at(id, "/w");
             db.execute(
-                connection,
+                conn,
                 "INSERT INTO sessions (id, body) VALUES (?1, ?2)",
                 (*id, serde_json::to_vec(&meta).unwrap()),
             )?;
-            for (position, line) in segments(log).enumerate() {
+            for (pos, line) in segments(log).enumerate() {
                 db.execute(
-                    connection,
+                    conn,
                     "INSERT INTO events (session_id, position, line) VALUES (?1, ?2, ?3)",
-                    (*id, position as i64, line),
+                    (*id, pos as i64, line),
                 )?;
             }
         }
-        db.execute(connection, "PRAGMA user_version = 1", ())
+        db.execute(conn, "PRAGMA user_version = 1", ())
     })
     .unwrap();
     db.checkpoint().unwrap();
@@ -1532,13 +1494,13 @@ fn observe(store: &SessionStore, id: &str) -> Observed {
         true,
         "observe",
         usize::MAX,
-        |record| std::borrow::Cow::Borrowed(record),
-        |position, record| {
+        |r| Cow::Borrowed(r),
+        |pos, r| {
             if !matches!(
-                record.event,
+                r.event,
                 AgentEvent::Delta { .. } | AgentEvent::TurnChangesUpdated { .. }
             ) {
-                window.push((position, record));
+                window.push((pos, r));
             }
             true
         },
@@ -1548,7 +1510,7 @@ fn observe(store: &SessionStore, id: &str) -> Observed {
         fold: tcode_core::session::Timeline::fold_stored(&log.records),
         anchors: indexed
             .entries()
-            .map(|(position, entry)| (position, entry.id.clone()))
+            .map(|(pos, e)| (pos, e.id.clone()))
             .collect(),
         search: crate::session_search::extract_searchable_entries(&log),
         window,
@@ -1596,8 +1558,7 @@ fn an_older_store_moves_in_the_background_and_every_thread_reads_back_the_same()
     assert_eq!(version(&dir.path().join(DB_FILE)), SCHEMA_VERSION);
     let store = dir.store();
     for (id, log) in &logs {
-        let after = observe(&store, id);
-        assert_eq!(after, before[id], "{id}");
+        assert_eq!(observe(&store, id), before[id], "{id}");
         let expected: Vec<u8> = match *id {
             "codex" => {
                 let mut rows: Vec<&[u8]> = segments(log).collect();
@@ -1605,23 +1566,21 @@ fn an_older_store_moves_in_the_background_and_every_thread_reads_back_the_same()
                 rows[6] = b"{\"author\":{\"device_id\":\"phone\",\"name\":\"Alice\"},\"ts\":6,\"event\":{\"type\":\"turn_changes_updated\",\"turn_id\":\"t2\",\"changes\":[{\"path\":\"g\",\"kind\":\"create\",\"diff\":null}],\"completeness\":\"exact\"}}\n";
                 rows.concat()
             }
-            "stream" => {
-                let text = String::from_utf8(log.clone()).unwrap();
-                text.lines()
-                    .filter(|line| {
-                        !(line.contains("\"text\":\"lo \"")
-                            || line.contains("\"text\":\"world\"")
-                            || line.contains("\"item_id\":\"c0\""))
-                    })
-                    .map(|line| line.replace("\"text\":\"Hel\"", "\"text\":\"\"") + "\n")
-                    .collect::<String>()
-                    .into_bytes()
-            }
+            "stream" => String::from_utf8(log.clone())
+                .unwrap()
+                .lines()
+                .filter(|l| {
+                    !(l.contains("\"text\":\"lo \"")
+                        || l.contains("\"text\":\"world\"")
+                        || l.contains("\"item_id\":\"c0\""))
+                })
+                .map(|l| l.replace("\"text\":\"Hel\"", "\"text\":\"\"") + "\n")
+                .collect::<String>()
+                .into_bytes(),
             _ => log.clone(),
         };
         assert_eq!(store.read_event_log(id).unwrap(), expected, "{id}");
-        let (_, missing) = decoded_rows(&store, id);
-        assert_eq!(missing, 0, "{id}");
+        assert_eq!(decoded_rows(&store, id).1, 0, "{id}");
     }
     let blobs = crate::fs_tree::tree_size(&dir.path().join("blobs/sha256")).unwrap();
     let images: u64 = [10_000, 38_000, 30_000, 21_000, 5_000, 3_100].iter().sum();
@@ -1687,16 +1646,17 @@ fn a_thread_written_while_it_moves_loses_nothing() {
     let dir = older_data_dir(&logs);
     let store = dir.store();
     store.open().unwrap();
-    let event = AgentEvent::TurnStarted {
-        turn_id: "after".into(),
-    };
     let chunk = |id: &str| {
-        let mut plan = store.plan_move(id).unwrap().unwrap();
-        store.prepare_move_chunk(&mut plan).unwrap().unwrap()
+        store
+            .prepare_move_chunk(&mut store.plan_move(id).unwrap().unwrap())
+            .unwrap()
+            .unwrap()
     };
 
     let appended = chunk("appended");
-    store.append_event("appended", 99, &event).unwrap();
+    store
+        .append_event("appended", 99, &ev::turn_started("after"))
+        .unwrap();
     assert!(matches!(
         store.commit_storage_step(appended).unwrap(),
         StepOutcome::Moved { done: true, .. }
@@ -1740,7 +1700,7 @@ fn a_thread_written_while_it_moves_loses_nothing() {
         logs[2]
             .1
             .starts_with(&store.read_event_log("partial").unwrap()),
-        "a partial copy reads only its own of the rows still to move"
+        "a partial copy reads only its own"
     );
     assert!(store.read_event_log("partial").unwrap().len() < logs[2].1.len());
 
@@ -1749,7 +1709,7 @@ fn a_thread_written_while_it_moves_loses_nothing() {
     assert_eq!(
         fold_rows(segments(&store.read_event_log("replaced").unwrap())),
         fold_rows(segments(SNAPSHOT_LOG)),
-        "the replacement, not the rows it replaced"
+        "the replacement"
     );
     assert!(store.read_event_log("forked").unwrap().is_empty());
     let fork = store.read_log("fork").unwrap();
@@ -1764,33 +1724,27 @@ fn a_thread_written_while_it_moves_loses_nothing() {
     };
     let named = files();
     let after_every_blob = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(u32::MAX.into());
-    let swept: usize = store
-        .prepare_sweep(after_every_blob)
-        .unwrap()
-        .into_iter()
-        .map(|step| match store.commit_storage_step(step).unwrap() {
-            StepOutcome::Swept { files, .. } => files,
-            other => panic!("{other:?}"),
-        })
-        .sum();
+    let sweep = || -> usize {
+        store
+            .prepare_sweep(after_every_blob)
+            .unwrap()
+            .into_iter()
+            .map(|step| match store.commit_storage_step(step).unwrap() {
+                StepOutcome::Swept { files, .. } => files,
+                other => panic!("{other:?}"),
+            })
+            .sum()
+    };
     assert_eq!(
-        swept, 0,
+        sweep(),
+        0,
         "every blob the stale chunk wrote is also the appended thread's"
     );
     assert_eq!(files(), named);
     store
         .apply(&[Mutation::remove_session("appended")])
         .unwrap();
-    let swept: usize = store
-        .prepare_sweep(after_every_blob)
-        .unwrap()
-        .into_iter()
-        .map(|step| match store.commit_storage_step(step).unwrap() {
-            StepOutcome::Swept { files, .. } => files,
-            other => panic!("{other:?}"),
-        })
-        .sum();
-    assert_eq!(swept, 6, "the removed thread's images");
+    assert_eq!(sweep(), 6, "the removed thread's images");
     for id in ["replaced", "fork"] {
         assert_eq!(decoded_rows(&store, id).1, 0, "{id}");
     }
@@ -1824,8 +1778,8 @@ fn an_interrupted_switch_starts_over_and_an_older_build_never_opens_a_partial_st
     store.close().unwrap();
     let aside: Vec<_> = fs::read_dir(dir.path())
         .unwrap()
-        .filter_map(|entry| entry.unwrap().file_name().into_string().ok())
-        .filter(|name| name.starts_with("tcode.db.v1."))
+        .filter_map(|e| e.unwrap().file_name().into_string().ok())
+        .filter(|n| n.starts_with("tcode.db.v1."))
         .collect();
     assert_eq!(aside.len(), 1);
     assert_eq!(

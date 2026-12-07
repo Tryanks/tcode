@@ -444,50 +444,49 @@ fn case_insensitive_range(text: &str, lower_query: &str) -> Option<(usize, usize
 mod tests {
     use std::path::PathBuf;
 
-    use agent::{AgentEvent, ItemStatus, ProviderKind, ThreadItem};
+    use agent::test_support::{ev, item};
+    use agent::{ItemStatus, ProviderKind};
     use serde_json::json;
     use tcode_core::project::SessionMeta;
-    use tcode_core::session::StoredEvent;
 
     use crate::store::Mutation;
 
     use super::*;
 
-    fn completed(id: &str, content: ItemContent) -> StoredEvent {
-        AgentEvent::ItemCompleted(ThreadItem {
-            id: id.into(),
-            parent_item_id: None,
-            content,
-        })
-        .into()
+    struct Dir(PathBuf);
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn open_search() -> (Dir, SessionStore, SessionSearch) {
+        let root = std::env::temp_dir().join(format!("tcode-search-{}", uuid::Uuid::new_v4()));
+        let store = SessionStore::open_at(root.clone()).unwrap();
+        let search = SessionSearch::new(store.clone());
+        (Dir(root), store, search)
+    }
+
+    fn meta(title: &str) -> SessionMeta {
+        let mut m = SessionMeta::new(ProviderKind::Codex, PathBuf::from("/project"), None);
+        m.title = title.into();
+        m
     }
 
     #[test]
     fn a_query_matches_what_the_entry_shows_lowercased() {
-        let root = std::env::temp_dir().join(format!("tcode-search-{}", uuid::Uuid::new_v4()));
-        let store = SessionStore::open_at(root.clone()).unwrap();
-        let meta = SessionMeta::new(ProviderKind::Codex, PathBuf::from("/project"), None);
+        let (_dir, store, search) = open_search();
+        let meta = meta("");
         for (id, text) in [
             ("ascii", "Fix   the\nLOGIN flow"),
             ("umlaut", "ÄRGER über die Straße"),
             ("dotted", "İstanbul ÄBC"),
         ] {
             store
-                .append_event(
-                    &meta.id,
-                    2,
-                    &completed(
-                        id,
-                        ItemContent::AssistantMessage {
-                            text: text.into(),
-                            summarized: false,
-                        },
-                    )
-                    .event,
-                )
+                .append_event(&meta.id, 2, &ev::assistant(id, text))
                 .unwrap();
         }
-        let search = SessionSearch::new(store.clone());
         let sessions = std::slice::from_ref(&meta);
         let hits = |query: &str| {
             search
@@ -505,100 +504,61 @@ mod tests {
             hits("ärger ÜBER"),
             [("umlaut".into(), "ÄRGER über die Straße".into())]
         );
-        assert_eq!(hits("STRAßE").len(), 1);
-        assert_eq!(hits("İSTANBUL").len(), 1);
-        assert_eq!(hits("äbc").len(), 1);
+        assert_eq!(
+            (
+                hits("STRAßE").len(),
+                hits("İSTANBUL").len(),
+                hits("äbc").len()
+            ),
+            (1, 1, 1)
+        );
         store.close().unwrap();
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn search_indexes_final_visible_content_and_refreshes_after_append_or_removal() {
-        let root = std::env::temp_dir().join(format!("tcode-search-{}", uuid::Uuid::new_v4()));
-        let store = SessionStore::open_at(root.clone()).unwrap();
-        let mut meta = SessionMeta::new(ProviderKind::Codex, PathBuf::from("/project"), None);
-        meta.title = "Authentication cleanup".into();
-        let search = SessionSearch::new(store.clone());
+        let (dir, store, search) = open_search();
+        let meta = meta("Authentication cleanup");
         let sessions = std::slice::from_ref(&meta);
         assert!(search.search(sessions, "auth.rs", 10).hits.is_empty());
 
         let events = [
-            AgentEvent::TurnStarted {
-                turn_id: "first".into(),
-            },
-            completed(
+            ev::turn_started("first"),
+            ev::completed(agent::ThreadItem::new(
                 "user",
                 ItemContent::UserMessage {
                     text: "Where is auth.rs?".into(),
                     attachments: vec!["diagram.png".into()],
                 },
-            )
-            .event,
-            completed(
+            )),
+            ev::completed(item::cmd_done(
                 "command",
-                ItemContent::CommandExecution {
-                    command: "rg auth.rs crates".into(),
-                    input: Vec::new(),
-                    output: "DO_NOT_INDEX output".into(),
-                    exit_code: Some(0),
-                    status: ItemStatus::Completed,
-                },
-            )
-            .event,
-            completed(
+                "rg auth.rs crates",
+                "DO_NOT_INDEX output",
+                Some(0),
+            )),
+            ev::completed(item::tool(
                 "tool",
-                ItemContent::ToolCall {
-                    image_reads: Vec::new(),
-                    name: "read_file".into(),
-                    input: json!({"path":"auth.rs"}),
-                    output: Some("DO_NOT_INDEX output".into()),
-                    status: ItemStatus::Completed,
-                    family: None,
-                },
-            )
-            .event,
-            completed(
-                "reasoning",
-                ItemContent::Reasoning {
-                    text: "DO_NOT_INDEX reasoning".into(),
-                },
-            )
-            .event,
-            AgentEvent::ItemStarted(ThreadItem {
-                id: "assistant".into(),
-                parent_item_id: None,
-                content: ItemContent::AssistantMessage {
-                    text: "obsolete draft".into(),
-                    summarized: false,
-                },
-            }),
-            completed(
-                "assistant",
-                ItemContent::AssistantMessage {
-                    text: "I updated crates/runtime/src/auth.rs".into(),
-                    summarized: false,
-                },
-            )
-            .event,
-            AgentEvent::TurnCompleted {
-                turn_id: "first".into(),
-                status: agent::TurnStatus::Completed,
-                usage: None,
-            },
+                "read_file",
+                json!({"path":"auth.rs"}),
+                Some("DO_NOT_INDEX output"),
+                ItemStatus::Completed,
+            )),
+            ev::completed(item::reasoning("reasoning", "DO_NOT_INDEX reasoning")),
+            ev::started(item::assistant("assistant", "obsolete draft")),
+            ev::assistant("assistant", "I updated crates/runtime/src/auth.rs"),
+            ev::turn_done("first"),
         ];
         for event in &events {
             store.append_event(&meta.id, 1, event).unwrap();
         }
         let hits = search.search(sessions, " AUTH.RS ", 10).hits;
-        assert_eq!(
+        let ids: Vec<_> = hits.iter().map(|h| h.entry_id.as_str()).collect();
+        assert_eq!(ids, ["user", "command", "tool", "assistant"]);
+        assert!(
             hits.iter()
-                .map(|hit| hit.entry_id.as_str())
-                .collect::<Vec<_>>(),
-            ["user", "command", "tool", "assistant"]
+                .all(|h| h.session_id == meta.id && h.session_title == meta.title && h.turn == 0)
         );
-        assert!(hits.iter().all(|hit| hit.session_id == meta.id
-            && hit.session_title == meta.title
-            && hit.turn == 0));
         assert_eq!(hits[3].snippet, "I updated crates/runtime/src/auth.rs");
         assert_eq!(search.search(sessions, "auth.rs", 2).hits.len(), 2);
         assert_eq!(
@@ -614,32 +574,16 @@ mod tests {
         assert!(search.search(sessions, "auth.rs", 0).hits.is_empty());
 
         store
-            .append_event(
-                &meta.id,
-                2,
-                &AgentEvent::TurnStarted {
-                    turn_id: "second".into(),
-                },
-            )
+            .append_event(&meta.id, 2, &ev::turn_started("second"))
             .unwrap();
         store
-            .append_event(
-                &meta.id,
-                3,
-                &completed(
-                    "next",
-                    ItemContent::AssistantMessage {
-                        text: "auth.rs verified".into(),
-                        summarized: false,
-                    },
-                )
-                .event,
-            )
+            .append_event(&meta.id, 3, &ev::assistant("next", "auth.rs verified"))
             .unwrap();
         let updated = search.search(sessions, "auth.rs", 10).hits;
-        assert_eq!(updated.len(), 5);
-        assert_eq!(updated[4].entry_id, "next");
-        assert_eq!(updated[4].turn, 1);
+        assert_eq!(
+            (updated.len(), updated[4].entry_id.as_str(), updated[4].turn),
+            (5, "next", 1)
+        );
         let replaced = String::from_utf8(store.read_event_log(&meta.id).unwrap())
             .unwrap()
             .replace("auth.rs", "xyzw.rs");
@@ -658,134 +602,58 @@ mod tests {
             ("   ", "visible", None),
             ("visible", "missing", None),
         ] {
-            let snippet_meta = SessionMeta::new(ProviderKind::Codex, root.clone(), None);
+            let sm = SessionMeta::new(ProviderKind::Codex, dir.0.clone(), None);
             store
-                .append_event(
-                    &snippet_meta.id,
-                    4,
-                    &completed(
-                        "snippet",
-                        ItemContent::AssistantMessage {
-                            text: text.into(),
-                            summarized: false,
-                        },
-                    )
-                    .event,
-                )
+                .append_event(&sm.id, 4, &ev::assistant("snippet", text))
                 .unwrap();
-            let hits = search
-                .search(std::slice::from_ref(&snippet_meta), query, 10)
-                .hits;
+            let got = search.search(std::slice::from_ref(&sm), query, 10).hits;
+            let snippets: Vec<_> = got.iter().map(|h| h.snippet.as_str()).collect();
             assert_eq!(
-                hits.iter()
-                    .map(|hit| hit.snippet.as_str())
-                    .collect::<Vec<_>>(),
+                snippets,
                 expected.into_iter().collect::<Vec<_>>(),
                 "{text:?}: {query:?}"
             );
         }
-        let snippet_meta = SessionMeta::new(ProviderKind::Codex, root.clone(), None);
+        let sm = SessionMeta::new(ProviderKind::Codex, dir.0.clone(), None);
+        let long_text = format!("{} AUTH.rs {}", "before ".repeat(40), "after ".repeat(40));
         store
-            .append_event(
-                &snippet_meta.id,
-                5,
-                &completed(
-                    "long",
-                    ItemContent::AssistantMessage {
-                        text: format!("{} AUTH.rs {}", "before ".repeat(40), "after ".repeat(40)),
-                        summarized: false,
-                    },
-                )
-                .event,
-            )
+            .append_event(&sm.id, 5, &ev::assistant("long", &long_text))
             .unwrap();
-        let hits = search
-            .search(std::slice::from_ref(&snippet_meta), "auth.RS", 10)
-            .hits;
+        let hits = search.search(std::slice::from_ref(&sm), "auth.RS", 10).hits;
         assert_eq!(hits.len(), 1);
         assert!(hits[0].snippet.contains("AUTH.rs"));
         assert!(hits[0].snippet.starts_with('…') && hits[0].snippet.ends_with('…'));
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn search_filtered_scopes_to_threads_and_kinds_and_counts_per_turn() {
-        let root = std::env::temp_dir().join(format!("tcode-search-{}", uuid::Uuid::new_v4()));
-        let store = SessionStore::open_at(root.clone()).unwrap();
-        let a = SessionMeta::new(ProviderKind::Codex, PathBuf::from("/project"), None);
-        let b = SessionMeta::new(ProviderKind::Codex, PathBuf::from("/project"), None);
-        let user = |id: &str, text: &str| {
-            completed(
-                id,
-                ItemContent::UserMessage {
-                    text: text.into(),
-                    attachments: Vec::new(),
-                },
-            )
-            .event
-        };
-        let reply = |id: &str, text: &str| {
-            completed(
-                id,
-                ItemContent::AssistantMessage {
-                    text: text.into(),
-                    summarized: false,
-                },
-            )
-            .event
-        };
-        let turn = |id: &str, done: bool| {
-            if done {
-                AgentEvent::TurnCompleted {
-                    turn_id: id.into(),
-                    status: agent::TurnStatus::Completed,
-                    usage: None,
-                }
-            } else {
-                AgentEvent::TurnStarted { turn_id: id.into() }
-            }
-        };
+        let (_dir, store, search) = open_search();
+        let (a, b) = (meta(""), meta(""));
         let events_a = [
-            user("u0", "auth.rs is broken"),
-            turn("one", false),
-            completed(
-                "c0",
-                ItemContent::CommandExecution {
-                    command: "rg auth.rs".into(),
-                    input: Vec::new(),
-                    output: "auth.rs:1".into(),
-                    exit_code: Some(0),
-                    status: ItemStatus::Completed,
-                },
-            )
-            .event,
-            reply("a0", "auth.rs fixed"),
-            turn("one", true),
-            user("u1", "more auth.rs"),
-            turn("two", false),
-            completed(
+            ev::user("u0", "auth.rs is broken"),
+            ev::turn_started("one"),
+            ev::completed(item::cmd_done("c0", "rg auth.rs", "auth.rs:1", Some(0))),
+            ev::assistant("a0", "auth.rs fixed"),
+            ev::turn_done("one"),
+            ev::user("u1", "more auth.rs"),
+            ev::turn_started("two"),
+            ev::completed(item::tool(
                 "t1",
-                ItemContent::ToolCall {
-                    image_reads: Vec::new(),
-                    name: "read_file".into(),
-                    input: json!({"path": "auth.rs"}),
-                    output: Some("auth.rs output".into()),
-                    status: ItemStatus::Completed,
-                    family: None,
-                },
-            )
-            .event,
-            turn("two", true),
+                "read_file",
+                json!({"path": "auth.rs"}),
+                Some("auth.rs output"),
+                ItemStatus::Completed,
+            )),
+            ev::turn_done("two"),
         ];
         for (ts, event) in events_a.iter().enumerate() {
             store.append_event(&a.id, ts as u64, event).unwrap();
         }
         store
-            .append_event(&b.id, 1, &reply("b0", "auth.rs in b"))
+            .append_event(&b.id, 1, &ev::assistant("b0", "auth.rs in b"))
             .unwrap();
-        let search = SessionSearch::new(store.clone());
         let sessions = [a.clone(), b.clone()];
-        let all = |limit: usize, offset: usize| SearchFilter {
+        let all = |limit, offset| SearchFilter {
             kinds: None,
             limit,
             offset,
@@ -795,26 +663,27 @@ mod tests {
         assert_eq!(results.total, 6);
         assert_eq!(
             results.threads,
-            vec![
+            [
                 ThreadHits {
                     thread_id: a.id.clone(),
                     hits: 5,
-                    turns: vec![(0, 3), (1, 2)],
+                    turns: vec![(0, 3), (1, 2)]
                 },
                 ThreadHits {
                     thread_id: b.id.clone(),
                     hits: 1,
-                    turns: vec![(0, 1)],
+                    turns: vec![(0, 1)]
                 },
             ]
         );
+        let rows: Vec<_> = results
+            .hits
+            .iter()
+            .map(|h| (h.hit.entry_id.as_str(), h.position, h.kind))
+            .collect();
         assert_eq!(
-            results
-                .hits
-                .iter()
-                .map(|hit| (hit.hit.entry_id.as_str(), hit.position, hit.kind))
-                .collect::<Vec<_>>(),
-            vec![
+            rows,
+            [
                 ("u0", 0, SearchKind::UserMessage),
                 ("c0", 2, SearchKind::CommandExecution),
                 ("a0", 3, SearchKind::AssistantMessage),
@@ -836,34 +705,27 @@ mod tests {
         assert_eq!(kinds.total, 2);
         assert_eq!(
             kinds.threads,
-            vec![ThreadHits {
+            [ThreadHits {
                 thread_id: a.id.clone(),
                 hits: 2,
-                turns: vec![(0, 1), (1, 1)],
+                turns: vec![(0, 1), (1, 1)]
             }]
         );
-        assert!(
-            kinds
-                .hits
-                .iter()
-                .all(|hit| hit.kind == SearchKind::UserMessage)
-        );
+        assert!(kinds.hits.iter().all(|h| h.kind == SearchKind::UserMessage));
 
         let page = search.search_filtered(&sessions, "auth.rs", &all(2, 2));
+        let page_ids: Vec<_> = page.hits.iter().map(|h| h.hit.entry_id.as_str()).collect();
+        assert_eq!((page_ids, page.total), (vec!["a0", "u1"], 6));
         assert_eq!(
-            page.hits
-                .iter()
-                .map(|hit| hit.hit.entry_id.as_str())
-                .collect::<Vec<_>>(),
-            ["a0", "u1"]
+            search
+                .search_filtered(&sessions, "auth.rs", &all(10, 5))
+                .hits
+                .len(),
+            1
         );
-        assert_eq!(page.total, 6);
-        let last = search.search_filtered(&sessions, "auth.rs", &all(10, 5));
-        assert_eq!(last.hits.len(), 1);
         let whole = search.search(&sessions, "auth.rs", 6);
-        assert_eq!((whole.hits.len(), whole.truncated), (6, false));
         let cut = search.search(&sessions, "auth.rs", 5);
+        assert_eq!((whole.hits.len(), whole.truncated), (6, false));
         assert_eq!((cut.hits.len(), cut.truncated), (5, true));
-        let _ = std::fs::remove_dir_all(root);
     }
 }

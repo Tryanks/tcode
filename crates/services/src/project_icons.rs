@@ -95,17 +95,25 @@ pub fn save_override(path: &Path, png: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    fn pixel_at(png: &[u8]) -> [u8; 4] {
+        image::load_from_memory(png)
+            .unwrap()
+            .into_rgba8()
+            .get_pixel(0, 0)
+            .0
+    }
+
     #[test]
     fn thumbnail_preserves_color_at_transparent_edges() {
         let root = std::env::temp_dir().join(format!("tcode-icons-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let path = root.join("edge.png");
         image::RgbaImage::from_fn(512, 256, |x, _| {
-            if x < 242 {
-                image::Rgba([255, 0, 0, 255])
+            image::Rgba(if x < 242 {
+                [255, 0, 0, 255]
             } else {
-                image::Rgba([0, 0, 0, 0])
-            }
+                [0, 0, 0, 0]
+            })
         })
         .save(&path)
         .unwrap();
@@ -113,22 +121,19 @@ mod tests {
         project.icon_path = Some(path.clone());
         for size in [12, 14, 16, 20, 32, 128] {
             let png = if size == 128 {
-                thumbnail(&path).unwrap()
+                thumbnail(&path)
             } else {
-                read_project_icon(&project, size).unwrap()
-            };
+                read_project_icon(&project, size)
+            }
+            .unwrap();
             let resized = image::load_from_memory(&png).unwrap().into_rgba8();
             assert_eq!(resized.dimensions(), (size, size / 2));
             let edges: Vec<_> = resized
                 .pixels()
-                .filter(|pixel| pixel[3] > 0 && pixel[3] < 255)
+                .filter(|p| p[3] > 0 && p[3] < 255)
                 .collect();
             assert!(!edges.is_empty(), "edge must be antialiased at {size}px");
-            assert!(
-                edges
-                    .iter()
-                    .all(|pixel| pixel[0] >= 254 && pixel[1] == 0 && pixel[2] == 0)
-            );
+            assert!(edges.iter().all(|p| p[0] >= 254 && p[1] == 0 && p[2] == 0));
         }
         let _ = fs::remove_dir_all(root);
     }
@@ -152,25 +157,15 @@ mod tests {
                 serde_json::json!({"iconPath": path}).to_string(),
             )
             .unwrap();
-            let png = read_project_icon(&project, 16).unwrap();
             assert_eq!(
-                image::load_from_memory(&png)
-                    .unwrap()
-                    .into_rgba8()
-                    .get_pixel(0, 0)
-                    .0,
+                pixel_at(&read_project_icon(&project, 16).unwrap()),
                 [255, 0, 0, 255]
             );
         }
         project.icon_path = Some(root.join("assets/blue.png"));
         fs::write(root.join("tcode.json"), "broken json").unwrap();
-        let png = read_project_icon(&project, 16).unwrap();
         assert_eq!(
-            image::load_from_memory(&png)
-                .unwrap()
-                .into_rgba8()
-                .get_pixel(0, 0)
-                .0,
+            pixel_at(&read_project_icon(&project, 16).unwrap()),
             [0, 0, 255, 255]
         );
         fs::remove_file(project.icon_path.as_ref().unwrap()).unwrap();
@@ -204,11 +199,12 @@ mod tests {
             panic!()
         };
         assert_eq!(parent, directory.parent().map(Path::to_path_buf));
+        let listed: Vec<_> = entries
+            .iter()
+            .map(|e| (e.name.as_str(), e.is_dir))
+            .collect();
         assert_eq!(
-            entries
-                .iter()
-                .map(|entry| (entry.name.as_str(), entry.is_dir))
-                .collect::<Vec<_>>(),
+            listed,
             [("Z-folder", true), ("a.PNG", false), ("B.jpg", false)]
         );
         for entry in entries {

@@ -298,18 +298,10 @@ mod tests {
     fn node() -> Value {
         json!({
             "title": "Teach the parser tabs",
-            "state": "OPEN",
-            "isDraft": false,
-            "mergeable": "UNKNOWN",
-            "reviewDecision": "REVIEW_REQUIRED",
-            "additions": 12,
-            "deletions": 3,
-            "changedFiles": 2,
-            "updatedAt": "2026-01-02T03:04:05Z",
-            "mergedAt": null,
-            "closedAt": null,
-            "headRefName": "tabs",
-            "baseRefName": "main",
+            "state": "OPEN", "isDraft": false, "mergeable": "UNKNOWN", "reviewDecision": "REVIEW_REQUIRED",
+            "additions": 12, "deletions": 3, "changedFiles": 2,
+            "updatedAt": "2026-01-02T03:04:05Z", "mergedAt": null, "closedAt": null,
+            "headRefName": "tabs", "baseRefName": "main",
             "author": { "login": "octo-writer", "avatarUrl": "https://avatars.example.test/u/1" },
             "latestReviews": { "nodes": [] },
             "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "EXPECTED" } } }] }
@@ -319,11 +311,7 @@ mod tests {
     #[test]
     fn a_batch_answers_each_pull_request_by_its_own_alias() {
         let response = json!({
-            "data": {
-                "s0": { "pullRequest": node() },
-                "s1": null,
-                "s2": { "pullRequest": null },
-            },
+            "data": { "s0": { "pullRequest": node() }, "s1": null, "s2": { "pullRequest": null } },
             "errors": [
                 { "type": "NOT_FOUND", "path": ["s1"],
                   "message": "Could not resolve to a Repository with the name 'example-org/gone'." },
@@ -333,9 +321,7 @@ mod tests {
         });
         let read = summaries(&response, 3);
         assert_eq!(
-            read[0]
-                .as_ref()
-                .map(|summary| summary.snapshot.title.as_str()),
+            read[0].as_ref().map(|s| s.snapshot.title.as_str()),
             Ok("Teach the parser tabs")
         );
         assert_eq!(read[1].as_ref().err(), Some(&GitHubError::NotFound));
@@ -343,7 +329,7 @@ mod tests {
             read[2].as_ref().err(),
             Some(&GitHubError::Response {
                 status: 200,
-                messages: vec!["Resource not accessible by integration".into()],
+                messages: vec!["Resource not accessible by integration".into()]
             })
         );
     }
@@ -351,40 +337,45 @@ mod tests {
     #[test]
     fn a_summary_is_what_github_answered_for_the_pull_request_asked_about() {
         let summary = decode_summary(&node()).expect("GitHub answered with a pull request");
-        let snapshot = summary.snapshot;
-        assert_eq!(snapshot.state, PullRequestState::Open);
-        assert_eq!(snapshot.title, "Teach the parser tabs");
-        assert_eq!(
-            (snapshot.head_branch.as_str(), snapshot.base_branch.as_str()),
-            ("tabs", "main")
-        );
-        assert_eq!(snapshot.mergeability, Mergeability::Pending);
-        assert_eq!(snapshot.checks_state, Some(ChecksState::Pending));
+        let s = summary.snapshot;
         assert_eq!(
             (
-                snapshot.additions,
-                snapshot.deletions,
-                snapshot.changed_files
+                s.state,
+                s.title.as_str(),
+                s.head_branch.as_str(),
+                s.base_branch.as_str()
             ),
+            (
+                PullRequestState::Open,
+                "Teach the parser tabs",
+                "tabs",
+                "main"
+            )
+        );
+        assert_eq!(
+            (s.mergeability, s.checks_state),
+            (Mergeability::Pending, Some(ChecksState::Pending))
+        );
+        assert_eq!(
+            (s.additions, s.deletions, s.changed_files),
             (Some(12), Some(3), Some(2))
         );
         assert_eq!(
-            snapshot.author.map(|author| author.login).as_deref(),
-            Some("octo-writer")
+            (s.author.map(|a| a.login).as_deref(), summary.stack_number),
+            (Some("octo-writer"), None)
         );
-        assert_eq!(summary.stack_number, None);
     }
 
     #[test]
     fn githubs_review_decision_stands_over_the_latest_reviews() {
         let decision = |decision: Value, reviews: &[&str]| {
-            let mut node = node();
-            node["reviewDecision"] = decision;
-            node["latestReviews"]["nodes"] = reviews
+            let mut n = node();
+            n["reviewDecision"] = decision;
+            n["latestReviews"]["nodes"] = reviews
                 .iter()
-                .map(|state| json!({ "state": state, "author": { "login": "octo-reviewer" } }))
+                .map(|s| json!({ "state": s, "author": { "login": "octo-reviewer" } }))
                 .collect();
-            decode_summary(&node).unwrap().snapshot.review_decision
+            decode_summary(&n).unwrap().snapshot.review_decision
         };
         assert_eq!(
             decision(json!("REVIEW_REQUIRED"), &["APPROVED"]),
@@ -409,30 +400,28 @@ mod tests {
             name: "tool".into(),
         };
         let stack = json!({
-            "id": 4021,
-            "number": 3,
-            "node_id": "PRS_invented",
-            "url": "https://api.github.com/repos/example-org/tool/stacks/3",
-            "base": { "ref": "main" },
-            "open": true,
-            "created_at": "2026-01-02T03:04:05Z",
+            "id": 4021, "number": 3, "node_id": "PRS_invented",
+            "url": "https://api.github.com/repos/example-org/tool/stacks/3", "base": { "ref": "main" },
+            "open": true, "created_at": "2026-01-02T03:04:05Z",
             "pull_requests": [
-                { "number": 11, "state": "closed", "draft": false,
-                  "merged_at": "2026-01-03T00:00:00Z",
+                { "number": 11, "state": "closed", "draft": false, "merged_at": "2026-01-03T00:00:00Z",
                   "head": { "ref": "parser-1", "sha": "1111111111111111111111111111111111111111" } },
                 { "number": 12, "state": "open", "draft": true, "merged_at": null,
                   "head": { "ref": "parser-2", "sha": "2222222222222222222222222222222222222222" } }
             ]
         });
         let stack = decode_stack(&stack, &repository).expect("a documented stack");
-        assert_eq!((stack.id.as_str(), stack.number), ("4021", 3));
-        assert_eq!(stack.base, "main");
         assert_eq!(
-            stack
-                .layers
-                .iter()
-                .map(|layer| (layer.number, layer.head_branch.as_str(), layer.state))
-                .collect::<Vec<_>>(),
+            (stack.id.as_str(), stack.number, stack.base.as_str()),
+            ("4021", 3, "main")
+        );
+        let layers: Vec<_> = stack
+            .layers
+            .iter()
+            .map(|l| (l.number, l.head_branch.as_str(), l.state))
+            .collect();
+        assert_eq!(
+            layers,
             [
                 (11, "parser-1", PullRequestState::Merged),
                 (12, "parser-2", PullRequestState::Open)

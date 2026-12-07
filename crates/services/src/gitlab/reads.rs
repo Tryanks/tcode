@@ -765,17 +765,10 @@ mod tests {
     fn a_merge_request_reads_as_gitlab_states_it() {
         let mr = |state: &str, detailed: &str, pipeline: &str| {
             json!({
-                "iid": 7,
-                "title": "Add the parser",
-                "state": state,
-                "draft": false,
-                "has_conflicts": false,
-                "detailed_merge_status": detailed,
-                "source_branch": "parser",
-                "target_branch": "main",
-                "updated_at": "2026-01-02T03:04:05.000Z",
-                "merged_at": null,
-                "closed_at": null,
+                "iid": 7, "title": "Add the parser", "state": state, "draft": false,
+                "has_conflicts": false, "detailed_merge_status": detailed,
+                "source_branch": "parser", "target_branch": "main",
+                "updated_at": "2026-01-02T03:04:05.000Z", "merged_at": null, "closed_at": null,
                 "changes_count": "1000+",
                 "author": { "username": "ada", "avatar_url": "https://gitlab.example/a.png" },
                 "head_pipeline": { "status": pipeline, "web_url": "https://gitlab.example/p/1" },
@@ -835,16 +828,22 @@ mod tests {
         conflicted["has_conflicts"] = json!(true);
         assert_eq!(mergeability(&conflicted), Mergeability::Conflicting);
         let read = snapshot(&running, Some((12, 3)), Mergeability::Clean, 0).unwrap();
-        assert_eq!(read.state, PullRequestState::Open);
-        assert_eq!(read.changed_files, Some(1000));
-        assert_eq!((read.additions, read.deletions), (Some(12), Some(3)));
+        assert_eq!(
+            (
+                read.state,
+                read.changed_files,
+                read.additions,
+                read.deletions
+            ),
+            (PullRequestState::Open, Some(1000), Some(12), Some(3))
+        );
         assert_eq!(read.author.unwrap().login, "ada");
-        for (named, read) in [
+        for (named, expected) in [
             ("merged", PullRequestState::Merged),
             ("closed", PullRequestState::Closed),
             ("locked", PullRequestState::Open),
         ] {
-            assert_eq!(state(&mr(named, "not_open", "success")), Some(read));
+            assert_eq!(state(&mr(named, "not_open", "success")), Some(expected));
         }
     }
 
@@ -852,17 +851,9 @@ mod tests {
     fn diff_rows_read_as_gitlab_lists_them() {
         let row = |old: &str, new: &str, diff: &str, flag: Option<&str>| {
             let mut row = json!({
-                "old_path": old,
-                "new_path": new,
-                "a_mode": "100644",
-                "b_mode": "100644",
-                "diff": diff,
-                "new_file": false,
-                "renamed_file": false,
-                "deleted_file": false,
-                "generated_file": false,
-                "collapsed": false,
-                "too_large": false,
+                "old_path": old, "new_path": new, "a_mode": "100644", "b_mode": "100644", "diff": diff,
+                "new_file": false, "renamed_file": false, "deleted_file": false,
+                "generated_file": false, "collapsed": false, "too_large": false,
             });
             if let Some(flag) = flag {
                 row[flag] = json!(true);
@@ -870,15 +861,19 @@ mod tests {
             file(&row).unwrap()
         };
         let edited = row("README", "README", "@@ -1 +1 @@\n-Title\n+Readme\n", None);
-        assert_eq!(edited.kind, agent::FileChangeKind::Modify);
-        assert_eq!((edited.additions, edited.deletions), (Some(1), Some(1)));
+        assert_eq!(
+            (edited.kind, edited.additions, edited.deletions),
+            (agent::FileChangeKind::Modify, Some(1), Some(1))
+        );
         assert_eq!(
             edited.patch,
             PullRequestPatch::Hunks("@@ -1 +1 @@\n-Title\n+Readme\n".into())
         );
         let moved = row("old.rs", "new.rs", "", Some("renamed_file"));
-        assert_eq!(moved.kind, agent::FileChangeKind::Rename);
-        assert_eq!(moved.previous_path.as_deref(), Some("old.rs"));
+        assert_eq!(
+            (moved.kind, moved.previous_path.as_deref()),
+            (agent::FileChangeKind::Rename, Some("old.rs"))
+        );
         assert_eq!(moved.patch, PullRequestPatch::Hunks(String::new()));
         let added = row(
             "a.rs",

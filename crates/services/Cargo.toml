@@ -44,3 +44,6 @@ windows = { version = "=0.62.2", features = [
     "Win32_System_RemoteDesktop",
     "Win32_System_Threading",
 ] }
+
+[dev-dependencies]
+agent = { path = "../agent", features = ["test-support"] }

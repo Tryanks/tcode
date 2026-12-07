@@ -408,6 +408,20 @@ fn make_executable(_path: &Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    struct Dir(PathBuf);
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp(tag: &str) -> Dir {
+        let dir = std::env::temp_dir().join(format!("tcode-acp-{tag}-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Dir(dir)
+    }
+
     #[test]
     #[ignore = "hits the network"]
     fn installs_a_real_agent_from_the_live_registry() {
@@ -417,14 +431,13 @@ mod tests {
         let platform = platform_key();
         let agent = visible_agents(&registry)
             .into_iter()
-            .find(|agent| agent.distribution.binary.contains_key(&platform))
+            .find(|a| a.distribution.binary.contains_key(&platform))
             .expect("some visible agent must ship a binary for this platform")
             .clone();
 
-        let dir = std::env::temp_dir().join(format!("tcode-acp-live-{}", uuid::Uuid::new_v4()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = temp("live");
         let installed =
-            install(&agent, &dir, &AtomicBool::new(false)).expect("install must succeed");
+            install(&agent, &dir.0, &AtomicBool::new(false)).expect("install must succeed");
         assert_eq!(installed.id, agent.id);
         match &installed.launch {
             AcpLaunch::Binary { command, .. } => {
@@ -432,57 +445,48 @@ mod tests {
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt as _;
-                    let mode = std::fs::metadata(command).unwrap().permissions().mode();
-                    assert!(mode & 0o111 != 0, "the agent binary must be executable");
+                    assert!(std::fs::metadata(command).unwrap().permissions().mode() & 0o111 != 0);
                 }
             }
             AcpLaunch::Custom { command, .. } => assert_eq!(command, "node"),
             other => panic!("expected a binary install, got {other:?}"),
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn cmd_may_not_escape_the_archive() {
-        let dir = std::env::temp_dir().join(format!("tcode-acp-cmd-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert!(resolve_cmd(&dir, "/bin/sh").is_err());
-        assert!(resolve_cmd(&dir, "../../../bin/sh").is_err());
-        assert!(resolve_cmd(&dir, "./").is_err());
+        let dir = temp("cmd");
+        for bad in ["/bin/sh", "../../../bin/sh", "./"] {
+            assert!(resolve_cmd(&dir.0, bad).is_err(), "{bad}");
+        }
         #[cfg(windows)]
-        for command in [
+        for cmd in [
             r"C:\Windows\System32\cmd.exe",
             r"C:cmd.exe",
             r"\\server\share\agent.exe",
         ] {
-            assert!(resolve_cmd(&dir, command).is_err(), "{command}");
+            assert!(resolve_cmd(&dir.0, cmd).is_err(), "{cmd}");
         }
-        assert!(matches!(
-            resolve_cmd(&dir, "node"),
-            Ok(Command::OnPath(name)) if name == "node"
-        ));
+        assert!(matches!(resolve_cmd(&dir.0, "node"), Ok(Command::OnPath(n)) if n == "node"));
 
-        std::fs::write(dir.join("agent"), "#!/bin/sh\n").unwrap();
-        match resolve_cmd(&dir, "./agent") {
-            Ok(Command::Path(path)) => assert_eq!(path, dir.join("agent")),
-            other => panic!(
-                "expected a path inside the archive, got {:?}",
-                other.is_err()
-            ),
+        std::fs::write(dir.0.join("agent"), "#!/bin/sh\n").unwrap();
+        match resolve_cmd(&dir.0, "./agent") {
+            Ok(Command::Path(p)) => assert_eq!(p, dir.0.join("agent")),
+            other => panic!("expected path inside archive, got {:?}", other.is_err()),
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::{PermissionsExt as _, symlink};
-            let outside = dir.with_extension("outside");
+            let outside = dir.0.with_extension("outside");
             std::fs::write(&outside, b"outside executable").unwrap();
             std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o600)).unwrap();
-            symlink("agent", dir.join("local-link")).unwrap();
+            symlink("agent", dir.0.join("local-link")).unwrap();
             assert!(
-                matches!(resolve_cmd(&dir, "./local-link"), Ok(Command::Path(path)) if path == dir.join("local-link"))
+                matches!(resolve_cmd(&dir.0, "./local-link"), Ok(Command::Path(p)) if p == dir.0.join("local-link"))
             );
-            symlink(&outside, dir.join("escape")).unwrap();
+            symlink(&outside, dir.0.join("escape")).unwrap();
             assert!(
-                resolve_cmd(&dir, "./escape").is_err(),
+                resolve_cmd(&dir.0, "./escape").is_err(),
                 "symlink escaped archive"
             );
             assert_eq!(
@@ -491,15 +495,11 @@ mod tests {
             );
             std::fs::remove_file(outside).unwrap();
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn a_tar_gz_archive_extracts_and_resolves_its_command() {
-        let dir = std::env::temp_dir().join(format!("tcode-acp-tar-{}", uuid::Uuid::new_v4()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-
+        let dir = temp("tar");
         let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
             Vec::new(),
             flate2::Compression::fast(),
@@ -513,20 +513,18 @@ mod tests {
             .unwrap();
         let bytes = tar.into_inner().unwrap().finish().unwrap();
 
-        extract("https://example.test/agent-1.0.tar.gz", &bytes, &dir).unwrap();
-        assert!(dir.join("bin/agent").exists());
-        match resolve_cmd(&dir, "./bin/agent") {
+        extract("https://example.test/agent-1.0.tar.gz", &bytes, &dir.0).unwrap();
+        assert!(dir.0.join("bin/agent").exists());
+        match resolve_cmd(&dir.0, "./bin/agent") {
             Ok(Command::Path(path)) => {
-                assert_eq!(path, dir.join("bin/agent"));
+                assert_eq!(path, dir.0.join("bin/agent"));
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt as _;
-                    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-                    assert!(mode & 0o111 != 0, "the agent binary must be executable");
+                    assert!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o111 != 0);
                 }
             }
-            other => panic!("expected the extracted binary, got {:?}", other.is_err()),
+            other => panic!("expected extracted binary, got {:?}", other.is_err()),
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

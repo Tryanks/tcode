@@ -101,18 +101,19 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("old"), old).unwrap();
         std::fs::write(dir.join("new"), new).unwrap();
+        let args = [
+            "diff",
+            "--no-index",
+            "--no-color",
+            "--no-ext-diff",
+            "--diff-algorithm=histogram",
+            "-U3",
+            "old",
+            "new",
+        ];
         let output = crate::process::command("git")
             .current_dir(&dir)
-            .args([
-                "diff",
-                "--no-index",
-                "--no-color",
-                "--no-ext-diff",
-                "--diff-algorithm=histogram",
-                "-U3",
-                "old",
-                "new",
-            ])
+            .args(args)
             .output()
             .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
@@ -121,15 +122,15 @@ mod tests {
             .find("\n@@")
             .map_or("", |at| &text[at + 1..])
             .split_inclusive('\n')
-            .map(|line| match line.strip_prefix("@@ ") {
+            .map(|l| match l.strip_prefix("@@ ") {
                 Some(rest) => format!("@@ {} @@\n", rest.split(" @@").next().unwrap()),
-                None => line.to_owned(),
+                None => l.to_owned(),
             })
             .collect();
         let count = |sign: char| {
             hunks
                 .lines()
-                .filter(|line| line.starts_with(sign) && !line.starts_with("@@"))
+                .filter(|l| l.starts_with(sign) && !l.starts_with("@@"))
                 .count() as u64
         };
         (hunks.clone(), count('+'), count('-'))
@@ -137,13 +138,8 @@ mod tests {
 
     #[test]
     fn hunks_are_the_ones_git_writes() {
-        let lines = |count: usize| {
-            (1..=count)
-                .map(|line| format!("line {line}\n"))
-                .collect::<String>()
-        };
-        let ten = lines(10);
-        let twenty = lines(20);
+        let lines = |n: usize| (1..=n).map(|l| format!("line {l}\n")).collect::<String>();
+        let (ten, twenty) = (lines(10), lines(20));
         for (old, new) in [
             (ten.clone(), ten.replace("line 2\n", "line two\n")),
             (ten.clone(), ten.replace("line 5\n", "line five\n")),
@@ -163,16 +159,11 @@ mod tests {
             (String::new(), "a\nb".to_owned()),
             (ten.clone(), String::new()),
         ] {
-            let (patch, additions, deletions) = hunks(&old, &new);
-            let (expected, added, removed) = git_diff(&old, &new);
+            let (patch, add, del) = hunks(&old, &new);
+            let (expected, e_add, e_del) = git_diff(&old, &new);
             assert_eq!(
-                patch,
-                PullRequestPatch::Hunks(expected),
-                "{old:?} -> {new:?}"
-            );
-            assert_eq!(
-                (additions, deletions),
-                (added, removed),
+                (patch, add, del),
+                (PullRequestPatch::Hunks(expected), e_add, e_del),
                 "{old:?} -> {new:?}"
             );
         }
@@ -181,15 +172,10 @@ mod tests {
     #[test]
     fn change_entries_read_as_azure_lists_them() {
         let page = serde_json::json!({ "changeEntries": [
-            { "changeTrackingId": 1, "changeId": 1, "changeType": "add",
-              "item": { "objectId": "ab12", "path": "/src/new.rs" } },
-            { "changeTrackingId": 2, "changeId": 2, "changeType": "edit",
-              "item": { "objectId": "cd34", "originalObjectId": "ef56", "path": "/README.md" } },
-            { "changeTrackingId": 3, "changeId": 3, "changeType": "rename",
-              "originalPath": "/docs/old.md",
-              "item": { "objectId": "0a0b", "path": "/docs/new.md" } },
-            { "changeTrackingId": 4, "changeId": 4, "changeType": "delete",
-              "item": { "objectId": "9f9f", "path": "/gone.txt" } },
+            { "changeTrackingId": 1, "changeId": 1, "changeType": "add", "item": { "objectId": "ab12", "path": "/src/new.rs" } },
+            { "changeTrackingId": 2, "changeId": 2, "changeType": "edit", "item": { "objectId": "cd34", "originalObjectId": "ef56", "path": "/README.md" } },
+            { "changeTrackingId": 3, "changeId": 3, "changeType": "rename", "originalPath": "/docs/old.md", "item": { "objectId": "0a0b", "path": "/docs/new.md" } },
+            { "changeTrackingId": 4, "changeId": 4, "changeType": "delete", "item": { "objectId": "9f9f", "path": "/gone.txt" } },
         ]});
         let changes: Vec<_> = page["changeEntries"]
             .as_array()
@@ -197,39 +183,38 @@ mod tests {
             .iter()
             .filter_map(change)
             .collect();
-        let change =
-            |path: &str, previous: Option<&str>, kind, object: Option<&str>, tracking| Change {
-                path: path.into(),
-                previous_path: previous.map(str::to_owned),
-                kind,
-                object: object.map(str::to_owned),
-                tracking: Some(tracking),
-            };
+        let c = |path: &str, prev: Option<&str>, kind, obj: Option<&str>, tracking| Change {
+            path: path.into(),
+            previous_path: prev.map(str::to_owned),
+            kind,
+            object: obj.map(str::to_owned),
+            tracking: Some(tracking),
+        };
         assert_eq!(
             changes,
             [
-                change(
+                c(
                     "src/new.rs",
                     None,
                     agent::FileChangeKind::Create,
                     Some("ab12"),
                     1
                 ),
-                change(
+                c(
                     "README.md",
                     None,
                     agent::FileChangeKind::Modify,
                     Some("cd34"),
                     2
                 ),
-                change(
+                c(
                     "docs/new.md",
                     Some("docs/old.md"),
                     agent::FileChangeKind::Rename,
                     Some("0a0b"),
                     3
                 ),
-                change("gone.txt", None, agent::FileChangeKind::Delete, None, 4),
+                c("gone.txt", None, agent::FileChangeKind::Delete, None, 4),
             ]
         );
     }

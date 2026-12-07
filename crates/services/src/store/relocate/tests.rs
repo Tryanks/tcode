@@ -14,8 +14,7 @@ impl Dirs {
     fn new() -> Self {
         let base =
             std::env::temp_dir().join(format!("tcode-relocate-test-{}", uuid::Uuid::new_v4()));
-        let previous = base.join("old");
-        let root = base.join("new");
+        let (previous, root) = (base.join("old"), base.join("new"));
         write_older_data_dir(&previous);
         fs::create_dir_all(root.join("worktrees")).unwrap();
         Self {
@@ -33,7 +32,7 @@ impl Dirs {
         run(&self.root, Some(&self.previous), report, cancel)
     }
 
-    fn run_to_completion(&self) {
+    fn finish(&self) {
         assert_eq!(
             self.run(&mut |_| {}, &AtomicBool::new(false)).unwrap(),
             Migration::Completed
@@ -69,8 +68,7 @@ fn a_name_in_both_directories_stops_the_move_before_anything_moves() {
 
     let mut after = tree(&dirs.previous);
     assert!(after.remove(Path::new(LOCK_FILE)).is_some());
-    assert_eq!(after, previous);
-    assert_eq!(tree(&dirs.root), root);
+    assert_eq!((after, tree(&dirs.root)), (previous, root));
     assert!(needed(&dirs.root, Some(&dirs.previous)).unwrap());
 }
 
@@ -81,8 +79,8 @@ fn a_cancelled_move_keeps_what_it_moved_and_the_next_start_finishes_it() {
     let cancel = AtomicBool::new(false);
     let outcome = dirs
         .run(
-            &mut |progress| {
-                if progress.threads_done == 2 {
+            &mut |p| {
+                if p.threads_done == 2 {
                     cancel.store(true, Ordering::Relaxed);
                 }
             },
@@ -95,8 +93,7 @@ fn a_cancelled_move_keeps_what_it_moved_and_the_next_start_finishes_it() {
     for (path, bytes) in dirs.moved(&older) {
         let found = [left.get(&path), moved.get(&path)];
         assert!(
-            found.iter().flatten().count() == 1
-                && found.iter().flatten().all(|found| **found == bytes),
+            found.iter().flatten().count() == 1 && found.iter().flatten().all(|f| **f == bytes),
             "{path:?}: {found:?}"
         );
     }
@@ -104,7 +101,7 @@ fn a_cancelled_move_keeps_what_it_moved_and_the_next_start_finishes_it() {
     assert!(left.contains_key(Path::new("settings.json")));
     assert!(needed(&dirs.root, Some(&dirs.previous)).unwrap());
 
-    dirs.run_to_completion();
+    dirs.finish();
     assert!(!dirs.previous.exists());
     assert_eq!(tree(&dirs.root), dirs.moved(&older));
     assert!(!needed(&dirs.root, Some(&dirs.previous)).unwrap());
@@ -114,7 +111,7 @@ fn a_cancelled_move_keeps_what_it_moved_and_the_next_start_finishes_it() {
 fn a_copied_entry_arrives_whole_and_its_source_is_deleted() {
     let dirs = Dirs::new();
     let attachments = dirs.previous.join("attachments");
-    let large: Vec<u8> = (0..CHUNK_BYTES + 4096).map(|index| index as u8).collect();
+    let large: Vec<u8> = (0..CHUNK_BYTES + 4096).map(|i| i as u8).collect();
     fs::write(attachments.join("session-1/large.bin"), &large).unwrap();
     fs::write(attachments.join("empty"), b"").unwrap();
     let module = attachments.join("mod/pkg@v1");
@@ -130,9 +127,8 @@ fn a_copied_entry_arrives_whole_and_its_source_is_deleted() {
     let source = tree(&attachments);
     fs::create_dir(dirs.root.join(STAGING_DIR)).unwrap();
 
-    let mut reports = Vec::new();
-    let mut report = |progress| reports.push(progress);
-    let cancel = AtomicBool::new(false);
+    let (mut reports, cancel) = (Vec::new(), AtomicBool::new(false));
+    let mut report = |p| reports.push(p);
     let mut progress = Progress {
         report: &mut report,
         cancel: &cancel,
@@ -167,7 +163,7 @@ fn a_copied_entry_arrives_whole_and_its_source_is_deleted() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
         let copied = dirs.root.join("attachments/mod/pkg@v1");
         assert_eq!(
             (mode(&copied), mode(&copied.join("go.mod"))),
@@ -202,7 +198,7 @@ fn a_start_after_an_interrupted_copy_recopies_a_partial_file_and_publishes_a_com
     .unwrap();
 
     assert!(needed(&dirs.root, Some(&dirs.previous)).unwrap());
-    dirs.run_to_completion();
+    dirs.finish();
     assert!(!dirs.previous.exists());
     assert_eq!(tree(&dirs.root), dirs.moved(&older));
 }
@@ -212,16 +208,14 @@ fn the_same_directory_under_another_name_is_not_moved() {
     let dirs = Dirs::new();
     let before = tree(&dirs.previous);
     for alias in [dirs.previous.join("."), dirs.base.join("old/../old")] {
-        assert_eq!(
-            run(
-                &dirs.previous,
-                Some(&alias),
-                &mut |_| {},
-                &AtomicBool::new(false)
-            )
-            .unwrap(),
-            Migration::Completed
-        );
+        let res = run(
+            &dirs.previous,
+            Some(&alias),
+            &mut |_| {},
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(res, Migration::Completed);
     }
     #[cfg(unix)]
     {

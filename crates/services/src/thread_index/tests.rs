@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use agent::test_support::ev;
 use agent::{AgentEvent, FileChange, ProviderKind, ThreadItem};
 use serde_json::json;
 use tcode_core::project::SessionMeta;
@@ -40,21 +41,16 @@ impl Thread {
         IndexedLog::build(&self.store.read_log(&self.id).unwrap())
     }
 
-    fn turn(&mut self, number: usize, prompt: &str, reply: &str) -> (u64, u64) {
-        let user = self.record(user(&format!("u{number}"), prompt));
-        self.record(AgentEvent::TurnStarted {
-            turn_id: format!("turn-{number}"),
-        });
+    fn turn(&mut self, n: usize, prompt: &str, reply: &str) -> (u64, u64) {
+        let user = self.record(ev::user(&format!("u{n}"), prompt));
+        let turn_id = format!("turn-{n}");
+        self.record(ev::turn_started(&turn_id));
         self.record(AgentEvent::TurnCheckpoint {
-            turn_id: format!("turn-{number}"),
-            checkpoint_id: format!("cp-{number}"),
+            turn_id: turn_id.clone(),
+            checkpoint_id: format!("cp-{n}"),
         });
-        let assistant = self.record(assistant(&format!("a{number}"), reply));
-        self.record(AgentEvent::TurnCompleted {
-            turn_id: format!("turn-{number}"),
-            status: TurnStatus::Completed,
-            usage: None,
-        });
+        let assistant = self.record(ev::assistant(&format!("a{n}"), reply));
+        self.record(ev::turn_done(&turn_id));
         (user, assistant)
     }
 }
@@ -63,34 +59,6 @@ impl Drop for Thread {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
     }
-}
-
-fn item(id: &str, content: ItemContent) -> ThreadItem {
-    ThreadItem {
-        id: id.into(),
-        parent_item_id: None,
-        content,
-    }
-}
-
-fn user(id: &str, text: &str) -> AgentEvent {
-    AgentEvent::ItemCompleted(item(
-        id,
-        ItemContent::UserMessage {
-            text: text.into(),
-            attachments: Vec::new(),
-        },
-    ))
-}
-
-fn assistant(id: &str, text: &str) -> AgentEvent {
-    AgentEvent::ItemCompleted(item(
-        id,
-        ItemContent::AssistantMessage {
-            text: text.into(),
-            summarized: false,
-        },
-    ))
 }
 
 fn tool(output: Option<&str>) -> ItemContent {
@@ -113,7 +81,7 @@ fn tool(output: Option<&str>) -> ItemContent {
 }
 
 fn file_change(id: &str, path: &str, kind: FileChangeKind, diff: Option<&str>) -> AgentEvent {
-    AgentEvent::ItemCompleted(item(
+    ev::completed(ThreadItem::new(
         id,
         ItemContent::FileChange {
             changes: vec![FileChange {
@@ -128,48 +96,30 @@ fn file_change(id: &str, path: &str, kind: FileChangeKind, diff: Option<&str>) -
     ))
 }
 
-fn ids(log: &IndexedLog) -> Vec<(u64, String)> {
-    log.entries()
-        .map(|(position, entry)| (position, entry.id.clone()))
-        .collect()
-}
-
 #[test]
 fn an_entry_keeps_the_position_that_first_recorded_it() {
     let mut thread = Thread::new();
-    let u1 = thread.record(user("u1", "Find the bug"));
-    thread.record(AgentEvent::TurnStarted {
-        turn_id: "turn-1".into(),
-    });
-    let t1 = thread.record(AgentEvent::ItemStarted(item("t1", tool(None))));
-    thread.record(AgentEvent::ItemCompleted(item(
+    let u1 = thread.record(ev::user("u1", "Find the bug"));
+    thread.record(ev::turn_started("turn-1"));
+    let t1 = thread.record(ev::started(ThreadItem::new("t1", tool(None))));
+    thread.record(ev::completed(ThreadItem::new(
         "t1",
         tool(Some("fn main() {}")),
     )));
-    let a1 = thread.record(assistant("a1", "Found it in src/lib.rs"));
-    thread.record(AgentEvent::TurnCompleted {
-        turn_id: "turn-1".into(),
-        status: TurnStatus::Completed,
-        usage: None,
-    });
+    let a1 = thread.record(ev::assistant("a1", "Found it in src/lib.rs"));
+    thread.record(ev::turn_done("turn-1"));
 
     let log = thread.index();
-    assert_eq!(
-        ids(&log),
-        vec![
-            (u1, "u1".to_owned()),
-            (t1, "t1".to_owned()),
-            (a1, "a1".to_owned()),
-        ]
-    );
+    let ids: Vec<_> = log.entries().map(|(pos, e)| (pos, e.id.as_str())).collect();
+    assert_eq!(ids, [(u1, "u1"), (t1, "t1"), (a1, "a1")]);
     let read_tool = read(&log, ReadSelection::Anchors(vec![t1]), 4096);
     assert_eq!(read_tool.entries.len(), 1);
     assert_eq!(read_tool.entries[0].kind, "tool_call");
     assert!(read_tool.entries[0].text.ends_with("fn main() {}"));
     assert_eq!(read_tool.entries[0].truncated, None);
     let outline = outline(&log, OutlineLevel::Turns, None, 64 * 1024);
-    assert_eq!(outline.turns[0].tools, vec!["read_file"]);
-    assert_eq!(outline.turns[0].files, vec!["src/lib.rs"]);
+    assert_eq!(outline.turns[0].tools, ["read_file"]);
+    assert_eq!(outline.turns[0].files, ["src/lib.rs"]);
 
     let anchor: Anchor = format!("{}#{t1}", thread.id).parse().unwrap();
     assert_eq!(
@@ -184,93 +134,79 @@ fn an_entry_keeps_the_position_that_first_recorded_it() {
 fn an_outline_picks_headings_outside_fences_commits_and_identifier_hints() {
     let mut thread = Thread::new();
     thread.turn(
-            1,
-            "Which transport should IrohEndpoint use?",
-            "## Decision\nUse iroh for transport.\n\nIrohEndpoint lives in src/transport.rs.\n### Why\nIt is end to end encrypted.",
-        );
+        1,
+        "Which transport should IrohEndpoint use?",
+        "## Decision\nUse iroh for transport.\n\nIrohEndpoint lives in src/transport.rs.\n### Why\nIt is end to end encrypted.",
+    );
     thread.turn(
-            2,
-            "And the relay?",
-            "Short answer first line.\nSecond line about IrohEndpoint in src/transport.rs.\n```\n# not a heading\n```",
-        );
+        2,
+        "And the relay?",
+        "Short answer first line.\nSecond line about IrohEndpoint in src/transport.rs.\n```\n# not a heading\n```",
+    );
     thread.turn(
-            3,
-            "Ship it?",
-            "# Summary\nShip it in #929 after commit abc1234def; src/transport.rs is done and IrohEndpoint is final.",
-        );
+        3,
+        "Ship it?",
+        "# Summary\nShip it in #929 after commit abc1234def; src/transport.rs is done and IrohEndpoint is final.",
+    );
     let log = thread.index();
     let coarse = outline(&log, OutlineLevel::Coarse, None, 64 * 1024);
-    assert_eq!(coarse.turns[0].headings, vec!["Decision", "Why"]);
+    assert_eq!(coarse.turns[0].headings, ["Decision", "Why"]);
     assert!(
         coarse.turns[1].headings.is_empty(),
         "fenced text is not a heading"
     );
-    assert_eq!(coarse.turns[2].commits_and_prs, vec!["#929", "abc1234def"]);
-    assert_eq!(
-        coarse.hints,
-        vec!["IrohEndpoint", "src/transport.rs", "#929"]
-    );
+    assert_eq!(coarse.turns[2].commits_and_prs, ["#929", "abc1234def"]);
+    assert_eq!(coarse.hints, ["IrohEndpoint", "src/transport.rs", "#929"]);
 }
 
 #[test]
 fn a_long_output_is_read_head_and_tail_with_a_cursor_that_continues() {
     let output: String = (0..3200)
-        .map(|line| format!("line {line:06}: {}\n", "x".repeat(50)))
+        .map(|l| format!("line {l:06}: {}\n", "x".repeat(50)))
         .collect();
     let mut thread = Thread::new();
-    thread.record(user("u1", "Read the whole file"));
-    thread.record(AgentEvent::TurnStarted {
-        turn_id: "turn-1".into(),
-    });
-    let position = thread.record(AgentEvent::ItemCompleted(item(
-        "t1",
-        tool(Some(output.as_str())),
-    )));
-    thread.record(AgentEvent::TurnCompleted {
-        turn_id: "turn-1".into(),
-        status: TurnStatus::Completed,
-        usage: None,
-    });
+    thread.record(ev::user("u1", "Read the whole file"));
+    thread.record(ev::turn_started("turn-1"));
+    let pos = thread.record(ev::completed(ThreadItem::new("t1", tool(Some(&output)))));
+    thread.record(ev::turn_done("turn-1"));
     let log = thread.index();
     let (_, full) = log
         .entries()
-        .find(|(at, _)| *at == position)
-        .map(|(_, entry)| entry_text(&entry.content))
+        .find(|(at, _)| *at == pos)
+        .map(|(_, e)| entry_text(&e.content))
         .unwrap();
     assert!(full.ends_with(&output));
 
     let budget = 16 * 1024;
-    let first = read(&log, ReadSelection::Anchors(vec![position]), budget);
+    let first = read(&log, ReadSelection::Anchors(vec![pos]), budget);
     let entry = &first.entries[0];
-    let truncated = entry.truncated.clone().unwrap();
-    assert_eq!(truncated.total_bytes, full.len());
+    let trunc = entry.truncated.clone().unwrap();
+    assert_eq!(trunc.total_bytes, full.len());
     assert!(entry.text.starts_with("read_file"));
     assert!(
         entry
             .text
-            .ends_with("line 003199: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n")
+            .ends_with(&format!("line 003199: {}\n", "x".repeat(50)))
     );
     assert!(entry.text.len() <= budget + 100, "{}", entry.text.len());
-    assert!(truncated.shown_head_bytes > 0 && truncated.shown_tail_bytes > 0);
+    assert!(trunc.shown_head_bytes > 0 && trunc.shown_tail_bytes > 0);
     assert_eq!(
-        &full[..truncated.shown_head_bytes],
-        &entry.text[..truncated.shown_head_bytes]
+        &full[..trunc.shown_head_bytes],
+        &entry.text[..trunc.shown_head_bytes]
     );
-    let cursor = truncated.cursor.clone().unwrap();
-    assert_eq!(cursor, format!("{position}@{}", truncated.shown_head_bytes));
+    let cursor = trunc.cursor.clone().unwrap();
+    assert_eq!(cursor, format!("{pos}@{}", trunc.shown_head_bytes));
 
-    let mut assembled = full[..truncated.shown_head_bytes].to_owned();
-    let mut next = Some(cursor);
-    let mut chunks = 0;
-    while let Some(cursor) = next.take() {
-        let more = read(&log, ReadSelection::Cursor(cursor), budget);
+    let (mut assembled, mut next, mut chunks) =
+        (full[..trunc.shown_head_bytes].to_owned(), Some(cursor), 0);
+    while let Some(c) = next.take() {
+        let more = read(&log, ReadSelection::Cursor(c), budget);
         let entry = &more.entries[0];
         assert!(entry.text.len() <= budget);
-        let truncated = entry.truncated.as_ref().unwrap();
-        assert_eq!(truncated.offset, assembled.len());
-        assert_eq!(truncated.shown_tail_bytes, 0);
+        let t = entry.truncated.as_ref().unwrap();
+        assert_eq!((t.offset, t.shown_tail_bytes), (assembled.len(), 0));
         assembled.push_str(&entry.text);
-        next = truncated.cursor.clone();
+        next = t.cursor.clone();
         chunks += 1;
     }
     assert_eq!(assembled, full);
@@ -288,11 +224,11 @@ fn a_long_output_is_read_head_and_tail_with_a_cursor_that_continues() {
 #[test]
 fn search_in_item_ignores_case_and_stops_at_the_limit() {
     let output = "ok\nerror[E0425]: cannot find value `foo`\nok\nERROR: timeout after 30s\nok";
-    let hits = search_in_item(output, "error", 0, 10);
-    assert_eq!(
-        hits.iter().map(|hit| hit.line_no).collect::<Vec<_>>(),
-        [2, 4]
-    );
+    let hits: Vec<_> = search_in_item(output, "error", 0, 10)
+        .into_iter()
+        .map(|h| h.line_no)
+        .collect();
+    assert_eq!(hits, [2, 4]);
     assert_eq!(search_in_item(output, "error", 0, 1).len(), 1);
     assert!(search_in_item(output, "   ", 1, 10).is_empty());
 }
@@ -300,10 +236,8 @@ fn search_in_item_ignores_case_and_stops_at_the_limit() {
 #[test]
 fn file_history_lists_edits_to_a_file_in_order() {
     let mut thread = Thread::new();
-    thread.record(user("u1", "Add login"));
-    thread.record(AgentEvent::TurnStarted {
-        turn_id: "turn-1".into(),
-    });
+    thread.record(ev::user("u1", "Add login"));
+    thread.record(ev::turn_started("turn-1"));
     let created = thread.record(file_change(
         "f1",
         "src/auth.rs",
@@ -316,15 +250,9 @@ fn file_history_lists_edits_to_a_file_in_order() {
         FileChangeKind::Modify,
         None,
     ));
-    thread.record(AgentEvent::TurnCompleted {
-        turn_id: "turn-1".into(),
-        status: TurnStatus::Completed,
-        usage: None,
-    });
-    thread.record(user("u2", "Now remove it"));
-    thread.record(AgentEvent::TurnStarted {
-        turn_id: "turn-2".into(),
-    });
+    thread.record(ev::turn_done("turn-1"));
+    thread.record(ev::user("u2", "Now remove it"));
+    thread.record(ev::turn_started("turn-2"));
     let modified = thread.record(file_change(
         "f3",
         "/work/src/auth.rs",
@@ -340,12 +268,13 @@ fn file_history_lists_edits_to_a_file_in_order() {
     let log = thread.index();
 
     let edits = file_history(&log, "src/auth.rs");
+    let got: Vec<_> = edits
+        .iter()
+        .map(|e| (e.position, e.turn, e.kind, e.path.as_str()))
+        .collect();
     assert_eq!(
-        edits
-            .iter()
-            .map(|edit| (edit.position, edit.turn, edit.kind, edit.path.as_str()))
-            .collect::<Vec<_>>(),
-        vec![
+        got,
+        [
             (created, 0, FileChangeKind::Create, "src/auth.rs"),
             (modified, 1, FileChangeKind::Modify, "/work/src/auth.rs"),
             (deleted, 1, FileChangeKind::Delete, "/work/src/auth.rs"),
@@ -364,18 +293,18 @@ fn file_history_lists_edits_to_a_file_in_order() {
 #[test]
 fn redact_masks_each_listed_format_and_counts() {
     let text = "aws AKIAIOSFODNN7EXAMPLE, gh ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij, \
-                    key sk-proj-abcdefghijklmnopqrstuvwxyz0123, slack xoxb-1234567890-ABCDEFGHIJKL, \
-                    Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig, pem \
-                    -----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY----- done";
+                key sk-proj-abcdefghijklmnopqrstuvwxyz0123, slack xoxb-1234567890-ABCDEFGHIJKL, \
+                Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig, pem \
+                -----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY----- done";
     let (clean, count) = redact(text);
     assert_eq!(count, 6);
     assert_eq!(
         clean,
         "aws [redacted], gh [redacted], key [redacted], slack [redacted], \
-             Authorization: Bearer [redacted], pem [redacted] done"
+         Authorization: Bearer [redacted], pem [redacted] done"
     );
     let harmless = "AKIA1234 short, ghp_short, sk-ant, Bearer abc, task #929 commit abc1234, \
-                        GHPX_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij";
+                    GHPX_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij";
     assert_eq!(redact(harmless), (harmless.to_owned(), 0));
     let multibyte = "摘要… 密钥 sk-proj-abcdefghijklmnopqrstuvwxyz0123 结束 🙂";
     assert_eq!(

@@ -1,9 +1,10 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use agent::test_support::item;
 use agent::{ItemContent, ItemStatus, PlanStepStatus};
 use serde_json::json;
 
-use super::{ConvertedEntry, ConvertedThread, claude, codex};
+use super::{ConvertedEntry, ConvertedThread, ExternalRoots, claude, codex};
 
 struct Transcript(PathBuf);
 
@@ -22,26 +23,71 @@ impl Drop for Transcript {
     }
 }
 
+struct Home {
+    root: PathBuf,
+    cwd: PathBuf,
+}
+
+impl Home {
+    fn new(tag: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("tcode-{tag}-{}", uuid::Uuid::new_v4()));
+        let cwd = root.join("project");
+        std::fs::create_dir_all(&cwd).unwrap();
+        Self { root, cwd }
+    }
+
+    fn cwd_json(&self) -> String {
+        let escaped = serde_json::to_string(self.cwd.to_str().unwrap()).unwrap();
+        escaped.trim_matches('"').to_owned()
+    }
+
+    fn scan(
+        &self,
+        claude_projects: Vec<(Option<String>, PathBuf)>,
+        codex_roots: Vec<(Option<String>, PathBuf)>,
+    ) -> super::ExternalHistory {
+        super::scan_recent_dirs(
+            &ExternalRoots {
+                claude_projects,
+                claude_desktop_meta: None,
+                codex_session_roots: codex_roots,
+            },
+            &[],
+        )
+    }
+
+    fn listed_codex(&self, roots: Vec<(Option<String>, PathBuf)>) -> Vec<PathBuf> {
+        let history = self.scan(Vec::new(), roots);
+        assert!(history.unreadable.is_empty(), "{:?}", history.unreadable);
+        let mut files: Vec<_> = history
+            .dirs
+            .into_iter()
+            .flat_map(|d| d.threads)
+            .map(|t| t.file)
+            .collect();
+        files.sort();
+        files
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
 #[test]
 fn a_codex_rollout_without_its_session_meta_is_reported() {
-    let home = std::env::temp_dir().join(format!("tcode-codex-{}", uuid::Uuid::new_v4()));
-    let day = home.join("sessions").join("2026").join("01").join("02");
+    let home = Home::new("codex");
+    let day = home.root.join("sessions/2026/01/02");
     std::fs::create_dir_all(&day).unwrap();
     let rollout =
         day.join("rollout-2026-01-02T03-04-05-00000000-0000-4000-8000-000000000041.jsonl");
     std::fs::write(&rollout, "{\"timestamp\":\"2026-01-02T03:04:05.000Z\",\n").unwrap();
-    let history = super::scan_recent_dirs(
-        &super::ExternalRoots {
-            claude_projects: Vec::new(),
-            claude_desktop_meta: None,
-            codex_session_roots: vec![(None, home.join("sessions"))],
-        },
-        &[],
-    );
-    let _ = std::fs::remove_dir_all(&home);
+    let history = home.scan(Vec::new(), vec![(None, home.root.join("sessions"))]);
     assert!(history.dirs.is_empty());
     let [unreadable] = &history.unreadable[..] else {
-        panic!("{:?}", history.unreadable);
+        panic!("{:?}", history.unreadable)
     };
     assert!(
         unreadable.starts_with(&rollout.display().to_string()),
@@ -53,7 +99,7 @@ fn shown(thread: ConvertedThread) -> Vec<Option<ItemContent>> {
     thread
         .entries
         .into_iter()
-        .filter_map(|entry| match entry {
+        .filter_map(|e| match e {
             ConvertedEntry::Item { item, .. } => Some(Some(item.content)),
             ConvertedEntry::Compacted { .. } => Some(None),
             ConvertedEntry::Plan { .. } => None,
@@ -65,23 +111,21 @@ fn plans(thread: &ConvertedThread) -> Vec<Vec<(String, PlanStepStatus)>> {
     thread
         .entries
         .iter()
-        .filter_map(|entry| match entry {
-            ConvertedEntry::Plan { steps, .. } => Some(
-                steps
-                    .iter()
-                    .map(|step| (step.step.clone(), step.status))
-                    .collect(),
-            ),
+        .filter_map(|e| match e {
+            ConvertedEntry::Plan { steps, .. } => {
+                Some(steps.iter().map(|s| (s.step.clone(), s.status)).collect())
+            }
             _ => None,
         })
         .collect()
 }
 
 fn user(text: &str) -> Option<ItemContent> {
-    Some(ItemContent::UserMessage {
-        text: text.into(),
-        attachments: Vec::new(),
-    })
+    Some(item::user("", text).content)
+}
+
+fn assistant(text: &str) -> Option<ItemContent> {
+    Some(item::assistant("", text).content)
 }
 
 fn tool(
@@ -90,14 +134,33 @@ fn tool(
     output: Option<&str>,
     status: ItemStatus,
 ) -> Option<ItemContent> {
-    Some(ItemContent::ToolCall {
-        image_reads: Vec::new(),
-        name: name.into(),
-        input,
-        output: output.map(str::to_owned),
-        status,
-        family: None,
-    })
+    Some(item::tool("", name, input, output, status).content)
+}
+
+fn codex_rec(ordinal: u64, ts: &str, kind: &str, payload: &str) -> String {
+    format!(r#"{{"timestamp":"{ts}","ordinal":{ordinal},"type":"{kind}","payload":{payload}}}"#)
+}
+
+fn codex_meta(ordinal: u64, ts: &str, id: &str, cwd: &str, extra: &str) -> String {
+    let cwd_json = serde_json::to_string(cwd).unwrap();
+    let payload = format!(
+        r#"{{"id":"{id}","timestamp":"{ts}","cwd":{cwd_json},"originator":"codex_cli_rs","cli_version":"0.167.0","history_mode":"paginated"{extra}}}"#
+    );
+    codex_rec(ordinal, ts, "session_meta", &payload)
+}
+
+fn codex_msg(ordinal: u64, ts: &str, role: &str, kind: &str, text: &str) -> String {
+    let payload = format!(
+        r#"{{"type":"message","role":"{role}","content":[{{"type":"{kind}","text":"{text}"}}]}}"#
+    );
+    codex_rec(ordinal, ts, "response_item", &payload)
+}
+
+fn write_jsonl(path: &Path, lines: &[String]) -> String {
+    let mut body = lines.join("\n");
+    body.push('\n');
+    std::fs::write(path, &body).unwrap();
+    body
 }
 
 const CODEX_ROLLOUT: &str = r#"{"timestamp":"2026-01-02T03:04:05.000Z","type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000001","timestamp":"2026-01-02T03:04:05.000Z","cwd":"/work/example","originator":"codex_cli_rs","cli_version":"0.167.0"}}
@@ -140,13 +203,10 @@ const CODEX_ROLLOUT: &str = r#"{"timestamp":"2026-01-02T03:04:05.000Z","type":"s
 
 #[test]
 fn a_rollout_codex_compressed_is_listed_and_imports_as_it_was_written() {
-    let home = std::env::temp_dir().join(format!("tcode-codex-{}", uuid::Uuid::new_v4()));
-    let day = home.join("sessions").join("2026").join("01").join("02");
+    let home = Home::new("codex");
+    let day = home.root.join("sessions/2026/01/02");
     std::fs::create_dir_all(&day).unwrap();
-    let cwd = home.join("project");
-    std::fs::create_dir_all(&cwd).unwrap();
-    let in_json = serde_json::to_string(cwd.to_str().unwrap()).unwrap();
-    let rollout = CODEX_ROLLOUT.replace("/work/example", in_json.trim_matches('"'));
+    let rollout = CODEX_ROLLOUT.replace("/work/example", &home.cwd_json());
     let name = "rollout-2026-01-02T03-04-05-00000000-0000-4000-8000-000000000001.jsonl";
     let compressed = day.join(format!("{name}.zst"));
     std::fs::write(
@@ -154,25 +214,14 @@ fn a_rollout_codex_compressed_is_listed_and_imports_as_it_was_written() {
         zstd::stream::encode_all(rollout.as_bytes(), 3).unwrap(),
     )
     .unwrap();
-    let roots = super::ExternalRoots {
-        claude_projects: Vec::new(),
-        claude_desktop_meta: None,
-        codex_session_roots: vec![
-            (None, home.join("sessions")),
-            (None, home.join("archived_sessions")),
-        ],
-    };
-    let listed = |roots: &super::ExternalRoots| {
-        let history = super::scan_recent_dirs(roots, &[]);
-        assert!(history.unreadable.is_empty(), "{:?}", history.unreadable);
-        history
-            .dirs
-            .into_iter()
-            .flat_map(|dir| dir.threads)
-            .map(|thread| thread.file)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(listed(&roots), std::slice::from_ref(&compressed));
+    let roots = vec![
+        (None, home.root.join("sessions")),
+        (None, home.root.join("archived_sessions")),
+    ];
+    assert_eq!(
+        home.listed_codex(roots.clone()),
+        std::slice::from_ref(&compressed)
+    );
     let plain = Transcript::new(&rollout);
     let from_plain = shown(codex::convert(&plain.0, "codex:example").unwrap());
     assert_eq!(
@@ -181,30 +230,27 @@ fn a_rollout_codex_compressed_is_listed_and_imports_as_it_was_written() {
     );
 
     std::fs::write(day.join(name), &rollout).unwrap();
-    assert_eq!(listed(&roots), [day.join(name)]);
-    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!(home.listed_codex(roots), [day.join(name)]);
 }
 
 #[test]
 fn a_scanned_thread_belongs_to_the_profile_whose_directory_holds_it() {
-    let home = std::env::temp_dir().join(format!("tcode-profiles-{}", uuid::Uuid::new_v4()));
-    let cwd = home.join("project");
-    std::fs::create_dir_all(&cwd).unwrap();
-    let in_json = serde_json::to_string(cwd.to_str().unwrap()).unwrap();
+    let home = Home::new("profiles");
+    let cwd_str = home.cwd_json();
     let at_cwd = |text: &str| {
-        let first = text.lines().next().unwrap();
-        first.replace("/work/example", in_json.trim_matches('"'))
+        text.lines()
+            .next()
+            .unwrap()
+            .replace("/work/example", &cwd_str)
     };
-    let claude_projects = home.join("claude-work").join("projects");
+    let claude_projects = home.root.join("claude-work/projects");
     std::fs::create_dir_all(claude_projects.join("-project")).unwrap();
     std::fs::write(
-        claude_projects
-            .join("-project")
-            .join("00000000-0000-4000-8000-000000000010.jsonl"),
+        claude_projects.join("-project/00000000-0000-4000-8000-000000000010.jsonl"),
         at_cwd(CLAUDE_TRANSCRIPT),
     )
     .unwrap();
-    let codex_day = |root: &str| home.join(root).join("sessions/2026/01/02");
+    let codex_day = |root: &str| home.root.join(root).join("sessions/2026/01/02");
     let rollout = "rollout-2026-01-02T03-04-05-00000000-0000-4000-8000-000000000001.jsonl";
     std::fs::create_dir_all(codex_day("codex-personal")).unwrap();
     std::fs::write(
@@ -223,75 +269,55 @@ fn a_scanned_thread_belongs_to_the_profile_whose_directory_holds_it() {
     )
     .unwrap();
 
-    let history = super::scan_recent_dirs(
-        &super::ExternalRoots {
-            claude_projects: vec![(Some("work".into()), claude_projects)],
-            claude_desktop_meta: None,
-            codex_session_roots: vec![
-                (
-                    Some("personal".into()),
-                    home.join("codex-personal/sessions"),
-                ),
-                (None, home.join("codex/sessions")),
-            ],
-        },
-        &[],
+    let history = home.scan(
+        vec![(Some("work".into()), claude_projects)],
+        vec![
+            (
+                Some("personal".into()),
+                home.root.join("codex-personal/sessions"),
+            ),
+            (None, home.root.join("codex/sessions")),
+        ],
     );
-    let _ = std::fs::remove_dir_all(&home);
     assert!(history.unreadable.is_empty(), "{:?}", history.unreadable);
-    let mut profiles = history
+    let mut profiles: Vec<_> = history
         .dirs
         .into_iter()
-        .flat_map(|dir| dir.threads)
-        .map(|thread| (thread.external_id, thread.profile_id))
-        .collect::<Vec<_>>();
+        .flat_map(|d| d.threads)
+        .map(|t| (t.external_id, t.profile_id))
+        .collect();
     profiles.sort();
     assert_eq!(
         profiles,
         [
             (
-                "claude:00000000-0000-4000-8000-000000000010".to_owned(),
-                Some("work".to_owned())
+                "claude:00000000-0000-4000-8000-000000000010".into(),
+                Some("work".into())
             ),
             (
-                "codex:00000000-0000-4000-8000-000000000001".to_owned(),
-                Some("personal".to_owned())
+                "codex:00000000-0000-4000-8000-000000000001".into(),
+                Some("personal".into())
             ),
-            (
-                "codex:00000000-0000-4000-8000-000000000002".to_owned(),
-                None
-            ),
+            ("codex:00000000-0000-4000-8000-000000000002".into(), None),
         ]
     );
 }
 
 #[test]
 fn a_reverted_codex_thread_shows_the_history_it_kept_and_what_followed() {
-    let home = std::env::temp_dir().join(format!("tcode-codex-{}", uuid::Uuid::new_v4()));
-    let cwd = home.join("project");
-    std::fs::create_dir_all(&cwd).unwrap();
+    let home = Home::new("codex");
+    let cwd = home.cwd.to_str().unwrap().to_owned();
     let thread = "00000000-0000-7000-8000-000000000031";
-    let meta = |ordinal: u64, time: &str, base: &str| {
-        format!(
-            r#"{{"timestamp":"{time}","ordinal":{ordinal},"type":"session_meta","payload":{{"id":"{thread}","timestamp":"{time}","cwd":{},"originator":"codex_cli_rs","cli_version":"0.167.0","history_mode":"paginated"{base}}}}}"#,
-            serde_json::to_string(cwd.to_str().unwrap()).unwrap()
-        )
-    };
-    let message = |ordinal: u64, time: &str, role: &str, kind: &str, text: &str| {
-        format!(
-            r#"{{"timestamp":"{time}","ordinal":{ordinal},"type":"response_item","payload":{{"type":"message","role":"{role}","content":[{{"type":"{kind}","text":"{text}"}}]}}}}"#
-        )
-    };
     let kept = [
-        meta(0, "2026-01-02T03:04:05.000Z", ""),
-        message(
+        codex_meta(0, "2026-01-02T03:04:05.000Z", thread, &cwd, ""),
+        codex_msg(
             1,
             "2026-01-02T03:04:06.000Z",
             "user",
             "input_text",
             "Write the plan",
         ),
-        message(
+        codex_msg(
             2,
             "2026-01-02T03:04:07.000Z",
             "assistant",
@@ -299,18 +325,18 @@ fn a_reverted_codex_thread_shows_the_history_it_kept_and_what_followed() {
             "Planned.",
         ),
     ]
-    .map(|line| line + "\n")
+    .map(|l| l + "\n")
     .concat();
     let original = kept.clone()
         + &[
-            message(
+            codex_msg(
                 3,
                 "2026-01-02T03:04:08.000Z",
                 "user",
                 "input_text",
                 "Now build it",
             ),
-            message(
+            codex_msg(
                 4,
                 "2026-01-02T03:04:09.000Z",
                 "assistant",
@@ -318,9 +344,9 @@ fn a_reverted_codex_thread_shows_the_history_it_kept_and_what_followed() {
                 "Built.",
             ),
         ]
-        .map(|line| line + "\n")
+        .map(|l| l + "\n")
         .concat();
-    let archived = home.join("archived_sessions");
+    let archived = home.root.join("archived_sessions");
     std::fs::create_dir_all(&archived).unwrap();
     std::fs::write(
         archived.join(format!("rollout-2026-01-02T03-04-05-{thread}.jsonl.zst")),
@@ -331,202 +357,136 @@ fn a_reverted_codex_thread_shows_the_history_it_kept_and_what_followed() {
         r#","history_base":{{"thread_id":"{thread}","end_ordinal_exclusive":3,"end_byte_offset":{}}}"#,
         kept.len()
     );
-    let day = home.join("sessions").join("2026").join("01").join("03");
+    let day = home.root.join("sessions/2026/01/03");
     std::fs::create_dir_all(&day).unwrap();
     let reverted = day.join(format!(
         "rollout-2026-01-03T04-05-06-{thread}_00000000-0000-7000-8000-000000000032.jsonl"
     ));
-    std::fs::write(
+    write_jsonl(
         &reverted,
-        [
-            meta(3, "2026-01-03T04:05:06.000Z", &base),
-            message(
+        &[
+            codex_meta(3, "2026-01-03T04:05:06.000Z", thread, &cwd, &base),
+            codex_msg(
                 4,
                 "2026-01-03T04:05:07.000Z",
                 "user",
                 "input_text",
                 "Build it smaller",
             ),
-            message(
+            codex_msg(
                 5,
                 "2026-01-03T04:05:08.000Z",
                 "assistant",
                 "output_text",
                 "Built smaller.",
             ),
-        ]
-        .map(|line| line + "\n")
-        .concat(),
-    )
-    .unwrap();
-
-    let history = super::scan_recent_dirs(
-        &super::ExternalRoots {
-            claude_projects: Vec::new(),
-            claude_desktop_meta: None,
-            codex_session_roots: vec![(None, home.join("sessions")), (None, archived)],
-        },
-        &[],
+        ],
     );
-    let listed: Vec<_> = history
-        .dirs
-        .into_iter()
-        .flat_map(|dir| dir.threads)
-        .map(|thread| thread.file)
-        .collect();
-    assert_eq!(listed, std::slice::from_ref(&reverted));
-    let assistant = |text: &str| {
-        Some(ItemContent::AssistantMessage {
-            text: text.into(),
-            summarized: false,
-        })
-    };
+
+    let roots = vec![(None, home.root.join("sessions")), (None, archived)];
+    assert_eq!(home.listed_codex(roots), std::slice::from_ref(&reverted));
     assert_eq!(
         shown(codex::convert(&reverted, "codex:example").unwrap()),
         [
             user("Write the plan"),
             assistant("Planned."),
             user("Build it smaller"),
-            assistant("Built smaller."),
+            assistant("Built smaller.")
         ]
     );
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[test]
 fn an_attached_mid_turn_fork_is_not_listed_and_a_fork_of_it_shows_its_own_conversation() {
-    let home = std::env::temp_dir().join(format!("tcode-codex-{}", uuid::Uuid::new_v4()));
-    let cwd = home.join("project");
-    std::fs::create_dir_all(&cwd).unwrap();
-    let cwd_json = serde_json::to_string(cwd.to_str().unwrap()).unwrap();
-    let day = home.join("sessions").join("2026").join("01").join("02");
+    let home = Home::new("codex");
+    let cwd = home.cwd.to_str().unwrap().to_owned();
+    let day = home.root.join("sessions/2026/01/02");
     std::fs::create_dir_all(&day).unwrap();
-    let parent = "00000000-0000-7000-8000-000000000041";
-    let fork = "00000000-0000-7000-8000-000000000042";
-    let fork_of_fork = "00000000-0000-7000-8000-000000000043";
-    let record = |ordinal: u64, time: &str, kind: &str, payload: &str| {
-        format!(
-            r#"{{"timestamp":"2026-01-02T03:{time}.000Z","ordinal":{ordinal},"type":"{kind}","payload":{payload}}}"#
-        )
-    };
-    let meta = |ordinal: u64, time: &str, id: &str, fork_of: &str| {
-        record(
-            ordinal,
-            time,
-            "session_meta",
-            &format!(
-                r#"{{"id":"{id}","timestamp":"2026-01-02T03:{time}.000Z","cwd":{cwd_json},"originator":"codex_cli_rs","cli_version":"0.167.0","history_mode":"paginated"{fork_of}}}"#
-            ),
-        )
-    };
-    let message = |ordinal: u64, time: &str, role: &str, kind: &str, text: &str| {
-        record(
-            ordinal,
-            time,
-            "response_item",
-            &format!(
-                r#"{{"type":"message","role":"{role}","content":[{{"type":"{kind}","text":"{text}"}}]}}"#
-            ),
-        )
-    };
+    let (parent, fork, fork_of_fork) = (
+        "00000000-0000-7000-8000-000000000041",
+        "00000000-0000-7000-8000-000000000042",
+        "00000000-0000-7000-8000-000000000043",
+    );
+    let ts = |t: &str| format!("2026-01-02T03:{t}.000Z");
     let taken = [
-        meta(0, "04:05", parent, ""),
-        message(1, "04:06", "user", "input_text", "Plan the change"),
-        message(2, "04:07", "assistant", "output_text", "Planning it."),
+        codex_meta(0, &ts("04:05"), parent, &cwd, ""),
+        codex_msg(1, &ts("04:06"), "user", "input_text", "Plan the change"),
+        codex_msg(2, &ts("04:07"), "assistant", "output_text", "Planning it."),
     ]
-    .map(|line| line + "\n")
+    .map(|l| l + "\n")
     .concat();
     let parent_rollout = day.join(format!("rollout-2026-01-02T03-04-05-{parent}.jsonl"));
     std::fs::write(
         &parent_rollout,
-        taken.clone() + &message(3, "04:08", "assistant", "output_text", "Still planning.") + "\n",
+        taken.clone()
+            + &codex_msg(
+                3,
+                &ts("04:08"),
+                "assistant",
+                "output_text",
+                "Still planning.",
+            )
+            + "\n",
     )
     .unwrap();
     let fork_of = format!(
         r#","forked_from_id":"{parent}","attached_thread":true,"forked_from_ordinal_exclusive":3,"history_base":{{"thread_id":"{parent}","end_ordinal_exclusive":3,"end_byte_offset":{}}}"#,
         taken.len()
     );
-    let forked = [
-
-            meta(3, "05:00", fork, &fork_of),
-            record(
+    let forked = write_jsonl(
+        &day.join(format!("rollout-2026-01-02T03-05-00-{fork}.jsonl")),
+        &[
+            codex_meta(3, &ts("05:00"), fork, &cwd, &fork_of),
+            codex_rec(
                 4,
-                "05:00",
+                &ts("05:00"),
                 "event_msg",
                 r#"{"type":"thread_settings_applied","thread_settings":{"model":"gpt-5.5","model_provider_id":"openai","cwd":"/work/example"}}"#,
             ),
-            message(
+            codex_msg(
                 5,
-                "05:00",
+                &ts("05:00"),
                 "user",
                 "input_text",
                 "<turn_aborted>\\nThe user interrupted the previous turn on purpose.\\n</turn_aborted>",
             ),
-            record(
+            codex_rec(
                 6,
-                "05:00",
+                &ts("05:00"),
                 "event_msg",
                 r#"{"type":"turn_aborted","turn_id":"turn-1","reason":"interrupted"}"#,
             ),
-            message(7, "05:01", "user", "input_text", "Only the tests"),
-            message(8, "05:02", "assistant", "output_text", "Tests only."),
-        ]
-        .map(|line| line + "\n")
-        .concat();
-    std::fs::write(
-        day.join(format!("rollout-2026-01-02T03-05-00-{fork}.jsonl")),
-        &forked,
-    )
-    .unwrap();
+            codex_msg(7, &ts("05:01"), "user", "input_text", "Only the tests"),
+            codex_msg(8, &ts("05:02"), "assistant", "output_text", "Tests only."),
+        ],
+    );
     let fork_of_fork_of = format!(
         r#","forked_from_id":"{fork}","forked_from_ordinal_exclusive":9,"history_base":{{"thread_id":"{fork}","end_ordinal_exclusive":9,"end_byte_offset":{}}}"#,
         forked.len()
     );
     let continued = day.join(format!("rollout-2026-01-02T03-06-00-{fork_of_fork}.jsonl"));
-    std::fs::write(
+    write_jsonl(
         &continued,
-        [
-            meta(9, "06:00", fork_of_fork, &fork_of_fork_of),
-            message(10, "06:01", "user", "input_text", "And the docs"),
-            message(11, "06:02", "assistant", "output_text", "Docs too."),
-        ]
-        .map(|line| line + "\n")
-        .concat(),
-    )
-    .unwrap();
-
-    let history = super::scan_recent_dirs(
-        &super::ExternalRoots {
-            claude_projects: Vec::new(),
-            claude_desktop_meta: None,
-            codex_session_roots: vec![(None, home.join("sessions"))],
-        },
-        &[],
+        &[
+            codex_meta(9, &ts("06:00"), fork_of_fork, &cwd, &fork_of_fork_of),
+            codex_msg(10, &ts("06:01"), "user", "input_text", "And the docs"),
+            codex_msg(11, &ts("06:02"), "assistant", "output_text", "Docs too."),
+        ],
     );
-    let mut listed: Vec<_> = history
-        .dirs
-        .into_iter()
-        .flat_map(|dir| dir.threads)
-        .map(|thread| thread.file)
-        .collect();
-    listed.sort();
-    assert_eq!(listed, [parent_rollout, continued.clone()]);
-    let assistant = |text: &str| {
-        Some(ItemContent::AssistantMessage {
-            text: text.into(),
-            summarized: false,
-        })
-    };
+
+    assert_eq!(
+        home.listed_codex(vec![(None, home.root.join("sessions"))]),
+        [parent_rollout, continued.clone()]
+    );
     assert_eq!(
         shown(codex::convert(&continued, "codex:example").unwrap()),
         [
             user("Only the tests"),
             assistant("Tests only."),
             user("And the docs"),
-            assistant("Docs too."),
+            assistant("Docs too.")
         ]
     );
-    let _ = std::fs::remove_dir_all(&home);
 }
 
 fn command(
@@ -564,24 +524,17 @@ fn a_codex_rollout_imports_as_codex_recorded_it() {
     assert_eq!(
         plans(&thread),
         [vec![
-            ("Read the readme".to_owned(), PlanStepStatus::Completed),
-            ("Lint".to_owned(), PlanStepStatus::InProgress),
+            ("Read the readme".into(), PlanStepStatus::Completed),
+            ("Lint".into(), PlanStepStatus::InProgress)
         ]]
     );
     assert_eq!(
         shown(thread),
         [
             user("List the files"),
-            Some(ItemContent::Reasoning {
-                text: "Listing first.".into(),
-            }),
+            Some(ItemContent::Reasoning { text: "Listing first.".into() }),
             command("ls -la", "", None, ItemStatus::Completed),
-            command(
-                "cat README.md",
-                "Example readme\n",
-                Some(0),
-                ItemStatus::Completed
-            ),
+            command("cat README.md", "Example readme\n", Some(0), ItemStatus::Completed),
             Some(ItemContent::ImageRead {
                 path: "/work/example/shot.png".into(),
                 image: Some(agent::Attachment {
@@ -590,22 +543,14 @@ fn a_codex_rollout_imports_as_codex_recorded_it() {
                     source_path: None,
                 }),
             }),
-            tool(
-                "cua_repl/js",
-                json!({"code": "await app.click(3);", "title": "Press OK"}),
-                Some("clicked OK"),
-                ItemStatus::Completed,
-            ),
+            tool("cua_repl/js", json!({"code": "await app.click(3);", "title": "Press OK"}), Some("clicked OK"), ItemStatus::Completed),
             Some(ItemContent::ToolCall {
                 image_reads: Vec::new(),
                 name: "tool_search".into(),
                 input: json!({"query": "calendar"}),
                 output: Some("calendar/list_events".into()),
                 status: ItemStatus::Completed,
-                family: Some(Box::new(agent::ToolFamily::LoadTools {
-                    query: "calendar".into(),
-                    tools: Some(vec!["calendar/list_events".into()]),
-                })),
+                family: Some(Box::new(agent::ToolFamily::LoadTools { query: "calendar".into(), tools: Some(vec!["calendar/list_events".into()]) })),
             }),
             Some(ItemContent::CommandExecution {
                 command: "python3 -i".into(),
@@ -614,21 +559,13 @@ fn a_codex_rollout_imports_as_codex_recorded_it() {
                 exit_code: Some(0),
                 status: ItemStatus::Completed,
             }),
-            command(
-                "make lint",
-                "make: *** No rule to make target 'lint'.  Stop.\n",
-                Some(2),
-                ItemStatus::Failed,
-            ),
+            command("make lint", "make: *** No rule to make target 'lint'.  Stop.\n", Some(2), ItemStatus::Failed),
             command("sleep 60", "", None, ItemStatus::Interrupted),
             readme_revised(ItemStatus::Completed),
             command("make", "", None, ItemStatus::Interrupted),
             command("make test", "", None, ItemStatus::Interrupted),
             None,
-            Some(ItemContent::AssistantMessage {
-                text: "Done.".into(),
-                summarized: false,
-            }),
+            assistant("Done."),
             user("Keep the build"),
         ]
     );
@@ -660,7 +597,7 @@ fn a_paginated_codex_rollout_shows_the_items_codex_recorded() {
                 "exec",
                 json!("await tools.exec_command({cmd: 'git status --short'})"),
                 Some(" M README.md\n"),
-                ItemStatus::Completed,
+                ItemStatus::Completed
             ),
             command(
                 "git status --short",
@@ -706,8 +643,8 @@ fn a_claude_transcript_imports_as_claude_recorded_it() {
     assert_eq!(
         plans(&thread),
         [vec![
-            ("Reword the readme".to_owned(), PlanStepStatus::Completed),
-            ("Build it".to_owned(), PlanStepStatus::InProgress),
+            ("Reword the readme".into(), PlanStepStatus::Completed),
+            ("Build it".into(), PlanStepStatus::InProgress)
         ]]
     );
     assert_eq!(
@@ -715,7 +652,7 @@ fn a_claude_transcript_imports_as_claude_recorded_it() {
         [
             user("Read the readme"),
             Some(ItemContent::Reasoning {
-                text: "Reading it.".into(),
+                text: "Reading it.".into()
             }),
             Some(ItemContent::ToolCall {
                 image_reads: Vec::new(),
@@ -726,16 +663,15 @@ fn a_claude_transcript_imports_as_claude_recorded_it() {
                 family: Some(Box::new(agent::ToolFamily::Read {
                     path: "/work/example/README.md".into(),
                     first_line: Some(1),
-                    note: None,
+                    note: None
                 })),
             }),
-            Some(ItemContent::CommandExecution {
-                command: "make".into(),
-                input: Vec::new(),
-                output: "make: *** No targets.  Stop.".into(),
-                exit_code: Some(2),
-                status: ItemStatus::Failed,
-            }),
+            command(
+                "make",
+                "make: *** No targets.  Stop.",
+                Some(2),
+                ItemStatus::Failed
+            ),
             Some(ItemContent::FileChange {
                 changes: vec![agent::FileChange {
                     path: "/work/example/README.md".into(),
@@ -749,33 +685,24 @@ fn a_claude_transcript_imports_as_claude_recorded_it() {
                 command: None,
             }),
             Some(ItemContent::Plan {
-                markdown: "Revise the readme:\n\n1. Reword it.".into(),
+                markdown: "Revise the readme:\n\n1. Reword it.".into()
             }),
             None,
-            Some(ItemContent::AssistantMessage {
-                text: "Done.".into(),
-                summarized: false,
-            }),
+            assistant("Done."),
             user("/review src"),
             user("/cost"),
             Some(ItemContent::Other {
                 provider_kind: "local-command-stdout".into(),
-                summary: "Total cost: $0.00".into(),
+                summary: "Total cost: $0.00".into()
             }),
-            Some(ItemContent::CommandExecution {
-                command: "make test".into(),
-                input: Vec::new(),
-                output: String::new(),
-                exit_code: None,
-                status: ItemStatus::Interrupted,
-            }),
+            command("make test", "", None, ItemStatus::Interrupted),
         ]
     );
 }
 
 fn claude_line(n: u32, parent: Option<u32>, role: &str, content: &str) -> String {
     let uuid = |n: u32| format!("00000000-0000-4000-8000-{n:012}");
-    let parent = parent.map_or("null".to_owned(), |parent| format!("\"{}\"", uuid(parent)));
+    let parent = parent.map_or("null".to_owned(), |p| format!("\"{}\"", uuid(p)));
     let message = if role == "user" {
         format!(r#"{{"role":"user","content":"{content}"}}"#)
     } else {
@@ -797,12 +724,6 @@ fn a_rewound_claude_conversation_shows_the_branch_claude_resumes() {
         claude_line(3, Some(2), "user", "Try the risky way"),
         claude_line(4, Some(3), "assistant", "Risky."),
     ];
-    let assistant = |text: &str| {
-        Some(ItemContent::AssistantMessage {
-            text: text.into(),
-            summarized: false,
-        })
-    };
     let resent = Transcript::new(
         &[
             &asked[..],
@@ -820,17 +741,10 @@ fn a_rewound_claude_conversation_shows_the_branch_claude_resumes() {
             user("Start"),
             assistant("First answer."),
             user("Try the safe way"),
-            assistant("Safe."),
+            assistant("Safe.")
         ]
     );
-    let rewound = Transcript::new(
-        &[
-            &asked[..],
-            &[r#"{"type":"last-prompt","leafUuid":"00000000-0000-4000-8000-000000000002","explicit":true,"rewound":true,"sessionId":"00000000-0000-4000-8000-000000000010"}"#.to_owned()],
-        ]
-        .concat()
-        .join("\n"),
-    );
+    let rewound = Transcript::new(&[&asked[..], &[r#"{"type":"last-prompt","leafUuid":"00000000-0000-4000-8000-000000000002","explicit":true,"rewound":true,"sessionId":"00000000-0000-4000-8000-000000000010"}"#.to_owned()]].concat().join("\n"));
     assert_eq!(
         shown(claude::convert(&rewound.0, "claude:example").unwrap()),
         [user("Start"), assistant("First answer.")]

@@ -232,10 +232,26 @@ impl SessionStore {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
     use crate::store::Mutation;
     use agent::ProviderKind;
     use tcode_core::project::SessionMeta;
+
+    struct Dir(PathBuf);
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn open_store(tag: &str) -> (Dir, SessionStore) {
+        let root = std::env::temp_dir().join(format!("{tag}-{}", uuid::Uuid::new_v4()));
+        let store = SessionStore::open_at(root.clone()).unwrap();
+        (Dir(root), store)
+    }
 
     const LOG: &str = concat!(
         "{\"ts\":100,\"event\":{\"type\":\"item_completed\",\"id\":\"human\",\"content\":{\"kind\":\"user_message\",\"text\":\"request\"}}}\n",
@@ -253,14 +269,13 @@ mod tests {
 
     #[test]
     fn committed_activity_matches_replay_through_append_import_parent_changes_and_deletion() {
-        let root = std::env::temp_dir().join(format!("thread-activity-{}", uuid::Uuid::new_v4()));
-        let store = SessionStore::open_at(root.clone()).unwrap();
+        let (dir, store) = open_store("thread-activity");
         let records: Vec<_> = LOG
             .lines()
-            .map(|line| super::super::parse_stored_line(line).unwrap())
+            .map(|l| super::super::parse_stored_line(l).unwrap())
             .collect();
         for parent in [false, true] {
-            let mut meta = SessionMeta::new(ProviderKind::Codex, root.clone(), None);
+            let mut meta = SessionMeta::new(ProviderKind::Codex, dir.0.clone(), None);
             meta.parent_session_id = parent.then(|| "lead".into());
             store.upsert_meta(&meta).unwrap();
             for (index, record) in records.iter().enumerate() {
@@ -296,11 +311,9 @@ mod tests {
                 store.load_thread_activity().unwrap()[&meta.id],
                 ThreadActivity::fold_stored(&records, !parent)
             );
+            let first = LOG.lines().next().unwrap().as_bytes().to_vec();
             store
-                .apply(&[Mutation::replace_event_log(
-                    &meta.id,
-                    LOG.lines().next().unwrap().as_bytes().to_vec(),
-                )])
+                .apply(&[Mutation::replace_event_log(&meta.id, first)])
                 .unwrap();
             assert_eq!(
                 store.load_thread_activity().unwrap()[&meta.id],
@@ -323,17 +336,14 @@ mod tests {
             store.remove_session(&fork.id).unwrap();
         }
         store.close().unwrap();
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn activity_backfill_resumes_per_session_and_rebuilds_a_new_fold_version() {
-        let root =
-            std::env::temp_dir().join(format!("activity-migration-{}", uuid::Uuid::new_v4()));
-        let store = SessionStore::open_at(root.clone()).unwrap();
+        let (dir, store) = open_store("activity-migration");
         let mut ids = Vec::new();
         for _ in 0..3 {
-            let meta = SessionMeta::new(ProviderKind::Codex, root.clone(), None);
+            let meta = SessionMeta::new(ProviderKind::Codex, dir.0.clone(), None);
             store.upsert_meta(&meta).unwrap();
             store
                 .apply(&[Mutation::replace_event_log(
@@ -345,37 +355,27 @@ mod tests {
         }
         store
             .run("seed old activity version", |st| {
-                st.write(|st, connection| {
+                st.write(|st, c| {
+                    st.execute(c, "UPDATE thread_activity SET fold_version = 0", ())?;
                     st.execute(
-                        connection,
-                        "UPDATE thread_activity SET fold_version = 0",
-                        (),
-                    )?;
-                    st.execute(
-                        connection,
-                        "UPDATE thread_activity SET fold_version = ?2, body = ?3 \
-                        WHERE thread = (SELECT key FROM threads WHERE id = ?1)",
-                        (
-                            ids[2].as_str(),
-                            i64::from(THREAD_ACTIVITY_FOLD_VERSION),
-                            b"not-json".as_slice(),
-                        ),
-                    )?;
-                    Ok(())
+                        c,
+                        "UPDATE thread_activity SET fold_version = ?2, body = ?3 WHERE thread = (SELECT key FROM threads WHERE id = ?1)",
+                        (ids[2].as_str(), i64::from(THREAD_ACTIVITY_FOLD_VERSION), b"not-json".as_slice()),
+                    )
                 })
             })
             .unwrap();
         assert!(store.load_thread_activity().unwrap().is_empty());
         store.backfill_thread_activity(&ids[..1]).unwrap();
         store.close().unwrap();
-        let store = SessionStore::open_at(root.clone()).unwrap();
+        let store = SessionStore::open_at(dir.0.clone()).unwrap();
         assert_eq!(
             store
                 .load_thread_activity()
                 .unwrap()
                 .keys()
                 .collect::<Vec<_>>(),
-            vec![&ids[0]]
+            [&ids[0]]
         );
         store
             .append_event(
@@ -396,6 +396,5 @@ mod tests {
             );
         }
         store.close().unwrap();
-        let _ = std::fs::remove_dir_all(root);
     }
 }

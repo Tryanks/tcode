@@ -248,6 +248,20 @@ pub fn usage_from_payload(
 mod tests {
     use super::*;
 
+    fn win(
+        kind: UsageWindowKind,
+        scope: Option<&str>,
+        used_percent: f32,
+        resets_at: Option<u64>,
+    ) -> UsageWindow {
+        UsageWindow {
+            kind,
+            scope: scope.map(str::to_owned),
+            used_percent,
+            resets_at,
+        }
+    }
+
     #[test]
     fn claude_usage_lists_the_session_week_and_model_weeks() {
         let usage = parse_claude_usage(
@@ -264,42 +278,24 @@ mod tests {
             }),
             7,
         );
-        assert_eq!(usage.plan.as_deref(), Some("max"));
-        assert_eq!(usage.error, None);
+        assert_eq!(
+            (usage.plan.as_deref(), usage.error.as_deref()),
+            (Some("max"), None)
+        );
         assert_eq!(
             usage.windows,
             [
-                UsageWindow {
-                    kind: UsageWindowKind::FiveHour,
-                    scope: None,
-                    used_percent: 12.0,
-                    resets_at: Some(1_767_322_800),
-                },
-                UsageWindow {
-                    kind: UsageWindowKind::Weekly,
-                    scope: None,
-                    used_percent: 40.0,
-                    resets_at: Some(1_767_830_400),
-                },
-                UsageWindow {
-                    kind: UsageWindowKind::Weekly,
-                    scope: Some("Sonnet".into()),
-                    used_percent: 5.0,
-                    resets_at: None,
-                },
+                win(UsageWindowKind::FiveHour, None, 12.0, Some(1_767_322_800)),
+                win(UsageWindowKind::Weekly, None, 40.0, Some(1_767_830_400)),
+                win(UsageWindowKind::Weekly, Some("Sonnet"), 5.0, None),
             ]
         );
 
         let api_key = parse_claude_usage(
-            &serde_json::json!({
-                "subscription_type": null,
-                "rate_limits_available": false,
-                "rate_limits": null
-            }),
+            &serde_json::json!({"subscription_type": null, "rate_limits_available": false, "rate_limits": null}),
             7,
         );
-        assert!(api_key.error.is_some());
-        assert!(api_key.windows.is_empty());
+        assert!(api_key.error.is_some() && api_key.windows.is_empty());
     }
 
     #[test]
@@ -307,8 +303,7 @@ mod tests {
         let usage = parse_codex_rate_limits(
             &serde_json::json!({
                 "rateLimits": {
-                    "limitId": "codex",
-                    "planType": "plus",
+                    "limitId": "codex", "planType": "plus",
                     "primary": {"usedPercent": 30, "windowDurationMins": 10080, "resetsAt": 1_767_830_400},
                     "secondary": {"usedPercent": 4, "windowDurationMins": 300, "resetsAt": null},
                     "credits": null
@@ -320,18 +315,8 @@ mod tests {
         assert_eq!(
             usage.windows,
             [
-                UsageWindow {
-                    kind: UsageWindowKind::FiveHour,
-                    scope: None,
-                    used_percent: 4.0,
-                    resets_at: None,
-                },
-                UsageWindow {
-                    kind: UsageWindowKind::Weekly,
-                    scope: None,
-                    used_percent: 30.0,
-                    resets_at: Some(1_767_830_400),
-                },
+                win(UsageWindowKind::FiveHour, None, 4.0, None),
+                win(UsageWindowKind::Weekly, None, 30.0, Some(1_767_830_400))
             ]
         );
     }
@@ -341,27 +326,16 @@ mod tests {
         let usage = parse_antigravity_usage(
             &serde_json::json!({
                 "status": "SUCCESS",
-                "command": {
-                    "name": "usage",
-                    "data": {
-                        "groups": [
-                            {
-                                "name": "Gemini Models",
-                                "buckets": [
-                                    {"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.75, "reset_time": "2026-01-08T00:00:00Z"},
-                                    {"id": "gemini-5h", "window": "5h", "remaining_fraction": 0.6, "reset_time": "2026-01-02T03:00:00Z"}
-                                ]
-                            },
-                            {
-                                "name": "Claude and GPT models",
-                                "buckets": [
-                                    {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 0.5, "reset_time": "2026-01-08T00:00:00Z"},
-                                    {"id": "3p-5h", "window": "5h", "remaining_fraction": 1.0, "reset_time": null}
-                                ]
-                            }
-                        ]
-                    }
-                }
+                "command": {"name": "usage", "data": {"groups": [
+                    {"name": "Gemini Models", "buckets": [
+                        {"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.75, "reset_time": "2026-01-08T00:00:00Z"},
+                        {"id": "gemini-5h", "window": "5h", "remaining_fraction": 0.6, "reset_time": "2026-01-02T03:00:00Z"}
+                    ]},
+                    {"name": "Claude and GPT models", "buckets": [
+                        {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 0.5, "reset_time": "2026-01-08T00:00:00Z"},
+                        {"id": "3p-5h", "window": "5h", "remaining_fraction": 1.0, "reset_time": null}
+                    ]}
+                ]}}
             }),
             7,
         );
@@ -369,37 +343,34 @@ mod tests {
         assert_eq!(
             usage.windows,
             [
-                UsageWindow {
-                    kind: UsageWindowKind::FiveHour,
-                    scope: Some("Gemini Models".into()),
-                    used_percent: 40.0,
-                    resets_at: Some(1_767_322_800),
-                },
-                UsageWindow {
-                    kind: UsageWindowKind::Weekly,
-                    scope: Some("Gemini Models".into()),
-                    used_percent: 25.0,
-                    resets_at: Some(1_767_830_400),
-                },
-                UsageWindow {
-                    kind: UsageWindowKind::FiveHour,
-                    scope: Some("Claude and GPT models".into()),
-                    used_percent: 0.0,
-                    resets_at: None,
-                },
-                UsageWindow {
-                    kind: UsageWindowKind::Weekly,
-                    scope: Some("Claude and GPT models".into()),
-                    used_percent: 50.0,
-                    resets_at: Some(1_767_830_400),
-                },
+                win(
+                    UsageWindowKind::FiveHour,
+                    Some("Gemini Models"),
+                    40.0,
+                    Some(1_767_322_800)
+                ),
+                win(
+                    UsageWindowKind::Weekly,
+                    Some("Gemini Models"),
+                    25.0,
+                    Some(1_767_830_400)
+                ),
+                win(
+                    UsageWindowKind::FiveHour,
+                    Some("Claude and GPT models"),
+                    0.0,
+                    None
+                ),
+                win(
+                    UsageWindowKind::Weekly,
+                    Some("Claude and GPT models"),
+                    50.0,
+                    Some(1_767_830_400)
+                ),
             ]
         );
         let failed = parse_antigravity_usage(
-            &serde_json::json!({
-                "status": "ERROR",
-                "error": "authentication required"
-            }),
+            &serde_json::json!({"status": "ERROR", "error": "authentication required"}),
             7,
         );
         assert_eq!(failed.error.as_deref(), Some("authentication required"));
@@ -415,8 +386,7 @@ mod tests {
                     .await
                     .expect("supported provider");
                 println!("{provider:?}: {usage:#?}");
-                assert_eq!(usage.error, None);
-                assert!(!usage.windows.is_empty());
+                assert!(usage.error.is_none() && !usage.windows.is_empty());
             }
         });
     }
