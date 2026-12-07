@@ -1,34 +1,41 @@
 use super::*;
 
+fn mount_mobile(
+    cx: &mut TestAppContext,
+) -> (Entity<AppShell>, MountedShell, &mut VisualTestContext) {
+    let (shell, host, cx) = mount(cx);
+    as_mobile(cx);
+    resize(cx, 393.);
+    (shell, host, cx)
+}
+
+fn back_consumed(shell: &Entity<AppShell>, cx: &mut VisualTestContext) -> bool {
+    let consumed = cx.update(|window, cx| shell.update(cx, |shell, cx| shell.back(window, cx)));
+    draw(cx);
+    consumed
+}
+
 #[gpui::test]
 fn header_controls_activate_after_pointer_jitter_without_dragging(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, host, cx) = mount(cx);
-    for (topic, event) in [
-        (
-            Topic::Index,
-            ServerEvent::IndexSnapshot(IndexSnapshot {
-                summary: Default::default(),
-                sessions: Vec::new(),
-                projects: Vec::new(),
-            }),
-        ),
-        (
-            Topic::Settings,
-            ServerEvent::SettingsSnapshot(Default::default()),
-        ),
-    ] {
-        host.incoming
-            .try_send(
-                encode_line(&HostMessage::Event(EventEnvelope {
-                    request_id: None,
-                    topic,
-                    event,
-                }))
-                .unwrap(),
-            )
-            .unwrap();
-    }
+    send_events(
+        &host,
+        vec![
+            (
+                Topic::Index,
+                ServerEvent::IndexSnapshot(IndexSnapshot {
+                    summary: Default::default(),
+                    sessions: Vec::new(),
+                    projects: Vec::new(),
+                }),
+            ),
+            (
+                Topic::Settings,
+                ServerEvent::SettingsSnapshot(Default::default()),
+            ),
+        ],
+    );
     await_restore_update(&shell, cx, |store, cx| !store.chat_loading_for(None, cx));
     let state = shell.read_with(cx, |shell, _| shell.window_state());
     for (width, selector) in [(1024., "toggle-sidebar"), (393., "compact-search")] {
@@ -60,8 +67,7 @@ fn the_compact_palette_opens_from_threads_and_thread_and_back_takes_the_keyboard
     cx: &mut TestAppContext,
 ) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let (shell, _host, cx) = mount(cx);
-    as_mobile(cx);
+    let (shell, _host, cx) = mount_mobile(cx);
     cx.simulate_resize(size(px(393.), px(852.)));
     crate::test_frames::draw_settled(cx);
     let state = shell.read_with(cx, |shell, _| shell.window_state());
@@ -72,19 +78,8 @@ fn the_compact_palette_opens_from_threads_and_thread_and_back_takes_the_keyboard
         assert!(state.read_with(cx, |state, _| state.palette_open));
         let position = gpui::point(px(30.), px(26.));
         let history = state.read_with(cx, |state, _| state.history().to_vec());
-        cx.simulate_event(gpui::MouseDownEvent {
-            button: gpui::MouseButton::Left,
-            position,
-            click_count: 1,
-            ..Default::default()
-        });
+        cx.simulate_click(position, gpui::Modifiers::default());
         draw(cx);
-        cx.simulate_event(gpui::MouseUpEvent {
-            button: gpui::MouseButton::Left,
-            position,
-            click_count: 1,
-            ..Default::default()
-        });
         assert!(!state.read_with(cx, |state, _| state.palette_open));
         assert_eq!(
             state.read_with(cx, |state, _| state.history().to_vec()),
@@ -111,17 +106,13 @@ fn the_compact_palette_opens_from_threads_and_thread_and_back_takes_the_keyboard
             },
         );
         crate::test_frames::draw_settled(cx);
-        cx.update(|window, cx| {
-            shell.update(cx, |shell, cx| assert!(shell.back(window, cx)));
-            assert!(
-                state.read(cx).palette_open,
-                "Back dismisses the keyboard first"
-            );
-        });
+        assert!(back_consumed(&shell, cx));
+        assert!(
+            state.read_with(cx, |state, _| state.palette_open),
+            "Back dismisses the keyboard first"
+        );
         crate::test_frames::occlude(cx, gpui::Edges::default());
-        cx.update(|window, cx| {
-            shell.update(cx, |shell, cx| assert!(shell.back(window, cx)));
-        });
+        assert!(back_consumed(&shell, cx));
         assert!(!state.read_with(cx, |state, _| state.palette_open));
         state.update(cx, |state, cx| state.go(Destination::Thread, cx));
         crate::test_frames::draw_settled(cx);
@@ -132,12 +123,9 @@ fn the_compact_palette_opens_from_threads_and_thread_and_back_takes_the_keyboard
 fn an_edge_swipe_closes_a_sheet_before_navigating_underneath(cx: &mut TestAppContext) {
     use gpui::TouchPhase::{Ended, Moved, Started};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let (shell, _host, cx) = mount(cx);
-    as_mobile(cx);
-    resize(cx, 393.);
+    let (shell, _host, cx) = mount_mobile(cx);
     cx.update(|window, cx| set_back_target(window.window_handle(), &shell, cx));
-    cx.update(|window, cx| shell.update(cx, |shell, cx| while shell.back(window, cx) {}));
-    draw(cx);
+    while back_consumed(&shell, cx) {}
     assert!(!cx.cx.update(can_swipe_back));
     shell.update(cx, |shell, cx| shell.go(Destination::Thread, cx));
     crate::test_frames::draw_settled(cx);
@@ -173,9 +161,7 @@ fn an_edge_swipe_closes_a_sheet_before_navigating_underneath(cx: &mut TestAppCon
 #[gpui::test]
 fn image_viewer_takes_back_before_the_page_underneath(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let (shell, _host, cx) = mount(cx);
-    as_mobile(cx);
-    resize(cx, 393.);
+    let (shell, _host, cx) = mount_mobile(cx);
     cx.update(|window, cx| set_back_target(window.window_handle(), &shell, cx));
     shell.update(cx, |shell, cx| shell.go(Destination::Thread, cx));
     crate::test_frames::draw_settled(cx);
@@ -205,9 +191,7 @@ fn compact_touch_drag_away_from_edge_preserves_page(cx: &mut TestAppContext) {
     use gpui::TouchPhase::{Ended, Moved, Started};
 
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let (shell, _host, cx) = mount(cx);
-    as_mobile(cx);
-    resize(cx, 393.);
+    let (shell, _host, cx) = mount_mobile(cx);
     shell.update(cx, |shell, cx| shell.go(Destination::Thread, cx));
     crate::test_frames::draw_settled(cx);
     let before = shell.read_with(cx, |shell, cx| {
@@ -525,20 +509,17 @@ fn a_tablet_turning_compact_keeps_its_thread_draft_link_and_split_width(cx: &mut
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, host, cx) = mount(cx);
     as_mobile(cx);
-    host.incoming
-        .try_send(
-            encode_line(&HostMessage::Event(EventEnvelope {
-                request_id: None,
-                topic: Topic::Index,
-                event: ServerEvent::IndexSnapshot(IndexSnapshot {
-                    summary: Default::default(),
-                    sessions: Vec::new(),
-                    projects: Vec::new(),
-                }),
-            }))
-            .unwrap(),
-        )
-        .unwrap();
+    send_events(
+        &host,
+        vec![(
+            Topic::Index,
+            ServerEvent::IndexSnapshot(IndexSnapshot {
+                summary: Default::default(),
+                sessions: Vec::new(),
+                projects: Vec::new(),
+            }),
+        )],
+    );
     cx.run_until_parked();
     deliver_thread(&shell, &host, "thread-1", false, cx);
 
@@ -715,17 +696,9 @@ fn compact_preview_release_and_navigation(cx: &mut TestAppContext) {
 #[gpui::test]
 fn back_unwinds_overlays_then_the_history_and_stops_at_the_root(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let (shell, _host, cx) = mount(cx);
+    let (shell, _host, cx) = mount_mobile(cx);
     let store = store_of(&shell, cx);
     store.update(cx, |store, cx| store.show_thread("thread-1".into(), cx));
-    as_mobile(cx);
-    resize(cx, 393.);
-
-    let back = |cx: &mut VisualTestContext| {
-        let consumed = cx.update(|window, cx| shell.update(cx, |shell, cx| shell.back(window, cx)));
-        draw(cx);
-        consumed
-    };
 
     shell.read_with(cx, |shell, cx| {
         assert_eq!(shell.destination(cx), Destination::Thread)
@@ -733,7 +706,7 @@ fn back_unwinds_overlays_then_the_history_and_stops_at_the_root(cx: &mut TestApp
 
     let window_state = shell.read_with(cx, |shell, _| shell.window_state());
     window_state.update(cx, |state, cx| state.open_palette(cx));
-    assert!(back(cx), "back closes the overlay");
+    assert!(back_consumed(&shell, cx), "back closes the overlay");
     shell.read_with(cx, |shell, cx| {
         assert!(!shell.window_state.read(cx).palette_open);
         assert_eq!(
@@ -743,24 +716,27 @@ fn back_unwinds_overlays_then_the_history_and_stops_at_the_root(cx: &mut TestApp
         );
     });
 
-    assert!(back(cx));
+    assert!(back_consumed(&shell, cx));
     shell.read_with(cx, |shell, cx| {
         assert_eq!(shell.destination(cx), Destination::Threads);
         assert!(shell.column.is_some(), "still attached");
     });
-    assert!(!back(cx), "the root belongs to the platform");
+    assert!(
+        !back_consumed(&shell, cx),
+        "the root belongs to the platform"
+    );
 
     window_state.update(cx, |state, cx| {
         state.go(Destination::Hosts, cx);
         state.go(Destination::Pair, cx);
     });
     draw(cx);
-    assert!(back(cx));
+    assert!(back_consumed(&shell, cx));
     assert_eq!(
         shell.read_with(cx, |shell, cx| shell.destination(cx)),
         Destination::Hosts
     );
-    assert!(back(cx));
+    assert!(back_consumed(&shell, cx));
     shell.read_with(cx, |shell, cx| {
         assert_eq!(shell.destination(cx), Destination::Threads);
         assert!(
@@ -768,16 +744,10 @@ fn back_unwinds_overlays_then_the_history_and_stops_at_the_root(cx: &mut TestApp
             "walking back from the hosts list is not a decision to leave the host"
         );
     });
-    assert!(!back(cx), "the root belongs to the platform");
-}
-
-#[gpui::test]
-fn back_leaves_a_settings_section_then_settings_then_the_page_below(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let (shell, _host, cx) = mount(cx);
-    as_mobile(cx);
-    resize(cx, 393.);
-    let window_state = shell.read_with(cx, |shell, _| shell.window_state());
+    assert!(
+        !back_consumed(&shell, cx),
+        "the root belongs to the platform"
+    );
 
     window_state.update(cx, |state, cx| state.open_settings(cx));
     crate::test_frames::draw_settled(cx);
@@ -791,17 +761,11 @@ fn back_leaves_a_settings_section_then_settings_then_the_page_below(cx: &mut Tes
     shell.read_with(cx, |shell, cx| {
         assert_eq!(shell.destination(cx), Destination::SettingsSection)
     });
-
-    let back = |cx: &mut VisualTestContext| {
-        let consumed = cx.update(|window, cx| shell.update(cx, |shell, cx| shell.back(window, cx)));
-        draw(cx);
-        consumed
-    };
-    assert!(back(cx));
+    assert!(back_consumed(&shell, cx));
     shell.read_with(cx, |shell, cx| {
         assert_eq!(shell.destination(cx), Destination::Settings)
     });
-    assert!(back(cx));
+    assert!(back_consumed(&shell, cx));
     shell.read_with(cx, |shell, cx| {
         assert_eq!(
             shell.destination(cx),
@@ -1014,11 +978,9 @@ fn the_wide_settings_route_replaces_the_sidebar_with_its_own_rail(cx: &mut TestA
 #[gpui::test]
 fn a_hosts_visit_keeps_the_link_and_returns_to_the_thread(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let (shell, host, cx) = mount(cx);
+    let (shell, host, cx) = mount_mobile(cx);
     let store = store_of(&shell, cx);
     store.update(cx, |store, cx| store.show_thread("thread-1".into(), cx));
-    as_mobile(cx);
-    resize(cx, 393.);
     let _ = sent(&host);
 
     let window_state = shell.read_with(cx, |shell, _| shell.window_state());
@@ -1042,8 +1004,7 @@ fn a_hosts_visit_keeps_the_link_and_returns_to_the_thread(cx: &mut TestAppContex
         );
     }
 
-    assert!(cx.update(|window, cx| shell.update(cx, |shell, cx| shell.back(window, cx))));
-    draw(cx);
+    assert!(back_consumed(&shell, cx));
     shell.read_with(cx, |shell, cx| {
         assert_eq!(shell.destination(cx), Destination::Thread);
     });
@@ -1063,18 +1024,15 @@ fn switching_language_retitles_the_window(cx: &mut TestAppContext) {
     let session = "draft-1";
     let mut status = session_status(session, std::path::Path::new("/tmp/tcode-title"));
     status.draft = true;
-    host.incoming
-        .try_send(
-            encode_line(&HostMessage::Event(EventEnvelope {
-                request_id: None,
-                topic: Topic::SessionStatus {
-                    session_id: session.into(),
-                },
-                event: ServerEvent::SessionStatusReplaced(Box::new(status)),
-            }))
-            .unwrap(),
-        )
-        .unwrap();
+    send_events(
+        &host,
+        vec![(
+            Topic::SessionStatus {
+                session_id: session.into(),
+            },
+            ServerEvent::SessionStatusReplaced(Box::new(status)),
+        )],
+    );
     let store = store_of(&shell, cx);
     store.update(cx, |store, cx| store.show_thread(session.into(), cx));
     cx.run_until_parked();

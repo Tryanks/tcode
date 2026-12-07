@@ -9,7 +9,7 @@ use tcode_protocol::{
 };
 
 use super::*;
-use crate::test_client::{TestHost, paired_host, transport_pair};
+use crate::test_client::{TestHost, paired_host, push_ack, push_event, push_query, transport_pair};
 
 mod compact_agent;
 mod docked_panel;
@@ -20,6 +20,16 @@ struct MountedShell {
     observed: RefCell<Vec<tcode_protocol::ClientMessage>>,
     incoming: async_channel::Sender<String>,
     states: async_channel::Sender<tcode_client::ConnectionState>,
+}
+
+impl MountedShell {
+    fn drain_observed(&self) {
+        while let Ok(line) = self.outgoing.try_recv() {
+            self.observed
+                .borrow_mut()
+                .push(decode_client_line(&line).unwrap());
+        }
+    }
 }
 
 fn returning_client(
@@ -509,28 +519,28 @@ fn drafts_asked(host: &WorkspaceHost) -> Vec<Option<String>> {
         .collect()
 }
 
-fn ack_project_draft(host: &MountedShell, project: &str, draft: &str) {
+fn ack_draft_matching(host: &MountedShell, draft: &str, matches: impl Fn(&ClientPayload) -> bool) {
     let request = std::iter::from_fn(|| host.outgoing.try_recv().ok())
         .map(|line| decode_client_line(&line).expect("client line"))
-        .find(|message| {
-            matches!(
-                &message.payload,
-                ClientPayload::Command(Command::StartDraft { project_id, .. })
-                    if project_id == project
-            )
-        })
-        .expect("the project's draft was asked for");
-    host.incoming
-        .try_send(
-            encode_line(&HostMessage::Ack {
-                id: request.id,
-                result: Ok(tcode_protocol::CommandResponse::SessionId(Some(
-                    draft.into(),
-                ))),
-            })
-            .unwrap(),
+        .find(|message| matches(&message.payload))
+        .expect("a draft was asked for");
+    push_ack(
+        &host.incoming,
+        request.id,
+        Ok(tcode_protocol::CommandResponse::SessionId(Some(
+            draft.into(),
+        ))),
+    );
+}
+
+fn ack_project_draft(host: &MountedShell, project: &str, draft: &str) {
+    ack_draft_matching(host, draft, |payload| {
+        matches!(
+            payload,
+            ClientPayload::Command(Command::StartDraft { project_id, .. })
+                if project_id == project
         )
-        .unwrap();
+    });
 }
 
 fn await_restore_update(
@@ -555,11 +565,7 @@ fn restore_index(
     present: bool,
     cx: &mut VisualTestContext,
 ) {
-    while let Ok(line) = host.outgoing.try_recv() {
-        host.observed
-            .borrow_mut()
-            .push(decode_client_line(&line).unwrap());
-    }
+    host.drain_observed();
     let scope_request = host
         .observed
         .borrow()
@@ -586,39 +592,29 @@ fn restore_index(
     let mut meta =
         tcode_core::project::SessionMeta::new(agent::ProviderKind::Codex, "/project".into(), None);
     meta.id = "thread-a".into();
-    host.incoming
-        .try_send(
-            encode_line(&HostMessage::Event(EventEnvelope {
-                request_id: None,
-                topic: Topic::Index,
-                event: ServerEvent::IndexSnapshot(IndexSnapshot {
-                    summary: Default::default(),
-                    sessions: if present { vec![meta] } else { Vec::new() },
-                    projects: Vec::new(),
-                }),
-            }))
-            .unwrap(),
-        )
-        .unwrap();
+    push_event(
+        &host.incoming,
+        Topic::Index,
+        ServerEvent::IndexSnapshot(IndexSnapshot {
+            summary: Default::default(),
+            sessions: if present { vec![meta] } else { Vec::new() },
+            projects: Vec::new(),
+        }),
+    );
     await_restore_update(shell, cx, |store, _| store.index_hydrated());
 }
 
 fn restore_status(shell: &Entity<AppShell>, host: &MountedShell, cx: &mut VisualTestContext) {
-    host.incoming
-        .try_send(
-            encode_line(&HostMessage::Event(EventEnvelope {
-                request_id: None,
-                topic: Topic::SessionStatus {
-                    session_id: "thread-a".into(),
-                },
-                event: ServerEvent::SessionStatusReplaced(Box::new(session_status(
-                    "thread-a",
-                    std::path::Path::new("/project"),
-                ))),
-            }))
-            .unwrap(),
-        )
-        .unwrap();
+    push_event(
+        &host.incoming,
+        Topic::SessionStatus {
+            session_id: "thread-a".into(),
+        },
+        ServerEvent::SessionStatusReplaced(Box::new(session_status(
+            "thread-a",
+            std::path::Path::new("/project"),
+        ))),
+    );
     await_restore_update(shell, cx, |store, cx| {
         store
             .chat_active_session_for(Some("thread-a"), cx)
@@ -635,43 +631,28 @@ fn restore_settings_and_events(
         language: Some(crate::LANGUAGE_ENGLISH.into()),
         ..Default::default()
     };
-    for (topic, event) in [
-        (Topic::Settings, ServerEvent::SettingsSnapshot(settings)),
-        (
-            Topic::SessionPlan {
-                session_id: "thread-a".into(),
-            },
-            ServerEvent::SessionPlanReplaced(tcode_protocol::SessionPlan {
-                session_id: "thread-a".into(),
-                steps: Vec::new(),
-                explanation: None,
-            }),
-        ),
-        (
-            Topic::SessionEvents {
-                session_id: "thread-a".into(),
-            },
-            ServerEvent::SessionSnapshot {
-                from: 0,
-                end: 0,
-                records: Vec::new(),
-                total: 0,
-                total_turns: 0,
-                truncated: false,
-            },
-        ),
-    ] {
-        host.incoming
-            .try_send(
-                encode_line(&HostMessage::Event(EventEnvelope {
-                    request_id: None,
-                    topic,
-                    event,
-                }))
-                .unwrap(),
-            )
-            .unwrap();
-    }
+    send_events(
+        host,
+        vec![
+            (Topic::Settings, ServerEvent::SettingsSnapshot(settings)),
+            (
+                Topic::SessionPlan {
+                    session_id: "thread-a".into(),
+                },
+                ServerEvent::SessionPlanReplaced(tcode_protocol::SessionPlan {
+                    session_id: "thread-a".into(),
+                    steps: Vec::new(),
+                    explanation: None,
+                }),
+            ),
+            (
+                Topic::SessionEvents {
+                    session_id: "thread-a".into(),
+                },
+                empty_snapshot(),
+            ),
+        ],
+    );
     await_restore_update(shell, cx, |store, _| store.baseline_ready());
 }
 
@@ -720,66 +701,75 @@ fn deliver_thread(
         value: serde_json::json!("high"),
     }];
     store_of(shell, cx).update(cx, |store, cx| store.show_thread(session.into(), cx));
-    for (topic, event) in [
-        (
-            Topic::Settings,
-            ServerEvent::SettingsSnapshot(Default::default()),
-        ),
-        (
-            Topic::Index,
-            ServerEvent::IndexUpsertSession(Box::new(meta)),
-        ),
-        (
-            Topic::SessionStatus {
-                session_id: session.into(),
-            },
-            ServerEvent::SessionStatusReplaced(Box::new(status)),
-        ),
-        (
-            Topic::SessionPlan {
-                session_id: session.into(),
-            },
-            ServerEvent::SessionPlanReplaced(tcode_protocol::SessionPlan {
-                session_id: session.into(),
-                steps: Vec::new(),
-                explanation: None,
-            }),
-        ),
-        (
-            Topic::SessionEvents {
-                session_id: session.into(),
-            },
-            ServerEvent::SessionSnapshot {
-                total: 0,
-                total_turns: 0,
-                truncated: false,
-                from: 0,
-                end: 0,
-                records: vec![],
-            },
-        ),
-    ] {
-        host.incoming
-            .try_send(
-                encode_line(&HostMessage::Event(EventEnvelope {
-                    request_id: None,
-                    topic,
-                    event,
-                }))
-                .unwrap(),
-            )
-            .unwrap();
-    }
+    send_events(
+        host,
+        vec![
+            (
+                Topic::Settings,
+                ServerEvent::SettingsSnapshot(Default::default()),
+            ),
+            (
+                Topic::Index,
+                ServerEvent::IndexUpsertSession(Box::new(meta)),
+            ),
+            (
+                Topic::SessionStatus {
+                    session_id: session.into(),
+                },
+                ServerEvent::SessionStatusReplaced(Box::new(status)),
+            ),
+            (
+                Topic::SessionPlan {
+                    session_id: session.into(),
+                },
+                ServerEvent::SessionPlanReplaced(tcode_protocol::SessionPlan {
+                    session_id: session.into(),
+                    steps: Vec::new(),
+                    explanation: None,
+                }),
+            ),
+            (
+                Topic::SessionEvents {
+                    session_id: session.into(),
+                },
+                empty_snapshot(),
+            ),
+        ],
+    );
     await_restore_update(shell, cx, |store, cx| {
         !store.chat_loading_for(Some(session), cx) && store.timeline_settled_for(session)
     });
 }
 
+fn empty_snapshot() -> ServerEvent {
+    snapshot(0, Vec::new())
+}
+
+fn snapshot(turns: u64, records: Vec<tcode_core::session::StoredEvent>) -> ServerEvent {
+    let len = records.len() as u64;
+    ServerEvent::SessionSnapshot {
+        total: len,
+        total_turns: turns,
+        truncated: false,
+        from: 0,
+        end: len,
+        records,
+    }
+}
+
 fn mount_panes(
     cx: &mut TestAppContext,
 ) -> (Entity<AppShell>, MountedShell, &mut VisualTestContext) {
-    let (shell, host, cx) = mount(cx);
+    mount_panes_with(cx, None)
+}
+
+fn mount_panes_with(
+    cx: &mut TestAppContext,
+    client_host: Option<Rc<dyn ClientHost>>,
+) -> (Entity<AppShell>, MountedShell, &mut VisualTestContext) {
+    let (shell, host, cx) = mount_with(cx, client_host);
     cx.update(|window, cx| {
+        cx.set_reduce_motion(true);
         window.activate_window();
         crate::shortcut::init(cx);
         set_back_target(window.window_handle(), &shell, cx);
@@ -809,17 +799,54 @@ const PANES_CWD: &str = "/tmp/tcode-panes";
 
 fn send_events(host: &MountedShell, events: Vec<(Topic, ServerEvent)>) {
     for (topic, event) in events {
-        host.incoming
-            .try_send(
-                encode_line(&HostMessage::Event(EventEnvelope {
-                    request_id: None,
-                    topic,
-                    event,
-                }))
-                .unwrap(),
-            )
-            .unwrap();
+        push_event(&host.incoming, topic, event);
     }
+}
+
+fn serve_and_load(
+    shell: &Entity<AppShell>,
+    host: &MountedShell,
+    id: &str,
+    cx: &mut VisualTestContext,
+) {
+    serve_thread(host, id);
+    await_restore_update(shell, cx, |store, cx| !store.chat_loading_for(Some(id), cx));
+    crate::test_frames::draw_settled(cx);
+}
+
+fn open_agent_in(
+    store: &Entity<WorkspaceStore>,
+    agent: &str,
+    chat: Option<Entity<crate::chat::ChatView>>,
+    cx: &mut VisualTestContext,
+) {
+    cx.update(|window, cx| {
+        crate::agents_panel::open_agent(store, agent.into(), chat, None, window, cx)
+    });
+    draw(cx);
+}
+
+fn add_threads(
+    shell: &Entity<AppShell>,
+    host: &MountedShell,
+    mut index: IndexSnapshot,
+    extra: &[&str],
+    cx: &mut VisualTestContext,
+) {
+    let base = index.sessions[1].clone();
+    for id in extra {
+        let mut meta = base.clone();
+        meta.id = (*id).into();
+        meta.title = (*id).into();
+        meta.updated_at = 0;
+        index.sessions.push(meta);
+    }
+    let last = *extra.last().unwrap();
+    send_events(
+        host,
+        vec![(Topic::Index, ServerEvent::IndexSnapshot(index))],
+    );
+    await_restore_update(shell, cx, |store, _| store.thread_meta(last).is_some());
 }
 
 fn panes_index(archived: &[&str]) -> (Topic, ServerEvent) {
@@ -861,11 +888,7 @@ fn serve_status(host: &MountedShell, id: &str, draft: bool) {
 
 #[cfg(preview_backend)]
 fn render_preview_here(host: &MountedShell, id: &str, cx: &mut VisualTestContext) {
-    while let Ok(line) = host.outgoing.try_recv() {
-        host.observed
-            .borrow_mut()
-            .push(decode_client_line(&line).unwrap());
-    }
+    host.drain_observed();
     let client = host
         .observed
         .borrow()
@@ -911,14 +934,7 @@ fn serve_thread(host: &MountedShell, id: &str) {
             Topic::SessionEvents {
                 session_id: id.into(),
             },
-            ServerEvent::SessionSnapshot {
-                total: 0,
-                total_turns: 0,
-                truncated: false,
-                from: 0,
-                end: 0,
-                records: Vec::new(),
-            },
+            empty_snapshot(),
         )],
     );
 }
@@ -976,26 +992,9 @@ fn answer_draft(
 }
 
 fn ack_draft(host: &MountedShell, draft: &str) {
-    let request = std::iter::from_fn(|| host.outgoing.try_recv().ok())
-        .map(|line| decode_client_line(&line).expect("client line"))
-        .find(|message| {
-            matches!(
-                message.payload,
-                ClientPayload::Command(Command::StartScratchDraft)
-            )
-        })
-        .expect("a draft was asked for");
-    host.incoming
-        .try_send(
-            encode_line(&HostMessage::Ack {
-                id: request.id,
-                result: Ok(tcode_protocol::CommandResponse::SessionId(Some(
-                    draft.into(),
-                ))),
-            })
-            .unwrap(),
-        )
-        .unwrap();
+    ack_draft_matching(host, draft, |payload| {
+        matches!(payload, ClientPayload::Command(Command::StartScratchDraft))
+    });
 }
 
 fn open_beside_from_list(
@@ -1080,14 +1079,7 @@ fn serve_spawning(host: &MountedShell, id: &str, spawns: &[&str]) {
             Topic::SessionEvents {
                 session_id: id.into(),
             },
-            ServerEvent::SessionSnapshot {
-                total: records.len() as u64,
-                total_turns: 1,
-                truncated: false,
-                from: 0,
-                end: records.len() as u64,
-                records,
-            },
+            snapshot(1, records),
         )],
     );
 }
@@ -1349,29 +1341,15 @@ fn new_thread_from_projects(
     await_restore_update(&shell, cx, |store, _| store.index_hydrated());
     draw(cx);
     let ack_start_draft = |project: Option<&str>, draft: &str| {
-        let request = std::iter::from_fn(|| host.outgoing.try_recv().ok())
-            .map(|line| decode_client_line(&line).expect("client line"))
-            .find_map(|message| match message.payload {
-                ClientPayload::Command(Command::StartDraft { project_id, .. }) => {
-                    Some((message.id, project_id))
+        ack_draft_matching(&host, draft, |payload| match payload {
+            ClientPayload::Command(Command::StartDraft { project_id, .. }) => {
+                if let Some(expected) = project {
+                    assert_eq!(project_id, expected);
                 }
-                _ => None,
-            })
-            .expect("a draft was asked for");
-        if let Some(project) = project {
-            assert_eq!(request.1, project);
-        }
-        host.incoming
-            .try_send(
-                encode_line(&HostMessage::Ack {
-                    id: request.0,
-                    result: Ok(tcode_protocol::CommandResponse::SessionId(Some(
-                        draft.into(),
-                    ))),
-                })
-                .unwrap(),
-            )
-            .unwrap();
+                true
+            }
+            _ => false,
+        });
     };
     ack_start_draft(None, "fallback");
     await_restore_update(&shell, cx, |store, _| store.is_thread_open("fallback"));
@@ -1646,73 +1624,7 @@ fn store_of(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Entity<Workspac
 }
 
 fn session_status(session: &str, cwd: &std::path::Path) -> tcode_protocol::SessionStatus {
-    tcode_protocol::SessionStatus {
-        session_id: session.into(),
-        title: "Compact panel".into(),
-        cwd: cwd.to_path_buf(),
-        attachments_dir: cwd.to_path_buf(),
-        provider: agent::ProviderKind::ClaudeCode,
-        requested_model: None,
-        requested_profile_id: None,
-        collaboration_id: None,
-        acp_agent_id: None,
-        project_id: None,
-        queued_messages: Vec::new(),
-        background_tasks: Vec::new(),
-        native_subagents: Vec::new(),
-        review_comment_drafts: Vec::new(),
-        terminals: Vec::new(),
-        active_terminal_id: None,
-        terminal_splits: Vec::new(),
-        terminal_contexts: Vec::new(),
-        terminal_open: false,
-        terminal_height: 240.,
-        delivery_in_flight: None,
-        activity: crate::test_client::session_activity(),
-        preparing_turn: false,
-        stopping: false,
-        stopping_since: None,
-        turn_retry: None,
-        goal: None,
-        goal_control: None,
-        manual_compaction: false,
-        background_control: None,
-        harness_option_labels: false,
-        rewind: None,
-        fork_at: None,
-        queue_held: false,
-        checkout_blocked: false,
-        conversation_read_only: false,
-        terminal_limit_reached: false,
-        terminal_split_available: false,
-        usage: None,
-        context_window: None,
-        running_turn: None,
-        pending_approvals: Vec::new(),
-        pending_user_input: None,
-        child_requests: Vec::new(),
-        steering_supported: false,
-        provider_option_descriptors: agent::permission_control(agent::ProviderKind::ClaudeCode)
-            .into_iter()
-            .collect(),
-        provider_option_selections: Vec::new(),
-        provider_option_unconfirmed: Vec::new(),
-        provider_option_requested_selections: Vec::new(),
-        running_model: None,
-        model_unconfirmed: false,
-        provider_commands: Vec::new(),
-        git_branch: None,
-        branches: Vec::new(),
-        draft: false,
-        draft_workspace: Default::default(),
-        worktree: None,
-        preparing_worktree: false,
-        relay_confirmation: None,
-        model_pending_restart: false,
-        options_pending_restart: false,
-        injected_tools: None,
-        control: None,
-    }
+    crate::test_client::session_status(session, cwd)
 }
 
 fn seed_wide_diff(shell: &Entity<AppShell>, host: &MountedShell, cx: &mut VisualTestContext) {
@@ -1733,7 +1645,7 @@ fn seed_wide_diff_with(
         "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n\
              @@ -1 +1 @@\n-fn old() {{}}\n+fn new_{long}() {{}}\n"
     );
-    let events = [
+    let events = vec![
         (
             Topic::SessionStatus {
                 session_id: session.into(),
@@ -1744,13 +1656,9 @@ fn seed_wide_diff_with(
             Topic::SessionEvents {
                 session_id: session.into(),
             },
-            ServerEvent::SessionSnapshot {
-                total: 0,
-                total_turns: 0,
-                truncated: false,
-                from: 0,
-                end: 2 + extra.len() as u64,
-                records: [
+            snapshot(
+                0,
+                [
                     agent::AgentEvent::TurnStarted {
                         turn_id: "turn-1".into(),
                     },
@@ -1764,25 +1672,43 @@ fn seed_wide_diff_with(
                 .chain(extra)
                 .map(Into::into)
                 .collect(),
-            },
+            ),
         ),
     ];
-    for (topic, event) in events {
-        host.incoming
-            .try_send(
-                encode_line(&HostMessage::Event(EventEnvelope {
-                    request_id: None,
-                    topic,
-                    event,
-                }))
-                .unwrap(),
-            )
-            .unwrap();
-    }
+    send_events(host, events);
     let store = store_of(shell, cx);
     store.update(cx, |store, cx| store.show_thread(session.into(), cx));
     cx.run_until_parked();
     cx.run_until_parked();
+}
+
+fn drain_git_queries(
+    host: &MountedShell,
+    git_diff: Option<&tcode_protocol::GitDiffResult>,
+) -> Vec<u64> {
+    let mut held = Vec::new();
+    while let Ok(line) = host.outgoing.try_recv() {
+        let line = decode_client_line(&line).expect("client line");
+        let ClientPayload::Query(query) = line.payload else {
+            continue;
+        };
+        let result = match (&query, git_diff) {
+            (tcode_protocol::Query::LoadGitDiff { .. }, Some(diff)) => {
+                held.push(line.id);
+                Ok(tcode_protocol::QueryResponse::GitDiff(diff.clone()))
+            }
+            (tcode_protocol::Query::LoadGitDiff { .. }, None) => {
+                held.push(line.id);
+                continue;
+            }
+            _ => Err(tcode_protocol::ProtocolError::new(
+                "not_found",
+                "no checkout in this test",
+            )),
+        };
+        answer_query(host, line.id, result);
+    }
+    held
 }
 
 fn draw_until(
@@ -1794,31 +1720,8 @@ fn draw_until(
     let mut git_diff_reads = 0;
     for _ in 0..12 {
         cx.run_until_parked();
-        while let Ok(line) = host.outgoing.try_recv() {
-            let line = decode_client_line(&line).expect("client line");
-            let ClientPayload::Query(query) = line.payload else {
-                continue;
-            };
-            let result = match (&query, git_diff) {
-                (tcode_protocol::Query::LoadGitDiff { .. }, Some(diff)) => {
-                    git_diff_reads += 1;
-                    Ok(tcode_protocol::QueryResponse::GitDiff(diff.clone()))
-                }
-                _ => Err(tcode_protocol::ProtocolError::new(
-                    "not_found",
-                    "no checkout in this test",
-                )),
-            };
-            host.incoming
-                .try_send(
-                    encode_line(&HostMessage::QueryResult {
-                        id: line.id,
-                        result,
-                    })
-                    .unwrap(),
-                )
-                .unwrap();
-        }
+        git_diff_reads +=
+            drain_git_queries(host, Some(git_diff.unwrap_or(&Default::default()))).len();
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(100));
         draw(cx);
@@ -1897,41 +1800,33 @@ fn mount_thread_with(
         has_working_tree_changes: true,
         ..Default::default()
     };
-    for (topic, event) in [
-        (
-            Topic::Settings,
-            ServerEvent::SettingsSnapshot(Default::default()),
-        ),
-        (
-            Topic::Index,
-            ServerEvent::IndexSnapshot(IndexSnapshot {
-                summary: Default::default(),
-                sessions: vec![parent, meta],
-                projects: Vec::new(),
-            }),
-        ),
-        (
-            Topic::GitStatus {
-                session_id: "thread-1".into(),
-            },
-            ServerEvent::GitStatusReplaced(tcode_protocol::GitStatusStatus {
-                status: Some(git),
-                error: None,
-                busy: false,
-            }),
-        ),
-    ] {
-        host.incoming
-            .try_send(
-                encode_line(&HostMessage::Event(EventEnvelope {
-                    request_id: None,
-                    topic,
-                    event,
-                }))
-                .unwrap(),
-            )
-            .unwrap();
-    }
+    send_events(
+        &host,
+        vec![
+            (
+                Topic::Settings,
+                ServerEvent::SettingsSnapshot(Default::default()),
+            ),
+            (
+                Topic::Index,
+                ServerEvent::IndexSnapshot(IndexSnapshot {
+                    summary: Default::default(),
+                    sessions: vec![parent, meta],
+                    projects: Vec::new(),
+                }),
+            ),
+            (
+                Topic::GitStatus {
+                    session_id: "thread-1".into(),
+                },
+                ServerEvent::GitStatusReplaced(tcode_protocol::GitStatusStatus {
+                    status: Some(git),
+                    error: None,
+                    busy: false,
+                }),
+            ),
+        ],
+    );
     seed_wide_diff_with(&shell, &host, cx, events);
     (shell, host, cx)
 }
@@ -1951,44 +1846,31 @@ fn open_working_tree_panel(
 ) {
     let session = "thread-1";
     let cwd = std::path::Path::new("/tmp/tcode-working-tree");
-    let events = [
-        (
-            Topic::SessionStatus {
-                session_id: session.into(),
-            },
-            ServerEvent::SessionStatusReplaced(Box::new(session_status(session, cwd))),
-        ),
-        (
-            Topic::SessionEvents {
-                session_id: session.into(),
-            },
-            ServerEvent::SessionSnapshot {
-                total: 0,
-                total_turns: 0,
-                truncated: false,
-                from: 0,
-                end: 1,
-                records: vec![
-                    agent::AgentEvent::TurnStarted {
-                        turn_id: "turn-1".into(),
-                    }
-                    .into(),
-                ],
-            },
-        ),
-    ];
-    for (topic, event) in events {
-        host.incoming
-            .try_send(
-                encode_line(&HostMessage::Event(EventEnvelope {
-                    request_id: None,
-                    topic,
-                    event,
-                }))
-                .unwrap(),
-            )
-            .unwrap();
-    }
+    send_events(
+        host,
+        vec![
+            (
+                Topic::SessionStatus {
+                    session_id: session.into(),
+                },
+                ServerEvent::SessionStatusReplaced(Box::new(session_status(session, cwd))),
+            ),
+            (
+                Topic::SessionEvents {
+                    session_id: session.into(),
+                },
+                snapshot(
+                    0,
+                    vec![
+                        agent::AgentEvent::TurnStarted {
+                            turn_id: "turn-1".into(),
+                        }
+                        .into(),
+                    ],
+                ),
+            ),
+        ],
+    );
     let store = store_of(shell, cx);
     store.update(cx, |store, cx| store.show_thread(session.into(), cx));
     cx.run_until_parked();
@@ -2003,24 +1885,7 @@ fn held_git_diff_reads(host: &MountedShell, cx: &mut VisualTestContext) -> Vec<u
     let mut reads = Vec::new();
     for _ in 0..6 {
         cx.run_until_parked();
-        while let Ok(line) = host.outgoing.try_recv() {
-            let line = decode_client_line(&line).expect("client line");
-            let ClientPayload::Query(query) = line.payload else {
-                continue;
-            };
-            if matches!(query, tcode_protocol::Query::LoadGitDiff { .. }) {
-                reads.push(line.id);
-                continue;
-            }
-            answer_query(
-                host,
-                line.id,
-                Err(tcode_protocol::ProtocolError::new(
-                    "not_found",
-                    "no checkout in this test",
-                )),
-            );
-        }
+        reads.extend(drain_git_queries(host, None));
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(100));
         draw(cx);
@@ -2033,7 +1898,7 @@ fn answer_query(
     id: u64,
     result: Result<tcode_protocol::QueryResponse, tcode_protocol::ProtocolError>,
 ) {
-    crate::test_client::push_query(&host.incoming, id, result);
+    push_query(&host.incoming, id, result);
 }
 
 fn answer_git_diff(host: &MountedShell, id: u64, diff: &tcode_protocol::GitDiffResult) {
@@ -2076,25 +1941,20 @@ fn created_files(files: &[(&str, u32)]) -> tcode_protocol::GitDiffResult {
 }
 
 fn complete_turn(host: &MountedShell) {
-    host.incoming
-        .try_send(
-            encode_line(&HostMessage::Event(EventEnvelope {
-                request_id: None,
-                topic: Topic::SessionEvents {
-                    session_id: "thread-1".into(),
-                },
-                event: ServerEvent::SessionEvent(
-                    agent::AgentEvent::TurnCompleted {
-                        turn_id: "turn-1".into(),
-                        status: agent::TurnStatus::Completed,
-                        usage: None,
-                    }
-                    .into(),
-                ),
-            }))
-            .unwrap(),
-        )
-        .unwrap();
+    push_event(
+        &host.incoming,
+        Topic::SessionEvents {
+            session_id: "thread-1".into(),
+        },
+        ServerEvent::SessionEvent(
+            agent::AgentEvent::TurnCompleted {
+                turn_id: "turn-1".into(),
+                status: agent::TurnStatus::Completed,
+                usage: None,
+            }
+            .into(),
+        ),
+    );
 }
 
 fn serve_running_command(host: &MountedShell) {

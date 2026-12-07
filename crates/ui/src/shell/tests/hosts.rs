@@ -1,5 +1,113 @@
 use super::*;
 
+fn two_host_keys() -> (HostKey, HostKey) {
+    (
+        HostKey::Remote("host-a".into()),
+        HostKey::Remote("host-b".into()),
+    )
+}
+
+fn two_stores(
+    shell: &Entity<AppShell>,
+    cx: &VisualTestContext,
+) -> (Entity<WorkspaceStore>, Entity<WorkspaceStore>) {
+    (store_on(shell, "host-a", cx), store_on(shell, "host-b", cx))
+}
+
+fn panes_project(id: &str) -> tcode_core::project::Project {
+    crate::store::tests::project_at(id, std::path::Path::new(PANES_CWD))
+}
+
+fn open_pane_on(
+    shell: &Entity<AppShell>,
+    hosts: &std::collections::HashMap<HostKey, WorkspaceHost>,
+    store: &Entity<WorkspaceStore>,
+    key: &HostKey,
+    thread: &str,
+    cx: &mut VisualTestContext,
+) {
+    let target = store.read_with(cx, |store, _| store.thread_key(thread));
+    cx.update(|window, cx| window.dispatch_action(Box::new(OpenInNewPane(target)), cx));
+    serve_and_load(shell, &hosts[key].host, thread, cx);
+}
+
+fn reject_auth(
+    hosts: &std::collections::HashMap<HostKey, WorkspaceHost>,
+    key: &HostKey,
+    cx: &mut VisualTestContext,
+) {
+    hosts[key]
+        .host
+        .states
+        .try_send(tcode_client::ConnectionState::Offline {
+            reason: tcode_client::ConnectionFailure::AuthenticationRejected,
+        })
+        .unwrap();
+    crate::test_frames::draw_settled(cx);
+}
+
+fn send_to_panes(shell: &Entity<AppShell>, texts: &[&str], cx: &mut VisualTestContext) {
+    let panes = shell.read_with(cx, |shell, cx| shell.column.as_ref().unwrap().panes(cx));
+    for (pane, text) in panes.iter().zip(texts) {
+        type_into(pane, cx);
+        cx.simulate_input(text);
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+    }
+}
+
+fn search_queries(host: &MountedShell, text: &str) -> Vec<u64> {
+    std::iter::from_fn(|| host.outgoing.try_recv().ok())
+        .map(|line| decode_client_line(&line).expect("client line"))
+        .filter(|line| {
+            matches!(
+                &line.payload,
+                ClientPayload::Query(tcode_protocol::Query::SearchSessionContent { query, .. })
+                    if query == text
+            )
+        })
+        .map(|line| line.id)
+        .collect()
+}
+
+fn search_hits(
+    session: &str,
+    count: usize,
+) -> Result<tcode_protocol::QueryResponse, tcode_protocol::ProtocolError> {
+    Ok(tcode_protocol::QueryResponse::SessionContentHits(
+        tcode_protocol::SessionContentHits {
+            hits: (0..count)
+                .map(|index| tcode_protocol::SessionSearchHit {
+                    session_id: session.into(),
+                    session_title: session.into(),
+                    entry_id: format!("entry-{index}"),
+                    turn: 0,
+                    snippet: "a zebra".into(),
+                })
+                .collect(),
+            truncated: false,
+            unreadable: Vec::new(),
+        },
+    ))
+}
+
+fn send_toast(
+    host: &MountedShell,
+    toast: tcode_protocol::RuntimeToast,
+    cx: &mut VisualTestContext,
+) {
+    send_events(
+        host,
+        vec![(
+            Topic::RuntimeEvents,
+            ServerEvent::Runtime(tcode_protocol::RuntimeNotification::Toast(toast)),
+        )],
+    );
+    draw(cx);
+    cx.run_until_parked();
+    draw(cx);
+}
+
 #[gpui::test]
 fn a_host_refused_and_paired_again_changes_nothing_on_another(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -9,24 +117,14 @@ fn a_host_refused_and_paired_again_changes_nothing_on_another(cx: &mut TestAppCo
         crate::shortcut::init(cx);
         DevicePreferences::set_sidebar_layout(tcode_core::settings::SidebarLayout::Grouped, cx)
     });
-    let (key_a, key_b) = (
-        HostKey::Remote("host-a".into()),
-        HostKey::Remote("host-b".into()),
-    );
+    let (key_a, key_b) = two_host_keys();
     assert_eq!(linked(&shell, cx), [key_a.clone(), key_b.clone()]);
-    let (a, b) = (
-        store_on(&shell, "host-a", cx),
-        store_on(&shell, "host-b", cx),
-    );
+    let (a, b) = two_stores(&shell, cx);
     hosts[&key_a].come_up(&a, Vec::new(), None, cx);
     hosts[&key_b].come_up(&b, Vec::new(), None, cx);
     send_events(&hosts[&key_a].host, vec![panes_index(&[])]);
-    serve_thread(&hosts[&key_a].host, "thread-1");
     a.update(cx, |store, cx| store.show_thread("thread-1".into(), cx));
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-1"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
+    serve_and_load(&shell, &hosts[&key_a].host, "thread-1", cx);
     let card = cx.debug_bounds("composer-card").expect("A's composer");
     cx.simulate_click(
         gpui::point(card.center().x, card.top() + px(24.)),
@@ -63,14 +161,7 @@ fn a_host_refused_and_paired_again_changes_nothing_on_another(cx: &mut TestAppCo
         assert_eq!(sent(&hosts[&key_a].host), Vec::new(), "A hears nothing");
     };
 
-    hosts[&key_b]
-        .host
-        .states
-        .try_send(tcode_client::ConnectionState::Offline {
-            reason: tcode_client::ConnectionFailure::AuthenticationRejected,
-        })
-        .unwrap();
-    crate::test_frames::draw_settled(cx);
+    reject_auth(&hosts, &key_b, cx);
     let again = cx
         .debug_bounds("host-pair-again-host-b")
         .expect("B offers Pair again in its section");
@@ -121,7 +212,6 @@ fn park_and_reconnect_reach_every_host(cx: &mut TestAppContext) {
 fn only_the_columns_host_offers_its_draft_until_it_leaves(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, hosts, client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
-    let project = |id: &str| crate::store::tests::project_at(id, std::path::Path::new(PANES_CWD));
     let drafted = |host: &WorkspaceHost| -> Vec<String> {
         sent(&host.host)
             .into_iter()
@@ -131,16 +221,10 @@ fn only_the_columns_host_offers_its_draft_until_it_leaves(cx: &mut TestAppContex
             })
             .collect()
     };
-    let (key_a, key_b) = (
-        HostKey::Remote("host-a".into()),
-        HostKey::Remote("host-b".into()),
-    );
-    let (a, b) = (
-        store_on(&shell, "host-a", cx),
-        store_on(&shell, "host-b", cx),
-    );
-    hosts[&key_a].come_up(&a, vec![project("on-a")], Some("on-a"), cx);
-    hosts[&key_b].come_up(&b, vec![project("on-b")], Some("on-b"), cx);
+    let (key_a, key_b) = two_host_keys();
+    let (a, b) = two_stores(&shell, cx);
+    hosts[&key_a].come_up(&a, vec![panes_project("on-a")], Some("on-a"), cx);
+    hosts[&key_b].come_up(&b, vec![panes_project("on-b")], Some("on-b"), cx);
     assert_eq!(drafted(&hosts[&key_a]), ["on-a"]);
     assert_eq!(drafted(&hosts[&key_b]), Vec::<String>::new());
 
@@ -173,19 +257,13 @@ fn a_cold_start_reopens_the_thread_on_the_host_it_showed(cx: &mut TestAppContext
         },
         393.,
     );
-    let (key_a, key_b) = (
-        HostKey::Remote("host-a".into()),
-        HostKey::Remote("host-b".into()),
-    );
+    let (key_a, key_b) = two_host_keys();
     let thread = ThreadKey {
         host: key_b.clone(),
         session_id: "thread-2".into(),
     };
     assert_eq!(linked(&shell, cx), [key_a.clone(), key_b.clone()]);
-    let (a, b) = (
-        store_on(&shell, "host-a", cx),
-        store_on(&shell, "host-b", cx),
-    );
+    let (a, b) = two_stores(&shell, cx);
     assert_eq!(store_of(&shell, cx), b, "the column is on B");
     let restored = |cx: &mut VisualTestContext| {
         shell.read_with(cx, |shell, cx| {
@@ -198,14 +276,13 @@ fn a_cold_start_reopens_the_thread_on_the_host_it_showed(cx: &mut TestAppContext
     };
     restored(cx);
 
-    let project = |id: &str| crate::store::tests::project_at(id, std::path::Path::new(PANES_CWD));
-    hosts[&key_a].come_up(&a, vec![project("on-a")], Some("on-a"), cx);
+    hosts[&key_a].come_up(&a, vec![panes_project("on-a")], Some("on-a"), cx);
     let on_b = &hosts[&key_b].host;
     crate::store::tests::seed_full_scope(&b, &on_b.incoming, Vec::new(), cx);
     let (index, ServerEvent::IndexSnapshot(mut listed)) = panes_index(&[]) else {
         unreachable!("an index")
     };
-    listed.projects = vec![project("on-b")];
+    listed.projects = vec![panes_project("on-b")];
     send_events(
         on_b,
         vec![
@@ -495,22 +572,10 @@ fn a_thread_of_another_host_opens_beside_and_each_pane_sends_to_its_own(cx: &mut
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     cx.update(|cx| cx.set_reduce_motion(true));
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
-    let (a, b) = (
-        store_on(&shell, "host-a", cx),
-        store_on(&shell, "host-b", cx),
-    );
-    let (key_a, key_b) = (
-        HostKey::Remote("host-a".into()),
-        HostKey::Remote("host-b".into()),
-    );
+    let (a, b) = two_stores(&shell, cx);
+    let (key_a, key_b) = two_host_keys();
     assert_eq!(named_hosts(&shell, cx), [None], "one host, no name");
-    let on_b = b.read_with(cx, |store, _| store.thread_key("thread-1"));
-    cx.update(|window, cx| window.dispatch_action(Box::new(OpenInNewPane(on_b)), cx));
-    serve_thread(&hosts[&key_b].host, "thread-1");
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-1"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
+    open_pane_on(&shell, &hosts, &b, &key_b, "thread-1", cx);
     assert_eq!(
         pane_threads(&shell, cx),
         [Some("thread-1".into()), Some("thread-1".into())]
@@ -529,13 +594,7 @@ fn a_thread_of_another_host_opens_beside_and_each_pane_sends_to_its_own(cx: &mut
     let _ = sent(&hosts[&key_a].host);
     let _ = sent(&hosts[&key_b].host);
 
-    let panes = shell.read_with(cx, |shell, cx| shell.column.as_ref().unwrap().panes(cx));
-    for (pane, text) in panes.iter().zip(["to a", "to b"]) {
-        type_into(pane, cx);
-        cx.simulate_input(text);
-        cx.simulate_keystrokes("enter");
-        draw(cx);
-    }
+    send_to_panes(&shell, &["to a", "to b"], cx);
     assert_eq!(
         turns_sent(&hosts[&key_a].host),
         [("thread-1".to_owned(), "to a".to_owned())]
@@ -551,10 +610,7 @@ fn a_relaunch_returns_to_the_current_panes_host(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     cx.update(|cx| cx.set_reduce_motion(true));
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
-    let (key_a, key_b) = (
-        HostKey::Remote("host-a".into()),
-        HostKey::Remote("host-b".into()),
-    );
+    let (key_a, key_b) = two_host_keys();
     let returns_to = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             let client = cx.global::<crate::remote::ClientAttachment>().host();
@@ -564,13 +620,7 @@ fn a_relaunch_returns_to_the_current_panes_host(cx: &mut TestAppContext) {
     assert_eq!(returns_to(cx), Some(key_a.clone()));
 
     let b = store_on(&shell, "host-b", cx);
-    let on_b = b.read_with(cx, |store, _| store.thread_key("thread-1"));
-    cx.update(|window, cx| window.dispatch_action(Box::new(OpenInNewPane(on_b)), cx));
-    serve_thread(&hosts[&key_b].host, "thread-1");
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-1"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
+    open_pane_on(&shell, &hosts, &b, &key_b, "thread-1", cx);
     assert_eq!(pane_hosts(&shell, cx), [key_a.clone(), key_b.clone()]);
     assert_eq!(returns_to(cx), Some(key_b.clone()), "the pane beside");
 
@@ -580,11 +630,7 @@ fn a_relaunch_returns_to_the_current_panes_host(cx: &mut TestAppContext) {
     assert_eq!(returns_to(cx), Some(key_a.clone()), "the pane entered");
 
     b.update(cx, |store, cx| store.show_thread("thread-2".into(), cx));
-    serve_thread(&hosts[&key_b].host, "thread-2");
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-2"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
+    serve_and_load(&shell, &hosts[&key_b].host, "thread-2", cx);
     assert_eq!(pane_hosts(&shell, cx), [key_b.clone(), key_b.clone()]);
     assert_eq!(returns_to(cx), Some(key_b), "the thread the pane shows");
 }
@@ -595,31 +641,16 @@ fn a_view_only_machines_thread_takes_no_message(cx: &mut TestAppContext) {
     cx.update(|cx| cx.set_reduce_motion(true));
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1600.);
     cx.update(|_, cx| crate::shortcut::init(cx));
-    let (key_a, key_b) = (
-        HostKey::Remote("host-a".into()),
-        HostKey::Remote("host-b".into()),
-    );
-    let (a, b) = (
-        store_on(&shell, "host-a", cx),
-        store_on(&shell, "host-b", cx),
-    );
+    let (key_a, key_b) = two_host_keys();
+    let (a, b) = two_stores(&shell, cx);
     hosts[&key_a].come_up_as(&a, Vec::new(), None, true, cx);
     hosts[&key_b].come_up(&b, Vec::new(), None, cx);
     for key in [&key_a, &key_b] {
         send_events(&hosts[key].host, vec![panes_index(&[])]);
     }
-    serve_thread(&hosts[&key_a].host, "thread-1");
     a.update(cx, |store, cx| store.show_thread("thread-1".into(), cx));
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-1"), cx)
-    });
-    let on_b = b.read_with(cx, |store, _| store.thread_key("thread-1"));
-    cx.update(|window, cx| window.dispatch_action(Box::new(OpenInNewPane(on_b)), cx));
-    serve_thread(&hosts[&key_b].host, "thread-1");
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-1"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
+    serve_and_load(&shell, &hosts[&key_a].host, "thread-1", cx);
+    open_pane_on(&shell, &hosts, &b, &key_b, "thread-1", cx);
     assert_eq!(pane_hosts(&shell, cx), [key_a.clone(), key_b.clone()]);
 
     let panes = shell.read_with(cx, |shell, cx| shell.column.as_ref().unwrap().panes(cx));
@@ -637,10 +668,7 @@ fn a_view_only_machines_thread_takes_no_message(cx: &mut TestAppContext) {
 fn a_row_of_another_host_dropped_on_a_panes_edge_opens_beside_it(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, _hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
-    let (a, b) = (
-        store_on(&shell, "host-a", cx),
-        store_on(&shell, "host-b", cx),
-    );
+    let (a, b) = two_stores(&shell, cx);
     let pane = only_pane(&shell, cx);
     let to = gpui::point(pane.right() - px(40.), pane.center().y);
     drag_row("sidebar-thread-host-b/thread-2", to, cx);
@@ -671,21 +699,9 @@ fn another_host_refused_or_gone_leaves_a_panes_conversation(cx: &mut TestAppCont
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     cx.update(|cx| cx.set_reduce_motion(true));
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
-    let (a, b) = (
-        store_on(&shell, "host-a", cx),
-        store_on(&shell, "host-b", cx),
-    );
-    let (key_a, key_b) = (
-        HostKey::Remote("host-a".into()),
-        HostKey::Remote("host-b".into()),
-    );
-    let on_b = b.read_with(cx, |store, _| store.thread_key("thread-2"));
-    cx.update(|window, cx| window.dispatch_action(Box::new(OpenInNewPane(on_b)), cx));
-    serve_thread(&hosts[&key_b].host, "thread-2");
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-2"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
+    let (a, b) = two_stores(&shell, cx);
+    let (key_a, key_b) = two_host_keys();
+    open_pane_on(&shell, &hosts, &b, &key_b, "thread-2", cx);
     let [pane_a, pane_b]: [Entity<ThreadPanel>; 2] = shell
         .read_with(cx, |shell, cx| shell.column.as_ref().unwrap().panes(cx))
         .try_into()
@@ -710,14 +726,7 @@ fn another_host_refused_or_gone_leaves_a_panes_conversation(cx: &mut TestAppCont
         assert_eq!(sent(&hosts[&key_a].host), Vec::new(), "A hears nothing");
     };
 
-    hosts[&key_b]
-        .host
-        .states
-        .try_send(tcode_client::ConnectionState::Offline {
-            reason: tcode_client::ConnectionFailure::AuthenticationRejected,
-        })
-        .unwrap();
-    crate::test_frames::draw_settled(cx);
+    reject_auth(&hosts, &key_b, cx);
     a_unchanged(cx);
     assert_eq!(
         shell.read_with(cx, |shell, cx| shell.column.as_ref().unwrap().panes(cx)),
@@ -757,10 +766,7 @@ fn the_palette_lists_each_hosts_threads_under_its_name_and_acts_on_that_host(
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
     crate::set_locale(crate::LANGUAGE_ENGLISH);
     let a = store_on(&shell, "host-a", cx);
-    let (key_a, key_b) = (
-        HostKey::Remote("host-a".into()),
-        HostKey::Remote("host-b".into()),
-    );
+    let (key_a, key_b) = two_host_keys();
     threads_in_a_project(&hosts, cx);
     search_palette(&shell, "thread-2", cx);
     for caption in ["Threads on host-a", "Threads on host-b"] {
@@ -772,11 +778,7 @@ fn the_palette_lists_each_hosts_threads_under_its_name_and_acts_on_that_host(
     }
     assert!(cx.debug_bounds("palette-caption-Threads").is_none());
     click("palette-row-1", cx);
-    serve_thread(&hosts[&key_b].host, "thread-2");
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-2"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
+    serve_and_load(&shell, &hosts[&key_b].host, "thread-2", cx);
     assert_eq!(pane_hosts(&shell, cx), std::slice::from_ref(&key_b));
     assert_eq!(pane_threads(&shell, cx), [Some("thread-2".into())]);
     assert!(!a.read_with(cx, |store, _| store.is_thread_open("thread-2")));
@@ -788,14 +790,7 @@ fn the_palette_lists_each_hosts_threads_under_its_name_and_acts_on_that_host(
     assert_eq!(drafts_asked(&hosts[&key_b]), [None]);
     assert_eq!(drafts_asked(&hosts[&key_a]), []);
 
-    hosts[&key_b]
-        .host
-        .states
-        .try_send(tcode_client::ConnectionState::Offline {
-            reason: tcode_client::ConnectionFailure::AuthenticationRejected,
-        })
-        .unwrap();
-    crate::test_frames::draw_settled(cx);
+    reject_auth(&hosts, &key_b, cx);
     search_palette(&shell, "thread-2", cx);
     assert!(
         cx.debug_bounds("palette-caption-Threads on host-a")
@@ -827,39 +822,11 @@ fn a_message_search_asks_every_host_and_opens_a_hit_on_its_own(cx: &mut TestAppC
     draw(cx);
     for (host, session) in [("host-a", "thread-1"), ("host-b", "thread-2")] {
         let host = &hosts[&HostKey::Remote(host.into())].host;
-        let asked = std::iter::from_fn(|| host.outgoing.try_recv().ok())
-            .map(|line| decode_client_line(&line).expect("client line"))
-            .filter(|line| {
-                matches!(
-                    &line.payload,
-                    ClientPayload::Query(tcode_protocol::Query::SearchSessionContent {
-                        query,
-                        ..
-                    }) if query == "zebra"
-                )
-            })
-            .map(|line| line.id)
-            .collect::<Vec<_>>();
+        let asked = search_queries(host, "zebra");
         let [id] = asked[..] else {
             panic!("one search asked of each host: {asked:?}");
         };
-        answer_query(
-            host,
-            id,
-            Ok(tcode_protocol::QueryResponse::SessionContentHits(
-                tcode_protocol::SessionContentHits {
-                    hits: vec![tcode_protocol::SessionSearchHit {
-                        session_id: session.into(),
-                        session_title: session.into(),
-                        entry_id: "entry-1".into(),
-                        turn: 0,
-                        snippet: "a zebra".into(),
-                    }],
-                    truncated: false,
-                    unreadable: Vec::new(),
-                },
-            )),
-        );
+        answer_query(host, id, search_hits(session, 1));
     }
     crate::test_frames::draw_settled(cx);
     for caption in ["Messages on host-a", "Messages on host-b"] {
@@ -870,11 +837,7 @@ fn a_message_search_asks_every_host_and_opens_a_hit_on_its_own(cx: &mut TestAppC
         );
     }
     click("palette-row-1", cx);
-    serve_thread(&hosts[&key_b].host, "thread-2");
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-2"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
+    serve_and_load(&shell, &hosts[&key_b].host, "thread-2", cx);
     assert_eq!(pane_hosts(&shell, cx), [key_b]);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-2".into())]);
 }
@@ -885,53 +848,21 @@ fn a_search_answer_for_an_earlier_query_is_not_listed(cx: &mut TestAppContext) {
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
     crate::set_locale(crate::LANGUAGE_ENGLISH);
     let host = &hosts[&HostKey::Remote("host-a".into())].host;
-    let asked = |text: &str| {
-        std::iter::from_fn(|| host.outgoing.try_recv().ok())
-            .map(|line| decode_client_line(&line).expect("client line"))
-            .filter(|line| {
-                matches!(
-                    &line.payload,
-                    ClientPayload::Query(tcode_protocol::Query::SearchSessionContent {
-                        query,
-                        ..
-                    }) if query == text
-                )
-            })
-            .map(|line| line.id)
-            .collect::<Vec<_>>()
-    };
-    let hits = |count: usize| {
-        Ok(tcode_protocol::QueryResponse::SessionContentHits(
-            tcode_protocol::SessionContentHits {
-                hits: (0..count)
-                    .map(|index| tcode_protocol::SessionSearchHit {
-                        session_id: "thread-1".into(),
-                        session_title: "thread-1".into(),
-                        entry_id: format!("entry-{index}"),
-                        turn: 0,
-                        snippet: "a zebra".into(),
-                    })
-                    .collect(),
-                unreadable: Vec::new(),
-                truncated: false,
-            },
-        ))
-    };
     search_palette(&shell, "zebra", cx);
     cx.executor().advance_clock(Duration::from_millis(200));
     draw(cx);
-    let [earlier] = asked("zebra")[..] else {
+    let [earlier] = search_queries(host, "zebra")[..] else {
         panic!("the first query is asked");
     };
     cx.simulate_input("s");
     cx.executor().advance_clock(Duration::from_millis(200));
     draw(cx);
-    let [later] = asked("zebras")[..] else {
+    let [later] = search_queries(host, "zebras")[..] else {
         panic!("the second query is asked");
     };
 
-    answer_query(host, later, hits(1));
-    answer_query(host, earlier, hits(2));
+    answer_query(host, later, search_hits("thread-1", 1));
+    answer_query(host, earlier, search_hits("thread-1", 2));
     crate::test_frames::draw_settled(cx);
     assert!(
         cx.debug_bounds("palette-caption-Messages on host-a")
@@ -947,34 +878,18 @@ fn a_search_answer_for_an_earlier_query_is_not_listed(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_hosts_toast_names_it_and_its_operations_stay_its_own(cx: &mut TestAppContext) {
     use tcode_protocol::{
-        ProviderUpdateAvailable, ProviderUpdateRun, RuntimeNotification, RuntimeOperationId,
-        RuntimeToast,
+        ProviderUpdateAvailable, ProviderUpdateRun, RuntimeOperationId, RuntimeToast,
     };
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (_shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
     crate::set_locale(crate::LANGUAGE_ENGLISH);
-    let (key_a, key_b) = (
-        HostKey::Remote("host-a".into()),
-        HostKey::Remote("host-b".into()),
-    );
-    let toast = |host: &HostKey, toast: RuntimeToast, cx: &mut VisualTestContext| {
-        send_events(
-            &hosts[host].host,
-            vec![(
-                Topic::RuntimeEvents,
-                ServerEvent::Runtime(RuntimeNotification::Toast(toast)),
-            )],
-        );
-        draw(cx);
-        cx.run_until_parked();
-        draw(cx);
-    };
+    let (key_a, key_b) = two_host_keys();
     let says = |cx: &mut VisualTestContext, text: &str| {
         cx.debug_bounds(format!("toast-says-{text}").leak())
             .is_some()
     };
-    toast(
-        &key_b,
+    send_toast(
+        &hosts[&key_b].host,
         RuntimeToast::ProviderUpdatesAvailable {
             updates: vec![ProviderUpdateAvailable {
                 provider: agent::ProviderKind::Codex,
@@ -1008,8 +923,8 @@ fn a_hosts_toast_names_it_and_its_operations_stay_its_own(cx: &mut TestAppContex
         failed: Vec::new(),
     };
     for host in [&key_a, &key_b] {
-        toast(
-            host,
+        send_toast(
+            &hosts[host].host,
             RuntimeToast::ProviderUpdateStarted {
                 operation: RuntimeOperationId(1),
                 run: run(0),
@@ -1017,8 +932,8 @@ fn a_hosts_toast_names_it_and_its_operations_stay_its_own(cx: &mut TestAppContex
             cx,
         );
     }
-    toast(
-        &key_a,
+    send_toast(
+        &hosts[&key_a].host,
         RuntimeToast::ProviderUpdateFinished {
             operation: RuntimeOperationId(1),
             run: run(1),
@@ -1030,8 +945,8 @@ fn a_hosts_toast_names_it_and_its_operations_stay_its_own(cx: &mut TestAppContex
         "A's update finished and B's goes on"
     );
 
-    toast(
-        &key_a,
+    send_toast(
+        &hosts[&key_a].host,
         RuntimeToast::ProviderUpdateProgress {
             operation: RuntimeOperationId(2),
             run: run(0),
@@ -1118,7 +1033,7 @@ fn stopping_a_plugin_change_from_its_toast_ends_the_command_it_started(cx: &mut 
 fn a_failed_git_actions_toast_gives_its_detail_and_retries_the_same_action(
     cx: &mut TestAppContext,
 ) {
-    use tcode_protocol::{GitActionRequest, RuntimeNotification, RuntimeOperationId, RuntimeToast};
+    use tcode_protocol::{GitActionRequest, RuntimeOperationId, RuntimeToast};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (_shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
     crate::set_locale(crate::LANGUAGE_ENGLISH);
@@ -1131,20 +1046,15 @@ fn a_failed_git_actions_toast_gives_its_detail_and_retries_the_same_action(
         included: Some(vec!["src/parse.rs".into()]),
         feature_branch: Some("parser".into()),
     };
-    send_events(
+    send_toast(
         host,
-        vec![(
-            Topic::RuntimeEvents,
-            ServerEvent::Runtime(RuntimeNotification::Toast(RuntimeToast::GitFailed {
-                operation: RuntimeOperationId(1),
-                detail: detail.into(),
-                retry: failed.clone(),
-            })),
-        )],
+        RuntimeToast::GitFailed {
+            operation: RuntimeOperationId(1),
+            detail: detail.into(),
+            retry: failed.clone(),
+        },
+        cx,
     );
-    draw(cx);
-    cx.run_until_parked();
-    draw(cx);
 
     click("toast-copy", cx);
     assert_eq!(
@@ -1181,24 +1091,14 @@ fn settings_set_the_host_chosen_and_this_devices_rows_whichever_it_is(cx: &mut T
     cx.update(|cx| cx.set_reduce_motion(true));
     let (shell, hosts, client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
     cx.update(|_, cx| crate::shortcut::init(cx));
-    let (a, b) = (
-        store_on(&shell, "host-a", cx),
-        store_on(&shell, "host-b", cx),
-    );
-    let (key_a, key_b) = (
-        HostKey::Remote("host-a".into()),
-        HostKey::Remote("host-b".into()),
-    );
+    let (a, b) = two_stores(&shell, cx);
+    let (key_a, key_b) = two_host_keys();
     for (key, store) in [(&key_a, &a), (&key_b, &b)] {
         hosts[key].come_up(store, Vec::new(), None, cx);
         send_events(&hosts[key].host, vec![panes_index(&[])]);
     }
-    serve_thread(&hosts[&key_b].host, "thread-1");
     b.update(cx, |store, cx| store.show_thread("thread-1".into(), cx));
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-1"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
+    serve_and_load(&shell, &hosts[&key_b].host, "thread-1", cx);
     assert_eq!(pane_hosts(&shell, cx), std::slice::from_ref(&key_b));
     heard(&hosts[&key_a], cx);
     heard(&hosts[&key_b], cx);
@@ -1254,13 +1154,7 @@ fn settings_set_the_host_chosen_and_this_devices_rows_whichever_it_is(cx: &mut T
     click("delete-confirm", cx);
     assert_eq!((patches(&hosts[&key_a]), patches(&hosts[&key_b])), (1, 0));
 
-    hosts[&key_b]
-        .host
-        .states
-        .try_send(tcode_client::ConnectionState::Offline {
-            reason: tcode_client::ConnectionFailure::AuthenticationRejected,
-        })
-        .unwrap();
+    reject_auth(&hosts, &key_b, cx);
     resize(cx, 1200.);
     crate::test_frames::draw_settled(cx);
     assert!(cx.debug_bounds("settings-host-selector").is_none());
@@ -1272,17 +1166,10 @@ fn a_new_thread_with_none_current_starts_on_the_host_picked(cx: &mut TestAppCont
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 393.);
     cx.update(|_, cx| cx.set_reduce_motion(true));
-    let (key_a, key_b) = (
-        HostKey::Remote("host-a".into()),
-        HostKey::Remote("host-b".into()),
-    );
-    let (a, b) = (
-        store_on(&shell, "host-a", cx),
-        store_on(&shell, "host-b", cx),
-    );
-    let project = |id: &str| crate::store::tests::project_at(id, std::path::Path::new(PANES_CWD));
+    let (key_a, key_b) = two_host_keys();
+    let (a, b) = two_stores(&shell, cx);
     hosts[&key_a].come_up(&a, Vec::new(), None, cx);
-    hosts[&key_b].come_up(&b, vec![project("on-b")], None, cx);
+    hosts[&key_b].come_up(&b, vec![panes_project("on-b")], None, cx);
     crate::test_frames::draw_settled(cx);
     assert_eq!(store_of(&shell, cx), a);
     assert_eq!(shell.read_with(cx, |shell, cx| shell.page_thread(cx)), None);
@@ -1313,15 +1200,8 @@ fn a_split_drafts_on_the_current_threads_host(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
     cx.update(|_, cx| crate::shortcut::init(cx));
-    let (key_a, key_b) = (
-        HostKey::Remote("host-a".into()),
-        HostKey::Remote("host-b".into()),
-    );
-    let (a, b) = (
-        store_on(&shell, "host-a", cx),
-        store_on(&shell, "host-b", cx),
-    );
-    let project = |id: &str| crate::store::tests::project_at(id, std::path::Path::new(PANES_CWD));
+    let (key_a, key_b) = two_host_keys();
+    let (a, b) = two_stores(&shell, cx);
     hosts[&key_a].come_up(&a, Vec::new(), None, cx);
     hosts[&key_b].come_up(&b, Vec::new(), None, cx);
     let mut meta =
@@ -1336,7 +1216,7 @@ fn a_split_drafts_on_the_current_threads_host(cx: &mut TestAppContext) {
             ServerEvent::IndexSnapshot(IndexSnapshot {
                 summary: Default::default(),
                 sessions: vec![meta],
-                projects: vec![project("on-b")],
+                projects: vec![panes_project("on-b")],
             }),
         )],
     );
@@ -1363,14 +1243,8 @@ fn a_split_drafts_on_the_current_threads_host(cx: &mut TestAppContext) {
 fn a_draft_answered_after_the_column_left_its_host_stays_off(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
-    let (key_a, key_b) = (
-        HostKey::Remote("host-a".into()),
-        HostKey::Remote("host-b".into()),
-    );
-    let (a, b) = (
-        store_on(&shell, "host-a", cx),
-        store_on(&shell, "host-b", cx),
-    );
+    let (key_a, key_b) = two_host_keys();
+    let (a, b) = two_stores(&shell, cx);
     hosts[&key_a].come_up(&a, Vec::new(), None, cx);
     hosts[&key_b].come_up(&b, Vec::new(), None, cx);
     send_events(&hosts[&key_b].host, vec![panes_index(&[])]);
@@ -1394,18 +1268,6 @@ fn a_draft_answered_after_the_column_left_its_host_stays_off(cx: &mut TestAppCon
 fn repairing_rebuilds_a_link_the_machine_rejected(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, host, client, cx) = mount_restored(cx, &["threads"], true);
-    let fresh_transport = || {
-        let (to_host, _outgoing) = async_channel::unbounded();
-        let (_incoming, from_host) = async_channel::unbounded();
-        let (_states, state) = async_channel::unbounded();
-        Transport {
-            originals: None,
-            to_host: to_host.into(),
-            from_host,
-            state,
-            current_host: None,
-        }
-    };
     let rejected = tcode_client::ConnectionState::Offline {
         reason: tcode_client::ConnectionFailure::AuthenticationRejected,
     };
@@ -1419,7 +1281,7 @@ fn repairing_rebuilds_a_link_the_machine_rejected(cx: &mut TestAppContext) {
     client
         .fallback_transports
         .borrow_mut()
-        .push(fresh_transport());
+        .push(transport_pair().0);
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             shell.open_host(
@@ -1453,7 +1315,7 @@ fn repairing_rebuilds_a_link_the_machine_rejected(cx: &mut TestAppContext) {
     client
         .fallback_transports
         .borrow_mut()
-        .push(fresh_transport());
+        .push(transport_pair().0);
     let member = tcode_client::pairing::PairedHost {
         space_id: Some("space-1".into()),
         space_name: Some("Shared".into()),
@@ -1620,19 +1482,9 @@ fn a_moving_projects_thread_cannot_send_and_another_hosts_still_does(cx: &mut Te
     cx.update(|cx| cx.set_reduce_motion(true));
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
     threads_in_a_project(&hosts, cx);
-    let b = store_on(&shell, "host-b", cx);
-    let (key_a, key_b) = (
-        HostKey::Remote("host-a".into()),
-        HostKey::Remote("host-b".into()),
-    );
-    let on_b = b.read_with(cx, |store, _| store.thread_key("thread-1"));
-    cx.update(|window, cx| window.dispatch_action(Box::new(OpenInNewPane(on_b)), cx));
-    serve_thread(&hosts[&key_b].host, "thread-1");
-    await_restore_update(&shell, cx, |store, cx| {
-        !store.chat_loading_for(Some("thread-1"), cx)
-    });
-    crate::test_frames::draw_settled(cx);
-    let a = store_on(&shell, "host-a", cx);
+    let (a, b) = two_stores(&shell, cx);
+    let (key_a, key_b) = two_host_keys();
+    open_pane_on(&shell, &hosts, &b, &key_b, "thread-1", cx);
     let project_id = a
         .read_with(cx, |store, _| {
             store
@@ -1663,13 +1515,7 @@ fn a_moving_projects_thread_cannot_send_and_another_hosts_still_does(cx: &mut Te
     let _ = sent(&hosts[&key_a].host);
     let _ = sent(&hosts[&key_b].host);
 
-    let panes = shell.read_with(cx, |shell, cx| shell.column.as_ref().unwrap().panes(cx));
-    for (pane, text) in panes.iter().zip(["to a", "to b"]) {
-        type_into(pane, cx);
-        cx.simulate_input(text);
-        cx.simulate_keystrokes("enter");
-        draw(cx);
-    }
+    send_to_panes(&shell, &["to a", "to b"], cx);
     assert_eq!(turns_sent(&hosts[&key_a].host), [], "A's project is moving");
     assert_eq!(
         turns_sent(&hosts[&key_b].host),
