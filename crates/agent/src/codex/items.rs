@@ -1,11 +1,8 @@
 use super::*;
 
 pub(super) fn map_item(item: &Value) -> Option<ThreadItem> {
-    let id = item.get("id").and_then(Value::as_str)?.to_owned();
-    let provider_kind = item
-        .get("type")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown");
+    let id = item.str_at("id")?.to_owned();
+    let provider_kind = item.str_at("type").unwrap_or("unknown");
     // The app synthesizes a canonical `UserMessage` event at send time (needed
     // for universal replay across providers). Codex echoes the same user input
     // back as a `userMessage` item; emitting it too would render a duplicate
@@ -43,19 +40,15 @@ pub(super) fn map_item(item: &Value) -> Option<ThreadItem> {
             command: shell_script(&string_field(item, "command")),
             input: Vec::new(),
             output: string_field(item, "aggregatedOutput"),
-            exit_code: item
-                .get("exitCode")
-                .and_then(Value::as_i64)
-                .and_then(|n| i32::try_from(n).ok()),
-            status: map_status(item.get("status").and_then(Value::as_str)),
+            exit_code: item.i64_at("exitCode").and_then(|n| i32::try_from(n).ok()),
+            status: map_status(item.str_at("status")),
         },
         "fileChange" => ItemContent::FileChange {
             changes: item
-                .get("changes")
-                .and_then(Value::as_array)
+                .array_at("changes")
                 .map(|changes| changes.iter().filter_map(map_file_change).collect())
                 .unwrap_or_default(),
-            status: map_status(item.get("status").and_then(Value::as_str)),
+            status: map_status(item.str_at("status")),
             // `FileChangeThreadItem` (v2, 0.167.1) says nothing of the patch's
             // result beyond its status.
             output: None,
@@ -88,7 +81,7 @@ pub(super) fn map_item(item: &Value) -> Option<ThreadItem> {
                     .and_then(Value::as_str)
                     .map(str::to_owned)
                     .or(result.map(|_| text)),
-                status: map_status(item.get("status").and_then(Value::as_str)),
+                status: map_status(item.str_at("status")),
                 family: None,
             }
         }
@@ -101,7 +94,7 @@ pub(super) fn map_item(item: &Value) -> Option<ThreadItem> {
                 .and_then(Value::as_object)
                 .filter(|states| !states.is_empty())
                 .map(|_| item["agentsStates"].to_string()),
-            status: map_status(item.get("status").and_then(Value::as_str)),
+            status: map_status(item.str_at("status")),
             family: None,
         },
         "imageView" => ItemContent::ImageRead {
@@ -139,10 +132,9 @@ pub(super) fn map_item(item: &Value) -> Option<ThreadItem> {
             name: "sleep".into(),
             input: json!({ "duration_ms": item.get("durationMs").cloned().unwrap_or(Value::Null) }),
             output: None,
-            status: map_status(item.get("status").and_then(Value::as_str)),
+            status: map_status(item.str_at("status")),
             family: item
-                .get("durationMs")
-                .and_then(Value::as_u64)
+                .u64_at("durationMs")
                 .map(|duration_ms| Box::new(ToolFamily::Wait { duration_ms })),
         },
         "imageGeneration" => image_generation(item),
@@ -191,8 +183,7 @@ pub fn image_generation(item: &Value) -> ItemContent {
         input.insert("revised_prompt".into(), prompt.into());
     }
     let inputs: Vec<Value> = item
-        .get("inputImages")
-        .and_then(Value::as_array)
+        .array_at("inputImages")
         .into_iter()
         .flatten()
         .filter_map(|image| image.get("path").cloned())
@@ -201,7 +192,7 @@ pub fn image_generation(item: &Value) -> ItemContent {
         input.insert("input_images".into(), Value::Array(inputs));
     }
     let failure = item.get("failure").filter(|failure| !failure.is_null());
-    let status = match map_status(item.get("status").and_then(Value::as_str)) {
+    let status = match map_status(item.str_at("status")) {
         _ if failure.is_some() => ItemStatus::Failed,
         ItemStatus::InProgress if picture.is_some() => ItemStatus::Completed,
         status => status,
@@ -236,15 +227,13 @@ pub fn question_family(name: &str, input: &Value, output: Option<&str>) -> Optio
             .iter()
             .filter_map(|question| {
                 let answers = question
-                    .get("id")
-                    .and_then(Value::as_str)
+                    .str_at("id")
                     .and_then(|id| answered.as_ref()?.get("answers")?.get(id)?.get("answers"))
                     .and_then(Value::as_array);
                 Some(AskedQuestion {
                     question: text(question, "question")?,
                     options: question
-                        .get("options")
-                        .and_then(Value::as_array)
+                        .array_at("options")
                         .into_iter()
                         .flatten()
                         .filter_map(|option| {
@@ -269,8 +258,7 @@ pub fn question_family(name: &str, input: &Value, output: Option<&str>) -> Optio
                 Some(AskedQuestion {
                     question: text(question, "title")?,
                     options: question
-                        .get("options")
-                        .and_then(Value::as_array)
+                        .array_at("options")
                         .into_iter()
                         .flatten()
                         .filter_map(Value::as_str)
@@ -321,8 +309,7 @@ pub fn typed_lines(pending: &mut String, stdin: &str) -> Vec<String> {
 /// is. The importer reads it through this.
 pub fn rollout_command(item: &Value) -> ItemContent {
     let argv: Vec<&str> = item
-        .get("command")
-        .and_then(Value::as_array)
+        .array_at("command")
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
@@ -332,10 +319,9 @@ pub fn rollout_command(item: &Value) -> ItemContent {
         input: Vec::new(),
         output: string_field(item, "aggregated_output"),
         exit_code: item
-            .get("exit_code")
-            .and_then(Value::as_i64)
+            .i64_at("exit_code")
             .and_then(|code| i32::try_from(code).ok()),
-        status: map_status(item.get("status").and_then(Value::as_str)),
+        status: map_status(item.str_at("status")),
     }
 }
 
@@ -354,8 +340,8 @@ pub fn rollout_file_changes(changes: &Value) -> Vec<FileChange> {
         .flatten()
         .filter_map(|(path, change)| {
             let text = |key: &str| change.get(key).and_then(Value::as_str).unwrap_or_default();
-            let move_path = change.get("move_path").and_then(Value::as_str);
-            let diff = match (change.get("type").and_then(Value::as_str), move_path) {
+            let move_path = change.str_at("move_path");
+            let diff = match (change.str_at("type"), move_path) {
                 (Some("update"), Some(to)) => format!("{}\n\nMoved to: {to}", text("unified_diff")),
                 (Some("update"), None) => text("unified_diff").to_owned(),
                 _ => text("content").to_owned(),
@@ -401,13 +387,11 @@ pub(super) fn collab_tool_input(item: &Value) -> Value {
         }
     }
     let summary = item
-        .get("prompt")
-        .and_then(Value::as_str)
+        .str_at("prompt")
         .filter(|prompt| !prompt.is_empty())
         .map(str::to_owned)
         .or_else(|| {
-            item.get("receiverThreadIds")
-                .and_then(Value::as_array)
+            item.array_at("receiverThreadIds")
                 .map(|ids| {
                     ids.iter()
                         .filter_map(Value::as_str)
@@ -425,7 +409,7 @@ pub(super) fn collab_tool_input(item: &Value) -> Value {
 pub(super) fn find_subagent_activity(value: &Value) -> Option<&Value> {
     value
         .get("item")
-        .filter(|item| item.get("type").and_then(Value::as_str) == Some("subAgentActivity"))
+        .filter(|item| item.str_at("type") == Some("subAgentActivity"))
 }
 
 pub(super) fn item_status(content: &ItemContent) -> ItemStatus {
@@ -479,8 +463,7 @@ pub(super) fn string_field(value: &Value, field: &str) -> String {
 
 pub(super) fn notification_turn_id(params: &Value, active_turn: &Option<String>) -> Option<String> {
     params
-        .get("turnId")
-        .and_then(Value::as_str)
+        .str_at("turnId")
         .map(str::to_owned)
         .or_else(|| active_turn.clone())
 }
@@ -542,10 +525,7 @@ pub fn rollout_plan(arguments: &Value) -> Option<(Option<String>, Vec<PlanStep>)
             })
         })
         .collect();
-    let explanation = arguments
-        .get("explanation")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let explanation = arguments.str_at("explanation").map(str::to_owned);
     Some((explanation, steps))
 }
 
@@ -574,10 +554,7 @@ pub(super) fn map_status(status: Option<&str>) -> ItemStatus {
 
 pub(super) fn map_file_change(change: &Value) -> Option<FileChange> {
     let kind_value = change.get("kind").unwrap_or(&Value::Null);
-    let kind_type = kind_value
-        .get("type")
-        .and_then(Value::as_str)
-        .unwrap_or("update");
+    let kind_type = kind_value.str_at("type").unwrap_or("update");
     let kind = match kind_type {
         "add" => FileChangeKind::Create,
         "delete" => FileChangeKind::Delete,
@@ -587,12 +564,9 @@ pub(super) fn map_file_change(change: &Value) -> Option<FileChange> {
         _ => FileChangeKind::Modify,
     };
     let mut change = FileChange {
-        path: change.get("path").and_then(Value::as_str)?.to_owned(),
+        path: change.str_at("path")?.to_owned(),
         kind,
-        diff: change
-            .get("diff")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
+        diff: change.str_at("diff").map(str::to_owned),
     };
     normalize_file_change_diff(&mut change);
     Some(change)
@@ -629,7 +603,7 @@ pub(super) fn normalize_file_change_diff(change: &mut FileChange) {
 /// where it has them. A configuration Codex could not read names the file and
 /// place in `details` already; `path` and `range` say them again as data.
 pub(super) fn notice_text(summary: &str, params: &Value) -> String {
-    match params.get("details").and_then(Value::as_str) {
+    match params.str_at("details") {
         Some(details) => format!("{summary}\n{details}"),
         None => summary.to_owned(),
     }
@@ -640,19 +614,19 @@ pub(super) fn map_usage(value: &Value) -> Option<TokenUsage> {
     let total_processed_tokens = value.pointer("/total/totalTokens").and_then(Value::as_u64);
     Some(TokenUsage {
         freshness: crate::ContextFreshness::Current,
-        context_window: value.get("modelContextWindow").and_then(Value::as_u64),
+        context_window: value.u64_at("modelContextWindow"),
         total_processed_tokens,
-        input_tokens: last.get("inputTokens").and_then(Value::as_u64),
-        cached_input_tokens: last.get("cachedInputTokens").and_then(Value::as_u64),
-        output_tokens: last.get("outputTokens").and_then(Value::as_u64),
-        used_tokens: last.get("totalTokens").and_then(Value::as_u64),
+        input_tokens: last.u64_at("inputTokens"),
+        cached_input_tokens: last.u64_at("cachedInputTokens"),
+        output_tokens: last.u64_at("outputTokens"),
+        used_tokens: last.u64_at("totalTokens"),
         ..TokenUsage::default()
     })
 }
 
 /// `ModelReroutedNotification` (app-server protocol v2, codex-cli 0.167.1).
 pub(super) fn model_reroute(params: &Value) -> Option<AgentEvent> {
-    let to = params.get("toModel").and_then(Value::as_str)?.to_owned();
+    let to = params.str_at("toModel")?.to_owned();
     let field = |name| params.get(name).and_then(Value::as_str).map(str::to_owned);
     Some(AgentEvent::ServedModel {
         model: to,

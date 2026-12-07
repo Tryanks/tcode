@@ -14,6 +14,7 @@
 //! - `conversations/<child>.db` — reports when a child turn ends on an error
 //!   step ([`super::record`]).
 
+use crate::JsonValueExt as _;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
@@ -142,18 +143,15 @@ pub(super) fn parse_spawn(call: &acp::ToolCall) -> Option<SpawnedSubagent> {
 fn parse_spawn_input(tool_call_id: &str, raw_input: &Value) -> Option<SpawnedSubagent> {
     let input = raw_input.as_object()?;
     let agent_type = input
-        .get("TypeName")
-        .and_then(Value::as_str)
+        .str_at("TypeName")
         .filter(|value| !value.trim().is_empty())?
         .to_owned();
     let prompt = input
-        .get("Prompt")
-        .and_then(Value::as_str)
+        .str_at("Prompt")
         .filter(|value| !value.trim().is_empty())
         .map(str::to_owned);
     let role = input
-        .get("Role")
-        .and_then(Value::as_str)
+        .str_at("Role")
         .filter(|value| !value.trim().is_empty())
         .map(|value| value.trim().to_owned());
     let description = role
@@ -165,8 +163,7 @@ fn parse_spawn_input(tool_call_id: &str, raw_input: &Value) -> Option<SpawnedSub
         })
         .unwrap_or_else(|| agent_type.clone());
     let model = input
-        .get("Model")
-        .and_then(Value::as_str)
+        .str_at("Model")
         .filter(|value| !value.trim().is_empty() && *value != "inherit")
         .map(str::to_owned);
     Some(SpawnedSubagent {
@@ -262,13 +259,11 @@ pub(super) fn parse_send_message(call: &acp::ToolCall) -> Option<(String, Option
 pub(super) fn parse_send_message_input(raw_input: &Value) -> Option<(String, Option<String>)> {
     let input = raw_input.as_object()?;
     let recipient = input
-        .get("Recipient")
-        .and_then(Value::as_str)
+        .str_at("Recipient")
         .filter(|value| !value.trim().is_empty())?
         .to_owned();
     let message = input
-        .get("Message")
-        .and_then(Value::as_str)
+        .str_at("Message")
         .filter(|value| !value.trim().is_empty())
         .map(str::to_owned);
     Some((recipient, message))
@@ -399,8 +394,7 @@ impl PendingChildTool {
             PendingChildToolKind::Tool { name, input } => {
                 if name == "run_command" {
                     let command = input
-                        .get("CommandLine")
-                        .and_then(Value::as_str)
+                        .str_at("CommandLine")
                         .unwrap_or("run_command")
                         .to_owned();
                     let exit_code = output.as_deref().and_then(parse_exit_code);
@@ -413,10 +407,10 @@ impl PendingChildTool {
                     };
                 }
                 let family = if name == "read_file" {
-                    input.get("Path").and_then(Value::as_str).map(|path| {
+                    input.str_at("Path").map(|path| {
                         Box::new(ToolFamily::Read {
                             path: path.to_owned(),
-                            first_line: input.get("StartLine").and_then(Value::as_u64),
+                            first_line: input.u64_at("StartLine"),
                             note: None,
                         })
                     })
@@ -660,10 +654,8 @@ impl ChildTailer {
                             continue;
                         }
                         if call.name == "send_message"
-                            && let Some(msg) = input
-                                .get("Message")
-                                .and_then(Value::as_str)
-                                .filter(|m| !m.trim().is_empty())
+                            && let Some(msg) =
+                                input.str_at("Message").filter(|m| !m.trim().is_empty())
                         {
                             self.last_reported = Some(msg.to_owned());
                         }
@@ -1686,6 +1678,16 @@ mod tests {
         }
     }
 
+    fn spawn_arg(tool_call_id: &str, agent_type: &str, description: &str) -> SpawnedSubagent {
+        SpawnedSubagent {
+            tool_call_id: tool_call_id.into(),
+            agent_type: agent_type.into(),
+            description: description.into(),
+            prompt: None,
+            model: None,
+        }
+    }
+
     impl Drop for Scratch {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
@@ -1878,20 +1880,8 @@ mod tests {
     fn killed_subagent_reports_interrupted_and_preserves_parallel_correlation() {
         let scratch = Scratch::new();
         let mut watcher = WatcherState::new(scratch.0.clone(), "parent-2".into());
-        watcher.on_spawn(SpawnedSubagent {
-            tool_call_id: "call_a".into(),
-            agent_type: "research".into(),
-            description: "Reader A".into(),
-            prompt: None,
-            model: None,
-        });
-        watcher.on_spawn(SpawnedSubagent {
-            tool_call_id: "call_b".into(),
-            agent_type: "research".into(),
-            description: "Reader B".into(),
-            prompt: None,
-            model: None,
-        });
+        watcher.on_spawn(spawn_arg("call_a", "research", "Reader A"));
+        watcher.on_spawn(spawn_arg("call_b", "research", "Reader B"));
 
         scratch.write_subagent(
             "parent-2",
@@ -1945,13 +1935,7 @@ mod tests {
     fn failed_spawn_and_mismatched_type_do_not_cross_wire_or_wedge_watcher() {
         let scratch = Scratch::new();
         let mut watcher = WatcherState::new(scratch.0.clone(), "parent-3".into());
-        watcher.on_spawn(SpawnedSubagent {
-            tool_call_id: "call_explore".into(),
-            agent_type: "explore".into(),
-            description: "Task A".into(),
-            prompt: None,
-            model: None,
-        });
+        watcher.on_spawn(spawn_arg("call_explore", "explore", "Task A"));
         scratch.write_subagent(
             "parent-3",
             "child-other",
@@ -1966,13 +1950,7 @@ mod tests {
         watcher.on_spawn_failed("call_explore");
         assert!(!watcher.has_active_subagents());
 
-        watcher.on_spawn(SpawnedSubagent {
-            tool_call_id: "call_res".into(),
-            agent_type: "research".into(),
-            description: "Task A".into(),
-            prompt: None,
-            model: None,
-        });
+        watcher.on_spawn(spawn_arg("call_res", "research", "Task A"));
         scratch.append_transcript(
             "child-other",
             &json!({
@@ -2037,13 +2015,7 @@ mod tests {
         };
 
         let mut watcher = WatcherState::new(scratch.0.clone(), "parent-img".into());
-        watcher.on_spawn(SpawnedSubagent {
-            tool_call_id: "call_img_sub".into(),
-            agent_type: "research".into(),
-            description: "Inspect screenshot".into(),
-            prompt: None,
-            model: None,
-        });
+        watcher.on_spawn(spawn_arg("call_img_sub", "research", "Inspect screenshot"));
         scratch.write_subagent(
             "parent-img",
             "child-img",
@@ -2105,13 +2077,7 @@ mod tests {
     fn background_task_keeps_subagent_in_progress_until_wakeup_finishes() {
         let scratch = Scratch::new();
         let mut watcher = WatcherState::new(scratch.0.clone(), "parent-bg".into());
-        watcher.on_spawn(SpawnedSubagent {
-            tool_call_id: "call_bg_sub".into(),
-            agent_type: "worker".into(),
-            description: "Run test suite".into(),
-            prompt: None,
-            model: None,
-        });
+        watcher.on_spawn(spawn_arg("call_bg_sub", "worker", "Run test suite"));
         scratch.write_subagent(
             "parent-bg",
             "child-bg",
@@ -2266,20 +2232,8 @@ mod tests {
     fn spawn_bound_binds_exact_child_id_announces_worktree_and_tracks_nested_subagent() {
         let scratch = Scratch::new();
         let mut watcher = WatcherState::new(scratch.0.clone(), "parent-nest".into());
-        watcher.on_spawn(SpawnedSubagent {
-            tool_call_id: "call_1".into(),
-            agent_type: "worker".into(),
-            description: "Same Role".into(),
-            prompt: None,
-            model: None,
-        });
-        watcher.on_spawn(SpawnedSubagent {
-            tool_call_id: "call_2".into(),
-            agent_type: "worker".into(),
-            description: "Same Role".into(),
-            prompt: None,
-            model: None,
-        });
+        watcher.on_spawn(spawn_arg("call_1", "worker", "Same Role"));
+        watcher.on_spawn(spawn_arg("call_2", "worker", "Same Role"));
 
         let worktree = scratch.0.join("wt-two");
         let worktree_uri = url::Url::from_file_path(&worktree).unwrap().to_string();
@@ -2406,13 +2360,7 @@ mod tests {
     fn tool_error_transient_retry_and_reactivation_update_subagent_state() {
         let scratch = Scratch::new();
         let mut watcher = WatcherState::new(scratch.0.clone(), "parent-err".into());
-        watcher.on_spawn(SpawnedSubagent {
-            tool_call_id: "call_err".into(),
-            agent_type: "worker".into(),
-            description: "Resilient Worker".into(),
-            prompt: None,
-            model: None,
-        });
+        watcher.on_spawn(spawn_arg("call_err", "worker", "Resilient Worker"));
         scratch.write_subagent(
             "parent-err",
             "child-err",

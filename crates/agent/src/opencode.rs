@@ -2,6 +2,7 @@
 //! --stdio` per Tcode session, the server's `/api` routes, and its
 //! `/api/event` SSE stream.
 
+use crate::JsonValueExt as _;
 use crate::{ForkPoint, LaterHistory, RewindFailure, RewindFailureReason, RewindFile, RewindFiles};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
@@ -1693,8 +1694,7 @@ fn local_attachments(files: &Value) -> Vec<String> {
         .into_iter()
         .flatten()
         .filter(|file| {
-            file.get("mime")
-                .and_then(Value::as_str)
+            file.str_at("mime")
                 .is_some_and(|mime| mime.starts_with("image/"))
         })
         .filter_map(|file| {
@@ -2804,7 +2804,7 @@ fn tool_family(
         // `question.ts`: the questions as asked, and `metadata.answers`, the
         // labels or words each got, in the questions' order.
         "question" => {
-            let Some(asked) = input.get("questions").and_then(Value::as_array) else {
+            let Some(asked) = input.array_at("questions") else {
                 return (None, output);
             };
             let answers = metadata
@@ -2817,16 +2817,14 @@ fn tool_family(
                     Some(AskedQuestion {
                         question: question.get("question")?.as_str()?.to_owned(),
                         options: question
-                            .get("options")
-                            .and_then(Value::as_array)
+                            .array_at("options")
                             .into_iter()
                             .flatten()
                             .filter_map(|option| {
                                 Some(UserInputOption {
                                     label: option.get("label")?.as_str()?.to_owned(),
                                     description: option
-                                        .get("description")
-                                        .and_then(Value::as_str)
+                                        .str_at("description")
                                         .unwrap_or_default()
                                         .to_owned(),
                                 })

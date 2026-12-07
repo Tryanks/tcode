@@ -5,7 +5,7 @@ impl Mapper {
         let Some(response) = msg.get("response") else {
             return Vec::new();
         };
-        let Some(request_id) = response.get("request_id").and_then(Value::as_str) else {
+        let Some(request_id) = response.str_at("request_id") else {
             return Vec::new();
         };
         if let Some(reply) = self.pending_usage_reads.remove(request_id) {
@@ -14,7 +14,7 @@ impl Mapper {
         }
         if self.pending_initialize.as_deref() == Some(request_id) {
             self.pending_initialize = None;
-            if response.get("subtype").and_then(Value::as_str) != Some("success") {
+            if response.str_at("subtype") != Some("success") {
                 log::warn!("claude: the worktree hooks were not registered: {response}");
             }
             return self
@@ -32,12 +32,11 @@ impl Mapper {
         }
         if self.pending_edit_diff.as_deref() == Some(request_id) {
             self.pending_edit_diff = None;
-            if response.get("subtype").and_then(Value::as_str) == Some("success") {
+            if response.str_at("subtype") == Some("success") {
                 return Vec::new();
             }
             let error = response
-                .get("error")
-                .and_then(Value::as_str)
+                .str_at("error")
                 .map_or_else(|| response.to_string(), str::to_owned);
             return vec![AgentEvent::Warning {
                 message: format!(
@@ -46,10 +45,9 @@ impl Mapper {
             }];
         }
         if let Some(pending) = self.pending_background_moves.remove(request_id) {
-            if response.get("subtype").and_then(Value::as_str) != Some("success") {
+            if response.str_at("subtype") != Some("success") {
                 let error = response
-                    .get("error")
-                    .and_then(Value::as_str)
+                    .str_at("error")
                     .map_or_else(|| response.to_string(), str::to_owned);
                 return vec![AgentEvent::Warning {
                     message: format!("claude: could not move the call to the background: {error}"),
@@ -72,7 +70,7 @@ impl Mapper {
             return self.on_settings_response(response);
         }
         if let Some(mode) = self.pending_permission_modes.remove(request_id) {
-            if response.get("subtype").and_then(Value::as_str) == Some("success") {
+            if response.str_at("subtype") == Some("success") {
                 self.applied_permission_mode = response
                     .pointer("/response/permissionMode")
                     .or_else(|| response.pointer("/response/mode"))
@@ -85,16 +83,14 @@ impl Mapper {
                 return vec![self.permission_options()];
             }
             let error = response
-                .get("error")
-                .and_then(Value::as_str)
+                .str_at("error")
                 .unwrap_or("Claude Code rejected the permission-mode request");
             let warning = AgentEvent::Warning {
                 message: format!("claude: failed to switch permission mode: {error}"),
             };
             if mode == "auto"
                 && response
-                    .get("error_code")
-                    .and_then(Value::as_str)
+                    .str_at("error_code")
                     .is_some_and(|code| code.starts_with("auto_mode_"))
             {
                 self.auto_unavailable = Some(error.to_owned());
@@ -113,7 +109,7 @@ impl Mapper {
         mut pending: PendingRewind,
         response: &Value,
     ) -> Vec<AgentEvent> {
-        let succeeded = response.get("subtype").and_then(Value::as_str) == Some("success");
+        let succeeded = response.str_at("subtype") == Some("success");
         let result = response.get("response").unwrap_or(&Value::Null);
         let error = || {
             response
@@ -130,9 +126,7 @@ impl Mapper {
                 Vec::new()
             }
             RewindStep::Preview => {
-                let result = if succeeded
-                    && result.get("canRewind").and_then(Value::as_bool) == Some(true)
-                {
+                let result = if succeeded && result.flag("canRewind") {
                     let files = rewind_files(result);
                     self.rewind_previews
                         .insert(pending.checkpoint_id.clone(), files.clone());
@@ -155,10 +149,7 @@ impl Mapper {
                         .rewind_previews
                         .remove(&pending.checkpoint_id)
                         .unwrap_or_default();
-                    files.skipped_links = result
-                        .get("skippedLinks")
-                        .and_then(Value::as_u64)
-                        .unwrap_or_default();
+                    files.skipped_links = result.u64_at("skippedLinks").unwrap_or_default();
                     pending.files = Some(files);
                 } else {
                     pending.files_failure = Some(files_failure(error()));
@@ -188,8 +179,7 @@ impl Mapper {
                 }]
             }
             RewindStep::Conversation => {
-                let rewound =
-                    succeeded && result.get("rewound").and_then(Value::as_bool) == Some(true);
+                let rewound = succeeded && result.flag("rewound");
                 if rewound {
                     let restored = if pending.files_failure.is_some() {
                         RewindMode::Conversation
@@ -200,8 +190,7 @@ impl Mapper {
                         checkpoint_id: pending.checkpoint_id,
                         mode: restored,
                         prefill: result
-                            .get("prefillText")
-                            .and_then(Value::as_str)
+                            .str_at("prefillText")
                             .filter(|text| !text.is_empty())
                             .map(str::to_owned),
                         prefill_attachments: Vec::new(),
@@ -216,7 +205,7 @@ impl Mapper {
                 }
                 let failure = RewindFailure::new(
                     if succeeded {
-                        conversation_refusal(result.get("reason").and_then(Value::as_str))
+                        conversation_refusal(result.str_at("reason"))
                     } else {
                         RewindFailureReason::Other
                     },
@@ -251,7 +240,7 @@ impl Mapper {
     /// Claude Code withdrew one of its own prompts, as it does for a pending
     /// `can_use_tool` when the turn is interrupted.
     pub(super) fn on_control_cancel_request(&mut self, msg: &Value) -> Vec<AgentEvent> {
-        let Some(request_id) = msg.get("request_id").and_then(Value::as_str) else {
+        let Some(request_id) = msg.str_at("request_id") else {
             return Vec::new();
         };
         if self.pending_approvals.remove(request_id).is_some() {
@@ -273,8 +262,7 @@ impl Mapper {
     /// which Claude Code names by its `agent_id`.
     fn asking_subagent(&self, request: &Value) -> Option<String> {
         request
-            .get("agent_id")
-            .and_then(Value::as_str)
+            .str_at("agent_id")
             .and_then(|agent_id| self.task_tools.get(agent_id))
             .cloned()
     }
@@ -284,11 +272,11 @@ impl Mapper {
             Some(r) => r,
             None => return Vec::new(),
         };
-        let request_id = match msg.get("request_id").and_then(Value::as_str) {
+        let request_id = match msg.str_at("request_id") {
             Some(id) => id.to_string(),
             None => return Vec::new(),
         };
-        match request.get("subtype").and_then(Value::as_str) {
+        match request.str_at("subtype") {
             Some("can_use_tool") => {}
             Some("hook_callback") => return self.on_hook_callback(request_id, request),
             Some("elicitation") => return self.on_elicitation(request_id, request),
@@ -312,11 +300,7 @@ impl Mapper {
                 return Vec::new();
             }
         }
-        let tool_name = request
-            .get("tool_name")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
+        let tool_name = request.str_at("tool_name").unwrap_or("").to_string();
         let input = request.get("input").cloned().unwrap_or_else(|| json!({}));
         // Claude Code's consent line; it may carry terminal escapes.
         let text = |key: &str| {
@@ -356,15 +340,10 @@ impl Mapper {
         let kind = match request_type {
             ClaudeRequestType::FileRead => ApprovalKind::FileRead { detail },
             ClaudeRequestType::ExecCommand => ApprovalKind::ExecCommand {
-                command: input
-                    .get("command")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                cwd: input.get("cwd").and_then(Value::as_str).map(str::to_string),
+                command: input.str_at("command").unwrap_or("").to_string(),
+                cwd: input.str_at("cwd").map(str::to_string),
                 description: input
-                    .get("description")
-                    .and_then(Value::as_str)
+                    .str_at("description")
                     .filter(|description| !description.trim().is_empty())
                     .map(str::to_string),
             },
@@ -392,15 +371,11 @@ impl Mapper {
         ];
         let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
         for suggestion in request
-            .get("permission_suggestions")
-            .and_then(Value::as_array)
+            .array_at("permission_suggestions")
             .into_iter()
             .flatten()
         {
-            let scope = suggestion
-                .get("destination")
-                .and_then(Value::as_str)
-                .unwrap_or("session");
+            let scope = suggestion.str_at("destination").unwrap_or("session");
             if let Some((_, suggestions)) = groups.iter_mut().find(|(known, _)| known == scope) {
                 suggestions.push(suggestion.clone());
             } else {
@@ -448,8 +423,7 @@ impl Mapper {
     ) -> Vec<AgentEvent> {
         let markdown = plan_markdown(&input);
         let item_id = request
-            .get("tool_use_id")
-            .and_then(Value::as_str)
+            .str_at("tool_use_id")
             .map(str::to_owned)
             .unwrap_or_else(|| format!("plan-{request_id}"));
         let mut events = Vec::new();

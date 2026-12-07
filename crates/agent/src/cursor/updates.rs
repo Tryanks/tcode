@@ -2,6 +2,7 @@
 //! judged by their `rawOutput`, and task tools with the subagent sessions
 //! they run as canonical Subagent items and their children.
 
+use crate::JsonValueExt as _;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -84,16 +85,14 @@ impl Updates {
     /// `subagent_spawned` and `subagent_state_update`, which Cursor sends
     /// when the client negotiates `_meta.subagents`.
     pub(super) fn subagent_update(&mut self, params: &Value) -> Vec<AgentEvent> {
-        let (Some(session), Some(update)) = (
-            params.get("sessionId").and_then(Value::as_str),
-            params.get("update"),
-        ) else {
+        let (Some(session), Some(update)) = (params.str_at("sessionId"), params.get("update"))
+        else {
             return Vec::new();
         };
-        let Some(subagent) = update.get("subagentSessionId").and_then(Value::as_str) else {
+        let Some(subagent) = update.str_at("subagentSessionId") else {
             return Vec::new();
         };
-        match update.get("sessionUpdate").and_then(Value::as_str) {
+        match update.str_at("sessionUpdate") {
             Some("subagent_spawned") => {
                 let meta = update.pointer("/_meta/cursor");
                 let Some(tool_call_id) = meta
@@ -114,12 +113,12 @@ impl Updates {
                     .entry(id.clone())
                     .or_insert_with(|| Spawn::new(parent_item_id));
                 if spawn.agent_type.is_empty()
-                    && let Some(name) = update.get("name").and_then(Value::as_str)
+                    && let Some(name) = update.str_at("name")
                 {
                     spawn.agent_type = name.to_string();
                 }
                 if spawn.description.is_empty()
-                    && let Some(task) = update.get("task").and_then(Value::as_str)
+                    && let Some(task) = update.str_at("task")
                 {
                     spawn.description = task.to_string();
                 }
@@ -140,7 +139,7 @@ impl Updates {
                 vec![event]
             }
             Some("subagent_state_update") => {
-                let status = match update.get("state").and_then(Value::as_str) {
+                let status = match update.str_at("state") {
                     Some("completed") => ItemStatus::Completed,
                     Some("failed") => ItemStatus::Failed,
                     Some("cancelled" | "disconnected") => ItemStatus::Interrupted,
@@ -342,7 +341,7 @@ fn judge_tool_result(update: &mut acp::SessionUpdate) -> Option<String> {
         return Some(update.tool_call_id.0.to_string());
     }
     let errored = raw.get("error").is_some_and(|error| !error.is_null());
-    let exit_code = raw.get("exitCode").and_then(Value::as_i64);
+    let exit_code = raw.i64_at("exitCode");
     if errored || exit_code.is_some_and(|code| code != 0) {
         fields.status = Some(acp::ToolCallStatus::Failed);
     }

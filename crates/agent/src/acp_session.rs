@@ -11,6 +11,7 @@
 //! cancellation. What an agent family does differently is its [`Dialect`].
 
 use crate::AttachmentKind;
+use crate::JsonValueExt as _;
 use crate::write_journal::WriteJournal;
 use crate::{RewindFailure, RewindFailureReason};
 use std::collections::{HashMap, VecDeque};
@@ -33,7 +34,6 @@ use serde_json::{Map, Value, json};
 use smol::channel::{Receiver, Sender};
 use smol::future;
 use smol::io::{AsyncRead, AsyncReadExt as _, AsyncWrite};
-use smol::prelude::*;
 
 use crate::{
     AgentError, AgentEvent, ApprovalDecision, ApprovalKind, ApprovalOption, ApprovalOptionKind,
@@ -720,7 +720,7 @@ impl Session {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        let item_id = match params.get("toolCallId").and_then(Value::as_str) {
+        let item_id = match params.str_at("toolCallId") {
             Some(id) => format!("plan:{id}"),
             None => format!("plan:{}", uuid::Uuid::new_v4()),
         };
@@ -840,11 +840,9 @@ where
                         "ACP agent `{name}` started without piped stdio"
                     )));
                 };
-                // Drained so a chatty agent never blocks on a full stderr pipe.
-                smol::spawn(async move {
-                    let mut lines = smol::io::BufReader::new(stderr).lines();
-                    while let Some(Ok(_)) = lines.next().await {}
-                })
+                smol::spawn(crate::process::StderrTail::drain_async(
+                    None, stderr, "", false,
+                ))
                 .detach();
                 let outcome = sdk::Client
                     .v1()
@@ -978,13 +976,9 @@ async fn run_actor<D: Dialect>(
     executor
         .spawn({
             let tail = stderr_tail.clone();
-            let name = name.clone();
+            let prefix = format!("acp[{name}] stderr");
             async move {
-                let mut lines = smol::io::BufReader::new(stderr).lines();
-                while let Some(Ok(line)) = lines.next().await {
-                    log::debug!("acp[{name}] stderr: {line}");
-                    tail.push(line);
-                }
+                crate::process::StderrTail::drain_async(Some(tail), stderr, &prefix, false).await
             }
         })
         .detach();
@@ -1894,9 +1888,7 @@ impl<W> ObservedWriter<W> {
     fn finish_line(&mut self) {
         let is_prompt = serde_json::from_slice::<Value>(&self.line)
             .ok()
-            .is_some_and(|message| {
-                message.get("method").and_then(Value::as_str) == Some("session/prompt")
-            });
+            .is_some_and(|message| message.str_at("method") == Some("session/prompt"));
         self.line.clear();
         if !is_prompt {
             return;
@@ -3312,7 +3304,7 @@ fn is_hunk_diff(meta: Option<&acp::Meta>) -> bool {
 /// `_meta.old_line` / `new_line` while asking, and with one
 /// `_meta.details[]` entry per replacement once applied.
 fn hunk_start(meta: Option<&acp::Meta>) -> (usize, usize) {
-    let lines = meta.and_then(|meta| match meta.get("details").and_then(Value::as_array) {
+    let lines = meta.and_then(|meta| match meta.array_at("details") {
         Some(details) => match details.as_slice() {
             [only] => only.as_object(),
             _ => None,

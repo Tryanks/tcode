@@ -72,6 +72,59 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "process")]
 use smol::channel::{Receiver, Sender};
 
+#[cfg_attr(not(feature = "process"), allow(dead_code))]
+pub(crate) trait JsonValueExt {
+    fn str_at(&self, key: &str) -> Option<&str>;
+    fn flag(&self, key: &str) -> bool;
+    fn u64_at(&self, key: &str) -> Option<u64>;
+    fn i64_at(&self, key: &str) -> Option<i64>;
+    fn array_at(&self, key: &str) -> Option<&Vec<serde_json::Value>>;
+}
+
+impl JsonValueExt for serde_json::Value {
+    fn str_at(&self, key: &str) -> Option<&str> {
+        self.get(key).and_then(Self::as_str)
+    }
+
+    fn flag(&self, key: &str) -> bool {
+        self.get(key).and_then(Self::as_bool) == Some(true)
+    }
+
+    fn u64_at(&self, key: &str) -> Option<u64> {
+        self.get(key).and_then(Self::as_u64)
+    }
+
+    fn i64_at(&self, key: &str) -> Option<i64> {
+        self.get(key).and_then(Self::as_i64)
+    }
+
+    fn array_at(&self, key: &str) -> Option<&Vec<serde_json::Value>> {
+        self.get(key).and_then(Self::as_array)
+    }
+}
+
+impl JsonValueExt for serde_json::Map<String, serde_json::Value> {
+    fn str_at(&self, key: &str) -> Option<&str> {
+        self.get(key).and_then(serde_json::Value::as_str)
+    }
+
+    fn flag(&self, key: &str) -> bool {
+        self.get(key).and_then(serde_json::Value::as_bool) == Some(true)
+    }
+
+    fn u64_at(&self, key: &str) -> Option<u64> {
+        self.get(key).and_then(serde_json::Value::as_u64)
+    }
+
+    fn i64_at(&self, key: &str) -> Option<i64> {
+        self.get(key).and_then(serde_json::Value::as_i64)
+    }
+
+    fn array_at(&self, key: &str) -> Option<&Vec<serde_json::Value>> {
+        self.get(key).and_then(serde_json::Value::as_array)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderKind {
@@ -171,6 +224,36 @@ pub struct Caps {
     /// is a new session, and each is handed the conversation so far with the
     /// next message ([`AgentEvent::ProviderRelay`]).
     pub relayed_history: bool,
+}
+
+impl Caps {
+    const BASE: Self = Self {
+        supports_steering: false,
+        supports_fork: false,
+        fork_at: false,
+        rewind: None,
+        manual_compaction: false,
+        goals: None,
+        per_turn_effort: false,
+        options_apply_live: false,
+        live_option_push: OptionIds::None,
+        confirmed_options: OptionIds::None,
+        background: None,
+        live_settings: false,
+        mcp_servers: false,
+        mcp_server_instructions: false,
+        native_computer_use: false,
+        launch_args: false,
+        option_descriptors: OptionDescriptors::Catalog,
+        home_path: false,
+        trust_project_extensions: false,
+        plugin_management: PluginManagement::NONE,
+        instruction_channel: InstructionChannel::None,
+        account_login: false,
+        session_transfer: false,
+        session_move: false,
+        relayed_history: false,
+    };
 }
 
 const RELAYED_REWIND: RewindControl = RewindControl {
@@ -319,15 +402,10 @@ impl ProviderKind {
                         RewindMode::Conversation,
                         RewindMode::Files,
                     ],
-                    // A cut before the first prompt persists as a leaf-less
-                    // `last-prompt` entry, which a resume reads as an empty
-                    // conversation (2.1.318).
                     first_turn_conversation: true,
                     steer_targets: true,
                     later_history: LaterHistory::Truncated,
                     preview: RewindPreviewKind::Files,
-                    // `rewind_conversation`'s `interrupt_if_running`.
-                    // File history tracks the edit tools' writes only.
                     restores_command_edits: false,
                 }),
                 manual_compaction: true,
@@ -335,35 +413,20 @@ impl ProviderKind {
                     pause: false,
                     live: false,
                 }),
-                per_turn_effort: false,
-                options_apply_live: false,
-                live_option_push: OptionIds::None,
-                // `system/init` and `system/status` carry `permissionMode`, the
-                // init and each `result` `fast_mode_state`, and `get_settings`
-                // the effort it `applied` (2.1.322). Thinking is in none of
-                // them, and the window only as the model's, not the selection.
                 confirmed_options: OptionIds::Only(&[
                     "permissionMode",
                     "fastMode",
                     EFFORT_OPTION_ID,
                 ]),
-                // `background_tasks_changed` and `stop_task`, shells and
-                // subagents alike (2.1.318); `stop_task` takes one id. The
-                // `background_tasks` control request with a `tool_use_id` is
-                // Ctrl+B for that call (2.1.319).
                 background: Some(BackgroundControl {
                     stop: BackgroundStop::Each,
                     move_running: true,
                 }),
-                // `set_model` and `apply_flag_settings` (2.1.318).
                 live_settings: true,
                 mcp_servers: true,
                 mcp_server_instructions: true,
-                native_computer_use: false,
                 launch_args: true,
-                option_descriptors: OptionDescriptors::Catalog,
                 home_path: true,
-                trust_project_extensions: false,
                 plugin_management: PluginManagement {
                     actions: &[
                         PluginActionKind::Install,
@@ -374,23 +437,17 @@ impl ProviderKind {
                     ],
                     marketplaces: true,
                     scopes: &[PluginScope::User, PluginScope::Project, PluginScope::Local],
-                    source_install: false,
-                    unmanaged: None,
+                    ..PluginManagement::NONE
                 },
                 instruction_channel: InstructionChannel::SessionAppend,
                 account_login: true,
                 session_transfer: true,
-                session_move: false,
-                relayed_history: false,
+                ..Caps::BASE
             },
             ProviderKind::Codex => Caps {
                 supports_steering: true,
                 supports_fork: true,
-                // `thread/fork {lastTurnId}`, the turn before the prompt's: the
-                // first prompt has none.
                 fork_at: true,
-                // `thread/revert`: conversation only, never files (its undo
-                // was removed); a turn it reverts while running is stopped.
                 rewind: Some(RewindControl {
                     modes: &[RewindMode::Conversation],
                     first_turn_conversation: true,
@@ -405,19 +462,11 @@ impl ProviderKind {
                     live: true,
                 }),
                 per_turn_effort: true,
-                options_apply_live: false,
-                live_option_push: OptionIds::None,
-                // The `thread/start|resume|fork` answer and
-                // `thread/settings/updated` carry the effort, the service tier
-                // and the permissions (0.167.1). The window comes only as
-                // `modelContextWindow`, the part of it the model may use.
                 confirmed_options: OptionIds::Only(&[
                     EFFORT_OPTION_ID,
                     "serviceTier",
                     "permissions",
                 ]),
-                // `thread/backgroundTerminals/*`: `terminate` and `clean`,
-                // experimental (0.167.0).
                 background: Some(BackgroundControl {
                     stop: BackgroundStop::EachAndAll,
                     move_running: false,
@@ -425,12 +474,8 @@ impl ProviderKind {
                 live_settings: true,
                 mcp_servers: true,
                 mcp_server_instructions: true,
-                // `codex features list` reports `computer_use stable` (0.159.3).
                 native_computer_use: true,
-                launch_args: false,
-                option_descriptors: OptionDescriptors::Catalog,
                 home_path: true,
-                trust_project_extensions: false,
                 plugin_management: PluginManagement {
                     actions: &[
                         PluginActionKind::Install,
@@ -440,51 +485,29 @@ impl ProviderKind {
                     ],
                     marketplaces: true,
                     scopes: &[PluginScope::User],
-                    source_install: false,
-                    unmanaged: None,
+                    ..PluginManagement::NONE
                 },
                 instruction_channel: InstructionChannel::DeveloperContext,
                 account_login: true,
-                session_transfer: false,
-                // `thread/resume {cwd}`, and `turn/start {cwd}` for the turn
-                // after a move and those after it (0.167.0).
                 session_move: true,
-                relayed_history: false,
+                ..Caps::BASE
             },
             ProviderKind::Acp => Caps {
-                supports_steering: false,
-                supports_fork: false,
-                fork_at: false,
-                rewind: None,
-                manual_compaction: false,
-                goals: None,
-                per_turn_effort: false,
                 options_apply_live: true,
                 live_option_push: OptionIds::All,
                 confirmed_options: OptionIds::All,
-                background: None,
                 live_settings: true,
                 mcp_servers: true,
                 mcp_server_instructions: true,
-                native_computer_use: false,
                 launch_args: true,
                 option_descriptors: OptionDescriptors::Wire,
                 home_path: true,
-                trust_project_extensions: false,
-                plugin_management: PluginManagement::NONE,
                 instruction_channel: InstructionChannel::PerPromptUserBlock,
-                account_login: false,
-                session_transfer: false,
-                session_move: false,
-                relayed_history: false,
+                ..Caps::BASE
             },
             ProviderKind::Pi => Caps {
                 supports_steering: true,
-                supports_fork: false,
                 fork_at: true,
-                // RPC `fork` goes on in a new session file from before a user
-                // message and keeps the old one, which `switch_session` returns
-                // to; files are not pi's to restore.
                 rewind: Some(RewindControl {
                     modes: &[RewindMode::Conversation],
                     first_turn_conversation: true,
@@ -494,22 +517,11 @@ impl ProviderKind {
                     restores_command_edits: false,
                 }),
                 manual_compaction: true,
-                goals: None,
-                per_turn_effort: false,
-                options_apply_live: false,
                 live_option_push: OptionIds::Only(&[EFFORT_OPTION_ID]),
-                // `get_state`'s `thinkingLevel` and `thinking_level_changed`
-                // (1.5.2).
                 confirmed_options: OptionIds::Only(&[EFFORT_OPTION_ID]),
-                background: None,
                 live_settings: true,
                 mcp_servers: true,
-                // pi declares a `direct` server's tools alone; its instructions
-                // reach only codemode's `describeNamespace()` (`docs/mcp.md`).
-                mcp_server_instructions: false,
-                native_computer_use: false,
                 launch_args: true,
-                option_descriptors: OptionDescriptors::Catalog,
                 home_path: true,
                 trust_project_extensions: true,
                 plugin_management: PluginManagement {
@@ -523,21 +535,12 @@ impl ProviderKind {
                     ..PluginManagement::NONE
                 },
                 instruction_channel: InstructionChannel::SessionAppend,
-                account_login: false,
-                session_transfer: false,
-                session_move: false,
-                relayed_history: false,
+                ..Caps::BASE
             },
             ProviderKind::OpenCode => Caps {
                 supports_steering: true,
                 supports_fork: true,
-                // `POST /api/session/{id}/fork {before}`.
                 fork_at: true,
-                // A revert restores the conversation, with or without the
-                // files its steps changed; there is no files-only revert. It
-                // stays staged until the next prompt or compaction commits it,
-                // and the files come back from snapshots of the whole
-                // worktree, whatever changed them.
                 rewind: Some(RewindControl {
                     modes: &[RewindMode::FilesAndConversation, RewindMode::Conversation],
                     first_turn_conversation: true,
@@ -547,16 +550,9 @@ impl ProviderKind {
                     restores_command_edits: true,
                 }),
                 manual_compaction: true,
-                goals: None,
                 per_turn_effort: true,
-                options_apply_live: false,
                 live_option_push: OptionIds::Only(&["agent"]),
-                // The session's and each step's `model.variant` and `agent`
-                // (2.2.7); the permission mode is the adapter's own answer to
-                // each `permission.asked`.
                 confirmed_options: OptionIds::Only(&[EFFORT_OPTION_ID, "agent", "permission_mode"]),
-                // A shell is stopped by `DELETE /api/shell/{id}`, a subagent by
-                // interrupting its session, one at a time (2.3.0).
                 background: Some(BackgroundControl {
                     stop: BackgroundStop::Each,
                     move_running: false,
@@ -564,11 +560,7 @@ impl ProviderKind {
                 live_settings: true,
                 mcp_servers: true,
                 mcp_server_instructions: true,
-                native_computer_use: false,
                 launch_args: true,
-                option_descriptors: OptionDescriptors::Catalog,
-                home_path: false,
-                trust_project_extensions: false,
                 plugin_management: PluginManagement {
                     actions: &[
                         PluginActionKind::Install,
@@ -580,33 +572,18 @@ impl ProviderKind {
                     ..PluginManagement::NONE
                 },
                 instruction_channel: InstructionChannel::SessionAppend,
-                account_login: false,
-                session_transfer: false,
-                // `POST /session/{id}/move` (2.2.6), which the model's own
-                // `session_move` tool also calls.
                 session_move: true,
-                relayed_history: false,
+                ..Caps::BASE
             },
             ProviderKind::Cursor => Caps {
-                supports_steering: false,
-                supports_fork: false,
-                fork_at: false,
-                rewind: None,
-                manual_compaction: false,
-                goals: None,
-                per_turn_effort: false,
                 options_apply_live: true,
                 live_option_push: OptionIds::All,
                 confirmed_options: OptionIds::AllBut(&["approvalMode"]),
-                background: None,
-                live_settings: false,
                 mcp_servers: true,
                 mcp_server_instructions: true,
-                native_computer_use: false,
                 launch_args: true,
                 option_descriptors: OptionDescriptors::Wire,
                 home_path: true,
-                trust_project_extensions: false,
                 plugin_management: PluginManagement {
                     unmanaged: Some(UnmanagedPlugins {
                         kind: UnmanagedPluginsKind::EditorOnly,
@@ -614,10 +591,7 @@ impl ProviderKind {
                     ..PluginManagement::NONE
                 },
                 instruction_channel: InstructionChannel::PerPromptUserBlock,
-                account_login: false,
-                session_transfer: false,
-                session_move: false,
-                relayed_history: false,
+                ..Caps::BASE
             },
             ProviderKind::Grok => Caps {
                 supports_steering: true,
@@ -635,26 +609,18 @@ impl ProviderKind {
                     preview: RewindPreviewKind::Conflicts,
                     restores_command_edits: false,
                 }),
-                manual_compaction: false,
-                goals: None,
-                per_turn_effort: false,
                 options_apply_live: true,
                 live_option_push: OptionIds::All,
-                // `--permission-mode` is a launch argument the agent does not
-                // report back.
                 confirmed_options: OptionIds::AllBut(&["permissionMode"]),
                 background: Some(BackgroundControl {
                     stop: BackgroundStop::None,
                     move_running: false,
                 }),
-                live_settings: false,
                 mcp_servers: true,
                 mcp_server_instructions: true,
-                native_computer_use: false,
                 launch_args: true,
                 option_descriptors: OptionDescriptors::Wire,
                 home_path: true,
-                trust_project_extensions: false,
                 plugin_management: PluginManagement {
                     actions: &[
                         PluginActionKind::Install,
@@ -663,23 +629,16 @@ impl ProviderKind {
                     ],
                     marketplaces: true,
                     scopes: &[PluginScope::User],
-                    source_install: false,
-                    unmanaged: None,
+                    ..PluginManagement::NONE
                 },
                 instruction_channel: InstructionChannel::PerPromptUserBlock,
-                account_login: false,
-                session_transfer: false,
-                session_move: false,
-                relayed_history: false,
+                ..Caps::BASE
             },
             ProviderKind::Antigravity => Caps {
                 supports_steering: true,
                 supports_fork: true,
                 fork_at: true,
                 rewind: Some(RELAYED_REWIND),
-                manual_compaction: false,
-                goals: None,
-                per_turn_effort: false,
                 options_apply_live: true,
                 live_option_push: OptionIds::All,
                 confirmed_options: OptionIds::All,
@@ -690,11 +649,8 @@ impl ProviderKind {
                 live_settings: true,
                 mcp_servers: true,
                 mcp_server_instructions: true,
-                native_computer_use: false,
                 launch_args: true,
                 option_descriptors: OptionDescriptors::Wire,
-                home_path: false,
-                trust_project_extensions: false,
                 plugin_management: PluginManagement {
                     actions: &[
                         PluginActionKind::Install,
@@ -702,16 +658,14 @@ impl ProviderKind {
                         PluginActionKind::Enable,
                         PluginActionKind::Disable,
                     ],
-                    marketplaces: false,
                     scopes: &[PluginScope::User],
                     source_install: true,
-                    unmanaged: None,
+                    ..PluginManagement::NONE
                 },
                 instruction_channel: InstructionChannel::SessionAppend,
                 account_login: true,
-                session_transfer: false,
-                session_move: false,
                 relayed_history: true,
+                ..Caps::BASE
             },
         }
     }

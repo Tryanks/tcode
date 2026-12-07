@@ -1,3 +1,4 @@
+use crate::JsonValueExt as _;
 use base64::Engine as _;
 use serde_json::Value;
 
@@ -65,7 +66,7 @@ enum Part {
 
 fn block_part(block: &Value) -> Part {
     let text = |key: &str| block.get(key).and_then(Value::as_str).map(str::to_owned);
-    let kind = block.get("type").and_then(Value::as_str);
+    let kind = block.str_at("type");
     let part = match kind {
         Some("text" | "input_text" | "inputText" | "output_text") => text("text").map(Part::Text),
         Some("input_image") => text("image_url")
@@ -83,8 +84,7 @@ fn block_part(block: &Value) -> Part {
                 .or_else(|| source.get("media_type"))
                 .and_then(Value::as_str);
             source
-                .get("data")
-                .and_then(Value::as_str)
+                .str_at("data")
                 .and_then(|data| image(declared, data))
                 .map(Part::Image)
         }

@@ -17,16 +17,14 @@ pub(crate) fn is_agent_tool(normalized: &str) -> bool {
 pub(crate) fn spawned_subagent(input: &Value) -> ItemContent {
     ItemContent::Subagent {
         agent_type: input
-            .get("subagent_type")
-            .and_then(Value::as_str)
+            .str_at("subagent_type")
             .unwrap_or("subagent")
             .to_owned(),
         description: subagent_description(input),
         status: ItemStatus::InProgress,
         summary: None,
         model: input
-            .get("model")
-            .and_then(Value::as_str)
+            .str_at("model")
             .filter(|model| !model.is_empty())
             .map(str::to_owned),
         effort: None,
@@ -35,14 +33,12 @@ pub(crate) fn spawned_subagent(input: &Value) -> ItemContent {
 
 pub(super) fn subagent_description(input: &Value) -> String {
     input
-        .get("description")
-        .and_then(Value::as_str)
+        .str_at("description")
         .filter(|text| !text.trim().is_empty())
         .map(str::to_owned)
         .unwrap_or_else(|| {
             input
-                .get("prompt")
-                .and_then(Value::as_str)
+                .str_at("prompt")
                 .map(|prompt| prompt.chars().take(200).collect())
                 .unwrap_or_default()
         })
@@ -57,11 +53,7 @@ pub(super) const EXIT_PLAN_MODE: &str = "ExitPlanMode";
 /// The plan `ExitPlanMode` presents, which Claude Code fills in from the plan
 /// file it wrote.
 pub(super) fn plan_markdown(input: &Value) -> String {
-    input
-        .get("plan")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
+    input.str_at("plan").unwrap_or_default().to_owned()
 }
 
 /// The Claude Code tools (2.1.322) whose approval has a category of its own;
@@ -76,17 +68,13 @@ pub(super) fn classify_claude_tool(name: &str) -> ClaudeRequestType {
 }
 
 pub(super) fn approval_detail(tool_name: &str, input: &Value) -> String {
-    if let Some(cmd) = input.get("command").and_then(Value::as_str) {
+    if let Some(cmd) = input.str_at("command") {
         let clipped: String = cmd.trim().chars().take(400).collect();
         return format!("{tool_name}: {clipped}");
     }
     if is_agent_tool(&tool_name.to_lowercase()) {
         let body = subagent_description(input);
-        return match input
-            .get("subagent_type")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-        {
+        return match input.str_at("subagent_type").filter(|s| !s.is_empty()) {
             Some(subtype) => format!("{subtype}: {body}"),
             None => body,
         };
@@ -104,7 +92,7 @@ pub(super) fn approval_detail(tool_name: &str, input: &Value) -> String {
 /// with the complete question text as `id` (falling back to `q-<index>`);
 /// options and empty labels are preserved (the Claude side does not filter).
 pub(super) fn parse_ask_user_questions(input: &Value) -> Vec<UserInputQuestion> {
-    let questions = match input.get("questions").and_then(Value::as_array) {
+    let questions = match input.array_at("questions") {
         Some(q) => q,
         None => return Vec::new(),
     };
@@ -112,33 +100,23 @@ pub(super) fn parse_ask_user_questions(input: &Value) -> Vec<UserInputQuestion> 
         .iter()
         .enumerate()
         .map(|(index, q)| {
-            let question_text = q.get("question").and_then(Value::as_str);
+            let question_text = q.str_at("question");
             let id = match question_text {
                 Some(t) if !t.is_empty() => t.to_owned(),
                 _ => format!("q-{index}"),
             };
             let header = q
-                .get("header")
-                .and_then(Value::as_str)
+                .str_at("header")
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("Question {}", index + 1));
             let question = question_text.unwrap_or("").to_owned();
             let options = q
-                .get("options")
-                .and_then(Value::as_array)
+                .array_at("options")
                 .map(|opts| {
                     opts.iter()
                         .map(|opt| UserInputOption {
-                            label: opt
-                                .get("label")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_owned(),
-                            description: opt
-                                .get("description")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_owned(),
+                            label: opt.str_at("label").unwrap_or("").to_owned(),
+                            description: opt.str_at("description").unwrap_or("").to_owned(),
                         })
                         .collect()
                 })
@@ -191,10 +169,7 @@ pub(super) enum ElicitationKind {
 pub(super) fn elicitation_questions(
     request: &Value,
 ) -> Option<(Vec<UserInputQuestion>, Vec<ElicitationField>)> {
-    if !matches!(
-        request.get("mode").and_then(Value::as_str),
-        None | Some("form")
-    ) {
+    if !matches!(request.str_at("mode"), None | Some("form")) {
         return None;
     }
     let properties = request
@@ -203,7 +178,7 @@ pub(super) fn elicitation_questions(
         .filter(|properties| !properties.is_empty())?;
     // `property_order` is the order the server listed them in, which the
     // parsed object no longer has.
-    let keys: Vec<&str> = match request.get("property_order").and_then(Value::as_array) {
+    let keys: Vec<&str> = match request.array_at("property_order") {
         Some(order) => order.iter().filter_map(Value::as_str).collect(),
         None => properties.keys().map(String::as_str).collect(),
     };
@@ -244,7 +219,7 @@ pub(super) fn elicitation_questions(
     for key in keys {
         let schema = properties.get(key)?;
         let mut prefill = None;
-        let kind = match schema.get("type").and_then(Value::as_str)? {
+        let kind = match schema.str_at("type")? {
             "string" if schema.get("enum").is_some() => {
                 ElicitationKind::Choice(named(&schema["enum"], &schema["enumNames"])?)
             }
@@ -370,7 +345,7 @@ pub(super) fn file_changes(name: &str, input: &Value) -> Vec<FileChange> {
 
     match name {
         "Write" => {
-            let content = input.get("content").and_then(Value::as_str).unwrap_or("");
+            let content = input.str_at("content").unwrap_or("");
             vec![FileChange {
                 path,
                 kind: FileChangeKind::Create,
@@ -384,14 +359,8 @@ pub(super) fn file_changes(name: &str, input: &Value) -> Vec<FileChange> {
             }]
         }
         "Edit" => {
-            let old = input
-                .get("old_string")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let new = input
-                .get("new_string")
-                .and_then(Value::as_str)
-                .unwrap_or("");
+            let old = input.str_at("old_string").unwrap_or("");
+            let new = input.str_at("new_string").unwrap_or("");
             let mut diff = String::new();
             for l in old.lines() {
                 diff.push('-');
@@ -472,16 +441,15 @@ pub(super) fn render_structured_patch(value: &Value) -> Option<String> {
     let hunks = value.as_array()?;
     let mut rendered = Vec::new();
     for hunk in hunks {
-        let old_start = hunk.get("oldStart").and_then(Value::as_u64)?;
-        let old_lines = hunk.get("oldLines").and_then(Value::as_u64)?;
-        let new_start = hunk.get("newStart").and_then(Value::as_u64)?;
-        let new_lines = hunk.get("newLines").and_then(Value::as_u64)?;
+        let old_start = hunk.u64_at("oldStart")?;
+        let old_lines = hunk.u64_at("oldLines")?;
+        let new_start = hunk.u64_at("newStart")?;
+        let new_lines = hunk.u64_at("newLines")?;
         rendered.push(format!(
             "@@ -{old_start},{old_lines} +{new_start},{new_lines} @@"
         ));
         rendered.extend(
-            hunk.get("lines")
-                .and_then(Value::as_array)?
+            hunk.array_at("lines")?
                 .iter()
                 .filter_map(Value::as_str)
                 .map(str::to_owned),
@@ -491,7 +459,7 @@ pub(super) fn render_structured_patch(value: &Value) -> Option<String> {
 }
 
 pub(super) fn result_status(msg: &Value) -> TurnStatus {
-    if msg.get("subtype").and_then(Value::as_str) == Some("success")
+    if msg.str_at("subtype") == Some("success")
         && msg.get("is_error").and_then(Value::as_bool) != Some(true)
     {
         TurnStatus::Completed
@@ -513,11 +481,9 @@ pub(super) fn map_usage(usage: &Value, model_usage: Option<&Value>) -> TokenUsag
         .sum::<u64>();
     let used_tokens = (used > 0).then_some(used);
 
-    let context_window = model_usage.and_then(Value::as_object).and_then(|m| {
-        m.values()
-            .filter_map(|v| v.get("contextWindow").and_then(Value::as_u64))
-            .max()
-    });
+    let context_window = model_usage
+        .and_then(Value::as_object)
+        .and_then(|m| m.values().filter_map(|v| v.u64_at("contextWindow")).max());
 
     TokenUsage {
         context_window,
@@ -567,19 +533,17 @@ pub(super) fn pushed_provider_commands(
     let mut pushed_skills = Vec::new();
     for command in pushed {
         let Some(name) = command
-            .get("name")
-            .and_then(Value::as_str)
+            .str_at("name")
             .map(str::trim)
             .filter(|name| !name.is_empty())
         else {
             continue;
         };
         let description = command
-            .get("description")
-            .and_then(Value::as_str)
+            .str_at("description")
             .filter(|description| !description.trim().is_empty())
             .map(str::to_owned);
-        let aliases = command.get("aliases").and_then(Value::as_array);
+        let aliases = command.array_at("aliases");
         let skill = skills.iter().find(|skill| {
             *skill == name
                 || aliases.is_some_and(|aliases| {
@@ -616,19 +580,18 @@ pub(super) fn is_todo_tool(name: &str) -> bool {
 }
 
 pub(super) fn extract_plan_steps_from_todo(input: &Value) -> Option<Vec<PlanStep>> {
-    let todos = input.get("todos").and_then(Value::as_array)?;
+    let todos = input.array_at("todos")?;
     let steps = todos
         .iter()
         .filter(|todo| todo.is_object())
         .map(|todo| {
             let step = todo
-                .get("content")
-                .and_then(Value::as_str)
+                .str_at("content")
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .unwrap_or("Task")
                 .to_owned();
-            let status = match todo.get("status").and_then(Value::as_str) {
+            let status = match todo.str_at("status") {
                 Some("completed") => PlanStepStatus::Completed,
                 Some("in_progress") => PlanStepStatus::InProgress,
                 _ => PlanStepStatus::Pending,

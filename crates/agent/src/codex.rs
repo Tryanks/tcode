@@ -1,6 +1,7 @@
 //! Codex provider: a small client for the newline-delimited JSON protocol used
 //! by `codex app-server`.
 
+use crate::JsonValueExt as _;
 use crate::{
     ApprovalPolicy, ApprovalReviewer, ForkPoint, LaterHistory, PermissionSandbox,
     PermissionSummary, RewindFailure, RewindFailureReason, RewindMode, Speed, approval_class,
@@ -98,11 +99,8 @@ fn effective_permission(result: &Value) -> String {
         .or_else(|| result.get("sandbox"))
         .and_then(|sandbox| sandbox.get("type"))
         .and_then(Value::as_str);
-    let policy = result.get("approvalPolicy").and_then(Value::as_str);
-    let reviewer = result
-        .get("approvalsReviewer")
-        .and_then(Value::as_str)
-        .unwrap_or("user");
+    let policy = result.str_at("approvalPolicy");
+    let reviewer = result.str_at("approvalsReviewer").unwrap_or("user");
     match (sandbox, policy, reviewer) {
         (Some("workspaceWrite"), Some("on-request"), "user") => "ask".into(),
         (Some("workspaceWrite"), Some("on-request"), "auto_review" | "guardian_subagent") => {
@@ -144,7 +142,7 @@ fn current_permission_option(effective: &str, settings: &Value) -> SelectOption 
         }
         _ => None,
     };
-    let reviewer = match settings.get("approvalsReviewer").and_then(Value::as_str) {
+    let reviewer = match settings.str_at("approvalsReviewer") {
         Some("auto_review" | "guardian_subagent") => Some(ApprovalReviewer::AutoReview),
         Some("user") | None => Some(ApprovalReviewer::User),
         _ => None,
@@ -180,7 +178,7 @@ fn permission_descriptor(
         unreachable!()
     };
     for profile in profiles {
-        let Some(id) = profile.get("id").and_then(Value::as_str) else {
+        let Some(id) = profile.str_at("id") else {
             continue;
         };
         if id.starts_with(':') {
@@ -203,8 +201,7 @@ fn permission_descriptor(
         options.push(SelectOption {
             label: id.into(),
             description: profile
-                .get("description")
-                .and_then(Value::as_str)
+                .str_at("description")
                 .filter(|description| !description.is_empty())
                 .map(str::to_owned),
             unavailable: (profile.get("allowed").and_then(Value::as_bool) == Some(false))
@@ -362,7 +359,7 @@ fn map_models(entries: &[Value], launch_env: &LaunchEnv) -> Vec<ModelSpec> {
     entries
         .iter()
         .filter_map(|model| {
-            let slug = model.get("model").and_then(Value::as_str);
+            let slug = model.str_at("model");
             map_model(model, slug.and_then(|slug| windows.get(slug)))
         })
         .collect()
@@ -395,12 +392,11 @@ async fn list_models_raw(
             &json!({ "id": id, "method": "model/list", "params": params }),
         )?;
         let response = wait_for_answer(lines, id, said).await?;
-        if let Some(data) = response.get("data").and_then(Value::as_array) {
+        if let Some(data) = response.array_at("data") {
             entries.extend(data.iter().cloned());
         }
         cursor = response
-            .get("nextCursor")
-            .and_then(Value::as_str)
+            .str_at("nextCursor")
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
         if cursor.is_none() {
@@ -417,13 +413,8 @@ fn map_model(model: &Value, windows: Option<&model_windows::ModelWindows>) -> Op
     {
         return None;
     }
-    let id = model.get("model").and_then(Value::as_str)?.to_owned();
-    let display_name = codex_display_name(
-        model
-            .get("displayName")
-            .and_then(Value::as_str)
-            .unwrap_or(&id),
-    );
+    let id = model.str_at("model")?.to_owned();
+    let display_name = codex_display_name(model.str_at("displayName").unwrap_or(&id));
     let is_default = model
         .get("isDefault")
         .and_then(Value::as_bool)
@@ -431,21 +422,14 @@ fn map_model(model: &Value, windows: Option<&model_windows::ModelWindows>) -> Op
 
     let mut options = Vec::new();
 
-    if let Some(efforts) = model
-        .get("supportedReasoningEfforts")
-        .and_then(Value::as_array)
-    {
+    if let Some(efforts) = model.array_at("supportedReasoningEfforts") {
         let select_options: Vec<SelectOption> = efforts
             .iter()
             .filter_map(|entry| {
-                let value = entry
-                    .get("reasoningEffort")
-                    .and_then(Value::as_str)?
-                    .to_owned();
+                let value = entry.str_at("reasoningEffort")?.to_owned();
                 let label = reasoning_effort_label(&value);
                 let description = entry
-                    .get("description")
-                    .and_then(Value::as_str)
+                    .str_at("description")
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned);
                 Some(SelectOption {
@@ -461,10 +445,7 @@ fn map_model(model: &Value, windows: Option<&model_windows::ModelWindows>) -> Op
             })
             .collect();
         if !select_options.is_empty() {
-            let default_value = model
-                .get("defaultReasoningEffort")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
+            let default_value = model.str_at("defaultReasoningEffort").map(str::to_owned);
             options.push(OptionDescriptor::Select {
                 role: crate::OptionRole::Effort,
                 apply: Default::default(),
@@ -482,8 +463,7 @@ fn map_model(model: &Value, windows: Option<&model_windows::ModelWindows>) -> Op
     let tiers = service_tiers(model);
     if !tiers.is_empty() {
         let default_value = model
-            .get("defaultServiceTier")
-            .and_then(Value::as_str)
+            .str_at("defaultServiceTier")
             .filter(|d| tiers.iter().any(|t| t.value == *d))
             .map(str::to_owned)
             .unwrap_or_else(|| "default".into());
@@ -563,21 +543,16 @@ fn context_window_descriptor(windows: Option<&model_windows::ModelWindows>) -> O
 }
 
 fn service_tiers(model: &Value) -> Vec<SelectOption> {
-    if let Some(tiers) = model.get("serviceTiers").and_then(Value::as_array)
+    if let Some(tiers) = model.array_at("serviceTiers")
         && !tiers.is_empty()
     {
         return tiers
             .iter()
             .filter_map(|tier| {
-                let value = tier.get("id").and_then(Value::as_str)?.to_owned();
-                let label = tier
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or(&value)
-                    .to_owned();
+                let value = tier.str_at("id")?.to_owned();
+                let label = tier.str_at("name").unwrap_or(&value).to_owned();
                 let description = tier
-                    .get("description")
-                    .and_then(Value::as_str)
+                    .str_at("description")
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned);
                 Some(SelectOption {
@@ -661,20 +636,19 @@ impl ModelEfforts {
         let mut efforts = Self::default();
         for entry in entries {
             let (Some(slug), Some(default)) = (
-                entry.get("model").and_then(Value::as_str),
-                entry.get("defaultReasoningEffort").and_then(Value::as_str),
+                entry.str_at("model"),
+                entry.str_at("defaultReasoningEffort"),
             ) else {
                 continue;
             };
             let supported = entry
-                .get("supportedReasoningEfforts")
-                .and_then(Value::as_array)
+                .array_at("supportedReasoningEfforts")
                 .into_iter()
                 .flatten()
-                .filter_map(|option| option.get("reasoningEffort").and_then(Value::as_str))
+                .filter_map(|option| option.str_at("reasoningEffort"))
                 .map(str::to_owned)
                 .collect();
-            if entry.get("isDefault").and_then(Value::as_bool) == Some(true) {
+            if entry.flag("isDefault") {
                 efforts.default_model = Some(slug.to_owned());
             }
             efforts
@@ -1129,7 +1103,7 @@ impl SessionActor for Actor {
                                 })
                                 .await;
                             if let (Some(thread_id), Some(turn_id)) = (
-                                params.get("threadId").and_then(Value::as_str),
+                                params.str_at("threadId"),
                                 params.pointer("/event/turn_id").and_then(Value::as_str),
                             ) {
                                 self.request(
@@ -1631,18 +1605,11 @@ async fn initialize_and_open_thread(
         })?
         .to_owned();
     let model = result
-        .get("model")
-        .and_then(Value::as_str)
+        .str_at("model")
         .ok_or_else(|| AgentError::Protocol(format!("{method} response omitted model: {result}")))?
         .to_owned();
-    let config_effort = result
-        .get("reasoningEffort")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let service_tier = result
-        .get("serviceTier")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let config_effort = result.str_at("reasoningEffort").map(str::to_owned);
+    let service_tier = result.str_at("serviceTier").map(str::to_owned);
     let effective_permission = effective_permission(&result);
     let unrevertable = (result.pointer("/thread/ephemeral") == Some(&json!(true))
         || result.pointer("/thread/historyMode") != Some(&json!("paginated")))
@@ -1754,7 +1721,7 @@ async fn request_permission_profiles(
             &json!({"id":id, "method":"permissionProfile/list", "params":{"cwd":cwd.to_string_lossy(), "cursor":cursor}}),
         )?;
         let result = wait_for_answer(lines, id, said).await?;
-        if let Some(entries) = result.get("data").and_then(Value::as_array) {
+        if let Some(entries) = result.array_at("data") {
             profiles.extend(entries.iter().cloned());
         }
         cursor = result.get("nextCursor").cloned().unwrap_or(Value::Null);
@@ -1786,15 +1753,15 @@ async fn request_codex_skills(
 fn parse_codex_skills(result: &Value) -> Vec<ProviderCommand> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
-    let Some(entries) = result.get("data").and_then(Value::as_array) else {
+    let Some(entries) = result.array_at("data") else {
         return out;
     };
     for entry in entries {
-        let Some(skills) = entry.get("skills").and_then(Value::as_array) else {
+        let Some(skills) = entry.array_at("skills") else {
             continue;
         };
         for skill in skills {
-            let Some(name) = skill.get("name").and_then(Value::as_str) else {
+            let Some(name) = skill.str_at("name") else {
                 continue;
             };
             let name = name.trim();
@@ -1802,8 +1769,7 @@ fn parse_codex_skills(result: &Value) -> Vec<ProviderCommand> {
                 continue;
             }
             let description = skill
-                .get("description")
-                .and_then(Value::as_str)
+                .str_at("description")
                 .map(str::to_owned)
                 .filter(|s| !s.is_empty());
             out.push(ProviderCommand {
@@ -1821,7 +1787,7 @@ fn parse_codex_skills(result: &Value) -> Vec<ProviderCommand> {
 /// message is missing. Losing any of it makes provider failures undiagnosable.
 /// Why `thread/revert` refused, from its JSON-RPC error.
 fn revert_failure_reason(error: &Value) -> RewindFailureReason {
-    let message = error.get("message").and_then(Value::as_str).unwrap_or("");
+    let message = error.str_at("message").unwrap_or("");
     if message.contains("ephemeral") || message.contains("paginated") {
         RewindFailureReason::Unsupported
     } else if message.contains("no rollout") {
@@ -1832,11 +1798,11 @@ fn revert_failure_reason(error: &Value) -> RewindFailureReason {
 }
 
 fn describe_rpc_error(error: &Value) -> String {
-    let Some(message) = error.get("message").and_then(Value::as_str) else {
+    let Some(message) = error.str_at("message") else {
         return error.to_string();
     };
     let mut out = message.to_owned();
-    if let Some(code) = error.get("code").and_then(Value::as_i64) {
+    if let Some(code) = error.i64_at("code") {
         out.push_str(&format!(" (code {code})"));
     }
     if let Some(data) = error.get("data").filter(|data| !data.is_null()) {
@@ -1866,9 +1832,7 @@ async fn wait_for_answer(
                 let value: Value = serde_json::from_str(&line).map_err(|err| {
                     AgentError::Protocol(format!("invalid JSON from codex: {err}: {line}"))
                 })?;
-                if value.get("id").and_then(Value::as_i64) != Some(id)
-                    || value.get("method").is_some()
-                {
+                if value.i64_at("id") != Some(id) || value.get("method").is_some() {
                     said.push(line);
                     continue;
                 }
@@ -1961,15 +1925,9 @@ impl Actor {
 
     async fn handle_auto_review(&mut self, params: &Value) {
         let review = params.get("review").unwrap_or(&Value::Null);
-        let status = review
-            .get("status")
-            .and_then(Value::as_str)
-            .unwrap_or("inProgress");
-        let rationale = review
-            .get("rationale")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let Some(id) = params.get("reviewId").and_then(Value::as_str) else {
+        let status = review.str_at("status").unwrap_or("inProgress");
+        let rationale = review.str_at("rationale").unwrap_or_default();
+        let Some(id) = params.str_at("reviewId") else {
             return;
         };
         let summary = auto_review_action_summary(params.get("action").unwrap_or(&Value::Null));
@@ -1979,10 +1937,7 @@ impl Actor {
         }
         let family = ToolFamily::Review {
             action: summary,
-            risk: review
-                .get("riskLevel")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            risk: review.str_at("riskLevel").map(str::to_owned),
         };
         let item_status = match status {
             "inProgress" => ItemStatus::InProgress,
@@ -2014,25 +1969,25 @@ impl Actor {
         let Some(event) = guardian_event(params) else {
             return;
         };
-        let Some(id) = event.get("id").and_then(Value::as_str) else {
+        let Some(id) = event.str_at("id") else {
             return;
         };
         let request_id = format!("guardian:{id}");
         if self.guardian_denials.contains_key(&request_id) {
             return;
         }
-        self.guardian_denials.insert(request_id.clone(), json!({
-            "threadId":params.get("threadId").and_then(Value::as_str).unwrap_or(&self.thread_id),
-            "event":event,
-        }));
+        self.guardian_denials.insert(
+            request_id.clone(),
+            json!({
+                "threadId":params.str_at("threadId").unwrap_or(&self.thread_id),
+                "event":event,
+            }),
+        );
         self.events
             .emit(AgentEvent::ApprovalRequested(ApprovalRequest {
                 id: request_id,
                 parent_item_id: None,
-                turn_id: params
-                    .get("turnId")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
+                turn_id: params.str_at("turnId").map(str::to_owned),
                 kind: ApprovalKind::ToolUse {
                     name: "Codex auto-review".into(),
                     input: params.get("action").cloned().unwrap_or(Value::Null),
@@ -2074,8 +2029,7 @@ impl Actor {
 
     async fn emit_thread_settings(&mut self, settings: &Value) {
         let model = settings
-            .get("model")
-            .and_then(Value::as_str)
+            .str_at("model")
             .map_or_else(|| self.model.clone(), str::to_owned);
         self.events
             .emit(AgentEvent::SessionModel {
@@ -2084,8 +2038,8 @@ impl Actor {
             .await;
         self.emit_model_settings(
             &model,
-            settings.get("effort").and_then(Value::as_str),
-            settings.get("serviceTier").and_then(Value::as_str),
+            settings.str_at("effort"),
+            settings.str_at("serviceTier"),
         )
         .await;
     }
@@ -2165,25 +2119,17 @@ impl Actor {
     async fn on_background_terminals(&mut self, result: &Value) {
         let now = crate::now_unix_millis();
         let tasks: Vec<crate::BackgroundTask> = result
-            .get("data")
-            .and_then(Value::as_array)
+            .array_at("data")
             .into_iter()
             .flatten()
             .filter_map(|terminal| {
-                let id = terminal.get("processId").and_then(Value::as_str)?;
+                let id = terminal.str_at("processId")?;
                 let known = self.background_terminals.iter().find(|task| task.id == id);
                 Some(crate::BackgroundTask {
                     id: id.to_owned(),
-                    name: terminal
-                        .get("command")
-                        .and_then(Value::as_str)
-                        .unwrap_or(id)
-                        .to_owned(),
+                    name: terminal.str_at("command").unwrap_or(id).to_owned(),
                     kind: crate::BackgroundKind::Command,
-                    item_id: terminal
-                        .get("itemId")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
+                    item_id: terminal.str_at("itemId").map(str::to_owned),
                     started_at: known.map_or(now, |known| known.started_at),
                     started_reported: false,
                 })
@@ -2339,10 +2285,10 @@ impl Actor {
         };
         if value.get("method").is_some() && value.get("id").is_some() {
             self.handle_server_request(&value).await;
-        } else if let Some(method) = value.get("method").and_then(Value::as_str) {
+        } else if let Some(method) = value.str_at("method") {
             self.handle_notification(method, value.get("params").unwrap_or(&Value::Null))
                 .await;
-        } else if let Some(id) = value.get("id").and_then(Value::as_i64) {
+        } else if let Some(id) = value.i64_at("id") {
             let pending = self.pending_requests.remove(&id);
             let reread_background_terminals =
                 matches!(pending, Some(PendingRequest::BackgroundTerminalStop { .. }));
@@ -2602,10 +2548,7 @@ impl Actor {
     }
 
     async fn on_terminal_interaction(&mut self, params: &Value) {
-        let (Some(item_id), Some(stdin)) = (
-            params.get("itemId").and_then(Value::as_str),
-            params.get("stdin").and_then(Value::as_str),
-        ) else {
+        let (Some(item_id), Some(stdin)) = (params.str_at("itemId"), params.str_at("stdin")) else {
             return;
         };
         let buffer = self.terminal_input.entry(item_id.to_owned()).or_default();
@@ -2628,10 +2571,7 @@ impl Actor {
     }
 
     async fn emit_delta(&self, params: &Value, kind: DeltaKind) {
-        if let (Some(item_id), Some(text)) = (
-            params.get("itemId").and_then(Value::as_str),
-            params.get("delta").and_then(Value::as_str),
-        ) {
+        if let (Some(item_id), Some(text)) = (params.str_at("itemId"), params.str_at("delta")) {
             self.events
                 .emit(AgentEvent::Delta {
                     item_id: item_id.into(),

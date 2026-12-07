@@ -23,6 +23,7 @@
 //! task owns the child: it reads stdout lines, receives [`SessionCommand`]s, and
 //! writes stream-json lines to stdin. Multiple turns run over one process.
 
+use crate::JsonValueExt as _;
 use crate::{
     ForkPoint, LaterHistory, RewindFailure, RewindFailureReason, RewindFile, RewindFiles,
     RewindIncomplete, RewindPreview, RewindPreviewResult,
@@ -207,7 +208,7 @@ fn plan_slugs(transcript: &Path) -> std::io::Result<Vec<String>> {
         let Ok(entry) = serde_json::from_slice::<Value>(line) else {
             continue;
         };
-        if let Some(slug) = entry.get("slug").and_then(Value::as_str)
+        if let Some(slug) = entry.str_at("slug")
             && !slugs.iter().any(|known| known == slug)
         {
             slugs.push(slug.to_owned());
@@ -409,19 +410,12 @@ pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     // Stderr drain: never protocol, but the tail is kept so an unexpected exit
     // can be reported in the CLI's own words (crash stacks land here).
     let stderr_tail = crate::process::StderrTail::default();
-    let stderr_task = smol::spawn({
-        let tail = stderr_tail.clone();
-        async move {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Some(Ok(line)) = lines.next().await {
-                if line.trim().is_empty() {
-                    continue;
-                }
-                log::warn!("claude[stderr]: {line}");
-                tail.push(line);
-            }
-        }
-    });
+    let stderr_task = smol::spawn(crate::process::StderrTail::drain_async(
+        Some(stderr_tail.clone()),
+        stderr,
+        "claude[stderr]",
+        true,
+    ));
 
     let session_config = SessionConfig {
         cwd: opts.cwd.clone(),
@@ -501,10 +495,9 @@ fn launch_args(
 const USAGE_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 fn usage_response(response: &Value) -> Result<Value, AgentError> {
-    if response.get("subtype").and_then(Value::as_str) == Some("error") {
+    if response.str_at("subtype") == Some("error") {
         let error = response
-            .get("error")
-            .and_then(Value::as_str)
+            .str_at("error")
             .map(str::to_owned)
             .unwrap_or_else(|| response.get("error").unwrap_or(response).to_string());
         return Err(AgentError::Provider(error));
@@ -569,13 +562,13 @@ pub async fn read_usage(
             let Ok(message) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
-            if message.get("type").and_then(Value::as_str) != Some("control_response") {
+            if message.str_at("type") != Some("control_response") {
                 continue;
             }
             let Some(response) = message.get("response") else {
                 continue;
             };
-            if response.get("request_id").and_then(Value::as_str) != Some("usage-1") {
+            if response.str_at("request_id") != Some("usage-1") {
                 continue;
             }
             return usage_response(response);
@@ -811,15 +804,14 @@ fn fork_anchor(
         .map_while(Result::ok)
         .filter(|line| line.contains(checkpoint_id))
         .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
-        .find(|entry| entry.get("uuid").and_then(Value::as_str) == Some(checkpoint_id))
+        .find(|entry| entry.str_at("uuid") == Some(checkpoint_id))
         .ok_or_else(|| {
             AgentError::Provider(format!(
                 "message {checkpoint_id} is not in Claude Code's transcript of {session_id}"
             ))
         })?;
     entry
-        .get("parentUuid")
-        .and_then(Value::as_str)
+        .str_at("parentUuid")
         .map(str::to_owned)
         .ok_or_else(|| {
             AgentError::Provider("Claude Code cannot fork before a session's first message".into())
@@ -1317,7 +1309,7 @@ async fn handle_command(
             };
             let msg = mapper.set_permission_mode_request_str(mode);
             if write_line(stdin, &msg).await.is_err() {
-                if let Some(request_id) = msg.get("request_id").and_then(Value::as_str) {
+                if let Some(request_id) = msg.str_at("request_id") {
                     mapper.pending_permission_modes.remove(request_id);
                 }
                 let _ = event_tx
@@ -1567,19 +1559,15 @@ async fn write_steering_message<W: AsyncWrite + Unpin>(
 fn rewind_files(result: &Value) -> RewindFiles {
     RewindFiles {
         files: result
-            .get("filesChanged")
-            .and_then(Value::as_array)
+            .array_at("filesChanged")
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
             .map(RewindFile::path)
             .collect(),
-        insertions: result.get("insertions").and_then(Value::as_u64),
-        deletions: result.get("deletions").and_then(Value::as_u64),
-        skipped_links: result
-            .get("skippedLinks")
-            .and_then(Value::as_u64)
-            .unwrap_or_default(),
+        insertions: result.u64_at("insertions"),
+        deletions: result.u64_at("deletions"),
+        skipped_links: result.u64_at("skippedLinks").unwrap_or_default(),
     }
 }
 
@@ -1766,11 +1754,7 @@ impl ToolItem {
                 ItemContent::PlanModeEntered { reason: None },
             )
         } else if is_command_tool(&name) {
-            let command = input
-                .get("command")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
+            let command = input.str_at("command").unwrap_or("").to_string();
             (
                 ToolItem::Command {
                     command: command.clone(),
@@ -2182,13 +2166,12 @@ impl Mapper {
             .pointer("/tool_use_result/resumedAgentId")
             .and_then(Value::as_str);
         let task_id = resumed.or_else(|| {
-            (msg.get("type").and_then(Value::as_str) == Some("system"))
-                .then(|| msg.get("task_id").and_then(Value::as_str))
+            (msg.str_at("type") == Some("system"))
+                .then(|| msg.str_at("task_id"))
                 .flatten()
         });
         let session_id = msg
-            .get("session_id")
-            .and_then(Value::as_str)
+            .str_at("session_id")
             .filter(|id| !id.is_empty())
             .or(self.session_id.as_deref())
             .unwrap_or_default()
@@ -2226,11 +2209,7 @@ impl Mapper {
     }
 
     pub(crate) fn on_message(&mut self, msg: Value) -> Vec<AgentEvent> {
-        if let Some(parent_id) = msg
-            .get("parent_tool_use_id")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-        {
+        if let Some(parent_id) = msg.str_at("parent_tool_use_id").filter(|id| !id.is_empty()) {
             let mut events = match crate::subagent_tail::model_and_effort(&msg) {
                 Some((model, effort)) => self.note_subagent_model(parent_id, model, effort),
                 None => Vec::new(),
@@ -2243,7 +2222,7 @@ impl Mapper {
             events.extend(self.fold_child_events(child));
             return events;
         }
-        match msg.get("type").and_then(Value::as_str) {
+        match msg.str_at("type") {
             Some("system") => self.on_system(&msg),
             Some("stream_event") => {
                 let mut events = self.synthesized_turn_started();
@@ -2313,7 +2292,7 @@ impl Mapper {
     fn on_rate_limit_event(&mut self, msg: &Value) -> Vec<AgentEvent> {
         let info = msg.get("rate_limit_info");
         self.limit_resets_at = info
-            .filter(|info| info.get("status").and_then(Value::as_str) == Some("rejected"))
+            .filter(|info| info.str_at("status") == Some("rejected"))
             .and_then(|info| info.get("resetsAt"))
             .and_then(Value::as_u64);
         Vec::new()
@@ -2330,13 +2309,11 @@ impl Mapper {
     }
 
     fn on_system(&mut self, msg: &Value) -> Vec<AgentEvent> {
-        if msg.get("subtype").and_then(Value::as_str) == Some("status")
-            && msg.get("status").and_then(Value::as_str) == Some("requesting")
-        {
+        if msg.str_at("subtype") == Some("status") && msg.str_at("status") == Some("requesting") {
             self.saw_requesting = true;
             return self.accept_pending_steers();
         }
-        match msg.get("subtype").and_then(Value::as_str) {
+        match msg.str_at("subtype") {
             Some("init") => {}
             // Claude compacted its context window (verified shape:
             // `{type:"system", subtype:"compact_boundary", compact_metadata:{…}}`).
@@ -2369,7 +2346,7 @@ impl Mapper {
                         .and_then(Value::as_u64),
                 })];
             }
-            Some("status") if msg.get("status").and_then(Value::as_str) == Some("compacting") => {
+            Some("status") if msg.str_at("status") == Some("compacting") => {
                 self.latest_usage.freshness = crate::ContextFreshness::Compacting;
                 return vec![AgentEvent::ContextCompacted(crate::Compaction {
                     in_progress: true,
@@ -2383,8 +2360,7 @@ impl Mapper {
             Some("task_notification") => return self.on_task_notification(msg),
             Some("background_tasks_changed") => return self.on_background_tasks_changed(msg),
             Some("session_state_changed")
-                if msg.get("state").and_then(Value::as_str) == Some("idle")
-                    && self.background_drain_withheld =>
+                if msg.str_at("state") == Some("idle") && self.background_drain_withheld =>
             {
                 self.background_drain_withheld = false;
                 return vec![AgentEvent::BackgroundTasksChanged { count: 0 }];
@@ -2392,7 +2368,7 @@ impl Mapper {
             // `{status: null, permissionMode}` on every change of the mode,
             // the model's own included (2.1.322).
             Some("status") => {
-                let Some(mode) = msg.get("permissionMode").and_then(Value::as_str) else {
+                let Some(mode) = msg.str_at("permissionMode") else {
                     log::debug!("claude: ignoring system/status {:?}", msg.get("status"));
                     return Vec::new();
                 };
@@ -2418,7 +2394,7 @@ impl Mapper {
                 return Vec::new();
             }
         }
-        if let Some(mode) = msg.get("permissionMode").and_then(Value::as_str) {
+        if let Some(mode) = msg.str_at("permissionMode") {
             if mode == "auto" {
                 self.auto_unavailable = None;
             } else if self.session_id.is_none() && self.applied_permission_mode == "auto" {
@@ -2433,8 +2409,7 @@ impl Mapper {
         // Claude carries from turn to turn and does not restore on resume:
         // that is not the session moving.
         let moved = msg
-            .get("cwd")
-            .and_then(Value::as_str)
+            .str_at("cwd")
             .filter(|cwd| {
                 self.worktrees
                     .iter()
@@ -2445,23 +2420,19 @@ impl Mapper {
         if self.session_id.is_some() {
             let mut events = vec![self.permission_options()];
             events.extend(
-                msg.get("model")
-                    .and_then(Value::as_str)
+                msg.str_at("model")
                     .and_then(|model| self.observe_model(model)),
             );
             events.extend(fast_mode);
             events.extend(moved);
             return events;
         }
-        let session_id = match msg.get("session_id").and_then(Value::as_str) {
+        let session_id = match msg.str_at("session_id") {
             Some(id) => id.to_string(),
             None => return fast_mode.into_iter().collect(),
         };
         self.session_id = Some(session_id.clone());
-        let model = msg
-            .get("model")
-            .and_then(Value::as_str)
-            .map(|model| self.tcode_model(model));
+        let model = msg.str_at("model").map(|model| self.tcode_model(model));
         self.reported_model.clone_from(&model);
         let mut events = vec![
             AgentEvent::SessionStarted {
@@ -2492,16 +2463,13 @@ impl Mapper {
     /// a refusal, after the model failed, or where the account may not use
     /// it. `content` is its own account of why.
     fn on_model_fallback(&mut self, msg: &Value) -> Vec<AgentEvent> {
-        let Some(actual) = msg.get("fallback_model").and_then(Value::as_str) else {
+        let Some(actual) = msg.str_at("fallback_model") else {
             log::debug!("claude: ignoring a model fallback that names no model");
             return Vec::new();
         };
         let mut events =
             self.observe_served_model(&json!({ "model": actual }), msg.get("original_model"));
-        let said = msg
-            .get("content")
-            .and_then(Value::as_str)
-            .filter(|said| !said.trim().is_empty());
+        let said = msg.str_at("content").filter(|said| !said.trim().is_empty());
         for event in &mut events {
             if let AgentEvent::ServedModel { reason, .. } = event {
                 *reason = said.map(str::to_owned);
@@ -2513,7 +2481,7 @@ impl Mapper {
     /// The command list Claude Code pushes whole when it changes inside a
     /// session, as when the agent's work in a subdirectory discovers skills.
     fn on_commands_changed(&mut self, msg: &Value) -> Vec<AgentEvent> {
-        let Some(pushed) = msg.get("commands").and_then(Value::as_array) else {
+        let Some(pushed) = msg.array_at("commands") else {
             log::debug!("claude: ignoring commands_changed without a command list");
             return Vec::new();
         };
@@ -2530,7 +2498,7 @@ impl Mapper {
     }
 
     fn on_result(&mut self, msg: &Value) -> Vec<AgentEvent> {
-        if let Some(id) = msg.get("uuid").and_then(Value::as_str)
+        if let Some(id) = msg.str_at("uuid")
             && !self.result_ids.insert(id.to_owned())
         {
             return Vec::new();
@@ -2540,7 +2508,7 @@ impl Mapper {
         // background work this way before it takes up the message just sent.
         if self.current_turn_id.is_some()
             && msg.pointer("/origin/kind").and_then(Value::as_str) == Some("task-notification")
-            && msg.get("num_turns").and_then(Value::as_u64) == Some(0)
+            && msg.u64_at("num_turns") == Some(0)
         {
             self.background_drain_withheld = false;
             return vec![AgentEvent::BackgroundTasksChanged {
@@ -2548,7 +2516,7 @@ impl Mapper {
             }];
         }
         self.awaiting_turn_checkpoint = false;
-        let mut events = self.observe_stop_reason(msg.get("stop_reason").and_then(Value::as_str));
+        let mut events = self.observe_stop_reason(msg.str_at("stop_reason"));
         events.extend(self.observe_fast_mode(msg.get("fast_mode_state")));
         let turn_id = self
             .current_turn_id
@@ -2585,8 +2553,7 @@ impl Mapper {
                         .iter()
                         .find(|(key, value)| {
                             key.split('[').next() == Some(model)
-                                || value.get("canonicalModel").and_then(Value::as_str)
-                                    == Some(model)
+                                || value.str_at("canonicalModel") == Some(model)
                         })?
                         .1
                         .get("contextWindow")?
@@ -2609,21 +2576,17 @@ impl Mapper {
             usage.turn_processed_tokens = processed;
             usage.total_processed_tokens = None;
             usage.cost_usd = msg.get("total_cost_usd").and_then(Value::as_f64);
-            usage.duration_ms = msg.get("duration_ms").and_then(Value::as_u64);
+            usage.duration_ms = msg.u64_at("duration_ms");
             self.latest_usage = usage;
             usage
         });
         if status == TurnStatus::Failed {
             let detail = msg
-                .get("result")
-                .and_then(Value::as_str)
+                .str_at("result")
                 .filter(|text| !text.trim().is_empty())
                 .map(str::to_owned)
                 .unwrap_or_else(|| msg.to_string());
-            let subtype = msg
-                .get("subtype")
-                .and_then(Value::as_str)
-                .unwrap_or("error");
+            let subtype = msg.str_at("subtype").unwrap_or("error");
             events.push(AgentEvent::Error {
                 message: format!("claude turn failed ({subtype}): {detail}"),
                 fatal: false,
@@ -2673,8 +2636,7 @@ fn notice(text: Option<&Value>) -> Vec<AgentEvent> {
 /// no text of its own on this stream.
 fn writes_lost_notice(msg: &Value) -> AgentEvent {
     let lost = msg
-        .get("lost")
-        .and_then(Value::as_array)
+        .array_at("lost")
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
@@ -2686,8 +2648,7 @@ fn writes_lost_notice(msg: &Value) -> AgentEvent {
         .collect::<Vec<_>>()
         .join(" and ");
     let code = msg
-        .get("error_code")
-        .and_then(Value::as_str)
+        .str_at("error_code")
         .map(|code| format!(" ({code})"))
         .unwrap_or_default();
     AgentEvent::Warning {
@@ -2702,11 +2663,7 @@ fn writes_lost_notice(msg: &Value) -> AgentEvent {
 /// `max_retries` times.
 fn api_retry_notice(msg: &Value) -> AgentEvent {
     let count = |key| msg.get(key).and_then(Value::as_u64);
-    let mut cause = msg
-        .get("error")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown")
-        .to_owned();
+    let mut cause = msg.str_at("error").unwrap_or("unknown").to_owned();
     if let Some(status) = count("error_status") {
         cause.push_str(&format!(", HTTP {status}"));
     }
@@ -2751,12 +2708,12 @@ fn tool_family(
                 return (None, output);
             };
             let file = structured
-                .filter(|result| result.get("type").and_then(Value::as_str) == Some("text"))
+                .filter(|result| result.str_at("type") == Some("text"))
                 .and_then(|result| result.get("file"));
             if let Some(file) = file
-                && let Some(content) = file.get("content").and_then(Value::as_str)
+                && let Some(content) = file.str_at("content")
             {
-                let first_line = file.get("startLine").and_then(Value::as_u64);
+                let first_line = file.u64_at("startLine");
                 // An empty read's result is only Claude Code's warning that
                 // the file is empty or shorter than the offset.
                 if content.is_empty() {
@@ -2807,8 +2764,7 @@ fn tool_family(
                 match text("output_mode").unwrap_or("files_with_matches") {
                     "files_with_matches" => filenames(result),
                     "content" => result
-                        .get("content")
-                        .and_then(Value::as_str)
+                        .str_at("content")
                         .map(|content| grep_lines(content, path.as_deref())),
                     _ => None,
                 }
@@ -2853,11 +2809,7 @@ fn tool_family(
                             .flatten()
                             .filter_map(|link| {
                                 Some(WebLink {
-                                    title: link
-                                        .get("title")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or_default()
-                                        .to_owned(),
+                                    title: link.str_at("title").unwrap_or_default().to_owned(),
                                     url: link.get("url")?.as_str()?.to_owned(),
                                 })
                             })
@@ -2897,7 +2849,7 @@ fn tool_family(
         // labels joined with ", " (a record written before 2.1.3xx joined
         // them holds the list).
         "AskUserQuestion" => {
-            let Some(asked) = input.get("questions").and_then(Value::as_array) else {
+            let Some(asked) = input.array_at("questions") else {
                 return (None, output);
             };
             let answers = structured.and_then(|result| result.get("answers"));
@@ -2907,16 +2859,14 @@ fn tool_family(
                     .filter_map(|question| {
                         let text = question.get("question")?.as_str()?;
                         let options: Vec<UserInputOption> = question
-                            .get("options")
-                            .and_then(Value::as_array)
+                            .array_at("options")
                             .into_iter()
                             .flatten()
                             .filter_map(|option| {
                                 Some(UserInputOption {
                                     label: option.get("label")?.as_str()?.to_owned(),
                                     description: option
-                                        .get("description")
-                                        .and_then(Value::as_str)
+                                        .str_at("description")
                                         .unwrap_or_default()
                                         .to_owned(),
                                 })
@@ -3058,10 +3008,9 @@ fn handback_summary(
     }
     let report = report?;
     let text = report
-        .get("text")
-        .and_then(Value::as_str)
+        .str_at("text")
         .filter(|text| !text.trim().is_empty())?;
-    Some(match report.get("warning").and_then(Value::as_str) {
+    Some(match report.str_at("warning") {
         Some(warning) => format!("{warning}\n\n{text}"),
         None => text.to_owned(),
     })

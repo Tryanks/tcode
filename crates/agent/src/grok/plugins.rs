@@ -10,7 +10,10 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 
-use crate::plugin_command::grok::{op_args, operand};
+use crate::plugin_command::{
+    cli::{self, CliOutput, args},
+    grok::{op_args, operand},
+};
 use crate::{
     AgentError, CommandAcceptance, MarketplaceAction, PluginAction, PluginContext,
     PluginInstallation, PluginListing, PluginOp, PluginOpOutcome, PluginScope, PluginSource,
@@ -26,8 +29,8 @@ pub(crate) async fn list(context: &PluginContext) -> Result<PluginListing, Agent
         run_cli(context, &args(&["plugin", "marketplace", "list", "--json"])),
     )
     .await;
-    let plugins = parse_listed(&succeeded(plugins?)?)?;
-    let marketplaces = parse_marketplaces(&succeeded(marketplaces?)?)?;
+    let plugins = parse_listed(&plugins?.into_stdout()?)?;
+    let marketplaces = parse_marketplaces(&marketplaces?.into_stdout()?)?;
     let mut listing = listing(plugins, marketplaces);
 
     let installed: Vec<(usize, String)> = listing
@@ -47,7 +50,7 @@ pub(crate) async fn list(context: &PluginContext) -> Result<PluginListing, Agent
                     let details = match operand(&name) {
                         Ok(name) => run_cli(&context, &["plugin".into(), "details".into(), name])
                             .await
-                            .and_then(succeeded),
+                            .and_then(CliOutput::into_stdout),
                         Err(error) => Err(error),
                     };
                     (index, details)
@@ -80,83 +83,28 @@ pub(crate) async fn run(
                 InstallStep::Finished(outcome) => Ok(outcome),
                 InstallStep::Trust => {
                     argv.push("--trust".into());
-                    message_outcome(run_cli(context, &argv).await?)
+                    run_cli(context, &argv).await?.into_done_outcome()
                 }
             }
         }
         PluginOp::Update { .. } => {
-            let stdout = succeeded(run_cli(context, &argv).await?)?;
+            let stdout = run_cli(context, &argv).await?.into_stdout()?;
             Ok(update_outcome(&stdout))
         }
-        _ => message_outcome(run_cli(context, &argv).await?),
+        _ => run_cli(context, &argv).await?.into_done_outcome(),
     }
 }
 
-fn args(parts: &[&str]) -> Vec<String> {
-    parts.iter().map(|part| (*part).to_string()).collect()
-}
-
+#[cfg(test)]
 fn management_command(
     context: &PluginContext,
     args: &[String],
 ) -> Result<std::process::Command, AgentError> {
-    let binary = crate::resolve_binary(context.binary_path.as_deref(), "grok")?;
-    let mut command = crate::process::command(binary);
-    command.args(args).current_dir(&context.cwd);
-    for (key, value) in context.launch_env.pairs(ProviderKind::Grok) {
-        command.env(key, value);
-    }
-    Ok(command)
-}
-
-struct CliOutput {
-    success: bool,
-    status: String,
-    stdout: String,
-    stderr: String,
+    cli::command(ProviderKind::Grok, "grok", context, args, &[])
 }
 
 async fn run_cli(context: &PluginContext, args: &[String]) -> Result<CliOutput, AgentError> {
-    let display = format!("grok {}", args.join(" "));
-    // The command runs until it ends or the user stops it, which drops this
-    // and stops the command.
-    let output = crate::process::tree_output(management_command(context, args)?)
-        .await
-        .map_err(|error| AgentError::Spawn(format!("spawning `{display}`: {error}")))?;
-    Ok(CliOutput {
-        success: output.status.success(),
-        status: output.status.to_string(),
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    })
-}
-
-fn succeeded(output: CliOutput) -> Result<String, AgentError> {
-    if output.success {
-        Ok(output.stdout)
-    } else {
-        Err(failure(&output))
-    }
-}
-
-fn failure(output: &CliOutput) -> AgentError {
-    let message = [output.stderr.trim(), output.stdout.trim()]
-        .into_iter()
-        .find(|text| !text.is_empty())
-        .map_or_else(|| output.status.clone(), str::to_string);
-    AgentError::Provider(message)
-}
-
-fn message_outcome(output: CliOutput) -> Result<PluginOpOutcome, AgentError> {
-    let stdout = succeeded(output)?;
-    let message = stdout.trim();
-    Ok(PluginOpOutcome::Done {
-        diagnostics: if message.is_empty() {
-            Vec::new()
-        } else {
-            vec![("message".into(), message.to_string())]
-        },
-    })
+    cli::run(ProviderKind::Grok, "grok", context, args, &[]).await
 }
 
 enum InstallStep {
@@ -168,14 +116,14 @@ enum InstallStep {
 
 fn install_step(untrusted: CliOutput, accepted: Option<&str>) -> Result<InstallStep, AgentError> {
     if untrusted.success {
-        return message_outcome(untrusted).map(InstallStep::Finished);
+        return untrusted.into_done_outcome().map(InstallStep::Finished);
     }
     match trust_challenge(&untrusted.stderr) {
         Some(challenge) if accepted == Some(challenge.sha256.as_str()) => Ok(InstallStep::Trust),
         Some(challenge) => Ok(InstallStep::Finished(PluginOpOutcome::AcceptCommand(
             challenge,
         ))),
-        None => Err(failure(&untrusted)),
+        None => Err(AgentError::Provider(untrusted.message())),
     }
 }
 

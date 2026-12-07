@@ -2,21 +2,12 @@ use super::*;
 
 impl Actor {
     pub(super) async fn handle_server_request(&mut self, value: &Value) {
-        let method = value
-            .get("method")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let method = value.str_at("method").unwrap_or_default();
         let id = value.get("id").cloned().unwrap_or(Value::Null);
         let key = request_id_string(&id);
         let params = value.get("params").unwrap_or(&Value::Null);
-        let turn_id = params
-            .get("turnId")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let item_id = params
-            .get("itemId")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let turn_id = params.str_at("turnId").map(str::to_owned);
+        let item_id = params.str_at("itemId").unwrap_or_default();
 
         if method == "item/tool/requestUserInput" {
             let questions = parse_codex_user_input(params);
@@ -40,7 +31,7 @@ impl Actor {
         let kind = match method {
             "item/commandExecution/requestApproval" => ApprovalKind::ExecCommand {
                 command: shell_script(&string_field(params, "command")),
-                cwd: params.get("cwd").and_then(Value::as_str).map(str::to_owned),
+                cwd: params.str_at("cwd").map(str::to_owned),
                 description: None,
             },
             "item/fileChange/requestApproval" => ApprovalKind::FileChange {
@@ -57,8 +48,7 @@ impl Actor {
                 name: "request_permissions".into(),
                 input: params.get("permissions").cloned().unwrap_or(Value::Null),
                 detail: params
-                    .get("reason")
-                    .and_then(Value::as_str)
+                    .str_at("reason")
                     .unwrap_or("Grant requested permissions")
                     .into(),
             },
@@ -94,7 +84,7 @@ impl Actor {
                 parent_item_id: None,
                 turn_id,
                 reason: (!matches!(kind, ApprovalKind::ToolUse { .. }))
-                    .then(|| params.get("reason").and_then(Value::as_str))
+                    .then(|| params.str_at("reason"))
                     .flatten()
                     .map(str::to_owned),
                 blocked_path: None,
@@ -111,14 +101,10 @@ impl Actor {
         params: &Value,
     ) {
         let server_name = params
-            .get("serverName")
-            .and_then(Value::as_str)
+            .str_at("serverName")
             .filter(|name| !name.is_empty())
             .unwrap_or("MCP");
-        let mode = params
-            .get("mode")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown");
+        let mode = params.str_at("mode").unwrap_or("unknown");
 
         if mode == "form"
             && params
@@ -179,21 +165,14 @@ impl Actor {
                 .emit(AgentEvent::ApprovalRequested(ApprovalRequest {
                     id: request_id,
                     parent_item_id: None,
-                    turn_id: params
-                        .get("turnId")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
+                    turn_id: params.str_at("turnId").map(str::to_owned),
                     kind: ApprovalKind::ToolUse {
                         name: server_name.into(),
                         input: params
                             .pointer("/_meta/tool_params")
                             .cloned()
                             .unwrap_or(Value::Null),
-                        detail: params
-                            .get("message")
-                            .and_then(Value::as_str)
-                            .unwrap_or("MCP approval")
-                            .into(),
+                        detail: params.str_at("message").unwrap_or("MCP approval").into(),
                     },
                     reason: None,
                     blocked_path: None,

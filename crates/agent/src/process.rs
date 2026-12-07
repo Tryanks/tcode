@@ -677,6 +677,32 @@ impl StderrTail {
         Ok(())
     }
 
+    pub(crate) async fn drain_async<R: smol::io::AsyncRead + Unpin>(
+        tail: Option<Self>,
+        reader: R,
+        prefix: &str,
+        warn: bool,
+    ) {
+        use smol::{
+            io::{AsyncBufReadExt as _, BufReader as AsyncBufReader},
+            stream::StreamExt as _,
+        };
+        let mut lines = AsyncBufReader::new(reader).lines();
+        while let Some(Ok(line)) = lines.next().await {
+            if let Some(tail) = &tail {
+                if warn && line.trim().is_empty() {
+                    continue;
+                }
+                if warn {
+                    log::warn!("{prefix}: {line}");
+                } else {
+                    log::debug!("{prefix}: {line}");
+                }
+                tail.push(line);
+            }
+        }
+    }
+
     pub(crate) fn push(&self, line: String) {
         let mut lines = self.lines.lock().unwrap();
         if lines.len() == STDERR_TAIL_LINES {

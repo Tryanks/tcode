@@ -5,7 +5,10 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
-use crate::plugin_command::antigravity::op_args;
+use crate::plugin_command::{
+    antigravity::op_args,
+    cli::{self, args},
+};
 use crate::{
     AgentError, DeclaredComponents, PluginAction, PluginContext, PluginInstallation, PluginListing,
     PluginOp, PluginOpOutcome, PluginScope, PluginSource, PluginSourceKind, ProviderKind,
@@ -13,10 +16,16 @@ use crate::{
 };
 
 pub(crate) async fn list(context: &PluginContext) -> Result<PluginListing, AgentError> {
-    let output = run_cli(context, &args(&["plugin", "list", "--json"])).await?;
-    let stdout = succeeded(output)?;
-    let listed = parse_listed(&stdout)?;
-    Ok(listing(listed))
+    let stdout = cli::run(
+        ProviderKind::Antigravity,
+        "agy",
+        context,
+        &args(&["plugin", "list", "--json"]),
+        &[],
+    )
+    .await?
+    .into_stdout()?;
+    Ok(listing(parse_listed(&stdout)?))
 }
 
 pub(crate) async fn run(
@@ -24,64 +33,9 @@ pub(crate) async fn run(
     op: &PluginOp,
 ) -> Result<PluginOpOutcome, AgentError> {
     let argv = op_args(op)?;
-    let stdout = succeeded(run_cli(context, &argv).await?)?;
-    let message = stdout.trim();
-    Ok(PluginOpOutcome::Done {
-        diagnostics: if message.is_empty() {
-            Vec::new()
-        } else {
-            vec![("message".into(), message.to_string())]
-        },
-    })
-}
-
-fn args(parts: &[&str]) -> Vec<String> {
-    parts.iter().map(|part| (*part).to_string()).collect()
-}
-
-fn management_command(
-    context: &PluginContext,
-    args: &[String],
-) -> Result<std::process::Command, AgentError> {
-    let binary = crate::resolve_binary(context.binary_path.as_deref(), "agy")?;
-    let mut command = crate::process::command(binary);
-    command.args(args).current_dir(&context.cwd);
-    for (key, value) in context.launch_env.pairs(ProviderKind::Antigravity) {
-        command.env(key, value);
-    }
-    Ok(command)
-}
-
-struct CliOutput {
-    success: bool,
-    status: String,
-    stdout: String,
-    stderr: String,
-}
-
-async fn run_cli(context: &PluginContext, args: &[String]) -> Result<CliOutput, AgentError> {
-    let display = format!("agy {}", args.join(" "));
-    let output = crate::process::tree_output(management_command(context, args)?)
-        .await
-        .map_err(|error| AgentError::Spawn(format!("spawning `{display}`: {error}")))?;
-    Ok(CliOutput {
-        success: output.status.success(),
-        status: output.status.to_string(),
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    })
-}
-
-fn succeeded(output: CliOutput) -> Result<String, AgentError> {
-    if output.success {
-        Ok(output.stdout)
-    } else {
-        let message = [output.stderr.trim(), output.stdout.trim()]
-            .into_iter()
-            .find(|text| !text.is_empty())
-            .map_or_else(|| output.status.clone(), str::to_string);
-        Err(AgentError::Provider(message))
-    }
+    cli::run(ProviderKind::Antigravity, "agy", context, &argv, &[])
+        .await?
+        .into_done_outcome()
 }
 
 /// One row of `agy plugin list --json` (documented in `docs/plugins.md`,

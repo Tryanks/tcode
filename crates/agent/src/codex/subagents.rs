@@ -2,10 +2,10 @@ use super::*;
 
 impl Actor {
     pub(super) async fn handle_subagent_activity(&mut self, activity: &Value) {
-        let Some(activity_id) = activity.get("id").and_then(Value::as_str) else {
+        let Some(activity_id) = activity.str_at("id") else {
             return;
         };
-        let Some(thread_id) = activity.get("agentThreadId").and_then(Value::as_str) else {
+        let Some(thread_id) = activity.str_at("agentThreadId") else {
             return;
         };
         // Codex 0.154 also reports the root thread's own activity (`agentPath`
@@ -14,10 +14,7 @@ impl Actor {
         if thread_id == self.thread_id {
             return;
         }
-        let kind = activity
-            .get("kind")
-            .and_then(Value::as_str)
-            .unwrap_or("started");
+        let kind = activity.str_at("kind").unwrap_or("started");
         let dedupe_key = format!("{activity_id}\0{thread_id}\0{kind}");
         if !self.seen_subagent_activities.insert(dedupe_key) {
             return;
@@ -33,10 +30,7 @@ impl Actor {
                 .or_insert_with(|| format!("codex-subagent:{thread_id}"))
                 .clone()
         };
-        let path = activity
-            .get("agentPath")
-            .and_then(Value::as_str)
-            .unwrap_or("subagent");
+        let path = activity.str_at("agentPath").unwrap_or("subagent");
         let spawn_input = self
             .items
             .get(&parent_id)
@@ -49,8 +43,7 @@ impl Actor {
             .map(|input| {
                 (
                     input
-                        .get("agent_type")
-                        .and_then(Value::as_str)
+                        .str_at("agent_type")
                         .unwrap_or_else(|| path.rsplit('/').next().unwrap_or("subagent"))
                         .to_owned(),
                     input
@@ -133,14 +126,8 @@ impl Actor {
         let Some(subagent) = self.subagents.get_mut(parent_id) else {
             return;
         };
-        subagent.model = thread
-            .get("model")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        subagent.effort = thread
-            .get("reasoningEffort")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        subagent.model = thread.str_at("model").map(str::to_owned);
+        subagent.effort = thread.str_at("reasoningEffort").map(str::to_owned);
         let Some(parent) = self.items.get_mut(parent_id) else {
             return;
         };
@@ -199,10 +186,10 @@ impl Actor {
     }
 
     pub(super) async fn request_async_questions(&mut self, item: &Value) {
-        if item.get("type").and_then(Value::as_str) != Some("agentMessage") {
+        if item.str_at("type") != Some("agentMessage") {
             return;
         }
-        let Some(message_id) = item.get("id").and_then(Value::as_str) else {
+        let Some(message_id) = item.str_at("id") else {
             return;
         };
         let questions = parse_codex_async_questions(message_id, item);

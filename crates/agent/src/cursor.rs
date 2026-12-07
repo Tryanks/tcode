@@ -10,6 +10,7 @@ mod updates;
 #[cfg(test)]
 mod tests;
 
+use crate::JsonValueExt as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -135,19 +136,14 @@ pub async fn list_models(
 
 fn catalog(listed: &Value) -> Vec<ModelSpec> {
     listed
-        .get("models")
-        .and_then(Value::as_array)
+        .array_at("models")
         .into_iter()
         .flatten()
         .filter_map(|model| {
             let id = model.get("value")?.as_str()?;
             Some(ModelSpec {
                 id: id.to_string(),
-                display_name: model
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or(id)
-                    .to_string(),
+                display_name: model.str_at("name").unwrap_or(id).to_string(),
                 is_default: false,
                 options: Vec::new(),
             })
@@ -207,8 +203,7 @@ impl Cursor {
     /// `merge` updates them by id.
     fn update_todos(&self, params: &Value) -> Vec<PlanStep> {
         let incoming: Vec<Todo> = params
-            .get("todos")
-            .and_then(Value::as_array)
+            .array_at("todos")
             .into_iter()
             .flatten()
             .filter_map(Todo::parse)
@@ -482,15 +477,10 @@ struct Question {
 impl Questions {
     fn parse(params: &Value) -> Result<Self, agent_client_protocol::Error> {
         let questions = params
-            .get("questions")
-            .and_then(Value::as_array)
+            .array_at("questions")
             .ok_or_else(agent_client_protocol::Error::invalid_params)?;
         Ok(Self {
-            title: params
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
+            title: params.str_at("title").unwrap_or_default().to_string(),
             questions: questions
                 .iter()
                 .filter_map(|question| {
@@ -498,8 +488,7 @@ impl Questions {
                         id: question.get("id")?.as_str()?.to_string(),
                         prompt: question.get("prompt")?.as_str()?.to_string(),
                         options: question
-                            .get("options")
-                            .and_then(Value::as_array)
+                            .array_at("options")
                             .into_iter()
                             .flatten()
                             .filter_map(|option| {
@@ -591,11 +580,7 @@ impl Todo {
         Some(Self {
             id: todo.get("id")?.as_str()?.to_string(),
             content: todo.get("content")?.as_str()?.to_string(),
-            status: todo
-                .get("status")
-                .and_then(Value::as_str)
-                .unwrap_or("pending")
-                .to_string(),
+            status: todo.str_at("status").unwrap_or("pending").to_string(),
         })
     }
 

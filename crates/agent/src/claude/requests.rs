@@ -147,7 +147,7 @@ impl Mapper {
     pub(super) fn move_to_background_request(&mut self, item_id: String) -> Value {
         let message =
             self.control_request(json!({ "subtype": "background_tasks", "tool_use_id": item_id }));
-        if let Some(request_id) = message.get("request_id").and_then(Value::as_str) {
+        if let Some(request_id) = message.str_at("request_id") {
             let task_announced = self.task_tools.values().any(|call| *call == item_id);
             self.pending_background_moves.insert(
                 request_id.to_owned(),
@@ -238,7 +238,7 @@ impl Mapper {
         let Some(mut pending) = self.pending_settings.take() else {
             return Vec::new();
         };
-        if response.get("subtype").and_then(Value::as_str) != Some("success") {
+        if response.str_at("subtype") != Some("success") {
             log::warn!("claude: live settings change refused: {response}");
             return vec![AgentEvent::SettingsApplied { applied: false }];
         }
@@ -282,7 +282,7 @@ impl Mapper {
         let Some(window) = response
             .pointer("/response/maxTokens")
             .and_then(Value::as_u64)
-            .filter(|_| response.get("subtype").and_then(Value::as_str) == Some("success"))
+            .filter(|_| response.str_at("subtype") == Some("success"))
         else {
             log::debug!("claude: get_context_usage gave no window: {response}");
             return Vec::new();
@@ -298,7 +298,7 @@ impl Mapper {
     pub(super) fn on_settings_read(&mut self, response: &Value) -> Vec<AgentEvent> {
         let applied = response
             .pointer("/response/applied")
-            .filter(|_| response.get("subtype").and_then(Value::as_str) == Some("success"));
+            .filter(|_| response.str_at("subtype") == Some("success"));
         if applied.is_none() {
             log::warn!("claude: get_settings was not answered: {response}");
         }
@@ -342,10 +342,10 @@ impl Mapper {
     /// is one the manifest's `effortMap` launches with no level, so that what
     /// Claude applied is not it.
     pub(super) fn tcode_effort(&self, applied: &Value) -> Value {
-        let Some(effort) = applied.get("effort").and_then(Value::as_str) else {
+        let Some(effort) = applied.str_at("effort") else {
             return Value::Null;
         };
-        let ultracode = applied.get("ultracode").and_then(Value::as_bool) == Some(true);
+        let ultracode = applied.flag("ultracode");
         let catalog = crate::claude_manifest::current();
         let Some(entry) = self
             .applied_settings
@@ -496,7 +496,7 @@ impl Mapper {
                 text("mcp_server_name"),
                 text("message")
             );
-            if let Some(url) = request.get("url").and_then(Value::as_str) {
+            if let Some(url) = request.str_at("url") {
                 message.push_str(&format!(" ({url})"));
             }
             return vec![AgentEvent::Warning { message }];

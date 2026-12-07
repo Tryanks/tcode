@@ -13,7 +13,7 @@ impl Actor {
             self.on_server_request_resolved(params).await;
             return;
         }
-        let thread_id = params.get("threadId").and_then(Value::as_str);
+        let thread_id = params.str_at("threadId");
         let is_child = thread_id.is_some_and(|id| id != self.thread_id);
         if let Some(activity) = find_subagent_activity(params) {
             self.handle_subagent_activity(activity).await;
@@ -22,10 +22,7 @@ impl Actor {
         if is_child {
             if matches!(method, "item/started" | "item/updated" | "item/completed")
                 && let Some(value) = params.get("item")
-                && !matches!(
-                    value.get("type").and_then(Value::as_str),
-                    Some("contextCompaction")
-                )
+                && !matches!(value.str_at("type"), Some("contextCompaction"))
                 && let Some(mut item) = lifecycle_item(method, value)
             {
                 self.capture_read_image(&mut item).await;
@@ -85,12 +82,8 @@ impl Actor {
                 self.background_terminal_read =
                     Some(self.clock.now() + BACKGROUND_TERMINAL_TURN_END_READ);
                 let turn = params.get("turn").unwrap_or(&Value::Null);
-                let id = turn
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
-                let status = match turn.get("status").and_then(Value::as_str) {
+                let id = turn.str_at("id").unwrap_or_default().to_owned();
+                let status = match turn.str_at("status") {
                     Some("interrupted") => TurnStatus::Interrupted,
                     Some("failed") => TurnStatus::Failed,
                     _ => TurnStatus::Completed,
@@ -153,7 +146,7 @@ impl Actor {
                 }
                 let mut usage = self.usage_by_turn.remove(&id);
                 if let Some(usage) = usage.as_mut() {
-                    usage.duration_ms = turn.get("durationMs").and_then(Value::as_u64);
+                    usage.duration_ms = turn.u64_at("durationMs");
                 }
                 let checkpoint =
                     (!id.is_empty() && !self.continuations.remove(&id)).then(|| id.clone());
@@ -175,10 +168,7 @@ impl Actor {
             }
             "turn/diff/updated" => {
                 let turn_id = notification_turn_id(params, &self.active_turn).unwrap_or_default();
-                let diff = params
-                    .get("diff")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
+                let diff = params.str_at("diff").unwrap_or_default();
                 let read = file_changes_from_unified_diff(diff);
                 // What Tcode could not read as a file's section reaches the
                 // user as Codex wrote it, and the snapshot no longer claims
@@ -300,14 +290,12 @@ impl Actor {
             "turn/plan/updated" => {
                 let turn_id = notification_turn_id(params, &self.active_turn);
                 let explanation = params
-                    .get("explanation")
-                    .and_then(Value::as_str)
+                    .str_at("explanation")
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned);
                 let steps = params
-                    .get("plan")
-                    .and_then(Value::as_array)
+                    .array_at("plan")
                     .map(|steps| steps.iter().filter_map(map_plan_step).collect())
                     .unwrap_or_default();
                 self.events
@@ -332,7 +320,7 @@ impl Actor {
             }
             "thread/tokenUsage/updated" => {
                 if let Some(usage) = map_usage(params.get("tokenUsage").unwrap_or(&Value::Null)) {
-                    if let Some(turn_id) = params.get("turnId").and_then(Value::as_str) {
+                    if let Some(turn_id) = params.str_at("turnId") {
                         self.usage_by_turn.insert(turn_id.into(), usage);
                     }
                     self.events.emit(AgentEvent::TokenUsage(usage)).await;
@@ -366,7 +354,7 @@ impl Actor {
             }
             "guardianWarning" => {}
             "warning" => {
-                if let Some(message) = params.get("message").and_then(Value::as_str)
+                if let Some(message) = params.str_at("message")
                     && !self.config_warnings.contains(message)
                 {
                     self.events
@@ -377,7 +365,7 @@ impl Actor {
                 }
             }
             "configWarning" | "deprecationNotice" => {
-                if let Some(summary) = params.get("summary").and_then(Value::as_str) {
+                if let Some(summary) = params.str_at("summary") {
                     if method == "configWarning" {
                         self.config_warnings.insert(summary.to_owned());
                     }
@@ -389,8 +377,8 @@ impl Actor {
                 }
             }
             "mcpServer/startupStatus/updated" => {
-                if params.get("status").and_then(Value::as_str) == Some("failed")
-                    && let Some(error) = params.get("error").and_then(Value::as_str)
+                if params.str_at("status") == Some("failed")
+                    && let Some(error) = params.str_at("error")
                 {
                     self.events
                         .emit(AgentEvent::Warning {

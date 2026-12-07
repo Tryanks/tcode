@@ -16,12 +16,14 @@
 //! only add versions and update states when they have them.
 
 use std::path::{Path, PathBuf};
-use std::process::Output;
 
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::plugin_command::{opencode, pi};
+use crate::plugin_command::{
+    cli::{self, CliOutput},
+    opencode, pi,
+};
 use crate::{
     AgentError, PluginAction, PluginContext, PluginInstallation, PluginListing, PluginOp,
     PluginOpOutcome, PluginScope, PluginSource, PluginSourceKind, ProviderKind,
@@ -34,40 +36,9 @@ async fn run_cli(
     context: &PluginContext,
     args: &[String],
 ) -> Result<String, AgentError> {
-    cli_stdout(cli_output(provider, default, context, args).await?)
-}
-
-async fn cli_output(
-    provider: ProviderKind,
-    default: &str,
-    context: &PluginContext,
-    args: &[String],
-) -> Result<Output, AgentError> {
-    let display = format!("{default} {}", args.join(" "));
-    let binary = crate::resolve_binary(context.binary_path.as_deref(), default)?;
-    let mut command = crate::process::command(binary);
-    command.args(args).current_dir(&context.cwd);
-    for (key, value) in context.launch_env.pairs(provider) {
-        command.env(key, value);
-    }
-    // The command runs until it ends or the user stops it, which drops this
-    // and stops the command.
-    crate::process::tree_output(command)
-        .await
-        .map_err(|error| AgentError::Spawn(format!("spawning `{display}`: {error}")))
-}
-
-fn cli_stdout(output: Output) -> Result<String, AgentError> {
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    if output.status.success() {
-        return Ok(stdout);
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let message = [stderr.trim(), stdout.trim()]
-        .into_iter()
-        .find(|text| !text.is_empty())
-        .map_or_else(|| output.status.to_string(), str::to_string);
-    Err(AgentError::Provider(message))
+    cli::run(provider, default, context, args, &[])
+        .await?
+        .into_stdout()
 }
 
 fn source_kind(source: &str) -> PluginSourceKind {
@@ -393,20 +364,17 @@ fn parse_opencode_check(stdout: &str) -> Listed<'_, (String, String)> {
     listed
 }
 
-/// `opencode plugin check` prints its report and then exits 1 when any
-/// plugin's check failed; a command that fails outright prints nothing to
-/// stdout.
-fn opencode_check_report(output: Output) -> Result<String, AgentError> {
+fn opencode_check_report(output: CliOutput) -> Result<String, AgentError> {
     if output.stdout.is_empty() {
-        return cli_stdout(output);
+        return output.into_stdout();
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(output.stdout)
 }
 
 pub(crate) async fn list_opencode(context: &PluginContext) -> Result<PluginListing, AgentError> {
     let run = |args: &'static [&'static str]| {
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
-        async move { cli_output(ProviderKind::OpenCode, "opencode", context, &args).await }
+        async move { cli::run(ProviderKind::OpenCode, "opencode", context, &args, &[]).await }
     };
     let configured = configured_plugins(&opencode_global_config(context).await?);
     if configured.is_empty() {
@@ -421,7 +389,7 @@ pub(crate) async fn list_opencode(context: &PluginContext) -> Result<PluginListi
     let (loaded, checked) =
         smol::future::zip(run(&["plugin", "list"]), run(&["plugin", "check"])).await;
     let mut errors = Vec::new();
-    let loaded = match loaded.and_then(cli_stdout) {
+    let loaded = match loaded.and_then(CliOutput::into_stdout) {
         Ok(out) => parse_opencode_list(&out).rows("opencode plugin list", &mut errors),
         Err(error) => {
             errors.push(format!("opencode plugin list: {error}"));
@@ -610,13 +578,10 @@ mod tests {
         );
     }
 
-    fn exited(code: i32, stdout: &str, stderr: &str) -> Output {
-        #[cfg(unix)]
-        let status = std::os::unix::process::ExitStatusExt::from_raw(code << 8);
-        #[cfg(windows)]
-        let status = std::os::windows::process::ExitStatusExt::from_raw(code as u32);
-        Output {
-            status,
+    fn exited(code: i32, stdout: &str, stderr: &str) -> CliOutput {
+        CliOutput {
+            success: code == 0,
+            status: format!("exit status: {code}"),
             stdout: stdout.into(),
             stderr: stderr.into(),
         }

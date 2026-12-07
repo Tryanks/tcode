@@ -2,26 +2,22 @@ use super::*;
 
 impl Mapper {
     pub(super) fn on_task_started(&mut self, msg: &Value) -> Vec<AgentEvent> {
-        let Some(tool_use_id) = msg.get("tool_use_id").and_then(Value::as_str) else {
+        let Some(tool_use_id) = msg.str_at("tool_use_id") else {
             return Vec::new();
         };
         let mut parent_id = tool_use_id.to_owned();
-        if let Some(task_id) = msg.get("task_id").and_then(Value::as_str) {
+        if let Some(task_id) = msg.str_at("task_id") {
             parent_id = self
                 .task_tools
                 .entry(task_id.to_owned())
                 .or_insert(parent_id)
                 .clone();
-            if msg.get("task_type").and_then(Value::as_str) != Some("local_bash") {
+            if msg.str_at("task_type") != Some("local_bash") {
                 self.tailed.insert(parent_id.clone());
                 self.tail_requests.push(TailRequest::Start {
                     parent_id: parent_id.clone(),
                     task_id: task_id.to_owned(),
-                    session_id: msg
-                        .get("session_id")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
+                    session_id: msg.str_at("session_id").unwrap_or_default().to_owned(),
                 });
             }
         }
@@ -36,10 +32,9 @@ impl Mapper {
         // may reach us later or never, so the call is known from this event
         // and is the subagent's from the start.
         let spawner = msg
-            .get("parent_task_id")
-            .and_then(Value::as_str)
+            .str_at("parent_task_id")
             .and_then(|task_id| self.task_tools.get(task_id))
-            .filter(|_| msg.get("task_type").and_then(Value::as_str) == Some("local_agent"))
+            .filter(|_| msg.str_at("task_type") == Some("local_agent"))
             .cloned();
         if let Some(spawner) = &spawner {
             match self.tool_items.get_mut(&parent_id) {
@@ -58,8 +53,7 @@ impl Mapper {
         }
         let mut events = self.update_subagent(&parent_id, ItemStatus::InProgress, None);
         if let Some((from, to)) = msg
-            .get("task_id")
-            .and_then(Value::as_str)
+            .str_at("task_id")
             .and_then(|task_id| self.subagent_worktrees.remove(task_id))
         {
             events.push(AgentEvent::SessionMoved {
@@ -70,7 +64,7 @@ impl Mapper {
         }
         // The launch acknowledgement that returns the call is only in the
         // subagent's transcript, which both feeds replay; this comes once.
-        if spawner.is_some() && msg.get("is_backgrounded").and_then(Value::as_bool) == Some(true) {
+        if spawner.is_some() && msg.flag("is_backgrounded") {
             events.push(AgentEvent::ItemBackgrounded {
                 item_id: parent_id,
                 parent_item_id: spawner,
@@ -83,21 +77,16 @@ impl Mapper {
     pub(super) fn on_background_tasks_changed(&mut self, msg: &Value) -> Vec<AgentEvent> {
         let now = crate::now_unix_millis();
         let current = msg
-            .get("tasks")
-            .and_then(Value::as_array)
+            .array_at("tasks")
             .into_iter()
             .flatten()
             .filter_map(|task| {
-                let id = task.get("task_id").and_then(Value::as_str)?;
+                let id = task.str_at("task_id")?;
                 let known = self.background_tasks.iter().find(|known| known.id == id);
                 Some(crate::BackgroundTask {
                     id: id.to_owned(),
-                    name: task
-                        .get("description")
-                        .and_then(Value::as_str)
-                        .unwrap_or(id)
-                        .to_owned(),
-                    kind: match task.get("task_type").and_then(Value::as_str) {
+                    name: task.str_at("description").unwrap_or(id).to_owned(),
+                    kind: match task.str_at("task_type") {
                         Some("local_bash") => crate::BackgroundKind::Command,
                         Some("local_agent" | "remote_agent" | "in_process_teammate") => {
                             crate::BackgroundKind::Agent
@@ -136,7 +125,7 @@ impl Mapper {
     }
 
     pub(super) fn on_task_updated(&mut self, msg: &Value) -> Vec<AgentEvent> {
-        let Some(task_id) = msg.get("task_id").and_then(Value::as_str) else {
+        let Some(task_id) = msg.str_at("task_id") else {
             return Vec::new();
         };
         let Some(tool_use_id) = self.task_tools.get(task_id).cloned() else {
@@ -155,18 +144,11 @@ impl Mapper {
     }
 
     pub(super) fn on_task_notification(&mut self, msg: &Value) -> Vec<AgentEvent> {
-        let task_id = msg
-            .get("task_id")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        let task_id = msg.str_at("task_id").map(str::to_owned);
         let tool_use_id = task_id
             .as_ref()
             .and_then(|task_id| self.task_tools.get(task_id).cloned())
-            .or_else(|| {
-                msg.get("tool_use_id")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            });
+            .or_else(|| msg.str_at("tool_use_id").map(str::to_owned));
         let Some(tool_use_id) = tool_use_id else {
             return Vec::new();
         };
@@ -175,11 +157,7 @@ impl Mapper {
         // that follows this notification publish zero before the follow-up
         // turn (see `on_background_tasks_changed`).
         // Claude Code sends "" for a task with no output file.
-        if let Some(path) = msg
-            .get("output_file")
-            .and_then(Value::as_str)
-            .filter(|path| !path.is_empty())
-        {
+        if let Some(path) = msg.str_at("output_file").filter(|path| !path.is_empty()) {
             self.tail_requests.push(TailRequest::PreferPath {
                 parent_id: tool_use_id.clone(),
                 path: PathBuf::from(path),
@@ -188,7 +166,7 @@ impl Mapper {
         self.tail_requests.push(TailRequest::Stop {
             parent_id: tool_use_id.clone(),
         });
-        let status = match msg.get("status").and_then(Value::as_str) {
+        let status = match msg.str_at("status") {
             Some("completed") => ItemStatus::Completed,
             Some("stopped") => ItemStatus::Interrupted,
             _ => ItemStatus::Failed,
@@ -196,9 +174,7 @@ impl Mapper {
         let summary = handback_summary(
             msg.get("handback"),
             msg.get("handback_report"),
-            msg.get("summary")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            msg.str_at("summary").map(str::to_owned),
         );
         if matches!(
             self.tool_items.get(&tool_use_id),

@@ -6,7 +6,7 @@ impl Mapper {
             Some(e) => e,
             None => return Vec::new(),
         };
-        match event.get("type").and_then(Value::as_str) {
+        match event.str_at("type") {
             Some("message_start") => {
                 self.current_message_id = event
                     .get("message")
@@ -16,7 +16,7 @@ impl Mapper {
                 let message = &event["message"];
                 let mut events = self.observe_served_model(message, None);
                 events.extend(self.observe_request_usage(
-                    message.get("id").and_then(Value::as_str),
+                    message.str_at("id"),
                     message.get("usage"),
                     true,
                 ));
@@ -30,7 +30,7 @@ impl Mapper {
                 if event.pointer("/content_block/type").and_then(Value::as_str)
                     == Some("thinking") =>
             {
-                let index = event.get("index").and_then(Value::as_u64).unwrap_or(0);
+                let index = event.u64_at("index").unwrap_or(0);
                 vec![AgentEvent::ItemStarted(ThreadItem {
                     id: self.block_item_id(index),
                     parent_item_id: None,
@@ -40,22 +40,16 @@ impl Mapper {
                 })]
             }
             Some("content_block_delta") => {
-                let index = event.get("index").and_then(Value::as_u64).unwrap_or(0);
+                let index = event.u64_at("index").unwrap_or(0);
                 let delta = match event.get("delta") {
                     Some(d) => d,
                     None => return Vec::new(),
                 };
-                let (kind, text) = match delta.get("type").and_then(Value::as_str) {
-                    Some("text_delta") => (
-                        DeltaKind::AssistantText,
-                        delta.get("text").and_then(Value::as_str),
-                    ),
+                let (kind, text) = match delta.str_at("type") {
+                    Some("text_delta") => (DeltaKind::AssistantText, delta.str_at("text")),
                     Some("thinking_delta") => (
                         DeltaKind::ReasoningText,
-                        delta
-                            .get("thinking")
-                            .and_then(Value::as_str)
-                            .or_else(|| delta.get("text").and_then(Value::as_str)),
+                        delta.str_at("thinking").or_else(|| delta.str_at("text")),
                     ),
                     _ => return Vec::new(),
                 };
@@ -162,8 +156,7 @@ impl Mapper {
         from: Option<&Value>,
     ) -> Vec<AgentEvent> {
         let Some(model) = message
-            .get("model")
-            .and_then(Value::as_str)
+            .str_at("model")
             .filter(|model| !model.is_empty() && *model != "<synthetic>")
         else {
             return Vec::new();
@@ -184,23 +177,15 @@ impl Mapper {
             Some(m) => m,
             None => return Vec::new(),
         };
-        let mut out = self.observe_request_usage(
-            message.get("id").and_then(Value::as_str),
-            message.get("usage"),
-            false,
-        );
-        let msg_id = message
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or("msg")
-            .to_string();
+        let mut out = self.observe_request_usage(message.str_at("id"), message.get("usage"), false);
+        let msg_id = message.str_at("id").unwrap_or("msg").to_string();
         let state = self.assistant_messages.entry(msg_id.clone()).or_default();
-        let model = message.get("model").and_then(Value::as_str);
+        let model = message.str_at("model");
         let model_changed = state.model.as_deref() != model;
         if model_changed {
             state.model = model.map(str::to_owned);
         }
-        let content = message.get("content").and_then(Value::as_array);
+        let content = message.array_at("content");
         let first_index = state.blocks_seen;
         state.blocks_seen += content.map_or(0, Vec::len);
         // Split assistant blocks retain the message_start model even after a
@@ -208,22 +193,21 @@ impl Mapper {
         if model_changed {
             out.extend(self.observe_served_model(message, None));
         }
-        out.extend(self.observe_stop_reason(message.get("stop_reason").and_then(Value::as_str)));
+        out.extend(self.observe_stop_reason(message.str_at("stop_reason")));
         let Some(content) = content else { return out };
         // Thinking blocks the server tagged as narration carry its summary of
         // the prose the model wrote to the user between tool calls; Claude Code
         // shows them as messages, not as reasoning.
         let narration: Vec<u64> = msg
-            .get("narration_block_indexes")
-            .and_then(Value::as_array)
+            .array_at("narration_block_indexes")
             .map(|indexes| indexes.iter().filter_map(Value::as_u64).collect())
             .unwrap_or_default();
 
         for (offset, block) in content.iter().enumerate() {
             let index = first_index + offset;
-            match block.get("type").and_then(Value::as_str) {
+            match block.str_at("type") {
                 Some("text") => {
-                    let text = block.get("text").and_then(Value::as_str).unwrap_or("");
+                    let text = block.str_at("text").unwrap_or("");
                     out.push(AgentEvent::ItemCompleted(ThreadItem {
                         id: format!("{msg_id}:{index}"),
                         parent_item_id: None,
@@ -235,9 +219,8 @@ impl Mapper {
                 }
                 Some("thinking") => {
                     let text = block
-                        .get("thinking")
-                        .and_then(Value::as_str)
-                        .or_else(|| block.get("text").and_then(Value::as_str))
+                        .str_at("thinking")
+                        .or_else(|| block.str_at("text"))
                         .unwrap_or("");
                     let content = if text.trim().is_empty() {
                         None
@@ -290,15 +273,11 @@ impl Mapper {
     }
 
     pub(super) fn on_tool_use(&mut self, block: &Value) -> Vec<AgentEvent> {
-        let tool_use_id = match block.get("id").and_then(Value::as_str) {
+        let tool_use_id = match block.str_at("id") {
             Some(id) => id.to_string(),
             None => return Vec::new(),
         };
-        let name = block
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
+        let name = block.str_at("name").unwrap_or("").to_string();
         let input = block.get("input").cloned().unwrap_or_else(|| json!({}));
 
         if is_todo_tool(&name) {
@@ -337,9 +316,9 @@ impl Mapper {
         let has_tool_result = content.is_some_and(|content| {
             content
                 .iter()
-                .any(|block| block.get("type").and_then(Value::as_str) == Some("tool_result"))
+                .any(|block| block.str_at("type") == Some("tool_result"))
         });
-        if let Some(uuid) = msg.get("uuid").and_then(Value::as_str)
+        if let Some(uuid) = msg.str_at("uuid")
             && let Some(request_id) = self.steer_uuids.remove(uuid)
         {
             out.push(AgentEvent::SteerCheckpoint {
@@ -348,10 +327,8 @@ impl Mapper {
             });
         } else if self.awaiting_turn_checkpoint
             && !has_tool_result
-            && let (Some(turn_id), Some(checkpoint_id)) = (
-                self.current_turn_id.clone(),
-                msg.get("uuid").and_then(Value::as_str),
-            )
+            && let (Some(turn_id), Some(checkpoint_id)) =
+                (self.current_turn_id.clone(), msg.str_at("uuid"))
         {
             self.awaiting_turn_checkpoint = false;
             out.push(AgentEvent::TurnCheckpoint {
@@ -360,10 +337,10 @@ impl Mapper {
             });
         }
         for block in content.into_iter().flatten() {
-            if block.get("type").and_then(Value::as_str) != Some("tool_result") {
+            if block.str_at("type") != Some("tool_result") {
                 continue;
             }
-            let tool_use_id = match block.get("tool_use_id").and_then(Value::as_str) {
+            let tool_use_id = match block.str_at("tool_use_id") {
                 Some(id) => id.to_string(),
                 None => continue,
             };

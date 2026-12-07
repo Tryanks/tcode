@@ -5,6 +5,7 @@
 //! marketplaces and the plugins installed from them are found only through
 //! `cwds`, and `spawn_server` gives the server no working directory of its own.
 
+use crate::JsonValueExt as _;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin};
@@ -155,8 +156,7 @@ impl Server {
                 continue;
             }
             let Some(slot) = value
-                .get("id")
-                .and_then(Value::as_i64)
+                .i64_at("id")
                 .and_then(|id| usize::try_from(id - first).ok())
                 .and_then(|index| replies.get_mut(index))
                 .filter(|slot| slot.is_none())
@@ -489,7 +489,7 @@ fn entry(
     skills: &Value,
     hooks: &Value,
 ) -> ProviderPluginEntry {
-    let kind = match plugin.source.get("type").and_then(Value::as_str) {
+    let kind = match plugin.source.str_at("type") {
         Some("git") => PluginSourceKind::Git,
         Some("npm") => PluginSourceKind::Npm,
         _ => marketplace_kind,
@@ -555,8 +555,7 @@ fn entry(
 
 fn listed<'a>(reply: &'a Value, field: &'a str) -> impl Iterator<Item = &'a Value> {
     reply
-        .get("data")
-        .and_then(Value::as_array)
+        .array_at("data")
         .into_iter()
         .flatten()
         .filter_map(move |cwd| cwd.get(field).and_then(Value::as_array))
@@ -564,7 +563,7 @@ fn listed<'a>(reply: &'a Value, field: &'a str) -> impl Iterator<Item = &'a Valu
 }
 
 fn of_plugin<'a>(item: &'a Value, id: &str) -> Option<&'a Value> {
-    (item.get("pluginId").and_then(Value::as_str) == Some(id)).then_some(item)
+    (item.str_at("pluginId") == Some(id)).then_some(item)
 }
 
 /// Codex runs a plugin hook only once it is reviewed natively; `untrusted`
@@ -572,11 +571,8 @@ fn of_plugin<'a>(item: &'a Value, id: &str) -> Option<&'a Value> {
 fn untrusted_hooks(id: &str, hooks: &Value) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for hook in listed(hooks, "hooks").filter_map(|hook| of_plugin(hook, id)) {
-        let untrusted = matches!(
-            hook.get("trustStatus").and_then(Value::as_str),
-            Some("untrusted" | "modified")
-        );
-        if let Some(event) = hook.get("eventName").and_then(Value::as_str)
+        let untrusted = matches!(hook.str_at("trustStatus"), Some("untrusted" | "modified"));
+        if let Some(event) = hook.str_at("eventName")
             && untrusted
             && !names.iter().any(|name| name == event)
         {
@@ -755,13 +751,12 @@ fn outcome(op: &PluginOp, result: &Value) -> PluginOpOutcome {
     match op {
         PluginOp::Install { .. } => {
             let apps: Vec<String> = result
-                .get("appsNeedingAuth")
-                .and_then(Value::as_array)
+                .array_at("appsNeedingAuth")
                 .into_iter()
                 .flatten()
                 .filter_map(|app| {
-                    let name = app.get("name").and_then(Value::as_str)?;
-                    Some(match app.get("installUrl").and_then(Value::as_str) {
+                    let name = app.str_at("name")?;
+                    Some(match app.str_at("installUrl") {
                         Some(url) => format!("{name} ({url})"),
                         None => name.to_string(),
                     })
@@ -771,9 +766,7 @@ fn outcome(op: &PluginOp, result: &Value) -> PluginOpOutcome {
                 diagnostics.push(("apps_needing_auth".into(), apps.join(", ")));
             }
         }
-        PluginOp::AddMarketplace { .. }
-            if result.get("alreadyAdded").and_then(Value::as_bool) == Some(true) =>
-        {
+        PluginOp::AddMarketplace { .. } if result.flag("alreadyAdded") => {
             diagnostics.push(("already_added".into(), "true".into()));
         }
         _ => {}

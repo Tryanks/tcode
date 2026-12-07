@@ -24,6 +24,7 @@
 // refresh bookkeeping only have callers under `process`.
 #![cfg_attr(not(feature = "process"), allow(dead_code))]
 
+use crate::JsonValueExt as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -492,7 +493,7 @@ fn catalog_model(
     offer_auto_window(&mut options, &runtime);
     Ok(CatalogModel {
         spec: ModelSpec {
-            is_default: defaults.get("chat").and_then(Value::as_str) == Some(slug.as_str()),
+            is_default: defaults.str_at("chat") == Some(slug.as_str()),
             display_name: non_empty(&model.name)
                 .ok_or_else(|| format!("model {slug:?} has no name"))?,
             id: slug,
@@ -968,12 +969,32 @@ mod tests {
         assert!(!ids.contains(&"effort"), "manifest id must be translated");
     }
 
+    fn select_opt(value: &str, label: &str, description: Option<&str>) -> SelectOption {
+        SelectOption {
+            value: value.into(),
+            label: label.into(),
+            description: description.map(str::to_owned),
+            unavailable: None,
+            speed: None,
+            summary: None,
+            approval: None,
+            apply: None,
+        }
+    }
+
     #[test]
     fn manifest_descriptors_map_onto_tcode_options() {
         let catalog = test_catalog();
         let wide = catalog.model("test-wide").unwrap();
         assert_eq!(wide.spec.display_name, "Test Wide");
         assert!(wide.spec.is_default);
+        let auto_desc =
+            Some("Claude Code's own window: its auto setting, or the size /autocompact saved");
+        let window_opts = vec![
+            select_opt(AUTO_WINDOW, "Auto", auto_desc),
+            select_opt("200k", "200k", None),
+            select_opt("1m", "1M", None),
+        ];
         assert_eq!(
             wide.spec.options,
             vec![
@@ -981,46 +1002,10 @@ mod tests {
                     id: "reasoningEffort".into(),
                     label: "Reasoning".into(),
                     options: vec![
-                        SelectOption {
-                            value: "low".into(),
-                            label: "Low".into(),
-                            description: None,
-                            unavailable: None,
-                            speed: None,
-                            summary: None,
-                            approval: None,
-                            apply: None,
-                        },
-                        SelectOption {
-                            value: "medium".into(),
-                            label: "Medium".into(),
-                            description: None,
-                            unavailable: None,
-                            speed: None,
-                            summary: None,
-                            approval: None,
-                            apply: None,
-                        },
-                        SelectOption {
-                            value: "max".into(),
-                            label: "Max".into(),
-                            description: None,
-                            unavailable: None,
-                            speed: None,
-                            summary: None,
-                            approval: None,
-                            apply: None,
-                        },
-                        SelectOption {
-                            value: "ultracode".into(),
-                            label: "Ultracode".into(),
-                            description: Some("xhigh plus orchestration".into()),
-                            unavailable: None,
-                            speed: None,
-                            summary: None,
-                            approval: None,
-                            apply: None,
-                        },
+                        select_opt("low", "Low", None),
+                        select_opt("medium", "Medium", None),
+                        select_opt("max", "Max", None),
+                        select_opt("ultracode", "Ultracode", Some("xhigh plus orchestration")),
                     ],
                     default_value: Some("medium".into()),
                     role: crate::OptionRole::Effort,
@@ -1032,41 +1017,7 @@ mod tests {
                 OptionDescriptor::Select {
                     id: "contextWindow".into(),
                     label: "Context Window".into(),
-                    options: vec![
-                        SelectOption {
-                            value: AUTO_WINDOW.into(),
-                            label: "Auto".into(),
-                            description: Some(
-                                "Claude Code's own window: its auto setting, or the size /autocompact saved"
-                                    .into(),
-                            ),
-                            unavailable: None,
-                            speed: None,
-                            summary: None,
-                            approval: None,
-                            apply: None,
-                        },
-                        SelectOption {
-                            value: "200k".into(),
-                            label: "200k".into(),
-                            description: None,
-                            unavailable: None,
-                            speed: None,
-                            summary: None,
-                            approval: None,
-                            apply: None,
-                        },
-                        SelectOption {
-                            value: "1m".into(),
-                            label: "1M".into(),
-                            description: None,
-                            unavailable: None,
-                            speed: None,
-                            summary: None,
-                            approval: None,
-                            apply: None,
-                        },
-                    ],
+                    options: window_opts.clone(),
                     default_value: Some(AUTO_WINDOW.into()),
                     role: crate::OptionRole::ContextWindow,
                     apply: crate::ApplyTiming::Live,
@@ -1095,31 +1046,7 @@ mod tests {
             OptionDescriptor::Select {
                 id: "contextWindow".into(),
                 label: "Context Window".into(),
-                options: vec![
-                    SelectOption {
-                        value: AUTO_WINDOW.into(),
-                        label: "Auto".into(),
-                        description: Some(
-                            "Claude Code's own window: its auto setting, or the size /autocompact saved"
-                                .into(),
-                        ),
-                        unavailable: None,
-                        speed: None,
-                        summary: None,
-                        approval: None,
-                        apply: None,
-                    },
-                    SelectOption {
-                        value: "1m".into(),
-                        label: "1M".into(),
-                        description: None,
-                        unavailable: None,
-                        speed: None,
-                        summary: None,
-                        approval: None,
-                        apply: None,
-                    },
-                ],
+                options: vec![window_opts[0].clone(), select_opt("1m", "1M", None)],
                 default_value: Some(AUTO_WINDOW.into()),
                 role: crate::OptionRole::ContextWindow,
                 apply: crate::ApplyTiming::Live,

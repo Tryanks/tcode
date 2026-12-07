@@ -1,5 +1,6 @@
 //! Polling reader and canonical mapper for Claude subagent transcript JSONL.
 
+use crate::JsonValueExt as _;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
@@ -45,7 +46,7 @@ impl TranscriptMapper {
         if let Some(seen) = model_and_effort(value) {
             self.model = Some(seen);
         }
-        match value.get("type").and_then(Value::as_str) {
+        match value.str_at("type") {
             Some("assistant") => self.map_assistant(value),
             Some("user") => self.map_user(value),
             _ => Vec::new(),
@@ -63,12 +64,9 @@ impl TranscriptMapper {
             .unwrap_or("assistant");
         let mut events = Vec::new();
         for (index, block) in blocks.iter().enumerate() {
-            match block.get("type").and_then(Value::as_str) {
+            match block.str_at("type") {
                 Some("text") => {
-                    let text = block
-                        .get("text")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
+                    let text = block.str_at("text").unwrap_or_default();
                     if !text.is_empty() {
                         events.push(AgentEvent::ItemCompleted(self.item(
                             format!("{message_id}:{index}"),
@@ -93,14 +91,10 @@ impl TranscriptMapper {
                     }
                 }
                 Some("tool_use") => {
-                    let Some(id) = block.get("id").and_then(Value::as_str) else {
+                    let Some(id) = block.str_at("id") else {
                         continue;
                     };
-                    let name = block
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or("tool")
-                        .to_owned();
+                    let name = block.str_at("name").unwrap_or("tool").to_owned();
                     let input = block.get("input").cloned().unwrap_or(Value::Null);
                     if is_agent_tool(&name.to_lowercase()) {
                         let content = spawned_subagent(&input);
@@ -139,8 +133,8 @@ impl TranscriptMapper {
         let mut events = Vec::new();
         for block in blocks {
             if let Some(text) = block.as_str().or_else(|| {
-                (block.get("type").and_then(Value::as_str) == Some("text"))
-                    .then(|| block.get("text").and_then(Value::as_str))
+                (block.str_at("type") == Some("text"))
+                    .then(|| block.str_at("text"))
                     .flatten()
             }) {
                 if is_user_noise(text) || crate::claude::is_interruption_marker(text) {
@@ -156,10 +150,10 @@ impl TranscriptMapper {
                 )));
                 continue;
             }
-            if block.get("type").and_then(Value::as_str) != Some("tool_result") {
+            if block.str_at("type") != Some("tool_result") {
                 continue;
             }
-            let Some(id) = block.get("tool_use_id").and_then(Value::as_str) else {
+            let Some(id) = block.str_at("tool_use_id") else {
                 continue;
             };
             let Some(tool) = self.tools.remove(id) else {
@@ -339,7 +333,7 @@ pub(crate) fn find_transcript(
         let Ok(meta) = serde_json::from_str::<Value>(&meta) else {
             continue;
         };
-        if meta.get("toolUseId").and_then(Value::as_str) == Some(tool_use_id) {
+        if meta.str_at("toolUseId") == Some(tool_use_id) {
             let transcript = path.with_file_name(
                 path.file_name()
                     .and_then(|name| name.to_str())?
@@ -403,7 +397,7 @@ fn find_named_dir(root: &Path, name: &str, depth: usize) -> Option<PathBuf> {
 /// `(model, effort)` from an assistant record: `message.model` and the
 /// top-level `effort` that Claude writes to transcripts.
 pub(crate) fn model_and_effort(value: &Value) -> Option<(Option<String>, Option<String>)> {
-    if value.get("type").and_then(Value::as_str) != Some("assistant") {
+    if value.str_at("type") != Some("assistant") {
         return None;
     }
     let text = |value: Option<&Value>| {
@@ -419,11 +413,11 @@ pub(crate) fn model_and_effort(value: &Value) -> Option<(Option<String>, Option<
 
 fn should_skip(value: &Value) -> bool {
     matches!(
-        value.get("type").and_then(Value::as_str),
+        value.str_at("type"),
         Some("queue-operation" | "summary" | "file-history-snapshot")
     ) || value.get("attachment").is_some()
-        || value.get("isMeta").and_then(Value::as_bool) == Some(true)
-        || value.get("isSynthetic").and_then(Value::as_bool) == Some(true)
+        || value.flag("isMeta")
+        || value.flag("isSynthetic")
 }
 
 fn is_user_noise(text: &str) -> bool {
@@ -443,7 +437,7 @@ fn content_text(value: Option<&Value>) -> String {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Array(blocks)) => blocks
             .iter()
-            .filter_map(|block| block.get("text").and_then(Value::as_str))
+            .filter_map(|block| block.str_at("text"))
             .collect::<Vec<_>>()
             .join("\n"),
         Some(value) => value.to_string(),

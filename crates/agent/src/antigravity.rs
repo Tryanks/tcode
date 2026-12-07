@@ -10,6 +10,7 @@ mod record;
 mod subagents;
 mod watchdog;
 
+use crate::JsonValueExt as _;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -539,16 +540,14 @@ impl PlanModeCall {
 
 fn plan_input(raw_input: Option<&Value>) -> Option<String> {
     raw_input?
-        .get("plan")
-        .and_then(Value::as_str)
+        .str_at("plan")
         .filter(|plan| !plan.trim().is_empty())
         .map(str::to_owned)
 }
 
 fn reason_input(raw_input: Option<&Value>) -> Option<String> {
     raw_input?
-        .get("reason")
-        .and_then(Value::as_str)
+        .str_at("reason")
         .map(str::trim)
         .filter(|reason| !reason.is_empty())
         .map(str::to_owned)

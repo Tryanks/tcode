@@ -46,8 +46,7 @@ pub(super) fn approval_choices(
     }
     let defaults = json!(["accept", "acceptForSession", "decline", "cancel"]);
     let decisions = params
-        .get("availableDecisions")
-        .and_then(Value::as_array)
+        .array_at("availableDecisions")
         .unwrap_or(defaults.as_array().expect("decision array"));
     let mut options = Vec::new();
     let mut replies = HashMap::new();
@@ -106,7 +105,7 @@ pub(super) fn approval_choices(
 }
 
 pub(super) fn auto_review_action_summary(action: &Value) -> String {
-    match action.get("type").and_then(Value::as_str) {
+    match action.str_at("type") {
         Some("command") => format!(
             "Command: {}",
             shell_script(&string_field(action, "command"))
@@ -126,10 +125,7 @@ pub(super) fn auto_review_action_summary(action: &Value) -> String {
             "Network target: {} ({}:{} via {})",
             string_field(action, "target"),
             string_field(action, "host"),
-            action
-                .get("port")
-                .and_then(Value::as_u64)
-                .unwrap_or_default(),
+            action.u64_at("port").unwrap_or_default(),
             string_field(action, "protocol")
         ),
         Some("mcpToolCall") => format!(
@@ -157,12 +153,7 @@ pub(super) fn auto_review_action_summary(action: &Value) -> String {
                         requested.push(format!("{label}: {}", paths.join(", ")));
                     }
                 }
-                for entry in files
-                    .get("entries")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                {
+                for entry in files.array_at("entries").into_iter().flatten() {
                     let path = entry.get("path").unwrap_or(&Value::Null);
                     let path = path
                         .get("path")
@@ -174,8 +165,7 @@ pub(super) fn auto_review_action_summary(action: &Value) -> String {
                 }
             }
             let reason = action
-                .get("reason")
-                .and_then(Value::as_str)
+                .str_at("reason")
                 .filter(|reason| !reason.is_empty())
                 .map(|reason| format!(" ({reason})"))
                 .unwrap_or_default();
@@ -291,12 +281,11 @@ pub(super) fn user_input(text: &str, attachments: &[Attachment]) -> Value {
 /// The text parts of a `userMessage` item's `content: UserInput[]`, joined in
 /// order; mirrors what [`user_input`] sent so a steer echo compares equal.
 pub(super) fn user_message_text(item: &Value) -> String {
-    item.get("content")
-        .and_then(Value::as_array)
+    item.array_at("content")
         .into_iter()
         .flatten()
-        .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
-        .filter_map(|part| part.get("text").and_then(Value::as_str))
+        .filter(|part| part.str_at("type") == Some("text"))
+        .filter_map(|part| part.str_at("text"))
         .collect()
 }
 
@@ -445,7 +434,7 @@ pub(super) fn titled_enum(
     enum_options(entries.into_iter().flatten().filter_map(|entry| {
         Some((
             schema_text(entry, "title")?.to_owned(),
-            entry.get("const").and_then(Value::as_str)?.to_owned(),
+            entry.str_at("const")?.to_owned(),
         ))
     }))
 }
@@ -479,7 +468,7 @@ pub(super) fn parse_elicitation_form(
     // `serde_json`'s `preserve_order` feature keeps questions in the schema's
     // declaration order, which is also their answering order.
     for (key, schema) in properties {
-        let schema_type = schema.get("type").and_then(Value::as_str);
+        let schema_type = schema.str_at("type");
         let (kind, options, values) = match schema_type {
             Some("boolean") => (
                 ElicitFieldKind::Boolean,
@@ -487,7 +476,7 @@ pub(super) fn parse_elicitation_form(
                 HashMap::new(),
             ),
             Some("string") if schema.get("oneOf").is_some() => {
-                let (options, values) = titled_enum(schema.get("oneOf").and_then(Value::as_array));
+                let (options, values) = titled_enum(schema.array_at("oneOf"));
                 (ElicitFieldKind::Enum, options, values)
             }
             Some("string") if schema.get("enum").is_some() => {
@@ -553,14 +542,8 @@ pub(super) fn parse_elicitation_url(
     params: &Value,
     server_name: &str,
 ) -> (Vec<UserInputQuestion>, Vec<ElicitField>) {
-    let message = params
-        .get("message")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let url = params
-        .get("url")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let message = params.str_at("message").unwrap_or_default();
+    let url = params.str_at("url").unwrap_or_default();
     // The agent crate has no window handle, so keep the URL visible and
     // selectable in the question panel instead of attempting to open it.
     let question = UserInputQuestion {
@@ -590,33 +573,23 @@ pub(super) fn parse_elicitation_url(
 /// zero options remain available for free-text answers. `multiSelect` is forced
 /// false.
 pub(super) fn parse_codex_user_input(params: &Value) -> Vec<UserInputQuestion> {
-    let questions = match params.get("questions").and_then(Value::as_array) {
+    let questions = match params.array_at("questions") {
         Some(q) => q,
         None => return Vec::new(),
     };
     questions
         .iter()
         .filter_map(|q| {
-            let id = q
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())?;
-            let header = q.get("header").and_then(Value::as_str).unwrap_or_default();
-            let question = q
-                .get("question")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let id = q.str_at("id").filter(|s| !s.is_empty())?;
+            let header = q.str_at("header").unwrap_or_default();
+            let question = q.str_at("question").unwrap_or_default();
             let options = q
-                .get("options")
-                .and_then(Value::as_array)
+                .array_at("options")
                 .map(|opts| {
                     opts.iter()
                         .filter_map(|opt| {
-                            let label = opt.get("label").and_then(Value::as_str)?;
-                            let description = opt
-                                .get("description")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default();
+                            let label = opt.str_at("label")?;
+                            let description = opt.str_at("description").unwrap_or_default();
                             Some(UserInputOption {
                                 label: label.to_owned(),
                                 description: description.to_owned(),
@@ -646,8 +619,7 @@ pub(super) fn parse_codex_user_input(params: &Value) -> Vec<UserInputQuestion> {
 pub(super) const ASYNC_QUESTION_TOOL: &str = "request_user_input_async";
 
 pub(super) fn has_async_questions(item: &Value) -> bool {
-    item.get("questions")
-        .and_then(Value::as_array)
+    item.array_at("questions")
         .is_some_and(|questions| !questions.is_empty())
 }
 
@@ -655,7 +627,7 @@ pub(super) fn parse_codex_async_questions(
     message_id: &str,
     item: &Value,
 ) -> Vec<UserInputQuestion> {
-    let questions = match item.get("questions").and_then(Value::as_array) {
+    let questions = match item.array_at("questions") {
         Some(questions) => questions,
         None => return Vec::new(),
     };
@@ -663,11 +635,7 @@ pub(super) fn parse_codex_async_questions(
         .iter()
         .enumerate()
         .filter_map(|(index, q)| {
-            let title = q
-                .get("title")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|t| !t.is_empty())?;
+            let title = q.str_at("title").map(str::trim).filter(|t| !t.is_empty())?;
             let options = strings(q.get("options"))
                 .into_iter()
                 .map(|label| label.trim().to_owned())

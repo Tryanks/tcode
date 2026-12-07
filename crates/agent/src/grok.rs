@@ -4,6 +4,7 @@
 //! The protocol machinery is [`crate::acp_session`]; this module is Grok's
 //! dialect.
 
+use crate::JsonValueExt as _;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -98,17 +99,13 @@ fn catalog(init: &acp::InitializeResponse) -> Vec<ModelSpec> {
     let Some(state) = model_state(init) else {
         return Vec::new();
     };
-    let current = state.get("currentModelId").and_then(Value::as_str);
+    let current = state.str_at("currentModelId");
     available_models(state)
         .filter_map(|model| {
             let id = model.get("modelId")?.as_str()?;
             Some(ModelSpec {
                 id: id.to_string(),
-                display_name: model
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or(id)
-                    .to_string(),
+                display_name: model.str_at("name").unwrap_or(id).to_string(),
                 is_default: Some(id) == current,
                 options: Vec::new(),
             })
@@ -121,11 +118,7 @@ fn model_state(init: &acp::InitializeResponse) -> Option<&Value> {
 }
 
 fn available_models(state: &Value) -> impl Iterator<Item = &Value> {
-    state
-        .get("availableModels")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+    state.array_at("availableModels").into_iter().flatten()
 }
 
 #[derive(Default)]
@@ -192,10 +185,9 @@ fn background_task(
     task: &Value,
     backgrounded: &HashMap<String, String>,
 ) -> Option<crate::BackgroundTask> {
-    let id = task.get("task_id").and_then(Value::as_str)?;
+    let id = task.str_at("task_id")?;
     let started = task
-        .get("started_at")
-        .and_then(Value::as_str)
+        .str_at("started_at")
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
         .and_then(|at| u64::try_from(at.timestamp_millis()).ok());
     Some(crate::BackgroundTask {
@@ -205,7 +197,7 @@ fn background_task(
             .find_map(|key| task.get(key).and_then(Value::as_str))
             .unwrap_or(id)
             .to_owned(),
-        kind: match task.get("kind").and_then(Value::as_str) {
+        kind: match task.str_at("kind") {
             Some("bash" | "shell") => crate::BackgroundKind::Command,
             Some("agent" | "subagent") => crate::BackgroundKind::Agent,
             _ => crate::BackgroundKind::Other,
@@ -234,22 +226,18 @@ impl Grok {
             return Vec::new();
         };
         let Some(call) = task
-            .get("task_id")
-            .and_then(Value::as_str)
+            .str_at("task_id")
             .and_then(|task_id| self.activity().backgrounded.remove(task_id))
         else {
             return Vec::new();
         };
-        let exit_code = task.get("exit_code").and_then(Value::as_i64);
+        let exit_code = task.i64_at("exit_code");
         let status = if exit_code == Some(0) {
             acp::ToolCallStatus::Completed
         } else {
             acp::ToolCallStatus::Failed
         };
-        let output = task
-            .get("output")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let output = task.str_at("output").unwrap_or_default();
         let mut update = acp::ToolCallUpdate::new(
             call,
             acp::ToolCallUpdateFields::new()
@@ -291,13 +279,12 @@ impl Grok {
     }
 
     fn reported_turn_end(&self, update: &Value) -> TurnEnd {
-        let (status, message) = match update.get("stop_reason").and_then(Value::as_str) {
+        let (status, message) = match update.str_at("stop_reason") {
             Some("error") => (
                 TurnStatus::Failed,
                 Some(
                     update
-                        .get("agent_result")
-                        .and_then(Value::as_str)
+                        .str_at("agent_result")
                         .unwrap_or("Grok's turn failed")
                         .to_string(),
                 ),
@@ -315,7 +302,7 @@ impl Grok {
         let models = self.models();
         let usage = update.get("usage").map(|usage| TokenUsage {
             freshness: crate::ContextFreshness::Current,
-            turn_processed_tokens: usage.get("totalTokens").and_then(Value::as_u64),
+            turn_processed_tokens: usage.u64_at("totalTokens"),
             context_window: models.window(),
             ..models.last_call.unwrap_or_default()
         });
@@ -328,17 +315,12 @@ impl Grok {
 
     fn queue_changed(&self, state: &mut State, params: &Value) -> Vec<AgentEvent> {
         let mut activity = self.activity();
-        for entry in params
-            .get("entries")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(id) = entry.get("id").and_then(Value::as_str) {
+        for entry in params.array_at("entries").into_iter().flatten() {
+            if let Some(id) = entry.str_at("id") {
                 activity.queued.insert(id.to_string());
             }
         }
-        let Some(running) = params.get("runningPromptId").and_then(Value::as_str) else {
+        let Some(running) = params.str_at("runningPromptId") else {
             return Vec::new();
         };
         if [&activity.client, &activity.agent]
@@ -347,10 +329,7 @@ impl Grok {
         {
             return Vec::new();
         }
-        let text = params
-            .get("runningText")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let text = params.str_at("runningText").unwrap_or_default();
         if activity.queued.remove(running) {
             activity.client = Some(running.to_string());
             let index = self.number_prompt(text);
@@ -461,7 +440,7 @@ impl Grok {
     /// everything else Grok sends; a sent turn's later `session/prompt`
     /// result then completes nothing.
     fn turn_completed(&self, state: &mut State, update: &Value) -> Vec<AgentEvent> {
-        let Some(prompt) = update.get("prompt_id").and_then(Value::as_str) else {
+        let Some(prompt) = update.str_at("prompt_id") else {
             return Vec::new();
         };
         let end = self.reported_turn_end(update);
@@ -484,7 +463,7 @@ impl Grok {
     fn turn_usage(&self, meta: &acp::Meta) -> TokenUsage {
         let count = |value: Option<&Value>| value.and_then(Value::as_u64);
         let mut models = self.models();
-        if let Some(model) = meta.get("modelId").and_then(Value::as_str) {
+        if let Some(model) = meta.str_at("modelId") {
             models.current = Some(model.to_string());
         }
         TokenUsage {
@@ -503,22 +482,19 @@ impl Grok {
 
     fn session_notification(&self, state: &mut State, update: &Value) -> Vec<AgentEvent> {
         let count = |key: &str| update.get(key).and_then(Value::as_u64);
-        match update.get("sessionUpdate").and_then(Value::as_str) {
+        match update.str_at("sessionUpdate") {
             Some("response_completed") => update
                 .get("usage")
                 .map(|usage| vec![AgentEvent::TokenUsage(self.call_usage(usage))])
                 .unwrap_or_default(),
-            Some("retry_state")
-                if update.get("type").and_then(Value::as_str) == Some("retrying") =>
-            {
+            Some("retry_state") if update.str_at("type") == Some("retrying") => {
                 vec![AgentEvent::RequestRetry {
                     message: retry_message(update),
                 }]
             }
             Some("image_dropped") => {
                 let notes: Vec<&str> = update
-                    .get("notes")
-                    .and_then(Value::as_array)
+                    .array_at("notes")
                     .into_iter()
                     .flatten()
                     .filter_map(Value::as_str)
@@ -533,11 +509,10 @@ impl Grok {
             Some("background_tasks") => {
                 let mut activity = self.activity();
                 let listed: Vec<crate::BackgroundTask> = update
-                    .get("tasks")
-                    .and_then(Value::as_array)
+                    .array_at("tasks")
                     .into_iter()
                     .flatten()
-                    .filter(|task| task.get("status").and_then(Value::as_str) == Some("running"))
+                    .filter(|task| task.str_at("status") == Some("running"))
                     .filter_map(|task| background_task(task, &activity.backgrounded))
                     .collect();
                 let running = listed.len();
@@ -574,7 +549,7 @@ impl Grok {
     }
 
     fn steer_accepted(&self, params: &Value) -> Vec<AgentEvent> {
-        let text = params.get("text").and_then(Value::as_str);
+        let text = params.str_at("text");
         let mut steers = self.steers();
         let Some(position) = steers
             .iter()
@@ -642,12 +617,10 @@ impl Dialect for Grok {
                     Some((id.to_string(), window))
                 })
                 .collect();
-            models.current = opts.model.clone().or_else(|| {
-                state
-                    .get("currentModelId")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            });
+            models.current = opts
+                .model
+                .clone()
+                .or_else(|| state.str_at("currentModelId").map(str::to_string));
         }
         let offers_api_key = setup.init.auth_methods.iter().any(|method| {
             matches!(method, acp::AuthMethod::Agent(method) if method.id.0.as_ref() == API_KEY_AUTH_METHOD)
@@ -1013,13 +986,9 @@ fn failure_message(err: &agent_client_protocol::Error) -> String {
 
 fn retry_message(update: &Value) -> String {
     let reason = update
-        .get("reason")
-        .and_then(Value::as_str)
+        .str_at("reason")
         .unwrap_or("Grok's model request failed");
-    match (
-        update.get("attempt").and_then(Value::as_u64),
-        update.get("max_retries").and_then(Value::as_u64),
-    ) {
+    match (update.u64_at("attempt"), update.u64_at("max_retries")) {
         (Some(attempt), Some(max)) => format!("{reason} (retry {attempt} of {max})"),
         _ => reason.to_string(),
     }
@@ -1140,8 +1109,7 @@ async fn fork(
             ))
         })?;
     forked
-        .get("newSessionId")
-        .and_then(Value::as_str)
+        .str_at("newSessionId")
         .map(str::to_string)
         .ok_or_else(|| AgentError::Protocol(format!("Grok's fork returned no session: {forked}")))
 }
@@ -1178,10 +1146,7 @@ async fn rewind_points(
     Ok(list(&response, "rewind_points")
         .filter_map(|point| {
             let index = point.get("prompt_index")?.as_u64()?;
-            let preview = point
-                .get("prompt_preview")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
+            let preview = point.str_at("prompt_preview").map(str::to_owned);
             Some((usize::try_from(index).ok()?, preview))
         })
         .collect())
@@ -1230,7 +1195,7 @@ fn dry_run(response: &Value) -> Result<RewindPreview, RewindFailure> {
     // A dry run never succeeds; its error is a refusal unless it only
     // names the conflicts it lists.
     if conflicts.is_empty()
-        && let Some(error) = response.get("error").and_then(Value::as_str)
+        && let Some(error) = response.str_at("error")
     {
         return Err(refusal(error));
     }
@@ -1258,10 +1223,7 @@ fn rewound(
     mode: RewindMode,
 ) -> Result<AgentEvent, RewindFailure> {
     if response.get("success").and_then(Value::as_bool) != Some(true) {
-        let error = response
-            .get("error")
-            .and_then(Value::as_str)
-            .unwrap_or("Grok did not rewind");
+        let error = response.str_at("error").unwrap_or("Grok did not rewind");
         return Err(if list(response, "conflicts").next().is_some() {
             RewindFailure::new(RewindFailureReason::Conflicts, error.to_owned())
         } else {
@@ -1272,8 +1234,7 @@ fn rewound(
         checkpoint_id: checkpoint_id.to_owned(),
         mode,
         prefill: response
-            .get("prompt_text")
-            .and_then(Value::as_str)
+            .str_at("prompt_text")
             .filter(|_| mode.includes_conversation())
             .map(str::to_owned),
         prefill_attachments: Vec::new(),
@@ -1321,8 +1282,7 @@ fn refusal(error: &str) -> RewindFailure {
 /// by question text.
 fn questions(params: &Value) -> Result<Vec<UserInputQuestion>, agent_client_protocol::Error> {
     let questions = params
-        .get("questions")
-        .and_then(Value::as_array)
+        .array_at("questions")
         .ok_or_else(agent_client_protocol::Error::invalid_params)?;
     Ok(questions
         .iter()
@@ -1330,23 +1290,17 @@ fn questions(params: &Value) -> Result<Vec<UserInputQuestion>, agent_client_prot
             let text = question.get("question")?.as_str()?.to_string();
             Some(UserInputQuestion {
                 id: text.clone(),
-                header: question
-                    .get("header")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
+                header: question.str_at("header").unwrap_or_default().to_string(),
                 question: text,
                 options: question
-                    .get("options")
-                    .and_then(Value::as_array)
+                    .array_at("options")
                     .into_iter()
                     .flatten()
                     .filter_map(|option| {
                         Some(UserInputOption {
                             label: option.get("label")?.as_str()?.to_string(),
                             description: option
-                                .get("description")
-                                .and_then(Value::as_str)
+                                .str_at("description")
                                 .unwrap_or_default()
                                 .to_string(),
                         })
@@ -1411,7 +1365,7 @@ mod tests {
         let mut prompts = HashMap::new();
         let mut events = Vec::new();
         for (from_client, message) in records(fixture) {
-            let method = message.get("method").and_then(Value::as_str);
+            let method = message.str_at("method");
             if from_client {
                 if method == Some("session/prompt") {
                     let turn = format!("turn-{}", prompts.len() + 1);

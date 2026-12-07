@@ -48,6 +48,90 @@ fn codex_request(op: &PluginOp) -> Option<Vec<String>> {
     Some(vec!["app-server".into(), method.into(), target])
 }
 
+#[cfg(feature = "process")]
+pub(crate) mod cli {
+    use crate::{AgentError, PluginContext, PluginOpOutcome, ProviderKind};
+
+    pub(crate) struct CliOutput {
+        pub(crate) success: bool,
+        pub(crate) status: String,
+        pub(crate) stdout: String,
+        pub(crate) stderr: String,
+    }
+
+    impl CliOutput {
+        pub(crate) fn message(&self) -> String {
+            [self.stderr.trim(), self.stdout.trim()]
+                .into_iter()
+                .find(|text| !text.is_empty())
+                .map_or_else(|| self.status.clone(), str::to_string)
+        }
+
+        pub(crate) fn into_stdout(self) -> Result<String, AgentError> {
+            if self.success {
+                Ok(self.stdout)
+            } else {
+                Err(AgentError::Provider(self.message()))
+            }
+        }
+
+        pub(crate) fn into_done_outcome(self) -> Result<PluginOpOutcome, AgentError> {
+            let stdout = self.into_stdout()?;
+            let message = stdout.trim();
+            Ok(PluginOpOutcome::Done {
+                diagnostics: if message.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![("message".into(), message.to_string())]
+                },
+            })
+        }
+    }
+
+    pub(crate) fn args(parts: &[&str]) -> Vec<String> {
+        parts.iter().map(|part| (*part).to_string()).collect()
+    }
+
+    pub(crate) fn command(
+        provider: ProviderKind,
+        default: &str,
+        context: &PluginContext,
+        args: &[String],
+        remove_env: &[&str],
+    ) -> Result<std::process::Command, AgentError> {
+        let binary = crate::resolve_binary(context.binary_path.as_deref(), default)?;
+        let mut command = crate::process::command(binary);
+        command.args(args).current_dir(&context.cwd);
+        for var in remove_env {
+            command.env_remove(var);
+        }
+        for (key, value) in context.launch_env.pairs(provider) {
+            command.env(key, value);
+        }
+        Ok(command)
+    }
+
+    pub(crate) async fn run(
+        provider: ProviderKind,
+        default: &str,
+        context: &PluginContext,
+        args: &[String],
+        remove_env: &[&str],
+    ) -> Result<CliOutput, AgentError> {
+        let display = format!("{default} {}", args.join(" "));
+        let command = command(provider, default, context, args, remove_env)?;
+        let output = crate::process::tree_output(command)
+            .await
+            .map_err(|error| AgentError::Spawn(format!("spawning `{display}`: {error}")))?;
+        Ok(CliOutput {
+            success: output.status.success(),
+            status: output.status.to_string(),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        })
+    }
+}
+
 pub(crate) mod claude {
     use crate::{AgentError, PluginOp, PluginScope};
 

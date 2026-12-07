@@ -1,13 +1,17 @@
 //! Claude Code's native plugin management, driven through `claude plugin …`
 //! with one child process per command.
 
+use crate::JsonValueExt as _;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::plugin_command::claude::op_args;
+use crate::plugin_command::{
+    claude::op_args,
+    cli::{self, CliOutput, args},
+};
 use crate::{
     AgentError, CommandAcceptance, DeclaredComponents, MarketplaceAction, PluginAction,
     PluginContext, PluginInstallation, PluginListing, PluginOp, PluginOpOutcome, PluginScope,
@@ -35,8 +39,9 @@ pub(crate) async fn list(context: &PluginContext) -> Result<PluginListing, Agent
         run_cli(context, &args(&["plugin", "marketplace", "list", "--json"])),
     )
     .await;
-    let plugins = parse_listed(&succeeded(plugins?)?)?;
-    let marketplaces = parse_marketplaces(&succeeded(marketplaces?)?)?;
+    let plugins = plugins?.into_stdout()?;
+    let plugins = parse_listed(&plugins)?;
+    let marketplaces = parse_marketplaces(&marketplaces?.into_stdout()?)?;
     let in_context = InContext::new(context);
     let mut listing = listing(plugins, marketplaces, &in_context);
 
@@ -68,7 +73,7 @@ pub(crate) async fn list(context: &PluginContext) -> Result<PluginListing, Agent
                 smol::spawn(async move {
                     let output = run_cli(&context, &args(&["plugin", "details", &id]))
                         .await
-                        .and_then(succeeded);
+                        .and_then(CliOutput::into_stdout);
                     (id, output)
                 })
             })
@@ -97,17 +102,13 @@ pub(crate) async fn run(
     let output = run_cli(context, &op_args(op)?).await?;
     match op {
         PluginOp::AddMarketplace { .. } | PluginOp::RemoveMarketplace { .. } => {
-            let stdout = succeeded(output)?;
+            let stdout = output.into_stdout()?;
             Ok(PluginOpOutcome::Done {
                 diagnostics: vec![("message".into(), stdout.trim().to_string())],
             })
         }
         _ => json_outcome(&output),
     }
-}
-
-fn args(parts: &[&str]) -> Vec<String> {
-    parts.iter().map(|part| (*part).to_string()).collect()
 }
 
 fn scope_from_native(scope: &str) -> Option<PluginScope> {
@@ -120,54 +121,29 @@ fn scope_from_native(scope: &str) -> Option<PluginScope> {
     }
 }
 
+#[cfg(test)]
 fn management_command(
     context: &PluginContext,
     args: &[String],
 ) -> Result<std::process::Command, AgentError> {
-    let binary = crate::resolve_binary(context.binary_path.as_deref(), "claude")?;
-    let mut command = crate::process::command(binary);
-    command.args(args).current_dir(&context.cwd);
-    for var in NESTED_SESSION_VARS {
-        command.env_remove(var);
-    }
-    for (key, value) in context.launch_env.pairs(ProviderKind::ClaudeCode) {
-        command.env(key, value);
-    }
-    Ok(command)
-}
-
-struct CliOutput {
-    success: bool,
-    status: String,
-    stdout: String,
-    stderr: String,
+    cli::command(
+        ProviderKind::ClaudeCode,
+        "claude",
+        context,
+        args,
+        &NESTED_SESSION_VARS,
+    )
 }
 
 async fn run_cli(context: &PluginContext, args: &[String]) -> Result<CliOutput, AgentError> {
-    let display = format!("claude {}", args.join(" "));
-    // The command runs until it ends or the user stops it, which drops this
-    // and stops the command.
-    let output = crate::process::tree_output(management_command(context, args)?)
-        .await
-        .map_err(|error| AgentError::Spawn(format!("spawning `{display}`: {error}")))?;
-    Ok(CliOutput {
-        success: output.status.success(),
-        status: output.status.to_string(),
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    })
-}
-
-fn succeeded(output: CliOutput) -> Result<String, AgentError> {
-    if output.success {
-        return Ok(output.stdout);
-    }
-    let message = [output.stderr.trim(), output.stdout.trim()]
-        .into_iter()
-        .find(|text| !text.is_empty())
-        .map(str::to_string)
-        .unwrap_or(output.status);
-    Err(AgentError::Provider(message))
+    cli::run(
+        ProviderKind::ClaudeCode,
+        "claude",
+        context,
+        args,
+        &NESTED_SESSION_VARS,
+    )
+    .await
 }
 
 /// Mutations print one JSON result on the last stdout line; command-source
@@ -195,19 +171,13 @@ fn json_outcome(output: &CliOutput) -> Result<PluginOpOutcome, AgentError> {
                     .collect(),
             });
         }
-        None => {
-            let text = [output.stderr.trim(), output.stdout.trim()]
-                .into_iter()
-                .find(|text| !text.is_empty())
-                .unwrap_or(&output.status);
-            return Err(AgentError::Provider(text.to_string()));
-        }
+        None => return Err(AgentError::Provider(output.message())),
     };
     let text = |key: &str| result.get(key).and_then(Value::as_str).map(str::to_string);
     let message = text("message");
     if text("outcome").as_deref() == Some("ok") {
         let mut diagnostics = Vec::new();
-        if result.get("command").and_then(Value::as_str) == Some("update") {
+        if result.str_at("command") == Some("update") {
             for (key, native) in [
                 ("update_outcome", "updateOutcome"),
                 ("old_version", "oldVersion"),
@@ -548,7 +518,7 @@ fn source_kind(source: &Value, marketplace: PluginSourceKind) -> PluginSourceKin
             PluginSourceKind::Unknown => PluginSourceKind::Unknown,
             _ => PluginSourceKind::ThirdParty,
         },
-        Value::Object(object) => match object.get("source").and_then(Value::as_str) {
+        Value::Object(object) => match object.str_at("source") {
             Some("command") => PluginSourceKind::Command,
             Some("github" | "git" | "git-subdir" | "url") => PluginSourceKind::Git,
             Some("npm") => PluginSourceKind::Npm,

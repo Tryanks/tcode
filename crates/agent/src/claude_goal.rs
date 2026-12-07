@@ -2,6 +2,7 @@
 //! transcript keeps. stream-json drops the CLI's own `active_goal` event; the
 //! transcript is also what the CLI restores a goal from on `--resume`.
 
+use crate::JsonValueExt as _;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -103,23 +104,20 @@ fn read_lines_from(
 /// (or `failed`, judged impossible) with its reason. A met or failed goal is
 /// cleared by the CLI, so only a live one stays to be shown.
 fn fold(goal: &mut Option<Goal>, record: &Value, live: bool) {
-    if record.get("type").and_then(Value::as_str) != Some("attachment") {
+    if record.str_at("type") != Some("attachment") {
         return;
     }
     let Some(status) = record
         .get("attachment")
-        .filter(|attachment| attachment.get("type").and_then(Value::as_str) == Some("goal_status"))
+        .filter(|attachment| attachment.str_at("type") == Some("goal_status"))
     else {
         return;
     };
     let flag = |field: &str| status.get(field).and_then(Value::as_bool) == Some(true);
-    let Some(objective) = status.get("condition").and_then(Value::as_str) else {
+    let Some(objective) = status.str_at("condition") else {
         return;
     };
-    let reason = status
-        .get("reason")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let reason = status.str_at("reason").map(str::to_owned);
     if flag("sentinel") {
         *goal = (!flag("met")).then(|| Goal {
             objective: objective.to_owned(),
@@ -140,15 +138,11 @@ fn fold(goal: &mut Option<Goal>, record: &Value, live: bool) {
             } else {
                 GoalStatus::Complete
             },
-            tokens_used: status.get("tokens").and_then(Value::as_u64),
+            tokens_used: status.u64_at("tokens"),
             token_budget: None,
-            time_used_secs: status
-                .get("durationMs")
-                .and_then(Value::as_u64)
-                .map(|ms| ms / 1000),
+            time_used_secs: status.u64_at("durationMs").map(|ms| ms / 1000),
             checks: status
-                .get("iterations")
-                .and_then(Value::as_u64)
+                .u64_at("iterations")
                 .and_then(|count| u32::try_from(count).ok()),
             last_check: reason,
         });
