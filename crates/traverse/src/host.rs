@@ -745,22 +745,13 @@ impl Shared {
             .identity
             .devices
             .iter()
-            .map(|device| {
-                let live = device
-                    .id
-                    .parse::<EndpointId>()
-                    .ok()
-                    .and_then(|id| state.live.get(&id))
-                    .and_then(|connections| connections.first())
-                    .map(path_info);
-                DeviceInfo {
-                    id: device.id.clone(),
-                    name: device.name.clone(),
-                    platform: device.platform.clone(),
-                    created_unix: device.created_unix,
-                    access: device_access(device),
-                    live,
-                }
+            .map(|device| DeviceInfo {
+                id: device.id.clone(),
+                name: device.name.clone(),
+                platform: device.platform.clone(),
+                created_unix: device.created_unix,
+                access: device_access(device),
+                live: live_path(&state, &device.id),
             })
             .collect()
     }
@@ -807,149 +798,136 @@ impl Shared {
 
     fn space_action(&self, action: SpaceAction) -> io::Result<Option<String>> {
         let mut state = self.state.lock().unwrap();
-        let previous = state.identity.clone();
         let mut affected = Vec::new();
         let mut created = None;
         let mut deleted = None;
-        match action {
-            SpaceAction::Create { name } => {
-                let name = space_name(name)?;
-                let id = uuid::Uuid::new_v4().to_string();
-                state.identity.spaces.push(SpaceRecord {
-                    id: id.clone(),
-                    name,
-                    created_unix: now_unix(),
-                    project_ids: Vec::new(),
-                    secret: new_secret(),
-                    link_enabled: true,
-                    link_failures: 0,
-                    policy: tcode_protocol::SpacePolicy::new_space(),
-                    hidden_from_threads: false,
-                });
-                created = Some(id);
-            }
-            SpaceAction::MoveMember {
-                device_id,
-                space_id,
-            } => {
-                if !state
-                    .identity
-                    .spaces
-                    .iter()
-                    .any(|space| space.id == space_id)
-                {
-                    return Err(missing("space"));
+        self.mutate_identity(&mut state, |identity| {
+            match action {
+                SpaceAction::Create { name } => {
+                    let name = space_name(name)?;
+                    let id = uuid::Uuid::new_v4().to_string();
+                    identity.spaces.push(SpaceRecord {
+                        id: id.clone(),
+                        name,
+                        created_unix: now_unix(),
+                        project_ids: Vec::new(),
+                        secret: new_secret(),
+                        link_enabled: true,
+                        link_failures: 0,
+                        policy: tcode_protocol::SpacePolicy::new_space(),
+                        hidden_from_threads: false,
+                    });
+                    created = Some(id);
                 }
-                let device = state
-                    .identity
-                    .devices
-                    .iter_mut()
-                    .find(|device| device.id == device_id)
-                    .ok_or_else(|| missing("device"))?;
-                device.access = DeviceGrant::Spaces(vec![space_id]);
-                affected.push(device_id);
-            }
-            SpaceAction::RemoveMember {
-                device_id,
-                regenerate_link,
-            } => {
-                if regenerate_link {
-                    let device = state
-                        .identity
+                SpaceAction::MoveMember {
+                    device_id,
+                    space_id,
+                } => {
+                    if !identity.spaces.iter().any(|s| s.id == space_id) {
+                        return Err(missing("space"));
+                    }
+                    let device = identity
                         .devices
-                        .iter()
-                        .find(|device| device.id == device_id)
+                        .iter_mut()
+                        .find(|d| d.id == device_id)
                         .ok_or_else(|| missing("device"))?;
-                    let DeviceGrant::Spaces(ids) = &device.access else {
-                        return Err(missing("member space"));
-                    };
-                    let ids = ids.clone();
-                    for space in &mut state.identity.spaces {
-                        if ids.contains(&space.id) {
-                            space.secret = new_secret();
-                            space.link_failures = 0;
-                            space.link_enabled = true;
+                    device.access = DeviceGrant::Spaces(vec![space_id]);
+                    affected.push(device_id);
+                }
+                SpaceAction::RemoveMember {
+                    device_id,
+                    regenerate_link,
+                } => {
+                    if regenerate_link {
+                        let device = identity
+                            .devices
+                            .iter()
+                            .find(|d| d.id == device_id)
+                            .ok_or_else(|| missing("device"))?;
+                        let DeviceGrant::Spaces(ids) = &device.access else {
+                            return Err(missing("member space"));
+                        };
+                        let ids = ids.clone();
+                        for space in &mut identity.spaces {
+                            if ids.contains(&space.id) {
+                                space.secret = new_secret();
+                                space.link_failures = 0;
+                                space.link_enabled = true;
+                            }
                         }
                     }
+                    identity.remove(&device_id);
+                    affected.push(device_id);
                 }
-                state.identity.remove(&device_id);
-                affected.push(device_id);
-            }
-            action => {
-                let id = match &action {
-                    SpaceAction::Rename { id, .. }
-                    | SpaceAction::Delete { id }
-                    | SpaceAction::SetProjects { id, .. }
-                    | SpaceAction::RegenerateLink { id }
-                    | SpaceAction::SetLinkEnabled { id, .. }
-                    | SpaceAction::SetPolicy { id, .. }
-                    | SpaceAction::SetHiddenFromThreads { id, .. } => id,
-                    _ => unreachable!(),
-                };
-                let index = state
-                    .identity
-                    .spaces
-                    .iter()
-                    .position(|space| &space.id == id)
-                    .ok_or_else(|| missing("space"))?;
-                if matches!(
-                    action,
-                    SpaceAction::Rename { .. }
-                        | SpaceAction::Delete { .. }
-                        | SpaceAction::SetProjects { .. }
-                        | SpaceAction::SetPolicy { .. }
-                ) {
-                    affected = state
-                        .identity
-                        .devices
+                action => {
+                    let id = match &action {
+                        SpaceAction::Rename { id, .. }
+                        | SpaceAction::Delete { id }
+                        | SpaceAction::SetProjects { id, .. }
+                        | SpaceAction::RegenerateLink { id }
+                        | SpaceAction::SetLinkEnabled { id, .. }
+                        | SpaceAction::SetPolicy { id, .. }
+                        | SpaceAction::SetHiddenFromThreads { id, .. } => id,
+                        _ => unreachable!(),
+                    };
+                    let index = identity
+                        .spaces
                         .iter()
-                        .filter(|device| member_of(device, id))
-                        .map(|device| device.id.clone())
-                        .collect();
-                }
-                match action {
-                    SpaceAction::Rename { name, .. } => {
-                        state.identity.spaces[index].name = space_name(name)?
+                        .position(|s| &s.id == id)
+                        .ok_or_else(|| missing("space"))?;
+                    if matches!(
+                        action,
+                        SpaceAction::Rename { .. }
+                            | SpaceAction::Delete { .. }
+                            | SpaceAction::SetProjects { .. }
+                            | SpaceAction::SetPolicy { .. }
+                    ) {
+                        affected = identity
+                            .devices
+                            .iter()
+                            .filter(|d| member_of(d, id))
+                            .map(|d| d.id.clone())
+                            .collect();
                     }
-                    SpaceAction::Delete { id } => {
-                        deleted = Some(id.clone());
-                        state.identity.spaces.remove(index);
-                        state.identity.devices.retain_mut(|device| {
-                            if let DeviceGrant::Spaces(ids) = &mut device.access {
-                                ids.retain(|space| space != &id);
-                                !ids.is_empty()
-                            } else {
-                                true
-                            }
-                        });
+                    match action {
+                        SpaceAction::Rename { name, .. } => {
+                            identity.spaces[index].name = space_name(name)?
+                        }
+                        SpaceAction::Delete { id } => {
+                            deleted = Some(id.clone());
+                            identity.spaces.remove(index);
+                            identity.devices.retain_mut(|d| match &mut d.access {
+                                DeviceGrant::Spaces(ids) => {
+                                    ids.retain(|s| s != &id);
+                                    !ids.is_empty()
+                                }
+                                _ => true,
+                            });
+                        }
+                        SpaceAction::SetProjects { project_ids, .. } => {
+                            identity.spaces[index].project_ids = project_ids
+                        }
+                        SpaceAction::RegenerateLink { .. } => {
+                            let s = &mut identity.spaces[index];
+                            s.secret = new_secret();
+                            s.link_failures = 0;
+                            s.link_enabled = true;
+                        }
+                        SpaceAction::SetLinkEnabled { enabled, .. } => {
+                            identity.spaces[index].link_enabled = enabled
+                        }
+                        SpaceAction::SetPolicy { policy, .. } => {
+                            identity.spaces[index].policy = policy
+                        }
+                        SpaceAction::SetHiddenFromThreads { hidden, .. } => {
+                            identity.spaces[index].hidden_from_threads = hidden
+                        }
+                        _ => unreachable!(),
                     }
-                    SpaceAction::SetProjects { project_ids, .. } => {
-                        state.identity.spaces[index].project_ids = project_ids
-                    }
-                    SpaceAction::RegenerateLink { .. } => {
-                        let space = &mut state.identity.spaces[index];
-                        space.secret = new_secret();
-                        space.link_failures = 0;
-                        space.link_enabled = true;
-                    }
-                    SpaceAction::SetLinkEnabled { enabled, .. } => {
-                        state.identity.spaces[index].link_enabled = enabled
-                    }
-                    SpaceAction::SetPolicy { policy, .. } => {
-                        state.identity.spaces[index].policy = policy
-                    }
-                    SpaceAction::SetHiddenFromThreads { hidden, .. } => {
-                        state.identity.spaces[index].hidden_from_threads = hidden
-                    }
-                    _ => unreachable!(),
                 }
             }
-        }
-        self.revise(&mut state.identity);
-        if let Err(error) = state.identity.save() {
-            state.identity = previous;
-            return Err(error);
-        }
+            Ok(())
+        })?;
         for id in affected {
             let code = if state.identity.devices.iter().any(|device| device.id == id) {
                 4
@@ -1144,13 +1122,12 @@ impl Shared {
                     reason: PairRejection::AlreadyMember,
                 };
             }
-            let previous = state.identity.clone();
             if !constant_time_eq(space.secret.as_bytes(), secret.as_bytes()) {
-                state.identity.spaces[index].link_failures += 1;
-                self.revise(&mut state.identity);
-                if let Err(error) = state.identity.save() {
+                if let Err(error) = self.mutate_identity(&mut state, |identity| {
+                    identity.spaces[index].link_failures += 1;
+                    Ok(())
+                }) {
                     log::error!("could not record the space link failure: {error}");
-                    state.identity = previous;
                     return HostLine::PairRejected {
                         reason: PairRejection::Busy,
                     };
@@ -1161,18 +1138,17 @@ impl Shared {
             }
             let space_name = space.name.clone();
             let (name, platform) = device.normalized();
-            state.identity.admit(&remote, name, platform);
-            state
-                .identity
-                .devices
-                .iter_mut()
-                .find(|device| device.id == remote.to_string())
-                .unwrap()
-                .access = DeviceGrant::Spaces(vec![space_id.into()]);
-            self.revise(&mut state.identity);
-            if let Err(error) = state.identity.save() {
+            if let Err(error) = self.mutate_identity(&mut state, |identity| {
+                identity.admit(&remote, name, platform);
+                identity
+                    .devices
+                    .iter_mut()
+                    .find(|d| d.id == remote.to_string())
+                    .unwrap()
+                    .access = DeviceGrant::Spaces(vec![space_id.into()]);
+                Ok(())
+            }) {
                 log::error!("could not record the space member: {error}");
-                state.identity = previous;
                 return HostLine::PairRejected {
                     reason: PairRejection::Busy,
                 };
@@ -2141,6 +2117,14 @@ fn device_access(device: &DeviceRecord) -> DeviceAccess {
     }
 }
 
+fn live_path(state: &State, id: &str) -> Option<PathInfo> {
+    id.parse::<EndpointId>()
+        .ok()
+        .and_then(|id| state.live.get(&id))
+        .and_then(|connections| connections.first())
+        .map(path_info)
+}
+
 fn hosted_device(state: &State, device: &DeviceRecord) -> HostedDevice {
     HostedDevice {
         access: device_access(device),
@@ -2148,13 +2132,7 @@ fn hosted_device(state: &State, device: &DeviceRecord) -> HostedDevice {
         name: device.name.clone(),
         created_unix: device.created_unix,
         platform: device.platform.clone(),
-        path: device
-            .id
-            .parse::<EndpointId>()
-            .ok()
-            .and_then(|id| state.live.get(&id))
-            .and_then(|connections| connections.first())
-            .map(path_info),
+        path: live_path(state, &device.id),
     }
 }
 
@@ -2225,19 +2203,38 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.iter().zip(b).fold(0_u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-#[derive(Clone)]
-struct PairHandler(Arc<Shared>);
+macro_rules! impl_debug_handler {
+    ($($name:ident)*) => {
+        $(
+            #[derive(Clone)]
+            struct $name(Arc<Shared>);
+            impl std::fmt::Debug for $name {
+                fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str(stringify!($name))
+                }
+            }
+        )*
+    };
+}
 
-impl std::fmt::Debug for PairHandler {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("PairHandler")
-    }
+impl_debug_handler!(PairHandler GroupHandler MainHandler);
+
+async fn finish_control_bi<T: serde::Serialize>(
+    connection: &Connection,
+    mut send: SendStream,
+    reply: &T,
+) -> Result<(), AcceptError> {
+    wire::write_line(&mut send, reply).await?;
+    send.finish()?;
+    let _ = tokio::time::timeout(wire::CONTROL_TIMEOUT, connection.closed()).await;
+    connection.close(0_u32.into(), b"done");
+    Ok(())
 }
 
 impl ProtocolHandler for PairHandler {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let remote = connection.remote_id();
-        let (mut send, recv) = tokio::time::timeout(wire::CONTROL_TIMEOUT, connection.accept_bi())
+        let (send, recv) = tokio::time::timeout(wire::CONTROL_TIMEOUT, connection.accept_bi())
             .await
             .map_err(|_| AcceptError::from_err(timed_out("pairing stream")))??;
         let mut reader = wire::reader(recv);
@@ -2261,27 +2258,14 @@ impl ProtocolHandler for PairHandler {
                 return Err(AcceptError::from_err(error));
             }
         };
-        wire::write_line(&mut send, &reply).await?;
-        send.finish()?;
-        let _ = tokio::time::timeout(wire::CONTROL_TIMEOUT, connection.closed()).await;
-        connection.close(0_u32.into(), b"done");
-        Ok(())
-    }
-}
-
-#[derive(Clone)]
-struct GroupHandler(Arc<Shared>);
-
-impl std::fmt::Debug for GroupHandler {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("GroupHandler")
+        finish_control_bi(&connection, send, &reply).await
     }
 }
 
 impl ProtocolHandler for GroupHandler {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let remote = connection.remote_id().to_string();
-        let (mut send, recv) = tokio::time::timeout(wire::CONTROL_TIMEOUT, connection.accept_bi())
+        let (send, recv) = tokio::time::timeout(wire::CONTROL_TIMEOUT, connection.accept_bi())
             .await
             .map_err(|_| AcceptError::from_err(timed_out("group stream")))??;
         let mut reader = wire::reader(recv);
@@ -2304,20 +2288,7 @@ impl ProtocolHandler for GroupHandler {
                 reason: GroupRejection::NotMember,
             },
         };
-        wire::write_line(&mut send, &reply).await?;
-        send.finish()?;
-        let _ = tokio::time::timeout(wire::CONTROL_TIMEOUT, connection.closed()).await;
-        connection.close(0_u32.into(), b"done");
-        Ok(())
-    }
-}
-
-#[derive(Clone)]
-struct MainHandler(Arc<Shared>);
-
-impl std::fmt::Debug for MainHandler {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("MainHandler")
+        finish_control_bi(&connection, send, &reply).await
     }
 }
 

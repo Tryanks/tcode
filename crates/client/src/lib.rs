@@ -472,12 +472,7 @@ impl HostLink {
         let state = command
             .contains_secret()
             .then(|| self.inner.connection_state.lock().unwrap());
-        if state.as_ref().is_some_and(|state| {
-            !matches!(
-                **state,
-                ConnectionState::Connected { .. } | ConnectionState::Syncing { .. }
-            )
-        }) {
+        if state.as_ref().is_some_and(|state| !is_live_state(state)) {
             return Err(error(
                 "disconnected",
                 "Saving a secret requires a connection",
@@ -505,10 +500,7 @@ impl HostLink {
         for write in &evicted {
             delivery.failed.push_back((
                 write.entry.clone(),
-                error(
-                    "outbox_full",
-                    "The oldest pending write exceeded the outbox limit",
-                ),
+                outbox_full_error("The oldest pending write exceeded the outbox limit"),
             ));
         }
         while delivery.failed.len() > outbox::MAX_ITEMS {
@@ -523,8 +515,7 @@ impl HostLink {
             if let Some(waiter) = self.inner.pending.lock().unwrap().remove(&write.id) {
                 let _ = waiter.sender.try_send(HostMessage::Ack {
                     id: write.id,
-                    result: Err(error(
-                        "outbox_full",
+                    result: Err(outbox_full_error(
                         "The oldest pending write exceeded the outbox limit",
                     )),
                 });
@@ -532,17 +523,14 @@ impl HostLink {
         }
         self.flush_outbox();
         if rejected {
-            Err(error("outbox_full", "Write exceeds the outbox byte limit"))
+            Err(outbox_full_error("Write exceeds the outbox byte limit"))
         } else {
             Ok(())
         }
     }
 
     fn flush_outbox(&self) {
-        if !matches!(
-            self.connection_state(),
-            ConnectionState::Connected { .. } | ConnectionState::Syncing { .. }
-        ) {
+        if !is_live_state(&self.connection_state()) {
             return;
         }
         let mut delivery = self.inner.delivery.lock().unwrap();
@@ -606,12 +594,10 @@ impl HostLink {
         let (sender, receiver) = async_channel::bounded(1);
         let query = matches!(payload, ClientPayload::Query(_));
         let state_guard = query.then(|| self.inner.connection_state.lock().unwrap());
-        if state_guard.as_ref().is_some_and(|state| {
-            !matches!(
-                **state,
-                ConnectionState::Connected { .. } | ConnectionState::Syncing { .. }
-            )
-        }) {
+        if state_guard
+            .as_ref()
+            .is_some_and(|state| !is_live_state(state))
+        {
             return Err(error("disconnected", "Read requires a connection"));
         }
         self.inner.pending.lock().unwrap().insert(
@@ -929,26 +915,37 @@ impl HostLink {
     pub async fn shutdown(&self) -> Result<(), ProtocolError> {
         let result = self.command(Command::ShutdownAllAndFlush).await;
         self.close();
-        match result? {
-            CommandResponse::Unit => Ok(()),
-            other => Err(ProtocolError {
-                code: "unexpected_response".into(),
-                message: format!("expected unit shutdown ack, got {other:?}"),
-            }),
-        }
+        expect_unit_shutdown(result)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn shutdown_blocking(&self) -> Result<(), ProtocolError> {
         let result = self.command_blocking(Command::ShutdownAllAndFlush);
         self.close();
-        match result? {
-            CommandResponse::Unit => Ok(()),
-            other => Err(ProtocolError {
-                code: "unexpected_response".into(),
-                message: format!("expected unit shutdown ack, got {other:?}"),
-            }),
-        }
+        expect_unit_shutdown(result)
+    }
+}
+
+fn is_live_state(state: &ConnectionState) -> bool {
+    matches!(
+        state,
+        ConnectionState::Connected { .. } | ConnectionState::Syncing { .. }
+    )
+}
+
+fn outbox_full_error(message: &str) -> ProtocolError {
+    error("outbox_full", message)
+}
+
+fn expect_unit_shutdown(
+    result: Result<CommandResponse, ProtocolError>,
+) -> Result<(), ProtocolError> {
+    match result? {
+        CommandResponse::Unit => Ok(()),
+        other => Err(ProtocolError {
+            code: "unexpected_response".into(),
+            message: format!("expected unit shutdown ack, got {other:?}"),
+        }),
     }
 }
 

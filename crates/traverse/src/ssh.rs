@@ -491,42 +491,31 @@ fn exit_of(status: std::process::ExitStatus) -> Exit {
 }
 
 #[cfg(unix)]
-fn signal_of(number: libc::c_int) -> Sig {
-    match number {
-        libc::SIGABRT => Sig::ABRT,
-        libc::SIGALRM => Sig::ALRM,
-        libc::SIGFPE => Sig::FPE,
-        libc::SIGHUP => Sig::HUP,
-        libc::SIGILL => Sig::ILL,
-        libc::SIGINT => Sig::INT,
-        libc::SIGKILL => Sig::KILL,
-        libc::SIGPIPE => Sig::PIPE,
-        libc::SIGQUIT => Sig::QUIT,
-        libc::SIGSEGV => Sig::SEGV,
-        libc::SIGTERM => Sig::TERM,
-        libc::SIGUSR1 => Sig::USR1,
-        other => Sig::Custom(other.to_string()),
-    }
+macro_rules! ssh_signals {
+    ($($c:ident => $s:ident),* $(,)?) => {
+        #[cfg(unix)]
+        fn signal_of(number: libc::c_int) -> Sig {
+            match number {
+                $(libc::$c => Sig::$s,)*
+                other => Sig::Custom(other.to_string()),
+            }
+        }
+        #[cfg(unix)]
+        fn signal_number(signal: &Sig) -> Option<libc::c_int> {
+            Some(match signal {
+                $(Sig::$s => libc::$c,)*
+                Sig::Custom(_) => return None,
+            })
+        }
+    };
 }
 
 #[cfg(unix)]
-fn signal_number(signal: &Sig) -> Option<libc::c_int> {
-    Some(match signal {
-        Sig::ABRT => libc::SIGABRT,
-        Sig::ALRM => libc::SIGALRM,
-        Sig::FPE => libc::SIGFPE,
-        Sig::HUP => libc::SIGHUP,
-        Sig::ILL => libc::SIGILL,
-        Sig::INT => libc::SIGINT,
-        Sig::KILL => libc::SIGKILL,
-        Sig::PIPE => libc::SIGPIPE,
-        Sig::QUIT => libc::SIGQUIT,
-        Sig::SEGV => libc::SIGSEGV,
-        Sig::TERM => libc::SIGTERM,
-        Sig::USR1 => libc::SIGUSR1,
-        Sig::Custom(_) => return None,
-    })
-}
+ssh_signals!(
+    SIGABRT => ABRT, SIGALRM => ALRM, SIGFPE => FPE, SIGHUP => HUP,
+    SIGILL => ILL, SIGINT => INT, SIGKILL => KILL, SIGPIPE => PIPE,
+    SIGQUIT => QUIT, SIGSEGV => SEGV, SIGTERM => TERM, SIGUSR1 => USR1,
+);
 
 async fn run_pty(
     input: &mut ChannelReadHalf,

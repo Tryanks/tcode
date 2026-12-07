@@ -462,19 +462,27 @@ fn hop_by_hop(name: &str, nominated: &str) -> bool {
 }
 
 async fn proxy(browser: TcpStream, connection: &PreviewConnection) -> io::Result<()> {
+    async fn reject_proxy<W: AsyncWrite + Unpin>(
+        write: &mut W,
+        status: &str,
+        body: &[u8],
+        error: io::Error,
+    ) -> io::Error {
+        let _ = response(write, status, "text/plain", body).await;
+        error
+    }
     let (browser_read, mut browser_write) = browser.into_split();
     let mut browser_read = BufReader::new(browser_read);
     let request = match read_request(&mut browser_read).await {
         Ok(request) => request,
         Err(error) => {
-            response(
+            return Err(reject_proxy(
                 &mut browser_write,
                 "400 Bad Request",
-                "text/plain",
                 b"malformed request",
+                error,
             )
-            .await?;
-            return Err(error);
+            .await);
         }
     };
     let connect = request.method == "CONNECT";
@@ -492,17 +500,13 @@ async fn proxy(browser: TcpStream, connection: &PreviewConnection) -> io::Result
             && (!connect || (target.path() == "/" && target.query().is_none()))
     });
     let Some(target) = target else {
-        response(
+        return Err(reject_proxy(
             &mut browser_write,
             "400 Bad Request",
-            "text/plain",
             b"expected CONNECT host:port or an absolute-form request",
+            io::Error::new(io::ErrorKind::InvalidData, "invalid proxy target"),
         )
-        .await?;
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "invalid proxy target",
-        ));
+        .await);
     };
     let chunked = request.headers.get("transfer-encoding").map(String::as_str);
     let length = request
@@ -516,17 +520,13 @@ async fn proxy(browser: TcpStream, connection: &PreviewConnection) -> io::Result
         || (chunked.is_some() && request.headers.contains_key("content-length"))
         || (request.headers.contains_key("content-length") && length.is_none())
     {
-        response(
+        return Err(reject_proxy(
             &mut browser_write,
             "400 Bad Request",
-            "text/plain",
             b"ambiguous request framing",
+            io::Error::new(io::ErrorKind::InvalidData, "ambiguous request framing"),
         )
-        .await?;
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "ambiguous request framing",
-        ));
+        .await);
     }
     let upgrade = request
         .headers
@@ -537,14 +537,10 @@ async fn proxy(browser: TcpStream, connection: &PreviewConnection) -> io::Result
     let tunnel = match connection.tunnel(host, port).await {
         Ok(tunnel) => tunnel,
         Err(error) => {
-            response(
-                &mut browser_write,
-                "502 Bad Gateway",
-                "text/plain",
-                error.to_string().as_bytes(),
-            )
-            .await?;
-            return Err(error);
+            let msg = error.to_string();
+            return Err(
+                reject_proxy(&mut browser_write, "502 Bad Gateway", msg.as_bytes(), error).await,
+            );
         }
     };
     let Tunnel {

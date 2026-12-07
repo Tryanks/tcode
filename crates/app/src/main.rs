@@ -96,20 +96,14 @@ fn handle_quit(_: &Quit, shell: &Entity<AppShell>, cx: &mut App) {
         return;
     }
 
-    let prompt_state = window_state.clone();
+    let state = window_state.clone();
     if window_handle
         .update(cx, move |_, window, cx| {
-            let quit_state = prompt_state.clone();
-            let cancel_state = prompt_state.clone();
-            let enter_state = prompt_state.clone();
-            let escape_state = prompt_state.clone();
             window.open_alert_dialog(cx, move |alert, _, cx| {
-                let alert = alert.bg(cx.theme().popover);
-                let quit_state = quit_state.clone();
-                let cancel_state = cancel_state.clone();
-                let enter_state = enter_state.clone();
-                let escape_state = escape_state.clone();
+                let (quit_state, cancel_state, enter_state, escape_state) =
+                    (state.clone(), state.clone(), state.clone(), state.clone());
                 alert
+                    .bg(cx.theme().popover)
                     .title(tcode_ui::tr!("quit.title"))
                     .description(description.clone())
                     .footer(

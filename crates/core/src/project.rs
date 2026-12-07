@@ -352,54 +352,31 @@ impl SessionMeta {
     #[cfg(feature = "process")]
     pub fn new(provider: ProviderKind, cwd: PathBuf, model: Option<String>) -> Self {
         let now = now_secs();
-        Self {
-            id: uuid::Uuid::new_v4().to_string(),
-            title: format!("New {} session", provider.display_name()),
-            pull_requests: Vec::new(),
-            pull_request_watches_paused: false,
-            pull_request_reviews: Vec::new(),
-            pull_request_operations: Vec::new(),
-            provider,
-            profile_id: None,
-            cwd,
-            project_id: None,
-            model,
-            archived_at: None,
-            settled_at: None,
-            settled_override: None,
-            unsettled_at: None,
-            auto_settle_disabled_at: None,
-            pinned_at: None,
-            pin_order: None,
-            draft_text: None,
-            worktree: None,
-            other_worktrees: Vec::new(),
-            resume_cursor: None,
-            pending_fork: None,
-            fork_origin: None,
-            moved_from: None,
-            handoff_due: false,
-            session_transfer_from: None,
-            imported_from: None,
-            option_selections: Vec::new(),
-            acp_agent_id: None,
-            collaboration_id: None,
-            guide_for: None,
-            parent_session_id: None,
-            native_subagent: None,
-            cancelled_at: None,
-            expectation: None,
-            follow_up: None,
-            parked_at: None,
-            settle_suggestion_dismissed_at: None,
-            self_settle: None,
-            started_by: None,
-            control_watches: Vec::new(),
-            remote_parent: None,
-            remote_children: Vec::new(),
-            remote_watches: Vec::new(),
-            created_at: now,
-            updated_at: now,
+        macro_rules! session_meta {
+            ([$($f:ident : $v:expr;)*] [$($z:ident)*]) => {
+                Self { $($f: $v,)* $($z: Default::default(),)* }
+            };
+        }
+        session_meta! {
+            [
+                id: uuid::Uuid::new_v4().to_string();
+                title: format!("New {} session", provider.display_name());
+                provider: provider;
+                cwd: cwd;
+                model: model;
+                created_at: now;
+                updated_at: now;
+            ]
+            [
+                pull_requests pull_request_watches_paused pull_request_reviews
+                pull_request_operations profile_id project_id archived_at settled_at
+                settled_override unsettled_at auto_settle_disabled_at pinned_at pin_order
+                draft_text worktree other_worktrees resume_cursor pending_fork fork_origin
+                moved_from handoff_due session_transfer_from imported_from option_selections
+                acp_agent_id collaboration_id guide_for parent_session_id native_subagent
+                cancelled_at expectation follow_up parked_at settle_suggestion_dismissed_at
+                self_settle started_by control_watches remote_parent remote_children remote_watches
+            ]
         }
     }
 }

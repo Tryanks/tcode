@@ -20,6 +20,31 @@ type FilePicker = dyn Fn() -> HostFuture<'static, Result<Vec<PickedFile>, Device
 type EditorOpener = dyn Fn(&Path) -> Result<(), String>;
 type MulticastLock = dyn Fn(bool) + Send + Sync;
 
+macro_rules! with_setters {
+    ($($fn:ident ($arg:ident: $ty:ty) => $field:ident = $val:expr;)*) => {
+        $(
+            pub fn $fn(mut self, $arg: $ty) -> Self {
+                self.$field = Some($val);
+                self
+            }
+        )*
+    };
+}
+
+macro_rules! option_caps {
+    ($($sup:ident => $pick:ident -> $ret:ty : $field:ident;)*) => {
+        $(
+            fn $sup(&self) -> bool { self.$field.is_some() }
+            fn $pick(&self) -> HostFuture<'_, $ret> {
+                self.$field.as_ref().map_or_else(
+                    || Box::pin(async { Err(DeviceFailure::Unsupported) }) as HostFuture<'_, _>,
+                    |f| f(),
+                )
+            }
+        )*
+    };
+}
+
 pub struct NativeClientHost {
     speech: Option<std::rc::Rc<dyn tcode_client::speech::SpeechRecognizer>>,
     words: Option<std::rc::Rc<dyn tcode_client::words::WordSegmenter>>,
@@ -87,75 +112,17 @@ impl NativeClientHost {
         }
     }
 
-    pub fn with_platform(mut self, platform: impl Into<String>) -> Self {
-        self.platform = Some(platform.into());
-        self
-    }
-
-    pub fn with_qr_scanner(
-        mut self,
-        scanner: impl Fn() -> HostFuture<'static, Result<Option<String>, DeviceFailure>> + 'static,
-    ) -> Self {
-        self.qr_scanner = Some(Box::new(scanner));
-        self
-    }
-
-    pub fn with_word_segmenter(
-        mut self,
-        segmenter: impl tcode_client::words::WordSegmenter + 'static,
-    ) -> Self {
-        self.words = Some(std::rc::Rc::new(segmenter));
-        self
-    }
-
-    pub fn with_speech_recognizer(
-        mut self,
-        recognizer: impl tcode_client::speech::SpeechRecognizer + 'static,
-    ) -> Self {
-        self.speech = Some(std::rc::Rc::new(recognizer));
-        self
-    }
-
-    pub fn with_image_picker(
-        mut self,
-        picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>> + 'static,
-    ) -> Self {
-        self.image_picker = Some(Box::new(picker));
-        self
-    }
-
-    pub fn with_file_picker(
-        mut self,
-        picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>> + 'static,
-    ) -> Self {
-        self.file_picker = Some(Box::new(picker));
-        self
-    }
-
-    pub fn with_multicast_lock(mut self, lock: impl Fn(bool) + Send + Sync + 'static) -> Self {
-        self.multicast_lock = Some(Arc::new(lock));
-        self
-    }
-
-    pub fn with_system_browser(mut self, browser: Arc<SystemBrowser>) -> Self {
-        self.system_browser = Some(browser);
-        self
-    }
-
-    pub fn with_editor_opener(
-        mut self,
-        open: impl Fn(&Path) -> Result<(), String> + 'static,
-    ) -> Self {
-        self.editor = Some(Box::new(open));
-        self
-    }
-
-    pub fn with_machine_editor(
-        mut self,
-        editor: impl tcode_client::host::MachineEditor + 'static,
-    ) -> Self {
-        self.machine_editor = Some(std::rc::Rc::new(editor));
-        self
+    with_setters! {
+        with_platform(platform: impl Into<String>) => platform = platform.into();
+        with_qr_scanner(scanner: impl Fn() -> HostFuture<'static, Result<Option<String>, DeviceFailure>> + 'static) => qr_scanner = Box::new(scanner);
+        with_word_segmenter(segmenter: impl tcode_client::words::WordSegmenter + 'static) => words = std::rc::Rc::new(segmenter);
+        with_speech_recognizer(recognizer: impl tcode_client::speech::SpeechRecognizer + 'static) => speech = std::rc::Rc::new(recognizer);
+        with_image_picker(picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>> + 'static) => image_picker = Box::new(picker);
+        with_file_picker(picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>> + 'static) => file_picker = Box::new(picker);
+        with_multicast_lock(lock: impl Fn(bool) + Send + Sync + 'static) => multicast_lock = Arc::new(lock);
+        with_system_browser(browser: Arc<SystemBrowser>) => system_browser = browser;
+        with_editor_opener(open: impl Fn(&Path) -> Result<(), String> + 'static) => editor = Box::new(open);
+        with_machine_editor(editor: impl tcode_client::host::MachineEditor + 'static) => machine_editor = std::rc::Rc::new(editor);
     }
 
     fn prefs_path(&self) -> PathBuf {
@@ -378,37 +345,10 @@ impl ClientHost for NativeClientHost {
         }
     }
 
-    fn supports_qr(&self) -> bool {
-        self.qr_scanner.is_some()
-    }
-
-    fn scan_qr(&self) -> HostFuture<'_, Result<Option<String>, DeviceFailure>> {
-        self.qr_scanner.as_ref().map_or_else(
-            || Box::pin(async { Err(DeviceFailure::Unsupported) }) as HostFuture<'_, _>,
-            |scanner| scanner(),
-        )
-    }
-
-    fn supports_image_picker(&self) -> bool {
-        self.image_picker.is_some()
-    }
-
-    fn pick_images(&self) -> HostFuture<'_, Result<Vec<PickedFile>, DeviceFailure>> {
-        self.image_picker.as_ref().map_or_else(
-            || Box::pin(async { Err(DeviceFailure::Unsupported) }) as HostFuture<'_, _>,
-            |picker| picker(),
-        )
-    }
-
-    fn supports_file_picker(&self) -> bool {
-        self.file_picker.is_some()
-    }
-
-    fn pick_files(&self) -> HostFuture<'_, Result<Vec<PickedFile>, DeviceFailure>> {
-        self.file_picker.as_ref().map_or_else(
-            || Box::pin(async { Err(DeviceFailure::Unsupported) }) as HostFuture<'_, _>,
-            |picker| picker(),
-        )
+    option_caps! {
+        supports_qr => scan_qr -> Result<Option<String>, DeviceFailure> : qr_scanner;
+        supports_image_picker => pick_images -> Result<Vec<PickedFile>, DeviceFailure> : image_picker;
+        supports_file_picker => pick_files -> Result<Vec<PickedFile>, DeviceFailure> : file_picker;
     }
 }
 

@@ -122,6 +122,16 @@ fn ok(id: u32) -> Status {
     }
 }
 
+fn file_times(attrs: &FileAttributes) -> Option<std::fs::FileTimes> {
+    let (atime, mtime) = (attrs.atime?, attrs.mtime?);
+    let at = |s: u32| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s.into());
+    Some(
+        std::fs::FileTimes::new()
+            .set_accessed(at(atime))
+            .set_modified(at(mtime)),
+    )
+}
+
 async fn apply(path: &Path, attrs: &FileAttributes) -> io::Result<()> {
     if let Some(size) = attrs.size {
         tokio::fs::OpenOptions::new()
@@ -136,13 +146,8 @@ async fn apply(path: &Path, attrs: &FileAttributes) -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt as _;
         tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o7777)).await?;
     }
-    if let (Some(atime), Some(mtime)) = (attrs.atime, attrs.mtime) {
+    if let Some(times) = file_times(attrs) {
         let path = path.to_path_buf();
-        let at =
-            |seconds: u32| std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds.into());
-        let times = std::fs::FileTimes::new()
-            .set_accessed(at(atime))
-            .set_modified(at(mtime));
         tokio::task::spawn_blocking(move || {
             std::fs::OpenOptions::new()
                 .write(true)
@@ -310,13 +315,7 @@ impl russh_sftp::server::Handler for Sftp {
                 .await
                 .map_err(failure)?;
         }
-        if let (Some(atime), Some(mtime)) = (attrs.atime, attrs.mtime) {
-            let at = |seconds: u32| {
-                std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds.into())
-            };
-            let times = std::fs::FileTimes::new()
-                .set_accessed(at(atime))
-                .set_modified(at(mtime));
+        if let Some(times) = file_times(&attrs) {
             let std_file = file.try_clone().await.map_err(failure)?.into_std().await;
             tokio::task::spawn_blocking(move || std_file.set_times(times))
                 .await
