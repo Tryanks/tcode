@@ -867,24 +867,15 @@ fn a_shortened_output_loads_whole_when_asked(cx: &mut TestAppContext) {
             },
         },
     });
-    let log = [
-        serde_json::json!({ "ts": 1_000, "event": { "type": "turn_started", "turn_id": "t" } }),
-        serde_json::json!({ "ts": 1_001, "event": { "type": "item_completed", "id": "user",
-            "content": { "kind": "user_message", "text": "Dump it." } } }),
-        call,
-        serde_json::json!({ "ts": 3_000, "event": { "type": "turn_completed", "turn_id": "t",
-            "status": "completed", "usage": null } }),
-    ]
-    .map(|line| line.to_string())
-    .join("\n");
+    let log = turn_log("Dump it.", &[call]);
     let (mut thread, cx) = StoredThread::open(cx, &log, 1_024.);
     thread.open_work_log("long", cx);
     click(cx, "activity-row-long");
     assert!(shows(cx, "load-output-long"), "the preview offers the rest");
     click(cx, "load-output-long");
-    step_until(&mut thread, "the whole output", cx, |cx| {
-        !shows(cx, "load-output-long")
-    });
+    thread
+        .driver
+        .settle_until(cx, "the whole output", |cx| !shows(cx, "load-output-long"));
     click(cx, "tool-text-long-output-more");
     assert!(shows(cx, "tool-text-long-output"));
     thread.shutdown(cx);
@@ -909,24 +900,16 @@ fn shell_log(id: &str, lines: usize) -> String {
         "ts": 2_000,
         "event": { "type": "item_completed", "id": id, "content": content },
     });
-    [
-        serde_json::json!({ "ts": 1_000, "event": { "type": "turn_started", "turn_id": "t" } }),
-        serde_json::json!({ "ts": 1_001, "event": { "type": "item_completed", "id": "user",
-            "content": { "kind": "user_message", "text": "Count." } } }),
-        call,
-        serde_json::json!({ "ts": 3_000, "event": { "type": "turn_completed", "turn_id": "t",
-            "status": "completed", "usage": null } }),
-    ]
-    .map(|line| line.to_string())
-    .join("\n")
+    turn_log("Count.", &[call])
 }
 
-fn copied_output(id: &str, cx: &mut VisualTestContext) -> String {
-    let output = cx
-        .debug_bounds(format!("command-output-{id}").leak())
-        .expect("the output's grid");
-    let from = output.origin + gpui::point(px(1.), px(1.));
-    let to = output.bottom_right() - gpui::point(px(1.), px(1.));
+fn copied_between(
+    from_bounds: gpui::Bounds<gpui::Pixels>,
+    to_bounds: gpui::Bounds<gpui::Pixels>,
+    cx: &mut VisualTestContext,
+) -> String {
+    let from = from_bounds.origin + gpui::point(px(1.), px(1.));
+    let to = to_bounds.bottom_right() - gpui::point(px(1.), px(1.));
     cx.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_move(to, Some(gpui::MouseButton::Left), Modifiers::default());
     cx.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::default());
@@ -936,13 +919,33 @@ fn copied_output(id: &str, cx: &mut VisualTestContext) -> String {
         .unwrap_or_default()
 }
 
-fn step_until(
-    thread: &mut StoredThread,
-    what: &str,
-    cx: &mut VisualTestContext,
-    done: impl FnMut(&mut VisualTestContext) -> bool,
-) {
-    thread.driver.settle_until(cx, what, done);
+fn copied_output(id: &str, cx: &mut VisualTestContext) -> String {
+    let output = cx
+        .debug_bounds(format!("command-output-{id}").leak())
+        .expect("the output's grid");
+    copied_between(output, output, cx)
+}
+
+fn turn_log(prompt: &str, body: &[serde_json::Value]) -> String {
+    let user = serde_json::json!({
+        "type": "item_completed",
+        "id": "user",
+        "content": { "kind": "user_message", "text": prompt }
+    });
+    std::iter::once(
+        serde_json::json!({ "ts": 1_000, "event": { "type": "turn_started", "turn_id": "t" } }),
+    )
+    .chain(std::iter::once(
+        serde_json::json!({ "ts": 1_001, "event": user }),
+    ))
+    .chain(body.iter().cloned())
+    .chain(std::iter::once(serde_json::json!({
+        "ts": 3_000,
+        "event": { "type": "turn_completed", "turn_id": "t", "status": "completed", "usage": null }
+    })))
+    .map(|line| line.to_string())
+    .collect::<Vec<_>>()
+    .join("\n")
 }
 
 #[gpui::test]
@@ -954,7 +957,7 @@ fn a_long_command_shows_its_last_lines(cx: &mut TestAppContext) {
     let (mut thread, cx) = StoredThread::open(cx, &log, 1_024.);
     thread.open_work_log("count", cx);
     click(cx, "activity-row-count");
-    step_until(&mut thread, "the host's screen", cx, |cx| {
+    thread.driver.settle_until(cx, "the host's screen", |cx| {
         copied_output("count", cx).ends_with("line 300 of the run")
     });
     let shown = copied_output("count", cx);
@@ -987,11 +990,13 @@ fn a_shortened_commands_copy_output_copies_whole(cx: &mut TestAppContext) {
     draw_settled(cx);
     click(cx, "menu-item-1");
     let whole = numbered(lines);
-    step_until(&mut thread, "the whole output copied", cx, |cx| {
-        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
-            .as_deref()
-            == Some(whole.as_str())
-    });
+    thread
+        .driver
+        .settle_until(cx, "the whole output copied", |cx| {
+            cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+                .as_deref()
+                == Some(whole.as_str())
+        });
     thread.shutdown(cx);
 }
 
@@ -1004,40 +1009,25 @@ fn a_selection_runs_from_a_reply_through_a_visualization(cx: &mut TestAppContext
         serde_json::json!({ "ts": 2_000,
             "event": { "type": "item_completed", "id": id, "content": content } })
     };
-    let log = [
-        serde_json::json!({ "ts": 1_000, "event": { "type": "turn_started", "turn_id": "t" } }),
-        item(
-            "user",
-            serde_json::json!({ "kind": "user_message", "text": "How did it go?" }),
-        ),
-        item(
-            "reply",
-            serde_json::json!({ "kind": "assistant_message", "text": "The run:" }),
-        ),
-        item(
-            "page",
-            serde_json::json!({ "kind": "tool_call", "name": "mcp__tcode_visualize__visualize",
-                "input": { "title": "Run", "html": html },
-                "output": "{\"rendered\":true}", "status": "completed" }),
-        ),
-        serde_json::json!({ "ts": 3_000, "event": { "type": "turn_completed", "turn_id": "t",
-            "status": "completed", "usage": null } }),
-    ]
-    .map(|line| line.to_string())
-    .join("\n");
+    let log = turn_log(
+        "How did it go?",
+        &[
+            item(
+                "reply",
+                serde_json::json!({ "kind": "assistant_message", "text": "The run:" }),
+            ),
+            item(
+                "page",
+                serde_json::json!({ "kind": "tool_call", "name": "mcp__tcode_visualize__visualize",
+                    "input": { "title": "Run", "html": html },
+                    "output": "{\"rendered\":true}", "status": "completed" }),
+            ),
+        ],
+    );
     let (thread, cx) = StoredThread::open(cx, &log, 1_024.);
     let reply = cx.debug_bounds("markdown-block-0").expect("the reply");
     let page = cx.debug_bounds("visualize-page-page").expect("the page");
-    let from = reply.origin + gpui::point(px(1.), px(1.));
-    let to = page.bottom_right() - gpui::point(px(1.), px(1.));
-    cx.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::default());
-    cx.simulate_mouse_move(to, Some(gpui::MouseButton::Left), Modifiers::default());
-    cx.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::default());
-    draw_settled(cx);
-    cx.dispatch_action(gpui_base::input::Copy);
-    let copied = cx
-        .update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
-        .unwrap_or_default();
+    let copied = copied_between(reply, page, cx);
     assert_eq!(
         copied,
         "The run:\nBuild status green\nStep\tTook\nCompile\t41 s"

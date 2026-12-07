@@ -181,6 +181,7 @@ fn a_lead_row_names_its_waiting_agent_after_a_whole_verb(cx: &mut TestAppContext
         ("idle", None, "idle"),
         ("lead-short", None, "lead-short"),
         ("agent-short", Some("lead-short"), "Explore"),
+        ("mirror", Some("lead-short"), "mirror"),
         ("lead-long", None, "lead-long"),
         ("agent-long", Some("lead-long"), long.as_str()),
     ]
@@ -188,6 +189,7 @@ fn a_lead_row_names_its_waiting_agent_after_a_whole_verb(cx: &mut TestAppContext
         let mut meta = session(id, parent);
         meta.title = title.into();
         meta.project_id = Some(project.id.clone());
+        meta.native_subagent = (id == "mirror").then(|| "spawn-1".into());
         meta
     });
     let waiting = tcode_protocol::SessionActivity {
@@ -258,6 +260,7 @@ fn a_lead_row_names_its_waiting_agent_after_a_whole_verb(cx: &mut TestAppContext
         cx.debug_bounds("compact-row-agent-short").is_none(),
         "the agent has no row of its own"
     );
+    assert!(cx.debug_bounds("compact-row-mirror").is_none());
 }
 
 struct TestHost {
@@ -1108,64 +1111,77 @@ fn the_grouped_list_keeps_the_readers_place_as_threads_change(cx: &mut TestAppCo
     assert!(cx.debug_bounds("sidebar-thread-other-0").is_some());
 }
 
-#[gpui::test]
-fn agents_are_not_listed(cx: &mut TestAppContext) {
-    use tcode_protocol::{IndexSnapshot, ServerEvent, Topic};
-    let (store, _outgoing, incoming, _link, _pump) =
-        crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
-    let project = Project::from_root(PathBuf::from("/project"));
-    let sessions = [
-        ("parent", None),
-        ("child", Some("parent")),
-        ("mirror", Some("parent")),
-        ("other", None),
-    ]
-    .into_iter()
-    .map(|(id, parent)| {
-        let mut meta = session(id, parent);
-        meta.project_id = Some(project.id.clone());
-        meta.native_subagent = (id == "mirror").then(|| "spawn-1".into());
-        meta
-    })
-    .collect();
-    let send = |topic, event| crate::test_client::push_event(&incoming, topic, event);
-    send(
-        Topic::Settings,
-        ServerEvent::SettingsSnapshot(Default::default()),
-    );
-    send(
-        Topic::Index,
-        ServerEvent::IndexSnapshot(IndexSnapshot {
-            summary: Default::default(),
-            sessions,
-            projects: vec![project],
-        }),
-    );
-    store.update(cx, |store, cx| store.show_alone("other".into(), cx));
-    let window_state = cx.new(|_| WindowState::default().with_compact(true));
-    let (_, cx) = cx.add_window_view(|_, cx| {
+struct ShelfHost {
+    store: Entity<WorkspaceStore>,
+    incoming: async_channel::Sender<String>,
+    window_state: Entity<WindowState>,
+    sidebar: Entity<SessionsSidebar>,
+    _link: tcode_client::HostLink,
+    _pump: gpui::Task<()>,
+    _outside: gpui::Task<()>,
+}
+
+fn new_sidebar_shelf<'a>(
+    cx: &'a mut TestAppContext,
+    sessions: Vec<SessionMeta>,
+    projects: Vec<Project>,
+    selected: &str,
+    before_seed: impl FnOnce(&Entity<WorkspaceStore>, &mut TestAppContext),
+) -> (ShelfHost, &'a mut VisualTestContext) {
+    let (store, outgoing, incoming, _link, _pump) =
+        crate::test_client::unseeded_store(crate::store::WorkspaceAttachment::Local, cx);
+    let (index, outside) = crate::store::tests::host_index(sessions, projects, Default::default());
+    let _outside =
+        crate::store::tests::answer_outside_index(cx, outgoing, incoming.clone(), outside);
+    crate::shell::tests::shell_behind(&store, cx);
+    before_seed(&store, cx);
+    crate::store::tests::seed_full_scope(&store, &incoming, Vec::new(), cx);
+    for (topic, event) in [
+        (
+            tcode_protocol::Topic::Settings,
+            tcode_protocol::ServerEvent::SettingsSnapshot(Default::default()),
+        ),
+        (
+            tcode_protocol::Topic::Index,
+            tcode_protocol::ServerEvent::IndexSnapshot(index),
+        ),
+    ] {
+        crate::test_client::push_event(&incoming, topic, event);
+    }
+    store.update(cx, |store, cx| store.show_thread(selected.into(), cx));
+    let window_state = cx.new(|_| WindowState::default());
+    let (sidebar, cx) = cx.add_window_view(|_, cx| {
         SessionsSidebar::new(vec![store.clone()], window_state.clone(), cx)
     });
-    cx.simulate_resize(size(px(393.), px(852.)));
-    cx.run_until_parked();
+    (
+        ShelfHost {
+            store,
+            incoming,
+            window_state,
+            sidebar,
+            _link,
+            _pump,
+            _outside,
+        },
+        cx,
+    )
+}
+
+fn click_and_draw(cx: &mut VisualTestContext, selector: &'static str) {
+    let bounds = cx.debug_bounds(selector).unwrap();
+    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+    draw(cx);
     cx.run_until_parked();
     draw(cx);
-    assert!(cx.debug_bounds("compact-row-parent").is_some());
-    assert!(cx.debug_bounds("compact-row-child").is_none());
-    assert!(cx.debug_bounds("compact-row-mirror").is_none());
 }
 
 #[gpui::test]
 fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_rows(
     cx: &mut TestAppContext,
 ) {
-    use tcode_protocol::{ServerEvent, Topic};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     cx.update(|cx| cx.set_reduce_motion(true));
-    let (store, outgoing, incoming, _link, _pump) =
-        crate::test_client::unseeded_store(crate::store::WorkspaceAttachment::Local, cx);
-    let send = |topic, event| crate::test_client::push_event(&incoming, topic, event);
     let mut project = Project::from_root(PathBuf::from("/sample"));
     project.id = "sample".into();
     let sessions = (0..8)
@@ -1183,28 +1199,15 @@ fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_ro
             meta
         }))
         .collect();
-    let (index, outside) = crate::store::tests::host_index(
+    let (shelf, cx) = new_sidebar_shelf(
+        cx,
         sessions,
         vec![project, Project::from_root(PathBuf::from("/other-sample"))],
-        Default::default(),
+        "settled-39",
+        |_, _| {},
     );
-    let _outside =
-        crate::store::tests::answer_outside_index(cx, outgoing, incoming.clone(), outside.clone());
-    crate::shell::tests::shell_behind(&store, cx);
-    crate::store::tests::seed_full_scope(&store, &incoming, Vec::new(), cx);
-    send(
-        Topic::Settings,
-        ServerEvent::SettingsSnapshot(Default::default()),
-    );
-    send(Topic::Index, ServerEvent::IndexSnapshot(index));
-    store.update(cx, |store, cx| {
-        store.show_thread("settled-39".into(), cx);
-        store.open_thread("settled-39", cx);
-    });
-    let window_state = cx.new(|_| WindowState::default());
-    let (sidebar, cx) = cx.add_window_view(|_, cx| {
-        SessionsSidebar::new(vec![store.clone()], window_state.clone(), cx)
-    });
+    let (store, window_state, sidebar) = (&shelf.store, &shelf.window_state, &shelf.sidebar);
+    store.update(cx, |store, cx| store.open_thread("settled-39", cx));
     cx.simulate_resize(size(px(393.), px(6000.)));
     for compact in [false, true] {
         window_state.update(cx, |state, cx| {
@@ -1254,24 +1257,17 @@ fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_ro
                 previous = Some(bounds.top());
             }
         };
-        let click = |cx: &mut VisualTestContext, selector: &'static str| {
-            let bounds = cx.debug_bounds(selector).unwrap();
-            cx.simulate_click(bounds.center(), gpui::Modifiers::default());
-            draw(cx);
-            cx.run_until_parked();
-            draw(cx);
-        };
         verify(cx, 0);
         assert!(cx.debug_bounds(selector("settled-0")).is_none());
-        click(cx, "settled-recent");
+        click_and_draw(cx, "settled-recent");
         verify(cx, 10);
         assert!(cx.debug_bounds(selector("settled-10")).is_none());
-        click(cx, "settled-more-recent");
+        click_and_draw(cx, "settled-more-recent");
         verify(cx, 35);
         assert!(cx.debug_bounds(selector("settled-35")).is_none());
-        click(cx, "settled-recent");
+        click_and_draw(cx, "settled-recent");
         verify(cx, 0);
-        click(cx, "settled-recent");
+        click_and_draw(cx, "settled-recent");
         verify(cx, 10);
         if !compact {
             sidebar.update(cx, |sidebar, cx| {
@@ -1293,7 +1289,7 @@ fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_ro
             });
             draw(cx);
             verify(cx, 0);
-            click(cx, "settled-recent");
+            click_and_draw(cx, "settled-recent");
         }
         verify(cx, 10);
     }
@@ -1301,13 +1297,9 @@ fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_ro
 
 #[gpui::test]
 fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut TestAppContext) {
-    use tcode_protocol::{IndexSnapshot, ServerEvent, Topic};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     cx.update(|cx| cx.set_reduce_motion(true));
-    let (store, outgoing, incoming, _link, _pump) =
-        crate::test_client::unseeded_store(crate::store::WorkspaceAttachment::Local, cx);
-    let send = |topic, event| crate::test_client::push_event(&incoming, topic, event);
     let mut project = Project::from_root(PathBuf::from("/sample"));
     project.id = "sample".into();
     let sessions = (0..40)
@@ -1324,23 +1316,10 @@ fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut Tes
             meta
         }))
         .collect();
-    let (index, outside) =
-        crate::store::tests::host_index(sessions, vec![project], Default::default());
-    let _outside =
-        crate::store::tests::answer_outside_index(cx, outgoing, incoming.clone(), outside.clone());
-    crate::store::tests::place_shown_threads(&store, cx);
-    crate::shell::tests::shell_behind(&store, cx);
-    crate::store::tests::seed_full_scope(&store, &incoming, Vec::new(), cx);
-    send(
-        Topic::Settings,
-        ServerEvent::SettingsSnapshot(Default::default()),
-    );
-    send(Topic::Index, ServerEvent::IndexSnapshot(index));
-    store.update(cx, |store, cx| store.show_thread("settled-20".into(), cx));
-    let window_state = cx.new(|_| WindowState::default());
-    let (sidebar, cx) = cx.add_window_view(|_, cx| {
-        SessionsSidebar::new(vec![store.clone()], window_state.clone(), cx)
+    let (shelf, cx) = new_sidebar_shelf(cx, sessions, vec![project], "settled-20", |store, cx| {
+        crate::store::tests::place_shown_threads(store, cx);
     });
+    let (store, incoming, sidebar) = (&shelf.store, &shelf.incoming, &shelf.sidebar);
     cx.run_until_parked();
     cx.run_until_parked();
     cx.simulate_resize(size(px(393.), px(852.)));
@@ -1367,24 +1346,24 @@ fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut Tes
             "the offset after {after}"
         );
     };
-    let click = |cx: &mut VisualTestContext, selector: &'static str| {
+    let tap = |cx: &mut VisualTestContext, selector: &'static str| {
         let bounds = cx.debug_bounds(selector).unwrap();
         cx.simulate_click(bounds.center(), gpui::Modifiers::default());
         draw(cx);
     };
 
-    click(cx, "settled-recent");
+    tap(cx, "settled-recent");
     assert!(cx.debug_bounds("sidebar-thread-settled-0").is_some());
     unchanged(cx, "opening the shelf");
-    click(cx, "settled-recent");
+    tap(cx, "settled-recent");
     assert!(cx.debug_bounds("sidebar-thread-settled-0").is_none());
     unchanged(cx, "closing the shelf");
 
-    click(cx, "settled-recent");
+    tap(cx, "settled-recent");
     let listed =
         |cx: &mut VisualTestContext| sidebar.update(cx, |sidebar, cx| sidebar.navigation_ids(cx));
     assert!(listed(cx).contains(&"settled-20".to_string()));
-    click(cx, "sidebar-thread-active-35");
+    tap(cx, "sidebar-thread-active-35");
     assert_eq!(
         store.read_with(cx, |store, _| store.open_threads()),
         ["active-35"]
@@ -1403,9 +1382,10 @@ fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut Tes
         .find(|meta| meta.id == lifted)
         .unwrap()
         .updated_at = 2_000;
-    send(
-        Topic::Index,
-        ServerEvent::IndexSnapshot(IndexSnapshot {
+    crate::test_client::push_event(
+        incoming,
+        tcode_protocol::Topic::Index,
+        tcode_protocol::ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
             sessions,
             projects: store.read_with(cx, |store, _| store.projects()),
             summary: Default::default(),
@@ -1432,9 +1412,6 @@ fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     cx.update(|cx| cx.set_reduce_motion(true));
-    let (store, outgoing, incoming, _link, _pump) =
-        crate::test_client::unseeded_store(crate::store::WorkspaceAttachment::Local, cx);
-    let send = |topic, event| crate::test_client::push_event(&incoming, topic, event);
     let projects = ["lead", "mixed", "many"].map(|id| {
         let mut project = Project::from_root(PathBuf::from(format!("/{id}")));
         project.id = id.into();
@@ -1471,23 +1448,16 @@ fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
     sessions.extend((0..8).map(|index| thread(&format!("many-{index}"), "many", 10 + index)));
     sessions.push(settled("many-settled-0", "many", 41, 41));
     sessions.push(settled("many-settled-1", "many", 40, 40));
-    let (index, outside) =
-        crate::store::tests::host_index(sessions, projects.to_vec(), Default::default());
-    let _outside =
-        crate::store::tests::answer_outside_index(cx, outgoing, incoming.clone(), outside.clone());
-    crate::shell::tests::shell_behind(&store, cx);
-    cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
-    crate::store::tests::seed_full_scope(&store, &incoming, Vec::new(), cx);
-    send(
-        Topic::Settings,
-        ServerEvent::SettingsSnapshot(Default::default()),
-    );
-    send(Topic::Index, ServerEvent::IndexSnapshot(index));
-    store.update(cx, |store, cx| store.show_thread("mixed-a".into(), cx));
-    let window_state = cx.new(|_| WindowState::default());
-    let (sidebar, cx) = cx.add_window_view(|_, cx| {
-        SessionsSidebar::new(vec![store.clone()], window_state.clone(), cx)
+    let (shelf, cx) = new_sidebar_shelf(cx, sessions, projects.to_vec(), "mixed-a", |_, cx| {
+        cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx))
     });
+    let (store, incoming, window_state, sidebar) = (
+        &shelf.store,
+        &shelf.incoming,
+        &shelf.window_state,
+        &shelf.sidebar,
+    );
+    let send = |topic, event| crate::test_client::push_event(incoming, topic, event);
     cx.run_until_parked();
     cx.run_until_parked();
     cx.simulate_resize(size(px(393.), px(2000.)));
@@ -2371,21 +2341,13 @@ fn a_thread_carried_over_another_hosts_row_lands_among_its_own(cx: &mut TestAppC
     );
 
     let (left, none) = (gpui::MouseButton::Left, gpui::Modifiers::default());
-    let frame = |cx: &mut VisualTestContext| {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(16));
-        cx.update(|window, cx| window.simulate_next_frame(cx));
-        draw(cx);
-    };
     let (from, over) = (row("host-a/a3", cx), row("host-b/b1", cx));
     cx.simulate_mouse_down(from.center(), left, none);
     cx.simulate_mouse_move(from.center() + gpui::point(px(0.), px(8.)), left, none);
     draw(cx);
     let to = gpui::point(over.center().x, over.top() + px(4.));
     cx.simulate_mouse_move(to, left, none);
-    for _ in 0..20 {
-        frame(cx);
-    }
+    crate::test_frames::draw_settled(cx);
     cx.simulate_mouse_up(to, left, none);
     draw(cx);
     let store = a.store.clone();

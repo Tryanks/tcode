@@ -175,6 +175,146 @@ pub(crate) fn seed_scope_reply(
     }
 }
 
+fn envelope(topic: Topic, event: ServerEvent) -> EventEnvelope {
+    EventEnvelope {
+        request_id: None,
+        topic,
+        event,
+    }
+}
+
+fn status_envelope(status: &tcode_protocol::SessionStatus) -> EventEnvelope {
+    envelope(
+        Topic::SessionStatus {
+            session_id: status.session_id.clone(),
+        },
+        ServerEvent::SessionStatusReplaced(Box::new(status.clone())),
+    )
+}
+
+fn index_envelope(event: ServerEvent) -> EventEnvelope {
+    envelope(Topic::Index, event)
+}
+
+fn rc_subscribe<E: 'static + Clone>(
+    entity: &Entity<WorkspaceStore>,
+    cx: &mut TestAppContext,
+) -> std::rc::Rc<std::cell::RefCell<Vec<E>>>
+where
+    WorkspaceStore: gpui::EventEmitter<E>,
+{
+    let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    cx.update(|cx| {
+        let events = events.clone();
+        cx.subscribe(entity, move |_, event: &E, _| {
+            events.borrow_mut().push(event.clone());
+        })
+        .detach();
+    });
+    events
+}
+
+fn drain_archived_queries(requests: &async_channel::Receiver<String>) -> Vec<u64> {
+    std::iter::from_fn(|| requests.try_recv().ok())
+        .filter_map(|line| {
+            let message = tcode_protocol::decode_client_line(&line).unwrap();
+            matches!(
+                message.payload,
+                tcode_protocol::ClientPayload::Query(tcode_protocol::Query::ArchivedSessions)
+            )
+            .then_some(message.id)
+        })
+        .collect()
+}
+
+fn answer_archived_query(
+    replies: &async_channel::Sender<String>,
+    id: u64,
+    revision: u64,
+    title: &str,
+) {
+    let mut meta = SessionMeta::new(
+        ProviderKind::Codex,
+        std::path::PathBuf::from("/archive"),
+        None,
+    );
+    meta.id = "archived".into();
+    meta.title = title.into();
+    meta.archived_at = Some(1);
+    crate::test_client::push_query(
+        replies,
+        id,
+        Ok(tcode_protocol::QueryResponse::ArchivedSessions(
+            tcode_protocol::ArchivedSessions {
+                sessions: vec![meta],
+                worktree_shared: Default::default(),
+                revision,
+            },
+        )),
+    );
+}
+
+struct HostFixture {
+    _root: ScratchDir,
+    host: Option<SpawnedHost>,
+    driver: Option<LocalHostDriver>,
+}
+
+impl HostFixture {
+    fn open(label: &str, seed: impl FnOnce(&SessionStore, &std::path::Path)) -> Self {
+        Self::with_launcher(label, None, seed)
+    }
+
+    fn launching(
+        label: &str,
+        launcher: tcode_runtime::app::ProviderLauncher,
+        seed: impl FnOnce(&SessionStore, &std::path::Path),
+    ) -> Self {
+        Self::with_launcher(label, Some(launcher), seed)
+    }
+
+    fn with_launcher(
+        label: &str,
+        launcher: Option<tcode_runtime::app::ProviderLauncher>,
+        seed: impl FnOnce(&SessionStore, &std::path::Path),
+    ) -> Self {
+        let root = ScratchDir::new(label);
+        let store = SessionStore::open_at(root.0.clone()).expect("open test store");
+        seed(&store, &root);
+        let host = match launcher {
+            Some(launcher) => launching_host(store, launcher),
+            None => test_host(store),
+        };
+        let driver = LocalHostDriver::new(&host);
+        Self {
+            _root: root,
+            host: Some(host),
+            driver: Some(driver),
+        }
+    }
+
+    fn driver(&mut self) -> &mut LocalHostDriver {
+        self.driver.as_mut().expect("fixture active")
+    }
+
+    fn shutdown(&mut self, cx: &mut TestAppContext) {
+        if let (Some(mut driver), Some(host)) = (self.driver.take(), self.host.take()) {
+            driver.shutdown(cx, &host);
+        }
+    }
+}
+
+impl Drop for HostFixture {
+    fn drop(&mut self) {
+        if let Some(driver) = self.driver.take() {
+            driver.link.close();
+        }
+        if let Some(host) = self.host.take() {
+            let _ = host.shutdown_blocking();
+        }
+    }
+}
+
 struct ScriptedSpace {
     link: tcode_client::HostLink,
     scope: std::sync::Arc<std::sync::Mutex<tcode_protocol::Scope>>,
@@ -299,10 +439,6 @@ impl ScriptedSpace {
                                 event,
                             })
                         }
-                        ClientPayload::Command(Command::StartDraft { .. }) => HostMessage::Ack {
-                            id: request.id,
-                            result: Ok(CommandResponse::SessionId(None)),
-                        },
                         ClientPayload::Command(_) => HostMessage::Ack {
                             id: request.id,
                             result: Ok(CommandResponse::Unit),
@@ -399,22 +535,34 @@ impl ScriptedSpace {
     }
 
     fn store(&mut self, cx: &mut TestAppContext) -> gpui::Entity<WorkspaceStore> {
-        let workspace = cx.new(|cx| {
+        let workspace = self.attach_with(None, cx);
+        self.wait_baseline(&workspace, cx);
+        workspace
+    }
+
+    fn attach_with(
+        &mut self,
+        client: Option<std::rc::Rc<dyn tcode_client::host::ClientHost>>,
+        cx: &mut TestAppContext,
+    ) -> gpui::Entity<WorkspaceStore> {
+        cx.new(|cx| {
             WorkspaceStore::new_attached(
                 self.link.clone(),
                 WorkspaceAttachment::Remote {
                     host_id: "machine".into(),
                     host_name: "Studio".into(),
                 },
-                None,
+                client,
                 None,
                 cx,
             )
-        });
+        })
+    }
+
+    fn wait_baseline(&mut self, workspace: &gpui::Entity<WorkspaceStore>, cx: &mut TestAppContext) {
         self.driver.wait_until(cx, "space baseline", |cx| {
             workspace.read_with(cx, |store, _| store.baseline_ready())
         });
-        workspace
     }
 
     fn barrier(&mut self, cx: &mut TestAppContext) {
@@ -448,29 +596,9 @@ fn unreadable_member_settings_are_reported_and_never_written_over(cx: &mut TestA
     cx.update(crate::test_client::init);
     cx.update(|cx| crate::device::DevicePreferences::install(device.clone(), cx));
     let mut space = ScriptedSpace::new();
-    let workspace = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            space.link.clone(),
-            WorkspaceAttachment::Remote {
-                host_id: "machine".into(),
-                host_name: "Studio".into(),
-            },
-            Some(device.clone()),
-            None,
-            cx,
-        )
-    });
-    let reported = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    cx.update(|cx| {
-        let reported = reported.clone();
-        cx.subscribe(&workspace, move |_, event: &super::RuntimeEvent, _| {
-            reported.borrow_mut().push(event.clone());
-        })
-        .detach();
-    });
-    space.driver.wait_until(cx, "space baseline", |cx| {
-        workspace.read_with(cx, |store, _| store.baseline_ready())
-    });
+    let workspace = space.attach_with(Some(device.clone()), cx);
+    let reported = rc_subscribe::<super::RuntimeEvent>(&workspace, cx);
+    space.wait_baseline(&workspace, cx);
     assert!(matches!(
         reported.borrow().as_slice(),
         [super::RuntimeEvent::Error(
@@ -494,29 +622,16 @@ fn member_settings_are_saved_among_the_device_preferences(cx: &mut TestAppContex
     use tcode_client::host::ClientHost as _;
     use tcode_core::settings::SidebarLayout;
     cx.update(crate::test_client::init);
-    let root = scratch_root("member-settings-saved");
-    std::fs::create_dir_all(&root).unwrap();
+    let root = ScratchDir::new("member-settings-saved");
+    std::fs::create_dir_all(&*root).unwrap();
     let device = std::rc::Rc::new(tcode_traverse::NativeClientHost::new(
-        root.clone(),
+        root.0.clone(),
         "member",
     ));
     cx.update(|cx| crate::device::DevicePreferences::install(device.clone(), cx));
     let mut space = ScriptedSpace::new();
-    let workspace = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            space.link.clone(),
-            WorkspaceAttachment::Remote {
-                host_id: "machine".into(),
-                host_name: "Studio".into(),
-            },
-            Some(device.clone()),
-            None,
-            cx,
-        )
-    });
-    space.driver.wait_until(cx, "space baseline", |cx| {
-        workspace.read_with(cx, |store, _| store.baseline_ready())
-    });
+    let workspace = space.attach_with(Some(device.clone()), cx);
+    space.wait_baseline(&workspace, cx);
     workspace.update(cx, |store, cx| store.cycle_project_sort(cx));
     cx.run_until_parked();
     cx.update(|cx| {
@@ -530,7 +645,6 @@ fn member_settings_are_saved_among_the_device_preferences(cx: &mut TestAppContex
         serde_json::to_value(sort).unwrap()
     );
     assert_eq!(saved.sidebar_layout, Some(SidebarLayout::Grouped));
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[gpui::test]
@@ -794,15 +908,14 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
         store.host.set_connection_state(state.clone());
         store.apply_connection_state(state);
         store.receive(
-            EventEnvelope {
-                request_id: None,
-                topic: Topic::Scope,
-                event: ServerEvent::ScopeSnapshot {
+            envelope(
+                Topic::Scope,
+                ServerEvent::ScopeSnapshot {
                     scope: tcode_protocol::Scope::Full,
                     host_unix_ms: crate::time::now_millis(cx),
                     view_only: false,
                 },
-            },
+            ),
             cx,
         );
         assert!(
@@ -832,15 +945,14 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
     });
     workspace.update(cx, |store, cx| {
         store.receive(
-            EventEnvelope {
-                request_id: None,
-                topic: Topic::Scope,
-                event: ServerEvent::ScopeSnapshot {
+            envelope(
+                Topic::Scope,
+                ServerEvent::ScopeSnapshot {
                     scope: tcode_protocol::Scope::Full,
                     host_unix_ms: crate::time::now_millis(cx),
                     view_only: false,
                 },
-            },
+            ),
             cx,
         );
         assert!(!store.scope().is_full());
@@ -968,21 +1080,20 @@ fn preview_requests_for_an_unviewed_thread_reach_the_panel(cx: &mut TestAppConte
     store.update(cx, |store, cx| {
         store.show_alone("viewed".into(), cx);
         store.receive(
-            EventEnvelope {
-                request_id: None,
-                topic: Topic::Preview {
+            envelope(
+                Topic::Preview {
                     client: tcode_protocol::PreviewClient {
                         id: "this-client".into(),
                         name: "This client".into(),
                         on_host: false,
                     },
                 },
-                event: ServerEvent::PreviewRequest {
+                ServerEvent::PreviewRequest {
                     request_id: 7,
                     session_id: "background".into(),
                     request: tcode_protocol::PreviewRequest::Status,
                 },
-            },
+            ),
             cx,
         );
     });
@@ -1107,12 +1218,11 @@ fn scripted_host_send_waits_for_ack_and_rejection_offers_retry(cx: &mut TestAppC
     };
     store.update(cx, |store, cx| {
         store.receive(
-            EventEnvelope {
-                request_id: None,
-                topic: Topic::SessionEvents {
+            envelope(
+                Topic::SessionEvents {
                     session_id: "scripted".into(),
                 },
-                event: ServerEvent::SessionSnapshot {
+                ServerEvent::SessionSnapshot {
                     from: 0,
                     end: 1,
                     total: 1,
@@ -1120,7 +1230,7 @@ fn scripted_host_send_waits_for_ack_and_rejection_offers_retry(cx: &mut TestAppC
                     records: vec![same_text_record("unrelated".into())],
                     truncated: false,
                 },
-            },
+            ),
             cx,
         );
         assert_eq!(
@@ -1129,15 +1239,12 @@ fn scripted_host_send_waits_for_ack_and_rejection_offers_retry(cx: &mut TestAppC
         );
         store.show_alone("another".into(), cx);
         store.receive(
-            EventEnvelope {
-                request_id: None,
-                topic: Topic::SessionEvents {
+            envelope(
+                Topic::SessionEvents {
                     session_id: "scripted".into(),
                 },
-                event: ServerEvent::SessionEvent(same_text_record(format!(
-                    "local-user-{accepted_key}"
-                ))),
-            },
+                ServerEvent::SessionEvent(same_text_record(format!("local-user-{accepted_key}"))),
+            ),
             cx,
         );
         store.threads.remove("scripted");
@@ -1160,15 +1267,12 @@ fn scripted_host_send_waits_for_ack_and_rejection_offers_retry(cx: &mut TestAppC
     store.update(cx, |store, cx| {
         store.show_alone("another".into(), cx);
         store.receive(
-            EventEnvelope {
-                request_id: None,
-                topic: Topic::SessionEvents {
+            envelope(
+                Topic::SessionEvents {
                     session_id: "scripted".into(),
                 },
-                event: ServerEvent::SessionEvent(same_text_record(format!(
-                    "local-user-{early_key}"
-                ))),
-            },
+                ServerEvent::SessionEvent(same_text_record(format!("local-user-{early_key}"))),
+            ),
             cx,
         );
     });
@@ -1211,154 +1315,24 @@ fn scripted_host_send_waits_for_ack_and_rejection_offers_retry(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn archived_list_coalesces_revision_changes_and_reloads_a_stale_reply(cx: &mut TestAppContext) {
-    let (store, requests, replies, link) =
-        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
-    let queries = || {
-        std::iter::from_fn(|| requests.try_recv().ok())
-            .filter_map(|line| {
-                let message = tcode_protocol::decode_client_line(&line).unwrap();
-                matches!(
-                    message.payload,
-                    tcode_protocol::ClientPayload::Query(tcode_protocol::Query::ArchivedSessions)
-                )
-                .then_some(message.id)
-            })
-            .collect::<Vec<_>>()
-    };
-    let revision_event = |revision| EventEnvelope {
-        request_id: None,
-        topic: Topic::Index,
-        event: ServerEvent::IndexSummaryReplaced(tcode_protocol::IndexSummary {
-            archived_revision: revision,
-            ..Default::default()
-        }),
-    };
-    store.update(cx, |store, cx| {
-        store.receive(revision_event(10), cx);
-        store.hold_archived_sessions(cx);
-    });
-    cx.run_until_parked();
-    let first = queries();
-    assert_eq!(first.len(), 1);
-    store.update(cx, |store, cx| {
-        store.receive(revision_event(11), cx);
-        store.receive(revision_event(12), cx);
-    });
-    cx.run_until_parked();
-    let response = |id, revision, title: &str| {
-        let mut meta = SessionMeta::new(
-            ProviderKind::Codex,
-            std::path::PathBuf::from("/archive"),
-            None,
-        );
-        meta.id = "archived".into();
-        meta.title = title.into();
-        meta.archived_at = Some(1);
-        crate::test_client::push_query(
-            &replies,
-            id,
-            Ok(tcode_protocol::QueryResponse::ArchivedSessions(
-                tcode_protocol::ArchivedSessions {
-                    sessions: vec![meta],
-                    worktree_shared: Default::default(),
-                    revision,
-                },
-            )),
-        );
-    };
-    response(first[0], 10, "Stale title");
-    crate::test_client::poll_link(&link);
-    cx.run_until_parked();
-    let second = queries();
-    assert_eq!(second.len(), 1);
-    assert!(store.read_with(cx, |store, _| store.archived_loading()));
-    response(second[0], 12, "Current title");
-    crate::test_client::poll_link(&link);
-    cx.run_until_parked();
-    store.read_with(cx, |store, _| {
-        let archived = store.archived_replica.as_ref().unwrap();
-        assert_eq!(archived.revision, 12);
-        assert_eq!(archived.sessions[0].title, "Current title");
-    });
-    store.update(cx, |store, cx| store.receive(revision_event(13), cx));
-    cx.run_until_parked();
-    let third = queries();
-    assert_eq!(third.len(), 1, "an archived rename invalidates a held list");
-    response(third[0], 13, "Renamed again");
-    crate::test_client::poll_link(&link);
-    cx.run_until_parked();
-    store.update(cx, |store, cx| {
-        cycle_reconnect(store);
-        store.receive(
-            EventEnvelope {
-                request_id: None,
-                topic: Topic::Index,
-                event: ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
-                    summary: tcode_protocol::IndexSummary {
-                        archived_revision: 1,
-                        ..Default::default()
-                    },
-                    sessions: Vec::new(),
-                    projects: Vec::new(),
-                }),
+fn archived_list_coalesces_revisions_and_reports_failures(cx: &mut TestAppContext) {
+    let revision_event = |revision| {
+        index_envelope(ServerEvent::IndexSummaryReplaced(
+            tcode_protocol::IndexSummary {
+                archived_revision: revision,
+                ..Default::default()
             },
-            cx,
-        );
-    });
-    cx.run_until_parked();
-    let reconnect = queries();
-    assert_eq!(reconnect.len(), 1);
-    response(reconnect[0], 1, "New host baseline");
-    crate::test_client::poll_link(&link);
-    cx.run_until_parked();
-    store.update(cx, |store, cx| {
-        assert_eq!(
-            store.archived_replica.as_ref().unwrap().sessions[0].title,
-            "New host baseline"
-        );
-        store.hold_archived_sessions(cx);
-        store.release_archived_sessions();
-        assert!(
-            !store.archived_loading(),
-            "one view closing keeps another's list"
-        );
-        store.release_archived_sessions();
-        assert!(store.archived_loading());
-    });
-    link.close();
-}
+        ))
+    };
 
-#[gpui::test]
-fn archived_list_that_fails_says_why_and_waits_for_a_new_revision(cx: &mut TestAppContext) {
     let (store, requests, replies, link) =
         crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
-    let queries = || {
-        std::iter::from_fn(|| requests.try_recv().ok())
-            .filter_map(|line| {
-                let message = tcode_protocol::decode_client_line(&line).unwrap();
-                matches!(
-                    message.payload,
-                    tcode_protocol::ClientPayload::Query(tcode_protocol::Query::ArchivedSessions)
-                )
-                .then_some(message.id)
-            })
-            .collect::<Vec<_>>()
-    };
-    let revision_event = |revision| EventEnvelope {
-        request_id: None,
-        topic: Topic::Index,
-        event: ServerEvent::IndexSummaryReplaced(tcode_protocol::IndexSummary {
-            archived_revision: revision,
-            ..Default::default()
-        }),
-    };
     store.update(cx, |store, cx| {
         store.receive(revision_event(10), cx);
         store.hold_archived_sessions(cx);
     });
     cx.run_until_parked();
-    let asked = queries();
+    let asked = drain_archived_queries(&requests);
     assert_eq!(asked.len(), 1);
     crate::test_client::push_query(
         &replies,
@@ -1379,10 +1353,88 @@ fn archived_list_that_fails_says_why_and_waits_for_a_new_revision(cx: &mut TestA
     });
     store.update(cx, |store, cx| store.receive(revision_event(10), cx));
     cx.run_until_parked();
-    assert!(queries().is_empty(), "the same revision is not asked again");
+    assert!(
+        drain_archived_queries(&requests).is_empty(),
+        "the same revision is not asked again"
+    );
     store.update(cx, |store, cx| store.receive(revision_event(11), cx));
     cx.run_until_parked();
-    assert_eq!(queries().len(), 1, "a new revision is asked for");
+    assert_eq!(
+        drain_archived_queries(&requests).len(),
+        1,
+        "a new revision is asked for"
+    );
+    link.close();
+
+    let (store, requests, replies, link) =
+        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
+    store.update(cx, |store, cx| {
+        store.receive(revision_event(10), cx);
+        store.hold_archived_sessions(cx);
+    });
+    cx.run_until_parked();
+    let first = drain_archived_queries(&requests);
+    assert_eq!(first.len(), 1);
+    store.update(cx, |store, cx| {
+        store.receive(revision_event(11), cx);
+        store.receive(revision_event(12), cx);
+    });
+    cx.run_until_parked();
+    answer_archived_query(&replies, first[0], 10, "Stale title");
+    crate::test_client::poll_link(&link);
+    cx.run_until_parked();
+    let second = drain_archived_queries(&requests);
+    assert_eq!(second.len(), 1);
+    assert!(store.read_with(cx, |store, _| store.archived_loading()));
+    answer_archived_query(&replies, second[0], 12, "Current title");
+    crate::test_client::poll_link(&link);
+    cx.run_until_parked();
+    store.read_with(cx, |store, _| {
+        let archived = store.archived_replica.as_ref().unwrap();
+        assert_eq!(archived.revision, 12);
+        assert_eq!(archived.sessions[0].title, "Current title");
+    });
+    store.update(cx, |store, cx| store.receive(revision_event(13), cx));
+    cx.run_until_parked();
+    let third = drain_archived_queries(&requests);
+    assert_eq!(third.len(), 1, "an archived rename invalidates a held list");
+    answer_archived_query(&replies, third[0], 13, "Renamed again");
+    crate::test_client::poll_link(&link);
+    cx.run_until_parked();
+    store.update(cx, |store, cx| {
+        cycle_reconnect(store);
+        store.receive(
+            index_envelope(ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
+                summary: tcode_protocol::IndexSummary {
+                    archived_revision: 1,
+                    ..Default::default()
+                },
+                sessions: Vec::new(),
+                projects: Vec::new(),
+            })),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let reconnect = drain_archived_queries(&requests);
+    assert_eq!(reconnect.len(), 1);
+    answer_archived_query(&replies, reconnect[0], 1, "New host baseline");
+    crate::test_client::poll_link(&link);
+    cx.run_until_parked();
+    store.update(cx, |store, cx| {
+        assert_eq!(
+            store.archived_replica.as_ref().unwrap().sessions[0].title,
+            "New host baseline"
+        );
+        store.hold_archived_sessions(cx);
+        store.release_archived_sessions();
+        assert!(
+            !store.archived_loading(),
+            "one view closing keeps another's list"
+        );
+        store.release_archived_sessions();
+        assert!(store.archived_loading());
+    });
     link.close();
 }
 
@@ -1417,23 +1469,18 @@ fn threads_wait_for_baseline_before_rendering_empty(cx: &mut TestAppContext) {
         assert!(cx.debug_bounds("threads-empty").is_none());
         store.update(cx, |store, cx| {
             store.receive(
-                EventEnvelope {
-                    request_id: None,
-                    topic: Topic::Settings,
-                    event: ServerEvent::SettingsSnapshot(Settings::default()),
-                },
+                envelope(
+                    Topic::Settings,
+                    ServerEvent::SettingsSnapshot(Settings::default()),
+                ),
                 cx,
             );
             store.receive(
-                EventEnvelope {
-                    request_id: None,
-                    topic: Topic::Index,
-                    event: ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
-                        summary: Default::default(),
-                        sessions: vec![],
-                        projects: vec![],
-                    }),
-                },
+                index_envelope(ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
+                    summary: Default::default(),
+                    sessions: vec![],
+                    projects: vec![],
+                })),
                 cx,
             );
             cx.emit(super::StoreChange {
@@ -1450,12 +1497,33 @@ fn threads_wait_for_baseline_before_rendering_empty(cx: &mut TestAppContext) {
             "the baseline replaces what waited for it"
         );
     }
+    let (to_host, _requests) = async_channel::unbounded();
+    let (_replies, from_host) = async_channel::unbounded();
+    let unseeded = tcode_client::HostLink::new(to_host, from_host);
+    let queued = cx.new(|cx| {
+        WorkspaceStore::new_attached(unseeded.clone(), WorkspaceAttachment::Local, None, None, cx)
+    });
+    queued.update(cx, |store, _| {
+        store.patch_settings(tcode_protocol::SettingsPatch::WordWrapDiffs(true))
+    });
+    assert!(
+        unseeded
+            .pending_commands()
+            .iter()
+            .any(|(_, command)| matches!(
+                command,
+                Command::PatchSettings {
+                    patch: tcode_protocol::SettingsPatch::WordWrapDiffs(true)
+                }
+            ))
+    );
+    unseeded.close();
 }
 
 #[gpui::test]
 fn deleted_thread_keeps_its_pending_and_rejected_send_visible(cx: &mut TestAppContext) {
-    let root = scratch_root("tcode-deleted-pending");
-    let disk = SessionStore::open_at(root.clone()).unwrap();
+    let root = ScratchDir::new("tcode-deleted-pending");
+    let disk = SessionStore::open_at(root.0.clone()).unwrap();
     disk.upsert_project(&project_at("p", &root)).unwrap();
     disk.upsert_meta(&thread(&root, "deleted", "p", None))
         .unwrap();
@@ -1514,7 +1582,6 @@ fn deleted_thread_keeps_its_pending_and_rejected_send_visible(cx: &mut TestAppCo
     workspace.update(cx, |store, _| store.discard_delivery(&key));
     assert!(link.pending_commands().is_empty() && link.failed_commands().is_empty());
     shutdown_attached(cx, &host, vec![driver, elsewhere]);
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[gpui::test]
@@ -1546,12 +1613,11 @@ fn rapid_selection_is_immediate_idempotent_and_retires_old_loads(cx: &mut TestAp
             );
         }
         store.receive(
-            EventEnvelope {
-                request_id: None,
-                topic: Topic::SessionEvents {
+            envelope(
+                Topic::SessionEvents {
                     session_id: "one".into(),
                 },
-                event: ServerEvent::SessionSnapshot {
+                ServerEvent::SessionSnapshot {
                     total: 0,
                     total_turns: 0,
                     truncated: false,
@@ -1559,7 +1625,7 @@ fn rapid_selection_is_immediate_idempotent_and_retires_old_loads(cx: &mut TestAp
                     end: 0,
                     records: vec![],
                 },
-            },
+            ),
             cx,
         );
         assert!(
@@ -1582,24 +1648,28 @@ fn rapid_thread_revisit_keeps_cached_history_when_old_replies_arrive(cx: &mut Te
                     let record = |text: &str| StoredEvent::from(AgentEvent::Delta {
                         item_id: "answer".into(), kind: agent::DeltaKind::AssistantText, text: text.into(),
                     });
+                    let snap = |request_id, from, end, text: &str| EventEnvelope {
+                        request_id: Some(request_id),
+                        topic: topic.clone(),
+                        event: ServerEvent::SessionSnapshot {
+                            from,
+                            end,
+                            records: if text.is_empty() { vec![] } else { vec![record(text)] },
+                            total: end,
+                            total_turns: 1,
+                            truncated: false,
+                        },
+                    };
                     let baseline_id = host.subscription_request_id(&topic).unwrap();
-                    store.receive(EventEnvelope {
-                        request_id: Some(baseline_id), topic: topic.clone(),
-                        event: ServerEvent::SessionSnapshot { from: 10, end: 12, records: vec![record("cached")], total: 12, total_turns: 1, truncated: false },
-                    }, cx);
+                    store.receive(snap(baseline_id, 10, 12, "cached"), cx);
                     host.subscribe(Subscription { topic: topic.clone(), after: Some(12), known_index: None }).unwrap();
                     let old_id = host.subscription_request_id(&topic).unwrap();
                     store.show_alone("b".into(), cx);
                     store.show_alone("a".into(), cx);
                     let current_id = host.subscription_request_id(&topic).unwrap();
                     assert_ne!(old_id, current_id);
-                    let reply = |id| EventEnvelope {
-                        request_id: Some(id), topic: topic.clone(),
-                        event: ServerEvent::SessionSnapshot {
-                            from: 12, end: if empty { 12 } else { 14 },
-                            records: if empty { vec![] } else { vec![record(" continued")] },
-                            total: if empty { 12 } else { 14 }, total_turns: 1, truncated: false,
-                        },
+                    let reply = |id| {
+                        snap(id, 12, if empty { 12 } else { 14 }, if empty { "" } else { " continued" })
                     };
                     for id in if old_first { [old_id, current_id] } else { [current_id, old_id] } {
                         store.receive(reply(id), cx);
@@ -1611,7 +1681,7 @@ fn rapid_thread_revisit_keeps_cached_history_when_old_replies_arrive(cx: &mut Te
                     let end = if empty { 12 } else { 14 };
                     host.subscribe(Subscription::new(topic.clone())).unwrap();
                     let replacement_id = host.subscription_request_id(&topic).unwrap();
-                    let replacement = EventEnvelope { request_id: Some(replacement_id), topic: topic.clone(), event: ServerEvent::SessionSnapshot { from: end, end: end + 2, records: vec![record("replacement")], total: end + 2, total_turns: 1, truncated: false } };
+                    let replacement = snap(replacement_id, end, end + 2, "replacement");
                     store.receive(replacement.clone(), cx);
                     store.receive(reply(current_id), cx);
                     store.receive(replacement, cx);
@@ -1664,12 +1734,11 @@ fn paged_history_keeps_event_and_turn_cursors_absolute(cx: &mut TestAppContext) 
             })
             .collect();
         store.receive(
-            EventEnvelope {
-                request_id: None,
-                topic: Topic::SessionEvents {
+            envelope(
+                Topic::SessionEvents {
                     session_id: "large".into(),
                 },
-                event: ServerEvent::SessionSnapshot {
+                ServerEvent::SessionSnapshot {
                     from: 1800,
                     end: 2000,
                     records,
@@ -1677,7 +1746,7 @@ fn paged_history_keeps_event_and_turn_cursors_absolute(cx: &mut TestAppContext) 
                     total_turns: 500,
                     truncated: false,
                 },
-            },
+            ),
             cx,
         );
         assert_eq!(
@@ -1729,26 +1798,24 @@ fn merged_windows_visits_and_summaries_apply_as_changes(cx: &mut TestAppContext)
     workspace.update(cx, |store, cx| {
         store.show_alone("merged".into(), cx);
         store.settings_replica.last_visited = HashMap::from([("old".into(), 1)]);
-        let event = |event| EventEnvelope {
-            request_id: None,
-            topic: topic.clone(),
-            event,
-        };
         store.receive(
-            event(ServerEvent::SessionSnapshot {
-                from: 10,
-                end: 20,
-                records: vec![StoredEvent {
-                    origin: None,
-                    author: None,
-                    ts: Some(1),
-                    event: tool.clone(),
-                    elided: Some(700_000),
-                }],
-                total: 20,
-                total_turns: 1,
-                truncated: false,
-            }),
+            envelope(
+                topic.clone(),
+                ServerEvent::SessionSnapshot {
+                    from: 10,
+                    end: 20,
+                    records: vec![StoredEvent {
+                        origin: None,
+                        author: None,
+                        ts: Some(1),
+                        event: tool.clone(),
+                        elided: Some(700_000),
+                    }],
+                    total: 20,
+                    total_turns: 1,
+                    truncated: false,
+                },
+            ),
             cx,
         );
         assert_eq!(
@@ -1760,20 +1827,22 @@ fn merged_windows_visits_and_summaries_apply_as_changes(cx: &mut TestAppContext)
             Some(Some(700_000))
         );
         store.receive(
-            event(ServerEvent::SessionEvent(
-                agent::AgentEvent::TurnStarted {
-                    turn_id: "next".into(),
-                }
-                .into(),
-            )),
+            envelope(
+                topic.clone(),
+                ServerEvent::SessionEvent(
+                    agent::AgentEvent::TurnStarted {
+                        turn_id: "next".into(),
+                    }
+                    .into(),
+                ),
+            ),
             cx,
         );
         store.receive(
-            EventEnvelope {
-                request_id: None,
-                topic: Topic::Settings,
-                event: ServerEvent::LastVisitedChanged(HashMap::from([("new".into(), 2)])),
-            },
+            envelope(
+                Topic::Settings,
+                ServerEvent::LastVisitedChanged(HashMap::from([("new".into(), 2)])),
+            ),
             cx,
         );
         assert_eq!(
@@ -1781,14 +1850,10 @@ fn merged_windows_visits_and_summaries_apply_as_changes(cx: &mut TestAppContext)
             HashMap::from([("old".into(), 1), ("new".into(), 2)])
         );
         store.receive(
-            EventEnvelope {
-                request_id: None,
-                topic: Topic::Index,
-                event: ServerEvent::IndexSummaryReplaced(IndexSummary {
-                    title_generating: HashSet::from(["named".into()]),
-                    ..IndexSummary::default()
-                }),
-            },
+            index_envelope(ServerEvent::IndexSummaryReplaced(IndexSummary {
+                title_generating: HashSet::from(["named".into()]),
+                ..IndexSummary::default()
+            })),
             cx,
         );
         assert!(store.title_generating("named"));
@@ -1819,19 +1884,28 @@ fn a_full_remote_device_attributes_only_space_members(cx: &mut TestAppContext) {
         }),
         elided: None,
     };
-    let snapshot = |records: Vec<StoredEvent>| EventEnvelope {
-        request_id: None,
-        topic: Topic::SessionEvents {
-            session_id: "shared".into(),
-        },
-        event: ServerEvent::SessionSnapshot {
-            from: 0,
-            end: records.len() as u64,
-            total: records.len() as u64,
-            records,
-            total_turns: 1,
-            truncated: false,
-        },
+    let snapshot = |records: Vec<StoredEvent>| {
+        envelope(
+            Topic::SessionEvents {
+                session_id: "shared".into(),
+            },
+            ServerEvent::SessionSnapshot {
+                from: 0,
+                end: records.len() as u64,
+                total: records.len() as u64,
+                records,
+                total_turns: 1,
+                truncated: false,
+            },
+        )
+    };
+    let shared_event = |record: StoredEvent| {
+        envelope(
+            Topic::SessionEvents {
+                session_id: "shared".into(),
+            },
+            ServerEvent::SessionEvent(record),
+        )
     };
     workspace.update(cx, |store, cx| {
         store.show_alone("shared".into(), cx);
@@ -1852,16 +1926,7 @@ fn a_full_remote_device_attributes_only_space_members(cx: &mut TestAppContext) {
                 .as_deref(),
             Some("Alex's laptop")
         );
-        store.receive(
-            EventEnvelope {
-                request_id: None,
-                topic: Topic::SessionEvents {
-                    session_id: "shared".into(),
-                },
-                event: ServerEvent::SessionEvent(message("owner", None)),
-            },
-            cx,
-        );
+        store.receive(shared_event(message("owner", None)), cx);
         assert_eq!(
             store
                 .message_byline_for(store.sole_thread().as_deref(), "owner", cx)
@@ -1877,16 +1942,7 @@ fn a_full_remote_device_attributes_only_space_members(cx: &mut TestAppContext) {
 
         let mut lead = message("lead", None);
         lead.origin = Some(tcode_core::session::MessageOrigin::Agent);
-        store.receive(
-            EventEnvelope {
-                request_id: None,
-                topic: Topic::SessionEvents {
-                    session_id: "shared".into(),
-                },
-                event: ServerEvent::SessionEvent(lead),
-            },
-            cx,
-        );
+        store.receive(shared_event(lead), cx);
         assert_eq!(
             store
                 .message_byline_for(store.sole_thread().as_deref(), "lead", cx)
@@ -1918,11 +1974,7 @@ fn a_thread_is_reported_read_once_its_conversation_loads(cx: &mut TestAppContext
             SessionMeta::new(ProviderKind::Codex, std::path::PathBuf::from("/tmp"), None);
         meta.id = id.into();
         meta.updated_at = updated_at;
-        EventEnvelope {
-            request_id: None,
-            topic: Topic::Index,
-            event: ServerEvent::IndexUpsertSession(Box::new(meta)),
-        }
+        index_envelope(ServerEvent::IndexUpsertSession(Box::new(meta)))
     };
     workspace.update(cx, |store, cx| {
         store.receive(upsert("left", 100), cx);
@@ -1952,33 +2004,19 @@ fn a_thread_is_reported_read_once_its_conversation_loads(cx: &mut TestAppContext
 }
 
 pub(crate) fn draft_status() -> tcode_protocol::SessionStatus {
-    let root = scratch_root("tcode-draft-status-test");
-    let host = test_host(SessionStore::open_at(root.clone()).unwrap());
-    let link = host.link();
-    let events = link.events();
-    let tcode_protocol::CommandResponse::SessionId(Some(session_id)) = link
-        .command_blocking(Command::StartDraft {
-            project_id: "draft".into(),
-            cwd: std::env::temp_dir(),
-        })
-        .expect("start a draft")
-    else {
-        panic!("the host starts a draft");
-    };
-    link.subscribe(tcode_protocol::Subscription::new(Topic::SessionStatus {
-        session_id: session_id.clone(),
-    }))
-    .expect("subscribe to the draft's status");
-    let status = loop {
-        let envelope = events.recv_blocking().expect("the host's events");
-        if let ServerEvent::SessionStatusReplaced(status) = envelope.event
-            && status.session_id == session_id
-        {
-            break *status;
-        }
-    };
-    host.shutdown_blocking().expect("stop the fixture host");
-    let _ = std::fs::remove_dir_all(root);
+    let mut status = crate::test_client::session_status("draft-session", &std::env::temp_dir());
+    let caps = ProviderKind::Codex.caps();
+    status.title = String::new();
+    status.draft = true;
+    status.provider = ProviderKind::Codex;
+    status.goal_control = caps.goals;
+    status.manual_compaction = caps.manual_compaction;
+    status.background_control = caps.background;
+    status.steering_supported = caps.supports_steering;
+    status.provider_option_descriptors = agent::permission_control(ProviderKind::Codex)
+        .into_iter()
+        .collect();
+    status.project_id = Some("draft".into());
     status
 }
 
@@ -2037,12 +2075,11 @@ fn reply(ts: u64) -> StoredEvent {
 
 fn session_snapshot(session_id: &str, from: u64, records: Vec<StoredEvent>) -> EventEnvelope {
     let end = from + records.len() as u64;
-    EventEnvelope {
-        request_id: None,
-        topic: Topic::SessionEvents {
+    envelope(
+        Topic::SessionEvents {
             session_id: session_id.into(),
         },
-        event: ServerEvent::SessionSnapshot {
+        ServerEvent::SessionSnapshot {
             from,
             end,
             records,
@@ -2050,7 +2087,7 @@ fn session_snapshot(session_id: &str, from: u64, records: Vec<StoredEvent>) -> E
             total_turns: 1,
             truncated: from > 0,
         },
-    }
+    )
 }
 
 fn live_turn(workspace: &gpui::Entity<WorkspaceStore>, cx: &TestAppContext) -> Option<u64> {
@@ -2075,19 +2112,15 @@ fn live_turn(workspace: &gpui::Entity<WorkspaceStore>, cx: &TestAppContext) -> O
 fn the_status_settles_the_running_turn_whichever_topic_arrives_first(cx: &mut TestAppContext) {
     let status = draft_status();
     let id = status.session_id.clone();
-    let status_event = |running: Option<u64>, question| EventEnvelope {
-        request_id: None,
-        topic: Topic::SessionStatus {
-            session_id: id.clone(),
-        },
-        event: ServerEvent::SessionStatusReplaced(Box::new(with_running_turn(
+    let status_event = |running: Option<u64>, question| {
+        status_envelope(&with_running_turn(
             &status,
             running.map(|turn| tcode_core::session::RunningTurn {
                 turn,
                 started_at: Some(1_000),
             }),
             question,
-        ))),
+        ))
     };
     let snapshot = session_snapshot(
         &id,
@@ -2124,16 +2157,7 @@ fn the_status_settles_the_running_turn_whichever_topic_arrives_first(cx: &mut Te
         };
         workspace.update(cx, |store, cx| {
             store.show_alone(id.clone(), cx);
-            store.receive(
-                EventEnvelope {
-                    request_id: None,
-                    topic: Topic::SessionStatus {
-                        session_id: id.clone(),
-                    },
-                    event: ServerEvent::SessionStatusReplaced(Box::new(status.clone())),
-                },
-                cx,
-            );
+            store.receive(status_envelope(&status), cx);
             store.leave_threads(cx);
             store.show_alone(id.clone(), cx);
             if status_first {
@@ -2175,21 +2199,14 @@ fn open_threads_each_read_their_own_replica(cx: &mut TestAppContext) {
     let a = draft_status();
     let mut b = with_running_turn(&a, None, Some(question()));
     b.session_id = "thread-b".into();
-    let status = |status: &tcode_protocol::SessionStatus| EventEnvelope {
-        request_id: None,
-        topic: Topic::SessionStatus {
-            session_id: status.session_id.clone(),
-        },
-        event: ServerEvent::SessionStatusReplaced(Box::new(status.clone())),
-    };
     let (workspace, _outgoing, _incoming, _link) =
         crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     workspace.update(cx, |store, cx| {
         store.show_alone(a.session_id.clone(), cx);
         store.open_thread(&b.session_id, cx);
-        store.receive(status(&a), cx);
+        store.receive(status_envelope(&a), cx);
         store.receive(session_snapshot(&a.session_id, 0, vec![reply(1)]), cx);
-        store.receive(status(&b), cx);
+        store.receive(status_envelope(&b), cx);
         store.receive(session_snapshot(&b.session_id, 0, vec![reply(2)]), cx);
     });
     let shown = |store: &WorkspaceStore, id: &str, cx: &App| {
@@ -2219,7 +2236,10 @@ fn open_threads_each_read_their_own_replica(cx: &mut TestAppContext) {
     });
 
     workspace.update(cx, |store, cx| {
-        store.receive(status(&with_running_turn(&a, None, Some(question()))), cx);
+        store.receive(
+            status_envelope(&with_running_turn(&a, None, Some(question()))),
+            cx,
+        );
     });
     workspace.read_with(cx, |store, cx| {
         assert_eq!(
@@ -2245,16 +2265,7 @@ fn a_window_cut_inside_the_running_turn_is_timed_from_the_host(cx: &mut TestAppC
         crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     workspace.update(cx, |store, cx| {
         store.show_alone(id.clone(), cx);
-        store.receive(
-            EventEnvelope {
-                request_id: None,
-                topic: Topic::SessionStatus {
-                    session_id: id.clone(),
-                },
-                event: ServerEvent::SessionStatusReplaced(Box::new(status)),
-            },
-            cx,
-        );
+        store.receive(status_envelope(&status), cx);
         store.receive(session_snapshot(&id, 3, vec![reply(4_000)]), cx);
     });
     cx.run_until_parked();
@@ -2278,6 +2289,10 @@ fn held_window<'a>(store: &'a WorkspaceStore, session_id: &str) -> Option<&'a He
 
 fn held_history<'a>(store: &'a WorkspaceStore, session_id: &str) -> &'a HeldHistory {
     held_window(store, session_id).expect("a held window")
+}
+
+fn test_mux(host: &SpawnedHost) -> tcode_traverse::mux::HostMux {
+    tcode_traverse::mux::HostMux::new(host.attachments.clone(), host.from_host.clone())
 }
 
 fn test_host(store: SessionStore) -> SpawnedHost {
@@ -2626,8 +2641,8 @@ fn show_here_moves_a_threads_preview_between_clients(
     laptop_cx: &mut TestAppContext,
 ) {
     use crate::store::{PreviewPlace, PreviewReleased};
-    let root = scratch_root("preview-handover");
-    let disk = SessionStore::open_at(root.clone()).unwrap();
+    let root = ScratchDir::new("preview-handover");
+    let disk = SessionStore::open_at(root.0.clone()).unwrap();
     disk.upsert_project(&project_at("p", &root)).unwrap();
     disk.upsert_meta(&thread(&root, "one", "p", None)).unwrap();
     let host = test_host(disk);
@@ -2713,17 +2728,7 @@ fn show_here_moves_a_threads_preview_between_clients(
         "the page reopens where it was"
     );
 
-    let link = desk_driver.link.clone();
-    desk_driver
-        .await_with_events(desk_cx, link.command(Command::ShutdownAllAndFlush))
-        .unwrap();
-    desk_driver.link.close();
-    laptop_driver.link.close();
-    drop((desk_driver, laptop_driver));
-    host.to_host.close();
-    host.from_host.close();
-    host.stopped.recv_blocking().unwrap();
-    let _ = std::fs::remove_dir_all(root);
+    shutdown_attached(desk_cx, &host, vec![desk_driver, laptop_driver]);
 }
 
 #[gpui::test]
@@ -2784,15 +2789,14 @@ fn reconnect_replays_current_index_fingerprint_and_retains_replicas_until_baseli
         store.host.set_connection_state(state.clone());
         store.apply_connection_state(state);
         store.receive(
-            EventEnvelope {
-                request_id: None,
-                topic: Topic::Scope,
-                event: ServerEvent::ScopeSnapshot {
+            envelope(
+                Topic::Scope,
+                ServerEvent::ScopeSnapshot {
                     scope: tcode_protocol::Scope::Full,
                     host_unix_ms: crate::time::now_millis(cx),
                     view_only: false,
                 },
-            },
+            ),
             cx,
         );
         assert!(!store.baseline_ready());
@@ -2900,19 +2904,23 @@ fn reconnect_replays_current_index_fingerprint_and_retains_replicas_until_baseli
 
 #[gpui::test]
 fn a_conversation_whose_terminal_exited_comes_back_with_its_drawer_closed(cx: &mut TestAppContext) {
-    let root = scratch_root("terminal-drawer-reload");
-    let disk = SessionStore::open_at(root.clone()).expect("open test store");
-    disk.upsert_project(&project_at("p", &root))
-        .expect("persist project");
-    for meta in [
-        thread(&root, "one", "p", None),
-        thread(&root, "two", "p", None),
-    ] {
-        disk.upsert_meta(&meta).expect("persist session");
-    }
-    let host = test_host(disk);
-    let mut driver = LocalHostDriver::new(&host);
-    let workspace = driver.workspace(cx);
+    let (workspace, _outgoing, _incoming, _link) =
+        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
+    let mut base = draft_status();
+    base.draft = false;
+    let status_with = |session_id: &str, open: bool, exited: Option<bool>| {
+        let mut status = base.clone();
+        status.session_id = session_id.into();
+        status.terminal_open = open;
+        if let Some(exited) = exited {
+            status.terminals = vec![tcode_protocol::TerminalStatus {
+                id: 1,
+                title: "sh".into(),
+                exited,
+            }];
+        }
+        status_envelope(&status)
+    };
     let terminals = |cx: &TestAppContext| {
         workspace.read_with(cx, |store, cx| {
             store
@@ -2929,68 +2937,39 @@ fn a_conversation_whose_terminal_exited_comes_back_with_its_drawer_closed(cx: &m
         })
     };
 
-    workspace.update(cx, |store, cx| store.show_alone("one".into(), cx));
-    driver.wait_until(cx, "one on screen", |cx| {
-        selected_status(cx, &workspace, "one")
-    });
     workspace.update(cx, |store, cx| {
-        store.toggle_terminal_panel_for(store.sole_thread().unwrap_or_default(), cx)
+        store.show_alone("one".into(), cx);
+        store.receive(status_with("one", false, None), cx);
+        store.toggle_terminal_panel_for("one".into(), cx);
+        store.receive(status_with("one", true, Some(true)), cx);
     });
-    driver.wait_until(cx, "a terminal", |cx| !terminals(cx).is_empty());
-    let terminal_id = terminals(cx)[0].id;
-    driver.command(
-        cx,
-        Command::TerminalInput {
-            terminal_id,
-            bytes: b"exit\r".to_vec(),
-        },
-    );
-    driver.wait_until(cx, "the shell to exit", |cx| terminals(cx)[0].exited);
     assert!(drawer_open(cx), "the drawer stays while its output is read");
 
-    workspace.update(cx, |store, cx| store.show_alone("two".into(), cx));
-    driver.wait_until(cx, "two on screen", |cx| {
-        selected_status(cx, &workspace, "two")
-    });
-    workspace.update(cx, |store, cx| store.show_alone("one".into(), cx));
-    let loaded = Topic::SessionStatus {
-        session_id: "one".into(),
-    };
-    driver.wait_until(cx, "one loaded again", |cx| {
-        selected_status(cx, &workspace, "one")
-            && workspace.read_with(cx, |store, _| store.baseline_topics.contains(&loaded))
+    workspace.update(cx, |store, cx| {
+        store.show_alone("two".into(), cx);
+        store.receive(status_with("two", false, None), cx);
+        store.show_alone("one".into(), cx);
+        store.receive(status_with("one", false, None), cx);
     });
     assert!(
         !drawer_open(cx),
         "the drawer opened on a conversation with no shell"
     );
     assert!(terminals(cx).is_empty());
-
-    driver.shutdown(cx, &host);
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[gpui::test]
 fn a_command_the_host_refuses_is_shown_in_the_hosts_words(cx: &mut TestAppContext) {
-    let root = scratch_root("refused-command");
-    let host = test_host(SessionStore::open_at(root.clone()).expect("open test store"));
-    let mut driver = LocalHostDriver::new(&host);
-    let workspace = driver.workspace(cx);
-    let reported = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    cx.update(|cx| {
-        let reported = reported.clone();
-        cx.subscribe(&workspace, move |_, event: &super::RuntimeEvent, _| {
-            reported.borrow_mut().push(event.clone());
-        })
-        .detach();
-    });
+    let mut fixture = HostFixture::open("refused-command", |_, _| {});
+    let workspace = fixture.driver().workspace(cx);
+    let reported = rc_subscribe::<super::RuntimeEvent>(&workspace, cx);
 
     workspace.update(cx, |store, _| {
         store.patch_settings(tcode_protocol::SettingsPatch::AutoSettleAfterDays(Some(
             0.5,
         )))
     });
-    driver.round_trip(cx);
+    fixture.driver().round_trip(cx);
     let refusal = Settings::default()
         .apply(tcode_core::settings::SettingsPatch::AutoSettleAfterDays(
             Some(0.5),
@@ -3003,8 +2982,34 @@ fn a_command_the_host_refuses_is_shown_in_the_hosts_words(cx: &mut TestAppContex
         )]
     );
 
-    driver.shutdown(cx, &host);
-    let _ = std::fs::remove_dir_all(&root);
+    fixture.shutdown(cx);
+}
+
+pub(crate) struct ScratchDir(pub(crate) std::path::PathBuf);
+
+impl ScratchDir {
+    pub(crate) fn new(label: &str) -> Self {
+        Self(scratch_root(label))
+    }
+}
+
+impl std::ops::Deref for ScratchDir {
+    type Target = std::path::PathBuf;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for ScratchDir {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 pub(crate) fn scratch_root(label: &str) -> std::path::PathBuf {
@@ -3066,26 +3071,6 @@ pub(crate) fn archived(
 }
 
 #[gpui::test]
-fn a_settings_change_before_the_scope_arrives_is_queued(cx: &mut TestAppContext) {
-    let (to_host, _requests) = async_channel::unbounded();
-    let (_replies, from_host) = async_channel::unbounded();
-    let link = tcode_client::HostLink::new(to_host, from_host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
-    });
-    store.update(cx, |store, _| {
-        store.patch_settings(tcode_protocol::SettingsPatch::WordWrapDiffs(true))
-    });
-    assert!(link.pending_commands().iter().any(|(_, command)| matches!(
-        command,
-        Command::PatchSettings {
-            patch: tcode_protocol::SettingsPatch::WordWrapDiffs(true)
-        }
-    )));
-    link.close();
-}
-
-#[gpui::test]
 fn settled_pages_are_held_beside_the_index(cx: &mut TestAppContext) {
     let (store, requests, replies, link) =
         crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
@@ -3101,14 +3086,7 @@ fn settled_pages_are_held_beside_the_index(cx: &mut TestAppContext) {
     let index = || carried.clone();
     let receive_index = |cx: &mut TestAppContext| {
         store.update(cx, |store, cx| {
-            store.receive(
-                EventEnvelope {
-                    request_id: None,
-                    topic: Topic::Index,
-                    event: ServerEvent::IndexSnapshot(index()),
-                },
-                cx,
-            );
+            store.receive(index_envelope(ServerEvent::IndexSnapshot(index())), cx);
         });
     };
     receive_index(cx);
@@ -3183,18 +3161,14 @@ fn delete_confirmation_counts_archived_descendants(cx: &mut TestAppContext) {
     };
     store.update(cx, |store, cx| {
         store.receive(
-            EventEnvelope {
-                request_id: None,
-                topic: Topic::Index,
-                event: ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
-                    summary: Default::default(),
-                    sessions: vec![
-                        thread(root, "parent", "p", None),
-                        thread(root, "other", "p", None),
-                    ],
-                    projects: Vec::new(),
-                }),
-            },
+            index_envelope(ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
+                summary: Default::default(),
+                sessions: vec![
+                    thread(root, "parent", "p", None),
+                    thread(root, "other", "p", None),
+                ],
+                projects: Vec::new(),
+            })),
             cx,
         );
     });
@@ -3274,15 +3248,11 @@ fn delete_all_archived_counts_unarchived_descendants_once(cx: &mut TestAppContex
         store.update(cx, |store, cx| {
             store.show_alone("other".into(), cx);
             store.receive(
-                EventEnvelope {
-                    request_id: None,
-                    topic: Topic::Index,
-                    event: ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
-                        summary: Default::default(),
-                        sessions: index,
-                        projects: vec![project_at("p", root)],
-                    }),
-                },
+                index_envelope(ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
+                    summary: Default::default(),
+                    sessions: index,
+                    projects: vec![project_at("p", root)],
+                })),
                 cx,
             );
             store.hold_archived_sessions(cx);
@@ -3348,22 +3318,20 @@ fn delete_all_archived_counts_unarchived_descendants_once(cx: &mut TestAppContex
 
 #[gpui::test]
 fn archiving_the_viewed_child_returns_to_its_parent(cx: &mut TestAppContext) {
-    let root = scratch_root("archive-to-parent");
-    let disk = SessionStore::open_at(root.clone()).expect("open test store");
-    disk.upsert_project(&project_at("p", &root))
-        .expect("persist project");
-    for meta in [
-        thread(&root, "parent", "p", None),
-        thread(&root, "child", "p", Some("parent")),
-        thread(&root, "sibling", "p", None),
-    ] {
-        disk.upsert_meta(&meta).expect("persist session");
-    }
-    let host = test_host(disk);
-    let mut driver = LocalHostDriver::new(&host);
+    let mut fixture = HostFixture::open("archive-to-parent", |disk, root| {
+        disk.upsert_project(&project_at("p", root))
+            .expect("persist project");
+        for meta in [
+            thread(root, "parent", "p", None),
+            thread(root, "child", "p", Some("parent")),
+            thread(root, "sibling", "p", None),
+        ] {
+            disk.upsert_meta(&meta).expect("persist session");
+        }
+    });
     let workspace = cx.new(|cx| {
         WorkspaceStore::new_attached(
-            driver.link.clone(),
+            fixture.driver().link.clone(),
             WorkspaceAttachment::Local,
             None,
             None,
@@ -3372,28 +3340,28 @@ fn archiving_the_viewed_child_returns_to_its_parent(cx: &mut TestAppContext) {
     });
 
     workspace.update(cx, |store, cx| store.show_alone("parent".into(), cx));
-    driver.wait_until(cx, "parent on screen", |cx| {
+    fixture.driver().wait_until(cx, "parent on screen", |cx| {
         selected_status(cx, &workspace, "parent")
             && workspace.read_with(cx, |store, _| held_window(store, "parent").is_some())
     });
     let parent_cursor = workspace.read_with(cx, |store, _| Some(held_history(store, "parent").end));
     workspace.update(cx, |store, cx| store.show_alone("child".into(), cx));
-    driver.wait_until(cx, "child selected", |cx| {
+    fixture.driver().wait_until(cx, "child selected", |cx| {
         selected_status(cx, &workspace, "child")
     });
 
-    driver.command(
+    fixture.driver().command(
         cx,
         Command::ArchiveSession {
             session_id: "child".into(),
         },
     );
-    driver.wait_until(cx, "child closed", |cx| {
+    fixture.driver().wait_until(cx, "child closed", |cx| {
         workspace.read_with(cx, |store, _| !store.is_thread_open("child"))
     });
     place_shown_threads(&workspace, cx);
     workspace.update(cx, |store, cx| assert!(store.show_after_left("child", cx)));
-    driver.wait_until(cx, "parent reopened", |cx| {
+    fixture.driver().wait_until(cx, "parent reopened", |cx| {
         selected_status(cx, &workspace, "parent")
     });
     workspace.read_with(cx, |store, _| {
@@ -3409,15 +3377,17 @@ fn archiving_the_viewed_child_returns_to_its_parent(cx: &mut TestAppContext) {
             "the parent resumes from its cursor, not from nothing"
         );
     });
-    driver.wait_until(cx, "child archived", |cx| archived(cx, &workspace, "child"));
+    fixture
+        .driver()
+        .wait_until(cx, "child archived", |cx| archived(cx, &workspace, "child"));
 
-    driver.command(
+    fixture.driver().command(
         cx,
         Command::ArchiveSession {
             session_id: "sibling".into(),
         },
     );
-    driver.wait_until(cx, "sibling archived", |cx| {
+    fixture.driver().wait_until(cx, "sibling archived", |cx| {
         archived(cx, &workspace, "sibling")
     });
     assert!(
@@ -3425,23 +3395,20 @@ fn archiving_the_viewed_child_returns_to_its_parent(cx: &mut TestAppContext) {
         "archiving a background thread moved the user"
     );
 
-    driver.shutdown(cx, &host);
-    let _ = std::fs::remove_dir_all(&root);
+    fixture.shutdown(cx);
 }
 
 #[gpui::test]
 fn a_draft_beside_an_open_thread_leaves_it_open(cx: &mut TestAppContext) {
-    let root = scratch_root("draft-beside");
-    let disk = SessionStore::open_at(root.clone()).expect("open test store");
-    disk.upsert_project(&project_at("p", &root))
-        .expect("persist project");
-    disk.upsert_meta(&thread(&root, "first", "p", None))
-        .expect("persist session");
-    let host = test_host(disk);
-    let mut driver = LocalHostDriver::new(&host);
+    let mut fixture = HostFixture::open("draft-beside", |disk, root| {
+        disk.upsert_project(&project_at("p", root))
+            .expect("persist project");
+        disk.upsert_meta(&thread(root, "first", "p", None))
+            .expect("persist session");
+    });
     let workspace = cx.new(|cx| {
         WorkspaceStore::new_attached(
-            driver.link.clone(),
+            fixture.driver().link.clone(),
             WorkspaceAttachment::Local,
             None,
             None,
@@ -3449,7 +3416,7 @@ fn a_draft_beside_an_open_thread_leaves_it_open(cx: &mut TestAppContext) {
         )
     });
     workspace.update(cx, |store, cx| store.show_alone("first".into(), cx));
-    driver.wait_until(cx, "first selected", |cx| {
+    fixture.driver().wait_until(cx, "first selected", |cx| {
         selected_status(cx, &workspace, "first")
     });
 
@@ -3463,16 +3430,20 @@ fn a_draft_beside_an_open_thread_leaves_it_open(cx: &mut TestAppContext) {
     workspace.update(cx, |store, cx| {
         store.start_draft_beside(Some("first"), cx);
     });
-    driver.wait_until(cx, "a draft to show", |_| shown.borrow().is_some());
+    fixture
+        .driver()
+        .wait_until(cx, "a draft to show", |_| shown.borrow().is_some());
     let draft = shown.borrow().clone().expect("the draft");
     workspace.update(cx, |store, cx| store.open_thread(&draft, cx));
-    driver.wait_until(cx, "a draft in the thread's project", |cx| {
-        workspace.read_with(cx, |store, cx| {
-            store
-                .session_status_for(Some(&draft), cx)
-                .is_some_and(|status| status.draft && status.project_id.as_deref() == Some("p"))
-        })
-    });
+    fixture
+        .driver()
+        .wait_until(cx, "a draft in the thread's project", |cx| {
+            workspace.read_with(cx, |store, cx| {
+                store
+                    .session_status_for(Some(&draft), cx)
+                    .is_some_and(|status| status.draft && status.project_id.as_deref() == Some("p"))
+            })
+        });
     workspace.read_with(cx, |store, _| {
         assert!(store.is_thread_open("first"));
         assert!(
@@ -3486,25 +3457,22 @@ fn a_draft_beside_an_open_thread_leaves_it_open(cx: &mut TestAppContext) {
         );
     });
 
-    driver.shutdown(cx, &host);
-    let _ = std::fs::remove_dir_all(&root);
+    fixture.shutdown(cx);
 }
 
 #[gpui::test]
 fn a_baseline_subscribes_every_open_thread(cx: &mut TestAppContext) {
-    let root = scratch_root("baseline-every-thread");
-    let disk = SessionStore::open_at(root.clone()).expect("open test store");
-    disk.upsert_project(&project_at("p", &root))
-        .expect("persist project");
-    for id in ["one", "two"] {
-        disk.upsert_meta(&thread(&root, id, "p", None))
-            .expect("persist session");
-    }
-    let host = test_host(disk);
-    let mut driver = LocalHostDriver::new(&host);
+    let mut fixture = HostFixture::open("baseline-every-thread", |disk, root| {
+        disk.upsert_project(&project_at("p", root))
+            .expect("persist project");
+        for id in ["one", "two"] {
+            disk.upsert_meta(&thread(root, id, "p", None))
+                .expect("persist session");
+        }
+    });
     let workspace = cx.new(|cx| {
         let mut store = WorkspaceStore::new_attached(
-            driver.link.clone(),
+            fixture.driver().link.clone(),
             WorkspaceAttachment::Local,
             None,
             None,
@@ -3514,53 +3482,54 @@ fn a_baseline_subscribes_every_open_thread(cx: &mut TestAppContext) {
         store.open_thread("two", cx);
         store
     });
-    driver.wait_until(cx, "both threads' baselines", |cx| {
-        workspace.read_with(cx, |store, _| store.baseline_ready())
-    });
+    fixture
+        .driver()
+        .wait_until(cx, "both threads' baselines", |cx| {
+            workspace.read_with(cx, |store, _| store.baseline_ready())
+        });
     workspace.read_with(cx, |store, cx| {
         assert!(store.session_status_for(Some("one"), cx).is_some());
         assert!(store.session_status_for(Some("two"), cx).is_some());
     });
-    driver.shutdown(cx, &host);
-    let _ = std::fs::remove_dir_all(&root);
+    fixture.shutdown(cx);
 }
 
 #[gpui::test]
 fn reconnect_preserves_exactly_one_copy_of_each_record(cx: &mut TestAppContext) {
-    let root = scratch_root("p4a-reconnect");
-    let disk = SessionStore::open_at(root.clone()).unwrap();
-    let mut meta = SessionMeta::new(ProviderKind::Codex, root.clone(), None);
-    meta.id = "reconnect".into();
-    disk.upsert_meta(&meta).unwrap();
-    for (ts, text) in [(1, "one"), (2, "two"), (3, "three")] {
-        disk.append_event(
-            "reconnect",
-            ts,
-            &AgentEvent::Warning {
-                message: text.into(),
-            },
-        )
-        .unwrap();
-    }
-    let host = test_host(disk);
-    let mut driver = LocalHostDriver::new(&host);
-    let workspace = driver.workspace(cx);
+    let mut fixture = HostFixture::open("p4a-reconnect", |disk, root| {
+        let mut meta = SessionMeta::new(ProviderKind::Codex, root.to_path_buf(), None);
+        meta.id = "reconnect".into();
+        disk.upsert_meta(&meta).unwrap();
+        for (ts, text) in [(1, "one"), (2, "two"), (3, "three")] {
+            disk.append_event(
+                "reconnect",
+                ts,
+                &AgentEvent::Warning {
+                    message: text.into(),
+                },
+            )
+            .unwrap();
+        }
+    });
+    let workspace = fixture.driver().workspace(cx);
     workspace.update(cx, |store, cx| store.show_alone("reconnect".into(), cx));
-    driver.wait_until(cx, "three records", |cx| {
+    fixture.driver().wait_until(cx, "three records", |cx| {
         workspace.read_with(cx, |store, _| {
             held_window(store, "reconnect").is_some_and(|held| held.records.len() == 3)
         })
     });
-    driver
+    fixture
+        .driver()
         .link
         .set_connection_state(tcode_client::ConnectionState::Reconnecting {
             attempt: 1,
             reason: None,
         });
-    driver
+    fixture
+        .driver()
         .link
         .set_connection_state(tcode_client::ConnectionState::Connected { path: None });
-    driver.command(cx, Command::ClearRelaunchMarker);
+    fixture.driver().command(cx, Command::ClearRelaunchMarker);
     cx.run_until_parked();
     workspace.read_with(cx, |store, _| {
         assert_eq!(held_history(store, "reconnect").records.len(), 3);
@@ -3582,8 +3551,7 @@ fn reconnect_preserves_exactly_one_copy_of_each_record(cx: &mut TestAppContext) 
             .unwrap();
         assert_eq!(subscription.after, Some(3));
     });
-    driver.shutdown(cx, &host);
-    let _ = std::fs::remove_dir_all(&root);
+    fixture.shutdown(cx);
 }
 
 #[gpui::test]
@@ -3613,19 +3581,20 @@ fn index_and_settings_replicas_follow_representative_commands(cx: &mut TestAppCo
                 .any(|meta| meta.id == seed_session_id)
         })
     });
-    workspace.read_with(cx, |store, _| {
-        assert!(
+    let has_seed = |store: &WorkspaceStore| {
+        (
             store
                 .grouped_sessions()
                 .iter()
-                .any(|group| { group.sessions.iter().any(|meta| meta.id == seed_session_id) })
-        );
-        assert!(
+                .any(|group| group.sessions.iter().any(|meta| meta.id == seed_session_id)),
             store
                 .flat_sessions()
                 .iter()
-                .any(|meta| meta.id == seed_session_id)
-        );
+                .any(|meta| meta.id == seed_session_id),
+        )
+    };
+    workspace.read_with(cx, |store, _| {
+        assert_eq!(has_seed(store), (true, true));
         assert!(store.archived_groups().is_empty());
     });
 
@@ -3638,13 +3607,13 @@ fn index_and_settings_replicas_follow_representative_commands(cx: &mut TestAppCo
             session_id: seed_session_id.clone(),
         },
     );
-    let mut settings = workspace.read_with(cx, |store, _cx| store.settings());
-    settings.word_wrap_diffs = !settings.word_wrap_diffs;
-    let expected_word_wrap = settings.word_wrap_diffs;
+    let expected_word_wrap = !workspace
+        .read_with(cx, |store, _| store.settings())
+        .word_wrap_diffs;
     driver.command(
         cx,
         Command::PatchSettings {
-            patch: tcode_protocol::SettingsPatch::WordWrapDiffs(settings.word_wrap_diffs),
+            patch: tcode_protocol::SettingsPatch::WordWrapDiffs(expected_word_wrap),
         },
     );
     driver.wait_until(cx, "index and settings replicas", |cx| {
@@ -3673,18 +3642,7 @@ fn index_and_settings_replicas_follow_representative_commands(cx: &mut TestAppCo
     );
 
     workspace.read_with(cx, |store, _| {
-        assert!(
-            !store
-                .grouped_sessions()
-                .iter()
-                .any(|group| { group.sessions.iter().any(|meta| meta.id == seed_session_id) })
-        );
-        assert!(
-            !store
-                .flat_sessions()
-                .iter()
-                .any(|meta| meta.id == seed_session_id)
-        );
+        assert_eq!(has_seed(store), (false, false));
         assert_eq!(
             store
                 .project_summary(&seed_project.id)
@@ -3720,8 +3678,8 @@ fn index_and_settings_replicas_follow_representative_commands(cx: &mut TestAppCo
 
 #[gpui::test]
 fn session_status_replica_matches_live_after_queue_change(cx: &mut TestAppContext) {
-    let root = scratch_root("tcode-session-status-replica-consistency-test");
-    let session_store = SessionStore::open_at(root.clone()).expect("open test store");
+    let root = ScratchDir::new("tcode-session-status-replica-consistency-test");
+    let session_store = SessionStore::open_at(root.0.clone()).expect("open test store");
     let meta = SessionMeta::new(ProviderKind::Codex, root.join("worktree"), None);
     let session_id = meta.id.clone();
     session_store.upsert_meta(&meta).expect("persist session");
@@ -3730,7 +3688,7 @@ fn session_status_replica_matches_live_after_queue_change(cx: &mut TestAppContex
         session_store,
         tcode_runtime::app::scripted_provider(ProviderKind::Codex).launcher,
     );
-    let mux = tcode_traverse::mux::HostMux::new(host.attachments.clone(), host.from_host.clone());
+    let mux = test_mux(&host);
     let mut driver = attach(&mux);
     let workspace = driver.workspace(cx);
     workspace.update(cx, |store, cx| store.show_alone(session_id.clone(), cx));
@@ -3801,7 +3759,6 @@ fn session_status_replica_matches_live_after_queue_change(cx: &mut TestAppContex
     );
 
     shutdown_attached(cx, &host, vec![driver, fresh_driver]);
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[gpui::test]
@@ -3809,54 +3766,58 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
     cx: &mut TestAppContext,
 ) {
     use crate::chat::tests::{record_thread, thread_meta};
-    let root = scratch_root("tcode-native-rewind-replica-test");
-    let session_store = SessionStore::open_at(root.clone()).expect("open test store");
     let (first, second) = (
         thread_meta(Some(ProviderKind::ClaudeCode)),
         thread_meta(Some(ProviderKind::ClaudeCode)),
     );
-    for meta in [&first, &second] {
-        record_thread(
-            &session_store,
-            meta,
-            (0..2).flat_map(|turn| {
-                [
-                    AgentEvent::TurnStarted {
-                        turn_id: turn.to_string(),
-                    },
-                    AgentEvent::TurnCheckpoint {
-                        turn_id: turn.to_string(),
-                        checkpoint_id: format!("checkpoint-{turn}"),
-                    },
-                    AgentEvent::TurnCompleted {
-                        turn_id: turn.to_string(),
-                        status: TurnStatus::Completed,
-                        usage: Some(agent::TokenUsage {
-                            used_tokens: Some(1_000),
-                            ..Default::default()
-                        }),
-                    },
-                ]
-            }),
-        );
-    }
     let scripts = tcode_runtime::app::Scripts::default();
-    let host = launching_host(session_store, scripts.launcher());
-    let mut driver = LocalHostDriver::new(&host);
-    let workspace = driver.workspace(cx);
+    let mut fixture = HostFixture::launching(
+        "tcode-native-rewind-replica-test",
+        scripts.launcher(),
+        |session_store, _| {
+            for meta in [&first, &second] {
+                record_thread(
+                    session_store,
+                    meta,
+                    (0..2).flat_map(|turn| {
+                        [
+                            AgentEvent::TurnStarted {
+                                turn_id: turn.to_string(),
+                            },
+                            AgentEvent::TurnCheckpoint {
+                                turn_id: turn.to_string(),
+                                checkpoint_id: format!("checkpoint-{turn}"),
+                            },
+                            AgentEvent::TurnCompleted {
+                                turn_id: turn.to_string(),
+                                status: TurnStatus::Completed,
+                                usage: Some(agent::TokenUsage {
+                                    used_tokens: Some(1_000),
+                                    ..Default::default()
+                                }),
+                            },
+                        ]
+                    }),
+                );
+            }
+        },
+    );
+    let workspace = fixture.driver().workspace(cx);
     workspace.update(cx, |store, cx| {
         store.show_alone(first.id.clone(), cx);
         store.open_thread(&second.id, cx);
     });
-    driver.wait_until(cx, "both threads folded on the host", |cx| {
-        workspace.read_with(cx, |store, cx| {
-            [&first.id, &second.id].into_iter().all(|id| {
-                store
-                    .session_status_for(Some(id), cx)
-                    .is_some_and(|status| status.session_id == *id && status.usage.is_some())
+    fixture
+        .driver()
+        .wait_until(cx, "both threads folded on the host", |cx| {
+            workspace.read_with(cx, |store, cx| {
+                [&first.id, &second.id].into_iter().all(|id| {
+                    store
+                        .session_status_for(Some(id), cx)
+                        .is_some_and(|status| status.session_id == *id && status.usage.is_some())
+                })
             })
-        })
-    });
+        });
     let rewound_to = |session_id: &str, checkpoint: &str, cx: &TestAppContext| {
         workspace.read_with(cx, |store, cx| {
             store
@@ -3911,13 +3872,15 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
             agent::RewindMode::Conversation,
         )
     });
-    answer(&mut driver, cx, &provider, "first parked prefill");
-    driver.wait_until(cx, "the first thread's prompt back", |cx| {
-        workspace.read_with(cx, |store, cx| {
-            store.composer_text_waiting_for(Some(&first.id), cx)
-        })
-    });
-    driver.command(
+    answer(fixture.driver(), cx, &provider, "first parked prefill");
+    fixture
+        .driver()
+        .wait_until(cx, "the first thread's prompt back", |cx| {
+            workspace.read_with(cx, |store, cx| {
+                store.composer_text_waiting_for(Some(&first.id), cx)
+            })
+        });
+    fixture.driver().command(
         cx,
         Command::RewindTurn {
             session_id: first.id.clone(),
@@ -3928,11 +3891,13 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
             client_id: Some("another-client".into()),
         },
     );
-    answer(&mut driver, cx, &provider, "asked elsewhere");
-    driver.wait_until(cx, "the other client's rewind", |cx| {
-        rewound_to(&first.id, "checkpoint-0", cx)
-    });
-    driver.round_trip(cx);
+    answer(fixture.driver(), cx, &provider, "asked elsewhere");
+    fixture
+        .driver()
+        .wait_until(cx, "the other client's rewind", |cx| {
+            rewound_to(&first.id, "checkpoint-0", cx)
+        });
+    fixture.driver().round_trip(cx);
     let provider = scripts.script(ProviderKind::ClaudeCode);
     workspace.update(cx, |store, _| {
         store.rewind_turn_for(
@@ -3943,12 +3908,14 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
             agent::RewindMode::Conversation,
         )
     });
-    answer(&mut driver, cx, &provider, "second parked prefill");
-    driver.wait_until(cx, "the second thread's prompt back", |cx| {
-        workspace.read_with(cx, |store, cx| {
-            store.composer_text_waiting_for(Some(&second.id), cx)
-        })
-    });
+    answer(fixture.driver(), cx, &provider, "second parked prefill");
+    fixture
+        .driver()
+        .wait_until(cx, "the second thread's prompt back", |cx| {
+            workspace.read_with(cx, |store, cx| {
+                store.composer_text_waiting_for(Some(&second.id), cx)
+            })
+        });
 
     for (session_id, text) in [
         (&first.id, "first parked prefill"),
@@ -3965,44 +3932,46 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
         );
     }
 
-    driver.shutdown(cx, &host);
-    let _ = std::fs::remove_dir_all(root);
+    fixture.shutdown(cx);
 }
 
 #[gpui::test]
 fn removing_a_project_closes_its_draft_and_leaves_other_threads_shown(cx: &mut TestAppContext) {
     for viewing_draft in [false, true] {
-        let root = scratch_root("remove-project-draft-ui");
-        let disk = SessionStore::open_at(root.clone()).expect("open test store");
-        for project in ["doomed", "kept"] {
-            disk.upsert_project(&project_at(project, &root))
-                .expect("persist project");
-        }
-        disk.upsert_meta(&thread(&root, "kept-thread", "kept", None))
-            .expect("persist session");
-        let host = test_host(disk);
-        let mut driver = LocalHostDriver::new(&host);
-        let workspace = driver.workspace(cx);
+        let mut fixture = HostFixture::open("remove-project-draft-ui", |disk, root| {
+            for project in ["doomed", "kept"] {
+                disk.upsert_project(&project_at(project, root))
+                    .expect("persist project");
+            }
+            disk.upsert_meta(&thread(root, "kept-thread", "kept", None))
+                .expect("persist session");
+        });
+        let workspace = fixture.driver().workspace(cx);
+        let project_root = fixture._root.0.clone();
 
         workspace.update(cx, |store, cx| {
-            store.start_draft("doomed".into(), root.clone(), cx)
+            store.start_draft("doomed".into(), project_root, cx)
         });
-        driver.wait_until(cx, "draft for the doomed project", |cx| {
-            workspace.read_with(cx, |store, cx| {
-                store.sole_status(cx).is_some_and(|status| {
-                    status.draft && status.project_id.as_deref() == Some("doomed")
+        fixture
+            .driver()
+            .wait_until(cx, "draft for the doomed project", |cx| {
+                workspace.read_with(cx, |store, cx| {
+                    store.sole_status(cx).is_some_and(|status| {
+                        status.draft && status.project_id.as_deref() == Some("doomed")
+                    })
                 })
-            })
-        });
+            });
 
         if !viewing_draft {
             workspace.update(cx, |store, cx| store.show_alone("kept-thread".into(), cx));
-            driver.wait_until(cx, "kept thread selected", |cx| {
-                selected_status(cx, &workspace, "kept-thread")
-            });
+            fixture
+                .driver()
+                .wait_until(cx, "kept thread selected", |cx| {
+                    selected_status(cx, &workspace, "kept-thread")
+                });
         }
         workspace.update(cx, |store, _| store.delete_project("doomed".into()));
-        driver.wait_until(cx, "project removed", |cx| {
+        fixture.driver().wait_until(cx, "project removed", |cx| {
             workspace.read_with(cx, |store, _| {
                 !store
                     .index_replica
@@ -4024,8 +3993,7 @@ fn removing_a_project_closes_its_draft_and_leaves_other_threads_shown(cx: &mut T
             );
         }
 
-        driver.shutdown(cx, &host);
-        let _ = std::fs::remove_dir_all(&root);
+        fixture.shutdown(cx);
     }
 }
 
@@ -4043,34 +4011,30 @@ fn active_threads_lead_with_those_that_want_the_user(cx: &mut TestAppContext) {
         ("waiting", 1, 1_000, true, true, false),
         ("working", 4, 50_000, false, true, false),
     ];
-    let sessions = threads
-        .iter()
-        .map(|(id, updated, ..)| {
-            let mut meta = SessionMeta::new(agent::ProviderKind::Codex, "/project".into(), None);
-            meta.id = (*id).into();
-            meta.project_id = Some(project.id.clone());
-            meta.created_at = 1;
-            meta.updated_at = *updated;
-            meta
-        })
-        .collect();
-    let activity = threads
-        .iter()
-        .map(|&(id, _, at, waiting, working, unread)| {
-            (
-                id.to_owned(),
-                SessionActivity {
-                    working,
-                    turn_running: working,
-                    waiting_for_input: waiting,
-                    settle_blocked: working,
-                    unread,
-                    last_activity_at: Some(at),
-                    ..crate::test_client::session_activity()
-                },
-            )
-        })
-        .collect();
+    let (mut sessions, mut activity) = (
+        Vec::with_capacity(threads.len()),
+        std::collections::HashMap::new(),
+    );
+    for &(id, updated, at, waiting, working, unread) in &threads {
+        let mut meta = SessionMeta::new(agent::ProviderKind::Codex, "/project".into(), None);
+        meta.id = id.into();
+        meta.project_id = Some(project.id.clone());
+        meta.created_at = 1;
+        meta.updated_at = updated;
+        sessions.push(meta);
+        activity.insert(
+            id.to_owned(),
+            SessionActivity {
+                working,
+                turn_running: working,
+                waiting_for_input: waiting,
+                settle_blocked: working,
+                unread,
+                last_activity_at: Some(at),
+                ..crate::test_client::session_activity()
+            },
+        );
+    }
     for (topic, event) in [
         (
             Topic::Settings,

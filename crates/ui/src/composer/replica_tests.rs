@@ -243,7 +243,8 @@ fn a_pasted_file_is_attached_rather_than_refused(cx: &mut TestAppContext) {
 fn a_remote_file_uploads_in_chunks_and_a_failure_can_be_retried(cx: &mut TestAppContext) {
     use tcode_protocol::{Query, QueryResponse};
     let (store, incoming, outgoing, status) = attach_as(remote(), cx);
-    let root = crate::store::tests::scratch_root("composer-remote-file");
+    let _root = crate::store::tests::ScratchDir::new("composer-remote-file");
+    let root = _root.0.clone();
     std::fs::create_dir_all(&root).unwrap();
     let notes = root.join("notes.txt");
     let content = vec![7u8; tcode_core::attachments::UPLOAD_CHUNK_BYTES + 3];
@@ -317,7 +318,6 @@ fn a_remote_file_uploads_in_chunks_and_a_failure_can_be_retried(cx: &mut TestApp
         sent_turns(&outgoing),
         [("read this".to_owned(), vec![host_path.clone()])]
     );
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[gpui::test]
@@ -465,22 +465,23 @@ fn composer_history_survives_submission_and_destination_switches(cx: &mut TestAp
         } else {
             "ctrl-z"
         });
+        let switch = |s: &SessionStatus, cx: &mut gpui::VisualTestContext| {
+            store.update(cx, |store, cx| store.show_alone(s.session_id.clone(), cx));
+            composer.update(cx, |composer, cx| {
+                composer.set_session(Some(s.session_id.clone()), cx)
+            });
+            replace(
+                &incoming,
+                Topic::SessionStatus {
+                    session_id: s.session_id.clone(),
+                },
+                ServerEvent::SessionStatusReplaced(Box::new(s.clone())),
+            );
+            cx.run_until_parked();
+        };
         status.session_id = "other-thread".into();
         status.project_id = Some("project-b".into());
-        store.update(cx, |store, cx| {
-            store.show_alone(status.session_id.clone(), cx)
-        });
-        composer.update(cx, |composer, cx| {
-            composer.set_session(Some(status.session_id.clone()), cx)
-        });
-        replace(
-            &incoming,
-            Topic::SessionStatus {
-                session_id: status.session_id.clone(),
-            },
-            ServerEvent::SessionStatusReplaced(Box::new(status.clone())),
-        );
-        cx.run_until_parked();
+        switch(&status, cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.update(|window, cx| composer.update(cx, |composer, cx| composer.focus(window, cx)));
         cx.simulate_input("Other destination draft");
@@ -492,20 +493,7 @@ fn composer_history_survives_submission_and_destination_switches(cx: &mut TestAp
             });
             window.draw(cx).clear(cx);
         });
-        store.update(cx, |store, cx| {
-            store.show_alone(restored_status.session_id.clone(), cx)
-        });
-        composer.update(cx, |composer, cx| {
-            composer.set_session(Some(restored_status.session_id.clone()), cx)
-        });
-        replace(
-            &incoming,
-            Topic::SessionStatus {
-                session_id: restored_status.session_id.clone(),
-            },
-            ServerEvent::SessionStatusReplaced(Box::new(restored_status.clone())),
-        );
-        cx.run_until_parked();
+        switch(&restored_status, cx);
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -515,19 +503,7 @@ fn composer_history_survives_submission_and_destination_switches(cx: &mut TestAp
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(sent_texts(&outgoing), ["Keep this prompt"]);
 
-        store.update(cx, |store, cx| {
-            store.show_alone(status.session_id.clone(), cx)
-        });
-        composer.update(cx, |composer, cx| {
-            composer.set_session(Some(status.session_id.clone()), cx)
-        });
-        replace(
-            &incoming,
-            Topic::SessionStatus {
-                session_id: status.session_id.clone(),
-            },
-            ServerEvent::SessionStatusReplaced(Box::new(status)),
-        );
+        switch(&status, cx);
         cx.run_until_parked();
         cx.run_until_parked();
         cx.update(|window, cx| {
@@ -1205,6 +1181,10 @@ fn the_phone_queue_buttons_release_height_sends_steer_queue_or_nothing(cx: &mut 
         });
         cx.update(|window, cx| _ = window.draw(cx));
     };
+    let tap = |cx: &mut gpui::VisualTestContext, position| {
+        touch(cx, TouchPhase::Started, position);
+        touch(cx, TouchPhase::Ended, position);
+    };
     let sent = |cx: &mut gpui::VisualTestContext| {
         cx.run_until_parked();
         let mut sent = Vec::new();
@@ -1323,8 +1303,7 @@ fn the_phone_queue_buttons_release_height_sends_steer_queue_or_nothing(cx: &mut 
     touch(cx, TouchPhase::Cancelled, button.center());
     assert!(sent(cx).is_empty());
 
-    touch(cx, TouchPhase::Started, button.center());
-    touch(cx, TouchPhase::Ended, button.center());
+    tap(cx, button.center());
     assert_eq!(sent(cx), vec![("queue", "kept".to_string())]);
 }
 

@@ -6,41 +6,6 @@ use gpui::TestAppContext;
 use tcode_core::session::TurnMeta;
 
 #[gpui::test]
-fn a_pending_steer_shows_as_its_bubble(cx: &mut TestAppContext) {
-    use gpui::{VisualTestContext, px, size};
-    use tcode_core::session::SteeringStatus;
-
-    let mut timeline = Timeline::default();
-    timeline.turns = vec![TurnMeta {
-        running: true,
-        ..TurnMeta::default()
-    }];
-    timeline.entries.extend([
-        entry("user", user_item("go")),
-        entry("assistant", assistant("On it.")),
-        entry(
-            "steer",
-            EntryContent::Steer {
-                text: "also do this".into(),
-                status: SteeringStatus::Pending,
-                attachments: Vec::new(),
-            },
-        ),
-    ]);
-
-    let (workspace_store, window_state, session_id) = seed_chat(cx, timeline);
-    cx.update(|cx| cx.set_reduce_motion(true));
-    let (_view, cx) = crate::chat::tests::add_chat_window(cx, |window, cx| {
-        ChatView::new(workspace_store, window_state, Some(session_id), window, cx)
-    });
-    let cx: &mut VisualTestContext = cx;
-    cx.simulate_resize(size(px(1_024.), px(700.)));
-    draw_settled(cx);
-
-    assert!(cx.debug_bounds("steering-steer").is_some());
-}
-
-#[gpui::test]
 fn steered_notices_render_as_the_hosts_not_bubbles(cx: &mut TestAppContext) {
     use gpui::{VisualTestContext, px, size};
     use tcode_core::session::SteeringStatus;
@@ -56,38 +21,39 @@ fn steered_notices_render_as_the_hosts_not_bubbles(cx: &mut TestAppContext) {
         ..TurnMeta::default()
     }];
     timeline.entries.extend([
-            entry("user", user_item("go")),
-            entry(
-                "wake",
-                steer(
-                    tcode_core::pull_request_watch::merged_message(5, "https://x/pull/5"),
-                    SteeringStatus::Accepted,
-                ),
+        entry("user", user_item("go")),
+        entry(
+            "wake",
+            steer(
+                tcode_core::pull_request_watch::merged_message(5, "https://x/pull/5"),
+                SteeringStatus::Accepted,
             ),
-            entry("assistant", assistant("On it.")),
-            entry(
-                "results",
-                steer(
-                    "[orchestrate] thread a (\"First\") reported.\nResult (reported via report_result):\none\n\n[orchestrate] thread b (\"Second\") failed.\nthe provider closed".into(),
-                    SteeringStatus::Pending,
-                ),
+        ),
+        entry("assistant", assistant("On it.")),
+        entry("steer", steer("also do this".into(), SteeringStatus::Pending)),
+        entry(
+            "results",
+            steer(
+                "[orchestrate] thread a (\"First\") reported.\nResult (reported via report_result):\none\n\n[orchestrate] thread b (\"Second\") failed.\nthe provider closed".into(),
+                SteeringStatus::Pending,
             ),
-            entry(
-                "request",
-                steer(
-                    "[orchestrate] thread c (\"Third\") is waiting for approval: command `rm -rf build` (approval_id: r1). Native options: []. The user answers in the child thread.".into(),
-                    SteeringStatus::Accepted,
-                ),
+        ),
+        entry(
+            "request",
+            steer(
+                "[orchestrate] thread c (\"Third\") is waiting for approval: command `rm -rf build` (approval_id: r1). Native options: []. The user answers in the child thread.".into(),
+                SteeringStatus::Accepted,
             ),
-            entry(
-                "reminder",
-                steer(
-                    tcode_core::notice::CHILD_REPORT_REMINDER.into(),
-                    SteeringStatus::Accepted,
-                ),
+        ),
+        entry(
+            "reminder",
+            steer(
+                tcode_core::notice::CHILD_REPORT_REMINDER.into(),
+                SteeringStatus::Accepted,
             ),
-            entry(
-                "watch",
+        ),
+        entry(
+            "watch",
                 steer(
                     format!(
                         "{}{} idle",
@@ -330,10 +296,53 @@ fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed(cx: &mut
     driver.shutdown(cx, &host);
 }
 
+fn open_rewind_panel(
+    cx: &mut TestAppContext,
+    store: gpui::Entity<crate::store::WorkspaceStore>,
+    window_state: gpui::Entity<crate::window_state::WindowState>,
+    session_id: String,
+    turn: usize,
+) -> (gpui::Entity<ChatView>, &mut gpui::VisualTestContext) {
+    use gpui::{Modifiers, VisualTestContext, px, size};
+    let (view, window) = crate::chat::tests::add_chat_window_hosting_dialogs(cx, |window, cx| {
+        ChatView::new(store, window_state, Some(session_id), window, cx)
+    });
+    let window: &mut VisualTestContext = window;
+    window.update(|_, cx| cx.set_reduce_motion(true));
+    window.simulate_resize(size(px(1_024.), px(700.)));
+    draw_settled(window);
+    let bubble = window
+        .debug_bounds(format!("user-bubble-user-{turn}").leak())
+        .expect("the user bubble is drawn");
+    window.simulate_mouse_move(bubble.center(), None, Modifiers::default());
+    draw_settled(window);
+    let trigger = window
+        .debug_bounds(format!("rewind-user-{turn}").leak())
+        .unwrap_or_else(|| panic!("turn {turn} has a rewind action"));
+    window.simulate_click(trigger.center(), Modifiers::default());
+    draw_settled(window);
+    (view, window)
+}
+
+fn shown_rewind_modes(window: &mut gpui::VisualTestContext) -> Vec<agent::RewindMode> {
+    use agent::RewindMode;
+    [
+        RewindMode::FilesAndConversation,
+        RewindMode::Conversation,
+        RewindMode::Files,
+    ]
+    .into_iter()
+    .filter(|mode| {
+        window
+            .debug_bounds(format!("rewind-option-{mode:?}").leak())
+            .is_some()
+    })
+    .collect()
+}
+
 #[gpui::test]
 fn the_rewind_panel_offers_exactly_the_harness_rewind_modes(cx: &mut TestAppContext) {
     use agent::{ProviderKind, RewindMode};
-    use gpui::{Modifiers, VisualTestContext, px, size};
 
     const ALL: [RewindMode; 3] = [
         RewindMode::FilesAndConversation,
@@ -367,40 +376,15 @@ fn the_rewind_panel_offers_exactly_the_harness_rewind_modes(cx: &mut TestAppCont
             at_turn(entry("user-1", user_item("second")), 1),
             at_turn(entry("assistant-1", assistant("Two.")), 1),
         ]);
-        let (workspace_store, window_state, session_id, _driver, _scripted) =
+        let (store, window_state, session_id, _driver, _scripted) =
             seed_chat_scripted(cx, log_of(&timeline), false, Some(provider), true);
-        let (_view, window) =
-            crate::chat::tests::add_chat_window_hosting_dialogs(cx, |window, cx| {
-                ChatView::new(workspace_store, window_state, Some(session_id), window, cx)
-            });
-        let window: &mut VisualTestContext = window;
-        window.update(|_, cx| cx.set_reduce_motion(true));
-        window.simulate_resize(size(px(1_024.), px(700.)));
-        draw_settled(window);
-        let bubble = window
-            .debug_bounds(["user-bubble-user-0", "user-bubble-user-1"][turn])
-            .expect("the user bubble is drawn");
-        window.simulate_mouse_move(bubble.center(), None, Modifiers::default());
-        draw_settled(window);
-        let trigger = window
-            .debug_bounds(["rewind-user-0", "rewind-user-1"][turn])
-            .unwrap_or_else(|| panic!("{provider:?} turn {turn} has a rewind action"));
-        window.simulate_click(trigger.center(), Modifiers::default());
-        draw_settled(window);
+        let (_view, window) = open_rewind_panel(cx, store.clone(), window_state, session_id, turn);
         assert!(window.debug_bounds("rewind-panel").is_some());
-        let shown: Vec<RewindMode> = ALL
-            .into_iter()
-            .filter(|mode| {
-                window
-                    .debug_bounds(match mode {
-                        RewindMode::FilesAndConversation => "rewind-option-FilesAndConversation",
-                        RewindMode::Conversation => "rewind-option-Conversation",
-                        RewindMode::Files => "rewind-option-Files",
-                    })
-                    .is_some()
-            })
-            .collect();
-        assert_eq!(shown, offered, "{provider:?} turn {turn}");
+        assert_eq!(
+            shown_rewind_modes(window),
+            offered,
+            "{provider:?} turn {turn}"
+        );
     }
 }
 
@@ -410,7 +394,6 @@ fn the_rewind_panel_drops_file_scopes_the_preview_finds_nothing_for(cx: &mut Tes
         AgentEvent, ProviderKind, RewindFile, RewindFiles, RewindMode, RewindPreview,
         RewindPreviewResult, SessionCommand,
     };
-    use gpui::{Modifiers, VisualTestContext, px, size};
 
     for (files, offered) in [
         (Vec::new(), vec![RewindMode::Conversation]),
@@ -440,20 +423,7 @@ fn the_rewind_panel_drops_file_scopes_the_preview_finds_nothing_for(cx: &mut Tes
             true,
         );
         let (commands, events) = scripted.unwrap();
-        let (_view, window) =
-            crate::chat::tests::add_chat_window_hosting_dialogs(cx, |window, cx| {
-                ChatView::new(store.clone(), window_state, Some(session_id), window, cx)
-            });
-        let window: &mut VisualTestContext = window;
-        window.update(|_, cx| cx.set_reduce_motion(true));
-        window.simulate_resize(size(px(1_024.), px(700.)));
-        draw_settled(window);
-        let bubble = window.debug_bounds("user-bubble-user-0").unwrap();
-        window.simulate_mouse_move(bubble.center(), None, Modifiers::default());
-        draw_settled(window);
-        let trigger = window.debug_bounds("rewind-user-0").unwrap();
-        window.simulate_click(trigger.center(), Modifiers::default());
-        draw_settled(window);
+        let (_view, window) = open_rewind_panel(cx, store.clone(), window_state, session_id, 0);
         assert!(window.debug_bounds("rewind-preview-checking").is_some());
 
         let mut asked = Vec::new();
@@ -484,22 +454,9 @@ fn the_rewind_panel_drops_file_scopes_the_preview_finds_nothing_for(cx: &mut Tes
                 })
                 .unwrap();
         }
-        let shown = |window: &mut VisualTestContext| -> Vec<RewindMode> {
-            [
-                RewindMode::FilesAndConversation,
-                RewindMode::Conversation,
-                RewindMode::Files,
-            ]
-            .into_iter()
-            .filter(|mode| {
-                window
-                    .debug_bounds(format!("rewind-option-{mode:?}").leak())
-                    .is_some()
-            })
-            .collect()
-        };
         driver.settle_until(window, "the previews' answers", |window| {
-            window.debug_bounds("rewind-preview-checking").is_none() && shown(window) == offered
+            window.debug_bounds("rewind-preview-checking").is_none()
+                && shown_rewind_modes(window) == offered
         });
         assert_eq!(
             window.debug_bounds("rewind-preview-files").is_some(),
@@ -1131,132 +1088,132 @@ fn a_rewind_divider_offers_what_its_harness_keeps(cx: &mut TestAppContext) {
                 .is_some()
         );
     }
+}
 
-    #[gpui::test]
-    fn an_earlier_running_command_stays_visible_after_interim_prose_and_opens_on_click(
-        cx: &mut TestAppContext,
-    ) {
-        use gpui::{Modifiers, VisualTestContext, px, size};
+#[gpui::test]
+fn an_earlier_running_command_stays_visible_after_interim_prose_and_opens_on_click(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{Modifiers, VisualTestContext, px, size};
 
-        let command = |status| agent::ThreadItem {
-            id: "cmd-long".into(),
-            parent_item_id: None,
-            content: ItemContent::CommandExecution {
-                command: "sleep 60".into(),
-                input: Vec::new(),
-                output: String::new(),
-                exit_code: (status == ItemStatus::Completed).then_some(0),
-                status,
-            },
-        };
-        let mut timeline = Timeline::default();
-        timeline.turns = vec![TurnMeta {
-            running: true,
-            ..TurnMeta::default()
-        }];
-        timeline.entries.extend([
-            entry("user-0", user_item("run tests")),
-            entry(
-                "cmd-long",
-                EntryContent::Item(command(ItemStatus::InProgress).content),
-            ),
-            entry(
-                "assistant-0",
-                assistant("Running tests in the background, waiting."),
-            ),
-        ]);
+    let command = |status| agent::ThreadItem {
+        id: "cmd-long".into(),
+        parent_item_id: None,
+        content: ItemContent::CommandExecution {
+            command: "sleep 60".into(),
+            input: Vec::new(),
+            output: String::new(),
+            exit_code: (status == ItemStatus::Completed).then_some(0),
+            status,
+        },
+    };
+    let mut timeline = Timeline::default();
+    timeline.turns = vec![TurnMeta {
+        running: true,
+        ..TurnMeta::default()
+    }];
+    timeline.entries.extend([
+        entry("user-0", user_item("run tests")),
+        entry(
+            "cmd-long",
+            EntryContent::Item(command(ItemStatus::InProgress).content),
+        ),
+        entry(
+            "assistant-0",
+            assistant("Running tests in the background, waiting."),
+        ),
+    ]);
 
-        let mut thread = ScriptedThread::new(cx, log_of(&timeline), 0, true);
-        cx.update(|cx| cx.set_reduce_motion(true));
-        let (_view, cx) = thread.open(cx);
-        let cx: &mut VisualTestContext = cx;
-        cx.simulate_resize(size(px(720.), px(700.)));
-        thread.deliver(cx);
-        draw_settled(cx);
+    let mut thread = ScriptedThread::new(cx, log_of(&timeline), 0, true);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (_view, cx) = thread.open(cx);
+    let cx: &mut VisualTestContext = cx;
+    cx.simulate_resize(size(px(720.), px(700.)));
+    thread.deliver(cx);
+    draw_settled(cx);
 
-        assert!(
-            cx.debug_bounds("worklog-running-0-cmd-long").is_some(),
-            "collapsed work log with a running command shows its spinner"
-        );
-        let working_row = cx
-            .debug_bounds("working-activity-cmd-long")
-            .expect("turn trailer surfaces the hidden running command");
-        assert!(
-            cx.debug_bounds("activity-row-cmd-long").is_none(),
-            "the earlier work log starts collapsed"
-        );
+    assert!(
+        cx.debug_bounds("worklog-running-0-cmd-long").is_some(),
+        "collapsed work log with a running command shows its spinner"
+    );
+    let working_row = cx
+        .debug_bounds("working-activity-cmd-long")
+        .expect("turn trailer surfaces the hidden running command");
+    assert!(
+        cx.debug_bounds("activity-row-cmd-long").is_none(),
+        "the earlier work log starts collapsed"
+    );
 
-        cx.simulate_click(working_row.center(), Modifiers::default());
-        draw_settled(cx);
-        assert!(
-            cx.debug_bounds("activity-row-cmd-long").is_some(),
-            "clicking the trailer row expands the folded work log and reveals the command"
-        );
+    cx.simulate_click(working_row.center(), Modifiers::default());
+    draw_settled(cx);
+    assert!(
+        cx.debug_bounds("activity-row-cmd-long").is_some(),
+        "clicking the trailer row expands the folded work log and reveals the command"
+    );
 
-        thread.send_window(vec![agent::AgentEvent::ItemCompleted(command(
-            ItemStatus::Completed,
-        ))]);
-        thread.deliver(cx);
-        draw_settled(cx);
-        assert!(
-            cx.debug_bounds("working-activity-cmd-long").is_none(),
-            "completing the command clears it from the working trailer"
-        );
-        assert!(
-            cx.debug_bounds("worklog-running-0-cmd-long").is_none(),
-            "completing the command clears the folded work log spinner"
-        );
-    }
+    thread.send_window(vec![agent::AgentEvent::ItemCompleted(command(
+        ItemStatus::Completed,
+    ))]);
+    thread.deliver(cx);
+    draw_settled(cx);
+    assert!(
+        cx.debug_bounds("working-activity-cmd-long").is_none(),
+        "completing the command clears it from the working trailer"
+    );
+    assert!(
+        cx.debug_bounds("worklog-running-0-cmd-long").is_none(),
+        "completing the command clears the folded work log spinner"
+    );
+}
 
-    #[gpui::test]
-    fn plan_mode_entered_discloses_multiline_reason_on_click(cx: &mut TestAppContext) {
-        use gpui::{Modifiers, VisualTestContext, px, size};
+#[gpui::test]
+fn plan_mode_entered_discloses_multiline_reason_on_click(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, VisualTestContext, px, size};
 
-        let mut timeline = Timeline::default();
-        timeline.turns = vec![TurnMeta::default()];
-        timeline.entries.extend([
-            entry("user-0", user_item("Run the roadmap")),
-            entry(
-                "plan-0",
-                EntryContent::Item(ItemContent::Plan {
-                    markdown: "# Step 1\n\nImplement parser.".into(),
-                }),
-            ),
-            entry(
-                "enter-0",
-                EntryContent::Item(ItemContent::PlanModeEntered {
-                    reason: Some("Verification failed twice:\n1. Foo failed\n2. Bar failed".into()),
-                }),
-            ),
-            entry("assistant-0", assistant("Re-planning now.")),
-        ]);
+    let mut timeline = Timeline::default();
+    timeline.turns = vec![TurnMeta::default()];
+    timeline.entries.extend([
+        entry("user-0", user_item("Run the roadmap")),
+        entry(
+            "plan-0",
+            EntryContent::Item(ItemContent::Plan {
+                markdown: "# Step 1\n\nImplement parser.".into(),
+            }),
+        ),
+        entry(
+            "enter-0",
+            EntryContent::Item(ItemContent::PlanModeEntered {
+                reason: Some("Verification failed twice:\n1. Foo failed\n2. Bar failed".into()),
+            }),
+        ),
+        entry("assistant-0", assistant("Re-planning now.")),
+    ]);
 
-        let thread = ScriptedThread::new(cx, log_of(&timeline), 0, false);
-        cx.update(|cx| cx.set_reduce_motion(true));
-        let (_view, cx) = thread.open(cx);
-        let cx: &mut VisualTestContext = cx;
-        cx.simulate_resize(size(px(900.), px(900.)));
-        thread.deliver(cx);
-        draw_settled(cx);
+    let thread = ScriptedThread::new(cx, log_of(&timeline), 0, false);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (_view, cx) = thread.open(cx);
+    let cx: &mut VisualTestContext = cx;
+    cx.simulate_resize(size(px(900.), px(900.)));
+    thread.deliver(cx);
+    draw_settled(cx);
 
-        assert!(
-            cx.debug_bounds("plan-card-plan-0").is_some(),
-            "plan card renders outside the work log"
-        );
-        let collapsed = cx
-            .debug_bounds("plan-mode-entered-enter-0")
-            .expect("plan mode entered line renders in the timeline");
+    assert!(
+        cx.debug_bounds("plan-card-plan-0").is_some(),
+        "plan card renders outside the work log"
+    );
+    let collapsed = cx
+        .debug_bounds("plan-mode-entered-enter-0")
+        .expect("plan mode entered line renders in the timeline");
 
-        cx.simulate_click(collapsed.center(), Modifiers::default());
-        draw_settled(cx);
-        let expanded = cx
-            .debug_bounds("plan-mode-entered-enter-0")
-            .expect("plan mode entered line stays visible after clicking");
-        assert!(
-            expanded.size.height > collapsed.size.height,
-            "clicking a multi-line plan mode handback opens its disclosure body ({collapsed:?} -> {expanded:?})"
-        );
-    }
+    cx.simulate_click(collapsed.center(), Modifiers::default());
+    draw_settled(cx);
+    let expanded = cx
+        .debug_bounds("plan-mode-entered-enter-0")
+        .expect("plan mode entered line stays visible after clicking");
+    assert!(
+        expanded.size.height > collapsed.size.height,
+        "clicking a multi-line plan mode handback opens its disclosure body ({collapsed:?} -> {expanded:?})"
+    );
 }
 
 #[gpui::test]
