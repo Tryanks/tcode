@@ -36,8 +36,6 @@ pub(crate) fn checkout_row(
     }
     .into_owned();
 
-    // A machine that lets this device only view it shows the branch, and
-    // switches none.
     let right: AnyElement = if store.read(cx).view_only() {
         h_flex()
             .min_w_0()

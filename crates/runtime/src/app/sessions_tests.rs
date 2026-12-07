@@ -11,8 +11,6 @@ use tcode_protocol::{
 
 use super::{ProviderLaunchFuture, ProviderLauncher};
 
-/// Sends one command, runs the host until it answers, and returns the answer
-/// with everything the host sent on the way.
 fn acked(
     state: &TestEntity,
     cx: &mut TestAppContext,
@@ -207,8 +205,6 @@ fn send(text: &str) -> Command {
     }
 }
 
-/// The self-lock: a thread that could not start because its directory is gone
-/// used to refuse the very path change that would let it start.
 #[test]
 fn a_changed_root_delivers_what_a_missing_directory_left_queued() {
     let cx = &mut TestAppContext::default();
@@ -286,7 +282,6 @@ fn a_changed_root_delivers_what_a_missing_directory_left_queued() {
     assert!(launched.is_empty(), "one start, one delivery");
 }
 
-/// A live provider works in the directory; it is waited for, never stopped.
 #[test]
 fn a_changed_root_waits_for_a_live_provider() {
     let cx = &mut TestAppContext::default();
@@ -333,8 +328,6 @@ fn a_changed_root_waits_for_a_live_provider() {
     });
 }
 
-/// A thread the importer cannot read is reported with its file and its reason, not counted
-/// among the threads skipped as already imported or empty.
 #[test]
 fn an_import_that_fails_names_the_thread_and_why() {
     let cx = &mut TestAppContext::default();
@@ -448,10 +441,6 @@ fn a_host_without_its_mcp_servers_says_so_when_the_first_thread_starts() {
     assert_eq!(told, ["address in use"]);
 }
 
-/// Claude Code's history is looked for where each profile's CLI keeps it:
-/// the built-in profile's in the config directory its Harness's variables
-/// name, an account's in its own config directory, a profile's whose own
-/// variables name one there; each with the profile its threads resume on.
 #[test]
 fn each_profile_history_is_looked_for_where_its_cli_keeps_it() {
     use tcode_core::settings::{EnvVar, ProviderProfile, ProviderSettings, Settings};

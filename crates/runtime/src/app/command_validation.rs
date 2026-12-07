@@ -4,8 +4,6 @@ use tcode_core::thread_sort::ThreadSection;
 
 impl AppState {
     pub(super) fn checkout_blocked(active: &ActiveSession) -> bool {
-        // A provider that dies without closing its timeline turn must not block
-        // checkout forever: the promise is no foreground turn.
         active.turn_in_flight
     }
 
@@ -24,7 +22,6 @@ impl AppState {
             })
     }
 
-    /// Validate retained conversation writes before the pipe acknowledges ownership.
     pub(crate) fn validate_command_target(
         &self,
         command: &tcode_protocol::Command,
@@ -83,11 +80,10 @@ impl AppState {
             } => Some((host, *kind)),
             _ => None,
         };
-        if let Some((host, kind)) = host_kind {
-            // Settings and the token store lowercase and trim; a scheme or slash is not theirs to drop.
-            if kind.authority(host).ok() != Some(host.trim().to_ascii_lowercase()) {
-                return Err(error("invalid_host", &kind.rule()));
-            }
+        if let Some((host, kind)) = host_kind
+            && kind.authority(host).ok() != Some(host.trim().to_ascii_lowercase())
+        {
+            return Err(error("invalid_host", &kind.rule()));
         }
         match command {
             Command::DeleteProfile { profile_id }
@@ -286,8 +282,6 @@ impl AppState {
         {
             return Err(error("invalid_order_key", "An order key cannot be empty."));
         }
-        // Only a pinned thread has a place in the pinned order, so a reorder
-        // raced by an unpin or a settle never pins the thread again.
         if matches!(command, Command::ReorderPinned { .. })
             && self.find_meta(session_id).is_some_and(|meta| {
                 tcode_core::thread_sort::thread_section(&meta) != ThreadSection::Pinned
@@ -674,7 +668,6 @@ mod tests {
                 result: Ok(_)
             }
         )));
-        // Admission starts a real git child. Drive its completion before the test exits.
         context.run_next();
         assert!(context.drain_outgoing().iter().any(|message| matches!(
             message,
@@ -770,8 +763,6 @@ mod tests {
         );
     }
 
-    /// A client answers an approval only with a choice the harness offered; anything else is
-    /// refused at the boundary and never reaches the provider.
     #[test]
     fn an_approval_answer_outside_the_offered_options_is_refused() {
         let store = TestStore::new("approval-option-validation");

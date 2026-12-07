@@ -12,10 +12,6 @@ mod projection;
 pub(crate) use command_output::{delta as command_output_delta, render as render_command_output};
 pub(crate) use projection::{FRAME_INTERVAL, TerminalProjection, TerminalUpdate};
 
-/// `TerminalDrawer` is a shared UI entity that swaps between conversations.
-/// Globally unique tab ids prevent its geometry, selection, bell, and event
-/// caches from aliasing two conversations whose first local tab would both be
-/// `1`.
 static NEXT_TERMINAL_ID: AtomicU64 = AtomicU64::new(1);
 
 pub struct TerminalEntry {
@@ -23,9 +19,6 @@ pub struct TerminalEntry {
     pub terminal: Arc<term::Terminal>,
 }
 
-/// A conversation's terminals and the drawer that shows them. The drawer's
-/// state lives only as long as its terminals: nothing about it is persisted,
-/// because no PTY outlives the host.
 pub struct TerminalWorkspace {
     pub terminals: Vec<TerminalEntry>,
     pub active_id: Option<u64>,
@@ -84,8 +77,6 @@ impl TerminalWorkspace {
         self.terminals.iter().find(|entry| entry.id == id)
     }
 
-    /// Whether a shell is still running here: only then is there anything for
-    /// the conversation to come back to.
     pub fn in_use(&self) -> bool {
         self.terminals.iter().any(|entry| !entry.terminal.exited())
     }

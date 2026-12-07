@@ -19,9 +19,6 @@ impl AppState {
         self.clear_consumed_draft_context(target_id, cx);
     }
 
-    /// Schedule an in-memory user turn for this session. It captures the same
-    /// provider options and composer context as an immediate send, but remains
-    /// invisible to the persisted transcript until provider acceptance.
     pub fn schedule_turn(
         &mut self,
         target_id: &str,
@@ -104,10 +101,6 @@ impl AppState {
         });
     }
 
-    /// Promote every due scheduled entry back through the ordinary send path.
-    /// Active messages are removed first so draft/worktree/restart policy is
-    /// centralized in `send_turn_assembled`; parked messages instead clear the
-    /// deadline in place to preserve their captured options before dispatch.
     pub(super) fn fire_due_scheduled(&mut self, cx: &mut HostCx) {
         let now = cx.clock().wall();
         let due: Vec<_> = self
@@ -146,9 +139,6 @@ impl AppState {
             if let Some(parked) = self.residents.parked.get_mut(&session_id) {
                 for message in &mut parked.queue {
                     if message.not_before.is_some_and(|time| time <= now) {
-                        // Parked turns cannot re-enter the active-only send
-                        // pipeline. Clearing in place makes the captured turn
-                        // options eligible without reconstructing the entry.
                         message.not_before = None;
                         had_due = true;
                     }
@@ -221,12 +211,6 @@ impl AppState {
             return;
         };
 
-        // Every send goes through the queue; what differs is whether it can
-        // leave it right now. With a turn in flight the message simply waits
-        // (Enter → QUEUE) and shows up in the composer's queue strip; nothing is
-        // written to the transcript yet, so dropping it there leaves no trace.
-        // See `on_turn_accepted`, which records the user message only after the
-        // adapter confirms provider submission.
         active.push_queued(text, attachments);
         active.stamp_context_window_change(default_window);
         if let Some(message) = active.queue.last_mut() {
@@ -235,13 +219,9 @@ impl AppState {
             message.space = cx.space.clone();
             message.origin = cx.origin.unwrap_or(message.origin);
         }
-        // Nothing goes to the backend the thread was switched to before the
-        // relay to it is confirmed; the message waits in the queue for that.
         if relay_pending {
             return;
         }
-        // The first message after a rewind goes ahead of the messages the
-        // rewind held, which follow it.
         if std::mem::take(&mut active.queue_held)
             && let Some(message) = active.queue.pop()
         {
@@ -324,11 +304,6 @@ impl AppState {
         }
     }
 
-    /// Display labels (from, to) for the confirmation dialog, when the current
-    /// selection needs a canonical-timeline handoff before it can be sent.
-    /// Custom profiles show their card title so a same-kind profile switch
-    /// (e.g. official Claude → an Anthropic-compatible endpoint) reads as the
-    /// backend change it is.
     pub(super) fn provider_label(&self, provider: ProviderKind, profile: Option<&str>) -> String {
         match profile {
             Some(id) => self.profile_display_name(id),
@@ -353,10 +328,6 @@ impl AppState {
             })
     }
 
-    /// Shutting a provider down drops its event pump, so a turn still running
-    /// loses the completion that would close it in the timeline and on the
-    /// clients' running indicators. Record that close here so the next turn
-    /// opens on its own instead of joining the abandoned one.
     pub(super) fn close_abandoned_turn(&mut self, session_id: &str, cx: &mut HostCx) {
         let Some(turn_id) = self.conversation(session_id).and_then(|conversation| {
             conversation
@@ -390,9 +361,6 @@ impl AppState {
         ))
     }
 
-    /// Confirm the pending provider handoff and send the user's clean message.
-    /// The queue carries the provider-only transcript separately, so replay and
-    /// chat rendering never expose the injected preamble as user-authored text.
     pub fn confirm_relay_and_send(
         &mut self,
         target_id: &str,
@@ -518,8 +486,6 @@ impl AppState {
         Some(transcript)
     }
 
-    /// The conversation as the host holds it: the thread's log once it is read, its
-    /// timeline until then.
     fn conversation(&self, id: &str) -> Option<&Timeline> {
         self.event_records
             .get(id)
@@ -634,9 +600,6 @@ impl AppState {
         }
     }
 
-    /// Submit the first eligible queue entry when the live provider can accept
-    /// a turn. It remains queued until the adapter emits its correlated `TurnAccepted`;
-    /// only that provider-boundary acknowledgement persists the user bubble.
     pub(super) fn dispatch_next_queued(
         &mut self,
         target_id: &str,
@@ -681,8 +644,6 @@ impl AppState {
         Ok(sent)
     }
 
-    /// Finalize one submitted queue entry. Queue-id correlation makes duplicate
-    /// acceptance events idempotent, including after a provider close.
     pub(super) fn on_turn_accepted(&mut self, session_id: &str, delivery_id: u64, cx: &mut HostCx) {
         let accepted = self
             .resident_mut(session_id)
@@ -788,8 +749,6 @@ impl AppState {
         self.record_handover(session_id, &user_event, reports, cx);
     }
 
-    /// Persist a pending steering bubble and return the exact id providers must
-    /// echo in `SteerAccepted` after real delivery succeeds.
     pub(super) fn record_steer_request(
         &mut self,
         session_id: &str,
@@ -816,15 +775,6 @@ impl AppState {
         request_id
     }
 
-    /// Cmd+Enter: inject `text` into the turn that is ALREADY running, so the
-    /// model picks it up at its next opportunity (typically its next tool call).
-    ///
-    /// Degrades honestly:
-    ///   * no turn running → there is nothing to steer into, so just send;
-    ///   * turn running, provider can't steer (ACP) → queue it and say so.
-    ///
-    /// Persist the steering request before delivery; its acceptance or rejection
-    /// is recorded separately so pending input survives replay.
     pub fn steer(
         &mut self,
         target_id: &str,
@@ -874,7 +824,6 @@ impl AppState {
             SendRouting::Steer => {
                 let session_id = active.meta.id.clone();
                 let wire_text = native_skill_invocation(text.clone(), &active.provider_commands);
-                // Persist the pending request before handing it to the provider.
                 let request_id = self.record_steer_request(&session_id, &text, &attachments, cx);
 
                 let steer = PendingSteer {
@@ -896,9 +845,6 @@ impl AppState {
         }
     }
 
-    /// Give the provider a recorded steer, kept until it confirms so the words
-    /// survive a rejection or the process going away. `false` when the provider
-    /// is gone, with the steer withdrawn for the caller to send another way.
     pub(super) fn hand_over_steer(
         &mut self,
         target_id: &str,
@@ -927,8 +873,6 @@ impl AppState {
         false
     }
 
-    /// Steers the provider took and never confirmed died with its process: the
-    /// model did not see them, so they go out as ordinary turns.
     pub(super) fn requeue_unconfirmed_steers(&mut self, session_id: &str, cx: &mut HostCx) {
         let steers = self
             .resident_mut(session_id)
@@ -949,8 +893,6 @@ impl AppState {
     }
 
     pub fn steer_queued(&mut self, target_id: &str, id: u64, cx: &mut HostCx) {
-        // A message its space is holding must not reach the running turn
-        // either.
         if self.resident(target_id).is_some_and(|active| {
             active
                 .queue
@@ -977,9 +919,6 @@ impl AppState {
         self.reschedule_scheduled_wake(cx);
     }
 
-    /// Queue strip: drop a queued message (the row's ✕). It was never recorded,
-    /// so nothing needs undoing. A submitted entry cannot be removed until its
-    /// correlated provider acknowledgement commits it.
     pub fn drop_queued(&mut self, target_id: &str, id: u64, cx: &mut HostCx) {
         if let Some(message) = self
             .resident_mut(target_id)
@@ -991,8 +930,6 @@ impl AppState {
         self.evaluate_thread_settlement(target_id, cx);
     }
 
-    /// Queue strip: reorder by dragging a row. Dispatch takes eligible
-    /// entries in queue order, so this is the order they are sent in.
     pub fn move_queued(&mut self, target_id: &str, id: u64, before: Option<u64>) {
         if let Some(active) = self.resident_mut(target_id) {
             active.move_queued(id, before);
@@ -1028,22 +965,12 @@ impl AppState {
         Ok(())
     }
 
-    /// A turn a member's request starts without the queue (a retry, a
-    /// compaction, a goal change) runs under the member's space, as a queued
-    /// message from them would.
     fn enter_member_turn(&mut self, target_id: &str, cx: &HostCx) {
         if cx.space.is_some() {
             self.enter_turn_space(target_id, cx.space.clone());
         }
     }
 
-    /// Stop the thread's turn. Before the next turn reaches the provider there
-    /// is none to interrupt: with `hand_back` the messages waiting for it are
-    /// taken out of the queue and answered back, for the composer of the
-    /// person who pressed Stop; without, they stay queued. A running turn is
-    /// interrupted and its queue left as it is: the turn's end sends the next
-    /// queued message whether the turn finished, failed or was stopped, so a
-    /// message queued behind a stopped turn goes out as the next one.
     pub fn interrupt(
         &mut self,
         target_id: &str,
@@ -1051,12 +978,6 @@ impl AppState {
         cx: &mut HostCx,
     ) -> Result<Vec<tcode_protocol::UnsentMessage>, tcode_protocol::ProtocolError> {
         self.pause_pull_request_watches(target_id, cx);
-        // A provider still starting, or still to answer a live settings change,
-        // is not stopped: it may already hold the conversation, and a harness
-        // killed for it loses what it has loaded. The messages it would have
-        // taken go back to the composer, and the thread reads as stopping until
-        // the provider is ready, which ends the stop (`dispatch_next_queued`);
-        // one that never gets there is ended by Force quit.
         let now = cx.clock().unix_millis();
         if let Some(active) = self
             .resident_mut(target_id)
@@ -1079,9 +1000,6 @@ impl AppState {
             self.evaluate_thread_settlement(target_id, cx);
             return Ok(unsent);
         }
-        // An idle provider never answers an interrupt, which would leave the thread
-        // stopping, and background work takes no interrupt: Claude Code acknowledges it
-        // and the task runs on (2.1.318); `stop_background_task` is what stops one.
         let Some(active) = self.resident(target_id).filter(|active| {
             active.turn_in_flight
                 || active.delivery_in_flight.is_some()
@@ -1092,10 +1010,6 @@ impl AppState {
         let Runtime::Live(commands) = &active.runtime else {
             return Err(provider_command_error("The provider is no longer running."));
         };
-        // A turn the provider was given but its harness has not begun is
-        // interrupted all the same: each adapter holds the interrupt until its
-        // harness can take it (Codex until turn/started; Claude Code and pi
-        // read it from stdin after the message, in order, once they are up).
         commands.try_send(SessionCommand::Interrupt)?;
         if let Some(active) = self.resident_mut(target_id) {
             active.interrupt_requested = true;
@@ -1155,10 +1069,6 @@ impl AppState {
         }
     }
 
-    /// Move the commands the thread's running turn is waiting on into the
-    /// background, where its harness can: a steer the harness holds until the
-    /// running command returns then reaches the model at once. The user asks
-    /// for it in Settings (`background_commands_on_steer`).
     fn background_awaited_commands(&mut self, session_id: &str) {
         let movable = self.resident(session_id).is_some_and(|active| {
             active
@@ -1342,8 +1252,6 @@ impl AppState {
         Ok(())
     }
 
-    /// Answer the host's pending user-input request, acknowledging only after
-    /// the provider command channel has accepted the answer.
     pub fn respond_user_input(
         &mut self,
         target_id: &str,

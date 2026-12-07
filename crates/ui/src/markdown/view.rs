@@ -35,7 +35,6 @@ struct ShowMathSource {
 
 pub type MenuExtension = Rc<dyn Fn(PopupMenu, &mut Window, &mut App) -> PopupMenu>;
 
-/// A GPUI element that renders an [`Entity<MarkdownState>`].
 #[derive(Clone)]
 pub struct MarkdownView {
     id: ElementId,
@@ -64,7 +63,6 @@ impl MarkdownView {
         }
     }
 
-    /// Render headings at chat scale instead of document scale.
     pub fn compact_headings(mut self, compact: bool) -> Self {
         self.compact_headings = Some(compact);
         self
@@ -126,9 +124,6 @@ impl Element for MarkdownView {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let state = self.state.clone();
-        // Updating the state while the frame draws counts as changing it,
-        // which builds the view drawing it again: the state is only updated
-        // when it does not hold what this view asks of it already.
         let holds = {
             let current = state.read(cx);
             (match (&self.selection_entry, self.selectable) {
@@ -215,9 +210,6 @@ impl Element for MarkdownView {
                             markdown.base_dir().map(Path::to_path_buf),
                         )
                     };
-                    // A phone's menu opens by a long press, and holds only
-                    // what lies under the finger: the selection has its own
-                    // edit menu, and a press on plain text selects instead.
                     if compact && pending.is_none() {
                         return menu;
                     }
@@ -379,9 +371,6 @@ impl Element for MarkdownView {
         cx: &mut App,
     ) {
         let hitbox = &prepaint.hitbox;
-        // Ahead of the children, which record what lies under the press: a
-        // press on a non-link area must not resurface the previous link's
-        // context menu.
         window.on_mouse_event({
             let hitbox = hitbox.clone();
             let state = request_layout.0.clone();
@@ -783,7 +772,6 @@ mod tests {
             control: cx.focus_handle(),
         });
         let cx: &mut VisualTestContext = cx;
-        // Focus moves are reported only in the window that has the focus.
         cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
         cx.update(|window, cx| _ = window.draw(cx));
@@ -970,9 +958,6 @@ mod tests {
             let _ = window.draw(cx);
         });
 
-        // Copy is disabled with nothing selected, so the first Down lands on
-        // Select All and the second on "Open link"; the action must dispatch
-        // through the trigger's ancestor chain to the OpenUrl handler.
         cx.simulate_keystrokes("down down enter");
         cx.run_until_parked();
         assert_eq!(cx.opened_url().as_deref(), Some("https://example.com"));
@@ -999,9 +984,6 @@ mod tests {
             )
         });
 
-        // Plain (and selectable) text: the view's own menu (Copy, Select
-        // All) opens and takes focus, and the press is consumed before the
-        // root handler sees it.
         cx.simulate_mouse_down(text_pos, MouseButton::Right, Modifiers::default());
         cx.simulate_mouse_up(text_pos, MouseButton::Right, Modifiers::default());
         cx.run_until_parked();
@@ -1040,8 +1022,6 @@ mod tests {
             Some("Alpha beta\nclick")
         );
 
-        // A link's menu adds the link items after the view's own; the press
-        // is consumed the same way and the menu takes focus.
         cx.simulate_mouse_down(link_pos, MouseButton::Right, Modifiers::default());
         cx.simulate_mouse_up(link_pos, MouseButton::Right, Modifiers::default());
         cx.run_until_parked();
@@ -1209,9 +1189,6 @@ mod tests {
             markdown: None,
             list_state: ListState::new(0, ListAlignment::Top, px(100.)),
         });
-        // Size the window before the message first lays out, as when opening a
-        // thread at phone width: `VirtualizedBlockList` takes its initial
-        // `ColumnLayout` measurement at this width without a later resize.
         cx.simulate_resize(gpui::size(px(393.), px(852.)));
         cx.update(|window, cx| _ = window.draw(cx));
         root.update(cx, |root, cx| {

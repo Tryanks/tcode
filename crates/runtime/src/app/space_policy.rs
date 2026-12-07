@@ -1,12 +1,6 @@
-//! What a space's policy lets its members' turns run on. Commands a member
-//! sends are checked as they arrive ([`AppState::authorize`]); a turn that
-//! leaves the queue later, or that a `tcode_control` call or the host starts
-//! during a member's turn, is checked here against the policy as it stands
-//! then. A turn keeps the policy it started under until it ends.
 use super::*;
 use tcode_protocol::{SpaceApproval, SpacePolicy};
 
-/// Why a space's policy refuses a setup.
 pub(crate) fn policy_error(message: impl Into<String>) -> ProtocolError {
     ProtocolError {
         code: "space_policy".into(),
@@ -21,8 +15,6 @@ impl AppState {
             .or_else(|| self.sessions.by_id(session_id))
     }
 
-    /// Whether `policy` lets a turn run on `meta`'s account profile, model,
-    /// ACP agent and permission value.
     pub(super) fn setup_allowed(
         &self,
         policy: &SpacePolicy,
@@ -163,8 +155,6 @@ impl AppState {
         }
     }
 
-    /// After a space's policy, or anything a thread's setup is judged by,
-    /// changed: hold or release every queued message and send what may go.
     pub(crate) fn space_policy_changed(&mut self, cx: &mut HostCx) {
         let ids: Vec<String> = self
             .residents
@@ -194,8 +184,6 @@ impl AppState {
         }
     }
 
-    /// Whether `message` must wait: the space it goes under refuses the
-    /// thread as it stands, or is not known to this host.
     pub(super) fn queued_held(&self, session: &ActiveSession, message: &QueuedMessage) -> bool {
         Self::message_space(session, message).is_some_and(|space| {
             self.space_policies
@@ -204,8 +192,6 @@ impl AppState {
         })
     }
 
-    /// After a thread's setup changed: send a message it was holding, when
-    /// the change lets one go.
     pub(crate) fn release_policy_holds(&mut self, session_id: &str, cx: &mut HostCx) {
         let holding = self
             .resident(session_id)
@@ -215,9 +201,6 @@ impl AppState {
         }
     }
 
-    /// Put the thread's turn under `space` (a member's, or `None` for the
-    /// machine's own user), with that space's policy as it stands now, which
-    /// the turn keeps until the next one starts.
     pub(super) fn enter_turn_space(&mut self, session_id: &str, space: Option<String>) {
         let policy = space.as_deref().map(|id| {
             self.space_policies
@@ -233,10 +216,6 @@ impl AppState {
         self.apply_turn_tools(session_id);
     }
 
-    /// Let the thread's computer use and preview tools answer only when the
-    /// policy its turn runs under allows them: a member's turn operates the
-    /// machine's desktop or drives its preview browser only if the owner
-    /// said so.
     fn apply_turn_tools(&self, session_id: &str) {
         let policy = self.turn_policy(session_id);
         if let Some(tokens) = &self.mcp.computer_use_tokens {
@@ -259,9 +238,6 @@ impl AppState {
         self.resident(session_id)?.turn_policy.as_ref()
     }
 
-    /// Decline at once an approval the harness asks during a turn whose space
-    /// allows only approvals the harness settles itself. Leaving plan mode is
-    /// not a permission, and is left for a person. `true` when declined.
     pub(super) fn decline_for_space(
         &mut self,
         session_id: &str,
@@ -294,9 +270,6 @@ impl AppState {
         self.resident(thread_id)?.turn_space.clone()
     }
 
-    /// Whether `policy` lets members start a thread on this setup, choosing
-    /// for it a permission value the policy allows when the one it was given
-    /// is not ([`allowed_permission`]).
     pub(super) fn fit_to_policy(
         &self,
         policy: &SpacePolicy,
@@ -313,9 +286,6 @@ impl AppState {
         self.setup_allowed(policy, meta)
     }
 
-    /// A draft a member started takes the machine's defaults, which the space
-    /// may not allow: move it to the first agent and model the space allows,
-    /// and to a permission mode it allows, so the member's first message can go.
     pub(crate) fn fit_draft_to_space(&mut self, session_id: &str, cx: &mut HostCx) {
         let Some(policy) = cx
             .space
@@ -371,8 +341,6 @@ impl AppState {
     }
 }
 
-/// A value of `provider`'s permission control that `policy` allows: its
-/// recommended value, then its default, then the first it lists.
 fn allowed_permission(policy: &SpacePolicy, provider: ProviderKind) -> Option<OptionSelection> {
     let agent::OptionDescriptor::Select {
         id,

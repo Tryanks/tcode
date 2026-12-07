@@ -3,11 +3,6 @@ use super::super::*;
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 impl Composer {
-    /// Whether the trigger menu is shown and owns Enter/arrows. A `/` or `$`
-    /// token that matches nothing is ordinary text (a path, a shell variable,
-    /// a provider command Tcode does not know), so no menu opens for it and
-    /// Enter submits as usual; only the asynchronous `@` menu keeps an empty
-    /// or loading state.
     pub(in super::super) fn menu_visible(&self, cx: &App) -> bool {
         let Some(trigger) = self.active_trigger.as_ref() else {
             return false;
@@ -18,9 +13,6 @@ impl Composer {
         trigger.kind == TriggerKind::Path || !self.menu_rows(cx).0.is_empty()
     }
 
-    /// Recompute the active trigger from the input text + cursor, resetting the
-    /// highlight (and un-dismissing) when the trigger identity changes, and
-    /// lazily loading the workspace listing for `@`-mentions.
     pub(in super::super) fn recompute_trigger(&mut self, cx: &mut Context<Self>) {
         let (text, cursor) = {
             let state = self.input.read(cx);
@@ -37,8 +29,6 @@ impl Composer {
         }
         if let Some(trigger) = trigger.as_ref().filter(|t| t.kind == TriggerKind::Path) {
             self.ensure_workspace(cx);
-            // The menu's threads are the ones held; the settled ones the
-            // query names are not until the host is asked.
             if !trigger.query.is_empty()
                 && self.active_trigger.as_ref() != Some(trigger)
                 && self.reads_threads(cx)
@@ -113,8 +103,6 @@ impl Composer {
                 (rows, empty, loading)
             }
             TriggerKind::Skill => {
-                // Provider-native skills (Claude `skills` / Codex `skills/list`),
-                // fuzzily filtered by the `$` query with no item cap.
                 let composer = self.composer_state(cx);
                 let commands = &composer.provider_commands;
                 let rows =
@@ -167,11 +155,6 @@ impl Composer {
                         group: Some("composer.group_builtin"),
                     })
                     .collect();
-                // Provider-native slash commands (Claude `slash_commands`, which
-                // include its skills), shown after the built-in group, fuzzily
-                // filtered without truncation. The provider's own `compact` is
-                // what the built-in row runs, so it is not listed twice; nor is
-                // its own `goal`.
                 let commands = &composer.provider_commands;
                 rows.extend(
                     filter_provider_commands(
@@ -415,9 +398,6 @@ impl Composer {
             .reveal(Some(highlight))
             .keyed(keys, crate::motion::KEYSTROKE, leaving)
             .w_full()
-            // About ten rows before the list scrolls, so the menu never
-            // covers the conversation; no owner sizes an in-flow menu. The
-            // menu's border sits outside this cap.
             .max_h(px(286.))
             .p_1()
             .into_any_element()
@@ -578,8 +558,6 @@ mod tests {
         (composer, driver, cx)
     }
 
-    /// A `/` or `$` token that matches nothing is ordinary text: no menu opens,
-    /// so Enter submits it instead of accepting a row that does not exist.
     #[gpui::test]
     fn unmatched_command_and_skill_tokens_open_no_menu(cx: &mut TestAppContext) {
         let (_composer, _host, cx) = composer_window(std::env::temp_dir(), cx);
@@ -596,8 +574,6 @@ mod tests {
         }
     }
 
-    /// Picking `/compact` from the menu writes the command into the input like
-    /// any other; only sending it compacts.
     #[gpui::test]
     fn picking_compact_inserts_the_command_without_running_it(cx: &mut TestAppContext) {
         let (composer, _host, cx) = composer_window(std::env::temp_dir(), cx);

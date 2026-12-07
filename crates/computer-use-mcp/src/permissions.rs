@@ -1,22 +1,11 @@
-//! Desktop computer-use permission checks and requests, shared by the backend
-//! and the Settings → Computer Use / Browser pages.
-//!
-//! tcode is itself the signed `.app` the grants attach to, so there is no
-//! helper-app attribution to worry about. Screen Recording grants only take
-//! effect after the app restarts (macOS shows its own "Quit & Reopen" dialog);
-//! callers must persist any restart-continuity marker *before* requesting.
-
 pub use tcode_core::permissions::{ComputerUsePermissions, PermissionKind, PermissionStatus};
 
-/// The explicit user-facing action to perform for a missing permission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PermissionGrantAction {
     Request,
     OpenSettings,
 }
 
-/// Chooses the next action for a missing permission without invoking TCC or
-/// opening another application. The Settings UI owns those platform effects.
 #[derive(Debug, Default)]
 pub struct PermissionGrantFlow {
     attempted: PermissionStatus,
@@ -47,12 +36,6 @@ pub fn check() -> PermissionStatus {
     imp::check()
 }
 
-/// Whether the executable on disk no longer matches the code this process is
-/// running, which happens when the bundle is rebuilt, re-signed or replaced
-/// under a running instance. TCC validates every request against the code on
-/// disk, so both grants stop working until the app restarts even though
-/// System Settings still lists them as granted and [`check`] keeps returning
-/// the process-cached verdict from launch.
 pub fn code_changed_on_disk() -> bool {
     imp::code_changed_on_disk()
 }
@@ -67,16 +50,10 @@ pub fn host_status() -> ComputerUsePermissions {
     }
 }
 
-/// Fire the native request for one permission kind. The system prompt may
-/// complete asynchronously or stop appearing after an earlier attempt. Callers
-/// should offer [`open_settings_pane`] as a later, explicit fallback instead of
-/// opening it in the same action as this request. The return value is the native
-/// API's passthrough result, not a completion signal; use [`check`] for state.
 pub fn request(kind: PermissionKind) -> bool {
     imp::request(kind)
 }
 
-/// Deep-link System Settings to the Privacy & Security pane for `kind`.
 pub fn open_settings_pane(kind: PermissionKind) {
     imp::open_settings_pane(kind)
 }
@@ -187,8 +164,6 @@ mod imp {
     use super::{PermissionKind, PermissionStatus};
 
     pub(super) fn check() -> PermissionStatus {
-        // The Windows uiautomation/input/screenshot APIs do not use the
-        // macOS-style application-level grants represented by this API.
         PermissionStatus {
             accessibility: true,
             screen_recording: true,

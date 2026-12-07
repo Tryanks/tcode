@@ -1,6 +1,3 @@
-//! One instance with TLS off on ephemeral ports: the manifest and store over
-//! HTTP, then two relay-only iroh endpoints that find each other through the
-//! pkarr store and talk through the relay. No external network.
 use std::{
     net::{Ipv4Addr, SocketAddr},
     time::{Duration, SystemTime},
@@ -196,7 +193,6 @@ async fn endpoints_meet_through_the_relay_and_the_pkarr_store() {
     let info = EndpointInfo::from_pkarr_signed_packet(&published).unwrap();
     assert_eq!(info.relay_urls().next(), Some(&relay_url));
 
-    // The device knows only the id: pkarr resolves the relay, the relay carries the bytes.
     let accept = tokio::spawn({
         let host = host.clone();
         async move {

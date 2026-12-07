@@ -1,5 +1,3 @@
-//! The TOML configuration of one Traverse instance. `TEMPLATE` is what
-//! `--print-default-config` writes; it must parse to [`Config::default`].
 use std::{
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     path::PathBuf,

@@ -7,8 +7,6 @@ use tcode_core::project::SessionMeta;
 use super::*;
 use crate::store::SessionStore;
 
-/// One thread written through the store the way the host writes it, with
-/// the position each recorded event got.
 struct Thread {
     store: SessionStore,
     root: PathBuf,
@@ -136,10 +134,6 @@ fn ids(log: &IndexedLog) -> Vec<(u64, String)> {
         .collect()
 }
 
-/// An anchor names the row that first recorded an entry: a tool call keeps it when its
-/// output lands later, and the outline places the tool and its file in that turn. Reads
-/// by anchor across compaction, rewind, retry and fork are proven through the host
-/// (`original_entries_are_read_by_anchor_after_compaction_rewind_retry_and_fork`).
 #[test]
 fn an_entry_keeps_the_position_that_first_recorded_it() {
     let mut thread = Thread::new();
@@ -218,8 +212,6 @@ fn an_outline_picks_headings_outside_fences_commits_and_identifier_hints() {
     );
 }
 
-/// A long output is shown head and tail within the budget; following the
-/// cursor yields the rest in order, without a byte repeated or lost.
 #[test]
 fn a_long_output_is_read_head_and_tail_with_a_cursor_that_continues() {
     let output: String = (0..3200)

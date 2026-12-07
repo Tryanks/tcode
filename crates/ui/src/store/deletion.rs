@@ -6,8 +6,6 @@ impl WorkspaceStore {
         Some(self.deletion_count(session_id, &archived.sessions))
     }
 
-    /// [`Self::held_deletion_count`] over the archived threads, fetched once;
-    /// why they could not be read, when they could not.
     pub fn fetch_deletion_count(
         &self,
         session_id: &str,
@@ -28,10 +26,6 @@ impl WorkspaceStore {
         })
     }
 
-    /// What deleting every listed archived thread removes, while the archived
-    /// threads are held. Only the archived threads with no archived ancestor
-    /// are sent: the host deletes each one's tree, so a thread under one is
-    /// neither sent nor counted twice.
     pub fn archived_deletion(&self) -> Option<ArchivedDeletion> {
         let held = self.archived_replica.as_ref()?;
         let listed: HashSet<String> = self

@@ -15,16 +15,9 @@ pub struct Transport {
     pub to_host: crate::outgoing::Outgoing,
     pub from_host: async_channel::Receiver<String>,
     pub state: async_channel::Receiver<ConnectionState>,
-    /// Native routes follow this attachment's authenticated endpoint even when
-    /// persisting it fails. Local and fixed-origin browser transports use None.
     pub current_host: Option<LiveHost>,
 }
 
-/// The transport publishes its current pairing before emitting Syncing.
-/// Consumers take an atomic snapshot; saved hosts are only restart storage. A
-/// transport that can carry raw tunnels to the machine attaches its
-/// [`TunnelOpener`] here, so Preview reaches the machine over the same
-/// authenticated link as the protocol.
 #[derive(Clone)]
 pub struct LiveHost {
     host: std::sync::Arc<std::sync::Mutex<PairedHost>>,
@@ -50,7 +43,6 @@ impl LiveHost {
         self.host.lock().unwrap().clone()
     }
 
-    /// Called by the owning transport only after authenticating the endpoint.
     pub fn authenticated(&self, host: &PairedHost) {
         *self.host.lock().unwrap() = host.clone();
     }
@@ -87,7 +79,6 @@ pub trait TunnelOpener: Send + Sync {
 pub struct DeviceIdentity {
     pub id: String,
     pub name: String,
-    /// Operating system name and version, such as `Android 15` or `macOS 26.0`.
     pub platform: Option<String>,
 }
 
@@ -97,8 +88,6 @@ pub fn valid_device_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= MAX_DEVICE_ID_LEN && !id.chars().any(char::is_control)
 }
 
-/// The client's persistent device id: the stored value when it is usable,
-/// otherwise a freshly minted UUID that `store` persists for the next read.
 pub fn persistent_device_id(stored: Option<String>, store: impl FnOnce(&str)) -> String {
     if let Some(id) = stored.filter(|id| valid_device_id(id)) {
         return id;
@@ -129,14 +118,11 @@ impl std::fmt::Display for FileFailure {
     }
 }
 
-/// Preferences which belong to the client and are never sent to the host.
-/// A record holding a value this build does not know cannot be read.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientPreferences {
     pub appearance: Option<tcode_core::settings::ThemeMode>,
     pub language: Option<String>,
     pub device_name: Option<String>,
-    /// Opaque, client-local UI restoration state. The shell owns its schema.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub navigation: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -153,7 +139,6 @@ pub struct ClientPreferences {
     pub system_notifications: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_layout: Option<tcode_core::settings::SidebarLayout>,
-    /// `None` until this device first arranges its workspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<WorkspacePreference>,
 }
@@ -167,15 +152,10 @@ pub enum WorkspaceScope {
     Group { group_id: String },
 }
 
-/// Which view this device's window shows, plus the order, fold state and
-/// hidden members kept for machine-group views.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspacePreference {
-    /// What this device's window currently shows. `None` on a preference
-    /// written before scopes existed; derived once on launch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<WorkspaceScope>,
-    /// Preferred order and fold state of hosts in a group view.
     #[serde(default)]
     pub hosts: Vec<WorkspaceHost>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -199,19 +179,9 @@ pub struct PickedFile {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DroppedEntry {
     File(PickedFile),
-    /// A folder the user dropped; remote clients cannot send folders whole.
-    Directory {
-        name: String,
-    },
-    /// A file larger than [`tcode_core::attachments::MAX_UPLOAD_BYTES`], rejected
-    /// before reading its bytes into client memory.
-    TooLarge {
-        name: String,
-    },
-    Unreadable {
-        name: String,
-        error: String,
-    },
+    Directory { name: String },
+    TooLarge { name: String },
+    Unreadable { name: String, error: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -220,9 +190,6 @@ pub struct DroppedFiles {
     pub entries: Vec<DroppedEntry>,
 }
 
-/// Why the platform's camera scan or picker gave nothing back. The client
-/// shows it in the user's language; only [`Self::Platform`] carries words,
-/// the platform's own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceFailure {
     Unsupported,
@@ -258,19 +225,14 @@ pub trait ClientHost: 'static {
 
     fn device_name(&self) -> String;
 
-    /// Stable, client-generated id (see [`persistent_device_id`]) so a host
-    /// keeps one record for this device however often it pairs again; the
-    /// file that holds it, when it exists and cannot be read.
     fn device_id(&self) -> Result<String, FileFailure>;
 
-    /// Operating system name and version shown next to the device name on hosts.
     fn device_platform(&self) -> Option<String>;
 
     fn load_preferences(&self) -> Result<ClientPreferences, FileFailure> {
         Ok(ClientPreferences::default())
     }
 
-    /// Refused, with why, while the saved preferences cannot be read.
     fn save_preferences(&self, _preferences: &ClientPreferences) -> Result<(), FileFailure> {
         Ok(())
     }
@@ -282,10 +244,6 @@ pub trait ClientHost: 'static {
     fn load_hosts(&self) -> Result<Vec<PairedHost>, FileFailure>;
     fn save_hosts(&self, hosts: &[PairedHost]) -> Result<(), FileFailure>;
 
-    /// Wakes after the saved machines change, for as long as it is held:
-    /// a group's roster arrives with a pairing, a connection or the machine
-    /// in this process joining the group, none of which the window asked
-    /// for. `None` where nothing else changes them.
     fn saved_hosts_changes(&self) -> Option<async_channel::Receiver<()>> {
         None
     }
@@ -302,7 +260,6 @@ pub trait ClientHost: 'static {
         self.save_hosts(&hosts)
     }
 
-    /// Bookkeeping no one waits on, so a failure is only logged.
     fn stamp_connected(&self, host_id: &str, timestamp: u64) {
         let stamped = self.load_hosts().and_then(|mut hosts| {
             match hosts.iter_mut().find(|host| host.host_id == host_id) {
@@ -318,8 +275,6 @@ pub trait ClientHost: 'static {
         }
     }
 
-    /// The id of the machine hosted from this client's own data, which is
-    /// never also one of its remote machines.
     fn local_machine_id(&self) -> Result<Option<String>, FileFailure> {
         Ok(None)
     }
@@ -331,17 +286,10 @@ pub trait ClientHost: 'static {
     fn last_host_id(&self) -> Option<String>;
     fn set_last_host_id(&self, host_id: Option<&str>);
 
-    /// A browser is signed in with the machine that served it and can reach
-    /// no other: the shell offers it no way to add or re-pair a machine, and
-    /// [`ClientHost::pair`] is never called on it.
     fn fixed_machine(&self) -> bool {
         false
     }
 
-    /// Exchange the invitation's secret for a pairing with exactly the
-    /// machine the invitation names. `address` is the machine's IP address
-    /// as the user typed it after an attempt found no path to the machine;
-    /// it is dialed at the invitation's port.
     fn pair(
         &self,
         invite: PairInvite,
@@ -377,24 +325,14 @@ pub trait ClientHost: 'static {
         Box::pin(async { Err(DeviceFailure::Unsupported) })
     }
 
-    /// Receives files dropped onto the window on platforms whose GPUI backend
-    /// cannot deliver filesystem paths (`ExternalPaths`), such as the browser.
-    /// `None` where GPUI delivers `FileDropEvent` directly.
     fn dropped_files(&self) -> Option<async_channel::Receiver<DroppedFiles>> {
         None
     }
 
-    /// Whether [`ClientHost::deliver_artifact`] can actually hand a produced
-    /// file to the user here (a browser download, a share sheet). Views ask
-    /// before offering the action, so a client without one shows Copy instead of
-    /// a button that silently does nothing.
     fn supports_artifact_delivery(&self) -> bool {
         false
     }
 
-    /// Hand finished bytes to the platform's own delivery path. `Err` is a real
-    /// failure worth reporting; callers must check
-    /// [`ClientHost::supports_artifact_delivery`] first.
     fn deliver_artifact(&self, _name: &str, _mime: &str, _bytes: &[u8]) -> Result<(), String> {
         Err("this client cannot save files".into())
     }
@@ -411,9 +349,6 @@ pub trait ClientHost: 'static {
 pub trait MachineEditor {
     fn settings_file(&self) -> Option<std::path::PathBuf>;
 
-    /// Open `target`, resolving once the editor was asked to or with why it
-    /// could not be. Called only once the user agreed to what this does,
-    /// Tcode's entries in [`Self::settings_file`] included.
     fn open(&self, target: MachinePath) -> HostFuture<'static, Result<(), String>>;
 }
 

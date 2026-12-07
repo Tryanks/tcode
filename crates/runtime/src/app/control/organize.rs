@@ -18,8 +18,6 @@ struct UpdateThreadsAnswer {
 }
 
 impl AppState {
-    /// An `expect.max_position` is checked against the store's log end, which is only known
-    /// once every queued write has committed; such a batch answers after that read.
     pub(super) fn op_update_threads(
         &mut self,
         caller: &Caller,
@@ -172,7 +170,6 @@ impl AppState {
             .is_none_or(|state| state.eq_ignore_ascii_case(thread_state(meta)))
     }
 
-    /// The pipe command an op is, or why it would change nothing.
     fn thread_command(&self, meta: &SessionMeta, op: &ThreadOp) -> Result<Command, String> {
         let session_id = meta.id.clone();
         let archived = meta.archived_at.is_some();

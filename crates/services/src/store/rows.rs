@@ -1,13 +1,3 @@
-//! Where a thread's rows are and how they are read and written.
-//!
-//! Every row lives in `events` under the key `thread << 32 | position`, except
-//! while a store moves out of an older build's file: then a thread may still
-//! have rows in that file, the source, at positions `moved..old_end` of the
-//! thread the source knows as `old_id`. The source is never written, so a read
-//! that takes `moved` and `old_end` from this file's snapshot and the rest from
-//! the source sees one consistent log. Writes only ever go to this file; a row
-//! here at a position the source also has is the newer one.
-
 use std::collections::BTreeMap;
 use std::io;
 use std::ops::{Deref, Range};
@@ -139,9 +129,6 @@ pub(super) struct Thread {
     pub old_id: Option<String>,
     pub moved: u64,
     pub old_end: u64,
-    /// Taken before the row above was read: a source retired after that
-    /// still serves this read, and one retired before it had every row
-    /// moved by then.
     source: Option<Arc<Source>>,
 }
 
@@ -236,7 +223,6 @@ pub(super) fn register(
     Ok(())
 }
 
-/// The position after the thread's last row.
 pub(super) fn end(st: &Storage, connection: &Connection, thread: &Thread) -> io::Result<u64> {
     let (lo, hi) = thread.keys(0..POSITIONS);
     let mut last = None;
@@ -258,8 +244,6 @@ pub(super) fn end(st: &Storage, connection: &Connection, thread: &Thread) -> io:
     })
 }
 
-/// Visit the thread's rows in `positions`, in order or backwards, while
-/// `each` asks for more.
 pub(super) fn visit(
     st: &Storage,
     connection: &Connection,
@@ -507,8 +491,6 @@ pub(super) fn clear(st: &Storage, connection: &Connection, thread: &Thread) -> i
     Ok(())
 }
 
-/// Give `dst` (cleared) a copy of `src`'s rows before position `end`, or all
-/// of them: those in this file, and the same unmoved rows of the source.
 pub(super) fn copy(
     st: &Storage,
     connection: &Connection,

@@ -13,8 +13,6 @@ pub fn builtin_provider_color(kind: ProviderKind) -> Option<u32> {
     }
 }
 
-/// Hues for user-added providers (`0xRRGGBB`). They stay clear of the brand
-/// colors above so a custom endpoint never masquerades as a built-in.
 pub const PROVIDER_COLOR_PALETTE: [u32; 10] = [
     0xF59E0B, // amber
     0x84CC16, // lime
@@ -28,8 +26,6 @@ pub const PROVIDER_COLOR_PALETTE: [u32; 10] = [
     0x6B7FD7, // slate blue
 ];
 
-/// 64-bit FNV-1a. `DefaultHasher` is not stable across Rust releases, and a
-/// color that changed after an update would look like a different provider.
 fn fnv1a(key: &str) -> u64 {
     key.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
@@ -40,13 +36,6 @@ fn hashed_slot(key: &str) -> usize {
     (fnv1a(key) % PROVIDER_COLOR_PALETTE.len() as u64) as usize
 }
 
-/// The palette color for a custom provider key.
-///
-/// `known` is every currently configured custom provider key, in sorted order.
-/// A known key starts at its hashed slot and bumps forward past slots already
-/// taken by keys sorted before it, so configured providers never share a color
-/// while the palette has room. A key outside `known` (a thread whose profile
-/// was deleted) keeps its plain hashed slot.
 pub fn palette_color(key: &str, known: &[&str]) -> u32 {
     let palette_len = PROVIDER_COLOR_PALETTE.len();
     let mut taken = [false; PROVIDER_COLOR_PALETTE.len()];

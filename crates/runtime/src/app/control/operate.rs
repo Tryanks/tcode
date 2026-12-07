@@ -19,9 +19,7 @@ use tcode_protocol::{Command, CommandResponse, PullRequestAction, PullRequestAct
 
 type ActionWork = Pin<Box<dyn Future<Output = Result<Option<serde_json::Value>, String>> + Send>>;
 
-/// What `start_thread` found before making a thread.
 enum StartPlan {
-    /// A retry of a call that already started this thread.
     Started(StartThreadResponse),
     Install {
         meta: Box<SessionMeta>,
@@ -97,8 +95,6 @@ fn linked_key(meta: &SessionMeta, name: &str) -> Option<PullRequestKey> {
         .map(|link| link.key.clone())
 }
 
-/// The refusal for an option that decides what runs without the user's approval, which only
-/// the user changes.
 fn approval_option_refusal(provider: ProviderKind, id: &str) -> Option<String> {
     agent::option_governs_approvals(provider, id).then(|| {
         format!("refused: option {id} sets the permission mode, which only the user changes")
@@ -221,9 +217,6 @@ impl AppState {
             .collect()
     }
 
-    /// Why an agent may not write to `target`, if it may not: archived threads, read-only
-    /// subagent mirrors and unsent drafts. A draft is what the user has not sent yet: a
-    /// message into one would start their thread for them.
     fn agent_write_refusal(&self, target: &str) -> Option<String> {
         let Some(meta) = self.find_meta(target) else {
             return Some("unknown thread".into());
@@ -272,8 +265,6 @@ impl AppState {
                 let caller = caller.clone();
                 let host_cx = cx.clone();
                 let data_dir = self.store.root().clone();
-                // Carried through once begun, whether the caller waits or not: a
-                // worktree made is a thread installed, which a retry finds.
                 let (started, start) = smol::channel::bounded(1);
                 HostCx::spawn_detached(cx, async move {
                     let (path, child_id) = (meta.cwd.clone(), meta.id.clone());
@@ -303,8 +294,6 @@ impl AppState {
         }
     }
 
-    /// Everything `start_thread` decides before the thread exists: the earlier thread a retry
-    /// names, or the new thread's meta and first message.
     fn prepare_start_thread(
         &mut self,
         caller: &Caller,
@@ -467,7 +456,6 @@ impl AppState {
             .collect();
         if subagent {
             match &caller.machine {
-                // An ordinary root thread here: only its report goes back.
                 Some(remote) => {
                     meta.remote_parent = Some(tcode_core::control::RemoteParent {
                         machine: remote.peer.id.clone(),
@@ -502,9 +490,6 @@ impl AppState {
         })
     }
 
-    /// A thread under a collaboration starts as subagents the collaboration's collaborators
-    /// only, each at a reasoning effort the collaboration allows it: the one it allows is
-    /// written into `options` when the start names none.
     fn collaboration_allows_collaborator(
         &self,
         caller: &Caller,
@@ -603,8 +588,6 @@ impl AppState {
         attachments: Vec<Attachment>,
         cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
-        // A worktree is made off the host thread: a retry or the caller's archive may have
-        // come in meanwhile. A worktree left unused is the orphan sweep's.
         if let Some(by) = &meta.started_by
             && let Some(started) = self.started_by_request(caller, &by.request_id)
         {
@@ -706,9 +689,6 @@ impl AppState {
         if let Err(error) = self.validate_command_target(&command) {
             return batch(target, Outcome::Skipped, error.message);
         }
-        // A steer joins the running turn at once, so it must not go into one
-        // the caller's space would not let a message start; a queued message
-        // waits instead ([`Self::queued_held`]).
         if matches!(mode, SendMode::Steer)
             && let Some(space) = &caller.space
             && let Err(error) = self.session_setup_allowed(&space.policy, target)
@@ -781,7 +761,6 @@ impl AppState {
         }
         let superseded = meta.report().pending();
         let mut expectation = ChildExpectation::opened(cx.clock().unix_secs());
-        // A report made before this message answers the previous one.
         expectation.delivered_item = self
             .loaded_child_timeline(target)
             .and_then(Timeline::last_report)
@@ -1529,8 +1508,6 @@ impl AppState {
         Ok(serde_json::json!(answer))
     }
 
-    /// The call may name `thread_id`; a terminal id is only as reachable as the thread
-    /// whose panel holds it.
     fn terminal_in_thread(&self, terminal_id: u64, thread_id: &str) -> Result<(), String> {
         if self.terminal_owner(terminal_id) == Some(thread_id) {
             Ok(())

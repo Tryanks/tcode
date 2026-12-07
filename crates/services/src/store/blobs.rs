@@ -1,11 +1,3 @@
-//! The base64 runs cut out of event rows, each kept once as a file of its
-//! decoded bytes named by their SHA-256: `blobs/sha256/ab/<62 hex>`.
-//!
-//! A blob is on disk before any row naming it commits, so a crash leaves at
-//! most an unreferenced file. Writing a blob that exists refreshes its mtime;
-//! [`Blobs::sweep`] removes only files older than its cutoff that no row
-//! names, so a blob written for a row about to commit is never taken.
-
 use std::collections::{BTreeSet, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Write as _};
@@ -93,8 +85,6 @@ impl Blobs {
         }
     }
 
-    /// Every blob file and staged temporary last written before `cutoff`,
-    /// with whether it is a temporary.
     pub(super) fn older_than(
         &self,
         cutoff: SystemTime,
@@ -174,8 +164,6 @@ fn flush_dir(dir: &Path) -> io::Result<()> {
     {
         flush(&File::open(dir)?)
     }
-    // Opening a directory as a file is refused with access denied on
-    // Windows; its entries are committed with the metadata journal.
     #[cfg(not(unix))]
     {
         let _ = dir;

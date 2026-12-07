@@ -18,8 +18,6 @@ pub(crate) struct ProviderLoginDialog {
     provider: ProviderKind,
     profile_id: String,
     code: Entity<InputState>,
-    /// Whether the host has reported this sign-in; before it has, a snapshot
-    /// without one means the sign-in has not started rather than ended.
     seen_login: bool,
     _subscriptions: [Subscription; 2],
 }

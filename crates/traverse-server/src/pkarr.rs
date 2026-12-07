@@ -1,7 +1,3 @@
-//! The pkarr store: `PUT`/`GET /pkarr/<z32 endpoint id>` with signed packets
-//! as `iroh::address_lookup::pkarr` sends them (relay payload = signature,
-//! timestamp, DNS packet), kept in one redb file and dropped when they are
-//! not refreshed for `pkarr.eviction`.
 use std::{
     collections::HashMap,
     io,
@@ -79,8 +75,6 @@ impl Store {
         Ok(Self { db })
     }
 
-    /// Stores `packet` unless the stored one is at least as recent; `now` is
-    /// the refresh time eviction counts from.
     pub fn put(&self, packet: &SignedPacket, now: u64) -> Result<(), PutError> {
         let key = packet.public_key();
         let txn = self.db.begin_write().map_err(io_error)?;
@@ -112,7 +106,6 @@ impl Store {
             .map(|value| value.value()[8..].to_vec()))
     }
 
-    /// Removes records last refreshed before `now - max_age`; returns how many.
     pub fn evict(&self, now: u64, max_age: Duration) -> io::Result<usize> {
         let cutoff = now.saturating_sub(max_age.as_secs());
         let mut removed = 0;
@@ -135,9 +128,6 @@ impl Store {
     }
 }
 
-/// A token bucket per client address: `burst` tokens, refilled at
-/// `per_second`. Idle buckets are dropped once the table grows past
-/// `PRUNE_ABOVE` entries.
 pub struct RateLimiter {
     per_second: f64,
     burst: f64,

@@ -1,5 +1,3 @@
-/// Whether an operation's recorded detail is words a reader can use rather
-/// than an id only the host can resolve.
 pub(crate) fn action_detail_readable(key: &str) -> bool {
     use tcode_core::control::action;
     !matches!(
@@ -51,9 +49,6 @@ impl ActivityDay {
     }
 }
 
-/// Whether a `ControlAction`'s operation only changed how the thread stands
-/// in Tcode (where it is listed, what it is called, who watches it) and
-/// nothing its runs do.
 pub(crate) fn changes_only_the_thread(key: &str) -> bool {
     use tcode_core::control::action;
     matches!(
@@ -80,8 +75,6 @@ pub(crate) fn changes_only_the_thread(key: &str) -> bool {
     )
 }
 
-/// A `ControlAction`'s operation in words; an operation this client does not
-/// know keeps the key the host recorded.
 pub(crate) fn action_label(key: &str) -> String {
     use tcode_core::control::action;
     let key = match key {

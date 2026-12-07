@@ -9,7 +9,6 @@ use std::rc::Rc;
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// The indicator's diameter; a glyph, not text, so no type token sizes it.
 const INDICATOR: f32 = 16.;
 
 type SelectHandler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -40,7 +39,6 @@ impl RadioOption {
         self
     }
 
-    /// Drawn after the title, such as the mark naming the factory value.
     pub fn badge(mut self, badge: impl IntoElement) -> Self {
         self.badge = Some(badge.into_any_element());
         self
@@ -175,8 +173,6 @@ fn option_row(
         .when_some(on_select.filter(|_| !disabled), |radio, handler| {
             radio.on_change(move |_, _, window, cx| handler(window, cx))
         })
-        // A radio cannot deselect itself, so gpui-base reports no change for
-        // the selected one; the click still reaches the row.
         .when_some(
             option.on_select.filter(|_| option.selected && !disabled),
             |radio, handler| radio.on_click(move |_, window, cx| handler(window, cx)),

@@ -64,9 +64,6 @@ impl SettingsPage {
         groups
     }
 
-    /// The group's caption, with when it was last measured and the way to
-    /// measure again; a measurement running says so instead. Before the
-    /// first one ends, the card below says it runs.
     fn disk_usage_header(
         &self,
         measuring: bool,

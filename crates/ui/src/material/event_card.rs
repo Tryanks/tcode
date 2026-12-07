@@ -15,10 +15,6 @@ const TILE_RADIUS: f32 = 9.;
 const TILE_ICON: f32 = 17.;
 const BADGE: f32 = 12.;
 
-/// What a card asks of whoever reads it, which tints its surface: neutral
-/// when it only records something, warning when something went wrong and the
-/// flow carried on, danger when the turn or operation stopped, waiting when
-/// it waits on the user, which it does only with the action that answers it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CardTone {
     Neutral,
@@ -127,8 +123,6 @@ pub(crate) fn icon_tile(icon: IconName, cx: &App) -> Div {
     tile(Icon::new(icon), None, cx)
 }
 
-/// The title over its subtitle, each held to one line. It takes the room
-/// the header leaves, so a status after it stays whole.
 pub(crate) fn header_text(
     title: impl Into<SharedString>,
     subtitle: Option<SharedString>,

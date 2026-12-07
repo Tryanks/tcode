@@ -22,8 +22,6 @@ impl Drop for Transcript {
     }
 }
 
-/// A Codex rollout that does not start with the session_meta Codex reads its
-/// thread from is reported as unreadable rather than left out unsaid.
 #[test]
 fn a_codex_rollout_without_its_session_meta_is_reported() {
     let home = std::env::temp_dir().join(format!("tcode-codex-{}", uuid::Uuid::new_v4()));
@@ -51,8 +49,6 @@ fn a_codex_rollout_without_its_session_meta_is_reported() {
     );
 }
 
-/// What the thread's timeline shows, in order: each item's content, `None`
-/// for a compaction. A plan shows in the plan panel, not here.
 fn shown(thread: ConvertedThread) -> Vec<Option<ItemContent>> {
     thread
         .entries
@@ -65,7 +61,6 @@ fn shown(thread: ConvertedThread) -> Vec<Option<ItemContent>> {
         .collect()
 }
 
-/// The plans the thread set, in order: each one's steps.
 fn plans(thread: &ConvertedThread) -> Vec<Vec<(String, PlanStepStatus)>> {
     thread
         .entries
@@ -105,23 +100,6 @@ fn tool(
     })
 }
 
-/// A rollout in Codex 0.167.0's shape, content invented. Each line is
-/// `{timestamp, type, payload}` with the kinds Codex's own description of
-/// its rollouts names (`session_meta`, `response_item`, `event_msg`); each
-/// `response_item` payload is a variant of `ResponseItem` as
-/// `codex app-server generate-ts` prints it for that release, and
-/// `context_compacted` is an `EventMsg` variant of it. "aborted before
-/// dispatch" is the text its tool dispatcher (`core/src/tools/parallel.rs`)
-/// gives a call it dropped. `thread_rolled_back` is the `EventMsg` variant
-/// (`ThreadRolledBackEvent { num_turns }`, `protocol/src/protocol.rs` at
-/// `rust-v0.167.0`) that release keeps replaying from existing rollouts.
-/// `exec_command` and `apply_patch` are that release's tools
-/// (`core/src/tools/handlers/shell_spec.rs`, `apply_patch_spec.rs`); a
-/// command's output is worded by `ExecCommandToolOutput::response_header`
-/// (`core/src/tools/context.rs`) or `format_exec_output_for_model`
-/// (`core/src/tools/mod.rs`), a stopped command's by `abort_message`; a
-/// legacy rollout keeps `patch_apply_end` (`PatchApplyEndEvent`,
-/// `protocol/src/protocol.rs`), whose `changes` are `FileChange`s.
 const CODEX_ROLLOUT: &str = r#"{"timestamp":"2026-01-02T03:04:05.000Z","type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000001","timestamp":"2026-01-02T03:04:05.000Z","cwd":"/work/example","originator":"codex_cli_rs","cli_version":"0.167.0"}}
 {"timestamp":"2026-01-02T03:04:07.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"List the files"}]}}
 {"timestamp":"2026-01-02T03:04:08.000Z","type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"Listing first."}],"encrypted_content":null}}
@@ -160,12 +138,6 @@ const CODEX_ROLLOUT: &str = r#"{"timestamp":"2026-01-02T03:04:05.000Z","type":"s
 {"timestamp":"2026-01-02T03:04:20.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Keep the build"}]}}
 "#;
 
-/// A cold rollout Codex compressed is listed and imports as its plain file
-/// did; while the plain file is still there, Codex reads that one and the
-/// compressed copy is not listed again. Codex compresses a rollout to one
-/// zstd stream of its bytes, named after it with `.zst` (`compress_rollout_if_cold_blocking`
-/// and `should_skip_compressed_sibling`, `rollout/src/compression.rs` at
-/// `rust-v0.167.0`); the name is `rollout_file_name.rs`'s.
 #[test]
 fn a_rollout_codex_compressed_is_listed_and_imports_as_it_was_written() {
     let home = std::env::temp_dir().join(format!("tcode-codex-{}", uuid::Uuid::new_v4()));
@@ -293,17 +265,6 @@ fn a_scanned_thread_belongs_to_the_profile_whose_directory_holds_it() {
     );
 }
 
-/// A thread `thread/revert` rewound is listed once, by the rollout Codex now
-/// reads for it, and shows the history Codex assembles for it: what it kept
-/// of the rollout it continues, then what followed the revert. Shapes from
-/// `rust-v0.167.0`: a reverted rollout is named `rollout-<time>-<thread
-/// id>_<rollout id>.jsonl` (`rollout_file_name.rs`) and its `session_meta`
-/// carries `history_base` {`thread_id`: the rollout id of the rollout it
-/// continues, `end_ordinal_exclusive`, `end_byte_offset`}
-/// (`HistoryPosition`, `protocol/src/protocol.rs`); a paginated rollout's
-/// records carry their `ordinal` (`decode_rollout_line`, `rollout/src/lib.rs`).
-/// The continued rollout is archived and compressed here, which Codex looks
-/// through too (`find_rollout_path_by_rollout_id`). Content invented.
 #[test]
 fn a_reverted_codex_thread_shows_the_history_it_kept_and_what_followed() {
     let home = std::env::temp_dir().join(format!("tcode-codex-{}", uuid::Uuid::new_v4()));
@@ -432,24 +393,6 @@ fn a_reverted_codex_thread_shows_the_history_it_kept_and_what_followed() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// A fork attached to its parent and made while the parent's turn ran is
-/// listed as Codex lists threads, which is not at all, and a thread that
-/// continues it shows what Codex shows of that history: the attached fork's
-/// own conversation, without the parent's history it continues or the
-/// records it opens with, the interrupted-turn guidance and the parent
-/// turn's abort, and then its own. Shapes from `rust-v0.167.0`: a fork's
-/// `session_meta` carries `forked_from_id`, `attached_thread`,
-/// `forked_from_ordinal_exclusive` and `history_base` (`SessionMeta`,
-/// `protocol/src/protocol.rs`); a mid-turn fork opens with
-/// `thread_settings_applied`, the `<turn_aborted>` guidance as a user
-/// message (`core/src/context/turn_aborted.rs`) and `turn_aborted`
-/// (`append_interrupted_boundary`, `core/src/thread_manager.rs`); Codex's
-/// thread list passes over an `attached_thread` (`build_thread_item`,
-/// `rollout/src/list.rs`), and its history page stops at an attached fork
-/// made at its parent's bookmark, wherever that is in the lineage, and
-/// starts after its opening (`attached_history_start`, thread-store
-/// `local/rollout_lineage.rs`). Settings fields Tcode does not read are left
-/// out; content invented.
 #[test]
 fn an_attached_mid_turn_fork_is_not_listed_and_a_fork_of_it_shows_its_own_conversation() {
     let home = std::env::temp_dir().join(format!("tcode-codex-{}", uuid::Uuid::new_v4()));
@@ -614,21 +557,6 @@ fn readme_revised(status: ItemStatus) -> Option<ItemContent> {
     })
 }
 
-/// A rollout shows what Codex recorded: a local shell call shows the
-/// command in its `action`, a command shows what it printed and the code
-/// it exited with, failing when that is not 0 as Codex judges it, an image
-/// Codex was shown is that image as Codex reports it live, an MCP call is
-/// what its server returned, without the `Wall time` header Codex writes
-/// before it for the model (`McpToolOutput::response_payload`,
-/// `core/src/tools/context.rs`), an
-/// command still running when its call returned goes on through the
-/// `write_stdin` calls to its session (`Process running with session ID N`,
-/// `shell_spec.rs`), whose output is its own and whose `chars` are the
-/// lines typed into it, until one sees it exit, an
-/// `update_plan` is the plan it sets (`UpdatePlanArgs`,
-/// `protocol/src/plan_tool.rs`), as live, a patch
-/// shows the changes Codex applied, a call Codex dropped, stopped or never
-/// answered is interrupted, and a turn the user rolled back is gone.
 #[test]
 fn a_codex_rollout_imports_as_codex_recorded_it() {
     let rollout = Transcript::new(CODEX_ROLLOUT);
@@ -706,14 +634,6 @@ fn a_codex_rollout_imports_as_codex_recorded_it() {
     );
 }
 
-/// A rollout of a thread whose history Codex 0.167.0 keeps paginated
-/// (`session_meta.history_mode`, `ThreadHistoryMode` in
-/// `protocol/src/protocol.rs`), content invented. Such a rollout also keeps
-/// every turn item Codex completed as an `item_completed` event
-/// (`persisted_item_completed_event`, `rollout/src/policy.rs`): a
-/// `CommandExecution` or `FileChange` (`protocol/src/items.rs`) whose `id` is
-/// the id of the call it ran for, or a command of its own, such as one a
-/// code-mode `exec` script ran.
 const CODEX_PAGINATED_ROLLOUT: &str = r#"{"timestamp":"2026-01-02T03:04:05.000Z","type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000002","timestamp":"2026-01-02T03:04:05.000Z","cwd":"/work/example","originator":"codex_cli_rs","cli_version":"0.167.0","history_mode":"paginated"}}
 {"timestamp":"2026-01-02T03:04:06.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Test it"}]}}
 {"timestamp":"2026-01-02T03:04:07.000Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"make test\"}","call_id":"call_test"}}
@@ -727,9 +647,6 @@ const CODEX_PAGINATED_ROLLOUT: &str = r#"{"timestamp":"2026-01-02T03:04:05.000Z"
 {"timestamp":"2026-01-02T03:04:12.100Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call_patch","output":"Exit code: 0\nWall time: 0.1 seconds\nOutput:\nSuccess. Updated the following files:\nM README.md\n"}}
 "#;
 
-/// A paginated rollout shows each command and patch as Codex's own item
-/// records it, in the place of the call it ran for, and a command a script
-/// ran where the script ran it.
 #[test]
 fn a_paginated_codex_rollout_shows_the_items_codex_recorded() {
     let rollout = Transcript::new(CODEX_PAGINATED_ROLLOUT);
@@ -756,19 +673,6 @@ fn a_paginated_codex_rollout_shows_the_items_codex_recorded() {
     );
 }
 
-/// A transcript in Claude Code 2.1.322's shape, content invented. Each line
-/// is a message spread with `cwd`, `userType`, `entrypoint`, `version`,
-/// `gitBranch`, `sessionId`, `timestamp`, `parentUuid` and `isSidechain`,
-/// as that CLI writes a transcript line; `message` holds an Anthropic
-/// Messages API message (text, `thinking`, `tool_use` and `tool_result`
-/// blocks), and a compaction is a `system` line of subtype
-/// `compact_boundary` that starts a new chain (`parentUuid` null) and names
-/// the message before it as its `logicalParentUuid`. A slash command is the user text that CLI builds for
-/// it (`<command-message>`, `<command-name>`, `<command-args>`), a prompt
-/// command's expansion and a local command's caveat are meta lines, and a
-/// local command's output is a `<local-command-stdout>` user text. Titles
-/// are `ai-title` and `custom-title` records (`{type, aiTitle | customTitle,
-/// sessionId}`) that CLI appends as they change.
 const CLAUDE_TRANSCRIPT: &str = r#"{"type":"user","message":{"role":"user","content":"Context the CLI adds for itself."},"isMeta":true,"uuid":"00000000-0000-4000-8000-000000000011","parentUuid":null,"isSidechain":false,"cwd":"/work/example","userType":"external","entrypoint":"cli","version":"2.1.322","gitBranch":"main","sessionId":"00000000-0000-4000-8000-000000000010","timestamp":"2026-01-02T03:04:05.000Z"}
 {"type":"user","message":{"role":"user","content":"Read the readme"},"uuid":"00000000-0000-4000-8000-000000000012","parentUuid":"00000000-0000-4000-8000-000000000011","isSidechain":false,"cwd":"/work/example","userType":"external","entrypoint":"cli","version":"2.1.322","gitBranch":"main","sessionId":"00000000-0000-4000-8000-000000000010","timestamp":"2026-01-02T03:04:06.000Z"}
 {"type":"assistant","message":{"id":"msg_example_1","type":"message","role":"assistant","model":"claude-example","content":[{"type":"thinking","thinking":"Reading it.","signature":"c2lnbmF0dXJl"},{"type":"tool_use","id":"toolu_read","name":"Read","input":{"file_path":"/work/example/README.md"}}]},"uuid":"00000000-0000-4000-8000-000000000013","parentUuid":"00000000-0000-4000-8000-000000000012","isSidechain":false,"cwd":"/work/example","userType":"external","entrypoint":"cli","version":"2.1.322","gitBranch":"main","sessionId":"00000000-0000-4000-8000-000000000010","timestamp":"2026-01-02T03:04:07.000Z"}
@@ -794,14 +698,6 @@ const CLAUDE_TRANSCRIPT: &str = r#"{"type":"user","message":{"role":"user","cont
 {"type":"assistant","message":{"id":"msg_example_4","type":"message","role":"assistant","model":"claude-example","content":[{"type":"tool_use","id":"toolu_test","name":"Bash","input":{"command":"make test"}}]},"uuid":"00000000-0000-4000-8000-000000000024","parentUuid":"00000000-0000-4000-8000-000000000023","isSidechain":false,"cwd":"/work/example","userType":"external","entrypoint":"cli","version":"2.1.322","gitBranch":"main","sessionId":"00000000-0000-4000-8000-000000000010","timestamp":"2026-01-02T03:04:15.000Z"}
 "#;
 
-/// A transcript shows what Claude Code recorded: a meta message is passed
-/// over, a tool call shows the result answered to its id and fails when the
-/// result is an error, a call never answered is interrupted, a compaction is
-/// marked where it happened, and a slash
-/// command shows as the command line the user typed, a local one with its
-/// output. A TodoWrite is the plan it sets, as a live session shows it.
-/// The thread is named as that CLI names it: a custom title before a
-/// generated one.
 #[test]
 fn a_claude_transcript_imports_as_claude_recorded_it() {
     let transcript = Transcript::new(CLAUDE_TRANSCRIPT);
@@ -877,8 +773,6 @@ fn a_claude_transcript_imports_as_claude_recorded_it() {
     );
 }
 
-/// A Claude Code transcript line in the shape of [`CLAUDE_TRANSCRIPT`]'s,
-/// numbered `n`, under parent `parent`.
 fn claude_line(n: u32, parent: Option<u32>, role: &str, content: &str) -> String {
     let uuid = |n: u32| format!("00000000-0000-4000-8000-{n:012}");
     let parent = parent.map_or("null".to_owned(), |parent| format!("\"{}\"", uuid(parent)));
@@ -895,13 +789,6 @@ fn claude_line(n: u32, parent: Option<u32>, role: &str, content: &str) -> String
     )
 }
 
-/// A conversation rewound in Claude Code shows the branch Claude Code
-/// resumes, not the messages the rewind left behind. A message sent after a
-/// rewind takes the restore point as its `parentUuid`, and the transcript's
-/// last message is the leaf; a rewind with nothing sent after it is the
-/// `last-prompt` record it writes (`{type, leafUuid, explicit: true,
-/// rewound: true, sessionId}`), which names the restore point. Both as the
-/// 2.1.322 bundle writes and reads them; content invented.
 #[test]
 fn a_rewound_claude_conversation_shows_the_branch_claude_resumes() {
     let asked = [

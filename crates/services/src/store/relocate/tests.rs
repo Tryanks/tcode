@@ -117,7 +117,6 @@ fn a_copied_entry_arrives_whole_and_its_source_is_deleted() {
     let large: Vec<u8> = (0..CHUNK_BYTES + 4096).map(|index| index as u8).collect();
     fs::write(attachments.join("session-1/large.bin"), &large).unwrap();
     fs::write(attachments.join("empty"), b"").unwrap();
-    // A Go module cache in a profile home is read-only, directories included.
     let module = attachments.join("mod/pkg@v1");
     fs::create_dir_all(&module).unwrap();
     fs::write(module.join("go.mod"), b"module pkg").unwrap();
@@ -196,7 +195,6 @@ fn a_start_after_an_interrupted_copy_recopies_a_partial_file_and_publishes_a_com
         b"{}",
     )
     .unwrap();
-    // And one entry already published before the kill.
     fs::rename(
         dirs.previous.join("project-icons"),
         dirs.root.join("project-icons"),

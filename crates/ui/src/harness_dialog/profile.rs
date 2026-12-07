@@ -116,13 +116,6 @@ impl HarnessDialog {
                 window,
                 cx,
             );
-            // gpui-base's `ColorSwatch` keeps its focus handle to itself (no
-            // `track_focus`), leaving only `focus_visible`, which switches at
-            // once, to show the keyboard's focus. So the swatch is drawn as
-            // one is — a radio button named for its colour, stating both
-            // toggled and selected — on a clickable that holds its handle and
-            // fades its ring (`motion::focus_ring`). Back to `ColorSwatch`
-            // once it takes a focus handle.
             swatches = swatches.child(
                 crate::material::accessible_clickable(
                     div(),
@@ -137,7 +130,6 @@ impl HarnessDialog {
                     gpui::Toggled::False
                 })
                 .aria_selected(selected)
-                // A swatch is its colour at a fixed size; there is no token for it.
                 .size(px(22.))
                 .rounded_full()
                 .cursor_pointer()

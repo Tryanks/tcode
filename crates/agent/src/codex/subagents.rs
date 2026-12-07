@@ -8,9 +8,6 @@ impl Actor {
         let Some(thread_id) = activity.str_at("agentThreadId") else {
             return;
         };
-        // Codex 0.154 also reports the root thread's own activity (`agentPath`
-        // "/root"); that is not a child and would otherwise become a capsule
-        // that never completes.
         if thread_id == self.thread_id {
             return;
         }
@@ -83,8 +80,6 @@ impl Actor {
         let status = match kind {
             "completed" => ItemStatus::Completed,
             "interrupted" => ItemStatus::Interrupted,
-            // Messaging a finished child does not start another turn; only a
-            // started activity establishes that it owns work again.
             "interacted" => self
                 .items
                 .get(&parent_id)
@@ -141,10 +136,6 @@ impl Actor {
             .await;
     }
 
-    /// Deliver `request_user_input_async` answers into the running turn. The
-    /// model reads them like any steer, so the reply is a `turn/steer` whose
-    /// text is Codex's own question-reply envelope; the timeline shows the
-    /// same plain rendering the Codex TUI uses for that envelope.
     pub(super) async fn steer_async_question_reply(
         &mut self,
         request_id: &str,

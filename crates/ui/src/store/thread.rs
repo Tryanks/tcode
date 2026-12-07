@@ -65,20 +65,11 @@ impl Revisions {
     }
 }
 
-/// One thread's replicas and the client-side paging state over them.
-///
-/// A thread is `open` while a surface shows it: its session topics are
-/// subscribed and events apply to it. A closed thread keeps its replicas for
-/// a while ([`super::KEPT_THREADS`]) so reopening it fetches only what it
-/// missed.
 pub(super) struct ThreadReplica {
     pub(super) revisions: Revisions,
     pub(super) open: bool,
-    /// Bumped whenever the thread opens or closes; a task spawned for one
-    /// opening finds a different number after the thread was left.
     pub(super) generation: u64,
     pub(super) left_at: u64,
-    /// Absent until the first window of the thread's log arrives.
     pub(super) history: Option<HeldHistory>,
     pub(super) total_turns: Option<usize>,
     pub(super) status: Option<SessionStatus>,
@@ -87,7 +78,6 @@ pub(super) struct ThreadReplica {
     pub(super) git: Option<GitStatusStatus>,
     pub(super) timeline: Option<Timeline>,
     pub(super) folds: u64,
-    /// Turns of the log before the first held one.
     pub(super) turn_offset: usize,
     pub(super) catching_up: bool,
     pub(super) history_task: Option<Task<()>>,
@@ -128,8 +118,6 @@ impl ThreadReplica {
         }
     }
 
-    /// Takes `status` as the thread's, noting `now` as when this client
-    /// first saw each stop it has out that was not out before.
     pub(super) fn set_status(&mut self, status: SessionStatus, now: Instant) {
         let turn = status
             .stopping
@@ -171,10 +159,6 @@ impl ThreadReplica {
             .is_some_and(|status| status.activity.turn_running)
     }
 
-    /// Records folded after their provider stopped still end running, and a
-    /// window cut inside the running turn misses its start: the host's status
-    /// places the running turn among the held ones. Status and events are
-    /// separate topics, so each settles the replica whenever it changes.
     pub(super) fn settle_running_turn(&self, timeline: &mut Timeline) {
         timeline.turn_retry = self
             .status
@@ -192,8 +176,6 @@ impl ThreadReplica {
         );
     }
 
-    /// Fold the held records into the timeline, placing `total_turns` turns
-    /// of log before them.
     pub(super) fn refold(&mut self, total_turns: usize) {
         let mut timeline = self.fold_held_records();
         self.turn_offset = total_turns.saturating_sub(timeline.turns.len());

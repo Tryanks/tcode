@@ -3,13 +3,10 @@ use crate::material::event_card::{self, CardTone};
 use crate::scroll::ScrollableElement as _;
 use gpui_base::StyledExt as _;
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How tall a request's detail grows before it scrolls inside the card, so the
-/// options stay on screen; no owner sizes a card's scrolling body.
 const DETAIL_MAX_HEIGHT: f32 = 240.;
 
 impl Composer {
@@ -345,9 +342,6 @@ impl Composer {
             .into_any_element()
     }
 
-    /// The line naming the harness's own subagent a request on the approval
-    /// or question card comes from: it is answered in its lead's composer,
-    /// where it would otherwise pass for the lead's own.
     pub(in super::super) fn render_asker(
         &self,
         asker: &tcode_protocol::SubagentAsking,
@@ -414,10 +408,6 @@ impl Composer {
     }
 }
 
-/// Whether this client's user may answer `request`. In a space that leaves
-/// approvals to the agent's harness, a member answers none but a plan: theirs
-/// are declined at once, and the owner's are the owner's. A machine that
-/// lets this device only view it takes no answer from it.
 pub(crate) fn approval_answerable(request: &ApprovalRequest, store: &WorkspaceStore) -> bool {
     !store.view_only()
         && (matches!(request.kind, ApprovalKind::Plan { .. })
@@ -426,7 +416,6 @@ pub(crate) fn approval_answerable(request: &ApprovalRequest, store: &WorkspaceSt
             }))
 }
 
-/// Why a request [`approval_answerable`] refuses cannot be answered here.
 pub(crate) fn not_answerable(store: &Entity<WorkspaceStore>, cx: &App) -> gpui::SharedString {
     let store = store.read(cx);
     if store.view_only() {
@@ -440,10 +429,6 @@ pub(crate) fn not_answerable(store: &Entity<WorkspaceStore>, cx: &App) -> gpui::
 
 pub(crate) type Decide = Rc<dyn Fn(String, ApprovalDecision, &mut Window, &mut App)>;
 
-/// What a pending approval offers whoever answers it: the harness's own
-/// options in its order and words, a rejecting one marked as such, then
-/// cancelling the turn.
-/// `id` prefixes the ids and debug selectors of its buttons.
 pub(crate) fn approval_decisions(
     id: &str,
     request: &ApprovalRequest,
@@ -594,8 +579,6 @@ mod tests {
         );
     }
 
-    /// Why the harness asks is on the card, as the native dialog's consent
-    /// line is: under bypassPermissions it is the only clue to a prompt.
     #[gpui::test]
     fn a_request_says_why_the_harness_asks(cx: &mut TestAppContext) {
         let cx = composer_with_request(

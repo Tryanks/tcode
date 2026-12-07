@@ -2,12 +2,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// A wait until a moment of a [`HostClock`].
 pub type HostTimer = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 
-/// What now is, on the monotonic clock and on the wall, and a wait until a
-/// moment of it. Everything the host does by time reads it here: a running
-/// host the system's, a test one it turns itself.
 #[derive(Clone, Default)]
 pub struct HostClock(Source);
 
@@ -75,7 +71,6 @@ impl agent::Timekeeper for HostClock {
     }
 }
 
-/// A clock that moves only when it is advanced, for a host a test drives.
 #[cfg(any(test, feature = "test-support"))]
 pub struct ManualClock {
     state: std::sync::Mutex<ManualState>,
@@ -91,8 +86,6 @@ struct ManualState {
 
 #[cfg(any(test, feature = "test-support"))]
 impl ManualClock {
-    /// A clock whose wall reads `wall`. The monotonic start is opaque, so it
-    /// is the system's at creation and moves only by [`Self::advance`].
     pub fn starting_at(wall: SystemTime) -> std::sync::Arc<Self> {
         std::sync::Arc::new(Self {
             state: std::sync::Mutex::new(ManualState {
@@ -144,8 +137,6 @@ impl ManualClock {
         });
     }
 
-    /// The earliest moment something still waits for, once something does:
-    /// blocks on work arming a timer, never on this clock or the system's.
     pub async fn next_timer(&self) -> Instant {
         loop {
             {

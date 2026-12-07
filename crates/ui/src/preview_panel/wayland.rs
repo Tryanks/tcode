@@ -1,19 +1,3 @@
-//! The preview browser on a Wayland session.
-//!
-//! WebKitGTK only draws through GDK's own Wayland connection, and a surface of
-//! one connection cannot be a child of another's, so GTK runs against a nested
-//! compositor ([`wayland_nest::Nest`]) instead of the session's. Each webview
-//! lives in its own undecorated GTK window there, and the nest draws that
-//! window and its popups (`<select>` menus, context menus) on a GPUI Fast
-//! native composition surface of the preview's window, at the session's pace,
-//! and passes the session's pointer on that surface to the page. This module
-//! tells the nest where each view is shown and gives it what only GPUI has:
-//! keyboard focus, keys and input method text (through the element returned
-//! by [`element`]), and the clipboard.
-//!
-//! GTK can be initialized once per process, on one display, so a process that
-//! opened its first preview here keeps all of GTK on the nest.
-
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -35,7 +19,6 @@ use wayland_nest::{Caret, Crop, Event, Nest, Placement, ViewId};
 use webkit2gtk::{HitTestResultExt as _, WebViewExt as _};
 use wry::{WebViewBuilderExtUnix as _, WebViewExtUnix as _};
 
-/// Whether `window` is on Wayland, where previews are built by [`build`].
 pub(super) fn active(window: &Window) -> bool {
     matches!(
         window.display_handle().map(|handle| handle.as_raw()),
@@ -47,8 +30,6 @@ struct Host {
     nest: Nest,
     slots: RefCell<HashMap<ViewId, Rc<Slot>>>,
     next_view: Cell<u64>,
-    /// Set once the app quits, from when the host is leaked (see [`start`]):
-    /// a webview destroyed after that releases nothing.
     quitting: Cell<bool>,
     cursors: Vec<(gdk::Cursor, CursorStyle)>,
 }
@@ -91,15 +72,6 @@ fn start(window: &Window, cx: &mut App) -> Result<Rc<Host>, String> {
     cx.on_app_quit(move |_| {
         if let Some(host) = quitting.upgrade() {
             host.quitting.set(true);
-            // GPUI drops its Wayland client and disconnects the display
-            // before the app's webviews and this thread's locals are
-            // destroyed, so the nest stops using that display now. A slot's
-            // native surface cannot be dropped after the client either:
-            // gpui-fast-linux 0.1.13's `WaylandNativeSurface::drop`
-            // (fast/composition/wayland.rs:362-367) calls
-            // `WaylandClientStatePtr::get_client`, which panics once the
-            // client is gone (linux/wayland/client.rs:584-588). So the
-            // process exits with the host and its slots leaked.
             host.nest.leave_host();
             std::mem::forget(host);
         }
@@ -118,10 +90,6 @@ fn start(window: &Window, cx: &mut App) -> Result<Rc<Host>, String> {
                 Event::Copied(text) => {
                     cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text)));
                 }
-                // A read blocks this thread until the clipboard's owner
-                // answers (up to 4 s in gpui-fast-linux 0.1.13's
-                // `PIPE_READ_TIMEOUT`); it happens when the page pastes and
-                // at no other time.
                 Event::Paste(paste) => {
                     paste.answer(
                         cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text())),
@@ -139,16 +107,6 @@ fn start(window: &Window, cx: &mut App) -> Result<Rc<Host>, String> {
     Ok(host)
 }
 
-/// The CSS cursors WebKitGTK sets by name that GPUI can show.
-///
-/// GTK 3 sets a cursor on Wayland as a surface it draws, never by name, so
-/// the nest cannot tell which one the page asked for. GDK 3's Wayland
-/// backend makes one cursor per name and hands it out again
-/// (`_gdk_wayland_display_get_cursor_for_name_with_scale`,
-/// gdk/wayland/gdkcursor-wayland.c), so the cursor WebKitGTK sets on its
-/// window is the very object made here from the same name. Any other cursor
-/// (an image the page supplies, or a name GPUI has no equivalent for) falls
-/// back to what WebKit's hit test reports.
 const CSS_CURSORS: &[(&str, CursorStyle)] = &[
     ("default", CursorStyle::Arrow),
     ("pointer", CursorStyle::PointingHand),
@@ -178,7 +136,6 @@ const CSS_CURSORS: &[(&str, CursorStyle)] = &[
     ("sw-resize", CursorStyle::ResizeUpRightDownLeft),
 ];
 
-/// GDK's cursor for each of [`CSS_CURSORS`] its cursor theme has.
 fn css_cursors() -> Vec<(gdk::Cursor, CursorStyle)> {
     let Some(display) = gdk::Display::default() else {
         return Vec::new();
@@ -328,7 +285,6 @@ fn connect_webkit(webkit: &webkit2gtk::WebView, slot: &Rc<Slot>) {
     });
 }
 
-/// Follows the cursor WebKit sets on its GDK window.
 fn watch_cursor(window: &gdk::Window, slot: &Rc<Slot>) {
     let slot = Rc::downgrade(slot);
     window.connect_notify_local(Some("cursor"), move |window, _| {
@@ -388,7 +344,6 @@ impl Geometry {
     }
 }
 
-/// One webview's GTK window, composition surface and the state between them.
 struct Slot {
     id: ViewId,
     webkit: usize,
@@ -399,15 +354,12 @@ struct Slot {
     geometry: Cell<Option<Geometry>>,
     placement: Cell<Option<Placement>>,
     gtk_visible: Cell<bool>,
-    /// The cursor WebKit's hit test suggests.
     cursor: Cell<CursorStyle>,
-    /// The CSS cursor the page set, when GPUI has it (see [`CSS_CURSORS`]).
     css_cursor: Cell<Option<CursorStyle>>,
     hovered: Cell<bool>,
     focus: FocusHandle,
     focused: Cell<bool>,
     modifiers: Cell<SentModifiers>,
-    /// The nest key each held GPUI key pressed, by GPUI key name.
     held: RefCell<HashMap<String, u32>>,
     composing: RefCell<Option<String>>,
     caret: Cell<Option<Caret>>,
@@ -434,9 +386,6 @@ impl Slot {
         self.show();
     }
 
-    /// Shows the surface where the view is laid out, or hides it, and tells
-    /// the nest, which draws the view there. The surface is shown before the
-    /// nest is told: a hidden surface has no place in the window to draw on.
     fn show(&self) {
         let placement = self
             .geometry
@@ -474,10 +423,6 @@ impl Slot {
         }
     }
 
-    /// What GPUI needs from the pointer on the view's surface; the nest
-    /// hears the session's pointer itself and passes it to the page. GPUI
-    /// hit-tests no hitbox under a native surface, so only the surface's
-    /// input handler sees these, while the window is being updated.
     fn pointer(&self, input: &PlatformInput) {
         match input {
             PlatformInput::MouseMove(_) => self.set_hovered(true),
@@ -500,13 +445,6 @@ impl Slot {
         }
     }
 
-    /// Forwards a key, or the character it types; returns whether it did.
-    /// Text an input method commits reaches [`PageInput`] instead.
-    ///
-    /// GPUI reports a key as its name and the character it types, not as
-    /// the key code the session sent, and decides first whether the key is
-    /// one of the app's own shortcuts. So the page gets the key on the US
-    /// layout that types the same thing, not the user's own layout.
     fn key(&self, keystroke: &Keystroke, pressed: bool) -> bool {
         let Some(host) = self.nest() else {
             return false;
@@ -520,17 +458,12 @@ impl Slot {
             self.sync_modifiers(&host, modifiers, false);
             return true;
         }
-        // A shortcut is the key under the US layout GPUI guesses for it, and
-        // anything else is the character the user's layout typed.
         let shortcut = modifiers.control || modifiers.alt || modifiers.platform;
         let typed = match &keystroke.key_char {
             Some(text) if !shortcut => text,
             _ => &keystroke.key,
         };
         let Some((code, shift)) = wayland_nest::evdev_key(typed) else {
-            // A character the US layout lacks is typed through a key the
-            // nest binds to it, so it reaches the page in order with the
-            // keys around it.
             let Some(text) = keystroke.key_char.as_deref().filter(|_| !shortcut) else {
                 return false;
             };
@@ -544,8 +477,6 @@ impl Slot {
             return true;
         };
         self.sync_modifiers(&host, modifiers, shift);
-        // A repeat, or a key GPUI made from an input method's commit (which
-        // has no release), presses a key that is still down.
         if let Some(down) = self.held.borrow_mut().insert(keystroke.key.clone(), code) {
             host.nest.key(down, false);
         }
@@ -574,8 +505,6 @@ impl Slot {
         }
     }
 
-    /// Repaints the window, so a changed cursor is applied. GTK signals can
-    /// fire while GPUI is updating, so this waits for the next turn.
     fn refresh_window(&self) {
         let window = self.window;
         self.cx
@@ -612,10 +541,6 @@ impl Slot {
     }
 }
 
-/// The page's text input as GPUI's platform input sees it: what the input
-/// method composes and commits goes to the page's focused text field through
-/// the nest. The page's text is not mirrored here, so the document is the
-/// composition alone.
 struct PageInput(Rc<Slot>);
 
 impl InputHandler for PageInput {
@@ -715,7 +640,6 @@ fn utf16_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
-/// The byte offset in `text` of the UTF-16 offset `utf16`.
 fn byte_offset(text: &str, utf16: usize) -> usize {
     let mut units = 0;
     for (offset, c) in text.char_indices() {
@@ -727,8 +651,6 @@ fn byte_offset(text: &str, utf16: usize) -> usize {
     text.len()
 }
 
-/// Wraps a preview built by [`build`] with what the nest needs from GPUI:
-/// layout, keyboard focus, keys and input method text, and the page's cursor.
 pub(super) fn element(view: Entity<WebView>, cx: &App) -> AnyElement {
     let webkit = view.read(cx).raw().webview().as_ptr() as usize;
     let slot = current_host().and_then(|host| {

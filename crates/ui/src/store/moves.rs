@@ -14,8 +14,6 @@ pub(super) struct ProjectMoves {
     ended: Vec<EndedProjectMove>,
     synced: bool,
     watching: HashMap<String, usize>,
-    /// Open drafts of a project that moved away, and the machine it went to:
-    /// a new thread there was never written, so none went with the project.
     drafts: HashMap<String, String>,
 }
 
@@ -27,8 +25,6 @@ impl WorkspaceStore {
             .find(|status| status.project_id == project_id)
     }
 
-    /// The move of the project `session_id` is in, while one runs: the host
-    /// takes no work in the thread until it ends.
     pub(crate) fn thread_project_move(
         &self,
         session_id: &str,
@@ -51,9 +47,6 @@ impl WorkspaceStore {
             .find(|ended| ended.move_id == move_id)
     }
 
-    /// The machine `session_id` went to with its project, as far as the
-    /// host's record of the moves that ended in its run says; a thread that
-    /// left before that is the host's to answer ([`Self::moved_thread`]).
     pub(crate) fn moved_thread_machine(&self, session_id: &str) -> Option<&str> {
         let moves = &self.project_moves;
         moves
@@ -186,7 +179,6 @@ impl WorkspaceStore {
         };
     }
 
-    /// Follow the moves of the host's projects; only a full workspace may.
     pub(super) fn follow_project_moves(&self) {
         let _ = self.host.subscribe(tcode_protocol::Subscription {
             known_index: None,

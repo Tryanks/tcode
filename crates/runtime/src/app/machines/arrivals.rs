@@ -1,8 +1,3 @@
-//! A project and its threads moving to this machine from another of the
-//! group: staged as the parts arrive, invisible until `MoveCommit` makes the
-//! project and every thread at once. The transport has already checked that
-//! the caller is a member on this protocol and that this machine takes
-//! projects.
 use std::path::{Path, PathBuf};
 
 use tcode_protocol::{MachineRequest, MachineResponse, MoveState};

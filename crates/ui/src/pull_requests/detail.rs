@@ -41,7 +41,6 @@ use crate::{
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
@@ -65,8 +64,6 @@ pub(super) enum Tab {
     Conversation,
 }
 
-/// One host read: what it last answered and when to ask again. A failure is kept until the
-/// reader retries, so a failing read is not asked again on every frame.
 pub(super) struct Read<T> {
     pub(super) data: Option<T>,
     pub(super) expires_at: u64,
@@ -166,7 +163,6 @@ pub(super) struct PullRequestPage {
     pub(super) conversation: Read<PullRequestConversation>,
     pub(super) conversation_view: ConversationView,
     pub(super) viewed: Read<PullRequestViewedFiles>,
-    /// Marks shown before the host confirms them, by path.
     pub(super) viewed_marks: HashMap<String, bool>,
     pub(super) viewed_batch: HashMap<String, bool>,
     pub(super) viewed_flush: Option<Task<()>>,
@@ -188,9 +184,6 @@ pub struct PullRequestView {
     pub(super) file_column: bool,
     pub(super) file_filter: Option<(Entity<crate::widgets::input::InputState>, Subscription)>,
     chips_scroll: ScrollHandle,
-    /// The view's motion that must carry on when the window draws the view
-    /// under another parent: the shell's page as it turns compact, the
-    /// panel's tab as it turns wide.
     pub(super) motion: crate::motion::owned::Owned,
     wake: Option<(u64, Task<()>)>,
     _subscriptions: [Subscription; 2],
@@ -198,13 +191,10 @@ pub struct PullRequestView {
 
 const LIFECYCLE: &str = "lifecycle";
 
-/// How long before `now` (unix seconds) `seconds` was, on the clock that
-/// stamped it.
 pub(super) fn ago(seconds: u64, now: u64) -> String {
     crate::time::humanize_ago(now.saturating_sub(seconds))
 }
 
-/// [`ago`] for a forge's RFC 3339 stamp, told against the host's `now`.
 pub(super) fn ago_rfc3339(stamp: &str, now: u64) -> Option<String> {
     chrono::DateTime::parse_from_rfc3339(stamp)
         .ok()
@@ -231,8 +221,6 @@ impl PullRequestView {
         }
     }
 
-    /// The host of the open pull request. Only what the view renders asks, and it renders
-    /// nothing until [`Self::show`] sets `current`, which is never cleared.
     fn shown_host(&self) -> &str {
         let (_, key) = self.current.as_ref().expect("a pull request is shown");
         &key.host
@@ -412,8 +400,6 @@ impl PullRequestView {
                         page.files.expires_at = expires_at;
                         page.files.error = None;
                         page.files.loaded_at = at;
-                        // A re-read answers page 1 only: the pages read after it, the scroll and the
-                        // completeness stay while the revisions and page 1 are what they were.
                         let restart = std::mem::take(&mut page.restart_files);
                         let continued = page.files.data.as_ref().is_some_and(|held| {
                             !restart
@@ -502,7 +488,6 @@ impl PullRequestView {
                             page.conversation_view.replies.clear();
                         }
                         page.conversation.data = Some(*conversation);
-                        // The read is GitHub's answer to whatever this client wrote before it.
                         page.writes.waiting = false;
                         page.writes.reactions.clear();
                     }
@@ -1709,8 +1694,6 @@ impl PullRequestView {
         })
     }
 
-    /// When the oldest part of the page on screen was read, by this
-    /// window's clock; `None` before any was.
     fn loaded_at(&self) -> Option<u64> {
         self.page().and_then(|page| {
             [page.files.loaded_at, page.conversation.loaded_at]
@@ -1738,8 +1721,6 @@ impl PullRequestView {
             .into_owned(),
             (false, None) => crate::tr!("pull_requests.detail.refresh_unloaded").into_owned(),
         };
-        // `toolbar_icon_button`'s touch form takes its glyph as a child, which `Button::loading`
-        // cannot swap for a spinner, so a spinner cross-fades over the button in its place.
         let button = material::toolbar_icon_button(
             "pr-detail-refresh",
             IconName::RefreshCw,
@@ -1829,7 +1810,6 @@ impl PullRequestView {
         actions
     }
 
-    /// The nav bar title on a phone: the number only, the title is in the header.
     pub fn nav_title(&self) -> SharedString {
         self.current
             .as_ref()
@@ -1838,8 +1818,6 @@ impl PullRequestView {
             .into()
     }
 
-    /// The Files tab's label, counted by the files read once it answers and by the snapshot
-    /// before that; a host that gives no count shows none rather than zero.
     fn files_label(&self, cx: &App) -> String {
         let read = self
             .page()

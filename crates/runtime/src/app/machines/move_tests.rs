@@ -119,8 +119,6 @@ struct Seeded {
     worktree: PathBuf,
 }
 
-/// Seed the desk's store before its host starts, with `bulk` bytes of
-/// incompressible data committed.
 fn seed(dir: &Path, bulk: usize) -> Seeded {
     let root = dir.join("code").join("app");
     std::fs::create_dir_all(&root).unwrap();
@@ -352,10 +350,6 @@ fn a_project_moves_with_its_threads_and_the_desk_says_where_they_went() {
     );
 }
 
-/// The laptop's folder for the first thread's attachments, which a move
-/// cannot put the desk's into while it is there: the laptop takes every part
-/// and then refuses the commit, which leaves the move paused with all of it
-/// staged.
 fn laptop_refuses_the_commit(laptop_dir: &TestDir, seeded: &Seeded) -> PathBuf {
     let taken = tcode_services::user_files::attachment_dir(
         &laptop_dir.0.join("store"),
@@ -374,10 +368,6 @@ fn refused(desk: &Machine) -> ProjectMoveStatus {
     .remove(0)
 }
 
-/// A move the laptop refused at the end and then cancelled leaves the desk's
-/// project, threads, repository and worktree as they were and the laptop with
-/// nothing staged; while it waited the project's threads took no command, and
-/// after it they do.
 #[test]
 fn a_cancelled_move_leaves_both_machines_as_they_were() {
     let (desk_dir, laptop_dir) = (TestDir::new("desk"), TestDir::new("laptop"));
@@ -490,9 +480,6 @@ fn a_move_tried_again_resumes_where_the_laptop_is() {
     );
 }
 
-/// A commit asked again after the project arrived answers the same project
-/// and makes no second one; a move bringing a thread the laptop already has
-/// is refused before anything is staged.
 #[test]
 fn a_repeated_commit_makes_nothing_twice_and_a_known_thread_is_refused() {
     let (desk_dir, laptop_dir) = (TestDir::new("desk"), TestDir::new("laptop"));
@@ -547,9 +534,6 @@ fn a_repeated_commit_makes_nothing_twice_and_a_known_thread_is_refused() {
     );
 }
 
-/// A thread whose worktree is gone would have nowhere to continue on the
-/// laptop: the move is refused naming the thread and the path before the
-/// laptop is asked for anything, and the project stays unfrozen.
 #[test]
 fn a_thread_whose_worktree_is_gone_blocks_the_move_before_anything_is_sent() {
     let (desk_dir, laptop_dir) = (TestDir::new("desk"), TestDir::new("laptop"));

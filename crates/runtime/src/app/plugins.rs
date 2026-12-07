@@ -31,11 +31,8 @@ pub(super) struct PluginCatalog {
     state: PluginCatalogState,
     listing_task: Option<HostTask<()>>,
     generation: u64,
-    /// Only the newest listing request may land.
     list_request: u64,
     operation: Option<PluginOperation>,
-    /// Native facts a finished operation reported, shown on its entry until
-    /// the entry is changed again or the context changes.
     notes: HashMap<String, Vec<(String, String)>>,
 }
 
@@ -193,8 +190,6 @@ impl AppState {
         }
     }
 
-    /// Stop the profile's listings still running. What each catalog last
-    /// listed stays, marked stopped, until it is listed again.
     pub(crate) fn stop_plugin_listing(&mut self, profile_id: &str) {
         for (key, catalog) in self.plugin_catalogs.iter_mut() {
             if key.profile_id == profile_id && catalog.listing_task.take().is_some() {
@@ -206,9 +201,6 @@ impl AppState {
         }
     }
 
-    /// Check a plugin command against the catalog it was offered from, so a
-    /// client acting on an old snapshot cannot run what the host no longer
-    /// offers.
     pub(super) fn validate_plugin_command(&self, command: &Command) -> Result<(), ProtocolError> {
         let (profile_id, cwd) = match command {
             Command::RefreshProviderPlugins { profile_id, .. } => (profile_id, None),
@@ -601,8 +593,6 @@ impl AppState {
         }
     }
 
-    /// Answer a pending challenge. Acceptance applies only to the command or
-    /// removal this challenge showed; the hash never comes from the client.
     pub fn resolve_plugin_challenge(
         &mut self,
         op_id: RuntimeOperationId,
@@ -760,8 +750,6 @@ fn removal(listing: &PluginListing, name: &str) -> Option<Vec<String>> {
 }
 
 impl AppState {
-    /// Resolve the native plugin installation without session arguments or MCP servers.
-    /// Without a project, run from the provider home instead of a project directory.
     fn plugin_context(
         &self,
         profile_id: &str,

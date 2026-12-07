@@ -1,9 +1,3 @@
-//! The computer-use script window: a script Codex ran in its computer-use
-//! or browser REPL (`cua_repl`, `node_repl`), told by the title the model
-//! gave it. The script is not read for what it did: the window shows the
-//! screenshots it got back, what it printed, and the script itself a click
-//! away.
-
 use std::path::Path;
 
 use gpui::AnyElement;

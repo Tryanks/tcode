@@ -9,9 +9,6 @@ use crate::store::HostKey;
 pub(crate) struct DevicePreferences {
     client: Option<Rc<dyn ClientHost>>,
     saved: ClientPreferences,
-    /// Why what the client saved could not be read. This device then runs on
-    /// the defaults, changes them for as long as it runs, and saves nothing
-    /// over the file.
     unreadable: Option<FileFailure>,
 }
 
@@ -47,7 +44,6 @@ impl DevicePreferences {
         });
     }
 
-    /// The owner, holding nothing saved until a shell installs its client.
     pub(crate) fn entity(cx: &mut App) -> Entity<Self> {
         if let Some(installed) = cx.try_global::<Installed>() {
             return installed.0.clone();
@@ -84,9 +80,6 @@ impl DevicePreferences {
         });
     }
 
-    /// A preference this device has never set takes `host`'s, once: the
-    /// host kept these four before they were the device's. Returns whether
-    /// any did.
     pub(crate) fn adopt(host: &Settings, cx: &mut App) -> bool {
         let unset = Self::saved(cx).is_none_or(|saved| {
             saved.appearance.is_none()
@@ -109,7 +102,6 @@ impl DevicePreferences {
         unset
     }
 
-    /// The theme this device chose, `None` before it chose one.
     pub(crate) fn appearance(cx: &App) -> Option<ThemeMode> {
         Self::saved(cx)?.appearance
     }
@@ -156,7 +148,6 @@ impl DevicePreferences {
         Self::update(cx, |saved| saved.sidebar_layout = Some(layout));
     }
 
-    /// The workspace as this device arranged it, `None` before it did.
     pub(crate) fn workspace(cx: &App) -> Option<WorkspacePreference> {
         Self::saved(cx)?.workspace.clone()
     }
@@ -233,7 +224,6 @@ impl DevicePreferences {
         Self::saved(cx)?.right_panel_width
     }
 
-    /// `None` for the panel's own width, as before any drag.
     pub(crate) fn set_right_panel_width(width: Option<u32>, cx: &mut App) {
         if Self::right_panel_width(cx) != width {
             Self::update(cx, |saved| saved.right_panel_width = width);
@@ -265,8 +255,6 @@ impl DevicePreferences {
         });
     }
 
-    /// Whether this device asked not to see the note before Open in Zed
-    /// reaches a machine over Tcode again.
     pub(crate) fn remote_zed_note_dismissed(cx: &App) -> bool {
         Self::saved(cx)
             .and_then(|saved| saved.navigation.as_ref())
@@ -283,8 +271,6 @@ impl DevicePreferences {
         });
     }
 
-    /// The settings this device keeps as a member of the space `key` names;
-    /// the space's store owns their schema.
     pub(crate) fn member_settings(key: &str, cx: &App) -> Option<serde_json::Value> {
         Self::saved(cx)?
             .navigation
@@ -302,7 +288,6 @@ impl DevicePreferences {
         });
     }
 
-    /// The window's navigation as last saved; the shell owns its schema.
     pub(crate) fn navigation(cx: &App) -> Option<serde_json::Value> {
         Self::saved(cx)?.navigation.clone()
     }

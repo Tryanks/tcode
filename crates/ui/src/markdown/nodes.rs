@@ -15,12 +15,10 @@ pub(crate) struct TextPosition {
 }
 
 impl TextPosition {
-    /// Before every segment.
     pub(crate) fn start() -> Self {
         Self::default()
     }
 
-    /// After every segment.
     pub(crate) fn end() -> Self {
         Self {
             path: vec![u32::MAX],
@@ -65,8 +63,6 @@ impl BlockNode {
                 let Some(prepared) = old.prepared.get() else {
                     return;
                 };
-                // Several appends can arrive before a frame paints the block:
-                // carry the latest highlighting there is.
                 let cached = prepared
                     .highlights
                     .lock()
@@ -123,9 +119,6 @@ impl BlockNode {
         }
     }
 
-    /// Every selectable segment in document order, with its render path:
-    /// each paragraph, heading and table cell, and each line of a code block
-    /// (a laid-out display formula is one line).
     pub(crate) fn for_each_segment(&self, f: &mut SegmentVisitor<'_>) {
         self.walk_segments(&mut Vec::new(), f);
     }
@@ -201,8 +194,6 @@ impl BlockNode {
         found
     }
 
-    /// The positions before the first character of this document and after
-    /// its last.
     pub(crate) fn extent(&self) -> Option<(TextPosition, TextPosition)> {
         let mut extent: Option<(TextPosition, TextPosition)> = None;
         self.for_each_segment(&mut |path, line, text, _| {
@@ -223,9 +214,6 @@ impl BlockNode {
         extent
     }
 
-    /// The text from `start` to `end` as a reader would paste it: segments
-    /// on their own lines, the cells of a table row separated by tabs. A
-    /// segment the range only touches at an edge adds nothing.
     pub(crate) fn text_between(&self, start: &TextPosition, end: &TextPosition) -> String {
         struct Piece {
             text: String,
@@ -444,9 +432,6 @@ pub(crate) struct CodeBlock {
     pub(super) formula: super::math_layout::FormulaSelection,
     pub(crate) code: SharedString,
     pub(crate) lang: Option<SharedString>,
-    /// A fenced block's closing fence has arrived. A fence still streaming in
-    /// is open; so is one its source never closed, which runs to the end of
-    /// its container.
     pub(crate) closed: bool,
     pub(crate) open_line: bool,
     pub(super) prepared: Arc<OnceLock<PreparedCode>>,
@@ -458,8 +443,6 @@ pub(super) type CodeHighlightRuns = crate::highlight::HighlightedSource;
 pub(super) struct PreparedCode {
     pub(super) text: SharedString,
     pub(super) lines: Vec<Range<usize>>,
-    /// The highlighting of the code this block was parsed again from as it
-    /// streamed in, which its own resumes from instead of starting over.
     pub(super) previous_highlights: Mutex<Option<Arc<CodeHighlightRuns>>>,
     pub(super) highlights: Mutex<Option<(crate::highlight::HighlightTheme, HeldHighlights)>>,
 }
@@ -467,9 +450,6 @@ pub(super) struct PreparedCode {
 #[derive(Debug)]
 pub(super) enum HeldHighlights {
     Shared(Weak<CodeHighlightRuns>),
-    /// The block's own: resumed from the code it extends. Every version of a
-    /// block streaming in is one, and no other text shares any of them;
-    /// cached, they would push finished blocks' highlighting out.
     Own(Arc<CodeHighlightRuns>),
 }
 

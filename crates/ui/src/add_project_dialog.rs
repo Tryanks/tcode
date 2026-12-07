@@ -30,9 +30,6 @@ gpui::actions!(add_project, [CompleteFolder]);
 
 const CONTEXT: &str = "AddProject";
 
-/// The list's keys. The field binds the same keys in its own context (Up and
-/// Down move its caret, Enter submits it), deeper than the dialog's, so these
-/// name the field inside the dialog to be matched before the field's own.
 pub(crate) fn init(cx: &mut App) {
     let field = Some("AddProject > Input");
     cx.bind_keys([
@@ -44,7 +41,6 @@ pub(crate) fn init(cx: &mut App) {
     ]);
 }
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
@@ -57,10 +53,6 @@ const LIST_CHROME: f32 = 300.;
 struct FolderBrowser {
     requested: Option<String>,
     generation: u64,
-    /// The host's last answer, with the directory text it answers: the
-    /// listing, or why the host could not list it. While a new one is on its
-    /// way it answers an older directory. A start folder that fell back to the
-    /// home is answered with the home's listing.
     answer: Option<(String, Result<DirectoryListing, String>)>,
 }
 
@@ -116,15 +108,11 @@ impl Row {
 
 struct Rows {
     rows: Vec<Row>,
-    /// The directory the folder rows are in: as the host writes it once
-    /// listed, as typed until then.
     directory: String,
     folders_from: usize,
     recents_from: Option<usize>,
-    /// The typed name, the part after the last separator.
     filter: String,
     waiting: bool,
-    /// Why the host could not list the typed directory.
     error: Option<String>,
     new_folder_missing: bool,
 }
@@ -238,15 +226,11 @@ impl AddProjectDialog {
             .to_owned()
     }
 
-    /// Whether `directory` is where Create puts new projects, which exists
-    /// only once one has been created there.
     fn is_new_project_dir(&self, directory: &str, cx: &App) -> bool {
         let new_dir = self.store.read(cx).settings_ref().new_project_dir();
         trim_trailing_separators(directory) == trim_trailing_separators(new_dir)
     }
 
-    /// Ask the host for the folders of the directory the typed path is in,
-    /// unless that is the directory already asked for.
     fn refresh_folders(&mut self, cx: &mut Context<Self>) {
         let typed = self.typed(cx);
         let (directory, _) = browse_target(&self.path(cx), &self.start_directory(cx));
@@ -317,9 +301,6 @@ impl AddProjectDialog {
         .detach();
     }
 
-    /// The list for what is typed now. Folder rows come only from the host's
-    /// answer for the typed directory: one for another directory would name
-    /// folders that are not there.
     fn rows(&self, cx: &App) -> Rows {
         let typed = self.typed(cx);
         let (directory, filter) = browse_target(&self.path(cx), &self.start_directory(cx));
@@ -353,9 +334,6 @@ impl AddProjectDialog {
                     target,
                 });
             }
-            // A folder differing only in case is the same folder on a host
-            // that ignores case, as macOS and Windows do by default; the list
-            // already matches names that way.
             exact = listing
                 .entries
                 .iter()
@@ -431,9 +409,6 @@ impl AddProjectDialog {
             }
             Some(Row::Up(_)) | None => {}
         }
-        // Otherwise the typed path, whatever this client makes of it: whether
-        // it is a directory, and what `~` and `..` in it mean, is the host's to
-        // say.
         let typed = self.path(cx);
         let typed = typed.trim();
         if typed.is_empty() {
@@ -646,9 +621,6 @@ impl AddProjectDialog {
                     return;
                 }
             };
-            // Subscribe before starting: an import short enough to finish
-            // before the start reply lands is only recoverable through the
-            // retained status snapshot.
             let import = store.update(cx, |store, cx| {
                 store.watch_external_import(&project_id);
                 store.start_external_import(&project_id, threads, cx)
@@ -873,7 +845,6 @@ impl Render for AddProjectDialog {
                 cx,
             ));
         }
-        // Notes the rows cannot carry.
         let note = if rows.new_folder_missing {
             Some((crate::tr!("sidebar.new_folder_missing").into_owned(), false))
         } else if let Some(error) = &rows.error {
@@ -968,7 +939,6 @@ impl Render for AddProjectDialog {
     }
 }
 
-/// The list child a row is drawn as: captions come before some rows.
 fn child_index(rows: &Rows, index: usize) -> usize {
     let mut child = index;
     if rows.recents_from.is_some_and(|from| index >= from) {
@@ -1017,9 +987,6 @@ fn tag_chip(text: String, cx: &App) -> gpui::Div {
         .child(crate::widgets::fade_text(text))
 }
 
-/// Renders the host's replicated import status. It owns no progress state of
-/// its own, so a completion that arrived before this view existed still shows
-/// up: the subscription snapshot carries the retained latest run.
 struct ImportProgress {
     store: Entity<WorkspaceStore>,
     project_id: String,
@@ -1243,10 +1210,6 @@ fn render_add_footer(dialog: &Entity<AddProjectDialog>, cx: &App) -> AnyElement 
         .into_any_element()
 }
 
-/// The directory to list for `typed`, and the start of the folder names to
-/// show from it. The directory is everything up to the last separator; with
-/// none, the typed text narrows the `start` directory instead. A path is the
-/// host's, so both separators count: a host may be Windows.
 fn browse_target(typed: &str, start: &str) -> (String, String) {
     let typed = typed.trim_start();
     if typed.is_empty() {
@@ -1261,8 +1224,6 @@ fn browse_target(typed: &str, start: &str) -> (String, String) {
     }
 }
 
-/// The folders whose names start with `filter`, ignoring case. Hidden ones
-/// show only once a `.` is typed.
 fn matching_folders<'a>(entries: &'a [String], filter: &str) -> impl Iterator<Item = &'a String> {
     let lower = filter.to_lowercase();
     let hidden = filter.starts_with('.');
@@ -1271,7 +1232,6 @@ fn matching_folders<'a>(entries: &'a [String], filter: &str) -> impl Iterator<It
     })
 }
 
-/// The separator a host path is written with: `\` for a Windows host's.
 fn separator_of(path: &str) -> char {
     if path.contains('\\') && !path.contains('/') {
         '\\'
@@ -1292,7 +1252,6 @@ pub(crate) fn under_host_home(path: &str, home: Option<&str>) -> String {
     format!("{}{rest}", home.trim_end_matches(separator))
 }
 
-/// `path` ending in its separator, to go on typing a folder name after.
 fn with_separator(path: &str) -> String {
     let separator = separator_of(path);
     let mut path = path.to_owned();
@@ -1302,8 +1261,6 @@ fn with_separator(path: &str) -> String {
     path
 }
 
-/// The typed path without the separators a folder chosen from the list leaves
-/// at its end, unless that is all there is (a root).
 fn trim_trailing_separators(path: &str) -> &str {
     let trimmed = path.trim_end_matches(['/', '\\']);
     if trimmed.is_empty() || trimmed.ends_with(':') {
@@ -1313,8 +1270,6 @@ fn trim_trailing_separators(path: &str) -> &str {
     }
 }
 
-/// Whether `path` names a place on its own rather than inside the folder Create
-/// puts new projects in: from a root, the home (`~`), or a Windows drive.
 fn is_absolute(path: &str) -> bool {
     let bytes = path.as_bytes();
     path.starts_with(['/', '\\', '~'])
@@ -1378,8 +1333,6 @@ mod tests {
         }
     }
 
-    /// A host this test answers by hand, so a reply can arrive after the
-    /// keys that should not wait for it.
     struct Host {
         store: Entity<WorkspaceStore>,
         link: tcode_client::HostLink,
@@ -1424,7 +1377,6 @@ mod tests {
             });
             cx.update(|window, cx| open(host.store.clone(), window, cx));
             crate::test_frames::draw_settled(cx);
-            // Tab follows the rendered form's focus order, starting at the modal.
             cx.simulate_keystrokes("tab");
             (host, cx)
         }
@@ -1574,9 +1526,6 @@ mod tests {
         "ctrl-enter"
     };
 
-    /// A path pasted while the last directory's folders are shown is not
-    /// read against them: until the host lists the new directory there is no
-    /// folder to go into, and Enter adds the path as typed.
     #[gpui::test]
     fn a_listing_on_its_way_offers_no_folder_of_the_last_one(cx: &mut TestAppContext) {
         let (host, cx) = Host::open(cx);
@@ -1651,10 +1600,6 @@ mod tests {
         );
     }
 
-    /// A typed name finds its folder whatever its case, as the list matches
-    /// names and as the default macOS and Windows filesystems do, so it is
-    /// not offered as a folder to create; Ctrl+Enter (⌘ on macOS) does the
-    /// footer's action where Enter would go into it: it adds that folder.
     #[gpui::test]
     fn the_secondary_enter_adds_the_folder_a_name_finds(cx: &mut TestAppContext) {
         let (host, cx) = Host::open(cx);
@@ -1775,10 +1720,6 @@ mod tests {
         );
     }
 
-    /// A remote client types a path that means nothing on its own machine. The
-    /// answer — accept or reject, and why — comes from the host's filesystem,
-    /// and the client shows the host's words rather than judging the string
-    /// against its own path rules.
     #[gpui::test]
     fn a_remote_project_root_is_judged_by_the_host(cx: &mut TestAppContext) {
         cx.update(|cx| {
@@ -1841,8 +1782,6 @@ mod tests {
             cx.simulate_input(text);
         };
 
-        // A Windows-style path on a Unix host (or a nonexistent one on Windows):
-        // rejected there, not here.
         retype(cx, r"C:\Users\dev\src");
         cx.simulate_keystrokes("enter");
         driver.wait_until(cx, "host path refusal", |cx| {
@@ -1866,8 +1805,6 @@ mod tests {
         });
         assert!(cx.debug_bounds("add-project-folder-data").is_none());
 
-        // A directory that exists on the host is accepted even though this
-        // client never looked at it, written as the host reads it.
         retype(cx, "~/workspace/");
         cx.simulate_keystrokes(SECONDARY_ENTER);
         driver.wait_until(cx, "host project draft", |cx| {

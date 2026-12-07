@@ -23,7 +23,6 @@ struct ListingInputs {
     home_path: Option<PathBuf>,
     env: Vec<EnvVar>,
     shared_env: Vec<EnvVar>,
-    /// Whether Claude's manifest may be fetched.
     network: bool,
 }
 
@@ -31,15 +30,9 @@ struct ListingInputs {
 struct ModelRefresh {
     generation: u64,
     loading: bool,
-    /// Why the latest listing that ended failed.
     failure: Option<String>,
     processes: agent::SessionProcesses,
-    /// What the latest listing of a native harness was started with; `None`
-    /// until this host lists its models.
     inputs: Option<ListingInputs>,
-    /// The harness's account, secrets or version changed while the listing
-    /// ran, so its answer may be the old one's: it is not taken, and the
-    /// models are listed once more when it ends.
     again: bool,
 }
 
@@ -62,8 +55,6 @@ impl ModelRefresh {
         };
     }
 
-    /// Ends the listing of `generation` with why it failed, if it did;
-    /// `false` when a later one replaced it.
     fn finish(&mut self, generation: u64, failure: Option<String>) -> bool {
         if self.generation != generation {
             return false;
@@ -88,14 +79,11 @@ struct RunningLogin {
 struct PreparedHome {
     id: String,
     home: PathBuf,
-    /// Writing its `.claude.json` or copying the user's configuration in.
     seeded: Result<(), String>,
 }
 
 type SecretWrites = HashMap<String, HashMap<String, Arc<smol::lock::Mutex<SecretWrite>>>>;
 
-/// How long a running session has to answer a usage read before a process
-/// is started for it instead; the same bound a started one gets.
 const LIVE_USAGE_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub struct ProviderCatalog {
@@ -110,16 +98,12 @@ pub struct ProviderCatalog {
     update_run: Option<UpdateRun>,
     pub tcode_update: TcodeUpdateState,
     pub provider_snapshots: HashMap<String, ProviderSnapshot>,
-    /// Latest account usage per profile id (Codex / Claude Code).
     pub provider_usage: HashMap<String, tcode_core::usage::ProviderUsage>,
     pub usage_checking: HashSet<String>,
     profile_revisions: HashMap<String, u64>,
     secret_writes: SecretWrites,
     pub(super) provider_secret_names: HashMap<String, HashSet<String>>,
-    /// Why secrets.json could not be read when the names above were last
-    /// read. No secret is shown as saved and none is written over the file.
     pub(super) secrets_unreadable: Option<String>,
-    /// Why the login shell's environment could not be read at start.
     login_shell_unread: Option<String>,
     logins: HashMap<String, RunningLogin>,
     next_login: u64,
@@ -166,8 +150,6 @@ impl ProviderCatalog {
         self.acp_refreshes.entry(id.to_owned()).or_default().begin()
     }
 
-    /// [`ModelRefresh::finish`] for installed ACP agent `id`'s catalog, whose
-    /// failures only the log tells.
     pub(super) fn finish_acp_refresh(&mut self, id: &str, generation: u64) -> bool {
         self.acp_refreshes
             .get_mut(id)
@@ -376,17 +358,10 @@ impl ProviderCatalog {
 }
 
 impl AppState {
-    /// Why the login shell's environment could not be read before the host
-    /// started, which every client is shown with the harnesses.
     pub(crate) fn login_shell_unread(&mut self, error: Option<String>) {
         self.providers.login_shell_unread = error;
     }
 
-    /// List every harness's models, as the host starts. From then on they
-    /// are listed again only when something that decides them changes
-    /// ([`Self::relist_changed_models`], [`Self::relist_models`]), when a
-    /// session reports them ([`Self::adopt_session_models`]), or when the
-    /// user asks ([`Self::refresh_models`]); never on a timer.
     pub fn refresh_model_catalogs(&mut self, cx: &mut HostCx) {
         for provider in ProviderKind::NATIVE {
             self.start_model_listing(provider, cx);
@@ -422,9 +397,6 @@ impl AppState {
         }
     }
 
-    /// `provider`'s account, secrets or CLI version changed, which its
-    /// settings do not show: its models are listed again, after the listing
-    /// still running, whose answer may be from before the change.
     pub(super) fn relist_models(&mut self, provider: ProviderKind, cx: &mut HostCx) {
         let Some(refresh) = self
             .providers
@@ -474,8 +446,6 @@ impl AppState {
         let binary = inputs.binary_path.clone();
         let launch_env = self.prepare_profile_env(profile_id, cx);
         let store = self.store.clone();
-        // Claude's manifest cache lives next to the persisted catalogs and
-        // phones home only under the same switch as CLI update checks.
         let catalog = CatalogRefresh {
             cache_dir: Some(store.root().clone()),
             network: inputs.network,
@@ -589,7 +559,6 @@ impl AppState {
         self.settings.profile_display_name_as(id, email)
     }
 
-    /// Whether the on-launch provider version check is enabled (default on).
     pub fn provider_update_checks_enabled(&self) -> bool {
         !self.settings.provider_update_checks_disabled
     }
@@ -606,23 +575,12 @@ impl AppState {
             .or_else(|| agent::find_on_path(profile.kind.harness().binary_name))
     }
 
-    /// Probe every profile's status again after an edit to how a provider's
-    /// CLI is launched (binary path, home, environment). The models such an
-    /// edit changes are listed again as the edit is applied
-    /// ([`Self::relist_changed_models`]).
     pub fn reload_provider(&mut self, cx: &mut HostCx) {
         self.refresh_provider_status(cx);
         if self.provider_update_checks_enabled() {
             self.check_provider_versions(cx);
         }
     }
-
-    // A *profile* is a named configuration on top of a protocol `ProviderKind`.
-    // The built-in native-provider cards are profiles too, with the stable ids
-    // of `Settings::builtin_profile_id`.
-    // The model catalog and update-check version stay keyed by kind; status
-    // probes and card config (env, binary, home, accent, custom/hidden models)
-    // are profile-specific, as are secrets.
 
     pub(super) fn all_profiles(&self) -> Vec<ResolvedProfile> {
         ProviderKind::NATIVE
@@ -897,13 +855,6 @@ impl AppState {
         })
     }
 
-    /// Make a new profile's config directory in `profile-homes`, named for
-    /// the first id `name` may take that no directory there already has: one
-    /// that is there is the config directory of an account whose profile the
-    /// settings no longer hold, and stays that account's. The harness seeds
-    /// it (for an endpoint profile when `api_key`) and, with `inherit`,
-    /// copies in the user's configuration from the built-in profile's config
-    /// directory. Fails only when no directory could be made.
     fn prepare_account_home(
         &self,
         provider: ProviderKind,
@@ -972,7 +923,6 @@ impl AppState {
         self.providers.secret_writes.remove(id);
         self.update_settings(settings, cx);
 
-        // Only the directory Tcode made; a home the user chose is theirs.
         let home = self.store.root().join("profile-homes").join(id);
         if profile.settings.home_path.as_ref() != Some(&home) {
             return cx.spawn_background(async {});
@@ -991,8 +941,6 @@ impl AppState {
         })
     }
 
-    /// The snapshots as clients see them: a Claude account profile whose CLI
-    /// cannot keep its sign-in apart from the other account profiles' says so.
     pub(super) fn flag_shared_credentials(
         &self,
         snapshots: &mut HashMap<String, ProviderSnapshot>,
@@ -1022,11 +970,6 @@ impl AppState {
         }
     }
 
-    /// Probe every provider profile: is the CLI there, what version, and who is signed
-    /// in? Runs the same `--version` call the version check uses, plus the
-    /// provider's own auth surface where one is unambiguous (`claude auth
-    /// status --json`; Codex's `auth.json`). Multi-provider CLIs report an
-    /// indeterminate auth state until their model/session requests run.
     pub fn refresh_provider_status(&mut self, cx: &mut HostCx) {
         for profile in self.all_profiles() {
             self.refresh_profile_status(profile, cx);
@@ -1275,9 +1218,6 @@ impl AppState {
         }
     }
 
-    /// After a thread's turn: the usage of the profile it ran on, unless that
-    /// already has a result from the last two minutes. A turn moves no other
-    /// profile's usage, and the thread's own harness answers when it can.
     pub(super) fn refresh_session_usage_if_stale(&mut self, session_id: &str, cx: &mut HostCx) {
         let Some(session) = self.resident(session_id) else {
             return;
@@ -1303,8 +1243,6 @@ impl AppState {
         self.refresh_profile_usage(profile, true, live, cx);
     }
 
-    /// `live` is a running session of the profile to ask first; a session
-    /// that cannot answer leaves the read to a process started for it.
     fn refresh_profile_usage(
         &mut self,
         profile: ResolvedProfile,
@@ -1389,8 +1327,6 @@ impl AppState {
                     .await
                 }
             };
-            // Claude Code reports `max` for both the Max and the Ultra plan;
-            // its account file names which one.
             let usage = usage.map(|mut usage| {
                 if provider == ProviderKind::ClaudeCode
                     && let Ok(launch_env) = &launch_env
@@ -1643,9 +1579,6 @@ impl AppState {
         }
     }
 
-    /// Stop the running harness updates: the current one's command and what it
-    /// started are killed, the rest are not run, and every harness's version
-    /// is read again, since the one stopped may be partly updated.
     pub(crate) fn cancel_provider_update(&mut self, cx: &mut HostCx) {
         let Some(run) = self.providers.update_run.take() else {
             return;
@@ -1782,8 +1715,6 @@ impl AppState {
         }
     }
 
-    // Only credential writes gate a launch; unrelated log batches must not
-    // turn an ordinary refresh into a database flush barrier.
     pub(super) fn prepare_profile_env(
         &self,
         profile_id: &str,
@@ -1855,7 +1786,6 @@ impl AppState {
         }
     }
 
-    /// The secret writes still landing for `id` among `names`.
     fn pending_secret_writes(
         &self,
         id: &str,
@@ -1890,7 +1820,6 @@ impl AppState {
         models
     }
 
-    /// The cached model catalog for `provider` (empty when never fetched).
     pub(crate) fn models_for(&self, provider: ProviderKind) -> &[ModelSpec] {
         self.providers
             .model_catalogs
@@ -1912,9 +1841,6 @@ pub(super) fn effort_selection(selections: &[OptionSelection]) -> Option<String>
         .and_then(|s| s.value.as_str().map(str::to_string))
 }
 
-/// Selections sorted by id for order-independent comparison, optionally dropping
-/// the reasoning-effort entry (which, for per-turn providers, never forces a
-/// restart).
 pub(super) fn normalized_selections(
     selections: &[OptionSelection],
     ignore_effort: bool,
@@ -2013,8 +1939,6 @@ pub(super) fn launch_env_for_profile(
     }
 }
 
-/// Variables as `KEY=VALUE` pairs. Sensitive rows keep their value only in
-/// secrets.json; a row whose secret was never saved contributes nothing.
 pub(super) fn env_pairs(
     env: &[EnvVar],
     secrets: &std::collections::BTreeMap<String, String>,
@@ -2083,8 +2007,6 @@ pub(super) fn computer_use_attaches(provider: ProviderKind, settings: &Settings)
     settings.computer_use.enabled && !provider.caps().native_computer_use
 }
 
-/// The in-process MCP servers a session was registered with; each attaches only where the
-/// session's provider and settings take it.
 #[derive(Default)]
 pub(super) struct McpServers {
     pub(super) preview: Option<agent::McpRegistration>,
@@ -2185,9 +2107,6 @@ pub(super) fn session_options(
     })
 }
 
-/// Claude Code before 2.1.144 keeps the OAuth sign-in in one macOS Keychain
-/// item shared by every config directory, so signing in one account profile
-/// replaces the others' sign-in.
 fn claude_shares_credentials(version: Option<&str>, account_profiles: usize) -> bool {
     account_profiles >= 2
         && version

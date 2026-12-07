@@ -1,23 +1,9 @@
-//! Who may use a machine's SSH pipe: the Zed that Tcode launched for it.
-//!
-//! A connection to the pipe is traced back through its processes: `tcode
-//! ssh-proxy`, started by `ssh`, started directly by Zed's main process as
-//! the platform identifies Zed. Where Zed opens a machine through one
-//! ControlMaster connection (macOS and Linux), the ssh must also be such a
-//! master, which a command typed into Zed's terminal or run by its tasks is
-//! not unless it imitates one. On Windows Zed's own ssh commands carry
-//! nothing a command started directly by Zed would not. A connection is
-//! admitted for a machine only within the window that opens when the user
-//! asks Tcode to open the machine in Zed; that Zed then keeps the machine
-//! until it exits. Programs running as the same user can imitate any of
-//! this; the pipe does not stand between a user and their own programs.
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
-/// How long after Open in Zed the launched Zed has to connect.
 pub(super) const WINDOW: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -42,7 +28,6 @@ pub(super) struct ProcessKey {
     pub(super) started: Option<u64>,
 }
 
-/// Why a connection was turned away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Refusal {
     NotZed,

@@ -21,14 +21,6 @@ use notification::NotificationList;
 
 const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// The release guard for popups gpui-base dismisses on a press outside them.
-///
-/// gpui-base closes a popover, menu or sheet on the outside press itself,
-/// and GPUI then delivers that press's release, and the click it completes,
-/// to whatever the popup uncovered. Arming the guard from the dismissal
-/// swallows that one release; the next press disarms it, so a dismissal by
-/// Escape or by choosing an item costs nothing. Mount `release_listener`
-/// with the trigger, not the transient surface, which is gone by the release.
 #[derive(Clone, Default)]
 pub(crate) struct OutsideDismissal(Rc<std::cell::Cell<bool>>);
 
@@ -82,7 +74,6 @@ pub(crate) struct Overlays {
     toast_place: crate::motion::reflow::ReflowState,
 }
 
-/// Register the overlays every window root mounts. Call before opening windows.
 pub(crate) fn init(cx: &mut App) {
     gpui_base::Root::register_plugin(cx, Overlays::new);
     gpui_base::Root::register_plugin(cx, TooltipHost::new);
@@ -110,12 +101,9 @@ impl Overlays {
         overlays.update(cx, |overlays, cx| f(overlays, window, cx))
     }
 
-    /// Closing marks a dialog to leave rather than removing it: it stays in
-    /// the stack, inert, until its exit has played, and `render` drops it.
     fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(dialog) = self.dialogs.iter_mut().rev().find(|dialog| !dialog.closing) {
             dialog.closing = true;
-            // A leaving dialog is still rendered, so focus must not stay in it.
             if dialog.focus_handle.contains_focused(window, cx) {
                 match dialog
                     .previous_focus_handle
@@ -220,9 +208,6 @@ impl Render for Overlays {
         let compact = crate::window_seam::window_is_compact(window, cx);
         let seam = crate::window_seam::content_insets_gliding("overlay-seam", None, window, cx);
         let inset = px(crate::material::COMPACT_PAGE_INSET);
-        // Each layout places the toasts against the window, and only a
-        // change of layout moves them: a resize within one keeps them where
-        // it anchors them.
         let place = self.toast_place.scope(u64::from(compact)).in_window();
         let toasts = div()
             .absolute()
@@ -242,9 +227,6 @@ impl Render for Overlays {
         let toasts = if self.notifications.read(cx).is_empty() {
             toasts.child(self.notifications.clone()).into_any_element()
         } else {
-            // Only toasts on screen glide: an empty list moving between the
-            // layouts carries nothing a toast arriving later should start
-            // from.
             gpui::deferred(toasts.child(place.part("toasts", self.notifications.clone())))
                 .into_any_element()
         };
@@ -660,7 +642,6 @@ mod tests {
             }
         });
         draw(cx);
-        // Tab follows the rendered form's focus order, starting at the modal.
         cx.simulate_keystrokes("tab");
         cx.simulate_keystrokes(if cfg!(target_os = "macos") {
             "cmd-a"
@@ -827,8 +808,6 @@ mod tests {
         }
     }
 
-    /// A compact window shows toasts as one pill that says only the newest; a
-    /// wide one shows the corner card.
     #[gpui::test]
     fn a_compact_toast_says_only_the_newest_and_a_wide_one_is_a_card(cx: &mut TestAppContext) {
         cx.update(crate::test_client::init);
@@ -859,8 +838,6 @@ mod tests {
         assert!(cx.debug_bounds("wide-toast").is_some(), "wide corner card");
     }
 
-    /// A card that stays until closed, closed long after it came in, still
-    /// plays its exit and unmounts.
     #[gpui::test]
     fn a_card_that_stays_leaves_when_closed_later(cx: &mut TestAppContext) {
         cx.update(crate::test_client::init);

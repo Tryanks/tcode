@@ -23,9 +23,6 @@ const ROWS: Duration = Duration::from_millis(200);
 
 const CHANGE: Duration = Duration::from_millis(200);
 
-/// The thread's agents while any is not settled: a settled agent stays
-/// only on the Agents view's Settled shelf. A subagent's thread has none
-/// here: the agents it started stand over its foot.
 fn agents(rail: &RailView, cx: &App) -> Option<Agents> {
     let lead = rail.session_id.as_deref()?;
     let store = rail.workspace_store.read(cx);
@@ -52,13 +49,6 @@ pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
     )
 }
 
-/// What the card shows below its header, laid out at the rail's width: a row
-/// for each agent not settled, with its title and how long it has run, opening it on a
-/// click; under the title, its state word whenever it has a state, what of
-/// its model, effort and branch is reported, and what it is doing while it
-/// runs or its result once it has one. Agents that leave the list fold away
-/// as they stood. It is a list of its own that scrolls inside the card and
-/// lays out only the rows in view: a lead can run scores of agents.
 pub(super) fn body(
     rail: &RailView,
     _: &mut Window,

@@ -99,16 +99,10 @@ impl Theme {
         }
     }
 
-    /// The composer's fast-mode bolt when fast mode is on. Deliberately not a
-    /// theme token: one electric amber that reads on both light and dark
-    /// surfaces, so the state is recognisable regardless of the active theme.
     pub(crate) fn fast_mode_accent(&self) -> Hsla {
         gpui::rgb(0xF5A524).into()
     }
 
-    /// The effort slider's fill and label at the highest reasoning level.
-    /// Deliberately not a theme token, for the same reason as
-    /// [`Self::fast_mode_accent`].
     pub(crate) fn max_effort_accent(&self) -> Hsla {
         gpui::rgb(0x924FF7).into()
     }
@@ -117,9 +111,6 @@ impl Theme {
         &self.theme_name
     }
 
-    /// A colour the code picks by mode rather than reading from a token:
-    /// `light` in the light theme, `dark` in the dark one, and the mix the
-    /// palette has reached while the theme glides between them.
     pub(crate) fn by_mode(&self, light: Hsla, dark: Hsla) -> Hsla {
         glide::mix(light, dark, self.darkness)
     }
@@ -440,18 +431,6 @@ pub(crate) fn apply_theme(mode: crate::settings::ThemeMode, window: &mut Window,
     glide_mode(mode, window, cx);
 }
 
-/// The family the interface is drawn in. The theme asks for the system's font
-/// by GPUI's name for it. macOS, iOS and Windows have one that is always
-/// there. Elsewhere the name is the DM Sans the client carries:
-///
-/// - a browser tab's canvas reaches no system font;
-/// - on Linux gpui-fast 0.1.16 takes the name to be IBM Plex Sans, and where
-///   that is not installed the first of its fallbacks to be found is the
-///   embedded monospace Lilex;
-/// - on Android it is Roboto as read from `/system/fonts`, and a device
-///   without a family of that name has none of GPUI's fallbacks either; GPUI
-///   then draws with a font that already resolved, and panics when the
-///   interface font is the first it is asked for.
 fn interface_font(family: String) -> String {
     #[cfg(not(any(target_vendor = "apple", target_os = "windows")))]
     if family == ".SystemUIFont" {

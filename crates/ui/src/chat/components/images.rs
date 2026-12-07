@@ -131,7 +131,6 @@ pub(crate) fn tile_row(
         .into_any_element()
 }
 
-/// [`tile_row`] for a caller that holds only `&App`.
 pub(crate) fn sampled_tile_row(
     host: ImageHost,
     id: SharedString,
@@ -238,8 +237,6 @@ pub(crate) fn item_tile(
     .into_any_element()
 }
 
-/// What the image viewer opens on for the `index`th image item `entry_id`
-/// read: its original, read from `host`, with `preview` until it arrives.
 pub(crate) fn item_original(
     host: ImageHost,
     session_id: &str,

@@ -1,11 +1,6 @@
 use super::*;
 
 impl SessionsSidebar {
-    /// Store changes and local disclosures invalidate the model. Scroll and
-    /// navigation-animation frames only clone the shared snapshot; ListState
-    /// measures the visible rows, including project captions of different height.
-    /// With the `window` the list is drawn in, rows that move glide there
-    /// from where they were.
     pub(super) fn compact_model(
         &mut self,
         window: Option<&mut Window>,
@@ -371,8 +366,6 @@ impl SessionsSidebar {
                     self.compact_model
                         .as_ref()
                         .and_then(|model| model.rows.get(index))
-                        // The loading/empty model contains only padding. Anchoring to
-                        // it would open the first Index snapshot at the list's bottom.
                         .filter(|row| !matches!(row, CompactListRow::BottomInset))
                         .map(CompactListRow::key)
                 },
@@ -430,10 +423,6 @@ impl SessionsSidebar {
         model.clone()
     }
 
-    /// Compact thread list with shared layout preference. Navigation replaces
-    /// persistent row selection; desktop-only controls stay in the desktop list.
-    /// The threads waiting for a connection, each folding in as it is
-    /// asked for and away once the host has it.
     pub(super) fn pending_thread_rows(
         &self,
         window: &mut Window,
@@ -608,10 +597,6 @@ impl SessionsSidebar {
                                 gpui::canvas(
                                     cx.processor(
                                         move |this, bounds: gpui::Bounds<gpui::Pixels>, window, cx| {
-                                            // The list lays out only the rows in view, so an off-screen
-                                            // row cannot ask to be revealed, and `ListOffset` has no
-                                            // lead above its item. Measure the rows that make a third
-                                            // of this frame's height before the list prepaints.
                                             let mut remaining = bounds.size.height / 3.;
                                             let mut first = index;
                                             while first > 0 && remaining > px(0.) {

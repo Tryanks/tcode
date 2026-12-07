@@ -1,29 +1,7 @@
-//! Machine groups: machines that admit the devices any member admits, so a
-//! device paired with one member reaches all of them.
-//!
-//! Every member is equal; there is no coordinator and no group key. Each
-//! machine keeps the shared [`GroupState`] in `traverse.json` beside its own
-//! allow list, which stays the only admission check. Members exchange the
-//! whole state over `tcode/group/1` and merge it entry by entry: the higher
-//! `(counter, removed, by)` wins, so at an equal counter a removal beats an
-//! admission, and a removed device returns only through a new pairing, which
-//! writes the next counter.
-//!
-//! A machine's label, what the whole group calls it, is merged apart from
-//! its entry: any member may set it for any machine, and the higher
-//! `(counter, by)` of the label wins, so a state that carries no label (an
-//! older build's) never takes one away.
-//!
-//! Inside a group there is one way in: a member's one-time invitation, which
-//! then names the group. A device pairing with it joins the group, and so
-//! does a machine presenting it over `tcode/group/1`. Every full-access
-//! device of a member is a member; only space members stay on their machine.
 use serde::{Deserialize, Serialize};
 use tcode_client::pairing::{MAX_ADDRS, MAX_TRAVERSE, valid_host_id};
 
 pub const ALPN_GROUP: &[u8] = b"tcode/group/1";
-/// Bound on one `tcode/group/1` line, read before the dialer is known to be
-/// a member.
 pub const MAX_GROUP_LINE: usize = 512 * 1024;
 pub const MAX_ROSTER_LINE: usize = 64 * 1024;
 
@@ -132,9 +110,6 @@ pub struct GroupState {
     pub devices: Vec<GroupDevice>,
 }
 
-/// A device admission this machine declined while **Accept new devices**
-/// was off. It stays declined until the user admits it here or a newer
-/// pairing elsewhere writes a later counter.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Declined {
     pub id: String,
@@ -195,13 +170,11 @@ pub struct JoiningDevice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum GroupLine {
-    /// Present the secret of a member's invitation to join as a machine.
     Join {
         group: String,
         secret: String,
         machine: JoiningMachine,
     },
-    /// The dialer's state, answered with the accepter's state after merging.
     Sync {
         state: GroupState,
     },
@@ -444,9 +417,6 @@ mod tests {
         GroupState::new("AAAAAAAAAAAAAAAAAAAAAA".into(), "Home".into())
     }
 
-    /// Two machines change the same device without hearing of each other:
-    /// one admits it again, the other removes it. Whichever order the states
-    /// meet in, both end with the removal, and a later pairing still wins.
     #[test]
     fn concurrent_changes_converge_on_the_removal_and_a_later_pairing_wins() {
         let mut origin = state();
@@ -483,9 +453,6 @@ mod tests {
         state
     }
 
-    /// Two members label the same machine without hearing of each other:
-    /// whichever order the states meet in, both keep the same label, and a
-    /// clearing written after it outranks it everywhere.
     #[test]
     fn concurrent_labels_converge_and_a_later_clearing_wins() {
         let origin = with_machines();

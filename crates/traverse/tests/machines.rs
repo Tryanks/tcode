@@ -1,7 +1,3 @@
-//! The machines of a group over real loopback endpoints, each with its own
-//! host as the desktop and headless binaries compose it: what one machine
-//! asks another, who may ask, what the switches let through, and what the
-//! group's devices may do while a machine lets them only view it.
 #[path = "common/host.rs"]
 mod real_host;
 
@@ -122,8 +118,6 @@ impl Machine {
         }
     }
 
-    /// Waits until `check` holds, which this machine says through its
-    /// hosting state as it changes.
     fn eventually(&self, what: &str, check: impl Fn(&HostingState) -> bool) {
         let changes = self.host().hosting_events();
         while !check(&self.state()) {
@@ -143,8 +137,6 @@ impl Drop for Machine {
     }
 }
 
-/// `b` joins the group `a` starts, as Settings → Remote does after a typed
-/// address.
 fn join(a: &Machine, b: &Machine) {
     a.group(GroupAction::Create {
         name: "Home".into(),
@@ -486,10 +478,6 @@ fn command_accepted(transport: &Transport, id: u64) -> bool {
     ack["content"]["result"].get("Ok").is_some()
 }
 
-/// The device connected while the machine let the group's devices operate
-/// it is closed when they may only view it, and comes back reading what it
-/// read before and changing nothing; once the machine admits none of them,
-/// its hello is refused for that reason.
 #[test]
 fn a_device_connected_before_view_only_comes_back_unable_to_change_anything() {
     let dir = TestDir::new("view");

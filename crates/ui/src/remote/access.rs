@@ -21,7 +21,6 @@ use crate::widgets::button::{Button, ButtonVariants as _};
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
@@ -203,9 +202,6 @@ impl AccessSection {
                 .find(|space| space.id == space_id)
                 .map(|space| space.name.clone())
         };
-        // In a group every full-access device is a member, so removing one
-        // removes it from every machine of the group. A browser is listed
-        // under a UUID and never is one.
         let group = model.group().map(|group| group.name.clone());
         let rows = if devices.is_empty() {
             vec![(SharedString::from("devices-empty"), None)]

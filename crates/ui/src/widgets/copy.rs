@@ -1,7 +1,3 @@
-//! The copy affordance every surface shares: a ghost icon button that shows a
-//! check for two seconds after it fired, and the per-entity record of which
-//! button that was.
-
 use std::time::Duration;
 
 use gpui::{App, ClickEvent, Context, SharedString, Styled as _, Task, Window};
@@ -51,8 +47,6 @@ pub(crate) fn copy_button(
     .on_click(on_copy)
 }
 
-/// Which copy button of an entity is showing its confirmation, by the key the
-/// button was built with; it clears itself two seconds after the copy.
 #[derive(Default)]
 pub(crate) struct CopiedMark {
     key: Option<String>,

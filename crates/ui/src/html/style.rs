@@ -1,6 +1,3 @@
-//! Computed CSS styles, UA defaults, theme CSS custom properties, and
-//! translation into GPUI [`StyleRefinement`].
-
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -110,19 +107,14 @@ pub(crate) enum VerticalAlign {
     Raised(f32),
 }
 
-/// A gradient of more stops than GPUI's two, along one axis of its box.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StopGradient {
     pub(crate) horizontal: bool,
-    /// Each stop's colour and where along the axis it is, from 0 to 1 and
-    /// never before the stop it follows.
     pub(crate) stops: Vec<(Hsla, f32)>,
 }
 
-/// How a box's four borders are drawn by GPUI, which draws one colour.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct BorderPlan {
-    /// The colour of the borders GPUI draws.
     pub(crate) color: Option<Hsla>,
     pub(crate) padded: [f32; 4],
     pub(crate) strips: Vec<(usize, f32, Hsla)>,
@@ -208,7 +200,6 @@ pub(crate) struct ComputedStyle {
     pub(crate) grid_rows: Option<u16>,
     pub(crate) grid_location: Option<GridLocation>,
 
-    // Visuals & Overflow
     pub(crate) background: Option<Fill>,
     pub(crate) background_hsla: Option<Hsla>,
     pub(crate) box_shadows: Vec<BoxShadow>,
@@ -400,10 +391,6 @@ impl ComputedStyle {
         }
     }
 
-    /// True when this inline element draws a box its line's text cannot
-    /// wrap inside: a border, room to its sides, a size, a shadow, or a
-    /// background that is no one colour. A background of one colour and
-    /// room above and below are drawn behind the text line by line.
     pub(crate) fn has_inline_box(&self) -> bool {
         let wide = |padding: Option<DefiniteLength>| {
             padding.is_some_and(|padding| padding != DefiniteLength::from(px(0.0)))
@@ -445,7 +432,6 @@ impl ComputedStyle {
         padding + border
     }
 
-    /// Apply this computed style onto a GPUI `StyleRefinement`.
     pub(crate) fn apply_to(&self, style: &mut StyleRefinement, viewport_width: f32) {
         self.apply_flow_to(style, viewport_width);
         self.apply_box_to(style);
@@ -556,9 +542,6 @@ impl ComputedStyle {
             style.inset.left = self.left;
         }
 
-        // GPUI sizes the border box; CSS sizes the content box unless told
-        // otherwise, so a length in pixels grows by the padding and border
-        // around it. A percentage is left as it is.
         let (chrome_x, chrome_y) = if self.border_box {
             (0.0, 0.0)
         } else {
@@ -709,8 +692,6 @@ impl ComputedStyle {
         if !self.box_shadows.is_empty() {
             style.box_shadow = Some(self.box_shadows.clone());
         }
-        // A box that scrolls is given a scroll area by the renderer; the
-        // style only clips it.
         let clip = |overflow| match overflow {
             Overflow::Scroll => Overflow::Hidden,
             other => other,
@@ -788,10 +769,6 @@ impl ComputedStyle {
         )
     }
 
-    /// GPUI draws a box's borders in one colour. The colour most of the
-    /// borders have is the box's; a transparent border keeps its room and is
-    /// not drawn, and on a box of square corners a border of another colour
-    /// is drawn as a strip.
     pub(crate) fn border_plan(&self) -> BorderPlan {
         let width = |length: Option<AbsoluteLength>| match length {
             Some(AbsoluteLength::Pixels(pixels)) => f32::from(pixels),
@@ -967,7 +944,6 @@ impl Cascade<'_> {
             .as_deref()
             .map(parse_declarations)
             .unwrap_or_default();
-        // Order: normal matched -> normal inline -> !important matched -> !important inline
         let ordered: Vec<&Declaration> = (matched.iter().copied().filter(|d| !d.important))
             .chain(inline.iter().filter(|d| !d.important))
             .chain(matched.iter().copied().filter(|d| d.important))
@@ -980,7 +956,6 @@ impl Cascade<'_> {
         style
     }
 
-    /// Resolve `::before` or `::after` pseudo-element style if `content` is specified.
     pub(crate) fn pseudo(
         &mut self,
         node_id: NodeId,
@@ -1000,9 +975,6 @@ impl Cascade<'_> {
         Some(style)
     }
 
-    /// Custom properties first, so `var()` works whatever the order; then
-    /// `color` and `font-size`, which `currentColor` and `em` in the rest
-    /// resolve against.
     fn apply(&mut self, style: &mut ComputedStyle, ordered: &[&Declaration], parent_em: f32) {
         let declared: Vec<(&str, &str)> = ordered
             .iter()
@@ -1597,7 +1569,6 @@ fn apply_declaration(
                 style.background_hsla = Some(resolved);
                 style.background = Some(Fill::Color(resolved.into()));
             } else {
-                // Shorthand like `#fff url(...) no-repeat` — pick first valid color token.
                 for tok in val.split_whitespace() {
                     if let Some(c) = parse_color_for_mode(tok, dark) {
                         let resolved = c.resolve(style.color);
@@ -1620,7 +1591,6 @@ fn apply_declaration(
             }
         }
 
-        // Overflow
         "overflow" => {
             let parts: Vec<&str> = val.split_whitespace().collect();
             if let Some(first) = parts.first().and_then(|s| parse_overflow(s)) {
@@ -2317,7 +2287,6 @@ fn parse_grid_columns(val: &str, em: f32, clamped: &mut bool) -> Option<GridColu
         }
         tracks.push(parse_single_track(tok, em));
     }
-    // Collapse uniform `fr` tracks directly into GPUI native Grid.
     let all_equal_fr = tracks
         .first()
         .and_then(|t| match t {
@@ -2422,9 +2391,6 @@ fn parse_grid_line_range(val: &str, clamped: &mut bool) -> Option<Range<GridPlac
     }
 }
 
-/// A `linear-gradient()` as GPUI draws one, from its first stop to its
-/// last, and its stops where it has more than those two and runs along an
-/// axis of its box, which is then drawn stop by stop.
 fn parse_linear_gradient(
     val: &str,
     current: Hsla,
@@ -2493,8 +2459,6 @@ fn parse_linear_gradient(
     if stops.len() == 2 || (angle - quarter * 90.0).abs() > 0.5 {
         return Some((background, None));
     }
-    // A stop with no place stands evenly between those placed around it,
-    // and no stop stands before the one it follows.
     let count = stops.len();
     stops[0].1.get_or_insert(0.0);
     stops[count - 1].1.get_or_insert(1.0);

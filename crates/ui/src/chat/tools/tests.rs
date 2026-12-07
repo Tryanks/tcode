@@ -270,8 +270,6 @@ pub(in crate::chat) fn read(
     }
 }
 
-/// A call no family claims reads as its server and tool and the value that
-/// names it — a Codex connector's as much as a Claude Code MCP call's.
 #[gpui::test]
 fn a_call_no_family_claims_names_its_server_tool_and_argument(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
@@ -308,9 +306,6 @@ fn a_call_no_family_claims_names_its_server_tool_and_argument(cx: &mut TestAppCo
     assert!(shows(cx, &format!("tool-text-{connector}-output")));
     click(cx, &format!("activity-row-{connector}"));
 
-    // Open, the input reads as keys and values; the 13 rows stay folded
-    // until asked for, and the output is printed as indented JSON, too long
-    // to show whole.
     click(cx, &format!("activity-row-{mcp}"));
     for key in ["batch_number", "mode", "rows", "table_index"] {
         assert!(shows(cx, &format!("tool-input-{mcp}-{key}")), "{key}");
@@ -323,9 +318,6 @@ fn a_call_no_family_claims_names_its_server_tool_and_argument(cx: &mut TestAppCo
     thread.shutdown(cx);
 }
 
-/// A command reads as the command it ran and how it exited: a failure by
-/// its exit code alone, with no line of what it printed under it while
-/// shut, a declined one as asked for and declined, never run.
 #[gpui::test]
 fn a_command_reads_as_what_it_ran_and_how_it_exited(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
@@ -407,10 +399,6 @@ impl StoredThread {
     }
 }
 
-/// An edit reads as a window per file: what happened to it, its path and
-/// the lines it added and removed, opening on its diff. A diff keeps its
-/// line numbers; one whose hunks say no lines numbers none. A failed edit
-/// says why in its harness's words.
 #[gpui::test]
 fn an_edit_reads_as_its_files_and_opens_on_each_diff(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
@@ -515,10 +503,6 @@ fn an_edit_reads_as_its_files_and_opens_on_each_diff(cx: &mut TestAppContext) {
     thread.shutdown(cx);
 }
 
-/// A read reads as the file and the lines read, numbered from the line its
-/// harness said the read began at; a failure by the harness's own words; an
-/// image read as viewed, its image a tile above the row, whether it came as a
-/// read call or as the image Codex was shown.
 #[gpui::test]
 fn a_read_reads_as_its_file_and_lines(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
@@ -594,13 +578,6 @@ fn a_read_reads_as_its_file_and_lines(cx: &mut TestAppContext) {
     thread.shutdown(cx);
 }
 
-/// A search reads as the pattern, where it looked and how much it found,
-/// and opens on what it found: matches by file and line, paths, a
-/// listing's names, each opening its file. The one recorded search is a
-/// Claude Grep its harness refused; no recorded thread holds a search that
-/// returned results, so the others are calls in the shapes OpenCode's glob
-/// and grep and pi's grep and ls return, with what their adapters read out
-/// of them.
 #[gpui::test]
 fn a_search_reads_as_its_pattern_and_opens_on_what_it_found(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
@@ -666,7 +643,6 @@ fn a_search_reads_as_its_pattern_and_opens_on_what_it_found(cx: &mut TestAppCont
         ));
     }
     click(cx, "activity-row-shape-opencode-grep");
-    // Twenty matches show their first twelve until asked for the rest.
     click(cx, "activity-row-shape-pi-grep");
     assert!(shows(cx, "tool-result-shape-pi-grep-11"));
     assert!(!shows(cx, "tool-result-shape-pi-grep-12"));
@@ -675,10 +651,6 @@ fn a_search_reads_as_its_pattern_and_opens_on_what_it_found(cx: &mut TestAppCont
     thread.shutdown(cx);
 }
 
-/// A fetch reads as its URL and opens on the prompt it was asked with and
-/// what came back; a web search as its query and the links it found, each
-/// opening its page, with the harness's whole answer a click away; a
-/// search item with no query says only that it searched.
 #[gpui::test]
 fn a_web_call_reads_as_its_url_or_query(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
@@ -781,10 +753,6 @@ fn a_subagent_stands_as_a_card_of_its_task_and_agent(cx: &mut TestAppContext) {
     thread.shutdown(cx);
 }
 
-/// A running agent says so; a failed one stands as a card of the stopped
-/// kind, told by the first line of what it reported. The running row is
-/// the recorded Codex update; no failed agent is recorded, so that one
-/// takes the shape the adapters give a failure: the error as the summary.
 #[gpui::test]
 fn a_subagent_card_tells_a_running_and_a_failed_agent(cx: &mut TestAppContext) {
     use crate::chat::timeline::thread_card::Standing;
@@ -819,11 +787,6 @@ fn a_subagent_card_tells_a_running_and_a_failed_agent(cx: &mut TestAppContext) {
     thread.shutdown(cx);
 }
 
-/// A call the turn waits on keeps its spinner; one that returned while the
-/// work it started goes on — an agent or a command launched in the
-/// background, as Claude Code reports them — says so until that work ends,
-/// when it reads as done: a command in its verb's place, an agent on its
-/// card.
 #[gpui::test]
 fn a_call_whose_work_goes_on_in_the_background_says_so_until_it_ends(cx: &mut TestAppContext) {
     use crate::chat::timeline::thread_card::Standing;
@@ -973,7 +936,6 @@ fn copied_output(id: &str, cx: &mut VisualTestContext) -> String {
         .unwrap_or_default()
 }
 
-/// Steps the host until the window drawn at rest shows `what`.
 fn step_until(
     thread: &mut StoredThread,
     what: &str,
@@ -1095,10 +1057,6 @@ fn titled(title: &str, error: Option<&str>) -> Read {
     }
 }
 
-/// A computer-use script reads as the title the model gave it, verbatim in
-/// the user's language, never as its code; a failure by the server's own
-/// line. Opened, it shows the screenshot it got back, what it printed,
-/// and its code a click away.
 #[gpui::test]
 fn a_computer_use_script_reads_as_its_title_and_shows_what_it_got_back(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
@@ -1247,8 +1205,6 @@ fn a_desktop_call_reads_as_the_window_it_saw_and_the_steps_it_took(cx: &mut Test
     assert!(shows(cx, &format!("tool-tree-{act}-0")));
     assert!(!shows(cx, &format!("tool-tree-{act}-1")));
     click(cx, &format!("activity-row-{act}"));
-    // A read shows the page it read; the facts the server put before it
-    // (where to continue) stay one click away.
     let read_text = "toolu_010000000000000000000050";
     click(cx, &format!("activity-row-{read_text}"));
     assert!(shows(cx, &format!("tool-text-{read_text}-page")));
@@ -1339,12 +1295,6 @@ fn a_preview_call_reads_as_what_it_did_to_the_page(cx: &mut TestAppContext) {
     thread.shutdown(cx);
 }
 
-/// Consecutive computer calls, with the thoughts between them, are one
-/// window, "Used computer · N actions", telling the latest step and keeping
-/// the latest screenshot in view; a command between two runs keeps them
-/// apart, and a thought after the last call stays out. Opened, it holds
-/// each call's own window under the id it has alone, so a window keeps its
-/// identity as its run grows.
 #[gpui::test]
 fn consecutive_computer_calls_share_one_window_with_the_latest_screenshot(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
@@ -1507,12 +1457,6 @@ fn a_started_thread_stands_as_a_card(cx: &mut TestAppContext) {
     thread.shutdown(cx);
 }
 
-/// The harness's calls about the session read as what they did: the tools
-/// a search loaded, the skill launched, a question asked and the answer it
-/// got, the reviewer's verdict with its
-/// risk and, when it denied, its rationale. Codex's wait and generated image
-/// read as such, and the image it viewed and the one it generated show as
-/// their images.
 #[gpui::test]
 fn a_harness_call_reads_as_what_it_did_to_the_session(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();

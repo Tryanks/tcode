@@ -130,9 +130,6 @@ impl ExecutionState {
     }
 }
 
-/// Registered executions include starts still preparing asynchronously and title tasks.
-/// Settings updates and channel submissions hold the same lock, so a checked input
-/// cannot cross a settings change before it enters the adapter's command channel.
 #[derive(Default)]
 pub(super) struct ProviderExecutions {
     executions: Vec<Weak<Mutex<ExecutionState>>>,

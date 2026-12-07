@@ -84,7 +84,6 @@ impl PreviewEndpoint {
         }
     }
 
-    /// Called after the main connection has authenticated the machine again.
     pub fn update(&self, host: &PairedHost) -> Result<(), String> {
         let mut current = self.current.lock().unwrap();
         if host.host_id != current.host.host_id {
@@ -93,8 +92,6 @@ impl PreviewEndpoint {
         if current.host == *host {
             return Ok(());
         }
-        // Closing a channel wakes every receiver; sending one message would
-        // retire only one of several browser connections sharing this entry.
         current.retired.close();
         *current = PreviewConnection::new(host, current.tunnels.clone());
         Ok(())
@@ -119,9 +116,6 @@ impl Drop for Task {
     }
 }
 
-/// Accept on `listener` until dropped, running `serve` for each connection
-/// against the endpoint's connection at accept time and until that
-/// connection is retired.
 fn accept_loop<F, Fut>(listener: TcpListener, host: PreviewEndpoint, serve: F) -> Task
 where
     F: Fn(TcpStream, PreviewConnection) -> Fut + Send + 'static,
@@ -187,8 +181,6 @@ impl PreviewRoutes {
         result
     }
 
-    /// Native reentry/history can already contain a mapped URL. Only this
-    /// entry point recognizes viewing endpoints before resolving a new target.
     pub fn navigation(&mut self, actual: &str) -> Result<String, String> {
         if self.route_for_actual(actual).is_some() {
             *self.error.lock().unwrap() = None;
@@ -214,8 +206,6 @@ impl PreviewRoutes {
         url.into()
     }
 
-    /// No allocation: external browsers may use only a live route. Its URL
-    /// stops working when this browser slot is closed.
     pub fn external_url(&self, logical: &str) -> Option<String> {
         let mut url = Url::parse(logical).ok()?;
         if !loopback(&url) {
@@ -331,8 +321,6 @@ fn bind_loopback(url: &Url) -> io::Result<Vec<std::net::TcpListener>> {
             0,
         ))?]);
     }
-    // WebKit may resolve localhost to either family. Reserve both at one
-    // kernel-selected port; retry only a collision on the second reservation.
     for _ in 0..8 {
         let v4 = std::net::TcpListener::bind("127.0.0.1:0")?;
         match std::net::TcpListener::bind(("::1", v4.local_addr()?.port())) {
@@ -347,10 +335,6 @@ fn bind_loopback(url: &Url) -> io::Result<Vec<std::net::TcpListener>> {
     ))
 }
 
-/// Carry one mapped browser connection to `destination` (`host:port`, the
-/// host possibly bracketed) over a tunnel. Bytes are copied verbatim in both
-/// directions with half-close preserved; once the tunnel is open, browser
-/// cancellation and peer shutdown are WebKit's to report, not a route error.
 async fn forward(
     socket: TcpStream,
     connection: &PreviewConnection,
@@ -369,9 +353,6 @@ fn split_authority(authority: &str) -> Option<(&str, u16)> {
     Some((host.trim_matches(['[', ']']), port.parse().ok()?))
 }
 
-/// Copy bytes both ways until both directions have ended. The browser's
-/// write shutdown finishes the tunnel; the tunnel's end shuts down the
-/// browser socket's write half.
 async fn pipe<R, W>(mut browser_read: R, mut browser_write: W, tunnel: Tunnel) -> io::Result<()>
 where
     R: AsyncRead + Unpin,
@@ -415,7 +396,6 @@ where
     Ok(())
 }
 
-/// Copy a tunnel's read half into a runtime socket until the tunnel ends.
 async fn copy_from_tunnel<R, W>(reader: &mut R, writer: &mut W) -> io::Result<()>
 where
     R: futures_lite::AsyncRead + Unpin,
@@ -431,11 +411,6 @@ where
     }
 }
 
-/// Attachment-owned loopback HTTP proxy for browser engines that need an
-/// OS proxy address. `CONNECT host:port` and absolute-form requests each
-/// open one tunnel to `host:port`; HTTPS stays an opaque byte stream. One
-/// request per connection: pipelined bytes never reach the machine.
-/// Dropping the proxy cancels its listener and all accepted connections.
 pub struct NativeProxy {
     origin: String,
     _listener: Task,
@@ -591,16 +566,10 @@ async fn proxy(browser: TcpStream, connection: &PreviewConnection) -> io::Result
     tokio::select! {
         result = async {
             upload(&mut browser_read, &mut write, length.unwrap_or(0), chunked.is_some()).await?;
-            // One request per connection: whatever the browser pipelines
-            // after the body is never forwarded.
             std::future::pending::<io::Result<()>>().await
         } => result?,
         result = copy_from_tunnel(&mut read, &mut browser_write) => result?,
     }
-    // Finish with FIN, not RST: dropping the socket while pipelined bytes
-    // sit unread resets the connection, and Windows discards the
-    // already-sent response on reset. Discard what the browser sent until
-    // it closes.
     browser_write.shutdown().await?;
     let _ = tokio::time::timeout(Duration::from_secs(1), async {
         let mut sink = [0; 1024];
@@ -611,8 +580,6 @@ async fn proxy(browser: TcpStream, connection: &PreviewConnection) -> io::Result
     Ok(())
 }
 
-/// The request head as the origin sees it: origin-form target, its own
-/// `Host`, one request per connection, and no proxy hop-by-hop headers.
 fn origin_form(request: &Request, target: &Url, upgrade: bool) -> String {
     let path = &target[url::Position::BeforePath..url::Position::AfterQuery];
     let authority = format!(
@@ -642,8 +609,6 @@ fn origin_form(request: &Request, target: &Url, upgrade: bool) -> String {
     head
 }
 
-/// Forward exactly the declared body: `length` bytes, or chunks re-framed
-/// so trailers and anything after the last chunk stay behind.
 async fn upload<R, W>(reader: &mut R, writer: &mut W, length: u64, chunked: bool) -> io::Result<()>
 where
     R: AsyncBufRead + Unpin,

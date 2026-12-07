@@ -175,7 +175,6 @@ pub fn resolve_models(
             capabilities: Vec::new(),
         });
     }
-    // Favorites float to the top; everything else keeps its catalog order.
     rows.sort_by_key(|row| !row.favorite);
     rows
 }

@@ -1,7 +1,3 @@
-//! The diff list both diff views draw: file headers, gaps, unified and split code rows and
-//! the line selection. A view supplies its files and the parts that differ through
-//! [`DiffListHost`]; the rows themselves are drawn here only.
-
 use crate::widgets::TooltipTrigger as _;
 use std::ops::Range;
 use std::path::Path;
@@ -158,10 +154,6 @@ impl DiffList {
         self.relayout();
     }
 
-    /// Lays the files out again after the reader changed what they show (a
-    /// file collapsed or expanded, a gap expanded) or more files came: rows
-    /// that came in where the reader looks open their room, and rows that
-    /// went while in view fold away, on the next frame.
     pub(crate) fn relayout(&mut self) {
         let items = build_list_items_with(&self.files, &self.layouts);
         self.width_candidates = width_candidates(&self.files);
@@ -408,7 +400,6 @@ impl DiffList {
         self.drag_scroll.stop();
     }
 
-    /// The selected rows' text, without diff markers, in file order.
     pub(crate) fn selected_lines(&self) -> String {
         let Some(selection) = &self.selection else {
             return String::new();
@@ -510,9 +501,6 @@ pub(crate) trait DiffListHost: Sized + 'static {
     }
 }
 
-/// The row under the last selected line that starts a comment on the selection; the Diff tab's
-/// comment for the agent and Files' review comment are both started from it. `disabled` names
-/// why it cannot be started now.
 pub(crate) fn selection_row(
     id: &'static str,
     label: gpui::SharedString,
@@ -596,9 +584,6 @@ fn render_layout<H: DiffListHost>(
     let shown = (horizontal.bounds().size.width, horizontal.offset().x);
     let entity = cx.entity();
     let drag_host = entity.clone();
-    // Base's VirtualList requires known item sizes; wrapping and review annotations
-    // have dynamic heights, as in GPUI Kit's diff, so GPUI's measured list owns them.
-    // A resize of the viewport puts every row at its new height at once.
     let scope = u64::from(f32::from(shown.0).to_bits());
     let mut rows = list(list_state.clone(), move |index, window, cx| {
         entity.update(cx, |host, cx| {
@@ -613,10 +598,6 @@ fn render_layout<H: DiffListHost>(
     } else {
         rows = rows.min_w(content_width);
     }
-    // Do not let this horizontal overflow container translate ordinary
-    // vertical wheel input into horizontal movement. The event can then
-    // bubble to the List's vertical scroll handler; explicit horizontal
-    // wheel/trackpad deltas (or Shift-wheel) still scroll this viewport.
     let viewport = div()
         .id(id)
         .text_size(cx.theme().tokens.typography.mono_md.size)
@@ -658,10 +639,6 @@ fn render_layout<H: DiffListHost>(
     crate::scroll::report_room(&diff.horizontal, viewport).into_any_element()
 }
 
-/// A drag from a line number selects down to the line level with the pointer
-/// wherever it is, scrolls the list while held past its top or bottom, inside
-/// the window or not, and ends wherever the button comes up. An element's own
-/// listeners would hear the pointer only while it is over that element.
 fn listen_for_line_drag<H: DiffListHost>(host: Entity<H>, split: bool, window: &mut Window) {
     let dragging = move |host: &Entity<H>, cx: &App| {
         host.read(cx)
@@ -813,7 +790,6 @@ pub(crate) fn reconcile_rows<T: PartialEq>(state: &ListState, old: &[T], new: &[
     if prefix == old.len() && prefix == new.len() {
         state.remeasure_items(0..new.len());
     } else {
-        // Splicing only the changed interval retains measured rows and their exact scroll offset.
         state.splice(prefix..old.len() - suffix, new.len() - prefix - suffix);
     }
 }
@@ -981,9 +957,6 @@ fn render_row<H: DiffListHost>(
             if extras.is_empty() {
                 return (rendered, false);
             }
-            // What is under a line changes height on its own (an editor in
-            // place of a button, a card's text): measured apart from the
-            // list, only while there is something there, it glides.
             let extras = v_flex().w_full().children(extras);
             let extras = match glide {
                 Some((key, scope)) => {
@@ -1308,8 +1281,6 @@ fn render_gap<H: DiffListHost>(
         .into_any_element()
 }
 
-/// A notice is prose, not code: it wraps inside the panel instead of running off the right
-/// edge with the sentence cut in half.
 pub(crate) fn render_notice(message: impl Into<gpui::SharedString>, cx: &App) -> gpui::Div {
     material::notice(cx.theme().warning, cx)
         .items_start()

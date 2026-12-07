@@ -72,7 +72,6 @@ fn label_color(hex: Option<&str>, cx: &App) -> gpui::Hsla {
         .unwrap_or(cx.theme().muted_foreground)
 }
 
-/// A label's colour swatch; no token sizes a swatch.
 fn dot(color: gpui::Hsla) -> impl IntoElement {
     div().flex_none().size(px(10.)).rounded_full().bg(color)
 }
@@ -103,8 +102,6 @@ impl MetaChip {
     fn render(&self, muted: gpui::Hsla, cx: &App) -> AnyElement {
         match self {
             Self::Caption { icon, title } => h_flex()
-                // The caption column is as wide as the longer of the two captions; no
-                // token names a label column.
                 .min_w(px(72.))
                 .gap_1()
                 .items_center()
@@ -177,7 +174,6 @@ impl PullRequestView {
         self.writes_mut()?.picker.as_mut()
     }
 
-    /// Opens a picker; its candidates are read now, never before.
     fn open_picker(&mut self, kind: PickerKind, window: &mut Window, cx: &mut Context<Self>) {
         let filter = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::tr!(match kind {
@@ -409,10 +405,6 @@ impl PullRequestView {
                 )
             })
             .collect();
-        // One wrapping row: its caption, then its chips or the word for none, then its edit
-        // trigger. A chip that comes or goes widens in or narrows away, carrying the gap before
-        // it, and the word for none gives way to the first chip as it arrives; the row starts a
-        // gap early so each line's first part sits at its start.
         let row = |selector: &'static str,
                    icon: IconName,
                    title: &'static str,
@@ -480,7 +472,6 @@ impl PullRequestView {
                     reviewers,
                     reviewers_edit,
                 ))
-                // A host without labels may still report some, which show read-only.
                 .when(labelled || !conversation.labels.is_empty(), |block| {
                     block.child(row(
                         "pr-meta-labels",

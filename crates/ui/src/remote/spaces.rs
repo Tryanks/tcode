@@ -36,7 +36,6 @@ use super::RemoteController;
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
@@ -83,8 +82,6 @@ pub(crate) struct Spaces {
     host: SpacesHost,
     state: Option<HostingState>,
     read_at: Instant,
-    /// Bumped by every change made here, so a read that was in flight across
-    /// it cannot put back what the change replaced.
     generation: u64,
     refreshing: bool,
     #[cfg(feature = "remote-hosting")]
@@ -189,8 +186,6 @@ impl Spaces {
             .unwrap_or_default()
     }
 
-    /// Whether the machine accepts new devices at all; a space's link works
-    /// only while it does.
     pub(crate) fn accepting(&self) -> bool {
         self.state.as_ref().is_some_and(|state| state.enabled)
     }
@@ -314,8 +309,6 @@ impl Spaces {
     }
 
     fn set_state(&mut self, state: Option<HostingState>, cx: &mut Context<Self>) {
-        // The invitation's countdown changes every read and is kept from
-        // `read_at`; only what the views show is worth a repaint.
         let shown = |state: &Option<HostingState>| {
             state.as_ref().map(|state| {
                 (
@@ -335,8 +328,6 @@ impl Spaces {
         }
     }
 
-    /// Run `actions` in order, stopping at the first that fails, and answer
-    /// with the machine's state after the last.
     pub(crate) fn act(
         &mut self,
         actions: Vec<SpaceAction>,
@@ -506,8 +497,6 @@ impl Spaces {
         )
     }
 
-    /// Remove a member, and with `regenerate` retire the link it joined by,
-    /// so it cannot simply join again.
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn remove_member(
         &mut self,
@@ -544,7 +533,6 @@ fn local_hosting(action: HostingAction, cx: &App) -> Result<HostingState, String
 struct Registry {
     #[cfg(feature = "remote-hosting")]
     local: Option<Entity<Spaces>>,
-    /// Managers live only while their attachment has a known Full scope.
     remote: HashMap<EntityId, (Entity<Spaces>, Subscription)>,
 }
 
@@ -665,7 +653,6 @@ pub(crate) fn share_items(
             false,
         );
     }
-    // Before the machine's first answer its spaces are unknown, not none.
     if target.spaces.read(cx).state.is_none() {
         menu = menu.menu_with_enable(
             crate::tr!("spaces.share.loading").into_owned(),
@@ -723,8 +710,6 @@ pub(crate) fn shared_badge(project_id: &str, names: &[String], cx: &App) -> AnyE
 
 type Created = Rc<dyn Fn(&SpaceInfo, &mut Window, &mut App)>;
 
-/// Name a new space. With `share`, the project is added once the space
-/// exists. The disclosure is part of the decision, so it is never optional.
 pub(crate) fn open_create(
     spaces: Entity<Spaces>,
     share: Option<String>,
@@ -822,9 +807,6 @@ pub(crate) fn new_space_and_share(
     );
 }
 
-/// The link of a space just made for `project_name`, ready to send. It is
-/// read from the machine on every paint, so a link that only becomes
-/// reachable a moment later still arrives.
 fn open_shared(
     spaces: Entity<Spaces>,
     space_id: String,
@@ -877,7 +859,6 @@ fn copy_link(link: String, window: &mut Window, cx: &mut App) {
     );
 }
 
-/// Why a space has no link to show, or `None` when it has one.
 fn link_unavailable(space: &SpaceInfo, refusing: Option<&str>) -> Option<SharedString> {
     if space.link.is_some() {
         return None;
@@ -899,11 +880,6 @@ fn link_unavailable(space: &SpaceInfo, refusing: Option<&str>) -> Option<SharedS
 
 type Regenerate = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// A space's link: its QR beside `description`, with Copy where `copy` and
-/// Regenerate where `regenerate` is given — or, without a link, why not,
-/// with Regenerate when that is what brings it back. Losing or regaining the
-/// link folds one into the other. `reflow` places the QR beside or under
-/// the text.
 #[allow(clippy::too_many_arguments)]
 fn link_block(
     space: &SpaceInfo,
@@ -966,8 +942,6 @@ fn link_block(
                 .child(
                     div()
                         .flex_1()
-                        // The narrowest the reason gets before the button
-                        // wraps under it: a layout breakpoint.
                         .min_w(px(160.))
                         .text_secondary(compact, cx)
                         .text_color(color)
@@ -1230,8 +1204,6 @@ mod section {
             #[derive(Clone)]
             enum Row {
                 Space(SpaceInfo),
-                /// Before the machine's first answer its spaces are unknown,
-                /// not none.
                 Loading,
                 New,
             }
@@ -1368,8 +1340,6 @@ mod section {
             let mut agent_rows: Vec<AnyElement> = Vec::new();
             match &policy.agents {
                 AgentScope::Every => {
-                    // A space from before policies keeps every agent until
-                    // its owner chooses; choosing starts from all of today's.
                     let chosen = SpacePolicy {
                         agents: AgentScope::Only(
                             agents
@@ -1813,7 +1783,6 @@ mod section {
                 } else {
                     cx.theme().foreground
                 };
-                // Each chip carries the gap before it, so the gap goes with it.
                 div()
                     .pr_2()
                     .pb_2()
@@ -2332,7 +2301,6 @@ mod section {
     pub(crate) fn member_badge(name: &str, cx: &App) -> AnyElement {
         h_flex()
             .flex_none()
-            // The longest a space name runs in a device row before it truncates.
             .max_w(px(160.))
             .gap(cx.theme().tokens.spacing.xs)
             .px(cx.theme().tokens.spacing.sm)
@@ -2577,9 +2545,6 @@ mod tests {
         draw(cx);
     }
 
-    /// The machine's events carry a read taken a moment before they arrive.
-    /// One delivered after a change made since says only that something
-    /// changed: the change stands, instead of going back until the next event.
     #[gpui::test]
     fn a_late_hosting_event_leaves_a_change_made_since(cx: &mut TestAppContext) {
         cx.update(crate::test_client::init);
@@ -2604,7 +2569,6 @@ mod tests {
             cx.set_global(controller);
             local(cx).expect("hosting")
         });
-        // Listening after the view, so an event reached here reached it.
         let events = cx.update(|cx| {
             cx.global::<crate::remote::RemoteController>()
                 .hosting_events()
@@ -2632,9 +2596,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// Removing a member from Settings → Remote unpairs the device and, with
-    /// the dialog's checkbox left as it opens, retires the link it joined
-    /// by: the old link no longer names the space's secret.
     #[gpui::test]
     fn removing_a_member_regenerates_the_link_by_default(cx: &mut TestAppContext) {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();

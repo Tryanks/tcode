@@ -1,9 +1,5 @@
 use super::*;
 
-/// The compact Panel page owns the chrome: its segmented control is the only
-/// selector, so the diff panel's own tab row and its right-panel window
-/// controls are not built at all — and the page holds its 16pt inset even
-/// when the diff line is far wider than the window.
 #[gpui::test]
 fn the_compact_panel_page_leaves_out_the_right_panels_tabs_and_close(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -32,9 +28,6 @@ fn the_compact_panel_page_leaves_out_the_right_panels_tabs_and_close(cx: &mut Te
     );
 }
 
-/// A reader halfway up a long conversation keeps their place as the
-/// right panel opens beside it and the conversation narrows: the
-/// message the timeline starts at is the one it started at before.
 #[gpui::test]
 fn opening_the_right_panel_keeps_the_reader_at_the_message_they_were_at(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -123,9 +116,6 @@ fn opening_the_right_panel_keeps_the_reader_at_the_message_they_were_at(cx: &mut
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// The right panel comes back to the width the user chose by dragging
-/// its edge after the window narrows and widens again, and to its own
-/// width once that edge is double clicked.
 #[gpui::test]
 fn the_right_panel_keeps_the_width_the_user_dragged_it_to(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -149,9 +139,6 @@ fn the_right_panel_keeps_the_width_the_user_dragged_it_to(cx: &mut TestAppContex
     };
     let drag = |cx: &mut VisualTestContext, from: gpui::Point<Pixels>, by: Pixels| {
         let to = from + gpui::point(by, px(0.));
-        // As a pointer does: the drag starts on the first move and moves
-        // the handle on the next, and the release listener exists only
-        // while a resize is under way, so each step gets its frame.
         cx.simulate_mouse_down(from, MouseButton::Left, gpui::Modifiers::default());
         for step in [from + gpui::point(px(5.), px(0.)), to] {
             cx.simulate_mouse_move(step, Some(MouseButton::Left), gpui::Modifiers::default());
@@ -260,8 +247,6 @@ fn a_narrow_chat_headers_overflow_menu_opens_the_diff(cx: &mut TestAppContext) {
     let (shell, host, cx) = mount_crowded_thread(cx);
     let store = store_of(&shell, cx);
     resize(cx, SIDEBAR_WIDTH + crate::chat::HEADER_OVERFLOW_MIN_WIDTH);
-    // The header glides into its overflow tier before a reader can
-    // reach it.
     crate::test_frames::draw_settled(cx);
     let header = cx.debug_bounds("chat-header-scroll").unwrap();
     cx.simulate_event(gpui::ScrollEvent {
@@ -282,8 +267,6 @@ fn a_narrow_chat_headers_overflow_menu_opens_the_diff(cx: &mut TestAppContext) {
     }));
 }
 
-/// The window growing wider leaves the terminal drawer's height as the
-/// thread holds it: the host is told a height only when it changes.
 #[gpui::test]
 fn a_wider_window_sends_the_host_no_terminal_height(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -374,8 +357,6 @@ fn diff_tab_reads_the_working_tree_again_when_chosen(cx: &mut TestAppContext) {
     );
 }
 
-/// While an agent works the tree changes under the reader. Reading it again leaves the
-/// diff they were reading on screen — not a loading state — until the new one is built.
 #[gpui::test]
 fn working_tree_refresh_keeps_the_previous_diff_until_the_new_one_lands(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -461,8 +442,6 @@ fn working_tree_refresh_keeps_the_reading_position(cx: &mut TestAppContext) {
     );
 }
 
-/// Reads answered out of order: an earlier read the host finishes last is superseded and
-/// never replaces the newer diff, nor what was shown while both were pending.
 #[gpui::test]
 fn working_tree_refresh_ignores_a_superseded_read(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();

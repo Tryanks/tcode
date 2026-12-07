@@ -20,7 +20,6 @@ fn supported(path: &Path) -> bool {
         })
 }
 
-/// List one directory, including folders for navigation and supported images only.
 pub fn browse(directory: &Path) -> io::Result<QueryResponse> {
     let directory = directory.canonicalize()?;
     let mut entries = Vec::new();
@@ -47,7 +46,6 @@ pub fn browse(directory: &Path) -> io::Result<QueryResponse> {
     })
 }
 
-/// Decode away from the host event loop and send only a small, static PNG to clients.
 pub fn thumbnail(path: &Path) -> io::Result<Vec<u8>> {
     raster(path, ICON_SIZE)
 }
@@ -77,7 +75,6 @@ pub fn read_project_icon(project: &Project, pixels: u32) -> io::Result<Vec<u8>> 
     raster(&path, pixels)
 }
 
-/// Accept only the small PNG produced by the picker, including on remote writes.
 pub fn save_override(path: &Path, png: &[u8]) -> io::Result<()> {
     if png.len() > 128 * 1024 || image::guess_format(png).ok() != Some(ImageFormat::Png) {
         return Err(io::Error::other(
@@ -103,7 +100,6 @@ mod tests {
         let root = std::env::temp_dir().join(format!("tcode-icons-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let path = root.join("edge.png");
-        // The edge crosses a thumbnail pixel; transparent black must not darken red.
         image::RgbaImage::from_fn(512, 256, |x, _| {
             if x < 242 {
                 image::Rgba([255, 0, 0, 255])

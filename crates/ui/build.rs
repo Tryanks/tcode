@@ -4,7 +4,6 @@ fn main() {
     let icons_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"))
         .join("../../assets/icons/bundled");
 
-    // Browser assets must be available synchronously, including on an offline LAN.
     let mut icons = fs::read_dir(&icons_dir)
         .expect("read component icons")
         .map(|entry| entry.expect("read icon entry").path())

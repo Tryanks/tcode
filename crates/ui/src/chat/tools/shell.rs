@@ -1,14 +1,3 @@
-//! The terminal window: a command line, its output, how it exited.
-//!
-//! A `CommandExecution` shows what its host renders. No client owns a
-//! terminal emulator: the output is the last rows of it the host renders at
-//! the width the panel subscribed to, pushed again while the command runs.
-//! Command and output paint as terminal grids; the output's shows the latest
-//! rows the window has room for and does not scroll: the whole output is the
-//! record's, which Copy output copies. A
-//! command is only ever a `CommandExecution`: the adapter or importer that
-//! knows its harness's shell tool says so.
-
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use agent::{ItemContent, ItemStatus};
@@ -91,7 +80,6 @@ pub(in crate::chat) fn ran(entry: &TimelineEntry) -> Option<Ran> {
 pub(in crate::chat) struct ShellRun<'a> {
     pub(in crate::chat) entry: &'a TimelineEntry,
     pub(in crate::chat) command: &'a str,
-    /// The lines written to its stdin, in order.
     pub(in crate::chat) input: &'a [String],
     pub(in crate::chat) output: &'a str,
     pub(in crate::chat) running: bool,
@@ -356,7 +344,6 @@ impl CommandPanelCache {
         built.model.selected_text().map(|(_, _, text)| text)
     }
 
-    /// Call once per painted frame, after the rows were laid out.
     pub(crate) fn settle(&mut self) -> PanelChanges {
         let mut changes = PanelChanges::default();
         self.entries.retain(|id, panel| {
@@ -389,9 +376,6 @@ impl CommandTheme {
 }
 
 struct OutputModel {
-    /// The screen this was built from. Held weakly so the store's screen
-    /// stays its only holder and a change from the host updates it in place:
-    /// a changed screen is then a new allocation, which this no longer is.
     frame: std::rc::Weak<TerminalFrame>,
     cols: u16,
     budget: usize,
@@ -405,8 +389,6 @@ struct Panel {
     rendered: bool,
     glide: crate::motion::GlideState,
     command: String,
-    /// Whether a command of more than [`LONG_COMMAND_ROWS`] rows shows only
-    /// its first [`SHORT_COMMAND_ROWS`], as the user's settings say.
     shorten: bool,
     command_model: Option<(TerminalModel, usize, u16)>,
     command_theme: Option<CommandTheme>,
@@ -640,11 +622,6 @@ fn grid_element(
     .into_any_element()
 }
 
-/// Lay the command out into grid cells so it shares the output's metrics.
-///
-/// The command is the client's own text, not captured terminal output: it
-/// carries no escape sequences, and its colours come from this client's syntax
-/// theme, which the host has no business knowing.
 fn command_model(
     command: &str,
     cols: u16,
@@ -749,7 +726,6 @@ const SHORT_COMMAND_ROWS: usize = 4;
 
 fn shortened_command(command: &str, cols: u16) -> String {
     let cols = usize::from(cols.max(2));
-    // Where each row after the first starts, as the grid wraps the command.
     let mut row_starts = Vec::new();
     let mut col = 0;
     for (offset, text) in command.grapheme_indices(true) {

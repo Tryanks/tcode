@@ -1,11 +1,3 @@
-//! Browser file drag-and-drop bridge.
-//!
-//! `gpui-fast-web` cancels `dragover` and `drop` on the canvas without
-//! dispatching `FileDropEvent`, because browsers only expose dropped files as
-//! `File` objects rather than filesystem paths. This module captures those DOM
-//! events on `window`, reads each file's bytes, and forwards them to the shell
-//! through [`tcode_client::host::ClientHost::dropped_files`].
-
 use tcode_client::host::{DroppedEntry, DroppedFiles, PickedFile};
 use tcode_core::attachments::MAX_UPLOAD_BYTES;
 use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
@@ -33,8 +25,6 @@ pub(crate) fn install(canvas_id: String, sender: async_channel::Sender<DroppedFi
         let Some(transfer) = event.data_transfer() else {
             return;
         };
-        // Browsers clear DataTransfer once the drop handler returns, so collect
-        // every File handle synchronously before yielding to read their bytes.
         let pending = collect_pending(&transfer);
         if pending.is_empty() {
             return;
@@ -52,8 +42,6 @@ pub(crate) fn install(canvas_id: String, sender: async_channel::Sender<DroppedFi
     });
 
     let window = window();
-    // Capture so `dropEffect` is set and files are collected before canvas
-    // listeners run.
     let _ = window.add_event_listener_with_callback_and_bool(
         "dragover",
         dragover.as_ref().unchecked_ref(),

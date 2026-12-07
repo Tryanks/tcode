@@ -1,14 +1,3 @@
-//! The ACP agent registry (the marketplace's data layer).
-//!
-//! The official index lives at `cdn.agentclientprotocol.com` and lists every
-//! agent that speaks the Agent Client Protocol, with a launch recipe per
-//! platform. We mirror zed: fetch it, cache it in the app data dir with a
-//! one-hour TTL, and fall back to the cache (however stale) when offline.
-//!
-//! ACP entries for CLIs tcode already drives natively are never surfaced. The
-//! filter is [`agent::HIDDEN_ACP_AGENT_IDS`] and it is enforced in
-//! [`visible_agents`].
-
 use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -95,7 +84,6 @@ pub struct Distribution {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NpxDistribution {
-    /// `name@version`, passed to `npm exec`.
     pub package: String,
     #[serde(default)]
     pub args: Vec<String>,
@@ -143,9 +131,6 @@ pub enum Recipe {
     Binary(BinaryDistribution),
 }
 
-/// Resolve the recipe for `platform`. A binary distribution wins whenever this
-/// platform has one (native start-up beats an `npm exec` round-trip); npx is the
-/// fallback. `None` = this agent cannot run here.
 pub fn resolve_recipe(agent: &RegistryAgent, platform: &str) -> Option<Recipe> {
     if let Some(binary) = agent.distribution.binary.get(platform) {
         return Some(Recipe::Binary(binary.clone()));
@@ -180,11 +165,6 @@ pub fn cache_is_fresh(data_dir: &Path) -> bool {
     tcode_core::project::now_secs().saturating_sub(cached.fetched_at) < CACHE_TTL.as_secs()
 }
 
-/// The registry, served from cache while fresh and re-fetched otherwise.
-///
-/// Offline with a stale cache still yields the cache: a marketplace that
-/// remembers what it saw last week is strictly better than an empty one.
-/// Blocking — call it from `smol::unblock`.
 pub fn load(data_dir: &Path) -> Result<Registry, RegistryError> {
     if cache_is_fresh(data_dir)
         && let Some(registry) = cached(data_dir)
@@ -244,7 +224,6 @@ fn http_get(url: &str) -> Result<Vec<u8>, RegistryError> {
     Ok(bytes)
 }
 
-/// Where an agent's files live: `<data>/acp-agents/<id>/<version>/`.
 pub fn install_dir(data_dir: &Path, id: &str, version: &str) -> PathBuf {
     data_dir
         .join(INSTALL_DIR)
@@ -256,13 +235,6 @@ pub fn install_dir(data_dir: &Path, id: &str, version: &str) -> PathBuf {
         })
 }
 
-/// Install `agent` for this platform.
-///
-/// npx recipes install nothing (npm resolves the package on first launch);
-/// binary recipes are downloaded, extracted, and made executable. The
-/// download runs until it ends or `cancelled` is set, which stops it before
-/// anything is written.
-/// Blocking — call it from `smol::unblock`.
 pub fn install(
     agent: &RegistryAgent,
     data_dir: &Path,
@@ -285,8 +257,6 @@ pub fn install(
         Recipe::Binary(binary) => {
             let bytes = download(&binary.archive, cancelled)?;
             let dir = install_dir(data_dir, &agent.id, &agent.version);
-            // A fresh install every time: a half-extracted tree from a failed
-            // attempt must not be mistaken for a good one.
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir)?;
             extract(&binary.archive, &bytes, &dir)?;
@@ -478,8 +448,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// `cmd` may only point inside the archive (or be `node`): the index must
-    /// not be able to make us run an arbitrary program from the user's disk.
     #[test]
     fn cmd_may_not_escape_the_archive() {
         let dir = std::env::temp_dir().join(format!("tcode-acp-cmd-{}", uuid::Uuid::new_v4()));

@@ -24,8 +24,6 @@ struct EventAddress {
     pub item_id: Option<String>,
 }
 
-/// A writer-ordered cut. The end, turn index and payload reads share a database
-/// snapshot; appends, diff stripping and replacement cannot move that cut.
 pub struct LogRead {
     store: SessionStore,
     connection: Arc<Mutex<Option<Connection>>>,
@@ -149,8 +147,6 @@ impl LogRead {
         })
     }
 
-    /// Stops at the consumer's byte budget. Cached projections and canonical
-    /// fallbacks are read in the same transaction, in either cursor direction.
     pub fn visit_projected_rows(
         &self,
         positions: Range<u64>,

@@ -204,7 +204,6 @@ fn pipelined_requests_and_chunk_trailers_never_reach_the_origin_and_bad_framing_
             )
             .unwrap();
         assert!(head(&mut browser).starts_with("HTTP/1.1 200 OK"));
-        // A reset instead of an orderly close discards the response on Windows.
         assert!(browser.read_to_end(&mut Vec::new()).is_ok());
         drop(browser);
         origin.join().unwrap();
@@ -374,8 +373,6 @@ fn mapped_loopback_connections_become_tunnels_and_close_with_the_slot() {
         Some(actual.as_str())
     );
     let mut browser = socket(&format!("127.0.0.1:{}", actual_url.port().unwrap()));
-    // Opaque HTTP/WS-like bytes, including site authorization and binary
-    // bytes: the mapper must not parse, rewrite or remove any of these.
     let bytes = b"GET /page?source=remote HTTP/1.1\r\nHost: localhost:12345\r\nAuthorization: Basic site-only\r\nUpgrade: websocket\r\n\r\n\x00\xff\x81payload";
     browser.write_all(bytes).unwrap();
     let (mut remote, _) = destination.accept().unwrap();

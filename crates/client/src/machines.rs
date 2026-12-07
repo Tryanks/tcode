@@ -1,7 +1,3 @@
-//! How a machine's host reaches the other machines of its group. The host
-//! asks through a [`MachineLink`]; the transport that keeps the group serves
-//! the link for as long as it runs, so a call made while this machine hosts
-//! nothing, or is in no group, fails at once instead of waiting.
 use std::sync::{Arc, Mutex};
 
 use tcode_protocol::{MachineRequest, MachineResponse, ProtocolError};
@@ -48,9 +44,6 @@ impl MachineLink {
         Self::default()
     }
 
-    /// Serve this link's calls from the returned receiver from now on, in
-    /// place of whatever served them. Once it is dropped, calls fail with
-    /// [`NO_GROUP`] until the next one serves.
     pub fn serve(&self) -> async_channel::Receiver<MachineCall> {
         let (sender, receiver) = async_channel::unbounded();
         *self.serving.lock().unwrap() = Some(sender);
@@ -77,8 +70,6 @@ impl MachineLink {
         receiver
     }
 
-    /// Send `request` to `machine` of the group and wait for its answer. A
-    /// machine that cannot be reached answers [`MACHINE_UNREACHABLE`].
     pub fn call(
         &self,
         machine: &str,
@@ -120,7 +111,6 @@ impl MachineLink {
 pub const NO_GROUP: &str = "no_group";
 pub const MACHINE_UNREACHABLE: &str = "machine_unreachable";
 pub const NOT_MEMBER: &str = "not_member";
-/// The other machine runs another protocol version.
 pub const PROTOCOL_MISMATCH: &str = "protocol_mismatch";
 pub const MACHINE_REFUSES: &str = "machine_refuses";
 

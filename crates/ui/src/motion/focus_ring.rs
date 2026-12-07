@@ -39,9 +39,6 @@ struct FocusRings(RefCell<Vec<(WeakFocusHandle, Fade)>>);
 
 impl Global for FocusRings {}
 
-/// How far the ring of the control `handle` focuses is in, from 0 to 1: in
-/// while the keyboard has put focus on it, out otherwise, keeping frames
-/// coming while it moves.
 fn reveal(handle: &FocusHandle, window: &mut Window, cx: &mut App) -> f32 {
     let target = if handle.is_focused(window) && window.last_input_was_keyboard() {
         1.
@@ -90,9 +87,6 @@ fn reveal(handle: &FocusHandle, window: &mut Window, cx: &mut App) -> f32 {
     shown
 }
 
-/// Paints the keyboard focus ring of a control that tracks `handle` over its
-/// `bounds`, rounded by `corners`: `ring` faded in while the keyboard has
-/// focused the control. Called from the control's paint, after its content.
 pub(crate) fn paint(
     handle: &FocusHandle,
     ring: BoxShadow,
@@ -128,16 +122,6 @@ pub(crate) fn paint(
     );
 }
 
-/// The focus handle of the control `id`, kept under it, for a control that
-/// would otherwise keep its handle to itself; a tab stop.
-///
-/// Kept in element state, which GPUI keys by the whole id path, so a control
-/// its view draws under a new parent (a page as the window turns compact or
-/// wide, a pane as a zoom lifts it over the column) gets a new place: there
-/// it takes over the focused handle the same view's control `id` held where
-/// it was drawn before, so the keyboard stays on it and its ring carries on.
-/// A control still drawn in its old place this frame keeps its handle, and
-/// one that took it over is given a new one.
 pub(crate) fn handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
     let key = (window.current_view(), id.clone());
     let frame = Handles::frame(cx);
@@ -148,12 +132,6 @@ pub(crate) fn handle(id: &ElementId, window: &mut Window, cx: &mut App) -> Focus
     slot.read(cx).clone().tab_index(0).tab_stop(true)
 }
 
-/// [`handle`] for a control shown only on hover, with how far focus on it
-/// reveals it, from 0 to 1: it fades in as focus comes onto it, as it does
-/// under the pointer, rather than showing at once. The control focuses
-/// through the handle (`Button::track_focus`). `keyboard` counts only focus
-/// the keyboard gave, as GPUI's `focus_visible` does, and moves with the
-/// control's ring; otherwise a click's focus counts too.
 pub(crate) fn focus_reveal(
     id: &ElementId,
     keyboard: bool,
@@ -175,10 +153,6 @@ pub(crate) fn focus_reveal(
     (handle, revealed)
 }
 
-/// Where each view's controls keep their focus handles, by the view and the
-/// control's id. Not a GPUI global: a view that reads a global while it is
-/// built is built again whenever the global changes, and this one changes
-/// after every draw.
 struct Handles;
 
 thread_local! {
@@ -222,8 +196,6 @@ impl Handles {
     }
 }
 
-/// The focused handle the control `key` names held in a place not drawn in
-/// this draw yet: where it was before it moved.
 fn moved_here(key: &(EntityId, ElementId), frame: u64, window: &Window) -> Option<FocusHandle> {
     CLAIMS.with_borrow(|claims| {
         claims
@@ -240,11 +212,6 @@ fn moved_here(key: &(EntityId, ElementId), frame: u64, window: &Window) -> Optio
     })
 }
 
-/// Records that the place `slot` asked for control `key`'s handle in draw
-/// `frame`. A place that took over another's handle shares it for the draw
-/// the control moves in, which may still draw both; if both are drawn again
-/// after that, they are two controls with one id, and the place that took
-/// the handle is given a new one.
 fn claim(key: (EntityId, ElementId), slot: &Entity<FocusHandle>, frame: u64, cx: &mut App) {
     let handle = slot.read(cx).clone();
     let id = slot.entity_id();

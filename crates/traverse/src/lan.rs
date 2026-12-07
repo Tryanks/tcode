@@ -1,11 +1,3 @@
-//! Finding a paired machine on the local network without any service: the
-//! machine advertises standard DNS-SD, and the device resolves a paired id
-//! through iroh's [`AddressLookup`] extension point from exactly two
-//! sources — the addresses it saved for that machine, handed over at once
-//! with the one that carried the last connection first, and a DNS-SD browse
-//! for its id that runs meanwhile and adds what it finds. Nothing else is
-//! tried. A candidate address is never authorization: the QUIC handshake
-//! verifies the machine's key. The device publishes nothing.
 use std::{
     collections::{BTreeSet, HashMap},
     net::{IpAddr, SocketAddr},
@@ -28,8 +20,6 @@ use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent, ServiceInfo, TxtProperties};
 use crate::runtime::runtime;
 
 pub const SERVICE_TYPE: &str = "_tcode._udp.local.";
-/// The UDP port a machine binds unless told otherwise, so firewall rules
-/// and invitation addresses survive restarts.
 pub const DEFAULT_PORT: u16 = 47_420;
 pub(crate) const MAX_NAME_BYTES: usize = 64;
 const TXT_VERSION: &str = "1";
@@ -44,10 +34,6 @@ fn usable_address(address: IpAddr) -> bool {
         }
 }
 
-/// Wait until the endpoint's own IP addresses differ from `known`, which it
-/// then holds; a change of relay alone does not count. iroh's network
-/// monitor updates them when an interface or its addresses change — another
-/// Wi-Fi network, a hotspot, a new lease. `None` once the endpoint is gone.
 pub(crate) async fn address_change(
     addresses: &mut impl Watcher<Value = EndpointAddr>,
     known: &mut BTreeSet<SocketAddr>,
@@ -67,9 +53,6 @@ pub(crate) async fn address_change(
     }
 }
 
-/// The first 32 hex characters of the id: a DNS label holds at most 63
-/// bytes, so the full id travels in the TXT record and the label only keeps
-/// instances apart.
 fn instance_label(id: &EndpointId) -> String {
     id.to_string()[..32].to_owned()
 }
@@ -90,8 +73,6 @@ fn txt_records(id: &EndpointId, name: &str) -> [(&'static str, String); 3] {
     ]
 }
 
-/// The id a browsed instance claims; `None` for a record of another version
-/// or with no valid id.
 fn advertised_id(txt: &TxtProperties) -> Option<EndpointId> {
     if txt.get_property_val_str("v") != Some(TXT_VERSION) {
         return None;
@@ -106,13 +87,6 @@ pub(crate) struct Advertisement {
 }
 
 impl Advertisement {
-    /// Advertise `id` at UDP `port` on every non-loopback interface. One SRV
-    /// record carries one port, so when the IPv6 socket is on another port
-    /// only A records are published.
-    ///
-    /// mdns-sd reads the interfaces again only on its IP check, every 5 s by
-    /// default. The check runs instead when the endpoint's `addresses`
-    /// change: the interval is set to 1 s for one check, then off again.
     pub(crate) fn start(
         id: &EndpointId,
         name: &str,
@@ -181,8 +155,6 @@ impl Drop for Advertisement {
 #[derive(Clone)]
 pub enum Browse {
     DnsSd,
-    /// The platform's own browser, for iOS where a raw multicast socket is
-    /// not available to the app.
     System(Arc<SystemBrowser>),
     Off,
 }
@@ -190,7 +162,6 @@ pub enum Browse {
 #[derive(Clone)]
 pub struct LanOptions {
     pub browse: Browse,
-    /// Held around each browse; Android drops multicast without it.
     pub multicast_lock: Option<Arc<dyn Fn(bool) + Send + Sync>>,
 }
 
@@ -285,7 +256,6 @@ impl Drop for BrowseRequest {
     }
 }
 
-/// The device side: resolves paired ids only, publishes nothing.
 #[derive(Clone)]
 pub struct LanLookup {
     inner: Arc<Inner>,
@@ -321,9 +291,6 @@ impl LanLookup {
         }
     }
 
-    /// A connection to `id` is up: whatever its resolves have not tried yet
-    /// is not needed. iroh keeps polling a lookup after it has a path, and
-    /// every address it learns stays on the machine's dial list.
     pub fn connected(&self, id: EndpointId) {
         if let Some(resolves) = self.inner.active.lock().unwrap().remove(&id) {
             for resolve in resolves {

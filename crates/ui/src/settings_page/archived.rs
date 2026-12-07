@@ -142,8 +142,6 @@ impl SettingsPage {
                 crate::tr!("settings.archived_section"),
                 cx,
             )));
-        // The page's rows by project, in order; a page turned is a new set of
-        // rows, so the old page folds away as the new one folds in.
         let mut projects: Vec<(SharedString, (SharedString, Vec<SessionMeta>))> = Vec::new();
         for ((project_id, project_name), meta) in &flat[start..end] {
             match projects.last_mut() {
@@ -221,7 +219,6 @@ impl SettingsPage {
             gpui_base::h_flex()
                 .flex_none()
                 .gap_2()
-                // Nothing is restored on a machine that lets this device only view it.
                 .when(!self.store.read(cx).view_only(), |row| {
                     row.child(
                         Button::new(SharedString::from(format!("unarchive-{}", meta.id)))

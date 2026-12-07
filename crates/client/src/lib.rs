@@ -25,9 +25,6 @@ pub enum ConnectionState {
     Connected {
         path: Option<tcode_protocol::PathInfo>,
     },
-    /// The link is up and the baseline is being loaded over it. The path is
-    /// the same as `Connected` carries and a path change is a new `Syncing`
-    /// value; only entering `Syncing` from another state restarts a sync.
     Syncing {
         path: Option<tcode_protocol::PathInfo>,
     },
@@ -48,8 +45,6 @@ impl ConnectionState {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionFailure {
-    /// The transport's own account of why, when it can tell; a browser does
-    /// not expose why a WebSocket failed.
     Unreachable(Option<String>),
     Timeout,
     AuthenticationRejected,
@@ -59,9 +54,6 @@ pub enum ConnectionFailure {
 }
 
 impl ConnectionFailure {
-    /// Whether dialling again cannot help until something changes on either
-    /// side. A machine closed to its group's devices stays closed until its
-    /// user opens it.
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
@@ -95,9 +87,6 @@ struct Write {
     entry: outbox::Entry,
     sent: bool,
     adopted: bool,
-    /// Saved where a relaunch finds it, or never saved at all (a secret, or a
-    /// link without storage). Only a durable write goes on the wire, so a
-    /// write the host may have seen is always one a relaunch would redeliver.
     durable: bool,
     stored_bytes: usize,
     wire_bytes: usize,
@@ -156,8 +145,6 @@ struct HostLinkInner {
     delivery_changes: (async_channel::Sender<()>, async_channel::Receiver<()>),
     pump_work: (async_channel::Sender<()>, async_channel::Receiver<()>),
     next_id: AtomicU64,
-    // Keep intent changes and recovery replay atomic: a cloned recovery intent
-    // must not be sent after a newer unsubscribe or cursor change.
     subscription_transition: Mutex<()>,
     subscribed_topics: Mutex<HashMap<Topic, Subscription>>,
     subscription_requests: Mutex<HashMap<Topic, SubscriptionRequest>>,
@@ -166,7 +153,6 @@ struct HostLinkInner {
     connection_state_rx: async_channel::Receiver<ConnectionState>,
 }
 
-/// A client endpoint whose only transport contract is a pair of NDJSON channels.
 #[derive(Clone)]
 pub struct HostLink {
     inner: Arc<HostLinkInner>,
@@ -249,13 +235,6 @@ impl HostLink {
         OriginalTransfer::new(opener, target)
     }
 
-    /// Decode and route host output until its transport channel closes.
-    ///
-    /// The owner of the transport is responsible for running exactly one pump.
-    ///
-    /// A command waits for its Ack for as long as the link is up: the
-    /// transport decides when the link is lost, and losing it fails or
-    /// resends what is outstanding.
     pub async fn pump(&self) {
         enum Input {
             Line(Result<String, async_channel::RecvError>),
@@ -347,11 +326,6 @@ impl HostLink {
         self.inner.events_tx.close();
     }
 
-    /// Save the outbox when it changed, without holding it locked while the
-    /// storage writes, so admitting a write never waits on the disk. Unsaved
-    /// writes are saved at once, since they are held off the wire until then;
-    /// a pruned Ack waits until no host line is ready, so a burst of Acks
-    /// costs one write.
     fn save_outbox(&self) {
         let (storage, entries, saving) = {
             let mut delivery = self.inner.delivery.lock().unwrap();
@@ -379,8 +353,6 @@ impl HostLink {
                     write.durable |= saving.contains(&write.id);
                 }
             }
-            // A write that could not be saved was never sent: it fails like
-            // a rejected one, and Retry admits it again under a new key.
             Err(error) => {
                 log::error!("could not save the outbox: {}", error.message);
                 let mut index = 0;
@@ -411,7 +383,6 @@ impl HostLink {
         self.flush_outbox();
     }
 
-    /// Restore before starting the pump or admitting new work.
     pub fn restore_outbox(&self, storage: Arc<dyn outbox::Storage>) -> Result<(), ProtocolError> {
         let entries = storage.load()?;
         let mut delivery = self.inner.delivery.lock().unwrap();
@@ -452,8 +423,6 @@ impl HostLink {
     pub fn retire_acknowledged_message(&self, key: &str) {
         let mut delivery = self.inner.delivery.lock().unwrap();
         delivery.acknowledged.retain(|entry| entry.key != key);
-        // A replica can arrive before its command receipt. Remember adoption
-        // on the pending write so its later receipt cannot revive a placeholder.
         for write in &mut delivery.writes {
             if write.entry.key == key {
                 write.adopted = true;
@@ -518,8 +487,6 @@ impl HostLink {
             key: uuid::Uuid::new_v4().to_string(),
             command,
         };
-        // Measuring the write also rejects an unencodable platform path
-        // before it can block the FIFO.
         let mut write = Write::new(id, entry, true)?;
         let mut delivery = self.inner.delivery.lock().unwrap();
         let saved = delivery.storage.is_some() && write.stored_bytes > 0;
@@ -571,12 +538,6 @@ impl HostLink {
         }
     }
 
-    /// Send every unsent retained write in queue order without waiting for
-    /// Acks: the transport stream and the host both preserve line order, so
-    /// a write costs a one-way trip instead of a round trip. Sent writes form
-    /// a prefix of the queue; a full outgoing channel or a write not saved yet
-    /// ends the pass and the rest go out on a later flush. A reconnect clears `sent` on every entry
-    /// and the whole queue is redelivered under its original keys.
     fn flush_outbox(&self) {
         if !matches!(
             self.connection_state(),
@@ -698,8 +659,6 @@ impl HostLink {
         }
     }
 
-    /// Send `command` now, in order with every other line; the future
-    /// answers with the host's Ack.
     pub fn command(
         &self,
         command: Command,
@@ -768,9 +727,6 @@ impl HostLink {
         self.send_payload(id, ClientPayload::Subscribe(subscription))
     }
 
-    /// A newer cursor supersedes an older subscription reply, including replies
-    /// already queued for the UI when it advanced its replica. Check on application,
-    /// not just in the transport pump, to avoid a stale tail resetting live records.
     pub fn subscription_reply_is_current(&self, envelope: &EventEnvelope) -> bool {
         envelope
             .request_id
@@ -871,7 +827,6 @@ impl HostLink {
             .collect()
     }
 
-    /// Decoded host events. Correlated responses never enter this stream.
     pub fn events(&self) -> async_channel::Receiver<EventEnvelope> {
         self.inner.events_rx.clone()
     }
@@ -1063,9 +1018,6 @@ mod tests {
         }
     }
 
-    /// Whatever the host may have received, a relaunch redelivers: a write
-    /// goes on the wire only once it is saved, and one the storage cannot
-    /// keep fails without ever being sent.
     #[test]
     fn a_write_is_sent_only_once_saved_and_one_that_cannot_be_saved_fails_unsent() {
         let storage = Arc::new(MemoryStorage::default());
@@ -1259,7 +1211,6 @@ mod tests {
         recreated.restore_outbox(storage.clone()).unwrap();
         recreated.set_connection_state(ConnectionState::Syncing { path: None });
         let mut pump = std::pin::pin!(recreated.pump());
-        // Every restored write is on the wire before the first Ack arrives.
         let requests: Vec<_> = entries
             .iter()
             .enumerate()
@@ -1346,7 +1297,6 @@ mod tests {
             keys
         );
         assert_eq!(pending_titles(&link), ["0", "1", "2"]);
-        // A rejection of the middle write, arriving before the first Ack, fails only itself.
         incoming
             .try_send(ack(ids[1], Err(error("rejected", "no"))))
             .unwrap();
@@ -1490,8 +1440,6 @@ mod tests {
         }
     }
 
-    /// A pull request write resent after its answer was lost could post twice, so a lost
-    /// connection fails it, and reconnecting sends nothing again.
     #[test]
     fn a_pull_request_action_in_flight_fails_on_disconnect_and_is_not_resent() {
         let (to_host, outgoing) = async_channel::unbounded();

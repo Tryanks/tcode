@@ -1,12 +1,6 @@
-//! Provider auth JSON and JWT parsing.
-
 use serde::Deserialize;
 use tcode_core::provider_status::{AuthStatus, ProviderAuth};
 
-/// The subset of `claude auth status --json` we consume: Claude Code
-/// 2.1.322's `auth status` handler writes `loggedIn`, `authMethod` (`none`,
-/// `third_party`, `claude.ai`, `api_key_helper`, `oauth_token` or `api_key`)
-/// and, for a claude.ai login, `email` and `subscriptionType`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeAuthStatus {
@@ -20,10 +14,6 @@ pub struct ClaudeAuthStatus {
     pub subscription_type: Option<String>,
 }
 
-/// Map `claude auth status --json` onto the card's auth line.
-///
-/// Labels are `Claude API Key` or `Claude <plan> Subscription`, the plan
-/// named by `plan_name` when the account file has one.
 pub fn parse_claude_auth(json: &str, plan_name: Option<&str>) -> Option<ProviderAuth> {
     let status: ClaudeAuthStatus = serde_json::from_str(json).ok()?;
     if !status.logged_in {
@@ -56,9 +46,6 @@ pub fn parse_claude_auth(json: &str, plan_name: Option<&str>) -> Option<Provider
     })
 }
 
-/// The plan name Claude Code shows for the signed-in account, which it keeps
-/// as `oauthAccount.planDisplayName` in its account file (`.claude.json`):
-/// unlike `subscriptionType`, it tells Max from Ultra.
 pub fn claude_plan_name(account_json: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(account_json).ok()?;
     value
@@ -69,16 +56,11 @@ pub fn claude_plan_name(account_json: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// [`claude_plan_name`] of the account a Claude Code child launched with
-/// `launch_env` signs in as.
 pub fn claude_account_plan_name(launch_env: &agent::LaunchEnv) -> Option<String> {
     let path = agent::claude::account_file(launch_env)?;
     claude_plan_name(&std::fs::read_to_string(path).ok()?)
 }
 
-/// Claude's `subscriptionType` (`pro`, `max`, `team` or `enterprise`, as
-/// Claude Code 2.1.322 describes it) by its display plan name. `max` stands
-/// for both Max and Ultra; only [`claude_plan_name`] tells them apart.
 fn normalize_claude_plan(raw: &str) -> Option<&'static str> {
     match raw {
         "max" => Some("Max"),
@@ -89,13 +71,6 @@ fn normalize_claude_plan(raw: &str) -> Option<&'static str> {
     }
 }
 
-/// Parse Codex's `auth.json`. Verified against codex 0.5x: the file carries
-/// `auth_mode` (`chatgpt` | `apikey`), an optional `OPENAI_API_KEY`, and — for
-/// ChatGPT logins — `tokens.id_token`, a JWT whose claims hold the account
-/// `email` and `https://api.openai.com/auth`.`chatgpt_plan_type`.
-///
-/// `codex login status` prints only "Logged in using ChatGPT" (no email, no
-/// plan, no `--json`), so `auth.json` is the only structured source.
 pub fn parse_codex_auth(json: &str) -> Option<ProviderAuth> {
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
     let mode = value
@@ -168,8 +143,6 @@ fn normalize_chatgpt_plan(raw: &str) -> Option<&'static str> {
     }
 }
 
-/// Decode a JWT's claim set (the middle segment; base64url, unpadded). The
-/// token is never verified — we only read the account claims Codex stored.
 fn decode_jwt_claims(token: &str) -> Option<serde_json::Value> {
     use base64::Engine as _;
     let payload = token.split('.').nth(1)?;
@@ -179,11 +152,6 @@ fn decode_jwt_claims(token: &str) -> Option<serde_json::Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
-/// Parse pi's `auth.json`. Each top-level key names an upstream provider whose
-/// object carries a non-empty `type`.
-///
-/// An empty or unreadable credential set remains indeterminate because the
-/// CLI may also authenticate through environment variables.
 pub fn parse_aggregator_auth(json: &str) -> Option<ProviderAuth> {
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
     let object = value.as_object()?;
@@ -202,11 +170,6 @@ pub fn parse_aggregator_auth(json: &str) -> Option<ProviderAuth> {
     )
 }
 
-/// Parse `opencode auth list --format json`: the integrations OpenCode knows,
-/// each with the connections (stored credentials or environment) it uses.
-///
-/// None connected remains indeterminate: OpenCode's own free models need no
-/// sign-in.
 pub fn parse_opencode_auth(json: &str) -> Option<ProviderAuth> {
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
     upstream_providers_auth(
@@ -224,7 +187,6 @@ pub fn parse_opencode_auth(json: &str) -> Option<ProviderAuth> {
     )
 }
 
-/// Signed in to the listed upstream providers, labelled by the first three.
 fn upstream_providers_auth(mut providers: Vec<&str>) -> Option<ProviderAuth> {
     if providers.is_empty() {
         return None;
@@ -246,8 +208,6 @@ fn upstream_providers_auth(mut providers: Vec<&str>) -> Option<ProviderAuth> {
 mod tests {
     use super::*;
 
-    /// Shapes of `claude auth status --json` as Claude Code 2.1.322's
-    /// `auth status` handler builds them; the account values are invented.
     #[test]
     fn claude_auth_status_names_the_login() {
         let subscription = r#"{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty",

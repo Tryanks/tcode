@@ -1,9 +1,5 @@
 use super::*;
 
-/// A client learns what a thread it does not hold is doing from the index
-/// alone, and only when that changes: a stream sends nothing, the next item
-/// sends one update, an item saying the same again sends none, and the
-/// turn's end clears it.
 #[test]
 fn only_a_new_item_publishes_a_threads_latest_activity() {
     use tcode_core::session::LatestActivity;
@@ -143,9 +139,6 @@ fn a_native_subagents_activity_is_published_on_its_mirror() {
     assert_eq!(cx.seen().activity(&mirror).unwrap().latest_activity, None);
 }
 
-/// A request a harness's own subagent raises is answered on its lead, so the
-/// lead's index entry says which subagent waits and for what, as its spawn
-/// names it wherever it was spawned, until the request is answered.
 #[test]
 fn a_native_subagents_request_is_named_on_its_lead_until_answered() {
     use tcode_protocol::{AskingKind, SubagentAsking};
@@ -285,11 +278,6 @@ fn a_turn_left_open_in_the_log_reports_no_activity() {
     assert_eq!(cx.seen().activity("stale").unwrap().latest_activity, None);
 }
 
-/// A harness's own subagent becomes a read-only thread under the lead,
-/// titled by its description's first line and running the lead's model and
-/// options until it names its own; its transcript goes there and not to the
-/// lead, and its one turn is the spawn's. A host started again finds the
-/// mirror as it last was.
 #[test]
 fn provider_native_subagent_events_create_and_feed_read_only_mirror_session() {
     let cx = &mut TestAppContext::default();
@@ -434,11 +422,6 @@ fn provider_native_subagent_events_create_and_feed_read_only_mirror_session() {
     );
 }
 
-/// The canonical events OpenCode's recorded `subagent_turn.jsonl` maps to
-/// (asserted by `opencode::tests::a_subagents_activity_nests_under_the_call_that_spawned_it`):
-/// the child's text arrives as `ItemStarted` / `Delta` / `ItemCompleted`, and
-/// only the two snapshots carry `parent_item_id`. The child's reply belongs to
-/// its mirror; the parent shows only the spawn and its own reply.
 #[test]
 fn a_subagents_streamed_text_stays_out_of_the_parent_thread() {
     let cx = &mut TestAppContext::default();
@@ -529,8 +512,6 @@ fn a_subagents_streamed_text_stays_out_of_the_parent_thread() {
     );
 }
 
-/// An item a provider sends after closing never reaches the host, so a late
-/// one follows only an ending the provider goes on from.
 #[test]
 fn native_mirror_keeps_one_turn_across_residency_late_items_and_parent_completion() {
     let cx = &mut TestAppContext::default();
@@ -588,12 +569,6 @@ fn native_mirror_keeps_one_turn_across_residency_late_items_and_parent_completio
     }
 }
 
-/// A subagent's transcript can itself spawn a subagent. The nested spawn is
-/// content of the child mirror and, from the spawn on, has a titled mirror
-/// under the child mirror — never a nameless one on the root — so the child
-/// thread's row for it opens while it runs, before (or without) any of the
-/// grandchild's own transcript. Its turn closes with the nested spawn's
-/// terminal status.
 #[test]
 fn nested_subagent_items_open_a_titled_mirror_under_the_child_mirror_and_close_it() {
     let cx = &mut TestAppContext::default();
@@ -791,8 +766,6 @@ fn nested_subagent_items_open_a_titled_mirror_under_the_child_mirror_and_close_i
     );
 }
 
-/// A child item whose spawn this session never announced still gets a mirror,
-/// and the parent process closing ends it like every other running mirror.
 #[test]
 fn unknown_parent_mirror_closes_when_the_parent_session_closes() {
     let cx = &mut TestAppContext::default();
@@ -832,9 +805,6 @@ fn unknown_parent_mirror_closes_when_the_parent_session_closes() {
     ));
 }
 
-/// A mirror persisted with an open turn by a host that stopped before the
-/// subagent settled: loading it after a restart ends the turn, because no
-/// live parent is tracking it and nothing else ever will.
 #[test]
 fn loading_a_mirror_with_an_open_turn_and_no_live_parent_ends_it() {
     let cx = &mut TestAppContext::default();
@@ -912,8 +882,6 @@ fn running_native_subagent_holds_idle_reap_until_done() {
         view.mirror("call_sub").is_some() && has_record(view, "parent", is_turn_end)
     });
 
-    // Advancing past the idle grace must not kill the parent process while the
-    // native subagent still runs.
     cx.clock
         .advance(RESIDENT_IDLE_GRACE + Duration::from_secs(60));
     provider.fence(cx, "parent");
@@ -941,9 +909,6 @@ fn running_native_subagent_holds_idle_reap_until_done() {
     ));
 }
 
-/// `SessionStatus::native_subagents` reports every provider-native subagent in
-/// the thread's full history (including earlier still-running background
-/// spawns), so clients with a paginated timeline window never miss them.
 #[test]
 fn session_status_lists_all_native_subagents_from_full_history() {
     let cx = &mut TestAppContext::default();

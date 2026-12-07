@@ -4,11 +4,6 @@ use tcode_core::project::{Project, SessionMeta};
 
 use crate::IndexSummary;
 
-/// Hash the applied replica, independently of map/set iteration and session
-/// insertion order. Project order is part of the sidebar projection.
-/// The archive invalidation token is carried separately by IndexUnchanged:
-/// dropping a space's last subscription can advance it without changing rows.
-/// Called only when restoring an index subscription, never on live updates.
 pub fn index_fingerprint(
     summary: &IndexSummary,
     sessions: &[SessionMeta],

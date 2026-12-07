@@ -100,8 +100,6 @@ impl RenderOnce for EditMenu {
             return gpui::Empty.into_any_element();
         }
         let progress = presence.progress;
-        // A T3 pill, as iOS draws its edit menu: the overlay contour at the
-        // overlay radius, its items filling it edge to edge.
         let radius = material::radius_overlay(cx);
         let inner_radius = radius - px(1.);
         let hairline = cx.theme().border;
@@ -135,11 +133,6 @@ impl RenderOnce for EditMenu {
                     bottom_right: corner(ix == last),
                 };
                 let selector = item.selector;
-                // This is a finger's menu wherever it shows: a touch-target row.
-                // Its text is 17pt because UIKit draws its own Paste item at that
-                // size and takes no font; no typography token is 17. Pressing an
-                // item leaves focus on the text it acts on: an input keeps its
-                // keyboard, and a message keeps answering the menu's actions.
                 let button = Button::new(selector)
                     .ghost()
                     .with_size(px(material::TOUCH_TARGET))
@@ -162,13 +155,6 @@ impl RenderOnce for EditMenu {
                 let button = button.into_any_element();
                 #[cfg(target_os = "ios")]
                 let button = if native_paste {
-                    // UIKit only trusts a paste its own UIPasteControl starts, and
-                    // the control draws its own label. It is laid over this cell
-                    // in the cell's colours, with the bar's inner corners — the
-                    // cell shows the same fill under a middle item's rounding —
-                    // so it reads as one more item. Its bounds are read from a
-                    // wrapper the size of the cell: Button's content area
-                    // excludes its padding.
                     div()
                         .relative()
                         .flex()
@@ -192,8 +178,6 @@ impl RenderOnce for EditMenu {
                 } else {
                     button
                 };
-                // A rule between neighbours, none before the first, the full
-                // height of the bar; each item carries the one before it.
                 h_flex()
                     .h_full()
                     .items_stretch()

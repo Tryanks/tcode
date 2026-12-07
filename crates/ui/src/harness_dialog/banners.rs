@@ -300,8 +300,6 @@ impl HarnessDialog {
             .into_any_element()
     }
 
-    /// The whole overview of a harness whose CLI the host cannot find: how
-    /// to install it, or where it already is.
     pub(super) fn render_install(
         &mut self,
         description: &HarnessDescription,

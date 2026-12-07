@@ -1,14 +1,3 @@
-//! The MCP servers a harness's own configuration lists at user level, read
-//! from the file each CLI documents and writes itself. Listing commands are
-//! not used: `claude mcp list` and `pi mcp list` connect to every server to
-//! report on it. OpenCode's file is not read either: it migrates the `mcp` key
-//! to `mcp.servers` and `enabled` to `disabled` as it loads, so its
-//! `opencode debug config`, which holds the result and connects to nothing,
-//! is the source.
-//!
-//! Only a server's name, command and origin leave this module: arguments,
-//! environments, headers and URL paths are where such configs keep secrets.
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -17,9 +6,6 @@ use serde_json::Value;
 use crate::harness::{NativeMcpConfig, NativeMcpServer};
 use crate::{LaunchEnv, PluginContext, ProviderKind};
 
-/// What `provider` launched with `launch_env` is configured with, or `None`
-/// for a harness with no such file. A file that is not there lists nothing.
-/// Blocks, on OpenCode's CLI where that is the source.
 pub fn servers(
     provider: ProviderKind,
     binary_path: Option<PathBuf>,
@@ -57,8 +43,6 @@ fn opencode_servers(
     Ok(opencode_listed(&documents))
 }
 
-/// A later document's server replaces an earlier one of that name, as they
-/// merge in OpenCode.
 fn opencode_listed(documents: &[Value]) -> Vec<NativeMcpServer> {
     let servers: BTreeMap<_, _> = documents
         .iter()
@@ -97,8 +81,6 @@ fn path(provider: ProviderKind, launch_env: &LaunchEnv) -> Option<PathBuf> {
 fn parse(config: NativeMcpConfig, text: &str) -> Result<Vec<NativeMcpServer>, String> {
     let (root, key): (Value, _) = match config {
         NativeMcpConfig::OpenCodeResolved => unreachable!("opencode_servers reads the CLI"),
-        // A file with nothing in it holds no server: installing `agy` 1.5.14
-        // leaves its `mcp_config.json` empty.
         NativeMcpConfig::McpServersJson if text.trim().is_empty() => return Ok(Vec::new()),
         NativeMcpConfig::McpServersJson => (
             serde_json::from_str(text).map_err(|error| error.to_string())?,
@@ -138,7 +120,6 @@ fn parse(config: NativeMcpConfig, text: &str) -> Result<Vec<NativeMcpServer>, St
         .collect())
 }
 
-/// `https://host:port` of a URL, without its credentials, path or query.
 fn origin(url: &str) -> String {
     let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
@@ -172,8 +153,6 @@ mod tests {
         }
     }
 
-    /// Each input is what that CLI's own `mcp add` wrote: claude 2.1.318,
-    /// codex-cli 0.167.0, pi 1.5.0.
     #[test]
     fn each_harness_config_lists_its_servers_without_their_secrets() {
         let claude = r#"{"numStartups": 1, "mcpServers": {
@@ -243,10 +222,6 @@ mod tests {
         );
     }
 
-    /// `opencode debug config --standalone` of 2.2.5, on a file in the old
-    /// `mcp` shape and one in `mcp.servers`, each beside a project's document:
-    /// one list, with what the CLI masked or left in arguments and URLs kept
-    /// back. Its `disabled` is its reading of the old `enabled: false`.
     #[test]
     fn opencode_lists_what_it_resolved_from_either_shape() {
         let old = r#"[

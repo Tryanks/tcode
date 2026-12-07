@@ -63,8 +63,6 @@ pub(crate) use snapshots::PanelState;
 pub use snapshots::{ComposerCheckoutState, ComposerQueue, ComposerState};
 pub use tcode_protocol::ForkAvailability;
 
-/// Payload-free topic discriminant used by views to subscribe only to the
-/// store projections they render.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopicKind {
     SessionEvents,
@@ -185,7 +183,6 @@ impl From<HostKey> for String {
     }
 }
 
-/// A thread as a client names it: a session id is unique only on its host.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ThreadKey {
     pub host: HostKey,
@@ -214,16 +211,10 @@ impl WorkspaceScope {
     }
 }
 
-/// The client-facing projection and command boundary for workspace state.
-///
-/// Views observe this entity and use its typed accessors instead of retaining
-/// or reading the backend `AppState` entity directly.
 pub struct WorkspaceStore {
     host: HostLink,
     scope: WorkspaceScope,
     space_policy: Option<tcode_protocol::SpacePolicy>,
-    /// The machine lets this device read everything and change nothing: it
-    /// lets the other devices of its group only view it.
     view_only: bool,
     scoped_providers: Vec<ScopedProviderChoice>,
     attachment: WorkspaceAttachment,
@@ -245,43 +236,30 @@ pub struct WorkspaceStore {
     disk_usage: DiskUsageState,
     disk_usage_holds: usize,
     project_moves: moves::ProjectMoves,
-    /// What the host's group calls its machine, as the hosting state last
-    /// followed said; `None` without a label or before any was followed.
     group_label: Option<String>,
     connection_state: ConnectionState,
-    /// How far the host's wall clock is ahead of this client's, in
-    /// milliseconds, as its last scope snapshot said; until one lands, none.
     host_clock_offset_ms: i64,
     index_replica: (Vec<SessionMeta>, Vec<Project>),
     index_positions: HashMap<String, usize>,
     index_summary: IndexSummary,
     thread_list_revision: u64,
     archived_replica: Option<ArchivedSessions>,
-    /// Why the last load of the archived threads failed, and the archived
-    /// revision it was asked at: the same revision is not asked for again.
     archived_failure: Option<(u64, String)>,
     archived_holds: usize,
     archived_task: Option<Task<()>>,
     settled_shelves: HashMap<tcode_protocol::SettledScope, settled::SettledShelf>,
     family_tasks: HashMap<String, Task<()>>,
-    /// Threads asked for by family whose host has not answered: one the
-    /// index does not carry is not gone until it says so.
     family_unread: HashSet<String>,
     this: gpui::WeakEntity<Self>,
     removed_session: Option<SessionMeta>,
     settings_replica: Settings,
     member_settings_unreadable: bool,
-    /// Whether `settings_replica` is the host's settings or still the local
-    /// defaults it was constructed with. Views that copy a setting into an
-    /// editable input must not treat the defaults as the host's answer.
     settings_hydrated: bool,
     baseline_topics: HashSet<Topic>,
     applied_scope_request: Option<u64>,
     index_hydrated: bool,
     conversation_on_screen: bool,
     threads: HashMap<String, ThreadReplica>,
-    /// Threads a surface still draws after they close, by how many hold
-    /// them: a closed thread keeps its timeline while any does.
     timeline_leases: HashMap<String, usize>,
     selection_generation: u64,
     providers_replica: ProvidersStatus,
@@ -291,7 +269,6 @@ pub struct WorkspaceStore {
     left_parents: HashMap<String, String>,
     composer_appends: HashMap<String, String>,
     conversation_ui: HashMap<ConversationDestination, ConversationUiState>,
-    /// The pull request each thread has open, in this run only.
     open_pull_requests: HashMap<String, tcode_core::pull_request::PullRequestKey>,
     draft_fallback_pending: bool,
     creation_request_generation: u64,
@@ -302,12 +279,8 @@ pub struct WorkspaceStore {
 
 enum Reach {
     Store,
-    /// Only these parts of one thread's replica: only their readers are.
     Thread(String, &'static [Part]),
-    /// Only one terminal's grid: only what draws it, and what drains its
-    /// bell and clipboard, is told.
     Terminal(u64),
-    /// Only these threads' previews: only their readers are.
     Preview(Vec<String>),
 }
 
@@ -318,26 +291,16 @@ struct SnapshotWindow {
     total_turns: usize,
 }
 
-/// How many threads the user left keep their replicas besides the open
-/// ones. Reopening a kept thread sends its cursor and gets only what it
-/// missed; any other thread gets a baseline, as on first open. A thread
-/// receives nothing while it is not open, so keeping one longer saves no
-/// more than that baseline: the bound is on how many are kept, not for how
-/// long.
 const KEPT_THREADS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RewindTarget {
     pub checkpoint_id: String,
-    /// The scopes the Harness restores this message in, in its order.
     pub modes: Vec<agent::RewindMode>,
     pub rewind: tcode_protocol::RewindStatus,
     pub returns: bool,
     pub in_progress: bool,
-    /// Turns the cut takes out of the conversation, this one included; for a
-    /// steer, the turns after its own.
     pub later_turns: usize,
-    /// Delegated threads started from this thread after the message.
     pub delegated_after: usize,
     pub queued: usize,
     pub turn_running: bool,
@@ -633,8 +596,6 @@ impl WorkspaceStore {
         self.may_operate() && self.baseline_topics.contains(&Topic::Scope)
     }
 
-    /// Whether this device reaches the whole machine and may change it: not
-    /// a space member, and not a device the machine lets only view.
     pub fn may_operate(&self) -> bool {
         self.scope.is_full() && !self.view_only
     }
@@ -643,15 +604,10 @@ impl WorkspaceStore {
         self.view_only
     }
 
-    /// Whether this workspace may do what `allowed` asks of its space's
-    /// policy: always on a full workspace that may operate the machine,
-    /// never on one that may only view it.
     pub fn space_allows(&self, allowed: impl FnOnce(&tcode_protocol::SpacePolicy) -> bool) -> bool {
         !self.view_only && self.space_reaches(allowed)
     }
 
-    /// Whether the space's policy lets this workspace read what `allowed`
-    /// covers: a device that may only view reads all of it.
     fn space_reaches(&self, allowed: impl FnOnce(&tcode_protocol::SpacePolicy) -> bool) -> bool {
         self.space_policy.as_ref().is_none_or(allowed)
     }
@@ -664,9 +620,6 @@ impl WorkspaceStore {
         &self.scope
     }
 
-    /// Whether this client shows the Preview tab at all: only where it can
-    /// embed a browser. A browser tab already reaches the machine by address,
-    /// so a dev server listening on the LAN opens in a new tab there instead.
     pub(crate) fn offers_preview(&self) -> bool {
         self.may_operate() && crate::preview_backend()
     }
@@ -726,9 +679,6 @@ impl WorkspaceStore {
     }
 
     fn apply_scope(&mut self, scope: &Scope, view_only: bool, cx: &mut Context<Self>) {
-        // What the machine lets this device do changes only across a
-        // reconnect. A device that may only view drops what it may not
-        // follow, and one that may operate again takes up what it offers.
         let access_changed = self.view_only != view_only;
         self.view_only = view_only;
         if view_only && access_changed {
@@ -813,8 +763,6 @@ impl WorkspaceStore {
                     });
                 }
                 self.follow_project_moves();
-                // Only a client that can render pages offers to: the host
-                // hands an agent's requests to a client that renders them.
                 if crate::preview_backend() && !view_only {
                     self.offer_preview();
                 }
@@ -898,8 +846,6 @@ impl WorkspaceStore {
         (thread.host == self.host_key()).then_some(thread.session_id)
     }
 
-    /// What to call the attached machine from now on: its group may label it
-    /// after the window attached.
     pub(crate) fn retitle_host(&mut self, title: &str, cx: &mut Context<Self>) {
         if let WorkspaceAttachment::Remote { host_name, .. } = &mut self.attachment
             && host_name != title
@@ -931,9 +877,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// Connected only once the baseline is in: the transport's `Connected`
-    /// says the host answers, the replayed snapshots say the screen is current.
-    /// Either way the path is the transport's.
     pub fn connection_state(&self) -> ConnectionState {
         match &self.connection_state {
             ConnectionState::Connected { path } if !self.baseline_ready() => {
@@ -946,8 +889,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// A `Syncing` that only renames the path of a sync already under way
-    /// keeps the baseline collected so far.
     fn apply_connection_state(&mut self, state: ConnectionState) {
         let restarts = match &state {
             ConnectionState::Syncing { .. } => {
@@ -959,8 +900,6 @@ impl WorkspaceStore {
                 ConnectionState::Reconnecting { .. } | ConnectionState::Offline { .. }
             ),
         };
-        // State notifications and events use separate queues; a delayed disconnect
-        // must not clear baselines already applied for the current Scope request.
         let scope_is_current = self.applied_scope_request.is_some()
             && self.applied_scope_request == self.host.subscription_request_id(&Topic::Scope);
         let disconnected = matches!(
@@ -1058,8 +997,6 @@ impl WorkspaceStore {
                                 })
                             });
                         if queued || recorded {
-                            // Once adopted by the host replica, a later rewind must not
-                            // resurrect the acknowledged placeholder.
                             self.host.retire_acknowledged_message(&entry.key);
                             None
                         } else {
@@ -1186,7 +1123,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// End this store's one-link lifetime before its views are replaced.
     pub fn detach(&mut self, cx: &mut App) {
         for thread in self.threads.values_mut() {
             thread.history_task = None;
@@ -1289,11 +1225,6 @@ impl WorkspaceStore {
         self.acknowledge_read(cx);
     }
 
-    /// Report each open thread on screen read through its current
-    /// `updated_at` once its conversation has loaded. Only this marks a
-    /// thread read: a subscription can reach the host long after the user
-    /// left a view that never loaded. An acknowledgement is sent once per
-    /// change rather than once per event until the host's visit echo arrives.
     fn acknowledge_read(&mut self, cx: &mut Context<Self>) {
         if !self.conversation_on_screen {
             return;
@@ -1336,10 +1267,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// Whether a thread is gone from the visible index. A draft stays until
-    /// the user navigates away, unless it is deleted or its project leaves
-    /// the index: the host lists it for being on screen, which its status
-    /// may tell this client of first.
     fn left_index(&self, status: &SessionStatus) -> bool {
         if status.draft {
             let deleted = self
@@ -1355,19 +1282,11 @@ impl WorkspaceStore {
                         .any(|project| project.id == *project_id)
                 });
         }
-        // A thread not held that the host was asked for is not gone until
-        // the host says so.
         let unread = self.thread_meta(&status.session_id).is_none()
             && self.family_unread.contains(&status.session_id);
         !self.session_visible(&status.session_id) && !unread
     }
 
-    /// Every open thread that left the visible index — archived (alone or
-    /// with its lead), deleted — closes, so no surface keeps showing it,
-    /// unless it holds an authored write still undelivered, whose failure
-    /// needs its Retry and Discard controls on screen. What comes next is
-    /// the shell's, whose panes know what they showed
-    /// ([`Self::show_after_left`]).
     pub(super) fn reconcile_destination(&mut self, cx: &mut Context<Self>) {
         let left: Vec<String> = self
             .threads
@@ -1411,9 +1330,6 @@ impl WorkspaceStore {
         true
     }
 
-    /// After a baseline: a thread still listed is subscribed again, what the
-    /// new baseline dropped of it included, and one a scoped host no longer
-    /// lists closes.
     fn restore_index_selection(&mut self, cx: &mut Context<Self>) {
         for session_id in self.open_threads() {
             let visible = self
@@ -1445,7 +1361,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// Subscribe an open thread afresh; a reply in flight is from before.
     fn reopen_thread(&mut self, session_id: &str, cx: &mut App) {
         self.selection_moved_on();
         self.creation_request_generation = self.creation_request_generation.wrapping_add(1);
@@ -1460,13 +1375,7 @@ impl WorkspaceStore {
             .any(|meta| meta.id == session_id && meta.archived_at.is_none())
     }
 
-    /// Open the new-thread draft of the project the user last interacted with.
-    /// The runtime returns that project's standing draft when it already has
-    /// one, keeping its composer attachments. A remembered project that is
-    /// gone falls back to the first listed one, and a host with no project
-    /// to the quick thread's draft, which only a full workspace may start.
     pub(crate) fn open_fallback_draft(&mut self, cx: &mut Context<Self>) {
-        // A machine that lets this device only view starts nothing for it.
         if self.draft_fallback_pending || self.view_only {
             return;
         }
@@ -1568,8 +1477,6 @@ impl WorkspaceStore {
             .collect();
     }
 
-    /// The threads `session_id`'s `notify_when` watches follow, in the order it first named
-    /// them.
     pub(crate) fn watched_threads(&self, session_id: &str) -> Vec<String> {
         let mut threads: Vec<String> = Vec::new();
         for id in self
@@ -1643,10 +1550,6 @@ impl WorkspaceStore {
             .is_some_and(|ui| ui.right_panel_open)
     }
 
-    /// The project view: projects ordered by the activity of every thread
-    /// they hold, agents included, each listing its roster threads newest
-    /// updated first. Pinning, arranging and settling order only the threads
-    /// view.
     pub fn grouped_sessions(&self) -> Vec<ProjectGroup> {
         let mut groups = group_sessions(
             &self.index_replica.1,
@@ -1763,8 +1666,6 @@ impl WorkspaceStore {
         }));
     }
 
-    /// Keep the archived threads current until a matching release. Every
-    /// view that shows them holds them, so one closing never empties another.
     pub fn hold_archived_sessions(&mut self, cx: &mut Context<Self>) {
         self.archived_holds += 1;
         if self.archived_holds == 1 {
@@ -1785,7 +1686,6 @@ impl WorkspaceStore {
         self.archived_replica.is_none() && self.archived_failure.is_none()
     }
 
-    /// Why the archived threads could not be loaded, until a load succeeds.
     pub fn archived_failure(&self) -> Option<&str> {
         self.archived_failure
             .as_ref()
@@ -1846,7 +1746,6 @@ impl WorkspaceStore {
         !self.settings_replica.live_command_panel_disabled
     }
 
-    /// Whether a command of more than five rows shows only its first four.
     pub fn shortens_long_commands(&self) -> bool {
         self.settings_replica.shorten_long_commands
     }
@@ -1991,7 +1890,6 @@ impl WorkspaceStore {
     }
 
     pub fn session_unread(&self, session_id: &str) -> bool {
-        // A member, and a device the machine lets only view, read on this device.
         if !self.scope.is_full() || self.view_only {
             return self.thread_meta(session_id).is_some_and(|meta| {
                 !meta.is_settled()
@@ -2105,9 +2003,6 @@ impl WorkspaceStore {
             .map(|project| project.root.clone())
     }
 
-    /// Scan the *host's* external-agent histories. A failure is returned rather
-    /// than logged away: an empty list and a broken host look identical to the
-    /// user otherwise.
     pub fn scan_external_history(
         &self,
         cx: &mut App,
@@ -2143,9 +2038,6 @@ impl WorkspaceStore {
         )
     }
 
-    /// Subscribe to a project's import status. Callers must do this *before*
-    /// starting a run: a fast completion is only recoverable through the
-    /// subscription snapshot, not through the start reply.
     pub fn watch_external_import(&self, project_id: &str) {
         if !self.may_operate() || !self.baseline_topics.contains(&Topic::Scope) {
             return;
@@ -2191,10 +2083,6 @@ impl WorkspaceStore {
         )
     }
 
-    /// Ask the host to search its own stored sessions. The index, cache and
-    /// session order live there; this client keeps only the answer. A search
-    /// that failed whole answers with its failure as what could not be
-    /// searched.
     pub fn search_session_content(
         &self,
         query: String,
@@ -2316,9 +2204,6 @@ impl WorkspaceStore {
         };
     }
 
-    /// Follow the host's move of an older build's threads until a matching
-    /// release. Every view that shows it holds it, so one closing never
-    /// stops another's.
     pub(crate) fn hold_storage_migration(&mut self) {
         self.storage_migration_holds += 1;
         if self.storage_migration_holds == 1 {
@@ -2346,8 +2231,6 @@ impl WorkspaceStore {
         self.storage_migration.as_ref()
     }
 
-    /// Follow the host's disk usage until a matching release; the host
-    /// measures when it has nothing measured yet.
     pub(crate) fn hold_disk_usage(&mut self) {
         self.disk_usage_holds += 1;
         if self.disk_usage_holds == 1 {
@@ -2532,7 +2415,6 @@ impl WorkspaceStore {
         )
     }
 
-    /// Reserve the host path a client-only file uploads to.
     pub fn begin_upload(
         &self,
         session_id: String,

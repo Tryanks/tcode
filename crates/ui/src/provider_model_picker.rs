@@ -1,11 +1,3 @@
-//! Reusable native-provider model picker used by settings surfaces.
-//!
-//! The profile tabs (one per provider profile, built-in or user-created),
-//! resolved model catalog, offline/custom-model handling, and selection event
-//! live here so settings surfaces do not grow subtly different pickers. One
-//! picker holds a single selection; another adds models to a list its owner
-//! keeps, one pick after another.
-
 use std::rc::Rc;
 
 const OPTIONS: std::time::Duration = std::time::Duration::from_millis(200);
@@ -53,7 +45,6 @@ pub(crate) struct ProviderModelPicker {
     unchosen: SharedString,
     adding: Option<SharedString>,
     taken: Vec<(ProviderKind, String, Option<String>)>,
-    /// Only what Settings → Control lets a thread be started on is offered.
     startable: bool,
     _store_subscription: Subscription,
 }
@@ -107,7 +98,6 @@ impl ProviderModelPicker {
         self
     }
 
-    /// Offer only what Settings → Control lets a thread be started on.
     pub fn startable(mut self) -> Self {
         self.startable = true;
         self
@@ -150,9 +140,6 @@ impl ProviderModelPicker {
         options
     }
 
-    /// The models a profile tab offers. Only enabled profiles are offered for
-    /// new selections; a disabled profile stays configurable in Settings but
-    /// never reaches the picker.
     fn profile_offer(&self, profile_id: &str, cx: &App) -> Vec<ModelOption> {
         let store = self.store.read(cx);
         let Some(profile) = store
@@ -287,15 +274,11 @@ impl Render for ProviderModelPicker {
                             .into_any_element();
                     }
                 }
-                // A deleted profile falls back to the first tab (built-ins
-                // always exist, so the list is never empty).
                 let current_profile = if profiles.iter().any(|p| p.id == selected_profile) {
                     selected_profile
                 } else {
                     profiles.first().map(|p| p.id.clone()).unwrap_or_default()
                 };
-                // The catalog is a viewport of its own; cap it against the
-                // window so a short one scrolls instead of overflowing it.
                 let catalog = crate::sizing::fit_viewport(300., window.viewport_size().height);
                 let current_tab = profiles
                     .iter()
@@ -327,7 +310,6 @@ impl Render for ProviderModelPicker {
                     .collect();
                 let rows = fade.fill().render(layers).w_full().h(catalog);
 
-                // Keep profile tabs in the same order as the settings cards.
                 let mut tabs = TabBar::new("provider-model-picker-tabs")
                     .segmented()
                     .w_full();
@@ -394,7 +376,6 @@ impl Render for ProviderModelPicker {
 fn option_list(
     tab: usize,
     options: Rc<[ModelOption]>,
-    // Why the profile's catalog could not be listed.
     unlisted: Option<String>,
     picker: &Entity<ProviderModelPicker>,
     popover: &Entity<PopoverState>,

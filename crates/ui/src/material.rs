@@ -19,26 +19,19 @@ pub(crate) const CHAT_CONTENT_MAX_WIDTH: f32 = 680.;
 pub(crate) const CHAT_CONTENT_MIN_PADDING: f32 = 24.;
 pub(crate) const PANEL_CONTENT_MIN_WIDTH: f32 = 320.;
 pub(crate) const CHAT_RAIL_NARROWEST: f32 = 220.;
-/// The chat's side rail at its widest: a wider gutter only widens the room
-/// between the column and the rail, since card rows gain nothing past it.
 pub(crate) const CHAT_RAIL_WIDEST: f32 = 300.;
 pub(crate) const CHAT_RAIL_GAP: f32 = 16.;
 pub(crate) const CHAT_RAIL_EDGE: f32 = 16.;
 pub(crate) const CHAT_SIDE_GRIP: f32 = 12.;
 pub(crate) const COMPACT_PAGE_INSET: f32 = 16.;
-/// The touch-target height of a [`list_row`]. gpui-base carries no
-/// control-height token, so row heights are Tcode's.
 pub(crate) const LIST_ROW_MIN_HEIGHT: f32 = 56.;
 pub(crate) const CARD_INSET: f32 = 12.;
-/// The smallest square a finger can reliably hit. gpui-base carries no
-/// control-height token (its `TouchHandle::HIT_SIZE` is text selection's own).
 pub(crate) const TOUCH_TARGET: f32 = 44.;
 pub(crate) const TOUCH_ROW_ACTION_WIDTH: f32 = 30.;
 
 pub(crate) const HOVER: std::time::Duration = std::time::Duration::from_millis(200);
 pub(crate) const NUMBER_INPUT_WIDTH: f32 = 96.;
 
-/// The height of a text field. gpui-base carries no control-height token.
 pub(crate) fn input_height(compact: bool) -> f32 {
     if compact { TOUCH_TARGET } else { 32. }
 }
@@ -53,9 +46,6 @@ fn rgba(r: u8, g: u8, b: u8, a: u8) -> Hsla {
     .into()
 }
 
-/// T0 canvas: the theme's translucent tint over the native window material.
-/// Transparent when the macOS system material already tints the backdrop
-/// (`macos_backdrop`), so the two tints do not stack.
 pub fn canvas(cx: &App) -> Hsla {
     #[cfg(target_os = "macos")]
     if crate::macos_backdrop::installed(cx) {
@@ -64,8 +54,6 @@ pub fn canvas(cx: &App) -> Hsla {
     cx.theme().background
 }
 
-/// Flatten the canvas over fullscreen vibrancy, where its translucent color
-/// would otherwise composite against black.
 pub fn opaque_canvas(cx: &App) -> Hsla {
     Hsla {
         a: 1.,
@@ -112,7 +100,6 @@ pub(crate) fn user_bubble_padding(compact: bool) -> (Pixels, Pixels) {
 pub(crate) fn user_bubble_fill(cx: &App) -> Hsla {
     cx.theme().foreground.opacity(0.06)
 }
-/// The phone's bottom sheet, top corners only.
 pub fn radius_overlay_sheet(cx: &App) -> Pixels {
     cx.theme().tokens.radius.xl
 }
@@ -162,8 +149,6 @@ pub(crate) fn field_lift(focus: f32, cx: &App) -> BoxShadow {
         .spread_radius(px(-8.))
 }
 
-/// A text field's border, which turns no colour with the keyboard: it only
-/// darkens, while the field [lifts](field_lift).
 pub(crate) fn field_border(focused: bool, cx: &App) -> Hsla {
     let theme = cx.theme();
     if focused {
@@ -251,8 +236,6 @@ pub fn lifting_panel<E: Styled>(el: E, side: Side, lift: f32, cx: &App) -> Raise
     el.bg(docked.blend(cx.theme().popover.opacity(lift)))
 }
 
-/// A card inside a page or a chat column: its radius, inset, gap and the muted
-/// wash. [`card_secondary`] and [`card_raised`] change only the fill.
 pub fn card(cx: &App) -> Div {
     let spacing = &cx.theme().tokens.spacing;
     v_flex()
@@ -303,8 +286,6 @@ pub struct Raised<E> {
 }
 
 impl<E> Raised<E> {
-    /// Draw the shadows only around the surface at rest as well, for a
-    /// surface whose own fill is translucent.
     pub(crate) fn see_through(mut self) -> Self {
         self.see_through = true;
         self
@@ -324,19 +305,6 @@ pub struct RaisedLayout {
     opacity: f32,
 }
 
-/// The regions `shadow` of a surface at `bounds` with `radii` corners is
-/// drawn in while the surface is faint: all round it, and the parts of its
-/// corners' squares the rounding leaves open. Their edges lie on device
-/// pixels the surface covers whole, so neighbours meet without a gap or an
-/// overlap.
-///
-/// GPUI culls a shadow whose content mask misses the rectangle it blurs,
-/// although it draws the blur well past it (`Scene::insert_primitive`
-/// against the shadow shader's margin). A shadow whose rectangle lies inside
-/// the surface on a side, which a small or negative spread makes it, would
-/// be culled from that side's region entirely: each region reaches into the
-/// surface just past the rectangle's edge on its side, and the shadow is
-/// drawn under that edge of the surface too.
 fn around(
     bounds: gpui::Bounds<Pixels>,
     radii: gpui::Corners<Pixels>,
@@ -483,8 +451,6 @@ impl<E: IntoElement + Styled + 'static> gpui::Element for Raised<E> {
                 bottom_right: radius(corners.bottom_right),
                 bottom_left: radius(corners.bottom_left),
             };
-            // The surface's own opacity is applied as it paints itself,
-            // after these.
             let opacity = layout.opacity;
             let shadows: Vec<BoxShadow> = layout
                 .shadows
@@ -545,8 +511,6 @@ pub fn card_header_row(cx: &App) -> Div {
         .items_center()
 }
 
-/// A banner washed in one semantic `tone` (danger, warning, info). The 10pt
-/// vertical inset has no gpui-base spacing token (it has 8 and 12).
 pub fn notice(tone: Hsla, cx: &App) -> Div {
     h_flex()
         .w_full()
@@ -615,9 +579,6 @@ pub fn grouped(rows: Vec<gpui::AnyElement>, cx: &App) -> Raised<Div> {
     group
 }
 
-/// One row inside a [`group`]: label leading, control trailing, at the card
-/// inset. The 10pt vertical inset has no gpui-base spacing token (it has 8
-/// and 12).
 pub fn group_row(cx: &App) -> Div {
     h_flex()
         .w_full()
@@ -684,15 +645,12 @@ pub fn panel_row(
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum ItemFill {
-    /// Nothing: an item that cannot be chosen.
     Inert,
     Hover,
     Highlight(Hsla),
 }
 
 impl ItemFill {
-    /// [`ItemFill::Highlight`] with `fill` while `on`, [`ItemFill::Hover`]
-    /// otherwise.
     pub fn highlight(on: bool, fill: Hsla) -> Self {
         if on {
             Self::Highlight(fill)
@@ -702,17 +660,11 @@ impl ItemFill {
     }
 }
 
-/// A row's list hover fill, gliding as the pointer comes and goes, for the
-/// row's first child; the row must be positioned and have an id.
 pub(crate) fn row_hover(radius: Pixels, cx: &App) -> crate::motion::Sampled {
     let hover = cx.theme().list_hover;
     crate::motion::hover_layer(None, hover.opacity(0.), hover, radius, HOVER.into())
 }
 
-/// One item of a menu or a menu-like picker: its inset, gap, radius and, on a
-/// touch layout, a [`TOUCH_TARGET`] height, and the `fill` beneath its
-/// content, which glides as the pointer and the highlight come and go. The
-/// item must be given an id.
 pub fn menu_item_frame(touch: bool, fill: ItemFill, cx: &App) -> Div {
     let spacing = &cx.theme().tokens.spacing;
     let radius = px(8.);
@@ -788,8 +740,6 @@ pub fn bar_title(title: impl Into<SharedString>, cx: &App) -> Div {
         .child(crate::widgets::fade_text(title.into()))
 }
 
-/// The height of a [`selectable_row`]. gpui-base carries no control-height
-/// token.
 pub(crate) fn selectable_row_height(compact: bool) -> f32 {
     if compact { TOUCH_TARGET } else { 32. }
 }
@@ -937,8 +887,6 @@ where
         })
 }
 
-/// The caption above one section of a navigable content list: at the page
-/// inset on a compact layout, a desktop section bar's height otherwise.
 pub fn list_caption(label: SharedString, compact: bool, cx: &App) -> Div {
     let spacing = &cx.theme().tokens.spacing;
     let caption = div().w_full().text_caption(cx);
@@ -967,9 +915,6 @@ pub fn brand_wordmark(cx: &App) -> impl IntoElement {
     )
 }
 
-/// The scrim behind modal overlays. Passing the ink `foreground` through in
-/// dark mode would *lighten* the page behind the overlay instead of pushing it
-/// back, so the dark scrim is black.
 pub fn scrim(progress: f32, cx: &App) -> Hsla {
     cx.theme().by_mode(
         cx.theme().foreground.opacity(0.32 * progress),
@@ -1053,12 +998,6 @@ pub fn toolbar_icon_button(
     }
 }
 
-/// The indented body under a work-log row, a plan or a file edit: a hairline
-/// rail 8pt in from the column, with its content another 14pt clear of it.
-///
-/// The 8pt is padding on a full-width wrapper, never a margin on the rail
-/// itself: a `w_full` box with `ml_2` is 8pt *wider* than the column it sits in,
-/// and on a compact page that is 8pt straight off the edge.
 pub fn rail_detail(content: impl IntoElement, cx: &App) -> Div {
     div().w_full().min_w_0().pl_2().child(
         div()
@@ -1072,8 +1011,6 @@ pub fn rail_detail(content: impl IntoElement, cx: &App) -> Div {
     )
 }
 
-/// A dot in a status color, beside the text it qualifies. A glyph, not text,
-/// so no type token sizes it.
 pub fn status_dot(color: Hsla) -> Div {
     div().flex_none().size(px(8.)).rounded_full().bg(color)
 }
@@ -1100,9 +1037,6 @@ pub fn chip(label: impl Into<SharedString>, cx: &App) -> Div {
     semantic_chip(label, cx.theme().secondary, cx.theme().foreground, cx)
 }
 
-/// Uppercase section label with the design system's 0.08em tracking.
-/// GPUI has no letter-spacing primitive, so the 10.5px label is split into
-/// glyph elements with an exact 0.84px inter-glyph gap.
 pub(crate) fn tracked_uppercase(text: &str) -> Div {
     gpui_base::h_flex().gap(px(0.84)).children(
         text.to_uppercase()
@@ -1111,12 +1045,6 @@ pub(crate) fn tracked_uppercase(text: &str) -> Div {
     )
 }
 
-/// Gives a raw clickable surface the same keyboard and accessibility treatment
-/// as the component-library controls. GPUI automatically maps Enter/Space to
-/// `on_click` for a focused clickable element; this helper supplies the tab stop,
-/// semantic role/name, and a keyboard-only outline that remains legible in
-/// both themes without changing layout, fading in and out with the keyboard's
-/// focus.
 pub fn accessible_clickable<E: gpui::Element + gpui::InteractiveElement + Styled>(
     el: E,
     id: impl Into<ElementId>,
@@ -1133,11 +1061,6 @@ pub fn accessible_clickable<E: gpui::Element + gpui::InteractiveElement + Styled
     }
 }
 
-/// A surface [`accessible_clickable`] made clickable. It holds its own focus
-/// handle, kept under its id, and paints its focus ring over itself fading in
-/// and out ([`crate::motion::focus_ring`]): with GPUI's `tab_index` alone the
-/// handle is GPUI's, and only its `focus_visible` style, which switches at
-/// once, knows the keyboard focused it.
 pub struct Clickable<E: gpui::Element + gpui::InteractiveElement> {
     inner: Option<Stateful<E>>,
     id: ElementId,
@@ -1266,10 +1189,6 @@ impl gpui::StyledImage for Clickable<gpui::Img> {
     }
 }
 
-/// The keyboard focus ring of a clickable that is not a `Button`.
-///
-/// Inset: GPUI paints a drop shadow's whole rectangle beneath its element
-/// rather than only outside it, so an outset ring fills a transparent control.
 pub(crate) fn focus_ring(cx: &App) -> BoxShadow {
     let ring = cx.theme().foreground.opacity(0.35);
     BoxShadow::new(px(0.), px(0.), ring)

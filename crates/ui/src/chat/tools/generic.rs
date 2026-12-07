@@ -65,8 +65,6 @@ fn is_empty(value: &Value) -> bool {
     }
 }
 
-/// The input as its keys and values. A nested value shows folded, by its
-/// size, until opened; a long string shows its first lines.
 fn input_section(call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Option<AnyElement> {
     if is_empty(call.input) {
         return None;

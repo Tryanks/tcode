@@ -254,15 +254,6 @@ struct Window {
     records: Vec<StoredEvent>,
 }
 
-/// Choose the contiguous cursors a reply covers and the records it sends for
-/// them. Starting from the `backwards` end of `requested`, records are taken
-/// while the reply fits [`SESSION_WINDOW_BYTES`], and always at least one. A
-/// record whose reply alone is longer than `line_limit`, the longest line the
-/// receiving connection carries, is sent as [`AgentEvent::RecordWithheld`]
-/// with its size and its row (`rows[index]`), since a network connection
-/// closes on a longer line; it stays on the host, read whole through an
-/// original, and an in-process connection, which has no limit, gets it whole. Consecutive deltas of one item are merged into one, which folds
-/// the same because nothing between them moves the turn.
 fn wire_window(
     records: &[StoredEvent],
     rows: &[u64],
@@ -346,14 +337,8 @@ fn wire_window(
     }
 }
 
-/// What a window is cut from: the records of the rows before `end` of a log,
-/// all of them or only its last ones, with the turns of the whole log.
-///
-/// Cursors are row positions. A blank row holds no record, so a range of
-/// cursors can hold fewer records than it spans.
 struct LogView<'a> {
     records: &'a [StoredEvent],
-    /// Lower cursor covered by this read, including blank rows.
     from: u64,
     rows: &'a [u64],
     end: u64,
@@ -363,12 +348,6 @@ struct LogView<'a> {
 }
 
 impl LogView<'_> {
-    /// Move a window start back to the row that opens its turn. The client
-    /// folds only the records it holds, so a window that begins mid-turn
-    /// renders a partial first turn whose entries shift as earlier pages
-    /// arrive, while a window that begins where a turn begins opens its turns
-    /// exactly where the full log does. Rows that open no turn leave the
-    /// start unchanged.
     fn turn_aligned_start(&self, start: u64) -> u64 {
         let opened_before = self.turn_starts.partition_point(|&row| row <= start);
         opened_before
@@ -376,7 +355,6 @@ impl LogView<'_> {
             .map_or(start, |last| self.turn_starts[last])
     }
 
-    /// The index of the first record at or after row `position`.
     fn index(&self, position: u64) -> usize {
         self.rows.partition_point(|row| *row < position)
     }
@@ -389,13 +367,6 @@ impl LogView<'_> {
         }
     }
 
-    /// The window answering a subscription, which always reaches the end of
-    /// the log: the records from its cursor on when they fit one reply, and
-    /// otherwise, or without a cursor, a baseline: the tail from a turn start
-    /// about [`BASELINE_RECORDS`] rows back, cut to the byte budget from its
-    /// newest end. A client that missed more than a reply holds gets the
-    /// thread as a fresh subscriber does, in one reply, rather than every
-    /// record it missed over as many round trips.
     fn events_window(&self, subscription: &Subscription, line_limit: Option<usize>) -> ServerEvent {
         let continuation = subscription
             .after
@@ -410,8 +381,6 @@ impl LogView<'_> {
         }
     }
 
-    /// The records from `after` on, as many as fit one reply, or without it
-    /// the baseline [`Self::events_window`] describes.
     fn window(&self, topic: &Topic, after: Option<u64>, line_limit: Option<usize>) -> ServerEvent {
         let empty = HostMessage::Event(EventEnvelope {
             request_id: Some(u64::MAX),
@@ -492,23 +461,8 @@ fn wire_overhead(empty: &HostMessage) -> usize {
     serde_json::to_vec(empty).expect("serializable reply").len() + 1
 }
 
-/// How far back a baseline reaches before its turn start and byte budget.
 const BASELINE_RECORDS: u64 = 400;
 
-/// The complete event log of one session, held in memory while the session
-/// is resident so history windows cost the page rather than a re-read of the
-/// stored log, plus the fold that decides where each window may start.
-///
-/// Memory policy: [`AppState::event_records`] holds a log for every live or
-/// parked session (bounded by the resident LRU) and for nothing else. A log
-/// is read off the mailbox ([`Hydration`]) when a client opens the session or
-/// when the session first appends in this process, and is dropped once the
-/// session leaves residency and the store writer has flushed every append
-/// queued from it ([`AppState::release_stale_session_logs`]): until then the
-/// log, not the store, is the whole conversation.
-///
-/// A turn-changes snapshot that a later one supersedes is held without its
-/// diffs, as the store keeps it, so no window sends them.
 #[derive(Clone)]
 pub(super) struct SessionLog {
     records: Vec<StoredEvent>,
@@ -579,7 +533,6 @@ impl SessionLog {
         &self.records[self.rows.partition_point(|row| *row < position)..]
     }
 
-    /// The pure fold of every record, before any `mark_idle`.
     pub(super) fn fold(&self) -> &Timeline {
         &self.fold
     }
@@ -592,7 +545,6 @@ impl SessionLog {
         }
     }
 
-    /// The row just past the last record: the log's end cursor.
     pub(super) fn end(&self) -> u64 {
         self.next_row
     }
@@ -797,8 +749,6 @@ impl Tail {
             },
         )?;
         if after.is_some() && bytes > SESSION_WINDOW_BYTES {
-            // More follows the cursor than one reply holds: the subscriber
-            // gets the baseline instead (`LogView::events_window`).
             return Self::read_cut(read, None, page);
         }
         if after.is_none() {
@@ -821,14 +771,6 @@ impl Tail {
     }
 }
 
-/// A session's log being read and folded off the mailbox, and what waits for
-/// it. A session has at most one, and none while its log is resident.
-///
-/// The read covers the rows before the position the store writer found next
-/// in its queue order, so it holds every record whose append was queued
-/// before the hydration began and none queued after. Every record accepted
-/// for the session from then on is held in `pending`, in order, and takes the
-/// rows after that end.
 pub(super) struct Hydration {
     live: bool,
     pending: Vec<StoredEvent>,
@@ -861,8 +803,6 @@ impl<T> LogAnswer<T> {
 }
 
 impl AppState {
-    /// The session's hydration, begun unless its log is being read already.
-    /// Callers check first that the log is not resident.
     pub(super) fn hydrate_log(
         &mut self,
         session_id: &str,
@@ -937,8 +877,6 @@ impl AppState {
         hydration
     }
 
-    /// Serve everything that waited for the log, in the order of its
-    /// records, and keep the log only if its session is resident.
     fn finish_hydration(
         &mut self,
         session_id: String,
@@ -986,8 +924,6 @@ impl AppState {
             session_id: session_id.clone(),
         };
         let live = hydration.live || (indexed && !hydration.replies.is_empty());
-        // Records a live log accepted are out already: a waiting subscription
-        // gets a window that holds them. Otherwise they follow the windows.
         if !live {
             self.reply_from_log(&log, &hydration.replies, cx);
         }
@@ -1050,8 +986,6 @@ impl AppState {
         }
     }
 
-    /// Send `window` as the reply to a subscription unless nobody is
-    /// subscribed any more, and acknowledge the request.
     fn reply_with(
         &self,
         window: ServerEvent,
@@ -1204,9 +1138,6 @@ impl AppState {
         }
     }
 
-    /// Accept a record for a session whose log is not resident. It is held
-    /// while the log is read, since its row comes after whatever the read
-    /// holds, and sent at once when the log is already live.
     pub(super) fn hold_record(&mut self, session_id: &str, record: StoredEvent, cx: &mut HostCx) {
         let hydration = self.hydrate_log(session_id, None, cx);
         let live = hydration.live;
@@ -1473,12 +1404,6 @@ impl AppState {
         )
     }
 
-    /// Queue a store-writer barrier for every cached log whose session left
-    /// residency, and drop the log once the barrier confirms every earlier
-    /// write committed: a cold read after that sees every append the log had
-    /// accepted. Appends that race the barrier re-arm it. A barrier that
-    /// reports a failed write, or a writer that is gone, keeps the log: it is
-    /// then the only complete copy of the conversation.
     pub(super) fn release_stale_session_logs(&mut self, cx: &mut HostCx) {
         let stale: Vec<(String, u64)> = self
             .event_records
@@ -1505,8 +1430,6 @@ impl AppState {
                         return;
                     };
                     if let Err(error) = flushed_ok {
-                        // The barrier stays armed, so the log is never offered
-                        // for release again.
                         log::warn!("keeping the in-memory history of {session_id}: {error}");
                         return;
                     }
@@ -1586,9 +1509,6 @@ mod tests {
             known_index: None,
         };
         let resident = SessionLog::new(store.read_log("thread").unwrap());
-        // The record after the cursor alone overflows a reply, so both the
-        // cold read and the resident log answer with the tail, in one reply
-        // that reaches the end of the log.
         let cold = Tail::read_cut(&cut, subscription.after, None)
             .unwrap()
             .unwrap()

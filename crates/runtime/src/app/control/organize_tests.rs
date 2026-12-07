@@ -95,7 +95,6 @@ fn update_threads_previews_then_settles_with_its_real_side_effects() {
             },
         )
         .unwrap();
-    // What a model reads before it writes: the thread as get_thread shows it.
     let shown = call(
         &state,
         cx,
@@ -268,7 +267,6 @@ fn follow_up_carries_the_hosts_time_and_keeps_it_when_set_again() {
 #[test]
 fn follow_up_parked_and_the_suggest_tier_hold_automatic_settlement() {
     let store = TestStore::new("tcode-control-protections");
-    // The threads' activity was ten days before the host starts.
     let stamp = test_start_millis();
     for id in ["plain", "follow", "parked"] {
         let mut meta = thread(id, store.root());
@@ -348,8 +346,6 @@ fn follow_up_parked_and_the_suggest_tier_hold_automatic_settlement() {
     assert_eq!(settled(cx), [true, true, true]);
 }
 
-/// An activity log this build cannot read does not stop the host: a write is still made,
-/// the first record refused saving says why, and the file is not written over.
 #[test]
 fn unreadable_own_files_do_not_stop_the_host_and_are_never_written_over() {
     let store = TestStore::new("tcode-control-unreadable");

@@ -22,10 +22,6 @@ impl Mapper {
                 ));
                 events
             }
-            // Claude 5 models stream a thinking block whose deltas carry no
-            // text, so the block's start is the only sign the model is
-            // thinking: a placeholder reasoning item renders as "Thinking…"
-            // until text or the next block arrives.
             Some("content_block_start")
                 if event.pointer("/content_block/type").and_then(Value::as_str)
                     == Some("thinking") =>
@@ -77,8 +73,6 @@ impl Mapper {
         }
     }
 
-    /// Stream deltas are cumulative fields within one request, never increments.
-    /// Assistant messages can repeat an ID for parallel tool blocks.
     pub(super) fn observe_request_usage(
         &mut self,
         id: Option<&str>,
@@ -102,13 +96,11 @@ impl Mapper {
                 "cache_creation_input_tokens",
                 "output_tokens",
             ] {
-                if let Some(value) = fields.get(key).filter(|v| v.is_u64()) {
-                    // Non-streaming assistant output is a placeholder; never regress
-                    // the cumulative output already observed in the stream.
-                    if key != "output_tokens" || value.as_u64() >= self.request_usage[key].as_u64()
-                    {
-                        self.request_usage[key] = value.clone();
-                    }
+                if let Some(value) = fields.get(key).filter(|v| v.is_u64())
+                    && (key != "output_tokens"
+                        || value.as_u64() >= self.request_usage[key].as_u64())
+                {
+                    self.request_usage[key] = value.clone();
                 }
             }
         }
@@ -117,8 +109,6 @@ impl Mapper {
         self.latest_usage.input_tokens = mapped.input_tokens;
         self.latest_usage.cached_input_tokens = mapped.cached_input_tokens;
         self.latest_usage.output_tokens = mapped.output_tokens;
-        // Claude's context observation counts the latest request's input and caches.
-        // Output deltas describe generated traffic, not a new input observation.
         self.latest_usage.used_tokens = mapped.input_tokens.map(|input| {
             input
                 .saturating_add(mapped.cached_input_tokens.unwrap_or(0))
@@ -147,9 +137,6 @@ impl Mapper {
         }
     }
 
-    /// `message`'s model, when it is not the one Claude Code last reported;
-    /// `from` is the model Claude Code says it switched away from, where it
-    /// says one.
     pub(super) fn observe_served_model(
         &mut self,
         message: &Value,
@@ -188,16 +175,11 @@ impl Mapper {
         let content = message.array_at("content");
         let first_index = state.blocks_seen;
         state.blocks_seen += content.map_or(0, Vec::len);
-        // Split assistant blocks retain the message_start model even after a
-        // fallback boundary; observing an unchanged header would undo the switch.
         if model_changed {
             out.extend(self.observe_served_model(message, None));
         }
         out.extend(self.observe_stop_reason(message.str_at("stop_reason")));
         let Some(content) = content else { return out };
-        // Thinking blocks the server tagged as narration carry its summary of
-        // the prose the model wrote to the user between tool calls; Claude Code
-        // shows them as messages, not as reasoning.
         let narration: Vec<u64> = msg
             .array_at("narration_block_indexes")
             .map(|indexes| indexes.iter().filter_map(Value::as_u64).collect())
@@ -350,8 +332,6 @@ impl Mapper {
                 Some(i) => i,
                 None => continue,
             };
-            // A background Agent's tool_result only acknowledges the launch;
-            // the subagent keeps running until its task_notification.
             if matches!(item, ToolItem::Subagent { .. })
                 && msg
                     .pointer("/tool_use_result/status")
@@ -382,9 +362,6 @@ impl Mapper {
                 .get("is_error")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            // Where the session works after it entered or left a worktree:
-            // the worktree, and on leaving it the directory it worked in
-            // before, which `restoredCwd` names only as the shell's last cd.
             let result_path = |key: &str| {
                 msg.pointer(&format!("/tool_use_result/{key}"))
                     .and_then(Value::as_str)

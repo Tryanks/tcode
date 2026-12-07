@@ -1,6 +1,3 @@
-//! Writes to a Forgejo or Gitea pull request. Each is sent once; an answer that cannot say
-//! whether the server applied it is uncertain, never retried.
-
 use super::{
     api::{Request, Response},
     reads::{MAX_PAGES, PULL_REQUEST, Pull, reaction_name, text},
@@ -326,8 +323,6 @@ pub(super) fn act(pull: &Pull<'_>, action: &PullRequestAction) -> Outcome {
     result().unwrap_or_else(Outcome::Rejected)
 }
 
-/// One review request carries the verdict, the body and every line comment, so a review is
-/// never left half sent.
 pub(super) fn submit_review(
     pull: &Pull<'_>,
     verdict: PullRequestReviewVerdict,

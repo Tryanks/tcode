@@ -38,14 +38,10 @@ const STATIC_BUNDLE: Option<StaticBundle> = Some(&[
 #[cfg(not(feature = "web"))]
 const STATIC_BUNDLE: Option<StaticBundle> = None;
 
-/// The browser listener stays on loopback unless asked otherwise; devices
-/// reach the machine through Traverse.
 const DEFAULT_BROWSER_LISTEN: &str = "127.0.0.1:47420";
 const INVITATION_FILE: &str = "invitation.json";
-/// How often a running migration prints its progress.
 const MIGRATION_REPORT_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Set by SIGINT or SIGTERM: cancels a startup migration, then stops `serve`.
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 fn main() {
@@ -76,9 +72,6 @@ fn print_usage() {
     );
 }
 
-/// Every `--traverse` value in order: `official`, a self-hosted base URL, or
-/// `off` alone for none. Without the option the machine uses the official
-/// service.
 fn parse_traverse(values: Vec<String>) -> Result<Vec<ManifestSource>, String> {
     if values.is_empty() {
         return Ok(vec![ManifestSource::Official]);
@@ -224,8 +217,6 @@ fn serve_command(args: &[String]) -> Result<(), String> {
     println!("Machine id: {}", traverse_host.endpoint_id());
     println!("UDP port: {port}");
     if relayed {
-        // An invite minted before the relay is known would name none; wait
-        // briefly, never indefinitely.
         traverse_host.wait_online(Duration::from_secs(5));
     }
     if traverse_host.pairing_enabled() {
@@ -292,9 +283,6 @@ fn serve_command(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Move an older build's data dir in and its threads into `tcode.db` before
-/// the host starts, printing progress; an interrupt cancels it, losing
-/// nothing, and the next start continues.
 fn migrate_store(store: &SessionStore) -> Result<Migration, String> {
     let open_error = |error: std::io::Error| format!("could not open session store: {error}");
     let needed = store.needs_migration().map_err(open_error)?;
@@ -398,8 +386,6 @@ struct InvitationFile {
     addrs: Vec<String>,
 }
 
-/// How long the sources may take to settle before their first summary is
-/// printed anyway.
 const TRAVERSE_SETTLE: Duration = Duration::from_secs(30);
 
 fn log_traverse_status(events: impl IntoIterator<Item = Vec<TraverseSourceStatus>>) {
@@ -560,7 +546,6 @@ fn pair_command(args: &[String]) -> Result<(), String> {
     print_invite(&invite, file.expires_unix - now_unix(), &file.addrs)
 }
 
-/// `addrs` are printed for a person to read, never put in the link.
 fn print_invite(invite: &PairInvite, remaining_secs: u64, addrs: &[String]) -> Result<(), String> {
     let url = pair_url(invite);
     let qr = QrCode::new(url.as_bytes()).map_err(|error| error.to_string())?;
@@ -606,7 +591,6 @@ fn select_agents(settings: &mut Settings, selection: &str) -> Result<(), String>
     Ok(())
 }
 
-/// Every value given for a repeatable option, in order.
 fn option_values(args: &[String], name: &str) -> Vec<String> {
     args.windows(2)
         .filter(|pair| pair[0] == name)
@@ -629,8 +613,6 @@ fn reject_unknown_options(args: &[String], options_with_values: &[&str]) -> Resu
     Ok(())
 }
 
-/// The ends of the pipe the interrupt handler writes one byte to, so
-/// [`wait_for_interrupt`] can sleep in `read` until a signal arrives.
 #[cfg(unix)]
 static INTERRUPT_PIPE: [std::sync::atomic::AtomicI32; 2] = [
     std::sync::atomic::AtomicI32::new(-1),
@@ -652,7 +634,6 @@ fn install_interrupt_handler() {
         fn signal(signal: i32, handler: SignalHandler) -> SignalHandler;
     }
     extern "C" fn handle_interrupt(_: i32) {
-        // Only the first signal writes, so the byte never meets a full pipe.
         if !INTERRUPTED.swap(true, Relaxed) {
             let fd = INTERRUPT_PIPE[1].load(Relaxed);
             if fd >= 0 {
@@ -677,9 +658,6 @@ fn install_interrupt_handler() {
     }
 }
 
-/// Console interrupts keep their default effect: a migration they end is
-/// discarded by the next start, and the sources are untouched until it
-/// publishes.
 #[cfg(not(unix))]
 fn install_interrupt_handler() {}
 

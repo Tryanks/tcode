@@ -40,7 +40,6 @@ pub fn connect(
     let github = crate::github::GitHub::new(crate::github::GitHubApi::host(
         crate::github::Credentials::new(store.clone(), environment.clone()),
     ));
-    // One file, so a host's marks never overwrite another's.
     let viewed = Arc::new(ViewedMarks::new(store.data_file("viewed-marks.json")));
     let forgejo = crate::forgejo::Forgejo::new(store.clone(), environment.clone(), viewed.clone());
     let gitlab = crate::gitlab::GitLab::new(store.clone(), environment.clone(), viewed.clone());
@@ -57,11 +56,7 @@ pub trait Forge: Send + Sync {
     fn configure(&self, hosts: BTreeMap<String, HostSettings>);
     fn credential_status(&self) -> BTreeMap<String, HostStatus>;
     fn forget_credential(&self, host: &str);
-    /// Asks the host whose `token` is (sent with `email` where the kind takes one) without
-    /// saving it.
     fn check_token(&self, host: &str, token: &str, email: Option<&str>) -> TokenCheck;
-    /// Learns whose the saved or environment token the host uses is, when that is not yet
-    /// known, for [`credential_status`](Self::credential_status) to report.
     fn identify(&self, host: &str);
 
     fn pull_request_url(&self, url: &str) -> Option<(PullRequestKey, String)>;
@@ -137,9 +132,6 @@ pub trait Forge: Send + Sync {
         Err(Rejection::Invalid)
     }
 
-    /// One fingerprint per key, in order. `Ok(None)` is a pull request the host gave none for,
-    /// as every one is on a host without fingerprints; it takes the reads gated by its sync
-    /// snapshot.
     fn fingerprints(
         &self,
         keys: &[PullRequestKey],
@@ -154,7 +146,6 @@ pub trait Forge: Send + Sync {
     ) -> Result<Option<Vec<PullRequestRemark>>, ForgeError>;
 }
 
-/// Why a host could not answer, in Tcode's terms.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForgeError {
     pub kind: ForgeErrorKind,
@@ -166,28 +157,18 @@ pub enum ForgeErrorKind {
     HostDisabled,
     NoCredential,
     Unauthorized,
-    /// Refused before any request while an earlier rate limit lasts.
-    Paused {
-        retry_at: SystemTime,
-    },
-    RateLimited {
-        retry_at: SystemTime,
-    },
+    Paused { retry_at: SystemTime },
+    RateLimited { retry_at: SystemTime },
     NotFound,
-    Refused {
-        messages: Vec<String>,
-    },
+    Refused { messages: Vec<String> },
     Uncertain,
     Deadline,
     TooLarge,
     UnknownKind,
-    /// A read Tcode refuses before any request: an invalid revision, path or media URL.
     InvalidInput,
     UnsupportedMedia,
     CredentialsUnreadable,
-    CliFailed {
-        tool: String,
-    },
+    CliFailed { tool: String },
 }
 
 impl std::fmt::Display for ForgeError {
@@ -215,7 +196,6 @@ impl ForgeError {
         }
     }
 
-    /// When a rate limit or the pause after one ends.
     pub fn retry_at(&self) -> Option<SystemTime> {
         match self.kind {
             ForgeErrorKind::Paused { retry_at } | ForgeErrorKind::RateLimited { retry_at } => {
@@ -225,7 +205,6 @@ impl ForgeError {
         }
     }
 
-    /// Why a write was not sent, or why the host refused it.
     pub fn rejection(self) -> Rejection {
         match self.kind {
             ForgeErrorKind::HostDisabled => Rejection::HostDisabled,
@@ -246,9 +225,6 @@ impl ForgeError {
     }
 }
 
-/// A refusal whose body is not the JSON the host's API answers in, such as a proxy's error
-/// page, in the host's words: its text, cut after a thousand characters with an ellipsis so a
-/// page does not fill the notice. Nothing for an empty body.
 pub(crate) fn unparsed(body: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(body);
     let text = text.trim();
@@ -303,7 +279,6 @@ impl Repository {
 #[derive(Debug, Clone)]
 pub struct Summary {
     pub snapshot: PullRequestSnapshot,
-    /// Absent on hosts where native membership cannot be read.
     pub stack_number: Option<Option<u64>>,
 }
 
@@ -318,7 +293,6 @@ pub enum Anchoring {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeSubmission {
-    /// Answered at once, or refused before anything was sent.
     Done(Outcome),
     Following {
         id: String,
@@ -331,8 +305,6 @@ pub struct StackRebase {
     pub layers: Vec<(u64, String)>,
     run: Run,
 }
-/// Rebases and pushes the layers until they end or the stop stops them, telling its argument
-/// each layer's step as it happens.
 type Run = Box<dyn FnOnce(&RebaseStop, &mut dyn FnMut(usize, StackRebaseStep)) -> Outcome + Send>;
 pub use crate::github::stack_rebase::Stop as RebaseStop;
 impl StackRebase {
@@ -348,8 +320,6 @@ impl StackRebase {
         }
     }
 
-    /// Runs the rebase until it ends or `stop` stops it, telling `progress` each layer's step,
-    /// and answers how it ended.
     pub fn run(
         self,
         stop: &RebaseStop,
@@ -359,8 +329,6 @@ impl StackRebase {
     }
 }
 
-/// Two parts, so a watch reads only what moved: `status` needs the detail read, `remarks` the
-/// far costlier activity read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fingerprint {
     pub status: String,
@@ -374,8 +342,6 @@ pub struct Tail {
 }
 pub type Tails = HashMap<String, Tail>;
 
-/// Whether the host offers what `action` asks for. One the host lacks is refused before any
-/// request, so a stale client never reaches the host with it.
 fn offered(capabilities: &PullRequestCapabilities, action: &PullRequestAction) -> bool {
     match action {
         PullRequestAction::ReplyToThread { .. } => capabilities.reply,
@@ -626,12 +592,10 @@ impl Forge for Hosts {
             }
         }
         for (host, github) in self.github.credential_status() {
-            // gh names only GitHub hosts, whatever their names say.
             if matches!(self.kind(&host), None | Some(HostKind::Github)) {
                 status.insert(host, github);
             }
         }
-        // Every kind reads its saved token from the one file.
         if let Some(error) = self.store.secrets_unreadable() {
             for found in status.values_mut() {
                 found.problem = Some(HostProblem::CredentialsUnreadable {
@@ -881,8 +845,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// A host is served by the kind settings give it; otherwise its name decides, and a host
-    /// whose name says nothing is of no kind, which goes by its own name.
     #[test]
     fn each_host_goes_to_its_kinds_implementation() {
         let root = std::env::temp_dir().join(format!("tcode-hosts-{}", uuid::Uuid::new_v4()));

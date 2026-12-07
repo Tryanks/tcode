@@ -14,8 +14,6 @@ pub(crate) struct Request {
     #[cfg_attr(not(feature = "browser"), allow(dead_code))]
     pub target: String,
     pub headers: HashMap<String, String>,
-    /// Empty for proxy requests, whose bodies stay in the stream; only the
-    /// browser listener reads one.
     #[cfg_attr(not(feature = "browser"), allow(dead_code))]
     pub body: Vec<u8>,
 }
@@ -187,8 +185,6 @@ pub(crate) fn content_type(path: &str) -> &'static str {
 mod tests {
     use super::*;
 
-    /// The head is taken from the stream and nothing after it, however the
-    /// bytes arrive.
     #[tokio::test]
     async fn head_ends_at_the_first_blank_line_and_leaves_the_rest_in_the_stream() {
         for chunk in [1, 3, 4, 7, 1024] {

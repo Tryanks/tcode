@@ -53,10 +53,6 @@ impl AppShell {
         })
     }
 
-    /// The wide Hosts route's top strip: the page title, its close, and (on
-    /// Windows) the caption cluster this route's content column owns, which
-    /// sends the close to a row under the strip. The sidebar switches wide
-    /// routes, so Machines has no Back control.
     pub(super) fn render_hosts_header(
         &mut self,
         window: &mut Window,
@@ -74,8 +70,6 @@ impl AppShell {
         } else {
             crate::tr!("hosts.title").into_owned().into()
         };
-        // The sidebar switches to Machines and back; Pair is pushed over it,
-        // so only Pair has somewhere to go back to.
         let gap = cx.theme().tokens.spacing.xs;
         let back =
             crate::motion::shown("hosts-back-shown", pairing.then_some(()), SHOW, window, cx).map(
@@ -167,10 +161,6 @@ impl AppShell {
             .into_any_element()
     }
 
-    /// The wide window: the workspace it is attached to, rising over the
-    /// ones it left until it covers them. gpui-base has no transition for a
-    /// whole tree being replaced; the window keeps the trees it left
-    /// ([`Self::retire`]) and [`crate::motion::Scene`] draws them beneath.
     pub(super) fn render_wide(
         &mut self,
         window: &mut Window,
@@ -228,12 +218,6 @@ impl AppShell {
     ) -> AnyElement {
         let fullscreen = window.is_fullscreen();
         if self.column.is_none() {
-            // No host: the threads' empty root, or Machines and Pair over it,
-            // is the whole window. A tablet in landscape lands here before it
-            // has a host and a desktop after its last one goes; neither has a
-            // sidebar to switch routes with, so each page wears the same nav
-            // bar as its compact self. Whatever the history says, nothing
-            // else is shown until the window has a host.
             let page = match self.destination(cx) {
                 Destination::Pair => self.render_pair_page(window, cx),
                 Destination::Hosts => self.render_hosts_page(window, cx),
@@ -242,8 +226,6 @@ impl AppShell {
             return div()
                 .id("app-shell")
                 .size_full()
-                // The theme's tint, not `material::canvas`, which clears it
-                // over the macOS backdrop: this page keeps its tinted glass.
                 .bg(cx.theme().background)
                 .text_color(cx.theme().foreground)
                 .child(v_flex().id("hosts").size_full().child(page))
@@ -253,15 +235,10 @@ impl AppShell {
             unreachable!("checked above");
         };
         let collapsed = DevicePreferences::sidebar_collapsed(cx);
-        // The overlay is workspace-only transient state. Clear it synchronously
-        // on route/expanded transitions rather than waiting for pointer input.
         if !collapsed || route != Route::Chat {
             column.sidebar_overlay_visible = false;
         }
 
-        // A native WebView is not composited into GPUI and survives removal of
-        // its layout node. Synchronize it before a route change or a
-        // right-panel tab/close transition can unmount PreviewPanel.
         if self.departing.is_none() {
             for pane in column.all_panes(cx) {
                 ThreadPanel::sync_preview(&pane, cx);
@@ -361,8 +338,6 @@ impl AppShell {
             window,
             cx,
         );
-        // Hosts is a product surface, not a settings page: the sidebar stays,
-        // because the feature area that leads here is meant to be persistent.
         let body = self.hosts_body(window, cx);
         let header = self.render_hosts_header(window, cx);
         let column = crate::window_seam::inset_from_seam(
@@ -484,8 +459,6 @@ impl AppShell {
                     remembered_sidebar.set(*size);
                 }
             });
-        // The sidebar is drawn once a frame: in its panel while that shows
-        // it, gliding out included, and in the overlay only after.
         let sidebar_docked = glide.shows(0);
         let overlay_visible = overlay_visible && !sidebar_docked;
         let (docked_sidebar, overlay_sidebar) = match sidebar_docked {
@@ -545,10 +518,6 @@ impl AppShell {
         div()
             .id("app-shell")
             .size_full()
-            // Fullscreen only: a fullscreen Space has nothing but black behind
-            // the vibrancy material, which muddies the translucent canvas —
-            // cover it with its opaque base. Windowed, paint nothing here:
-            // Root owns the translucent canvas.
             .when(fullscreen, |this| {
                 this.bg(crate::material::opaque_canvas(cx))
             })
@@ -575,8 +544,6 @@ impl AppShell {
             .into_any_element()
     }
 
-    // Ordinary hover is suppressed during scrolling, keyboard input and native
-    // drag/drop. It cannot own the lifetime of the panel containing those interactions.
     pub(super) fn sidebar_overlay_presence(
         &self,
         width: Pixels,

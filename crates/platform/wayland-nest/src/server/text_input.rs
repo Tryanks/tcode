@@ -17,7 +17,6 @@ use crate::{Caret, Event, ViewId};
 pub(super) struct TextInputs {
     instances: Vec<Instance>,
     focus: Option<WlSurface>,
-    /// What the host was last told, so it hears only changes.
     reported: Option<(ViewId, Option<Caret>)>,
 }
 
@@ -248,9 +247,6 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
                 }
                 state.report_text_input();
             }
-            // Surrounding text, its change cause and the content type are
-            // for an input method that edits around the caret; the host's
-            // input method only composes and commits.
             _ => {}
         }
     }

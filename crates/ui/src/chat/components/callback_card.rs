@@ -23,15 +23,10 @@ use tcode_core::notice::{CallbackEvent, OrchestrateCallback};
 use super::super::model::one_line;
 use super::changed_files::ClickHandler;
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const BODY_MAX_HEIGHT: f32 = 320.;
-/// The lines of a report shown before the reader asks for all of it.
 const PREVIEW_LINES: usize = 4;
-/// A report this long may wrap past [`PREVIEW_LINES`] at a narrow width,
-/// where a shorter one does not; the card cannot know how it wraps before it
-/// is laid out, so past this it offers the rest.
 const PREVIEW_CHARS: usize = 100;
 
 pub(crate) struct CallbackChild {
@@ -45,7 +40,6 @@ pub(crate) enum CallbackRequest {
     Approval {
         request: ApprovalRequest,
         answerable: bool,
-        /// Why it cannot be answered here, while it cannot.
         refusal: SharedString,
         enabled: bool,
         decide: crate::composer::Decide,
@@ -53,8 +47,6 @@ pub(crate) enum CallbackRequest {
     Question(QuestionForm),
     Settled(Vec<String>),
     Gone,
-    /// The child waits on it in its own thread on another machine of the
-    /// group, where it is answered; why, in words.
     Elsewhere(SharedString),
 }
 
@@ -76,11 +68,6 @@ pub(crate) struct QuestionForm {
 
 pub(crate) type Act = Rc<dyn Fn(QuestionAction, &mut Window, &mut App)>;
 
-/// A child thread's callback to the thread that dispatched it. What the
-/// callback told the parent's model is the card's body: the report, or what
-/// the child waits on, previewed and then whole, never only behind a link.
-/// A child waiting on an approval or a question is answered on the card,
-/// which says how once it is.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn callback_card(
     key: &str,
@@ -534,8 +521,6 @@ fn question_form(
                 .on_click(move |_, window, cx| act(QuestionAction::SendTyped, window, cx))
         }));
 
-    // A multi-select choice cannot say the answer is finished, so that
-    // question carries the button that does.
     let confirm = (multi && crate::composer::model::user_input_answered(question, &selections))
         .then(|| {
             let last = crate::composer::model::user_input_all_answered(&questions, &selections);
@@ -685,11 +670,6 @@ fn texts(callback: &OrchestrateCallback) -> (String, Option<String>) {
     }
 }
 
-/// The link to a callback's child, its underline fading in at the list's
-/// hover `reveal`. Once the child has gone the link is leaving, and takes no
-/// activation. Not gpui-base's `Link`: it keeps its focus handle to itself,
-/// so its keyboard focus ring could only switch at once; the clickable's
-/// fades.
 fn open_child_link(
     key: &str,
     on_open: Option<ClickHandler>,

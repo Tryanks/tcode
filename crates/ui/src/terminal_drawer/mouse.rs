@@ -26,8 +26,6 @@ impl TerminalDrawer {
     ) {
         self.focus_handle.focus(window, cx);
         window.request_virtual_keyboard();
-        // The middle button is the terminal's (a paste on Linux, a report to a
-        // program reading the mouse), never the window's autoscroll.
         if event.button == MouseButton::Middle {
             cx.stop_propagation();
         }
@@ -193,7 +191,6 @@ impl TerminalDrawer {
         cx: &mut Context<Self>,
     ) {
         if event.pressed_button != Some(MouseButton::Left) {
-            // The release went somewhere this drawer never heard it.
             self.end_selection_drag(terminal_id, cx);
             return;
         }

@@ -96,7 +96,6 @@ impl SessionsSidebar {
         self.hosts.len() > 1
     }
 
-    /// Whether any host the list shows holds its projects, not only a space.
     pub(super) fn full_scope(&self, cx: &App) -> bool {
         self.hosts
             .iter()
@@ -191,9 +190,6 @@ impl SessionsSidebar {
         }
     }
 
-    /// The project view lists each project's active threads in the order the
-    /// store gives them, then its Settled shelf; Pinned belongs to the threads
-    /// view.
     pub(super) fn grouped_rows(&self, lists: &[HostLists], cx: &App) -> Vec<(GroupedListRow, f32)> {
         let mut rows = self.grouped_rows_folding(lists, cx);
         rows.retain(|(_, factor)| *factor >= 0.);
@@ -518,9 +514,6 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let loading = self.threads_loading(cx);
-        // The host in this process answers within moments of the window
-        // opening: a skeleton would be gone almost as soon as drawn, so the
-        // list stays as it was until that host answers, then shows at once.
         if loading
             && self
                 .hosts

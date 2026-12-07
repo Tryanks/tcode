@@ -59,8 +59,6 @@ fn authority_of(known: &[String], host_port: &str, path: &[&str]) -> Option<(Str
     })
 }
 
-/// A pull request's web URL, `https://host[:port][/mount]/owner/name/pulls/N[/…]`, on a server
-/// in `known` or one whose name says Forgejo or Gitea.
 pub(super) fn pull_request_url(known: &[String], value: &str) -> Option<(PullRequestKey, String)> {
     let rest = web_url_rest(value)?;
     let mut parts = rest.split('/');
@@ -114,7 +112,6 @@ pub(super) fn remote(known: &[String], value: &str) -> Option<Repository> {
     }
 }
 
-/// The checkout's repository: `upstream`, then `origin`, then the first remote here.
 pub(super) fn resolve(
     known: &[String],
     checkout: &crate::forge::Checkout<'_>,
@@ -161,8 +158,6 @@ mod tests {
         assert!(pull_request_url(&known, "https://git.acme.test:3000/forge/a/b/pull/9").is_none());
     }
 
-    /// A URL's userinfo or a port that is not one must not turn another server into a Forgejo
-    /// or Gitea host Tcode sends requests to.
     #[test]
     fn a_url_naming_another_server_after_userinfo_is_refused() {
         for url in [

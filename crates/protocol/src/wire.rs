@@ -49,14 +49,10 @@ pub enum Principal {
         device_name: String,
         policy: crate::SpacePolicy,
     },
-    /// Another machine of this machine's group. It may send only
-    /// [`crate::Query::Machine`].
     Machine {
         machine_id: String,
         machine_name: String,
     },
-    /// A full-access device of the group while this machine lets the group's
-    /// devices only view: it reads, and changes nothing.
     Viewer {
         device_id: String,
         device_name: String,
@@ -90,7 +86,6 @@ pub enum HostMessage {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Subscription {
-    /// Fingerprint of the applied index; only index topics use this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known_index: Option<String>,
     pub topic: Topic,
@@ -109,10 +104,6 @@ pub fn encode_line<T: Serialize>(value: &T) -> Result<String, ProtocolError> {
         })
 }
 
-/// Decode one client NDJSON record.
-///
-/// Unknown variants of data-carrying enums become a structured error here
-/// rather than escaping as a panic.
 pub fn decode_client_line(line: &str) -> Result<ClientMessage, ProtocolError> {
     decode_line(line)
 }

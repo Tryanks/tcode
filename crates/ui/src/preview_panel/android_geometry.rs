@@ -1,6 +1,3 @@
-//! Android child coordinates are physical window pixels. The shell's canvas
-//! bounds already include its safe-area padding; callers convert them to
-//! content-relative bounds before applying this mapping.
 use gpui::{Bounds, Pixels, Point};
 
 pub(super) fn physical_bounds(

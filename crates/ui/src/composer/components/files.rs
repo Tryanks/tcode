@@ -57,7 +57,6 @@ enum FileState {
     Failed { error: String },
 }
 
-/// One attached file, shown as a chip until the message is sent.
 pub(in super::super) struct PendingFile {
     id: u64,
     name: String,
@@ -131,7 +130,6 @@ async fn upload(
 }
 
 impl Composer {
-    /// Attach files or folders from paths on this client, in the order given.
     pub(in super::super) fn add_file_paths(
         &mut self,
         paths: Vec<PathBuf>,
@@ -212,8 +210,6 @@ impl Composer {
         }
     }
 
-    /// Attach bytes a picker returned, which only an upload can bring to the
-    /// host.
     pub(in super::super) fn add_file_bytes(
         &mut self,
         name: String,
@@ -572,7 +568,6 @@ impl Composer {
             };
             let _ = this.update_in(cx, |composer, window, cx| {
                 composer.add_paths(paths, window, cx);
-                // The field takes the keys again, as it does after a drop.
                 composer.focus(window, cx);
             });
         })

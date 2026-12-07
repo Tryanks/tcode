@@ -2,7 +2,6 @@ use super::*;
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const HISTORY_ACTIVITY_HEIGHT: f32 = 24.;
@@ -13,13 +12,6 @@ impl TimelineView {
         cwd: &Path,
         cx: &mut Context<Self>,
     ) -> gpui::List {
-        // Group entries by turn and render each turn section into the centered
-        // content column. The column fills the available width up to
-        // `CONTENT_MAX_WIDTH`; horizontal padding lives on the centering wrapper
-        // (below) so the column shrinks gracefully — never clipping — when the
-        // diff panel narrows the chat region.
-        // The newest user / assistant message: their action rows stay visible
-        // (hover is not the only way to reach Copy / native rewind).
         let (last_user_id, last_assistant_id) = self
             .workspace_store
             .read(cx)
@@ -39,7 +31,6 @@ impl TimelineView {
         });
         let item_count = self.rows.len();
         let item_cwd = cwd.to_path_buf();
-        // Read before the list lays out, which holds its state.
         let following = self.list_state.is_following_tail();
         let reservation = self.history_placeholder_height;
         let activity_top = {
@@ -60,8 +51,6 @@ impl TimelineView {
                 let Some(row) = this.rows.get(index).cloned() else {
                     return div().into_any_element();
                 };
-                // The trailer's turn span comes from the timeline, not its
-                // rows: a pending steer after a message belongs to no row.
                 let own_range = match &row.part {
                     RowPart::WorkLogHeader { run } => run.clone(),
                     _ => row.entry_range.clone(),
@@ -149,9 +138,6 @@ impl TimelineView {
                 let opening = entering
                     .filter(|(arrival, _)| arrival.arrival != Arrival::Appended)
                     .map_or(1., |(_, progress)| progress);
-                // A row that opens its turn brings the turn's trailer with it,
-                // the gap above it open; otherwise the trailer was on screen,
-                // and moves down to it as the row opens.
                 let (trailer_glide, trailer_gap) = match entering {
                     Some((arrival, progress)) if arrival.note => (Glide::Enter(progress), 1.),
                     _ => (Glide::Rest, opening),
@@ -188,11 +174,6 @@ impl TimelineView {
                 if entering.is_some() || below_arrival.is_some() {
                     window.request_animation_frame();
                 }
-                // The followed end of a running turn glides, and so does the
-                // end the row now rising below took over from: the record that
-                // brings a row often reshapes the one before it, as prose ends
-                // a run of tool calls. So does a row still revealing, whatever
-                // came after it or ended its turn.
                 let glide = match entering {
                     Some((_, progress)) => Glide::Enter(progress),
                     None if revealing.is_some()
@@ -208,7 +189,6 @@ impl TimelineView {
                     None => Glide::Rest,
                 };
                 let padding = below_arrival.unwrap_or(1.) * opening;
-                // The rhythm below a row is set by the row after it.
                 let strip = this.layout.strip;
                 let edge_below = |next: Option<&TimelineRow>| match next {
                     None => px(TIMELINE_EDGE_PADDING) + strip,
@@ -273,8 +253,6 @@ impl TimelineView {
                         )
                     })
                     .flatten();
-                // Atop the thread's timeline, once: the records this build
-                // cannot read.
                 let unreadable = (index == 0)
                     .then(|| this.compose_unreadable_banner(row.turn, cx))
                     .flatten();
@@ -315,10 +293,6 @@ impl TimelineView {
                     })
                     .when(index == 0, |item| item.pt(px(TIMELINE_EDGE_PADDING)))
                     .pb(padding * edge)
-                    // `min_w_0`: a turn holds nowrap content (diff rows, command
-                    // output). Without it this flex item grows to that content
-                    // and the column runs past the page inset instead of
-                    // scrolling inside it.
                     .when(index == 0 && reservation > px(0.), |item| {
                         item.child(
                             div()

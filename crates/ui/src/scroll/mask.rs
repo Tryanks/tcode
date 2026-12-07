@@ -19,8 +19,6 @@ use gpui_base::{OngoingScrollExt as _, ScrollbarHandle};
 
 use super::gesture::{self, AreaKey, Turn};
 
-/// Covers its parent, which must also hold the viewport `handle` scrolls,
-/// as a sibling painted before it.
 pub(crate) struct AreaMask<H: ScrollbarHandle + Clone> {
     axis: Axis,
     id: ElementId,
@@ -127,10 +125,6 @@ impl<H: ScrollbarHandle + Clone + 'static> Element for AreaMask<H> {
         );
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-                // In the capture phase: the scrollers around a viewport
-                // (`gpui::list`, a page's bounce) take a packet as it is
-                // captured or as soon as it bubbles. `should_handle_scroll`
-                // keeps an occluded mask inert, under a dialog or a menu.
                 if !(phase.capture() && hitbox.should_handle_scroll(window)) {
                     return;
                 }
@@ -139,9 +133,6 @@ impl<H: ScrollbarHandle + Clone + 'static> Element for AreaMask<H> {
                     return;
                 }
                 let mut delta = event.delta.pixel_delta(line_height);
-                // Lock the gesture to the axis it started on, so a diagonal
-                // swipe cannot flip which mask takes it from one packet to the
-                // next. Line deltas carry no touch phase.
                 if event.delta.precise() {
                     ongoing
                         .borrow_mut()
@@ -169,9 +160,6 @@ impl<H: ScrollbarHandle + Clone + 'static> Element for AreaMask<H> {
                     offset.x += delta.x;
                     offset != handle.offset()
                 } else {
-                    // The current offset is clamped too: a packet that bubbled
-                    // to the viewport's own listener can leave the offset past
-                    // the edge until the next layout, which would read as room.
                     let max = (handle.content_size().height - handle.viewport_bounds().size.height)
                         .max(px(0.));
                     let current = offset.y.clamp(-max, px(0.));

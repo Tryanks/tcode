@@ -22,7 +22,6 @@ use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const LIST_MAX_HEIGHT: f32 = 160.;
@@ -55,7 +54,6 @@ pub(crate) struct Panel {
     pub(crate) choices: Vec<RewindMode>,
     pub(crate) selected: RewindMode,
     pub(crate) preview: Option<PreviewState>,
-    /// File scopes were withdrawn because the preview found no files.
     pub(crate) no_files: bool,
     pub(crate) files_expanded: bool,
 }
@@ -77,7 +75,6 @@ pub(crate) fn mode_label(mode: RewindMode) -> String {
     .into_owned()
 }
 
-/// Why no rewind can start now, as the disabled action explains it.
 pub(crate) fn blocked_reason(blocked: tcode_protocol::RewindBlocked, harness: &str) -> String {
     match blocked {
         tcode_protocol::RewindBlocked::InProgress => crate::tr!("rewind.blocked.in_progress"),
@@ -133,10 +130,6 @@ fn summary(panel: &Panel) -> String {
     }
 }
 
-/// The dialog a message's rewind opens, which is also where it is agreed
-/// to: what happens, the scopes the Harness restores, what it would restore
-/// and the limits, over Cancel and Rewind. A message that stopped being a
-/// target while it was open leaves only the way out.
 pub(crate) fn dialog(
     dialog: Dialog,
     panel: Option<Panel>,
@@ -530,14 +523,9 @@ pub(crate) enum DividerUndo {
     Available(Handler),
     InProgress,
     OpenBranch(Handler),
-    /// The last undo failed, as this says, until a message is sent; the
-    /// undo, where it can be tried again.
     Failed(String, Option<Handler>),
 }
 
-/// The divider a rewind leaves: what it did, the turns it removed to read
-/// back (only what Tcode's own log kept; nothing is sent to the Harness),
-/// and the Harness's undo while it lasts.
 pub(crate) fn rewound_divider(
     entry: &TimelineEntry,
     expanded: bool,
@@ -699,8 +687,6 @@ pub(crate) fn rewound_divider(
     .into_any_element()
 }
 
-/// The turns a rewind removed, read-only: who said what, and how much work
-/// went on between.
 fn removed_turns(key: &str, rewound: &Rewound, harness: &str, cx: &App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     let mut rows: Vec<AnyElement> = Vec::new();

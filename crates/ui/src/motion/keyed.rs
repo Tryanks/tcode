@@ -1,13 +1,3 @@
-//! Keyed siblings in ordinary flow: rows that arrive, leave and change places.
-//!
-//! gpui lays a container's children out afresh each frame and has no notion of
-//! a child that arrives, leaves or moves; gpui-base has `Presence` for one
-//! element but nothing for a set of keyed siblings, and no FLIP. A row that is
-//! no longer built cannot leave, and one whose place changed is simply drawn
-//! there. [`keyed`] keeps each row's last value so a removed row is rebuilt
-//! while it folds away, folds new rows in, and glides survivors from where they
-//! were laid out on the last frame ([`FlipBounds`], [`flip_offset`]).
-
 use std::{
     borrow::BorrowMut,
     cell::{Cell, RefCell},
@@ -22,21 +12,10 @@ use gpui::{
     Window, px,
 };
 
-/// Where each participant of one scope was laid out on the last frame that
-/// drew it, relative to the scope's own origin, by a row key that is stable
-/// for as long as the row means the same thing (a project id, a machine id).
-///
-/// Relative to the scope, so a scroll or a move of the scope as a whole is not
-/// a jump. Whoever owns the handle decides what the scope is: [`keyed`] keeps
-/// one per list; an owner that shares one handle between several scopes drawn
-/// in one coordinate space can follow a key from one to another.
 #[derive(Clone, Default)]
 pub(crate) struct FlipBounds(Rc<RefCell<HashMap<SharedString, Bounds<Pixels>>>>);
 
 impl FlipBounds {
-    /// Records that `key` is laid out at `bounds` under a scope at `origin`,
-    /// and returns how far it moved since it was last recorded: from where it
-    /// was to where it is, zero the first time.
     pub(crate) fn measure(
         &self,
         key: &SharedString,
@@ -49,7 +28,6 @@ impl FlipBounds {
             .map_or_else(Point::default, |last| last.origin - now.origin)
     }
 
-    /// Where `key` was laid out when last recorded, relative to its scope.
     pub(crate) fn get(&self, key: &SharedString) -> Option<Bounds<Pixels>> {
         self.0.borrow().get(key).copied()
     }
@@ -101,7 +79,6 @@ pub(crate) fn gliding() -> Point<Pixels> {
 }
 
 struct ListState<T> {
-    /// The keys drawn last frame, in order, those leaving included.
     drawn: Vec<SharedString>,
     values: HashMap<SharedString, T>,
     bounds: FlipBounds,
@@ -170,11 +147,7 @@ pub(crate) fn keyed_across<T: Clone + 'static, C: BorrowMut<App>>(
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Fold {
     Down,
-    /// Side by side, along their width, each bringing the row's `gap` before
-    /// it ([`Shown::fold_across_gap`]).
     Across(Pixels),
-    /// Side by side in a row that divides its width among them, each
-    /// bringing the row's `gap` before it ([`Shown::fold_share`]).
     Share(Pixels),
 }
 
@@ -246,7 +219,6 @@ fn keyed_along<T: Clone + 'static, C: BorrowMut<App>>(
     };
     let present: HashSet<&SharedString> = items.iter().map(|(key, _)| key).collect();
 
-    // A key that goes stays after the key it followed.
     let mut order: Vec<SharedString> = items.iter().map(|(key, _)| key.clone()).collect();
     for (index, key) in drawn.iter().enumerate() {
         if present.contains(key) {
@@ -264,8 +236,6 @@ fn keyed_along<T: Clone + 'static, C: BorrowMut<App>>(
     let mut rows = Vec::with_capacity(order.len());
     for key in order {
         let here = present.contains(&key);
-        // Seeded absent, so a key that arrives after the list opened comes
-        // in rather than starting at rest.
         let arrives = here && started && !drawn.contains(&key);
         let target = if here { 1f32 } else { 0. };
         let presence = super::child_id(&row_id(&key), "presence");
@@ -349,7 +319,6 @@ pub(crate) struct Keyed {
 }
 
 impl Keyed {
-    /// `elements` drawn after the rows, over them.
     pub(crate) fn followed_by(mut self, elements: impl IntoIterator<Item = AnyElement>) -> Self {
         self.rows.extend(elements);
         self
@@ -418,8 +387,6 @@ impl gpui::Element for Scope {
     }
 }
 
-/// One row, drawn (and hit) offset from its laid-out place while it glides;
-/// its layout, and so its neighbours', is never moved.
 struct FlipRow {
     id: ElementId,
     response: std::time::Duration,

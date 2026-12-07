@@ -46,7 +46,6 @@ use tcode_core::settings::TitleGenerationSettings;
 
 use crate::settings_rows::{SelectRowOption, ToggleRow};
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
@@ -118,13 +117,6 @@ enum Section {
     Maintenance,
 }
 
-/// Navigation order, shared by the desktop rail and the compact section list.
-/// Device-local settings come first; replicated settings for the attached
-/// machine follow. Remote, Shared spaces, Machine group and Traverse configure
-/// the local desktop listener, or the serving headless listener in a browser;
-/// Traverse, the least used, comes last. A desktop over another machine also
-/// manages that machine's shared spaces, first of its settings. Choosing a
-/// machine lives in `crate::remote`.
 #[cfg(feature = "remote-hosting")]
 const SECTIONS: [Section; 17] = [
     Section::General,
@@ -240,8 +232,6 @@ impl RemotePanels {
     }
 }
 
-/// Capabilities relevant to Settings applicability. The OS-specific questions
-/// are answered by the capability owners; Settings only consumes their result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SettingsCapabilities {
     preview_backend: bool,
@@ -269,11 +259,6 @@ impl SettingsCapabilities {
         self.local_permissions && !self.remote_attachment
     }
 
-    /// Whether the advanced subgroup starts collapsed. Computer Use and Browser
-    /// configure a *screen* — the one the agent drives. A client attached to
-    /// another machine, with no computer use of its own, has no screen in the
-    /// picture, so those sections fold out of the way instead of leading the
-    /// machine's list. The local desktop drives its own screen: expanded.
     fn folds_advanced(self) -> bool {
         self.remote_attachment && !self.local_permissions
     }
@@ -310,9 +295,6 @@ impl Section {
         matches!(self, Self::ComputerUse | Self::Browser | Self::Maintenance)
     }
 
-    /// A section is navigable when at least one row can do real work for this
-    /// client and attachment. Replicated host settings remain applicable over
-    /// remote links; the Browser section has only embedded-preview rows.
     fn applies(&self, cx: &SettingsCapabilities) -> bool {
         match self {
             Self::Browser => cx.preview_backend,
@@ -339,9 +321,6 @@ impl Section {
         }
     }
 
-    /// Whether this client may open the section: it [`applies`](Self::applies),
-    /// and a shared-space member (`full_scope == false`) manages only this
-    /// device's settings and the space's archived threads.
     fn available(self, cx: &SettingsCapabilities, full_scope: bool) -> bool {
         self.applies(cx) && (full_scope || matches!(self, Self::General | Self::Archived))
     }
@@ -439,12 +418,6 @@ fn remote_attachment_limit_value(cx: &App) -> String {
     (DevicePreferences::remote_attachment_limit_bytes(cx) / (1024 * 1024)).to_string()
 }
 
-/// An input seeded from replicated settings.
-///
-/// `pushed` is the last value this page wrote into the field, so an echoed
-/// change event can be told apart from a real edit; `dirty` then freezes the
-/// field against later snapshots so a host update cannot overwrite what the
-/// user is in the middle of typing.
 struct SettingsInput {
     state: Entity<InputState>,
     pushed: String,
@@ -492,18 +465,13 @@ pub struct SettingsPage {
     plugins_panel: Entity<PluginsSettingsPanel>,
     collaborations_panel: Entity<crate::collaboration_settings::CollaborationsPanel>,
     source_control_panel: Entity<crate::source_control_settings::SourceControlPanel>,
-    /// The remote sections. Absent where the client cannot listen at all.
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     remote: RemotePanels,
     title_model_picker: Entity<ProviderModelPicker>,
     device_name_input: SettingsInput,
     section: Section,
     archived_held: bool,
-    /// Whether this page holds what Maintenance shows of the host: its
-    /// storage migration and disk usage.
     maintenance_held: bool,
-    /// Whether this page shows the harnesses, whose ACP rows say when the
-    /// registry has a newer version.
     providers_shown: bool,
     disk_usage_open: std::collections::HashSet<agent::ProviderKind>,
     capabilities: SettingsCapabilities,
@@ -513,8 +481,6 @@ pub struct SettingsPage {
     home_url_input: SettingsInput,
     new_project_dir_input: SettingsInput,
     project_start_custom_input: SettingsInput,
-    /// The host's home, which the Projects rows write `~` paths under. Asked
-    /// of the host when those rows are drawn, until it answers.
     host_home: Option<SharedString>,
     host_home_requested: bool,
     auto_settle_input: SettingsInput,
@@ -524,12 +490,7 @@ pub struct SettingsPage {
     motion: crate::motion::owned::Owned,
     remote_attachment_limit_input: SettingsInput,
     archived_page: usize,
-    /// Whether the editable fields have been seeded from the host's settings.
-    /// A portable client renders before its first snapshot arrives, and the
-    /// local defaults it starts with must never be shown as the host's answer.
     hydrated: bool,
-    /// The native permission group. `Some` only where this build can read TCC
-    /// *and* the workspace is this machine's.
     #[cfg(all(feature = "local-permissions", target_os = "macos"))]
     local_permissions: Option<Entity<crate::local_permissions::LocalPermissions>>,
     host_permissions: Option<Entity<crate::host_permissions::HostPermissions>>,
@@ -553,9 +514,6 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// The hosts the machine group can show, in the window's order. One that
-    /// is down is left out unless the page shows it, or a page over a down
-    /// host would lose its way to the others.
     fn settings_hosts(&self, cx: &App) -> Vec<&Entity<WorkspaceStore>> {
         self.hosts
             .iter()
@@ -698,9 +656,6 @@ impl SettingsPage {
         });
         #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
         let remote = RemotePanels::new(&store, window, cx);
-        // Editable fields start empty and are seeded by `hydrate_inputs` once
-        // the host's settings actually arrive, so a portable client never shows
-        // its local defaults as if they were the host's configuration.
         let home_url_input = cx.new(|cx| InputState::new(window, cx));
         let new_project_dir_input = cx.new(|cx| InputState::new(window, cx));
         let project_start_custom_input = cx.new(|cx| InputState::new(window, cx));
@@ -914,8 +869,6 @@ impl SettingsPage {
         }
     }
 
-    /// Ask the host where its home is, once: listing `~` answers with it. A
-    /// failed ask says why, and the rows keep `~`.
     pub(super) fn fetch_host_home(&mut self, cx: &mut Context<Self>) {
         if self.host_home_requested || !self.store.read(cx).can_manage_host() {
             return;
@@ -1033,8 +986,6 @@ impl SettingsPage {
                 .wide()
                 .title(crate::tr!("providers.acp.add_agent").into_owned())
                 .content(move |content, _, _| {
-                    // The catalog is a GPUI `list`, which needs a definite height, and the
-                    // dialog's flex height is not readable from its builder.
                     content
                         .h(px(crate::overlay::DIALOG_LIST_HEIGHT))
                         .child(div().size_full().child(panel.clone()))
@@ -1049,9 +1000,6 @@ impl SettingsPage {
         });
     }
 
-    /// What a section shows only while it is open: the archived threads,
-    /// which the index leaves out, and the host's storage migration and
-    /// disk usage.
     fn sync_holds(&mut self, cx: &mut Context<Self>) {
         let archived = self.section == Section::Archived;
         if archived != self.archived_held {
@@ -1077,9 +1025,6 @@ impl SettingsPage {
                 }
             });
         }
-        // Asked for each time the harnesses come into view, and not before:
-        // a page is built for every host the window links, shown or not. The
-        // host answers from its cache while that is fresh.
         let providers = matches!(self.section, Section::Providers | Section::Harness);
         if providers && !self.providers_shown {
             self.store.update(cx, |store, _| {
@@ -1092,12 +1037,6 @@ impl SettingsPage {
     }
 
     fn render_header(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // Windows: the settings route replaces the workspace, so this header is
-        // the window's top-right corner and hosts the caption buttons. The
-        // centered column must keep its position (it aligns with the content
-        // below), so the cluster is placed out of flow at the strip's right edge
-        // and the column reserves matching trailing room for it — its actions
-        // therefore end left of the buttons rather than under them.
         let hosts_caption = window_caption::hosts_caption_for_state(
             window_caption::CaptionSurface::Settings,
             self.window_state.read(cx).route(),
@@ -1154,9 +1093,6 @@ impl SettingsPage {
                 .on_ok(move |_, window, cx| {
                     store.update(cx, |store, _cx| store.reset_settings());
                     DevicePreferences::restore_defaults(window, cx);
-                    // Provider profiles and installed agents survive the reset,
-                    // so their cards need no rebuild — only the panels and
-                    // inputs holding a copy of a reset preference do.
                     page.update(cx, |page, cx| {
                         let home_url = page
                             .store
@@ -1537,10 +1473,6 @@ impl SettingsPage {
 
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // No opaque full-page fill: the nav must sit on the same translucent
-        // glass canvas the chat sidebar does (its `sidebar` token shows the
-        // T0 blur through its own translucency), so navigating chat↔settings
-        // never flips the window material. Only the content column is paper.
         gpui_base::h_flex()
             .size_full()
             .text_color(cx.theme().foreground)

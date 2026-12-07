@@ -35,12 +35,9 @@ pub struct CheckInput<'a> {
 pub struct Assessment {
     pub current: Option<String>,
     pub latest: Option<String>,
-    /// True only when both versions were parsed and latest is newer.
     pub update_available: bool,
 }
 
-/// Assess a provider update from process-runner facts without spawning a process.
-/// Unparseable output is retained for display, but never announces an update.
 pub fn check(input: CheckInput<'_>) -> Assessment {
     let installed_version = input.installed_output.and_then(parse_version);
     let latest_version = input.latest_output.and_then(parse_version);
@@ -53,8 +50,6 @@ pub fn check(input: CheckInput<'_>) -> Assessment {
     }
 }
 
-/// The npm package queried by the runtime adapter for a provider's latest
-/// published version.
 pub fn npm_package(provider: ProviderKind) -> &'static str {
     match provider {
         ProviderKind::ClaudeCode => "@anthropic-ai/claude-code",
@@ -62,15 +57,10 @@ pub fn npm_package(provider: ProviderKind) -> &'static str {
         ProviderKind::Pi => "@earendil-works/pi-coding-agent",
         ProviderKind::OpenCode => "@opencode/cli",
         ProviderKind::Grok => "@xai-official/grok",
-        // Cursor and Antigravity CLIs are not published to npm.
         ProviderKind::Cursor | ProviderKind::Antigravity | ProviderKind::Acp => "",
     }
 }
 
-/// Parse the first provider-version token from loose, human-facing CLI output.
-///
-/// Accepts `MAJOR.MINOR` provider output with an implicit zero patch, unlike
-/// the stricter parser for app release tags.
 pub fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
     text.split_whitespace().find_map(parse_version_token)
 }

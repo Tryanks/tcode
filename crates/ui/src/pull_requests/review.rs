@@ -1,6 +1,3 @@
-//! The review: pending comments written on the Files diff, the bar that holds them, and the
-//! sheet that submits them. The draft is the host's; this view only shows and edits it.
-
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
@@ -36,19 +33,15 @@ use crate::{
     },
 };
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// The Review sheet's client-local state: the verdict until the sheet closes, the summary being
-/// typed and its pending save.
 #[derive(Default)]
 pub(super) struct ReviewSheet {
     verdict: Option<PullRequestReviewVerdict>,
     summary: Option<(Entity<TextareaState>, Subscription)>,
     save: Option<Task<()>>,
-    /// The head a submission was refused at, until the draft moves to it.
     stale: Option<String>,
 }
 
@@ -111,8 +104,6 @@ impl PullRequestView {
         (current != draft.head).then_some(current)
     }
 
-    /// Why a new pending comment cannot be added now: a draft at an older head takes none until
-    /// it is moved, since the host would refuse it.
     fn line_comment_blocked(&self, cx: &App) -> Option<SharedString> {
         self.draft(cx)
             .and_then(|draft| self.stale_head(&draft))
@@ -391,8 +382,6 @@ impl PullRequestView {
             .into_any_element()
     }
 
-    /// Removes a pending comment without asking; the toast can put a placed one back. An
-    /// unplaced one cannot be: adding it again would anchor it at lines that changed.
     fn remove_pending(
         &mut self,
         comment: &PullRequestReviewDraftComment,
@@ -562,8 +551,6 @@ impl PullRequestView {
             return None;
         }
         let merged = self.merged(cx);
-        // A phone reaches the sheet from the toolbar's overflow menu, and a bottom sheet needs no
-        // trigger.
         let trigger = (!self.compact(cx)).then(|| {
             Button::new("pr-review-entry")
                 .ghost()
@@ -738,7 +725,6 @@ impl PullRequestView {
         }
     }
 
-    /// The summary is the host's as it is typed, half a second after the last key.
     fn save_summary_later(
         &mut self,
         input: Entity<TextareaState>,
@@ -1232,8 +1218,6 @@ impl PullRequestView {
     }
 }
 
-/// The verdicts the host offers, in the picker's order. One the account may not give is drawn
-/// disabled; one the host lacks is not drawn, so it never reads as a permission denied.
 fn offered_verdicts(request_changes: bool) -> impl Iterator<Item = PullRequestReviewVerdict> {
     [
         PullRequestReviewVerdict::Comment,

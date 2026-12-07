@@ -180,7 +180,6 @@ pub(crate) fn worktree_divider(
     }
 }
 
-/// Why a harness did not rewind, in the user's words, with the words it gave.
 pub(crate) fn rewind_reason(failure: &agent::RewindFailure, harness: &str) -> String {
     use agent::RewindFailureReason as Reason;
     let reason = match failure.reason {
@@ -233,8 +232,6 @@ pub(crate) fn rewound_label(rewound: &tcode_core::session::Rewound, harness: &st
 mod tests {
     use agent::{RewindFailure, RewindFailureReason};
 
-    /// A harness that says why it did not rewind is read in its own words
-    /// after the reason Tcode names, not the reason alone.
     #[test]
     fn a_rewind_failure_reads_with_the_words_its_harness_gave() {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();

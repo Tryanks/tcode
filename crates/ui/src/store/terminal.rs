@@ -89,8 +89,6 @@ impl ClientTerminal {
         self.send(bytes.into());
     }
 
-    /// Protocol replies (mouse reports, focus events) that must not disturb the
-    /// viewport or selection.
     pub fn write_raw(&self, bytes: impl Into<Vec<u8>>) {
         self.send(bytes.into());
     }

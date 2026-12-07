@@ -66,8 +66,6 @@ pub(super) struct Axes {
     pub(super) vertical: bool,
 }
 
-/// The axes the scrollers under the middle press being dispatched can move
-/// on, gathered as it is captured.
 #[derive(Default)]
 struct PressRoom(Axes);
 
@@ -161,7 +159,6 @@ impl<H: ScrollbarHandle + Clone + 'static> Element for RoomReport<H> {
         cx: &mut App,
     ) -> HitboxId {
         self.child.prepaint(window, cx);
-        // After the child, whose layout has just given the handle its bounds.
         window
             .insert_hitbox(self.handle.viewport_bounds(), HitboxBehavior::Normal)
             .id
@@ -218,7 +215,6 @@ impl<E: StatefulInteractiveElement + Element> RenderOnce for Tracked<E> {
 }
 
 struct Session {
-    /// Told apart from a later one, whose frames must not run this one's.
     id: u64,
     anchor: Point<Pixels>,
     pointer: Point<Pixels>,
@@ -323,10 +319,6 @@ fn run_frame(state: Entity<Autoscroll>, id: u64, window: &mut Window, cx: &mut A
     window.on_next_frame(move |window, cx| run_frame(state, id, window, cx));
 }
 
-/// Listens for the middle button across the window and marks where an
-/// autoscroll started. Mount it before the window's content, so that it hears
-/// a press before the scrollers under it report their room, and again only
-/// after everything under the pointer has had the chance to claim it.
 #[derive(IntoElement)]
 pub(crate) struct MiddleAutoscroll;
 
@@ -395,11 +387,6 @@ impl RenderOnce for MiddleAutoscroll {
     }
 }
 
-/// A round badge centred where the button went down, with an arrow toward
-/// each way the content under it can scroll, drawn as Firefox draws its own:
-/// GPUI has no panning cursor to show instead, as Chrome does. The arrows are
-/// stroked here rather than taken from the icon set, whose strokes are too
-/// thin at this size.
 fn marker(anchor: Point<Pixels>, room: Axes, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let ink = theme.foreground.opacity(0.7);
@@ -553,9 +540,6 @@ mod tests {
         cx.debug_bounds("middle-autoscroll-marker").is_some()
     }
 
-    /// Holding the middle button and moving down scrolls the area under the
-    /// press until the button is let go. A press in a field, which owns the
-    /// button, or over content that fits its area starts nothing.
     #[gpui::test]
     fn holding_the_middle_button_scrolls_the_area_under_the_press(cx: &mut TestAppContext) {
         cx.update(crate::test_client::init);

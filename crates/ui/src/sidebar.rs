@@ -65,7 +65,6 @@ use gpui_base::dock::AnyDrag;
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
@@ -74,7 +73,6 @@ const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const THREAD_INDENT: f32 = 30.;
 
-/// Rows a project shows in the project view before "Show more".
 const THREADS_COLLAPSED_LIMIT: usize = 6;
 
 fn thread_list_toggle_label(total: usize, expanded: bool) -> Option<Cow<'static, str>> {
@@ -91,7 +89,6 @@ fn thread_list_toggle_label(total: usize, expanded: bool) -> Option<Cow<'static,
 pub(crate) struct ShownThreads {
     pub(crate) current: Option<ThreadKey>,
     pub(crate) shown: Vec<ThreadKey>,
-    /// The column's panes, in the layout's order, with two or more on screen.
     pub(crate) map: PaneMap,
 }
 
@@ -161,8 +158,6 @@ enum RowLight {
 }
 
 const ROW_GAP: gpui::Pixels = px(6.);
-/// How far the selected fill comes in on a row shown but not current, as
-/// macOS unemphasizes a selection the keyboard is away from.
 const SHOWN_FILL: f32 = 0.5;
 const GLYPH_WIDTH: f32 = 14.;
 const GLYPH_HEIGHT: f32 = 12.;
@@ -234,10 +229,7 @@ pub(crate) fn host_down(store: &WorkspaceStore) -> bool {
 struct HostProjects {
     host: HostKey,
     title: SharedString,
-    /// Whether it holds its projects, not only a space, and may change them.
     full: bool,
-    /// Whether new threads start on it: not on a machine that lets this
-    /// device only view.
     starts: bool,
     projects: Vec<(ProjectKey, tcode_core::project::Project)>,
 }
@@ -254,9 +246,6 @@ fn host_section(
     }
 }
 
-/// How element ids, debug selectors and row keys name `id` of `host` in a
-/// list over `hosts` hosts: as it is over one, and after its host over
-/// several, where a session or project id is unique only on its host.
 pub(crate) fn named<'a>(hosts: usize, host: &HostKey, id: &'a str) -> Cow<'a, str> {
     if hosts <= 1 {
         return Cow::Borrowed(id);
@@ -267,8 +256,6 @@ pub(crate) fn named<'a>(hosts: usize, host: &HostKey, id: &'a str) -> Cow<'a, st
     }
 }
 
-/// A project as the sidebar names it: a project id is unique only on its
-/// host.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 pub(crate) struct ProjectKey {
     pub(crate) host: HostKey,
@@ -346,9 +333,6 @@ fn listed_standing(lists: &[HostLists], (host, meta): &Listed) -> Standing {
         .unwrap_or_default()
 }
 
-/// Each host's sections, in the sidebar's order of hosts, as one list's:
-/// Active by the rank each host orders it by, and Pinned and Settled, whose
-/// order is each host's own, by the time each row shows, the latest first.
 fn merged<'a>(
     hosts: Vec<ThreadSections<Listed<'a>>>,
     lists: &[HostLists],
@@ -372,9 +356,6 @@ fn merged<'a>(
 
 const FOLD_ROWS: usize = 12;
 
-/// How far row `index` of a fold's `count` rows shows at the fold's
-/// `progress`: the rows open one after another from the top, and shut from
-/// the bottom. Negative for a row left out while the fold moves.
 fn fold_factor(progress: f32, index: usize, count: usize) -> f32 {
     let count = count.min(FOLD_ROWS);
     if index >= count {
@@ -447,7 +428,6 @@ struct ThreadRowState {
     renaming: Option<Entity<InputState>>,
     menu_can_fork: bool,
     title_generating: bool,
-    /// Never sent to: none of what is done to a thread applies but deleting it.
     draft: bool,
     draft_kept: bool,
 }
@@ -522,10 +502,6 @@ fn project_threads<'a>(
     sections
 }
 
-/// A project's threads in the project view: the active ones (pinned
-/// included) in the order the store gives them, and its Settled shelf newest
-/// settled first: those the pages `held` of the project's reach and the
-/// `selected` one, and how many the host lists.
 fn project_group_threads<'a>(
     group: &'a ProjectGroup,
     held: &SettledHeld,
@@ -632,7 +608,6 @@ struct LifecycleUndo {
     entries: Vec<UndoEntry>,
     harnesses: Vec<String>,
 }
-/// What reverses one undoable action, sent in order to its host.
 struct UndoEntry {
     host: HostKey,
     commands: Vec<Command>,
@@ -669,7 +644,6 @@ struct ProjectReveal(ProjectKey);
 #[action(namespace = tcode_project, no_json)]
 struct MoveProjectToMachine(ProjectKey);
 
-/// Ask before removing a project and its threads from Tcode.
 pub(super) fn confirm_remove_project(
     store: Entity<WorkspaceStore>,
     project_id: String,
@@ -719,7 +693,6 @@ pub(crate) struct QuickChat(pub(crate) HostKey);
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_sidebar, no_json)]
 struct AddProject(HostKey);
-/// Order this host's projects the next way.
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_sidebar, no_json)]
 struct SortProjects(HostKey);
@@ -733,9 +706,6 @@ struct HostSettings(HostKey);
 #[action(namespace = tcode_sidebar, no_json)]
 struct LeaveHost(HostKey);
 
-/// What a host's heading offers: a thread in one of its projects or a quick
-/// thread, a new project, its settings, its projects' order, leaving the
-/// workspace, and the Machines page.
 #[derive(Clone)]
 struct HostMenu {
     host: HostKey,
@@ -790,7 +760,6 @@ struct HostHeadingParts {
     dot: gpui::Hsla,
     status: Option<gpui::AnyElement>,
     pair: Option<gpui::AnyElement>,
-    /// That the host lets this device only view it, beside its name.
     mark: Option<gpui::AnyElement>,
     menu: gpui::AnyElement,
 }
@@ -875,8 +844,6 @@ impl CompactListRow {
 enum FlatListRow {
     Host(HostKey),
     Thread(Box<ListedThread>),
-    /// The start of Pinned or Active, drawn only while dragging; whether the
-    /// section is empty.
     Boundary(ThreadSection, bool),
     Settled,
     More(usize),
@@ -976,7 +943,6 @@ struct HostLists {
     hidden: Rc<HashSet<String>>,
 }
 
-/// Each host's [`HostLists`], in the sidebar's order of hosts.
 type ThreadLists = Rc<[HostLists]>;
 
 #[derive(Clone, Default)]
@@ -996,7 +962,6 @@ struct SidebarHost {
 }
 
 pub struct SessionsSidebar {
-    /// The hosts it lists, in order.
     hosts: Vec<SidebarHost>,
     window_state: Entity<WindowState>,
     expanded_groups: HashSet<ProjectKey>,
@@ -1019,8 +984,6 @@ pub struct SessionsSidebar {
     settled_scope: Option<(SidebarLayout, Option<ProjectKey>)>,
     renaming: Option<RenameState>,
     hover: crate::motion::ListHover,
-    /// How far open each disclosure of the list on screen is this frame, by
-    /// [`fold_key`]: a closing one keeps its rows until it has shut.
     folds: HashMap<String, f32>,
     folding: bool,
     fold_scope: Option<String>,
@@ -1187,8 +1150,6 @@ impl SessionsSidebar {
         sidebar
     }
 
-    /// List the threads of `stores`, in their order. What the list kept of
-    /// a host it no longer lists goes with it.
     pub(crate) fn set_hosts(
         &mut self,
         stores: Vec<Entity<WorkspaceStore>>,
@@ -1299,9 +1260,6 @@ impl SessionsSidebar {
     }
 }
 
-/// Ask before deleting `session_id`, stating how many threads go with it, then
-/// continue with [`proceed_delete`]. The count needs the archived threads, so
-/// the dialog waits for them when they are not held.
 pub(crate) fn confirm_delete(
     store: Entity<WorkspaceStore>,
     session_id: String,
@@ -1363,7 +1321,6 @@ fn open_delete_confirmation(
             .on_ok(move |_, window, cx| {
                 let store = store.clone();
                 let session_id = session_id.clone();
-                // The alert closes after this callback; open the next prompt afterwards.
                 window.defer(cx, move |window, cx| {
                     proceed_delete(store, session_id, window, cx);
                 });
@@ -1437,12 +1394,6 @@ fn thread_list_scrollbar(
         .child(Scrollbar::vertical(state).id(id))
 }
 
-/// Replace every row of `state`. A list at its top stays there, so a project
-/// that moves up by recent activity is shown. Otherwise the row at the scroll
-/// top keeps its place while it stays among the rows it was between, so a row
-/// added or removed above the viewport moves nothing on screen; when that row
-/// itself moved elsewhere (activity lifted it) or vanished, the list keeps its
-/// index instead of following it.
 fn replace_list_rows<K: PartialEq>(
     state: &ListState,
     previous_key: impl Fn(usize) -> Option<K>,
@@ -1515,16 +1466,12 @@ impl Render for SessionsSidebar {
             let spaces = spaces::for_store(&host.store, cx);
             host.spaces_observer.watch(spaces.as_ref(), cx);
         }
-        // Read before the compact list so a change of spaces rebuilds it.
         let thread_lists = self.thread_lists(cx);
         if self.compact(cx) {
             return self.render_compact(window, cx);
         }
 
         let layout = DevicePreferences::sidebar_layout(cx);
-        // Flat and Grouped are each their own list; switching cross-fades
-        // them, the one left keeping its scroll while it fades. Until the
-        // settings and threads load, the layout is only adopted.
         let current = usize::from(layout == SidebarLayout::Flat);
         let loading = self.threads_loading(cx);
         let layout_fade = |id: &'static str, window: &mut Window, cx: &mut App| {

@@ -1,11 +1,3 @@
-//! One bootstrap for every client.
-//!
-//! A platform entry point does two things and then hands over: build its
-//! `ClientHost` and call [`run_shell`]. Everything after that — fonts, theme,
-//! markdown, keybindings, the window state seed, the overlay host and the shell
-//! itself — is the same code everywhere. The window's seam (system insets, the
-//! software keyboard) is GPUI's own: see `crate::window_seam`.
-
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -42,7 +34,6 @@ pub fn last_host_target(host: &dyn ClientHost) -> Option<AttachmentTarget> {
         return None;
     }
     let id = host.last_host_id()?;
-    // Saved machines that cannot be read are none here; the window says why.
     host.load_hosts()
         .ok()?
         .into_iter()
@@ -52,19 +43,12 @@ pub fn last_host_target(host: &dyn ClientHost) -> Option<AttachmentTarget> {
 
 pub struct ShellOptions {
     pub window: WindowOptions,
-    /// The title the window carries until an attachment names one.
     pub title: SharedString,
     pub fonts: Vec<Cow<'static, [u8]>>,
-    /// Fonts left out of `fonts` because one language alone needs them, as
-    /// (language, URL): fetched the first time that language is shown.
     pub locale_fonts: Vec<(&'static str, String)>,
     pub theme_json: Cow<'static, str>,
     pub activate: bool,
     pub system_locale: Option<String>,
-    /// The platform whose application lifecycle can suspend this client.
-    /// Leaving parks the connection and returning reconnects it (see
-    /// [`lifecycle_wakes`]); a desktop window is never suspended and leaves
-    /// this as `None`.
     pub lifecycle: Option<Rc<dyn gpui::Platform>>,
     pub setup: ShellSetup,
 }
@@ -110,10 +94,6 @@ impl ShellOptions {
     }
 }
 
-/// Process-wide setup every window of this client needs: locale, fonts,
-/// theme, markdown and keybindings. [`run_shell`] runs it; a bootstrap that
-/// opens a window of its own before the shell runs it first, and the second
-/// call does nothing.
 pub fn init_client(cx: &mut App, host: &dyn ClientHost, options: &ShellOptions) {
     struct Initialized;
     impl gpui::Global for Initialized {}
@@ -132,8 +112,6 @@ pub fn init_client(cx: &mut App, host: &dyn ClientHost, options: &ShellOptions) 
         )));
     }
     crate::i18n::set_platform_system_locale(options.system_locale.as_deref());
-    // Preferences that cannot be read are the system's language; the window
-    // says why.
     let preferences = host.load_preferences().unwrap_or_default();
     crate::i18n::apply_locale(crate::device::language(&preferences));
     cx.text_system()
@@ -174,8 +152,6 @@ pub fn open_client_window<V: Render>(
             cx.new(|cx| gpui_base::Root::new(view, window, cx))
         })
         .expect("failed to open the tcode window");
-    // A transparent macOS window gets Liquid Glass underneath, which GPUI's
-    // `Blurred` path cannot give; see `macos_backdrop`.
     #[cfg(target_os = "macos")]
     if window_background == gpui::WindowBackgroundAppearance::Transparent {
         use crate::theme::ActiveTheme as _;
@@ -203,12 +179,6 @@ pub fn run_shell(
     setup.restore_navigation |= gpui_base::is_mobile();
     let setup = Rc::new(RefCell::new(Some(setup)));
     let mounted: Rc<RefCell<Option<Entity<AppShell>>>> = Rc::new(RefCell::new(None));
-    // Who this client is, and how it asks the window for a host. Installed
-    // *before* the window, because the views the window builds — the pair form
-    // most of all — ask this global what kind of client they are on.
-    // A request resolves the window's shell when it is actually made, not
-    // when this global is installed: the shell does not exist yet here, and the
-    // cell below is emptied as soon as the window hands it over.
     cx.set_global(ClientAttachment::new(
         host,
         has_local,
@@ -255,11 +225,6 @@ pub fn run_shell(
     (window, shell)
 }
 
-/// Application recovery policy for a client the OS can suspend: leaving
-/// parks the attachment's link, which closes it and the device's endpoint at
-/// once, and the return reconnects it and syncs in full. Android keeps a
-/// stopped app running and iOS suspends it; neither keeps anything for the
-/// return.
 fn lifecycle_wakes(
     platform: &dyn gpui::Platform,
 ) -> async_channel::Receiver<tcode_client::recovery::Wake> {

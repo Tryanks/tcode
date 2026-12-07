@@ -491,9 +491,6 @@ impl WorkspaceStore {
                                     &[Part::Status, Part::Timeline, Part::Entries],
                                 );
                             }
-                            // The host owns the drawer, which lives only with its
-                            // running terminals: a conversation that loads shows it
-                            // as the host has it, not as this client last left it.
                             if loaded
                                 && let Some(ui) = self.thread_conversation_ui_mut(Some(session_id))
                             {
@@ -560,10 +557,6 @@ impl WorkspaceStore {
                 .remember_known_index(&index_topic, self.cached_index_fingerprint());
             self.reconcile_destination(cx);
             self.removed_session = None;
-            // A thread kept on screen (its failed send still offers Retry)
-            // keeps its replicas until the user leaves it. So does a draft:
-            // one holding nothing leaves the index as it leaves the screen,
-            // and is still the page its project's next new thread opens on.
             if let Some(session_id) = index_removal
                 && !self.threads.get(&session_id).is_some_and(|thread| {
                     thread.open || thread.status.as_ref().is_some_and(|status| status.draft)
@@ -576,8 +569,6 @@ impl WorkspaceStore {
         reach
     }
 
-    /// A window of the thread's log, answering its subscription or a page:
-    /// whether anything after it in the envelope still applies.
     pub(super) fn apply_session_snapshot(
         &mut self,
         session_id: &str,
@@ -617,7 +608,6 @@ impl WorkspaceStore {
         thread.total_turns = None;
         let held = &mut thread.history;
         match held {
-            // Continues the held cursor.
             Some(held) if continuation == Some(from) && held.end == from => {
                 held.extend(records, end);
             }
@@ -644,9 +634,6 @@ impl WorkspaceStore {
     ) -> Option<bool> {
         let baseline = self.baseline_topics.contains(topic);
         let thread = self.open_thread_mut(session_id)?;
-        // Until its window arrives the thread may hold an earlier
-        // visit's records, which the window continues: a record sent
-        // before the window is part of it.
         if thread.catching_up || !baseline || thread.timeline.is_none() {
             return None;
         }

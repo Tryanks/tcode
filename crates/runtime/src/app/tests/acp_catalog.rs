@@ -136,11 +136,6 @@ fn roles(status: &SessionStatus) -> Vec<(&str, agent::OptionRole)> {
         .collect()
 }
 
-/// Before its first message, a draft on an ACP agent runs on what the agent
-/// offers a new session: its default model, and its options at their
-/// starting values, the mode among them as the permission control. What the
-/// user then chooses is the draft's, and another of the agent's models keeps
-/// the options chosen.
 #[test]
 fn an_acp_draft_starts_on_the_agents_catalog_and_keeps_what_the_user_chose() {
     let cx = &mut TestAppContext::default();
@@ -195,11 +190,6 @@ fn an_acp_draft_starts_on_the_agents_catalog_and_keeps_what_the_user_chose() {
     assert_eq!(roles(status).len(), 2);
 }
 
-/// A draft that follows a thread on the agent starts on that thread's
-/// model, not the agent's default, and on the agent's own starting mode,
-/// never the mode another thread runs in: an agent may switch a session to
-/// a mode that asks nothing, and the thread follows it, but the agent's
-/// catalog is only what its probe saw.
 #[test]
 fn a_mode_a_thread_runs_in_reaches_neither_the_catalog_nor_a_new_draft() {
     let cx = &mut TestAppContext::default();
@@ -255,10 +245,6 @@ fn a_mode_a_thread_runs_in_reaches_neither_the_catalog_nor_a_new_draft() {
     assert_eq!(cx.seen().providers().acp_models[AGENT], catalog().models);
 }
 
-/// An agent may fill its models in after `session/new` answered, which is
-/// all its probe read. What a running session reports becomes the agent's
-/// models for the next thread. The session marks the model it runs; the one
-/// a new thread starts on stays the probe's.
 #[test]
 fn the_models_a_session_reports_become_its_agents() {
     let cx = &mut TestAppContext::default();
@@ -351,10 +337,6 @@ fn a_space_refuses_an_acp_agents_default_model_it_does_not_allow() {
     assert_eq!(status.requested_model.as_deref(), Some("model-b"));
 }
 
-/// Another model of the agent a thread runs is set where the agent runs,
-/// before the next message, with the thread's options and without a new
-/// process or a handover. Another agent cannot take up the session, so a
-/// thread with history hands it over once the user confirms.
 #[test]
 fn another_model_of_the_agent_applies_live_and_another_agent_relays() {
     let cx = &mut TestAppContext::default();

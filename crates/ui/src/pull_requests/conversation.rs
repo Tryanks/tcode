@@ -36,7 +36,6 @@ use crate::{
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
@@ -123,8 +122,6 @@ fn reply_field(cx: &App) -> gpui::Div {
         )))
 }
 
-/// A comment's body and its editor cross-fade as one replaces the other, each in its own
-/// layer. A closed editor's input is gone, so on cancel or save only the body fades in.
 fn fade_on_edit(
     comment: &str,
     editor: Option<AnyElement>,
@@ -160,12 +157,6 @@ fn reaction_chip(id: SharedString, label: String, own: bool, cx: &App) -> Button
 }
 
 impl super::detail::ConversationView {
-    /// Splices only the rows that changed, so a re-read keeps the reader where they were.
-    /// A row that comes in where the reader looks (a new comment, the merge, a pending
-    /// review) opens its room, and one that goes while in view (a deleted comment, a
-    /// discarded review) folds away, drawn from the conversation it was last drawn from,
-    /// which the view keeps until it has gone. The rows a conversation opens with are in
-    /// place at once. `pending` is how many comments the pending review holds.
     fn sync_rows(
         &mut self,
         items: Vec<Item>,
@@ -223,8 +214,6 @@ pub(super) struct LeftRow {
     pending: usize,
 }
 
-/// Each row's key: what it shows, not where it is, so a comment keeps its key as others
-/// come in before it.
 fn item_keys(
     items: &[Item],
     conversation: Option<&tcode_protocol::PullRequestConversation>,
@@ -332,8 +321,6 @@ impl PullRequestView {
         }
     }
 
-    /// Whether this device may write here at all: not read-only, and not waiting for the read
-    /// after an unanswered write.
     fn writable(&self, cx: &App) -> bool {
         !self.read_only(cx) && !self.writes().is_some_and(|writes| writes.waiting)
     }
@@ -478,7 +465,6 @@ impl PullRequestView {
                 if *result == PullRequestActionResult::Applied
                     && let Some(page) = this.page_mut()
                 {
-                    // A4's collapse rule: resolved folds away unless the reader opens it.
                     if resolved {
                         page.conversation_view.expanded.remove(&id);
                     } else {
@@ -778,7 +764,6 @@ impl PullRequestView {
             .into_any_element()
     }
 
-    /// The comment's reactions with this client's unconfirmed ones applied, in GitHub's order.
     fn shown_reactions(&self, comment: &PullRequestComment) -> Vec<PullRequestReaction> {
         let mut shown = comment.reactions.clone();
         if let Some(writes) = self.writes() {
@@ -946,8 +931,6 @@ impl PullRequestView {
         let comment_id = comment.id.clone();
         Some(
             crate::motion::Sampled::new(move |window, cx| {
-                // A chip that comes or goes widens in or narrows away, carrying the gap before
-                // it; the row starts a gap early so each line's first chip sits at its start.
                 let chips = crate::motion::keyed_across(
                     SharedString::from(format!("pr-reactions-row-{comment_id}")),
                     chips,
@@ -1039,7 +1022,6 @@ impl PullRequestView {
         let expanded = self
             .page()
             .is_some_and(|page| page.conversation_view.expanded.contains(&comment.id));
-        // A long body is clipped until the reader asks for all of it.
         let long = clamp && body.lines().count() > 16;
         let id = comment.id.clone();
         Some(
@@ -1388,7 +1370,6 @@ impl PullRequestView {
                         window,
                         cx,
                     );
-                    // The thread's accent rail; no token names an accent edge's width or inset.
                     div()
                         .absolute()
                         .left(px(0.))
@@ -1535,8 +1516,6 @@ impl PullRequestView {
             .into_any_element()
     }
 
-    /// What the host offers at all, as the conversation carries it; nothing is known before
-    /// the conversation is read.
     pub(super) fn capabilities(&self) -> Option<PullRequestCapabilities> {
         self.page()
             .and_then(|page| page.conversation.data.as_ref())
@@ -2046,7 +2025,6 @@ fn settle_media(url: &str, stand_in: Option<(bool, AnyElement)>) -> Option<AnyEl
     )
 }
 
-/// The box that holds an image's place while it loads; its size is unknown until then.
 fn loading_media(cx: &App) -> gpui::Div {
     div()
         .w_full()
@@ -2064,7 +2042,6 @@ fn loading_media(cx: &App) -> gpui::Div {
         )
 }
 
-/// What stands in for host media until it can be drawn, and whether it is the loading one.
 fn media_stand_in(
     state: MediaState,
     url: &str,
@@ -2195,8 +2172,6 @@ fn media_stand_in(
     }
 }
 
-/// A person's avatar: their initial, with the picture `source` names fading in over it once it
-/// decodes; the initial stays instead of a picture that fails.
 pub(super) fn avatar_image(
     login: &str,
     source: Option<gpui::ImageSource>,
@@ -2218,7 +2193,6 @@ pub(super) fn avatar_image(
                 .flex()
                 .items_center()
                 .justify_center()
-                // The initial scales with the avatar, which no text token does.
                 .text_size(px(size * 0.5))
                 .font_medium()
                 .text_color(cx.theme().muted_foreground)

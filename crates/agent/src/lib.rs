@@ -1,11 +1,3 @@
-//! Provider-agnostic agent session layer.
-//!
-//! Each native provider module spawns its CLI as a child process,
-//! speaks the provider-native transport, and normalizes everything
-//! into the canonical [`AgentEvent`] stream. The UI only ever sees this module's
-//! types; nothing provider-shaped leaks past this crate except [`ResumeCursor`],
-//! which is intentionally opaque.
-
 #[cfg(feature = "process")]
 pub mod acp;
 #[cfg(feature = "process")]
@@ -184,9 +176,6 @@ impl BackgroundStop {
 pub struct Caps {
     pub supports_steering: bool,
     pub supports_fork: bool,
-    /// Whether the harness forks through a finished turn itself
-    /// ([`ForkPoint::Before`] the next prompt, [`ForkPoint::Tail`] from the
-    /// last turn).
     pub fork_at: bool,
     pub rewind: Option<RewindControl>,
     pub manual_compaction: bool,
@@ -194,16 +183,10 @@ pub struct Caps {
     pub per_turn_effort: bool,
     pub options_apply_live: bool,
     pub live_option_push: OptionIds,
-    /// The options whose value in effect the harness reports
-    /// ([`AgentEvent::ProviderOptions`]'s selections); of the others a client
-    /// knows only what Tcode sent.
     pub confirmed_options: OptionIds,
     pub background: Option<BackgroundControl>,
     pub live_settings: bool,
     pub mcp_servers: bool,
-    /// The harness gives the model the `instructions` of the MCP servers it
-    /// connects. Otherwise Tcode adds its servers' to
-    /// [`SessionOptions::instructions`].
     pub mcp_server_instructions: bool,
     pub native_computer_use: bool,
     pub launch_args: bool,
@@ -215,14 +198,6 @@ pub struct Caps {
     pub account_login: bool,
     pub session_transfer: bool,
     pub session_move: bool,
-    /// The harness is maintained natively and has only what standard ACP
-    /// carries, which can neither cut nor copy a conversation, so Tcode makes
-    /// its rewinds and forks itself (CONTRIBUTING, Principle 1): Antigravity,
-    /// and no agent that merely connects over ACP. The harness is asked for
-    /// neither: a rewind takes back the files its sessions reported writing
-    /// ([`write_journal`]) and leaves the session for a new one, a fork
-    /// is a new session, and each is handed the conversation so far with the
-    /// next message ([`AgentEvent::ProviderRelay`]).
     pub relayed_history: bool,
 }
 
@@ -269,34 +244,21 @@ const RELAYED_REWIND: RewindControl = RewindControl {
     restores_command_edits: false,
 };
 
-/// Where a session started from [`SessionOptions::resume`] goes on instead of
-/// where that session stands. A value the provider's [`Caps`] do not declare
-/// fails the start.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ForkPoint {
     Tail,
-    /// A new session holding what came before the message of the restore
-    /// point `checkpoint_id` ([`Caps::fork_at`]).
-    Before {
-        checkpoint_id: String,
-    },
-    Branch {
-        token: String,
-    },
+    Before { checkpoint_id: String },
+    Branch { token: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RewindControl {
-    /// The scopes it restores, in the order the panel offers them.
     pub modes: &'static [RewindMode],
-    /// The conversation can be restored to before the thread's first turn.
     pub first_turn_conversation: bool,
     pub steer_targets: bool,
     pub later_history: LaterHistory,
     pub preview: RewindPreviewKind,
-    /// Files the agent changed by running commands are restored too, not only
-    /// those its own edit tools wrote.
     pub restores_command_edits: bool,
 }
 
@@ -308,19 +270,15 @@ impl RewindControl {
     }
 }
 
-/// What becomes of the conversation after a rewind's target.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LaterHistory {
     #[default]
     Truncated,
-    /// The later turns are hidden, and the rewind can be undone until the
-    /// next message is sent, which makes it final.
     HiddenUntilNextSend,
     Branch,
 }
 
-/// What a harness can show of a rewind before it is made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RewindPreviewKind {
@@ -332,22 +290,14 @@ pub enum RewindPreviewKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GoalControl {
     pub pause: bool,
-    /// A change applies out of band, even while a turn runs. Otherwise the
-    /// change is a turn of its own, as Claude Code's `/goal` slash command is.
     pub live: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InstructionChannel {
-    /// Part of the session's system instructions, set at every start, on creation and resume
-    /// alike (Claude Code's appended system prompt, a section of pi's, an OpenCode session
-    /// instruction entry).
     SessionAppend,
-    /// Developer context Codex re-sends when it changes; restored after a compaction.
     DeveloperContext,
-    /// A content block of its own after the user's text on every prompt that is not a native
-    /// `/command`, while the session attached Tcode's MCP servers.
     PerPromptUserBlock,
     None,
 }
@@ -378,8 +328,6 @@ pub enum OptionDescriptors {
 }
 
 impl ProviderKind {
-    /// The natively maintained providers, in the order provider lists present
-    /// them.
     pub const NATIVE: [ProviderKind; 7] = [
         ProviderKind::ClaudeCode,
         ProviderKind::Codex,
@@ -719,7 +667,6 @@ pub struct UnmanagedPlugins {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UnmanagedPluginsKind {
-    /// Plugins installed only from the harness's own editor.
     EditorOnly,
 }
 
@@ -794,8 +741,6 @@ impl PluginAction {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum MarketplaceAction {
     Add,
-    /// Removing the marketplace also uninstalls these installed plugins in
-    /// every scope, so the host asks before running it.
     Remove {
         marketplace: String,
         uninstalls: Vec<String>,
@@ -844,9 +789,6 @@ pub struct DeclaredComponents {
     pub hooks: Option<Vec<String>>,
     #[serde(default)]
     pub mcp_servers: Option<Vec<String>>,
-    /// Hook event names the native CLI reports as not yet trusted (Codex
-    /// skips such hooks until they are reviewed natively). `None` when the
-    /// provider has no hook-trust state.
     #[serde(default)]
     pub untrusted_hooks: Option<Vec<String>>,
     #[serde(default)]
@@ -861,8 +803,6 @@ pub struct ProviderPluginEntry {
     pub name: String,
     #[serde(default)]
     pub version: Option<String>,
-    /// A newer version the native catalog reports for an installed plugin.
-    /// `None` when it reports none, including a CLI that never tells.
     #[serde(default)]
     pub latest_version: Option<String>,
     #[serde(default)]
@@ -880,8 +820,6 @@ pub struct ProviderPluginEntry {
     pub errors: Vec<String>,
     #[serde(default)]
     pub actions: Vec<PluginAction>,
-    /// Read-only `(key, native text)` facts, keyed by stable identifiers the
-    /// client localizes.
     #[serde(default)]
     pub diagnostics: Vec<(String, String)>,
 }
@@ -908,8 +846,6 @@ pub struct PluginContext {
     pub binary_path: Option<PathBuf>,
     pub launch_env: LaunchEnv,
     pub cwd: PathBuf,
-    /// False when `cwd` is only a neutral directory, so project and local
-    /// scopes are not offered.
     pub project: bool,
 }
 
@@ -944,11 +880,7 @@ pub enum PluginOp {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginOpOutcome {
-    Done {
-        diagnostics: Vec<(String, String)>,
-    },
-    /// The CLI refused to run a marketplace-declared command until a person
-    /// accepts exactly this command.
+    Done { diagnostics: Vec<(String, String)> },
     AcceptCommand(CommandAcceptance),
 }
 
@@ -994,10 +926,6 @@ pub async fn run_plugin_op(
     }
 }
 
-/// Copy the native session `resume` names out of the home a profile launched
-/// with `from` keeps it in, into the one `to` launches with, so that profile
-/// resumes the same session. Only a provider with [`Caps::session_transfer`]
-/// can. Blocking.
 #[cfg(feature = "process")]
 pub fn transfer_session(
     provider: ProviderKind,
@@ -1039,8 +967,6 @@ fn no_plugin_management(provider: ProviderKind) -> AgentError {
     ))
 }
 
-/// Registry agents never offered for new sessions because they duplicate a
-/// native integration.
 pub const HIDDEN_ACP_AGENT_IDS: [&str; 8] = [
     "claude-acp",
     "codex-acp",
@@ -1054,7 +980,6 @@ pub const HIDDEN_ACP_AGENT_IDS: [&str; 8] = [
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AcpAgent {
-    /// Registry id (`"gemini"`, `"cursor"`, …), or a user-chosen id for a custom agent.
     pub id: String,
     pub name: String,
     pub launch: AcpLaunch,
@@ -1094,7 +1019,6 @@ pub enum AcpLaunch {
         #[serde(default)]
         env: Vec<(String, String)>,
     },
-    /// A user-defined command (the escape hatch for agents not in the registry).
     Custom {
         command: String,
         #[serde(default)]
@@ -1104,8 +1028,6 @@ pub enum AcpLaunch {
     },
 }
 
-/// Provider-shaped opaque state needed to resume a session later
-/// (Codex: `{"thread_id": ...}`; Claude/pi/OpenCode use their native ids).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResumeCursor(pub serde_json::Value);
 
@@ -1177,21 +1099,13 @@ pub struct SessionOptions {
     pub cwd: PathBuf,
     pub model: Option<String>,
     pub resume: Option<ResumeCursor>,
-    /// Go on somewhere other than where the resumed session stands. This is
-    /// meaningful only when `resume` is present.
     pub fork: Option<ForkPoint>,
     pub binary_path: Option<PathBuf>,
-    /// Chosen values for the provider's [`OptionDescriptor`]s (permission,
-    /// reasoning effort,
-    /// context window, service tier, fast mode, thinking, …). Each provider
-    /// reads the ids it understands and ignores the rest.
     pub option_selections: Vec<OptionSelection>,
     pub mcp_servers: Vec<McpRegistration>,
     pub launch_env: LaunchEnv,
     pub extra_args: Vec<String>,
     pub acp: Option<AcpAgent>,
-    /// Tcode's instructions for the model, delivered through the provider's
-    /// [`Caps::instruction_channel`]; never part of a user turn's text.
     pub instructions: Option<String>,
     #[cfg(feature = "process")]
     pub processes: SessionProcesses,
@@ -1201,21 +1115,9 @@ pub struct SessionOptions {
     pub clock: Clock,
 }
 
-/// The per-provider environment configured in Settings → Harnesses, applied to
-/// every child process we spawn for that provider (sessions, `list_models`, and
-/// version/auth probes alike).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LaunchEnv {
     pub env: Vec<(String, String)>,
-    /// Config-directory override. Provider-specific: Claude gets
-    /// `CLAUDE_CONFIG_DIR`, Codex gets `CODEX_HOME`, pi gets
-    /// `PI_CODING_AGENT_DIR`, Cursor gets `CURSOR_CONFIG_DIR` and
-    /// `CURSOR_DATA_DIR` and Grok gets `GROK_HOME`.
-    /// OpenCode has no supported single-directory override, so its value is
-    /// ignored. Cursor reads its login from `$XDG_CONFIG_HOME/cursor` or
-    /// `~/.config/cursor` whatever these say; moving either would also move
-    /// the configuration of every tool the agent runs (`gh`, git), so Cursor
-    /// profiles share one login.
     pub home: Option<PathBuf>,
 }
 
@@ -1248,10 +1150,6 @@ impl LaunchEnv {
             .or_else(|| std::env::var_os(key).map(PathBuf::from))
     }
 
-    /// The home directory a child of `provider` launched with this
-    /// environment resolves `~` against: the `HOME` (`USERPROFILE` on
-    /// Windows) it is given, else the account's, as the CLIs' own lookups
-    /// fall back to it.
     #[cfg(feature = "process")]
     pub fn child_home(&self, provider: ProviderKind) -> Option<PathBuf> {
         let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
@@ -1259,15 +1157,10 @@ impl LaunchEnv {
     }
 }
 
-/// Connection details for the tcode preview MCP server (a streamable-HTTP
-/// endpoint on loopback, guarded by a bearer token). Provider-agnostic; each
-/// provider maps it onto its native MCP-server config shape.
 #[derive(Debug, Clone)]
 pub struct McpRegistration {
     pub name: String,
-    /// Streamable-HTTP endpoint, e.g. `http://127.0.0.1:53211/mcp`.
     pub url: String,
-    /// Bearer token presented on every request (`Authorization: Bearer <token>`).
     pub bearer_token: String,
 }
 
@@ -1279,10 +1172,6 @@ impl McpRegistration {
     pub const SERVER_NAME_VISUALIZE: &'static str = "tcode_visualize";
     pub const VISUALIZE_MAX_HTML_BYTES: usize = 512 * 1024;
 
-    /// Codex `-c` override value: an inline TOML table for a streamable-HTTP MCP
-    /// server. Codex rejects a literal `bearer_token` for HTTP, so the token
-    /// rides in `http_headers.Authorization` instead (verified against
-    /// codex `config/src/mcp_types.rs`). Returns the full `key=value` argument.
     pub fn codex_config_override(&self) -> String {
         format!(
             "mcp_servers.{name}={{url=\"{url}\",http_headers={{Authorization=\"Bearer {token}\"}}}}",
@@ -1293,7 +1182,6 @@ impl McpRegistration {
     }
 }
 
-/// Claude Code `--mcp-config` JSON containing every supplied registration.
 pub fn claude_mcp_config_json<'a>(
     registrations: impl IntoIterator<Item = &'a McpRegistration>,
 ) -> String {
@@ -1357,8 +1245,6 @@ pub enum OptionDescriptor {
     },
 }
 
-/// What a control is, as its provider says: a client places and draws it by
-/// this, never by its id. Carries no permission semantics.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OptionRole {
@@ -1378,19 +1264,14 @@ pub enum Speed {
     Ultrafast,
 }
 
-/// What a harness's permission settings amount to, where it reports them as
-/// parts rather than as one of its named values. `None` is a part the
-/// harness did not report, or reported in a form Tcode does not know.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionSummary {
-    /// The named permission profile the settings come from.
     pub profile: Option<String>,
     pub sandbox: Option<PermissionSandbox>,
     pub approval: Option<ApprovalPolicy>,
     pub reviewer: Option<ApprovalReviewer>,
 }
 
-/// Where commands run (Codex `SandboxPolicy`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionSandbox {
@@ -1400,7 +1281,6 @@ pub enum PermissionSandbox {
     External,
 }
 
-/// When the harness stops to ask (Codex `AskForApproval`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalPolicy {
@@ -1410,7 +1290,6 @@ pub enum ApprovalPolicy {
     Granular,
 }
 
-/// Who answers when it asks (Codex `ApprovalsReviewer`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalReviewer {
@@ -1432,22 +1311,14 @@ pub struct SelectOption {
     pub value: String,
     pub label: String,
     pub description: Option<String>,
-    /// Present when this value cannot be selected; explains why.
     #[serde(default)]
     pub unavailable: Option<String>,
     #[serde(default)]
     pub speed: Option<Speed>,
-    /// The parts of a permission value the harness reported as parts, in
-    /// place of a description.
     #[serde(default)]
     pub summary: Option<PermissionSummary>,
-    /// Who settles what the harness would stop to ask under this value of
-    /// its permission control; `None` for a value of any other option.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<ApprovalClass>,
-    /// When this choice's timing differs from the option's [`ApplyTiming`],
-    /// such as a permission value carried only as a launch flag alongside
-    /// modes that switch live. `None` inherits the option's own timing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apply: Option<ApplyTiming>,
 }
@@ -1475,8 +1346,6 @@ impl OptionDescriptor {
         }
     }
 
-    /// Whether a single option value takes effect only after restarting the
-    /// provider process.
     pub fn value_requires_restart(&self, value: Option<&serde_json::Value>) -> bool {
         self.value_apply(value) == ApplyTiming::Restart
     }
@@ -1500,9 +1369,6 @@ type PermissionTable = (
     &'static [(&'static str, &'static str, &'static str, ApprovalClass)],
 );
 
-/// Each provider's native permission control: its option id, when a change
-/// applies, its default, recommended and most permissive values, and every
-/// value with its label, description and [`ApprovalClass`].
 fn permission_table(provider: ProviderKind) -> Option<PermissionTable> {
     Some(match provider {
         ProviderKind::ClaudeCode => (
@@ -1616,7 +1482,6 @@ fn permission_table(provider: ProviderKind) -> Option<PermissionTable> {
                 ),
             ] as &[(&str, &str, &str, ApprovalClass)],
         ),
-        // Cursor exposes approvalMode only in user config, with no CLI override; --force honors unrestricted.
         ProviderKind::Cursor => (
             "approvalMode",
             ApplyTiming::Restart,
@@ -1694,9 +1559,6 @@ fn permission_table(provider: ProviderKind) -> Option<PermissionTable> {
     })
 }
 
-/// The launch-only permission choice that passes `--dangerously-skip-permissions`
-/// to `agy acp` (auto-approves every tool permission request). Defined here
-/// rather than in `antigravity` because that module is gated on `process`.
 pub(crate) const ANTIGRAVITY_FULL_ACCESS_MODE: &str = "full-access";
 
 pub fn permission_control(provider: ProviderKind) -> Option<OptionDescriptor> {
@@ -1732,14 +1594,8 @@ pub const EFFORT_OPTION_ID: &str = "reasoningEffort";
 
 pub const ACP_MODE_OPTION_ID: &str = "acp:mode";
 
-/// The ACP session option that carries the agent's model. The model picker
-/// owns an ACP agent's model, so no adapter lists it as an option; a thread
-/// stored before that holds its model as this option's selection.
 pub const ACP_MODEL_OPTION_ID: &str = "acp:model";
 
-/// Whether option `id` of `provider` decides what runs without the user's approval: the
-/// provider's permission control, or an ACP session mode, which ACP agents use for their
-/// approval modes alongside anything else.
 pub fn option_governs_approvals(provider: ProviderKind, id: &str) -> bool {
     id == ACP_MODE_OPTION_ID
         || permission_control(provider).is_some_and(|descriptor| match descriptor {
@@ -1755,8 +1611,6 @@ pub fn permission_notice(provider: ProviderKind) -> Option<&'static str> {
     }
 }
 
-/// Who settles what a harness would otherwise stop to ask, under one value of
-/// its permission control, from least to most permissive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalClass {
@@ -1765,10 +1619,6 @@ pub enum ApprovalClass {
     Unrestricted,
 }
 
-/// The class of `value` for option `id` of `provider`. Every ACP session
-/// mode counts as [`ApprovalClass::Unrestricted`]: what an agent's mode lets
-/// run is the agent's own and cannot be known here. `None` for an option that
-/// does not govern approvals.
 pub fn approval_class(provider: ProviderKind, id: &str, value: &str) -> Option<ApprovalClass> {
     if id == ACP_MODE_OPTION_ID {
         return Some(ApprovalClass::Unrestricted);
@@ -1782,10 +1632,6 @@ pub fn approval_class(provider: ProviderKind, id: &str, value: &str) -> Option<A
     })
 }
 
-/// The class a session with `selections` runs under: its permission
-/// control's selected value or its default. A provider without one (pi runs
-/// every call; an ACP agent's modes are its own) and a value the provider does
-/// not list count as [`ApprovalClass::Unrestricted`].
 pub fn session_approval_class(
     provider: ProviderKind,
     selections: &[OptionSelection],
@@ -1886,12 +1732,6 @@ mod permission_tests {
     }
 }
 
-/// Resolve a provider binary to an absolute path before spawning.
-///
-/// Every provider spawn sets `current_dir(cwd)`, and a bare program name plus a
-/// working-directory change makes PATH resolution unreliable (it fails outright
-/// when PATH holds unexpanded entries such as `~/.dotnet/tools`). Resolving the
-/// binary ourselves against the parent's PATH keeps the lookup deterministic.
 #[cfg(feature = "process")]
 pub(crate) fn resolve_binary(
     binary_path: Option<&std::path::Path>,
@@ -1900,8 +1740,6 @@ pub(crate) fn resolve_binary(
     if let Some(path) = binary_path {
         return Ok(path.to_path_buf());
     }
-    // An explicit path component means "use this as given" (no PATH search).
-    // Both separators are checked: Windows accepts `/` in paths too.
     if default_name.contains(['/', '\\']) {
         return Ok(PathBuf::from(default_name));
     }
@@ -1917,16 +1755,6 @@ pub(crate) fn resolve_binary(
     })
 }
 
-/// Locate `name` on the parent's `PATH`, returning its absolute path.
-///
-/// On Windows this is `PATHEXT`-aware: the provider CLIs (and npm/pnpm/bun) are
-/// installed as `claude.cmd` / `codex.exe` shims and *never* exist under their
-/// bare name, so a plain `dir.join(name)` probe finds nothing. Each PATH entry
-/// is tried with every `PATHEXT` extension, in `PATHEXT` order, before the bare
-/// name. Elsewhere it is the classic "first executable file on PATH" search.
-///
-/// Shared with the app crate (`crate::process`), which routes every bare-name
-/// spawn (npm, pnpm, bun, git, …) through it on Windows.
 pub fn find_on_path(name: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
     find_in_dirs(
@@ -1972,10 +1800,6 @@ pub fn strip_ansi(text: &str) -> String {
 
 #[cfg(test)]
 mod strip_ansi_tests {
-    /// Claude Code 2.1.322 prints its sign-in URL as an OSC 8 hyperlink
-    /// (`ESC ]8;; url BEL text ESC ]8;; BEL`) whenever it judges the
-    /// terminal to support links, which it does from TERM_PROGRAM and the
-    /// like even when its stdout is a pipe.
     #[test]
     fn a_hyperlinked_sign_in_url_reads_as_the_url() {
         let printed = "If the browser didn't open, visit: \u{1b}]8;;https://example.invalid/oauth?code=1\u{7}\u{1b}[94mhttps://example.invalid/oauth?code=1\u{1b}[39m\u{1b}]8;;\u{7}\n";
@@ -1986,8 +1810,6 @@ mod strip_ansi_tests {
     }
 }
 
-/// The executable extensions to try for a bare name: `PATHEXT` on Windows
-/// (falling back to its documented default), and nothing anywhere else.
 fn path_extensions() -> Vec<String> {
     if !cfg!(windows) {
         return Vec::new();
@@ -2001,13 +1823,6 @@ fn path_extensions() -> Vec<String> {
         .collect()
 }
 
-/// The file names to probe for `name` in one PATH directory, in priority order.
-///
-/// A name that already carries an extension (`claude.cmd`, `codex.exe`) is used
-/// as given. A bare name gets each `pathext` entry appended, with the
-/// extensionless name tried last (so a Unix-style extensionless binary dropped
-/// on a Windows PATH still resolves). With an empty `pathext` (every non-Windows
-/// target) this is just `[name]`.
 fn candidate_names(name: &str, pathext: &[String]) -> Vec<String> {
     if std::path::Path::new(name).extension().is_some() {
         return vec![name.to_string()];
@@ -2046,8 +1861,6 @@ fn is_executable(path: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Windows has no exec bit: a regular file whose name matched a `PATHEXT`
-/// candidate *is* the executable.
 #[cfg(not(unix))]
 fn is_executable(path: &std::path::Path) -> bool {
     path.is_file()
@@ -2075,19 +1888,11 @@ fn selection_bool(selections: &[OptionSelection], id: &str) -> Option<bool> {
         .and_then(|selection| selection.value.as_bool())
 }
 
-/// Whether a [`AgentEvent::UserInputRequested`] holds the agent until it is
-/// answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UserInputDelivery {
-    /// The agent is blocked until a matching
-    /// [`SessionCommand::RespondUserInput`] arrives.
     #[default]
     Blocking,
-    /// The agent keeps working on the turn and reads the answer when it is
-    /// delivered (Codex `request_user_input_async`). The request stays open
-    /// until the provider reports it resolved; the composer stays usable
-    /// meanwhile.
     Async,
 }
 
@@ -2097,13 +1902,8 @@ impl UserInputDelivery {
     }
 }
 
-/// A structured question the agent asks the user (Claude `AskUserQuestion`,
-/// Codex `item/tool/requestUserInput`). Rendered as a multiple-choice (or
-/// free-text) prompt; answers ride back through [`SessionCommand::RespondUserInput`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UserInputQuestion {
-    /// The answer key. Claude and Grok: the complete question text (both index
-    /// answers by question text). Codex and Cursor: the native question id.
     pub id: String,
     pub header: String,
     pub question: String,
@@ -2121,21 +1921,10 @@ pub struct UserInputOption {
     pub description: String,
 }
 
-/// A file sent alongside a turn's text: an image, a PDF, a text file, a sound.
-/// `data_base64` is the raw bytes, standard-base64 encoded (no data-URL
-/// prefix). Each provider sends the kinds its harness takes in its own
-/// content shape (Claude an `image` or `document` block, Codex an `image` or
-/// `localAudio` input, an ACP agent an image, audio or resource block, as its
-/// `promptCapabilities` say), and any other as the path appended to the text
-/// ([`fold_attachments`]), the way the model reads a file nobody attached.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attachment {
     pub media_type: String,
     pub data_base64: String,
-    /// Local path of the persisted copy backing this attachment, when one
-    /// exists. The runtime threads it into the recorded user-message event so
-    /// the timeline can show the file without re-encoding the base64, and a
-    /// provider that does not take the file sends this path instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_path: Option<String>,
 }
@@ -2184,10 +1973,6 @@ impl Attachment {
     }
 }
 
-/// Split `attachments` into those a harness `takes` and the rest, which reach
-/// the model as their paths appended to `text`, one a line after a blank one,
-/// as a file attached by path always has. Returns the text to send and the
-/// attachments to send with it. One with no path to give is left out.
 pub fn fold_attachments<'a>(
     text: &str,
     attachments: &'a [Attachment],
@@ -2226,27 +2011,15 @@ pub struct ProviderCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderCommandKind {
-    /// A `/`-command, sent as `/name …` at the start of the turn text (Claude
-    /// `slash_commands`, which include its skills).
     Command,
-    /// A `$`-skill, sent as a `$name` mention in the turn text (Codex skills).
-    /// A skill the provider also lists as a command is sent as that command,
-    /// the only form Claude Code expands.
     Skill,
 }
 
-/// Per-turn overrides layered on top of the session's persisted options.
-/// Codex and OpenCode apply effort/variant per turn; Claude and pi use their
-/// session-level option selection.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TurnOptions {
     pub effort: Option<String>,
 }
 
-/// What a listing of a provider's models may do besides asking its CLI.
-/// Claude's catalog is the t3code model manifest (see `claude_manifest`),
-/// which `cache_dir` and `network` are for; the other providers discover
-/// their models from the CLI and ignore those.
 #[derive(Debug, Clone, Default)]
 pub struct CatalogRefresh {
     pub cache_dir: Option<PathBuf>,
@@ -2301,19 +2074,13 @@ pub fn listing_reads_account_usage(provider: ProviderKind) -> bool {
 pub struct ModelListing {
     pub models: Vec<ModelSpec>,
     pub problems: Vec<String>,
-    /// The account's usage in the harness's own shape, or why it could not
-    /// be read, when [`CatalogRefresh::account_usage`] asked for it.
     pub account_usage: Option<Result<serde_json::Value, String>>,
 }
 
 #[derive(Debug)]
 pub enum AgentError {
     Spawn(String),
-    /// The CLI is a Windows batch file that is not a recognised package
-    /// manager shim, and an argument spans lines, which `cmd.exe` cannot pass.
-    BatchLineBreak {
-        program: PathBuf,
-    },
+    BatchLineBreak { program: PathBuf },
     Protocol(String),
     Provider(String),
     Io(std::io::Error),
@@ -2355,15 +2122,9 @@ impl From<std::io::Error> for AgentError {
 #[derive(Debug, Clone)]
 pub enum SessionCommand {
     SendTurn {
-        /// Runtime queue id echoed by [`AgentEvent::TurnAccepted`] after the
-        /// adapter has crossed its provider-specific submission boundary.
         delivery_id: u64,
         text: String,
-        /// Per-turn overrides (Codex/OpenCode apply effort per turn; Claude/pi
-        /// use session options). `None` = use the persisted options.
         options: Option<TurnOptions>,
-        /// Image attachments carried alongside the text (empty for text-only
-        /// turns). Each provider maps these onto its native content blocks.
         attachments: Vec<Attachment>,
     },
     RetryTurn {
@@ -2374,31 +2135,15 @@ pub enum SessionCommand {
         request_id: String,
         decision: ApprovalDecision,
     },
-    /// Answer a pending user-input request (Claude `AskUserQuestion`, Codex
-    /// `item/tool/requestUserInput` and `request_user_input_async`). Each value
-    /// is a string (single-select / free text) or an array of strings
-    /// (multi-select), keyed by the matching [`UserInputQuestion::id`].
     RespondUserInput {
         request_id: String,
         answers: serde_json::Map<String, serde_json::Value>,
     },
-    /// Inject a message into the turn that is ALREADY running, so the model
-    /// picks it up at its next opportunity to accept input (typically the next
-    /// tool call). Distinct from queueing, which is an app-level concept: a
-    /// queued message is held and sent as an ordinary [`Self::SendTurn`] once
-    /// the current turn completes.
-    ///
-    /// Only providers whose [`ProviderKind::caps`] reports steering accept
-    /// this; the others log and ignore it (the UI must not offer it there).
     Steer {
         request_id: String,
         text: String,
         attachments: Vec<Attachment>,
     },
-    /// Set one of the agent's self-described options (see
-    /// [`AgentEvent::ProviderOptions`]). An agent speaking ACP gets
-    /// `session/set_mode` or `session/set_config_option` by the descriptor's
-    /// origin; the other providers ignore ids they do not know.
     SetOption {
         id: String,
         value: serde_json::Value,
@@ -2406,10 +2151,6 @@ pub enum SessionCommand {
     StopBackgroundTask {
         task_id: Option<String>,
     },
-    /// Go on in `cwd`, the directory the thread moved to, keeping the native
-    /// session, on a harness whose [`Caps::session_move`] says it can. Each
-    /// harness moves its own way, by the turn after this at the latest; the
-    /// others ignore it.
     MoveTo {
         cwd: PathBuf,
     },
@@ -2436,30 +2177,12 @@ pub enum SessionCommand {
         checkpoint_id: String,
         undo_token: String,
     },
-    /// Ask the provider to compact its context now, the way its own `/compact`
-    /// does (Codex `thread/compact/start`, pi `compact`, Claude Code's
-    /// `/compact` slash command). The provider reports progress as
-    /// [`AgentEvent::ContextCompacted`]; adapters without a native operation
-    /// warn and ignore it, and the UI offers it only where
-    /// [`Caps::manual_compaction`] is set.
     Compact,
-    /// Set, replace or change the status of the harness's standing goal the
-    /// way its own `/goal` does (Codex `thread/goal/set`, Claude Code's `/goal`
-    /// slash command). `None` keeps the current value. The provider reports
-    /// the result as [`AgentEvent::GoalUpdated`]; the UI offers it only where
-    /// [`Caps::goals`] is set.
     SetGoal {
         objective: Option<String>,
         status: Option<GoalStatus>,
     },
-    /// Clear the standing goal (Codex `thread/goal/clear`, `/goal clear`).
     ClearGoal,
-    /// Read the signed-in account's usage windows from the running harness
-    /// (Claude Code's `get_usage` control request, Codex
-    /// `account/rateLimits/read`), answered on `reply` with the payload a
-    /// short-lived process would give ([`claude::read_usage`],
-    /// [`codex::read_rate_limits`]). A harness without such a read drops
-    /// `reply`.
     #[cfg(feature = "process")]
     ReadAccountUsage {
         reply: smol::channel::Sender<Result<serde_json::Value, String>>,
@@ -2519,9 +2242,6 @@ pub async fn start_session(
     provider: ProviderKind,
     opts: SessionOptions,
 ) -> Result<SessionHandle, AgentError> {
-    // Spawning into a missing directory fails with the OS's "not found" (or
-    // Windows' "invalid directory"), which every provider then reports as its
-    // binary being missing. Worktrees are routinely removed under old threads.
     if !opts.cwd.is_dir() {
         return Err(AgentError::Spawn(format!(
             "working directory `{}` no longer exists",
@@ -2543,7 +2263,6 @@ pub async fn start_session(
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TurnRetry {
     pub turn_id: String,
-    /// Unix seconds; None leaves only the manual retry available.
     pub retry_at: Option<u64>,
 }
 
@@ -2565,32 +2284,18 @@ pub enum AgentEvent {
     TurnRetry {
         retry: Option<TurnRetry>,
     },
-    /// A tcode-level handoff between providers. This is never emitted by an
-    /// adapter; the runtime persists it before the first relayed user turn.
     ProviderRelay {
         from_provider: ProviderKind,
         from_model: Option<String>,
         to_provider: ProviderKind,
         to_model: Option<String>,
-        /// The handoff as sent to `to_provider`: the transcript of the
-        /// conversation so far wrapped around the user's message. Records from
-        /// before it was kept carry `None`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         moved_from: Option<PathBuf>,
-        /// The native session `from_provider` held, where the thread can go
-        /// on in it again: a fork through a turn it ran, or a rewind to one,
-        /// returns to it. Absent where it cannot (the thread moved, the
-        /// session was never the thread's own) and in records from before it
-        /// was kept.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         left: Option<LeftSession>,
     },
-    /// The thread went back to the session the [`Self::ProviderRelay`] whose
-    /// `left` is named `relay` had left, as it stood there: the message that
-    /// handoff carried and everything after it leave the conversation. Like
-    /// the handoff this is the runtime's record; no harness is asked for it.
     RelayUndone {
         relay: String,
     },
@@ -2598,29 +2303,16 @@ pub enum AgentEvent {
         descriptors: Vec<OptionDescriptor>,
         selections: Vec<OptionSelection>,
     },
-    /// Emitted once the provider session is ready. `resume` must round-trip
-    /// through `SessionOptions::resume` to continue this thread later.
-    /// `model` is the model the session is set to as the harness reports it,
-    /// in the spelling Tcode asked for when that names the same model; `None`
-    /// when it reports none.
     SessionStarted {
         provider_session_id: String,
         resume: ResumeCursor,
         model: Option<String>,
     },
-    /// The model the running session is set to, as the harness reported it
-    /// after [`SessionStarted`](Self::SessionStarted), spelled as there.
-    /// Transient, like [`Self::TurnAccepted`]. [`Self::ServedModel`] is the
-    /// model that answered one response, which a harness may reroute.
     SessionModel {
         model: String,
     },
     ServedModel {
         model: String,
-        /// The model the harness named before this one in the same session:
-        /// what it says it rerouted from, or the last it reported serving.
-        /// `None` when it has named none; records from before it was kept
-        /// carry `None` too.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<String>,
         reason: Option<String>,
@@ -2628,16 +2320,10 @@ pub enum AgentEvent {
     TurnStarted {
         turn_id: String,
     },
-    /// Transient delivery acknowledgement for [`SessionCommand::SendTurn`].
-    /// The runtime consumes this before persistence: it is control-plane state,
-    /// not part of the canonical conversation history.
     TurnAccepted {
         delivery_id: u64,
     },
     McpServersNotAttached,
-    /// Claude-owned background work which must keep its provider process alive
-    /// after the model turn itself has completed. Other adapters currently do
-    /// not emit this transient liveness signal.
     BackgroundTasksChanged {
         count: usize,
     },
@@ -2652,31 +2338,17 @@ pub enum AgentEvent {
         changes: Vec<FileChange>,
         completeness: ChangeCompleteness,
     },
-    /// A provider-owned restore point attached to one user turn. The id is
-    /// opaque and must only be returned to the provider that emitted it.
     TurnCheckpoint {
         turn_id: String,
         checkpoint_id: String,
     },
-    /// A provider-owned restore point for a steer: the conversation alone
-    /// can be rewound to before it ([`RewindControl::steer_targets`]).
     SteerCheckpoint {
         request_id: String,
         checkpoint_id: String,
     },
-    /// The restore points recorded so far no longer address the harness's
-    /// session (the thread was forked into a new one); none of them is a
-    /// rewind target any more.
     CheckpointsCleared,
-    /// The latest rewind can no longer be undone here, though nothing was
-    /// sent after it: its log was carried into a thread that goes on in
-    /// another of the Harness's sessions, so the branch it left is reached
-    /// only as a thread of its own, which one thread at a time can go on in.
     RewindUndoClosed,
-    /// Whether this thread's harness session can be rewound at all, where
-    /// that differs between sessions of one harness (Codex's legacy history).
     RewindAvailability {
-        /// Why it cannot; `None` once it can.
         unavailable: Option<RewindFailureReason>,
     },
     RewindPreviewed {
@@ -2684,11 +2356,6 @@ pub enum AgentEvent {
         mode: RewindMode,
         result: RewindPreviewResult,
     },
-    /// The provider applied a native restore operation. `mode` is what it
-    /// restored; when that is less than was asked, `incomplete` says what
-    /// failed. A conversation restore also returns the selected prompt for
-    /// composer prefill, matching the provider's own edit-after-rewind
-    /// behavior.
     RewindCompleted {
         checkpoint_id: String,
         mode: RewindMode,
@@ -2724,38 +2391,20 @@ pub enum AgentEvent {
     ItemStarted(ThreadItem),
     ItemUpdated(ThreadItem),
     ItemCompleted(ThreadItem),
-    /// The call `item_id` returned to the model while the work it started
-    /// goes on — a command or an agent launched in the background — so the
-    /// turn no longer waits on it. The item stays in progress until a later
-    /// snapshot settles it, which is when that work ends. `parent_item_id`
-    /// is the item's own, as on [`ThreadItem`].
     ItemBackgrounded {
         item_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent_item_id: Option<String>,
     },
-    /// A runtime-synthesized steering request, persisted before provider delivery.
     SteerRequested {
         request_id: String,
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
     },
-    /// Emitted only after the provider has consumed the correlated steer into
-    /// its model context (or provided the strongest available consumption
-    /// signal when its protocol has no explicit acknowledgement). Codex echoes
-    /// the drained input as a `userMessage` item before its next model request;
-    /// the `turn/steer` reply alone only means the input was enqueued. Claude
-    /// uses its next `status: requesting` checkpoint; a steer written
-    /// microseconds before that status can still miss the request, but this is
-    /// the best available signal without CLI protocol support.
     SteerAccepted {
         request_id: String,
     },
-    /// The provider could not fold the correlated steer into a running turn:
-    /// the turn had already ended by the time the request reached it. The
-    /// text was never seen by the model, so the runtime re-sends it as an
-    /// ordinary turn.
     SteerRejected {
         request_id: String,
     },
@@ -2788,42 +2437,20 @@ pub enum AgentEvent {
     ProviderModels {
         models: Vec<ModelSpec>,
     },
-    /// The provider compacted its context window (Claude `system/compact_boundary`;
-    /// Codex `contextCompaction` item). Rendered as a "Context compacted" work-log row.
     ContextCompacted(Compaction),
-    /// A tcode-level context-window change. This is never emitted by an adapter;
-    /// the runtime persists it after the user message that selected the window.
     ContextWindowChanged {
         window: u64,
     },
-    /// The message before this ran on the settings the live process started
-    /// with: the restart that takes the thread's new ones waits for its
-    /// background work. Never emitted by an adapter; the runtime persists it
-    /// after the user message it describes.
     SettingsKept,
-    /// The native session goes on in `to` instead of `from` ([`Caps::session_move`]).
-    /// The runtime records it when it moves the thread; an adapter reports one its
-    /// harness made, after a [`SessionCommand::MoveTo`] or on its own (Claude Code
-    /// entering or leaving a worktree), and the thread follows a move to anywhere
-    /// it is not. With `parent_item_id`, it is that native subagent (its Subagent
-    /// item) that works in `to`, and the session stays where it was.
     SessionMoved {
         from: PathBuf,
         to: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent_item_id: Option<String>,
     },
-    /// The thread came to this machine with its project from the machine of the
-    /// group called `from_machine_name`. Never emitted by an adapter; the runtime
-    /// records it when the move is committed here.
     ThreadMoved {
         from_machine_name: String,
     },
-    /// The harness waits for the host to create or remove a git worktree, as
-    /// Claude Code does through its `WorktreeCreate` and `WorktreeRemove` hooks
-    /// for every worktree it works in. Answered by
-    /// [`SessionCommand::RespondWorktree`]. Transient, like
-    /// [`Self::TurnAccepted`].
     WorktreeRequested {
         request_id: String,
         request: WorktreeRequest,
@@ -2833,45 +2460,25 @@ pub enum AgentEvent {
         request: WorktreeRequest,
         answer: WorktreeAnswer,
     },
-    /// Another thread's model acted on this thread through `tcode_control`. This is
-    /// never emitted by an adapter; the runtime records it in the target thread.
     ControlAction(ControlAction),
-    /// A request a `tcode_control` child put to this thread in a callback has
-    /// left the host, answered or withdrawn. Never emitted by an adapter; the
-    /// runtime records it in the lead, whose card for the callback shows it.
     ChildRequestSettled {
         child_id: String,
         request_id: String,
         answer: ChildRequestAnswer,
     },
-    /// A row of a thread's log that this build cannot read, as it is stored:
-    /// a record of a type or shape Tcode no longer has. Never emitted by an
-    /// adapter nor written; the store reads it in the row's place.
     UnreadableRecord {
         line: String,
     },
-    /// A record of `bytes` bytes, more than one reply to the client it was
-    /// for can carry, kept on the host in a history reply. Never emitted by
-    /// an adapter nor written; the host sends it in the record's place.
-    /// `row` is the record's log cursor, by which the client reads it whole
-    /// through an original (`OriginalTarget::Record`): a history window
-    /// names it, and a live event, whose cursor the sender does not know, is
-    /// the record at the end of the log the client holds.
     RecordWithheld {
         bytes: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         row: Option<u64>,
     },
-    /// Structured plan / task list for the sidebar (Codex `turn/plan/updated`,
-    /// Claude `TodoWrite`). Replaces the current turn's plan wholesale.
     PlanUpdated {
         turn_id: Option<String>,
         explanation: Option<String>,
         steps: Vec<PlanStep>,
     },
-    /// The harness's standing goal changed (Codex `thread/goal/updated` and
-    /// `thread/goal/cleared`, Claude Code's `goal_status` transcript records).
-    /// Replaces the session's goal wholesale; `None` means there is none.
     GoalUpdated {
         goal: Option<Goal>,
     },
@@ -2887,8 +2494,6 @@ pub enum AgentEvent {
         message: String,
         fatal: bool,
     },
-    /// Emitted after the [`AgentEvent::Error`] of a turn Claude Code rejected
-    /// for an exhausted usage window. `resets_at` is unix seconds.
     UsageLimitReached {
         resets_at: u64,
     },
@@ -2911,8 +2516,6 @@ pub enum PlanStepStatus {
     Completed,
 }
 
-/// An objective the harness keeps working toward across turns until it is
-/// met, paused or cleared.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Goal {
     pub objective: String,
@@ -2934,8 +2537,6 @@ pub struct Goal {
 pub enum GoalStatus {
     Active,
     Paused,
-    /// The harness judged it cannot make progress (Codex `blocked`, a Claude
-    /// Code check that found the objective impossible).
     Blocked,
     UsageLimited,
     BudgetLimited,
@@ -2950,8 +2551,6 @@ pub enum TurnStatus {
     Interrupted,
 }
 
-/// Provider-native restore scopes. These describe what the upstream agent
-/// changes; tcode never emulates a missing scope with Git or transcript edits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RewindMode {
@@ -2961,8 +2560,6 @@ pub enum RewindMode {
 }
 
 impl SessionCommand {
-    /// The answer to a rewind command the adapter cannot carry out: the
-    /// failure event that command expects, or `None` for any other command.
     pub fn rewind_refusal(&self, failure: RewindFailure) -> Option<AgentEvent> {
         Some(match self {
             Self::Rewind {
@@ -2990,7 +2587,6 @@ impl SessionCommand {
     }
 }
 
-/// Why a harness did not rewind, in the terms the UI explains.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RewindFailureReason {
@@ -2998,16 +2594,13 @@ pub enum RewindFailureReason {
     Busy,
     TargetNotFound,
     ConversationChanged,
-    /// The harness cannot cut the conversation at that point.
     CannotCutHere,
     NothingToRestore,
     Conflicts,
     UsageLimited,
     Expired,
     SaveFailed,
-    /// This thread's session cannot be rewound.
     Unsupported,
-    /// The harness process stopped before it answered.
     ProcessGone,
     #[serde(other)]
     Other,
@@ -3029,7 +2622,6 @@ impl RewindFailure {
     }
 }
 
-/// The part of a rewind that failed after another part was made.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RewindIncomplete {
     pub requested: RewindMode,
@@ -3039,7 +2631,6 @@ pub struct RewindIncomplete {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RewindFiles {
     pub files: Vec<RewindFile>,
-    /// Totals, when the harness counts lines only across all files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub insertions: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3071,7 +2662,6 @@ impl RewindFile {
     }
 }
 
-/// What a rewind would do, before it is made.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RewindPreview {
     pub files: RewindFiles,
@@ -3150,41 +2740,26 @@ pub struct ThreadItem {
 pub enum ItemContent {
     UserMessage {
         text: String,
-        /// Local paths of the image attachments sent with this message, so the
-        /// timeline (live and replayed) can render them. Empty on text-only
-        /// messages and on logs written before this field existed.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
     },
     AssistantMessage {
         text: String,
-        /// The provider delivered a summary of what the model told the user,
-        /// not the model's own words (Claude Code's narration blocks).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         summarized: bool,
     },
     Reasoning {
         text: String,
     },
-    /// A plan the harness proposed on its way out of its own plan mode
-    /// (Claude Code's `ExitPlanMode`, Grok's `exit_plan_mode`, Cursor's
-    /// `create_plan`, Codex's plan item, Antigravity's `exit_plan_mode`).
-    /// When the harness waits on a decision it also asks an
-    /// [`ApprovalKind::Plan`] naming this item.
     Plan {
         markdown: String,
     },
-    /// The harness entered its own plan mode (Antigravity's `enter_plan_mode`
-    /// when its orchestrator hands control back to the planning model, Claude
-    /// Code's `EnterPlanMode`). `reason` carries what the harness gave for
-    /// entering plan mode, when it gave one.
     PlanModeEntered {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
     CommandExecution {
         command: String,
-        /// The lines written to the command's stdin while it ran, in order.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         input: Vec<String>,
         output: String,
@@ -3194,13 +2769,8 @@ pub enum ItemContent {
     FileChange {
         changes: Vec<FileChange>,
         status: ItemStatus,
-        /// What the harness gave back for the change, as written: the text
-        /// its tool returned, or why it failed.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output: Option<String>,
-        /// The command item whose run changed these files, when the harness
-        /// saw them change while it ran instead of a tool asking for each
-        /// change (Claude Code's `bashEditDiff`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         command: Option<String>,
     },
@@ -3211,9 +2781,6 @@ pub enum ItemContent {
         input: serde_json::Value,
         output: Option<String>,
         status: ItemStatus,
-        /// What the call is, when its adapter knows the harness's tool for
-        /// one of the families every harness has: the UI draws it from these
-        /// fields, never from the tool's name or input.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         family: Option<Box<ToolFamily>>,
     },
@@ -3245,14 +2812,10 @@ pub enum ItemContent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToolFamily {
-    /// A read of a file. The call's `output` is what was read, without the
-    /// numbers a harness put before its lines.
     Read {
         path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         first_line: Option<u64>,
-        /// The harness's own words after the lines it read: that the file
-        /// goes on, and where to continue.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
     },
@@ -3370,15 +2933,9 @@ pub enum FileChangeKind {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct UnifiedDiff {
     pub changes: Vec<FileChange>,
-    /// What could not be read as a file's section, exactly as the provider
-    /// wrote it: text before the first section, or a section naming no file.
     pub unread: Vec<String>,
 }
 
-/// Split a provider-supplied, multi-file Git-style unified diff into canonical
-/// file changes. This parses only file boundaries and operation kinds; each
-/// change retains its complete diff section, and what is not a readable
-/// section is kept as written.
 pub fn file_changes_from_unified_diff(diff: &str) -> UnifiedDiff {
     let mut sections = Vec::new();
     let mut current = String::new();
@@ -3459,19 +3016,14 @@ pub struct ApprovalRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_item_id: Option<String>,
     pub kind: ApprovalKind,
-    /// Why the harness asks a person rather than deciding itself, in its own
-    /// words: Claude Code's consent line (a safety check it cannot bypass, a
-    /// rule, a hook), Codex's justification, OpenCode's or pi's message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked_path: Option<String>,
-    /// The provider's native choices for this request, in provider order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<ApprovalOption>,
 }
 
-/// One choice offered by a provider's permission request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApprovalOption {
     pub id: String,
@@ -3497,8 +3049,6 @@ pub enum ApprovalKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         description: Option<String>,
     },
-    /// A read-only file or search operation. `detail` is the pre-rendered
-    /// summary.
     FileRead {
         detail: String,
     },
@@ -3534,13 +3084,8 @@ pub enum WorktreeAnswer {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalDecision {
-    /// Codex aborts (`cancel`); Claude denies with "User cancelled tool execution";
-    /// ACP reports cancelled; OpenCode replies reject.
     Cancel,
     Option(String),
-    /// Decline in the user's own words, which the agent continues from:
-    /// Claude denies with them as the message, Grok and Cursor return them as
-    /// plan feedback. A provider with no channel for words declines once.
     Feedback(String),
 }
 
@@ -3575,7 +3120,6 @@ pub struct ControlAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor_machine: Option<String>,
     pub action: String,
-    /// Data only (a title, an id, a name, a count, someone's own words), never a sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
 }
@@ -3601,9 +3145,6 @@ pub struct TokenUsage {
     pub output_tokens: Option<u64>,
     pub used_tokens: Option<u64>,
     pub context_window: Option<u64>,
-    /// Cumulative tokens processed over the session's lifetime, if known (Codex
-    /// `thread/tokenUsage` running total; timeline accumulation of Claude turns).
-    /// Shown as "Total processed" in the context-meter popover.
     pub total_processed_tokens: Option<u64>,
     pub cost_usd: Option<f64>,
     pub duration_ms: Option<u64>,
@@ -3709,7 +3250,6 @@ mod launch_env_tests {
 mod resolve_binary_tests {
     use super::*;
 
-    /// The documented Windows default, used when `PATHEXT` is unset.
     fn windows_pathext() -> Vec<String> {
         [".COM", ".EXE", ".BAT", ".CMD"]
             .iter()
@@ -3717,7 +3257,6 @@ mod resolve_binary_tests {
             .collect()
     }
 
-    /// Windows' "is executable": a regular file (no exec bit exists there).
     #[cfg(windows)]
     fn is_file(path: &std::path::Path) -> bool {
         path.is_file()
@@ -3790,16 +3329,11 @@ mod resolve_binary_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The resolved file name, lowercased: the extension comes from `PATHEXT`
-    /// (conventionally uppercase: `.EXE`), while the file on disk is usually
-    /// lowercase. Both Windows and macOS resolve that case-insensitively, so the
-    /// assertions below compare names case-insensitively too.
     #[cfg(windows)]
     fn resolved_name(path: Option<PathBuf>) -> Option<String> {
         Some(path?.file_name()?.to_string_lossy().to_lowercase())
     }
 
-    /// PATHEXT order decides: `.EXE` beats `.CMD` when both exist.
     #[cfg(windows)]
     #[test]
     fn windows_honors_pathext_order_and_falls_back_to_the_bare_name() {
@@ -3809,15 +3343,12 @@ mod resolve_binary_tests {
         let found = find_in_dirs([dir], "codex", &windows_pathext(), is_file);
         assert_eq!(resolved_name(found), Some("codex.exe".to_string()));
 
-        // An extensionless file is still found — last, after every PATHEXT try.
         let bare = temp_dir("win-bare");
         std::fs::write(bare.join("codex"), "").unwrap();
         let found = find_in_dirs([bare], "codex", &windows_pathext(), is_file);
         assert_eq!(resolved_name(found), Some("codex".to_string()));
     }
 
-    /// A name that already has an extension is used verbatim (no PATHEXT loop):
-    /// `claude.cmd` must not be probed as `claude.cmd.EXE`.
     #[test]
     fn windows_uses_an_explicit_extension_as_given() {
         assert_eq!(
@@ -3901,8 +3432,6 @@ mod turn_diff_tests {
 mod thread_item_serde_tests {
     use super::*;
 
-    /// A call recorded before calls said what they are (v0.4.0-rc.3's
-    /// `ToolCall`, which had no `family`) reads as a call of no family.
     #[test]
     fn a_call_recorded_without_a_family_reads_as_one_of_none() {
         let item: ThreadItem = serde_json::from_str(
@@ -4081,8 +3610,6 @@ mod usage_compatibility_tests {
     }
 }
 
-/// Parse a `MAJOR.MINOR.PATCH` triple from `--version` output such as
-/// `"2.1.206 (Claude Code)"` or a bare manifest version string.
 pub(crate) fn parse_semver(text: &str) -> Option<(u32, u32, u32)> {
     let token = text.split_whitespace().find(|token| token.contains('.'))?;
     let mut parts = token.trim_start_matches('v').split('.');

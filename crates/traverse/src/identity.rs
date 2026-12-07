@@ -1,5 +1,3 @@
-//! Machine and device identities. Each is an iroh secret key; the public
-//! `EndpointId` is what pairing records and what the transport authenticates.
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -55,8 +53,6 @@ pub struct HostIdentity {
     pub policy_revision: u64,
     pub pairing_enabled: bool,
     pub group: Option<GroupRecord>,
-    /// Whether this machine takes the threads the group's other machines
-    /// start on it. Read only while in a group, as are the two below.
     pub accept_threads: bool,
     pub accept_projects: bool,
     pub device_access: GroupDeviceAccess,
@@ -86,9 +82,6 @@ struct HostFile {
     device_access: GroupDeviceAccess,
 }
 
-/// The version this build writes. Releases wrote 2 (migrated on load), 3
-/// (before groups), 4 (before space policies) and 5 (before the machines of
-/// a group took threads and projects from each other), which are still read.
 const VERSION: u32 = 6;
 const READ_VERSIONS: [u32; 4] = [3, 4, 5, VERSION];
 
@@ -268,8 +261,6 @@ impl HostIdentity {
         removed
     }
 
-    /// What the group's full-access devices may do here: as this machine's
-    /// own window, unless the group's switch says otherwise.
     pub fn group_device_access(&self) -> GroupDeviceAccess {
         if self.group.is_some() {
             self.device_access
@@ -401,8 +392,6 @@ impl DeviceIdentity {
         }
     }
 
-    /// How the LAN lookup observes the network; read when the endpoint
-    /// binds, so a platform sets it before connecting.
     pub fn set_lan_options(&self, options: crate::lan::LanOptions) {
         *self.inner.lan.lock().unwrap() = options;
     }
@@ -420,9 +409,6 @@ impl DeviceIdentity {
     }
 }
 
-/// The device of `device.json` in `data_dir`, if this data directory has
-/// one: on a desktop, the window's identity beside the machine's. A file
-/// that exists and cannot be read is an error, not no device.
 pub fn existing_device(
     data_dir: &Path,
 ) -> io::Result<Option<(EndpointId, crate::wire::DeviceClaim)>> {
@@ -440,9 +426,6 @@ pub fn existing_device(
     )))
 }
 
-/// The machine id of `traverse.json` in `data_dir`, if this data directory
-/// hosts a machine. A file that exists and cannot be read is an error, not
-/// no machine.
 pub fn existing_machine_id(data_dir: &Path) -> io::Result<Option<EndpointId>> {
     let Some(bytes) = read_if_present(&data_dir.join(HOST_FILE))? else {
         return Ok(None);
@@ -454,9 +437,6 @@ pub fn existing_machine_id(data_dir: &Path) -> io::Result<Option<EndpointId>> {
     Ok(Some(parse_secret_key(secret_key)?.public()))
 }
 
-/// The machine group `(id, name)` of `traverse.json` in `data_dir`, if this
-/// data directory hosts a machine in a group. A file that exists and cannot
-/// be read is an error, not no group.
 pub fn existing_machine_group(data_dir: &Path) -> io::Result<Option<(String, String)>> {
     let Some(bytes) = read_if_present(&data_dir.join(HOST_FILE))? else {
         return Ok(None);
@@ -511,7 +491,6 @@ fn decode_hex(hex: &str) -> Option<[u8; 32]> {
     Some(bytes)
 }
 
-/// Write `bytes` to `path` atomically, readable by the owner only.
 pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temporary = path.with_extension("tmp");
     let mut options = fs::OpenOptions::new();
@@ -532,9 +511,6 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    /// A `traverse.json` the previous release wrote, in a group: it loads
-    /// with the machine taking threads, refusing projects and letting the
-    /// group's devices operate it, and is written back as this version.
     #[test]
     fn a_version_5_file_loads_with_the_group_switches_at_their_defaults() {
         let dir = std::env::temp_dir().join(format!(

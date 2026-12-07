@@ -23,7 +23,6 @@ use crate::widgets::button::{Button, ButtonVariants as _};
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
@@ -35,12 +34,9 @@ const CONTEXT: &str = "ImageViewer";
 const ZOOM_STEP: f32 = 1.25;
 const WHEEL_NOTCH: Pixels = px(100.);
 const PINCH_PIXELS: Pixels = px(100.);
-/// A pan's momentum carries no touch phase; scrolls arriving closer together
-/// than this after the pan's fingers lifted still belong to it.
 const MOMENTUM_GAP: Duration = Duration::from_millis(100);
 const MAX_ZOOM: f32 = 8.;
 const WHEEL_LINE: Pixels = px(20.);
-/// Pointer travel before a press is a drag rather than the click it began as.
 const DRAG_SLOP: Pixels = px(4.);
 const STAGE_MARGIN: Pixels = px(16.);
 
@@ -104,8 +100,6 @@ pub(crate) fn init(cx: &mut App) {
     cx.bind_keys(bindings);
 }
 
-/// Open `source` in the viewer on the window's dialog stack, where it
-/// inherits Escape dismissal and focus restoration.
 pub(crate) fn open(
     source: impl Into<ViewerSource>,
     title: impl Into<SharedString>,
@@ -205,12 +199,9 @@ impl Interpolate for Placement {
 #[derive(Clone, Copy)]
 enum Pan {
     Touching,
-    /// The fingers lifted at this instant, or the momentum after it last moved.
     Coasting(Instant),
 }
 
-/// A primary press on the stage, kept until the click it completes reads it
-/// or a release elsewhere ends it.
 struct Drag {
     origin: Point<Pixels>,
     last: Point<Pixels>,
@@ -228,7 +219,6 @@ pub(crate) struct ImageViewer {
     stage: Bounds<Pixels>,
     frame: Size<Pixels>,
     natural: Option<Size<Pixels>>,
-    /// The original's size as its metadata names it, before its bytes arrive.
     original_size: Option<Size<Pixels>>,
     failed: bool,
     target: Option<(ImageHost, tcode_protocol::OriginalTarget)>,
@@ -456,8 +446,6 @@ impl ImageViewer {
         );
     }
 
-    /// A double-click or double-tap: back to the fit when zoomed, otherwise
-    /// in to the image's own size, or twice the fit when that is nearer.
     fn toggle_zoom(&mut self, anchor: Point<Pixels>, cx: &mut Context<Self>) {
         let zoom = if self.placement.zoom > 1. {
             1.
@@ -995,8 +983,6 @@ mod tests {
         crate::test_frames::draw_settled(cx);
         assert!(cx.debug_bounds("image-viewer-image").is_none());
 
-        // Contract: Escape cancels an in-flight original even while a dialog
-        // frame still holds the viewer's callbacks.
         use tcode_client::original::{
             OpenedOriginal, OriginalFuture, OriginalOpener, OriginalReader,
         };

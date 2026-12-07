@@ -82,8 +82,6 @@ use tcode_services::worktree::{
 
 const TITLE_MAX_CHARS: usize = 40;
 const TITLE_SOURCE_MAX_CHARS: usize = 8_000;
-/// Anthropic's prompt cache expires after one hour, so a provider kept longer
-/// cannot preserve a useful cached conversation prefix.
 const RESIDENT_IDLE_GRACE: Duration = Duration::from_secs(60 * 60);
 const MAX_IDLE_RESIDENTS: usize = 16;
 const MAX_IDLE_REPLAY_RESIDENTS: usize = 4;
@@ -95,14 +93,6 @@ pub use provider_execution::ProviderLauncher;
 use provider_execution::{ProviderCommands, ProviderExecutions};
 mod provider_execution;
 
-/// Test-controlled provider adapter paired with its launcher.
-///
-/// Not a stand-in for a harness: it sits where every adapter's
-/// [`SessionHandle`] meets the host, so the host runs its real launch,
-/// command and event paths, and the test plays the adapter's half of the
-/// canonical stream (`AgentEvent` in, `SessionCommand` out), as a fixture
-/// fed to an actor plays a harness's lines. What a harness itself sends is
-/// proven in `crates/agent`, not through this.
 #[cfg(any(test, feature = "test-support"))]
 pub struct ScriptedProvider {
     pub launcher: ProviderLauncher,
@@ -111,9 +101,6 @@ pub struct ScriptedProvider {
     pub launches: smol::channel::Receiver<SessionOptions>,
 }
 
-/// The scripts a host started with [`Self::launcher`] plays: each launch
-/// is the provider [`Self::script`] set last, for a test that scripts a
-/// turn after the host is running. A launch before any script fails.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Default)]
 pub struct Scripts(Arc<std::sync::Mutex<Option<ProviderLauncher>>>);
@@ -313,22 +300,14 @@ pub use sessions::ResidentSessions;
 pub(crate) use snapshots::DomainDiff;
 use store_write::{StoreWrite, StoreWriteFailure, StoreWriter};
 
-/// The result of a provider version check.
 #[derive(Debug, Clone, Default)]
 pub struct ProviderVersionState {
-    /// Rejects checks completed after a configuration change or update start.
     revision: u64,
-    /// Installed version (raw string, e.g. `"2.1.206"`); `None` if `--version` failed.
     pub installed: Option<String>,
-    /// Latest version offered by this installation's channel and constraints.
     pub latest: Option<String>,
     pub update_available: bool,
-    /// Why `latest` could not be looked up.
     pub latest_error: Option<String>,
-    /// The newest version a notice has offered. It outlives a configuration
-    /// change, so a check after one does not offer the same update again.
     announced: Option<String>,
-    /// Whether a version check is currently running.
     pub checking: bool,
     pub updating: bool,
     pub installation: Option<Installation>,
@@ -340,7 +319,6 @@ pub struct TcodeUpdateState {
     pub latest: Option<String>,
     pub release_url: Option<String>,
     pub update_available: bool,
-    /// Why the latest release could not be looked up.
     pub check_error: Option<String>,
     pub checking: bool,
 }
@@ -375,8 +353,6 @@ pub struct AppState {
     store_write_failure_receiver: Option<smol::channel::Receiver<StoreWriteFailure>>,
     store_writer: Option<std::thread::JoinHandle<()>>,
     store_failed: bool,
-    /// Why settings.json could not be read at start. While set, no settings
-    /// are written: these settings are defaults standing in for it.
     settings_unreadable: Option<UnreadableFile>,
     pub sessions: SessionIndex,
     archived_revision: u64,
@@ -398,13 +374,10 @@ pub struct AppState {
     machine_work: machines::MachineWork,
     space_archives_revision: Option<u64>,
     space_archives: HashMap<String, ArchivedSessions>,
-    // Archive replies remain ordered after the last subscriber releases a projection.
     space_archive_revisions: HashMap<String, u64>,
     decision_authors: HashMap<(String, String), Author>,
     pub projects: Vec<Project>,
     pub residents: ResidentSessions,
-    /// Terminal resources parked by conversation destination. Drawer chrome is
-    /// client-owned; this map retains only PTYs, tabs, splits, and contexts.
     terminal_workspaces: HashMap<ConversationDestination, TerminalWorkspace>,
     terminal_registry: TerminalRegistry,
     terminal_projections: HashMap<u64, TerminalProjection>,
@@ -414,7 +387,6 @@ pub struct AppState {
     dev_servers: dev_servers::DevServerReads,
     rewind_requests: HashMap<String, rewind::RewindRequest>,
     rewind_previews: HashMap<String, Vec<rewind::PreviewRequest>>,
-    /// Provider-native subagent item ids mapped to their read-only mirror sessions.
     native_subagent_sessions: HashMap<(String, String), String>,
     native_subagent_turns: HashMap<String, bool>,
     native_subagent_streams: HashMap<(String, String), String>,
@@ -425,11 +397,7 @@ pub struct AppState {
     next_terminal_spawn_id: u64,
     pending_terminal_spawns: HashMap<String, HashMap<u64, TerminalSpawnAction>>,
     next_start_generation: u64,
-    /// Invalidates detached scheduled-wake tasks whenever the earliest deadline
-    /// changes; stale timers must never fire or reschedule superseded work.
     scheduler_generation: u64,
-    /// Kept off in unit tests so dispatching a synthetic turn never launches a
-    /// real provider process. Production titles are generated in the background.
     ai_title_generation_enabled: bool,
     title_generating: Revisioned<HashMap<String, events::TitleGeneration>>,
     provider_launcher: ProviderLauncher,
@@ -444,47 +412,26 @@ pub struct AppState {
     callback_approval_requests: HashSet<(String, String)>,
     callback_user_input_requests: HashSet<(String, String)>,
     approvals: Revisioned<HashMap<String, Vec<agent::ApprovalRequest>>>,
-    /// Background-computed git state of the active session's cwd, or git's
-    /// error reading it, driving the adaptive header quick-action button
-    /// (absent until the first refresh / with no active session). See
-    /// [`AppState::refresh_git_status`].
     pub git_status: HashMap<String, Result<GitStatus, String>>,
     pub git_busy: HashSet<String>,
     next_operation_id: u64,
-    /// Monotonic token so a stale background status refresh (from a session the
-    /// user has since switched away from) is ignored.
     git_status_generation: HashMap<String, u64>,
-    /// Per-session token used to discard superseded timeline loads.
     timeline_load_generations: HashMap<String, u64>,
     timeline_loads: HashMap<String, Vec<smol::channel::Sender<()>>>,
     subscriptions: HashSet<Topic>,
     event_records: HashMap<String, SessionLog>,
-    /// Logs being read off the mailbox, by session; never one that is in
-    /// `event_records`.
     log_hydrations: HashMap<String, Hydration>,
     storage_pass: Option<storage_pass::StoragePassRun>,
     storage_migration: Option<tcode_protocol::StorageMigration>,
     disk_usage: tcode_protocol::DiskUsageState,
     deleted_drafts: Vec<SessionMeta>,
-    /// Composer-draft review notes, keyed by session id (in-memory only).
     review_comment_drafts: HashMap<String, Vec<ReviewComment>>,
-    /// A restart-continuity marker taken at launch (see `tcode_services::relaunch`).
-    /// Present only after an app-relaunch triggered by a permission grant; applied
-    /// once by [`AppState::apply_pending_relaunch`] and then cleared.
     pending_relaunch: Option<tcode_services::relaunch::RelaunchMarker>,
-    /// Latest external-import run per project. Only the current/latest run is
-    /// retained, so this is a replicated status rather than a job log.
     external_imports: HashMap<String, ExternalImportStatus>,
     next_import_run_id: u64,
-    /// Host-owned content index over this host's own session store. Its cache
-    /// lock is only ever taken on the blocking executor, never on the mailbox.
     session_search: Arc<SessionSearch>,
 }
 
-/// A file of the host's own that exists and could not be read at start. The
-/// host runs on the default standing in for it and writes nothing over the
-/// file, which may be a newer build's; the first write refused says why, and
-/// so does every change to it the user asks for.
 pub(super) struct UnreadableFile {
     error: String,
     reported: bool,
@@ -531,8 +478,6 @@ impl AppState {
         Self::with_ai_titles(store, false, user_files::UserDirectories::default())
     }
 
-    /// Take ownership of the data dir and load its threads. Fails while
-    /// another host owns the directory, or when its database cannot be opened.
     pub(crate) fn with_ai_titles(
         store: SessionStore,
         ai_title_generation_enabled: bool,
@@ -563,13 +508,7 @@ impl AppState {
             tcode_services::github::Credentials::new(settings_store.clone(), []),
         )));
         let provider_secret_names = provider_secret_names(&settings, &settings_store);
-        // Push the loaded computer-use config to the (already-running) MCP layer
-        // so the tools honor the persisted image-mode / allow-input choices from
-        // the first call, not just after a settings change.
         computer_use_mcp::config::set(settings.computer_use.clone());
-        // Consume any restart-continuity marker left by a permission grant.
-        // A denied Screen Recording flow must not reopen Settings on a later,
-        // unrelated launch even if the foreground cleanup never ran.
         let pending_relaunch = permission_relaunch_marker(
             tcode_services::relaunch::take(store.root()),
             computer_use_mcp::permissions::check(),
@@ -783,8 +722,6 @@ impl AppState {
         self.shutdown_all(cx);
     }
 
-    /// Drain the store writer, then checkpoint and close the database. Only
-    /// after the host loop has stopped, so nothing enqueues behind it.
     pub(crate) fn close_store(&mut self) -> std::io::Result<()> {
         self.settlement_timer = None;
         self.store_writes.close();
@@ -816,9 +753,6 @@ impl AppState {
         }
     }
 
-    /// Whether a change to the settings the user asked for is refused, because
-    /// settings.json could not be read; the refusal says why. Nothing of the
-    /// change is applied, so no client shows it as made.
     pub(super) fn settings_change_refused(&mut self, cx: &mut HostCx) -> bool {
         let Some(unreadable) = &mut self.settings_unreadable else {
             return false;

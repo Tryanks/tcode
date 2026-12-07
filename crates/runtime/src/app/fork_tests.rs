@@ -136,9 +136,6 @@ fn prompts(session: &ActiveSession) -> Vec<String> {
         .collect()
 }
 
-/// Run until the thread `id` is resident with its log loaded. A thread opens
-/// with an empty timeline and its log is read and folded off the host, which
-/// parking does not wait for; a fork's log is never empty.
 fn settled(cx: &mut TestAppContext, id: &str) {
     cx.run_until(|state| {
         state
@@ -337,10 +334,6 @@ fn a_fork_through_a_turn_goes_only_where_the_harness_can() {
     }
 }
 
-/// The turn a rewind's divider opened starts after the rows of what the rewind
-/// took out: a fork through the turn before it holds what the rewind left,
-/// not them. With nothing sent after the rewind that is the whole session,
-/// unless the Harness keeps the removed turns until the next send.
 #[test]
 fn a_fork_after_a_rewind_holds_what_the_rewind_left() {
     let cx = &mut TestAppContext::default();
@@ -430,11 +423,6 @@ fn a_fork_of_a_fork_not_started_keeps_its_point() {
     }
 }
 
-/// The branch a rewind left is the thread's to return to until the next send,
-/// and any time after that as a thread of its own: it holds the branch's
-/// turns and restore points, goes on in the Harness's kept session, and
-/// asking again finds it rather than making a second thread on one session.
-/// A fork, a session of its own, does not carry the way to the branch.
 #[test]
 fn the_branch_a_rewind_left_opens_as_a_thread_of_its_own_after_the_next_send() {
     const LEFT: &str = "/sessions/left.jsonl";
@@ -512,8 +500,6 @@ fn the_branch_a_rewind_left_opens_as_a_thread_of_its_own_after_the_next_send() {
     });
 }
 
-/// A later send cannot revive a branch a Harness does not keep: Tcode offers
-/// the branch of a rewind that left one, never another's.
 #[test]
 fn a_rewind_that_left_no_branch_opens_nothing() {
     let cx = &mut TestAppContext::default();

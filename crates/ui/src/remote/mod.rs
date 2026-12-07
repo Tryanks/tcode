@@ -27,7 +27,6 @@ use crate::window_state::{Destination, WindowState};
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
@@ -119,8 +118,6 @@ pub(crate) struct ZedEntry {
 }
 
 impl ZedEntry {
-    /// `None` where the space's policy does not allow the editor, or the
-    /// host is a machine and this client cannot reach one from Zed.
     pub(crate) fn of(store: &WorkspaceStore, cx: &App) -> Option<Self> {
         if !store.space_allows(|policy| policy.editor) {
             return None;
@@ -173,10 +170,6 @@ pub(crate) fn open_path_in_zed(
     }
 }
 
-/// Open `path`, a directory of `store`'s host, in Zed: on this client
-/// directly when the host is the one in this process, otherwise on its
-/// machine over Tcode's connection to it, after a note on what that does
-/// which is also the user's agreement to Tcode's entry in Zed's settings.
 pub(crate) fn open_host_path_in_zed(
     store: &Entity<WorkspaceStore>,
     path: &std::path::Path,
@@ -213,9 +206,6 @@ pub(crate) fn open_host_path_in_zed(
         confirm_and_open(editor, target, machine.title().to_owned(), window, cx);
         return;
     }
-    // Zed names the folder of an `ssh://` link by the link's path, which
-    // starts with `/`; a Windows machine's server cannot resolve
-    // `/C:/...`, but expands a leading `~` to its home.
     let home = store.update(cx, |store, cx| store.browse_directories(String::new(), cx));
     window
         .spawn(cx, async move |cx| {
@@ -249,12 +239,10 @@ pub(crate) fn open_host_path_in_zed(
         .detach();
 }
 
-/// Whether `path` is a Windows drive path, `C:\...` or `C:/...`.
 pub(crate) fn windows_drive_path(path: &str) -> bool {
     matches!(path.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
 }
 
-/// `path` under `home` as `~/...`, both Windows paths; `None` outside it.
 fn home_relative(path: &str, home: &str) -> Option<String> {
     let normal = |path: &str| path.replace('/', "\\").trim_end_matches('\\').to_owned();
     let (path, home) = (normal(path), normal(home));
@@ -269,8 +257,6 @@ fn home_relative(path: &str, home: &str) -> Option<String> {
     }
 }
 
-/// Open `target` after the note on what reaching a machine from Zed does,
-/// unless this device asked not to see it again.
 fn confirm_and_open(
     editor: Rc<dyn tcode_client::host::MachineEditor>,
     target: tcode_client::host::MachinePath,
@@ -372,8 +358,6 @@ fn open_on_machine(
     report("editor.zed.open_failed", opening, window, cx);
 }
 
-/// Tell the user why a change did not happen; a change that did shows itself.
-/// `failed` is the message key, given the error as `error`.
 fn report<T: 'static>(
     failed: &'static str,
     task: gpui::Task<Result<T, String>>,
@@ -437,9 +421,6 @@ fn footnote_with_docs(
         ))
 }
 
-/// Ask before a change that cannot be undone from here. `title` names what
-/// goes, `description` says in one sentence what follows, and `action` labels
-/// the danger button that runs `on_ok`.
 fn confirm_destructive(
     title: String,
     description: String,
@@ -518,11 +499,7 @@ fn group_entry(
 }
 
 pub struct RemotePanel {
-    /// The stores of the hosts the window is linked to, in the workspace's
-    /// order.
     stores: Vec<Entity<WorkspaceStore>>,
-    /// Why the host in this process did not start the last time this window
-    /// tried to attach to it.
     local_failure: Option<String>,
     window_state: Entity<WindowState>,
     form: PairForm,
@@ -548,8 +525,6 @@ impl RemotePanel {
     ) -> Self {
         let fixed_machine = cx.global::<ClientAttachment>().host().fixed_machine();
         let form = PairForm::new(window, cx);
-        // A link that parses is the whole request, so it is sent as soon as
-        // it lands in the field; Enter and the button only cover a retry.
         let subscriptions = vec![
             cx.observe_in(
                 &window_state,
@@ -713,8 +688,6 @@ impl RemotePanel {
             .find(|store| store.read(cx).host_key() == *host)
     }
 
-    /// The dot that says how this window's link to the attached machine is
-    /// doing. Only a remote link has a state to show.
     fn status_glyph(&self, host_id: &str, window: &mut Window, cx: &mut App) -> AnyElement {
         let color = self
             .store_of(&HostKey::Remote(host_id.to_owned()), cx)
@@ -743,12 +716,6 @@ impl RemotePanel {
             .into_any_element()
     }
 
-    /// This machine: one target among the saved machines, offered only where
-    /// bootstrap actually gave this window a local host to attach to. Being
-    /// on it alone is not a connection, so the row carries a check, not a dot.
-    /// When the window is viewing a machine group that includes this machine,
-    /// the group's row carries the check instead. A host that did not start
-    /// says why, and offers starting it again or quitting.
     fn local_row(
         &self,
         viewing_group: bool,
@@ -1022,7 +989,6 @@ impl RemotePanel {
                 );
             })
         })
-        // The row must keep its hover fill while the child menu is hovered.
         .child(self.host_menu(
             host,
             current,
@@ -1057,7 +1023,6 @@ impl RemotePanel {
             .flex()
             .items_center()
             .justify_center()
-            // The row must not arm a connection press before the menu opens.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 Button::new(SharedString::from(format!("host-menu-{host_id}")))
@@ -1154,7 +1119,6 @@ impl RemotePanel {
         if let Some(local) = self.local_row(viewing_group, compact, window, cx) {
             this_machine.push(local.into_any_element());
         }
-        // Only a host running in this process can offer an invitation.
         #[cfg(feature = "remote-hosting")]
         if cx.has_global::<RemoteController>() {
             this_machine.push(self.invitation_row(compact, window, cx));
@@ -1310,10 +1274,6 @@ impl RemotePanel {
         self.page(column, &self.hosts_scroll, window, cx)
     }
 
-    /// What this machine offers other devices: the live invitation while
-    /// hosting accepts new devices, otherwise the way to the setting that
-    /// turns it on. Hosting itself — the endpoint, its name, Traverse — is
-    /// configured in Settings → Remote; this is where the connection is made.
     #[cfg(feature = "remote-hosting")]
     fn invitation_row(
         &mut self,
@@ -1433,11 +1393,6 @@ impl RemotePanel {
         })
     }
 
-    /// The ways in: the camera where there is one, and the invitation field
-    /// everywhere. Scanning pairs on the spot; pasting opens a page for the
-    /// field. A first pairing is always by invitation, never by finding a
-    /// machine on the network. The attempt in flight and its failure are
-    /// shown here, under the rows that started them.
     fn add_machine(
         &self,
         compact: bool,
@@ -1551,10 +1506,6 @@ impl RemotePanel {
         busy.into_iter().chain(error).collect()
     }
 
-    /// The machine's IP address, asked for once an attempt found no path to
-    /// it; the prompt stands in for that failure and folds in and out with
-    /// it, drawn in `frame`. `retry` adds the button that sends it, where no
-    /// Connect button is beside the field.
     fn address_prompt(
         &self,
         retry: bool,
@@ -1639,11 +1590,6 @@ impl RemotePanel {
         )
     }
 
-    /// The paste page. A link that parses is submitted as it lands; Connect
-    /// is never the only way, only the retry. Wide, the form is one card with
-    /// Connect beside its field. Compact, Connect is pinned to the foot of
-    /// the page, above the software keyboard, which the window seam already
-    /// accounts for.
     pub(crate) fn render_pair(
         &mut self,
         window: &mut Window,
@@ -1951,8 +1897,6 @@ pub(crate) fn path_label(path: Option<&tcode_protocol::PathInfo>) -> String {
     .into_owned()
 }
 
-/// What tells one relay from another: the region label of an n0 relay
-/// (`aps1-1.relay.n0.iroh.link` is `aps1-1`), the whole host of any other.
 fn relay_region(relay: &str) -> Option<String> {
     let host = url::Url::parse(relay).ok()?.host_str()?.to_owned();
     Some(match host.strip_suffix(".relay.n0.iroh.link") {
@@ -1961,12 +1905,6 @@ fn relay_region(relay: &str) -> Option<String> {
     })
 }
 
-/// How this window's link to its machine is doing, one line under the
-/// machine's name: the path while the link is up, and once it is lost the
-/// failure, which says what to do about it. A transport that cannot tell
-/// how it is carried (a browser) says only that it is connected. Loading
-/// the baseline over an up link is not a link state: the content area's
-/// skeletons show it, the line says the link is connected.
 pub(crate) fn connection_label(state: &tcode_client::ConnectionState) -> String {
     connection_line(state, false)
 }
@@ -2000,8 +1938,6 @@ fn connection_line(state: &tcode_client::ConnectionState, pair_again_shown: bool
     }
 }
 
-/// The same recovery wording is used in the shell and the machine row: a
-/// refusal says to pair again unless a Pair again button is beside it.
 fn failure_label(reason: &tcode_client::ConnectionFailure, pair_again_shown: bool) -> String {
     use tcode_client::ConnectionFailure::*;
     match reason {
@@ -2023,7 +1959,6 @@ fn failure_label(reason: &tcode_client::ConnectionFailure, pair_again_shown: boo
     .into_owned()
 }
 
-/// Why a link is down, while it is: it stopped, or it failed and dials again.
 pub(crate) fn connection_failure(
     state: tcode_client::ConnectionState,
 ) -> Option<tcode_client::ConnectionFailure> {

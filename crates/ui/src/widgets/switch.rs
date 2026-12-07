@@ -101,10 +101,6 @@ impl RenderOnce for Switch {
             window,
             cx,
         );
-        // gpui-base's Switch keeps its own focus handle, leaving only GPUI's
-        // `focus_visible`, which switches at once, to show the keyboard's
-        // focus: it is handed this handle instead, and the ring fades in and
-        // out over the track (`motion::focus_ring`).
         let focus = crate::motion::focus_ring::handle(&self.id, window, cx);
         gpui_base::Switch::new(self.id.clone())
             .track_focus(&focus)

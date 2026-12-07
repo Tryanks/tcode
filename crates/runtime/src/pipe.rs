@@ -13,42 +13,24 @@ use tcode_services::store::SessionStore;
 use crate::app::{AppState, DomainDiff};
 use crate::host::{HostCx, HostFn};
 
-/// Optional process-local services attached before the host starts accepting
-/// client traffic.
 #[derive(Default)]
 pub struct HostServices {
     pub user_directories: tcode_services::user_files::UserDirectories,
-    /// Run provider catalog, version, and status probes, and bring the search
-    /// index up to date, during host startup.
     pub background_startup_probes: bool,
     pub ai_title_generation: bool,
     pub preview: Option<preview_mcp::PreviewMcpServer>,
     pub pull_requests: Option<pull_request_mcp::PullRequestMcpServer>,
-    /// Registration-only startup data (URL and token issuer); this contains no
-    /// request receiver or live backend handle.
     pub computer_use: Option<computer_use_mcp::ComputerUseMcpServer>,
     pub control: Option<control_mcp::ControlMcpServer>,
     pub visualize: Option<visualize_mcp::VisualizeMcpServer>,
-    /// Why the MCP servers could not start; the host tells the user when the first thread
-    /// starts without them.
     pub mcp_unavailable: Option<String>,
-    /// Why the login shell's environment could not be read before the host
-    /// started, so harnesses are looked up on the `PATH` it was launched
-    /// with; the host shows it with its harnesses.
     pub login_shell_unread: Option<String>,
-    /// The host's time; the system's unless a test turns it.
     pub clock: crate::clock::HostClock,
-    /// How the host starts a provider's adapter: [`agent::start_session`]
-    /// unless a test plays the adapter's half of the canonical stream.
     pub provider_launcher: crate::app::ProviderLauncher,
     pub machines: Option<tcode_client::machines::MachineLink>,
 }
 
 impl HostServices {
-    /// Starts the MCP servers a host offers its agents on one loopback MCP host, computer use
-    /// only where `computer_use`. A host that cannot bind or start runs without any of them,
-    /// and keeps the reason in `mcp_unavailable`. Preview requests travel to the client
-    /// rendering the thread's preview, so a host without a desktop serves preview too.
     pub fn start_mcp_servers(&mut self, computer_use: bool) {
         let started = (|| {
             let mut host = mcp_host::Host::bind()?;
@@ -147,13 +129,6 @@ impl SpawnedHost {
             .clone()
     }
 
-    /// Stop the host for an application that is quitting: its loop ends once
-    /// its inbox closes, which, as the process's last host, stops every harness
-    /// this process started (see [`RunningHost`]). A quit
-    /// that stops waiting first drops this future — gpui gives its quit
-    /// handlers a fixed budget, then exits — and the drop stops every harness
-    /// still running at once, on the quitting thread, since the host may not
-    /// run again before the process is gone.
     pub fn stop(&self) -> impl std::future::Future<Output = ()> + use<> {
         struct Unfinished;
         impl Drop for Unfinished {
@@ -161,8 +136,6 @@ impl SpawnedHost {
                 agent::stop_every_tree();
             }
         }
-        // Made outside the future, so a future dropped before its first
-        // poll stops them too.
         let unfinished = Unfinished;
         let to_host = self.to_host.clone();
         let stopped = self.stopped.clone();
@@ -208,10 +181,6 @@ fn transport_error(error: impl std::fmt::Display) -> ProtocolError {
     }
 }
 
-/// A host running in this process. When the last one goes, every harness this
-/// process started is stopped, since the process may exit before their actors
-/// run again. A host that goes while another runs leaves its harnesses to their
-/// actors, which it asked to stop and which the running process still runs.
 struct RunningHost;
 
 static RUNNING_HOSTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -256,7 +225,6 @@ pub fn spawn_host(store: SessionStore, mut services: HostServices) -> std::io::R
     std::thread::Builder::new()
         .name("tcode-host".into())
         .spawn(move || {
-            // Entered before the host answers that it is ready.
             let running = RunningHost::enter();
             let mut state = match AppState::with_ai_titles(
                 store,
@@ -386,7 +354,6 @@ async fn host_loop(
         }
         after_input(&mut state, &mut domain_diff, &mut cx);
     }
-    // Reject late completions and release their captured results.
     mailbox.close();
     while let Ok(operation) = mailbox.try_recv() {
         drop(operation);
@@ -394,9 +361,6 @@ async fn host_loop(
     state
 }
 
-/// What the host does after each input it handles: the terminal registry and
-/// projections follow the terminals threads now hold, and clients receive what
-/// the input changed.
 pub(crate) fn after_input(state: &mut AppState, domain_diff: &mut DomainDiff, cx: &mut HostCx) {
     state.sync_terminal_handles();
     state.reap_terminal_projections();
@@ -1748,10 +1712,6 @@ fn io_protocol_error(error: std::io::Error) -> ProtocolError {
 mod tests {
     use super::*;
 
-    /// A quit stops waiting for the host after a fixed budget (gpui gives
-    /// its quit handlers 200 ms, then the process exits). With the host busy
-    /// past it and a harness that ignores everything but SIGKILL, the harness
-    /// is still gone by the time the quit gives up.
     #[cfg(unix)]
     #[test]
     fn a_quit_that_stops_waiting_for_the_host_still_ends_every_harness() {
@@ -1779,8 +1739,6 @@ mod tests {
         )
         .unwrap();
 
-        // Started in the harness slot of a model catalog query, which it
-        // never answers.
         let catalog = std::thread::spawn(move || {
             smol::block_on(agent::pi::list_models(
                 Some(stuck),
@@ -1794,10 +1752,6 @@ mod tests {
             .parse()
             .unwrap();
 
-        // The host is held busy past the quit's budget. Nothing a client or a
-        // provider sends can do that: the host thread never blocks (blocking
-        // work goes through `HostCx::unblock`, which Clippy enforces), so only
-        // the test mailbox can occupy it.
         let (entered, busy) = async_channel::bounded(1);
         let (release, released) = async_channel::bounded::<()>(1);
         let working = std::thread::spawn({
@@ -1856,8 +1810,6 @@ mod tests {
         }
     }
 
-    /// A message to a thread the host no longer has is refused, never
-    /// accepted and lost.
     #[test]
     fn a_message_to_a_missing_thread_is_refused_over_the_pipe() {
         let root =
@@ -1898,16 +1850,9 @@ mod tests {
         }
         drop(link);
         host.shutdown_blocking().unwrap();
-        // Windows may still hold the store's files for a moment after shutdown;
-        // a leftover temp dir is not a test failure.
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// A recorded image opened from a thread a client is reading: its size is
-    /// known before its bytes, for the viewer to lay out its preview, and its
-    /// bytes arrive in full 64 KiB blocks: each block is a hand-over to the
-    /// viewer, and the 768-byte reads of the history's base64 once made a
-    /// screenshot hundreds of them.
     #[test]
     fn an_original_of_a_subscribed_session_streams_in_full_blocks() {
         use base64::Engine as _;
@@ -2045,10 +1990,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(data_root);
     }
 
-    /// Command output is rendered by the host at the width a subscriber asked
-    /// for: a finished command is answered once per width, and a running one
-    /// is pushed again, coalesced, while its output grows, until the
-    /// subscriber leaves.
     #[test]
     fn command_output_is_rendered_per_width_and_pushed_while_it_grows() {
         use tcode_protocol::terminal::{CellFlags, TerminalColor, TerminalFrame};
@@ -2184,8 +2125,6 @@ mod tests {
         }
         assert_eq!(reply(&topic("empty-output", 40)).rows, 0);
 
-        // The thread's harness runs a turn, and what it says is recorded:
-        // the client holding the thread is sent each record.
         link.command_blocking(Command::SendTurn {
             session_id: meta.id.clone(),
             text: "build it".into(),
@@ -2384,14 +2323,6 @@ mod tests {
         ]
     }
 
-    /// A host started on a data dir an older build wrote moves the JSON index
-    /// and the JSONL logs into its database once, and serves every thread's
-    /// timeline exactly as the logs fold, before and after a restart.
-    ///
-    /// Each start is its own process, as the app's are. A restart inside one
-    /// process can find the data dir still locked: a stopped host's detached
-    /// work (here a git status refresh) may be inside a spawn, and the child's
-    /// copy of the process's descriptors holds the lock until it execs.
     #[test]
     fn legacy_files_migrated_at_startup_serve_the_same_timelines() {
         let data_root =
@@ -2402,8 +2333,6 @@ mod tests {
             None => serde_json::to_string(event).unwrap(),
             Some(ts) => serde_json::json!({"ts": ts, "event": event}).to_string(),
         };
-        // Legacy bare events, a CRLF line, a blank and an unparseable line,
-        // and a last line without its newline.
         let log = format!(
             "{}\n{}\n\n{{torn\n{}\r\n{}\n{}",
             line(&events[0]),
@@ -2453,8 +2382,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(data_root);
     }
 
-    /// One start of the app: migrate if an older build's files are there,
-    /// serve the legacy thread's timeline, and stop.
     #[test]
     #[ignore = "a start of legacy_files_migrated_at_startup_serve_the_same_timelines, which runs it"]
     fn legacy_files_start_process() {
@@ -2588,8 +2515,6 @@ mod tests {
         };
         assert_eq!(project.root, project_root);
 
-        // A path the client believes in but the host cannot resolve is refused
-        // by the host, not by whatever OS the client happens to run.
         let rejected = link
             .command_blocking(Command::CreateProject {
                 root: project_root.join("does-not-exist"),

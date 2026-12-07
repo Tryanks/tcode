@@ -259,8 +259,6 @@ fn an_expiry_reread_keeps_the_pages_read_after_page_one_and_the_scroll(cx: &mut 
         _pump,
         cx,
     } = mount(cx);
-    // A read in flight shows a spinner, which rests only with motion
-    // reduced.
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let later = 3600;
     let mut reread = None;
@@ -447,9 +445,6 @@ fn a_reread_with_a_new_comment_keeps_the_readers_place(cx: &mut TestAppContext) 
     );
 }
 
-/// The meta block has a Labels row where the host has labels: on one without them
-/// (Bitbucket) there is none, not even an empty one, beside the reviewers, unless the host
-/// still reports labels on the pull request.
 #[gpui::test]
 fn the_labels_row_is_absent_where_the_host_has_no_labels(cx: &mut TestAppContext) {
     for (labels, applied, shown) in [
@@ -516,8 +511,6 @@ fn the_labels_row_is_absent_where_the_host_has_no_labels(cx: &mut TestAppContext
     }
 }
 
-/// A host that gives no count of changed files (Bitbucket, Azure DevOps) shows the Files tab
-/// without a number until the files read answers with one, never "Files 0".
 #[gpui::test]
 fn a_snapshot_without_a_file_count_labels_the_files_tab_without_one(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();

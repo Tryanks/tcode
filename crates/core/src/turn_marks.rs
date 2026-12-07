@@ -39,9 +39,6 @@ fn head(text: &str) -> String {
     }
 }
 
-/// The marks of the turns of `timeline` the user opened, in order. A turn
-/// with no opening message (one the harness began, or one whose opening the
-/// timeline does not hold) has none.
 pub fn turn_marks(timeline: &Timeline) -> Vec<TurnMark> {
     let mut marks: Vec<Option<TurnMark>> = vec![None; timeline.turns.len()];
     let mut work = vec![0u32; timeline.turns.len()];

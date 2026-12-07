@@ -53,16 +53,6 @@ pub(super) struct BodyLayout {
 }
 
 impl BodyLayout {
-    /// The layout of a body `width` wide, below its header, with an agent
-    /// beside the thread at `side_share` of it, if one is. Whatever takes
-    /// the slot right of the column sits in the gutter right of the centred
-    /// column where it fits there, and the column never moves for it;
-    /// narrower, the column moves left just as far as it needs, and never so
-    /// far that it narrows; narrower still, or compact, nothing takes the
-    /// slot. The rail fills its gutter up to its widest; the agent's card
-    /// takes its share, within its narrowest and what the column leaves, and
-    /// the rail gives way to it. The card holds its edge's grip in the slot
-    /// with it ([`CHAT_SIDE_GRIP`]), so the column clears that too.
     pub(super) fn of(
         width: Pixels,
         has_cards: bool,
@@ -146,12 +136,6 @@ impl BodyLayout {
         }
     }
 
-    /// The right inset the rows, the deliveries, the composer and the jump
-    /// to the latest row add to their own, so the column centres left of
-    /// what takes the slot; while one gives way to the other, it moves from
-    /// one's inset to the other's. Applied as padding only: the list and the
-    /// column keep their widths, so no row is measured again as the slot
-    /// changes hands.
     pub(super) fn shift(&self) -> Pixels {
         self.blend(self.reach, self.side_reach)
     }
@@ -181,10 +165,6 @@ fn fits(body: f32, width: f32, column: f32) -> bool {
     body >= column + CHAT_CONTENT_MIN_PADDING + span(width)
 }
 
-/// How far the column moves left in a body `body` wide for something
-/// `width` wide in the slot: nothing while it fits in the gutter right of
-/// the centred column, and never so far that the column narrows below
-/// `column`.
 fn reach(body: f32, width: f32, column: f32) -> f32 {
     (CHAT_CONTENT_MAX_WIDTH + 2. * span(width) - body)
         .clamp(0., span(width) - CHAT_CONTENT_MIN_PADDING)
@@ -209,15 +189,6 @@ pub(super) fn slot(width: Pixels, presence: f32) -> gpui::Div {
         .opacity(presence)
 }
 
-/// What takes the slot, over the whole of the thread's body under its
-/// header (`slots`), ending where the composer's card does: `below_card`
-/// above the body's bottom, which the composer measures as it is laid out
-/// ([`crate::composer::Composer::below_card`]). The column beside the slot
-/// keeps clear of it ([`BodyLayout::shift`]), the composer's included.
-///
-/// Taffy cannot place one box by another's descendant, so this is laid out
-/// after the body, from the composer's measurement of this frame; it must
-/// come after the composer among the body's children.
 pub(super) struct Slots {
     pub(super) below_card: std::rc::Rc<std::cell::Cell<Pixels>>,
     pub(super) slots: Vec<AnyElement>,
@@ -297,7 +268,6 @@ impl gpui::Element for Slots {
     }
 }
 
-/// A card the rail can show, in the order it shows them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RailCard {
     Goal,
@@ -403,9 +373,6 @@ impl RailCard {
         matches!(self, Self::Goal | Self::Screen)
     }
 
-    /// The rows of its body, when they never scroll: in less height than
-    /// they all take the card shows as many as fit and counts the rest. The
-    /// body holds the card's inset itself.
     fn fit(self, rail: &RailView, cx: &App) -> Option<stack::Fit> {
         match self {
             Self::Commands => Some(commands::fit(rail, cx)),
@@ -438,15 +405,6 @@ impl RailCard {
     }
 }
 
-/// The rail, drawn by a view of its own in the chat's body.
-///
-/// [`Slots`] and [`stack::RailStack`] lay the cards out as layouts of their
-/// own, in prepaint. gpui-fast builds a nested view again alone only where
-/// its layout hangs under the layout of the view around it, so a view drawn
-/// in a card (a running command's spinner, which turns every frame, and its
-/// clock, which ticks every second) builds the nearest view around those
-/// layouts again with it. That is this view, not the chat with its header,
-/// timeline and composer.
 pub(super) struct RailView {
     workspace_store: Entity<WorkspaceStore>,
     window_state: Entity<WindowState>,
@@ -607,8 +565,6 @@ impl RailView {
     fn render_rail(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let RailLayout { body, cards } = &self.layout;
         let presence = body.presence;
-        // Laid out from the frame it starts to come in, unseen: an agent
-        // closing shrinks toward its row from the frame after.
         if (presence <= 0. && !body.rail) || self.window_state.read(cx).compact {
             return None;
         }

@@ -1,35 +1,8 @@
-//! Sanitize a syntect syntax-set dump for the fancy-regex backend.
-//!
-//! `assets/syntaxes.bin` originates from bat, whose syntax set is pre-tested
-//! against the Oniguruma backend. tcode compiles syntect with `regex-fancy`,
-//! and fancy-regex rejects some Oniguruma-only constructs (subroutine calls,
-//! variable-length look-behind, `\o{}` escapes, ...). syntect compiles each
-//! pattern lazily on first use and panics on failure (`regex.rs:70`,
-//! "regex string should be pre-tested"), which crashed the app in the field.
-//!
-//! This tool replaces every pattern that fails to compile under the active
-//! backend with `(?!)` — valid, and it never matches — so the affected rule is
-//! disabled instead of being a runtime landmine. Patterns with `\N` capture
-//! back-references are validated the way syntect's own YAML loader does
-//! (`try_compile_regex`): back-references are swapped for a literal
-//! placeholder first, because syntect substitutes the captured text before
-//! compiling those patterns at runtime.
-//!
-//! The rebuilt set drops syntect's private path→syntax mapping (only used by
-//! `find_syntax_by_path`, which tcode never calls) and carries no metadata
-//! (the `metadata` feature is off).
-//!
-//! Usage: cargo run -p tcode-ui --example sanitize_syntaxes -- <in.bin> <out.bin>
-
 use syntect::parsing::syntax_definition::Pattern;
 use syntect::parsing::{Regex, SyntaxSet, SyntaxSetBuilder};
 
 const NEVER_MATCHES: &str = "(?!)";
 
-/// Mirror of syntect's private `substitute_backrefs_in_regex`
-/// (`syntax_definition.rs`), with the placeholder substituter its YAML loader
-/// uses for compile validation. Escaped literal text substituted at runtime
-/// cannot introduce regex operators, so a placeholder is the right probe.
 fn substitute_backrefs(regex_str: &str) -> String {
     let mut result = String::with_capacity(regex_str.len());
     let mut last_was_escape = false;
@@ -122,9 +95,6 @@ fn main() {
         syntax_count,
         "syntaxes lost in rebuild"
     );
-    // Uncompressed on purpose: highlight.rs loads this via
-    // `from_uncompressed_data` (the lazy per-syntax context blobs inside are
-    // already compressed, so an outer zlib layer only costs startup time).
     syntect::dumps::dump_to_uncompressed_file(&sanitized, &output).expect("write output dump");
 
     let bytes = std::fs::read(&output).expect("re-read output dump");

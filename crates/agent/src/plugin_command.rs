@@ -1,6 +1,3 @@
-//! The native command each plugin operation runs: the adapters run it, and a
-//! client shows it to the person before anything runs.
-
 use std::path::Path;
 
 use crate::{PluginOp, ProviderKind};
@@ -14,8 +11,6 @@ pub fn plugin_op_command(
         ProviderKind::ClaudeCode => ("claude", claude::op_args(op).ok()?),
         ProviderKind::Grok => ("grok", grok::op_args(op).ok()?),
         ProviderKind::Antigravity => ("agy", antigravity::op_args(op).ok()?),
-        // Codex is driven over its app server, so the request stands in
-        // for a command line.
         ProviderKind::Codex => ("codex", codex_request(op)?),
         ProviderKind::Pi => ("pi", pi::op_args(op).ok()?),
         ProviderKind::OpenCode => ("opencode", opencode::op_args(op).ok()?),
@@ -25,7 +20,6 @@ pub fn plugin_op_command(
     Some(shell_words::join(std::iter::once(program).chain(argv)))
 }
 
-/// Codex installs and enables plugins for the user only.
 fn codex_request(op: &PluginOp) -> Option<Vec<String>> {
     if let PluginOp::Install { scope, .. }
     | PluginOp::Uninstall { scope, .. }
@@ -135,10 +129,6 @@ pub(crate) mod cli {
 pub(crate) mod claude {
     use crate::{AgentError, PluginOp, PluginScope};
 
-    /// The argv for one mutation. `-y` is never passed: a marketplace-declared
-    /// command runs only with the `--accept-command` hash a person accepted.
-    /// Every plugin mutation names its scope, because the CLI's default
-    /// auto-detects one from the working directory.
     pub(crate) fn op_args(op: &PluginOp) -> Result<Vec<String>, AgentError> {
         let args = match op {
             PluginOp::Install {
@@ -195,7 +185,6 @@ pub(crate) mod claude {
         ])
     }
 
-    /// A value placed in a positional slot must not be read as an option.
     pub(crate) fn operand(value: &str) -> Result<String, AgentError> {
         if value.is_empty() || value.starts_with('-') {
             return Err(AgentError::Protocol(format!(
@@ -221,11 +210,6 @@ pub(crate) mod claude {
 pub(crate) mod grok {
     use crate::{AgentError, PluginOp, PluginScope};
 
-    /// The argv for one mutation, without consent: `--trust` is added only for an
-    /// install whose challenge a person accepted (`install_step`), and
-    /// `--confirm`, which uninstalls every plugin of a multi-plugin repository, is
-    /// never passed. Plugins are named as `grok plugin list` names them; installs
-    /// take the `name@marketplace` id.
     pub(crate) fn op_args(op: &PluginOp) -> Result<Vec<String>, AgentError> {
         let plugin = |verb: &str, target: String, scope: PluginScope| match scope {
             PluginScope::User => Ok(vec!["plugin".into(), verb.into(), target]),
@@ -257,7 +241,6 @@ pub(crate) mod grok {
         operand(split_id(id).0)
     }
 
-    /// A value placed in a positional slot must not be read as an option.
     pub(crate) fn operand(value: &str) -> Result<String, AgentError> {
         if value.is_empty() || value.starts_with('-') {
             return Err(AgentError::Protocol(format!(
@@ -330,7 +313,6 @@ pub(crate) mod opencode {
     use super::pi::source_operand;
     use crate::{AgentError, PluginOp, PluginScope};
 
-    /// `opencode plugin` changes the global configuration only.
     pub(crate) fn op_args(op: &PluginOp) -> Result<Vec<String>, AgentError> {
         let (verb, id, scope) = match op {
             PluginOp::Install { id, scope, .. } => ("add", id, scope),
@@ -427,7 +409,6 @@ mod tests {
             .as_deref(),
             Some("'/opt/my tools/claude' plugin install alpha@tcode-probe --scope project --json")
         );
-        // Grok installs for the user only, so a project install runs nothing.
         assert_eq!(plugin_op_command(ProviderKind::Grok, None, &install), None);
         let user = PluginOp::Install {
             id: "alpha@tcode-probe".into(),

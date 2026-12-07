@@ -214,11 +214,6 @@ impl Drop for TestStore {
     }
 }
 
-/// Plain smol/mailbox replacement for the former gpui test context.
-///
-/// Tests still exercise the exact production [`HostCx`] seam: background
-/// completions must re-enter through the host mailbox, and
-/// `run_until_parked` is the only code that mutates the owned `AppState`.
 pub(super) struct TestAppContext {
     mailbox_tx: smol::channel::Sender<HostFn>,
     mailbox_rx: smol::channel::Receiver<HostFn>,
@@ -229,7 +224,6 @@ pub(super) struct TestAppContext {
     next_request: u64,
     domain_diff: Option<DomainDiff>,
     state: Option<Weak<RefCell<TestClientState>>>,
-    /// The host's time, which moves only when the test advances it.
     pub(super) clock: std::sync::Arc<crate::clock::ManualClock>,
 }
 
@@ -253,9 +247,6 @@ impl Default for TestAppContext {
 }
 
 impl TestAppContext {
-    /// Start the host this context drives. A host started again over the same
-    /// store takes a context of its own: it is another process, and work the
-    /// earlier host left running would otherwise land in it.
     pub(super) fn new_entity(&mut self, state: TestClientState) -> TestEntity {
         assert!(
             self.state.is_none(),
@@ -283,10 +274,6 @@ impl TestAppContext {
         )
     }
 
-    /// Run what is already queued for the host, and what that queues in turn,
-    /// until the mailbox is empty. Work running off the host (thread-pool
-    /// hops, timers) reports only when it finishes; a test that needs its
-    /// result waits for that state with [`Self::run_until`].
     pub(super) fn run_until_parked(&mut self) {
         let state = self.state();
         let mut store_flushed = false;
@@ -309,9 +296,6 @@ impl TestAppContext {
                 continue;
             }
             if !store_flushed {
-                // Barrier the store-writer task so persisted state is
-                // visible before callers assert on it. Its failure path can
-                // enqueue more work, so keep draining.
                 store_flushed = true;
                 if self.flush_store_writer(&state) {
                     continue;
@@ -333,9 +317,6 @@ impl TestAppContext {
         );
     }
 
-    /// Park repeatedly until `done` observes the state a background chain
-    /// must reach, waiting between parks for that work to hand something
-    /// back to the host.
     pub(super) fn run_until(&mut self, mut done: impl FnMut(&TestClientState) -> bool) {
         loop {
             self.run_until_parked();
@@ -346,9 +327,6 @@ impl TestAppContext {
         }
     }
 
-    /// Park repeatedly until `pick` finds what the test waits for among the
-    /// messages the host sends; return it with every message drained on the
-    /// way.
     pub(super) fn run_until_sent<T>(
         &mut self,
         mut pick: impl FnMut(&HostMessage) -> Option<T>,
@@ -365,9 +343,6 @@ impl TestAppContext {
         }
     }
 
-    /// Run until the provider behind `commands` is sent a command a test
-    /// scripts and return it, answering usage reads on the way as
-    /// [`next_command`] does.
     pub(super) fn run_until_command(
         &mut self,
         commands: &smol::channel::Receiver<SessionCommand>,
@@ -380,9 +355,6 @@ impl TestAppContext {
         }
     }
 
-    /// Run the host until `receiver` hears something, and return it with
-    /// the host parked again: work off the host (a provider's launch, a
-    /// control call's reply) sends on such channels directly.
     pub(super) fn run_until_recv<T>(&mut self, receiver: &smol::channel::Receiver<T>) -> T {
         loop {
             self.run_until_parked();
@@ -425,10 +397,6 @@ impl TestAppContext {
         }
     }
 
-    /// Block until work running off the host hands it a message or sends a
-    /// line, and take that in; or until `other` is ready, and return it.
-    /// This context holds the mailbox's and the output's senders, so a chain
-    /// that never arrives is ended by the test runner's timeout.
     fn wait_for_host<T>(&mut self, other: impl std::future::Future<Output = T>) -> Option<T> {
         let mailbox = self.mailbox_rx.clone();
         let outgoing = self.outgoing_rx.clone();
@@ -476,8 +444,6 @@ impl TestAppContext {
         &self.view
     }
 
-    /// Run the host until what the client has been sent satisfies `done`,
-    /// waiting between parks for work off the host to hand something back.
     pub(super) fn run_until_seen(&mut self, mut done: impl FnMut(&ClientView) -> bool) {
         loop {
             self.run_until_parked();
@@ -497,8 +463,6 @@ impl TestAppContext {
         let (tx, rx) = smol::channel::bounded(1);
         {
             let state = state.borrow();
-            // The writer task spawns lazily on the first enqueued write; a
-            // still-present receiver means it never started — nothing to flush.
             if state.store_write_receiver.is_some()
                 || state.store_writes.try_send(StoreWrite::Flush(tx)).is_err()
             {
@@ -608,7 +572,6 @@ impl TestEntity {
         read(&self.0.borrow())
     }
 
-    /// Send `command` as the client does, and run the host until it answers.
     pub(super) fn command(
         &self,
         cx: &mut TestAppContext,
@@ -620,7 +583,6 @@ impl TestEntity {
         cx.view.acks.remove(&id).unwrap()
     }
 
-    /// Ask `query` as the client does, and run the host until it answers.
     pub(super) fn query(
         &self,
         cx: &mut TestAppContext,
@@ -686,8 +648,6 @@ impl TestEntity {
         cx.run_until_parked();
     }
 
-    /// Open thread `id` as a client showing it does, holding its status and
-    /// its log, and run until both have reached the client.
     pub(super) fn open(&self, cx: &mut TestAppContext, id: &str) {
         self.subscribe(
             cx,
@@ -729,11 +689,6 @@ impl TestEntity {
         .expect("the host takes the message");
     }
 
-    /// Open the parked thread `id` again, as a client selecting it does, and
-    /// run until the timeline that reopening rebuilds from its log off the
-    /// host has landed. The parked timeline is emptied first so the rebuild
-    /// can be seen landing; the rebuild replaces it whole, so this changes
-    /// nothing it holds.
     pub(super) fn reopen(&self, cx: &mut TestAppContext, id: &str) {
         self.update(cx, |state, cx| {
             state
@@ -753,9 +708,6 @@ impl TestEntity {
     }
 }
 
-/// Single-client fixture: selection belongs to this test client, never AppState.
-/// Existing lifecycle scenarios use this facade to adopt and park their targets;
-/// every forwarded runtime operation captures its explicit session id.
 pub(super) struct TestClientState {
     pub(super) host: AppState,
     pub(super) selected: Option<String>,
@@ -813,17 +765,12 @@ impl TestClientState {
     }
 }
 
-/// What holds a start back until it goes.
 type Gate = smol::channel::Sender<()>;
 
-/// Every provider the host starts, each played by the test on channels of
-/// its own, in the order the host started them.
 #[derive(Clone)]
 pub(super) struct Providers {
     started: Arc<std::sync::Mutex<Vec<Played>>>,
     refused: Arc<std::sync::Mutex<Vec<(PathBuf, String)>>>,
-    /// While held, each start goes on until it is let go: the gate of every
-    /// start, by its number, open once its sender is gone.
     held: Arc<std::sync::Mutex<Option<Vec<Option<Gate>>>>>,
     starts: smol::channel::Receiver<()>,
     start: smol::channel::Sender<()>,
@@ -893,13 +840,10 @@ impl Providers {
         }))
     }
 
-    /// The providers the host starts from now on are still starting, as a
-    /// harness is for the seconds it takes, until [`Self::let_go`].
     pub(super) fn hold(&self) {
         *self.held.lock().unwrap() = Some(Vec::new());
     }
 
-    /// The starts held go on, and the ones after them are not held.
     pub(super) fn let_go(&self) {
         self.held.lock().unwrap().take();
     }
@@ -971,8 +915,6 @@ impl Played {
         }
     }
 
-    /// The provider says `events` happened, in order. They reach the host off
-    /// it; a test waits for what the last of them changes.
     pub(super) fn play(&self, events: impl IntoIterator<Item = AgentEvent>) {
         for event in events {
             self.events
@@ -985,10 +927,6 @@ impl Played {
         self.events.close();
     }
 
-    /// Run until the host has taken every event played so far: the provider
-    /// lists its commands after them, which nothing else of the thread
-    /// reads, and the client showing thread `id`, the thread this provider
-    /// runs, is sent that list last.
     pub(super) fn fence(&self, cx: &mut TestAppContext, id: &str) {
         static FENCES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let mark = format!(
@@ -1126,8 +1064,6 @@ pub(super) fn played_host(
     (state, providers)
 }
 
-/// A thread of `provider` working in `cwd`, as a host that ran it before left
-/// it on disk.
 pub(super) fn stored_thread(
     store: &SessionStore,
     id: &str,

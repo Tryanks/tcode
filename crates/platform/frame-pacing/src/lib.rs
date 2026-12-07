@@ -33,8 +33,6 @@ impl FramePacer {
     }
 
     pub fn end_frame(&mut self, now: Instant) -> bool {
-        // Demand raised while drawing includes GPUI's next-frame animations.
-        // Isolated timer invalidations (such as caret blink) get no grace.
         if self.pending {
             self.active_until = Some(now + ACTIVITY_GRACE);
         }

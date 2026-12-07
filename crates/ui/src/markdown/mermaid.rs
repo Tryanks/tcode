@@ -1,27 +1,3 @@
-//! Mermaid fences render as diagrams.
-//!
-//! A pure-Rust engine lays a fence's source out to SVG, and the picture is
-//! rasterized, both on the background executor: a diagram is never laid out
-//! on the main thread, and never shown before its pixels and its size exist.
-//! A document opened with a whole fence shows its code until the picture is
-//! drawn, at the diagram's height when that is known, then the picture at
-//! once; the chat holds a thread unseen until its first pictures are drawn.
-//!
-//! A streaming fence's source flips between parsing and not on almost every
-//! token, so each fence has a [`Slot`] that keeps what is shown moving one way.
-//! Only whole statements are tried, one render at a time, the newest winning.
-//! A source that does not parse while it streams changes nothing on screen.
-//! A newer picture replaces the shown one at most once per [`swap_interval`],
-//! fading across while the block's height glides to the new one. The whole
-//! source is tried as soon as the fence closes or the message ends, and a
-//! final source that does not parse ends as its code with the engine's message.
-//!
-//! gpui-base draws no diagrams and the engine has no streaming or incremental
-//! mode. GPUI's `img` draws an `Image` only once its asynchronous decode has
-//! finished, knows no size until then, and keeps every image it decoded for
-//! good; so the picture is rasterized here and handed to `img` decoded, and a
-//! picture no longer shown leaves the sprite atlas.
-
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -61,17 +37,10 @@ use crate::{
     widgets::copy::{action_button, copy_button},
 };
 
-/// Never in a browser, where the fence shows its code: mermaid-rs-renderer
-/// 0.3.1 times every layout by `std::time::Instant`, which panics on wasm and
-/// takes the page with it.
 pub(super) fn is_mermaid(lang: Option<&str>) -> bool {
     !cfg!(target_family = "wasm") && lang.is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid"))
 }
 
-/// How long a new picture rests before the next may replace it. A growing
-/// diagram that fades from one layout straight into the next reads as
-/// flicker; one fade at a time, each followed by a beat at rest, reads as
-/// the diagram growing.
 const REST: Duration = Duration::from_millis(150);
 
 const SWAP: Duration = Duration::from_millis(200);
@@ -95,14 +64,11 @@ fn draw(source: &str, dark: bool, whole: bool, renderer: &SvgRenderer) -> Raster
         Err(error) => return Raster::Failed(error.to_string()),
     };
     let layout = compute_layout(&parsed.graph, &theme, &config);
-    // A pie or a gantt chart keeps its data outside nodes and edges, so one
-    // shows only once its fence is whole.
     if !whole && layout.nodes.is_empty() && layout.edges.is_empty() {
         return Raster::Empty;
     }
     let dimensions = measure_svg_dimensions(&layout, &config, None);
     let svg = render_svg(&layout, &theme, &config);
-    // A diagram is shown at its own size, and never taller than `MAX_HEIGHT`.
     let shown = (MAX_HEIGHT.as_f32() / dimensions.height).min(1.);
     let scale = raster::scale(gpui::size(dimensions.width, dimensions.height), shown);
     match raster::rasterize(svg.as_bytes(), scale, renderer) {
@@ -209,10 +175,8 @@ pub(super) struct Slot {
     tried: Option<Attempt>,
     in_flight: Option<Task<()>>,
     timer: Option<(Instant, Task<()>)>,
-    /// The fence has been laid out before.
     built: bool,
     opening: bool,
-    /// The size of the diagram on its way, when it was drawn before.
     reserve: Option<gpui::Size<Pixels>>,
     glide: GlideState,
 }
@@ -303,7 +267,6 @@ impl Slot {
             };
             if self.tried.as_ref() != Some(&attempt) {
                 let key = (attempt.source.clone(), attempt.dark);
-                // A whole fence drawn before is shown at once.
                 let at_once = whole
                     .then(|| FINALS.with(|finals| finals.borrow_mut().get(&key)))
                     .flatten();
@@ -358,9 +321,6 @@ impl Slot {
             self.finish_swap();
         }
         let from_layer = self.layer(showing_source);
-        // A diagram drawn for the other theme cross-fades into this one's as
-        // the palette around it glides (`theme::glide_mode`): a picture's
-        // colours cannot be mixed as a token's are.
         let retheme = self
             .shown
             .as_ref()
@@ -412,7 +372,6 @@ fn spawn(path: &str, attempt: Attempt, snap: bool, cx: &mut Context<MarkdownStat
     })
 }
 
-/// Wake the document after `delay`, when a waiting picture may be shown.
 fn wake(delay: Duration, cx: &mut Context<MarkdownState>) -> Task<()> {
     cx.spawn(async move |this, cx| {
         cx.background_executor().timer(delay).await;
@@ -447,7 +406,6 @@ pub(super) struct Env<'a> {
 #[derive(Default)]
 pub(super) struct Frame {
     pub(super) remeasure: Vec<String>,
-    /// A swap is under way, so another frame must follow.
     pub(super) moving: bool,
 }
 
@@ -511,8 +469,6 @@ impl Diagrams {
             .any(|slot| slot.opening && slot.in_flight.is_some())
     }
 
-    /// The reader switches fence `path` between its diagram and its source,
-    /// which cross-fade unless `still`.
     pub(super) fn toggle(&mut self, path: &str, showing_source: bool, now: Instant, still: bool) {
         let Some(slot) = self.slots.get_mut(path) else {
             return;
@@ -529,10 +485,6 @@ impl Diagrams {
     }
 }
 
-/// A Mermaid fence: its diagram once one is drawn, its code until then and
-/// whenever the reader asks for it, both in one element tree so a swap
-/// between them, or between two pictures, cross-fades while the block's
-/// height glides.
 pub(super) fn block(
     code: &CodeBlock,
     path: &str,
@@ -584,8 +536,6 @@ pub(super) fn block(
             .p(px(super::render::CODE_BLOCK_PADDING))
             .child(lines(cx))
             .children(failure);
-        // Until its picture is drawn, the code holds the height the diagram
-        // will have, so nothing below moves when it appears.
         let code = match reserve {
             Some(size) => div()
                 .relative()
@@ -790,12 +740,6 @@ fn picture(
     .into_any_element()
 }
 
-/// A picture of known size, fitted to the width it is given. While one
-/// picture replaces another, both are drawn at one scale gliding from the
-/// old picture's fitted scale to the new one's, so the diagram's text keeps
-/// its size and a picture that must shrink to fit shrinks smoothly; neither
-/// is ever drawn larger than it fits, so a wider picture comes in at its own
-/// fitted scale, whole, while the one it replaces shrinks to meet it.
 struct Fitted<E> {
     intrinsic: gpui::Size<Pixels>,
     blend: Option<(gpui::Size<Pixels>, gpui::Size<Pixels>, f32)>,
@@ -1005,7 +949,6 @@ mod tests {
         );
         frames(30, cx);
         assert!(diagram_shown(cx) && !code_shown(cx), "the diagram is drawn");
-        // A block statement parses only once its `end` arrives.
         push(
             &markdown,
             "    loop Streaming\n        C-->>U: Text delta\n        U-->>C: Timeline update\n",
@@ -1095,7 +1038,6 @@ mod tests {
         push(&markdown, "```mermaid\nflowchart TD\n    A --> B\n", cx);
         frames(30, cx);
         assert!(diagram_shown(cx));
-        // A subgraph that never ends: the whole source does not parse.
         push(&markdown, "    subgraph Late\n    B --> C\n```\n", cx);
         frames(30, cx);
         assert!(code_shown(cx) && !diagram_shown(cx));

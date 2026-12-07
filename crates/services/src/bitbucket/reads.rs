@@ -241,7 +241,6 @@ pub(super) fn snapshot(
             login,
             avatar_url: text(&pr["author"]["links"]["avatar"], "href"),
         }),
-        // Only the diffstat counts lines, one more read per file page.
         additions: None,
         deletions: None,
         changed_files: None,
@@ -288,8 +287,6 @@ fn second(at: &str) -> &str {
     at.get(..19).unwrap_or(at)
 }
 
-/// When the text changed after it was written. Resolving a thread stamps `updated_on` too, at
-/// the resolution's own time.
 fn edited_at(comment: &Value) -> Option<String> {
     let created = comment["created_on"].as_str()?;
     let updated = comment["updated_on"].as_str()?;
@@ -643,12 +640,6 @@ mod tests {
         );
     }
 
-    /// The conflicts page is Bitbucket's one word on mergeability, taken at the first read
-    /// (#729): a path in it is a conflict, an empty page is clean.
-    ///
-    /// Shape: `paginated_file_conflicts`, the answer `/pullrequests/{id}/conflicts` redirects to
-    /// (Bitbucket Cloud OpenAPI, GET /repositories/{workspace}/{repo_slug}/file-conflicts/{spec},
-    /// whose documented example this follows). Content is invented.
     #[test]
     fn a_conflicts_page_with_a_path_is_a_conflict() {
         let conflicting = json!({

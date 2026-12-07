@@ -2,10 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::pull_request::{Mergeability, PullRequestState};
 
-/// Wakes in a row that bring only comments. Check, conflict or push news resets the count, so
-/// this only stops a chatty bot looping an agent that is replying to it.
 pub const WAKE_LIMIT: u32 = 10;
-/// Reads in a row that failed for a reason other than a rate limit before the watch ends.
 pub const READ_FAILURE_LIMIT: u32 = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,11 +12,9 @@ pub struct PullRequestWatch {
     pub failed_checks: Vec<String>,
     pub passed: bool,
     pub passed_checks: Vec<String>,
-    /// Remarks are new when active after this time, or at it with an id not in `remark_ids`.
     pub remarks_through: String,
     pub remark_ids: Vec<String>,
     pub conflicting: bool,
-    /// Comment-only wakes in a row.
     pub wakes: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_wake: Option<PendingWake>,
@@ -29,7 +24,6 @@ pub struct PullRequestWatch {
 pub struct PendingWake {
     pub id: String,
     pub text: String,
-    /// The watch ends once this message is delivered: it reports why it stopped.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub last: bool,
 }
@@ -53,7 +47,6 @@ impl PullRequestWatch {
         }
     }
 
-    /// Still reading: an ending watch only waits for its last message to be delivered.
     pub fn active(&self) -> bool {
         self.pending_wake.as_ref().is_none_or(|wake| !wake.last)
     }
@@ -82,7 +75,6 @@ pub struct PullRequestCheck {
     pub name: String,
     pub status: CheckStatus,
     pub url: Option<String>,
-    /// Only where the host says; absent is neither required nor advisory.
     pub required: Option<bool>,
 }
 
@@ -111,7 +103,6 @@ pub struct PullRequestWatchRead {
     pub base_branch: String,
     pub checks: Vec<PullRequestCheck>,
     pub mergeability: Mergeability,
-    /// The authenticated account, whose own remarks never wake its agent.
     pub viewer: Option<String>,
     pub author: Option<String>,
 }
@@ -148,7 +139,6 @@ impl WatchChange {
 pub struct WatchReport {
     pub changes: Vec<WatchChange>,
     pub next: PullRequestWatch,
-    /// This report spends the last wake before the limit, so watching stops after it.
     pub exhausted: bool,
 }
 
@@ -175,17 +165,10 @@ fn gate_passed(gate: &[&PullRequestCheck]) -> bool {
         .all(|check| check.status != CheckStatus::Pending && !check.status.failed())
 }
 
-/// Whether `checks` would be reported passed. A host consults the checks it requires but has
-/// not reported only then: they can only hold that verdict back.
 pub fn checks_pass(checks: &[PullRequestCheck]) -> bool {
     !checks.is_empty() && gate_passed(&gate(checks).0)
 }
 
-/// Compare a read with what the agent was last told. Each check is reported as soon as it fails,
-/// so a check that never finishes cannot hold the news back. "Passed" is reported once the
-/// required checks all passed, or all checks where none is required. Remarks count when someone
-/// other than the agent's own account wrote them. `remarks` is `None` when the conversation could
-/// not be read completely; remarks then wait for a later pass.
 pub fn evaluate(
     watch: &PullRequestWatch,
     read: &PullRequestWatchRead,
@@ -224,14 +207,11 @@ pub fn evaluate(
         let (gate, required) = gate(&read.checks);
         let passed_now = gate_passed(&gate);
         let gate_names: Vec<_> = gate.iter().map(|check| check.name.clone()).collect();
-        // A watch saved before passed_checks existed takes the current names, so it does not wake.
         let told = if passed && passed_checks.is_empty() {
             &gate_names
         } else {
             &passed_checks
         };
-        // A required job created and finished between two passes is never seen pending. Without
-        // required checks any check counts, and advisory bots keep adding passed ones: no wake.
         let gate_grew = required && gate_names.iter().any(|name| !told.contains(name));
         if passed_now && (!passed || gate_grew) {
             changes.push(WatchChange::ChecksPassed {
@@ -287,8 +267,6 @@ pub fn evaluate(
     if read.mergeability == Mergeability::Conflicting && !watch.conflicting {
         changes.push(WatchChange::Conflicting);
     }
-    // A host still computing after a push, or one with no answer, says nothing of the conflict;
-    // only a clean answer clears it.
     let conflicting = match read.mergeability {
         Mergeability::Pending | Mergeability::Unknown => watch.conflicting,
         Mergeability::Conflicting => true,
@@ -443,7 +421,6 @@ pub fn unreadable_message(number: u64, url: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WatchNotice {
-    /// `stopped` when this wake spent the comment-only limit.
     Update {
         kinds: Vec<WatchChangeKind>,
         stopped: bool,

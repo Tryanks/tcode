@@ -170,10 +170,6 @@ fn a_provider_that_keeps_server_instructions_from_its_model_is_given_them() {
     );
 }
 
-/// A host started the way every composition root starts one discloses the tools to each client,
-/// for the providers that receive them, and a provider it starts is given their servers.
-/// `tcode_visualize` follows its setting: turned off, its tool is no longer disclosed, and a
-/// provider started after that is not given the server.
 #[test]
 fn the_agent_tools_are_disclosed_before_the_first_turn_and_follow_their_setting() {
     let store = TestStore::new("tcode-pr-tools-disclosed");

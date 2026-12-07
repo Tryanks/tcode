@@ -113,8 +113,6 @@ impl TerminalDrawer {
             .child(frame.hold(0, gutter(first, true)));
         let second = second.filter(|_| paired).map(|id| {
             let pane = self.render_terminal(id, terminals, active_id, cx);
-            // No size of its own: at rest the group splits the body evenly
-            // until a drag, as the glide lands it.
             resizable_panel()
                 .size_range(frame.range(1, gpui_base::PANEL_MIN_SIZE..Pixels::MAX))
                 .child(frame.hold(1, gutter(pane, false)))
@@ -133,7 +131,6 @@ impl TerminalDrawer {
             }
         }))
         .child(first)
-        // Not `children`: the group's replaces the panels added before.
         .when_some(second, |group, second| group.child(second))
         .into_any_element();
         (body, state)
@@ -157,10 +154,6 @@ impl TerminalDrawer {
             let panes: [Option<(u64, f32, f32)>; 2] = match active_split {
                 None => [active_id.map(|id| (id, width, height)), None],
                 Some(split) => {
-                    // Panel sizes from the resize handle; before any
-                    // drag the group splits the axis evenly (1px
-                    // handle). Each pane also carries a 2px gutter
-                    // (`pr`/`pl`/`pb`/`pt`) toward the handle.
                     let sizes = split_state.read(cx).sizes();
                     let axis = match split.direction {
                         TerminalSplitDirection::Horizontal => width,

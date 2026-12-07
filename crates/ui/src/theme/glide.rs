@@ -1,12 +1,3 @@
-//! The theme gliding from one mode's palette to the other's.
-//!
-//! gpui-base has no theme transition, and GPUI cannot draw the window into a
-//! texture to cross-fade a snapshot of it: every view reads the theme's
-//! tokens as it renders. Tcode builds the theme itself, so each frame of a
-//! glide installs a palette whose colours are mixed between the two modes'
-//! and draws the window again. What is not a colour — the mode, fonts,
-//! radii, the syntax palette — is the new mode's from the first frame.
-
 use std::time::Duration;
 
 #[cfg(not(target_family = "wasm"))]

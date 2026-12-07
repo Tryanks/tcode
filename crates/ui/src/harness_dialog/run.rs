@@ -197,8 +197,6 @@ impl HarnessDialog {
         ))
     }
 
-    /// The servers the harness's own configuration lists, read-only: Tcode
-    /// shows them and leaves them to the harness.
     pub(super) fn render_native_mcp(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let rows = match self.native_mcp.as_ref()? {
             Ok(servers) if servers.is_empty() => vec![self.row(

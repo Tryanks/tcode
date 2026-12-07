@@ -1,20 +1,7 @@
-//! Restart-continuity marker for macOS permission grants that need a relaunch.
-//!
-//! macOS applies some TCC grants (notably Screen Recording) only after the app
-//! restarts, and may quit tcode from its own "Quit & Reopen" dialog. Before any
-//! Screen Recording permission flow, the app drops a small `relaunch.json`
-//! marker into the data dir recording which Settings page to reopen and which
-//! session was active. A denied flow clears the marker when the app becomes
-//! active again. On the next launch any remaining marker is *taken* (read +
-//! deleted) so the app can reopen the session, reopen Settings on the recorded
-//! page, and recheck.
-
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// A pending restart's continuity state. Written before a grant/relaunch and
-/// consumed exactly once at the next startup.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelaunchMarker {
     pub reopen_settings: String,
@@ -26,12 +13,6 @@ fn marker_path(data_dir: &Path) -> PathBuf {
     data_dir.join("relaunch.json")
 }
 
-/// Start a fresh tcode with `args` and return; the caller quits afterwards.
-///
-/// This is the arg-carrying sibling of `computer_use_mcp::permissions::
-/// relaunch_app`, which needs LaunchServices to preserve the `.app` bundle's
-/// TCC identity. Remote mode switching needs to pass `--connect <host_id>`
-/// instead, so it goes through `open -n --args` (macOS) or the bare executable.
 pub fn spawn_with_args(args: &[String]) -> std::io::Result<()> {
     let exe = std::env::current_exe()?;
     let bundle = exe
@@ -71,9 +52,6 @@ pub fn pending(data_dir: &Path) -> bool {
     marker_path(data_dir).is_file()
 }
 
-/// Read the marker and delete it (consume-once). Returns `None` when absent or
-/// unparsable; the file is removed either way so a corrupt marker can't wedge
-/// every future launch into a relaunch loop.
 pub fn take(data_dir: &Path) -> Option<RelaunchMarker> {
     let path = marker_path(data_dir);
     let bytes = std::fs::read(&path).ok()?;

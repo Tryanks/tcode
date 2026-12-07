@@ -1,7 +1,3 @@
-//! A user interface as an outline: each element's role and name, indented
-//! under its parent, its reference set off faintly — folded to a count of
-//! its elements until asked for.
-
 use crate::scroll::AutoscrollTarget as _;
 use gpui::{
     AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
@@ -90,8 +86,6 @@ fn quoted(text: &str) -> Option<(String, &str)> {
     None
 }
 
-/// The harness's notes after an observation, whose candidate lines
-/// (`- @e1 window "…"`) are shaped like a diff's removals but list targets.
 const NOTES_OPEN: &str = "<computer_use_harness>";
 const NOTES_CLOSE: &str = "</computer_use_harness>";
 

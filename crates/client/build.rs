@@ -16,8 +16,6 @@ fn main() {
     }
 }
 
-/// SpeechAnalyzer has no Objective-C interface, so macOS dictation is Swift
-/// linked in as a static library.
 fn build_mac_dictation() {
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
@@ -66,7 +64,6 @@ fn xcrun(args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_string()
 }
 
-// Runs only for macOS targets, where no console window can flash.
 #[allow(clippy::disallowed_methods)]
 fn xcrun_command() -> Command {
     Command::new("xcrun")

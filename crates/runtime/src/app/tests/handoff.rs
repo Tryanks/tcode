@@ -61,12 +61,6 @@ fn profile_switch_within_one_provider_requires_a_relay() {
     assert!(status.relay_confirmation.is_none());
 }
 
-/// Switching provider while the only turn is still streaming keeps what it
-/// produced: the switch arms a relay instead of silently dropping the cursor,
-/// and confirming it closes the abandoned turn so the handoff opens a new one.
-/// A scheduled message that comes due meanwhile waits for the confirmation and
-/// follows the message that carries the handoff, which goes out as the
-/// timeline discloses it and alone carries the conversation.
 #[test]
 fn provider_switch_mid_turn_relays_the_partial_answer() {
     let cx = &mut TestAppContext::default();
@@ -128,7 +122,6 @@ fn provider_switch_mid_turn_relays_the_partial_answer() {
     );
     assert_eq!(queued(cx), ["check the logs"]);
 
-    // Claude Code takes the seconds a harness takes to start.
     providers.hold();
     state
         .command(
@@ -166,7 +159,6 @@ fn provider_switch_mid_turn_relays_the_partial_answer() {
     assert_eq!(claude.provider, ProviderKind::ClaudeCode);
     let (delivery_id, handoff) = claude.next_turn(cx);
     assert_eq!(handoff, prompt);
-    // Only the first message carries the conversation.
     claude.play([
         AgentEvent::TurnAccepted { delivery_id },
         AgentEvent::TurnStarted {
@@ -177,10 +169,6 @@ fn provider_switch_mid_turn_relays_the_partial_answer() {
     assert_eq!(claude.next_turn(cx).1, "check the logs");
 }
 
-/// A fork through a turn that ran before a handoff is a fork of the session
-/// that ran it, on the backend that holds it: Codex forks its own session at
-/// the restore point of the prompt that followed, or all of it through its
-/// last turn, and no handoff is made.
 #[test]
 fn a_fork_through_a_turn_before_a_handoff_is_of_the_session_that_ran_it() {
     let cx = &mut TestAppContext::default();
@@ -221,9 +209,6 @@ fn a_fork_through_a_turn_before_a_handoff_is_of_the_session_that_ran_it() {
     }
 }
 
-/// A rewind to a message that ran before a handoff takes the thread back to
-/// the backend that ran it, where its harness makes the rewind in its own
-/// session. A rewind that harness refuses leaves the thread where it was.
 #[test]
 fn a_rewind_to_a_message_before_a_handoff_is_made_by_the_harness_that_ran_it() {
     let cx = &mut TestAppContext::default();
@@ -257,7 +242,6 @@ fn a_rewind_to_a_message_before_a_handoff_is_made_by_the_harness_that_ran_it() {
         backend(cx),
         (ProviderKind::ClaudeCode, Some("claude-opus-5-5".into()))
     );
-    // The thread goes on in the session Claude Code holds.
     state.send(cx, HANDED, "fourth");
     let claude = providers.started(cx, 3);
     assert_eq!(claude.provider, ProviderKind::ClaudeCode);
@@ -452,8 +436,6 @@ fn moved_thread_continues_in_the_new_project_with_a_handoff() {
     cx.run_until_parked();
     drop(state);
 
-    // A host restarted after the move keeps the thread where it went, with its transcript.
-    // It is another process, which nothing the stopped host left running reaches.
     let cx = &mut TestAppContext::default();
     let state = cx.new_entity({
         let mut state = TestClientState::new((*test_store).clone());
@@ -516,9 +498,6 @@ fn moved_thread_continues_in_the_new_project_with_a_handoff() {
     assert_eq!(relay, (Some(text.clone()), Some(quick.clone())));
 }
 
-/// A moved thread's first message hands the provider the conversation in the host's
-/// log whichever comes first, the provider up or the log read: the message waits for
-/// the read, and the thread forgets where it moved from only once the handoff went out.
 #[test]
 fn a_moved_threads_handoff_waits_for_its_log() {
     let test_store = TestStore::new("tcode-handoff-waits-for-log");
@@ -601,11 +580,6 @@ fn a_moved_threads_handoff_waits_for_its_log() {
     cx.run_until_seen(|view| view.session("thread").unwrap().moved_from.is_none());
 }
 
-/// A thread on a harness whose native session goes along to another directory keeps that
-/// session through a move: moved while its provider is down, the provider resumes it in the
-/// new directory; moved while its provider runs, that provider is sent there before the next
-/// turn. When the harness moves its session itself, the thread follows it there. No turn is
-/// a handoff, and the thread shows each move once.
 #[test]
 fn a_moved_thread_keeps_a_native_session_that_can_move() {
     let test_store = TestStore::new("tcode-native-move");
@@ -870,12 +844,6 @@ fn a_subagents_claude_worktree_belongs_to_the_thread_and_goes_with_it() {
     cx.run_until(|_| !worktree.exists());
 }
 
-/// Switching a Claude Code thread to another account takes its native session along: the
-/// turn running when the switch is made finishes under the old account, and the next one
-/// restarts the provider under the new account, which resumes the same session from a copy
-/// in its own home, with no relay and nothing asked. Only that session is copied. Switching
-/// back carries the newer copy home again. A backend that is not an account still asks for
-/// the relay.
 #[test]
 fn switching_accounts_carries_the_native_session() {
     let cx = &mut TestAppContext::default();
@@ -894,8 +862,6 @@ fn switching_accounts_carries_the_native_session() {
     );
     switch.select(cx, 13, Some("work")).unwrap();
     switch.run_turn(cx, &events, delivery_id, "Notes drafted.");
-    // The usage read after that turn is the new account's, which the process still
-    // running the old one cannot answer.
     assert!(matches!(
         switch.launches.lock().unwrap()[0].1.try_recv(),
         Err(smol::channel::TryRecvError::Empty)
@@ -980,9 +946,6 @@ fn an_account_switch_relays_when_the_session_cannot_be_copied() {
     assert_eq!(switch.relays(), [Some(text)]);
 }
 
-/// When the new account's provider closes before it resumes the copied session, the next
-/// message starts a fresh session there and hands it the conversation, the failed turn
-/// included.
 #[test]
 fn an_account_switch_relays_when_the_copy_does_not_resume() {
     let cx = &mut TestAppContext::default();

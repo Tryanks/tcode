@@ -1,19 +1,8 @@
-//! In-process [Model Context Protocol] server exposing the preview browser to agents.
-//!
-//! Agent CLIs connect over loopback streamable HTTP with per-session bearer
-//! tokens. [`Broker`] passes each [`PreviewOp`] to the host, which routes it
-//! through serialized reverse RPC to a local or remote client owning a WebView.
-//! The client returns a [`PreviewReply`] over the same protocol.
-//!
-//! [Model Context Protocol]: https://modelcontextprotocol.io
-
 pub mod page;
 mod tools;
 
 pub use tools::{INSTRUCTIONS, tool_descriptions};
 
-/// Fixed preview canvas presets as `(id, portrait_width, portrait_height)` in
-/// CSS pixels.
 pub const PREVIEW_PRESETS: &[(&str, u32, u32)] = &[
     ("iphone-se", 375, 667),
     ("iphone-xr", 414, 896),
@@ -29,9 +18,6 @@ pub const PREVIEW_PRESETS: &[(&str, u32, u32)] = &[
 
 pub use tcode_protocol::{PreviewRequest as PreviewOp, PreviewResponse as PreviewReply};
 
-/// One in-flight automation request handed to the host: a [`PreviewOp`] plus a
-/// bounded channel for its reply. `Ok` = success payload,
-/// `Err` = human-readable failure (surfaced to the agent as a tool error).
 #[derive(Debug)]
 pub struct BrokerRequest {
     pub session_id: String,
@@ -39,21 +25,12 @@ pub struct BrokerRequest {
     pub reply: async_channel::Sender<Result<PreviewReply, String>>,
 }
 
-/// The server-side half of the broker: MCP tool handlers call [`Broker::invoke`]
-/// to run an op against the UI and await the reply. Cloneable so every tool
-/// call shares the one request channel.
 pub type Broker = mcp_host::Broker<BrokerRequest>;
 pub type TokenRegistry = mcp_host::TokenRegistry<tools::Service>;
 
-/// A running preview MCP server: the URL + per-session bearer-token issuer to
-/// register with agents, and the receiver the host pumps to route automation.
 pub struct PreviewMcpServer {
-    /// Streamable-HTTP endpoint, e.g. `http://127.0.0.1:53211/preview`.
     pub url: String,
-    /// Per-session bearer-token registry.
     pub tokens: TokenRegistry,
-    /// Automation requests for the host to route to a client WebView. Dropping
-    /// this single-consumer receiver makes [`Broker::invoke`] fail fast.
     pub requests: async_channel::Receiver<BrokerRequest>,
 }
 

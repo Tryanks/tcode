@@ -2,7 +2,6 @@ use super::super::*;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 use agent::{Goal, GoalStatus};
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);

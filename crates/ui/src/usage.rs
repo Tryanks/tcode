@@ -30,7 +30,6 @@ pub(crate) fn percent_label(pct: f32) -> String {
     format!("{}%", pct.clamp(0.0, 100.0).round() as u32)
 }
 
-/// Bar tint: primary until 75%, warning to 90%, danger beyond.
 pub(crate) fn bar_color(pct: f32, cx: &App) -> Hsla {
     let theme = cx.theme();
     if pct >= 90.0 {

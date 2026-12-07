@@ -1,7 +1,3 @@
-//! Cursor's dialect fed Cursor's messages as `tests/fixtures/cursor` holds
-//! them (see its `PROVENANCE.md`): the recorded signed-out answers, and shapes
-//! taken from the shipped JavaScript with contents made up.
-
 use std::path::PathBuf;
 
 use agent_client_protocol::v1::schema as acp;
@@ -45,9 +41,6 @@ fn options() -> SessionOptions {
     }
 }
 
-/// One live turn: each `session/update` of `session` routed as the ACP
-/// session routes it (one the schema reads to `session_update`, any other
-/// to `notification`), then the prompt answering `end_turn`.
 fn turn(
     cursor: &Cursor,
     state: &mut State,
@@ -113,7 +106,6 @@ fn turn_status(events: &[AgentEvent]) -> TurnStatus {
         .unwrap()
 }
 
-/// `cursor-agent` 2026.10.01-e373342 refusing `session/new` while signed out.
 #[test]
 fn a_signed_out_start_says_how_to_sign_in() {
     let refused: Value = serde_json::from_str(RECORDED.lines().nth(2).unwrap()).unwrap();
@@ -127,9 +119,6 @@ fn a_signed_out_start_says_how_to_sign_in() {
     );
 }
 
-/// `cursor-agent acp` runs Cursor's ACP server; `--force` runs its tools
-/// unasked, and the client `_meta` turns on the parameterized model picker
-/// and subagent sessions.
 #[test]
 fn a_session_launches_cursor_s_acp_server() {
     let opts = options();

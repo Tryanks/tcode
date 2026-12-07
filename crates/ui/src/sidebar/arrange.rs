@@ -1,18 +1,3 @@
-//! Pinning and arranging threads. Rows of the desktop threads view drag
-//! between the Pinned, Active and Settled sections and within Pinned, the one
-//! section arranged by hand: a thread dropped on Active takes the place its
-//! rank gives it ([`tcode_core::thread_sort::ThreadRank`]). The phone's
-//! Arrange threads page drags by handle; Move up / Move down write the pinned
-//! keys without a drag. Rows of the project view, and every row in member
-//! scope, are not arranged; on the desktop they still drag, onto the chat
-//! column's panes.
-//!
-//! gpui-base has no sortable-list primitive (its dock drag is specific to tab
-//! groups), so the drag composes GPUI's `on_drag`, `on_drag_move` and
-//! `on_drop`, and GPUI does not cancel a drag on Escape by itself. The payload
-//! is the dock's host-owned `AnyDrag`, the only kind its panes accept; the row
-//! it carries is a [`drag_ghost`].
-
 use super::*;
 use crate::motion::drag_ghost;
 use gpui::{DragMoveEvent, KeystrokeEvent, MouseButton, Pixels, WeakEntity, deferred};
@@ -21,7 +6,6 @@ use tcode_core::thread_sort::{active_rank, order_key_between, plan_reorder, thre
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
@@ -63,17 +47,11 @@ pub(super) struct ThreadDrag {
     _escape: Subscription,
 }
 
-/// Where a drop put a thread, which the list shows until the store lists it
-/// there: the host takes the move a round trip after the drop, and the
-/// store lists the thread where it was until then, which would send its
-/// row back there and on again.
 pub(super) struct Landing {
     pub(super) thread: ThreadKey,
     from: ThreadSection,
     scope: Option<ProjectKey>,
     gap: (ThreadSection, usize),
-    /// The store's thread list revision when the host took the move; the
-    /// first list after it is the host's word on where the thread is.
     taken: Option<u64>,
 }
 
@@ -135,8 +113,6 @@ impl ThreadDrag {
         }
     }
 
-    /// `host`'s sections as they would be after the drop, when the drag is
-    /// over a list showing `scope`.
     fn preview<'a>(
         &self,
         host: &HostKey,
@@ -269,8 +245,6 @@ impl SessionsSidebar {
             && self.window_state.read(cx).destination() != Destination::ArrangeThreads
     }
 
-    /// The project a list shows a thread under: the filter in the desktop's
-    /// flat list, every project otherwise.
     pub(super) fn list_scope(&self, cx: &App) -> Option<ProjectKey> {
         if self.window_state.read(cx).destination() == Destination::ArrangeThreads {
             self.arrange_scope.clone()
@@ -281,8 +255,6 @@ impl SessionsSidebar {
         }
     }
 
-    /// Every thread `host` lists, by section, in display order, and whether
-    /// each is inside `scope`.
     fn scoped_sections(
         &self,
         host: &HostKey,
@@ -317,8 +289,6 @@ impl SessionsSidebar {
         }
     }
 
-    /// The payload a row starts a drag with, or `None` while the row is
-    /// being renamed or its machine lets this device only view it.
     pub(super) fn dragged_thread(
         &self,
         meta: &SessionMeta,
@@ -498,7 +468,6 @@ impl SessionsSidebar {
         )
     }
 
-    /// Escape: the row returns to its place.
     fn cancel_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.drag.take().is_none() {
             return false;
@@ -508,9 +477,6 @@ impl SessionsSidebar {
         true
     }
 
-    /// A drag released outside every drop target ends without a drop; a
-    /// drop's landing ends once the store lists the thread where it landed,
-    /// or lists the threads again after the host took the move.
     pub(super) fn clear_finished_drag(&mut self, cx: &App) {
         if self.drag.is_some() && !cx.has_active_drag() {
             self.drag = None;
@@ -545,8 +511,6 @@ impl SessionsSidebar {
         }
     }
 
-    /// Track the pointer over `element`, the unanimated slot of `zone`, so a
-    /// row sliding through the pointer never moves the gap back.
     pub(super) fn drop_zone(
         &self,
         element: gpui::Div,
@@ -579,8 +543,6 @@ impl SessionsSidebar {
         else {
             return;
         };
-        // A row of another host, which the list interleaves by time: the
-        // thread lands among its own host's rows, after those drawn above.
         let among_own = match zone {
             DropZone::Row { thread, section }
                 if thread.host != dragged.host && *section != ThreadSection::Settled =>
@@ -649,8 +611,6 @@ impl SessionsSidebar {
         }
     }
 
-    /// A drag carried out of the list, toward the chat column's panes, puts
-    /// the row back where it began until it returns.
     pub(super) fn drag_left_list(
         &mut self,
         event: &DragMoveEvent<AnyDrag>,
@@ -731,11 +691,6 @@ impl SessionsSidebar {
         });
     }
 
-    /// Move a thread to `to`, pinning, unpinning or un-settling it on the
-    /// way: to `index` among the other rows of Pinned that `scope` shows, or
-    /// into Active, where its rank places it. Only the moved thread's key is
-    /// written unless its neighbours need fresh keys; rows outside `scope`
-    /// keep theirs. Returns whether it asked the host to move the thread.
     fn place_thread(
         &mut self,
         thread: &ThreadKey,
@@ -979,9 +934,6 @@ impl SessionsSidebar {
             .update(cx, |state, cx| state.go(Destination::ArrangeThreads, cx));
     }
 
-    /// While a drag is in progress, the label at the start of Pinned or
-    /// Active, overlaying the rows so they never move, or the target that
-    /// stands in for an empty section. Nothing at rest.
     pub(super) fn render_drag_boundary(
         &self,
         section: ThreadSection,
@@ -1061,10 +1013,6 @@ impl SessionsSidebar {
         let rule =
             gpui_base::animation::Lerp::lerp(&theme.border, &theme.primary.opacity(0.5), lit);
         let text = gpui_base::animation::Lerp::lerp(&theme.muted_foreground, &theme.primary, lit);
-        // Deferred so the label paints after the rows on both sides of the
-        // seam, centered on the seam rather than on a row's title line. The
-        // sidebar background is transparent, so the hairline stops at the pill
-        // instead of running under it.
         div()
             .relative()
             .w_full()
@@ -1410,7 +1358,6 @@ impl SessionsSidebar {
         .items_center()
         .justify_center()
         .cursor_grab()
-        // The handle alone starts a drag, so a press must not reach the row.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             Icon::new(IconName::GripVertical)
@@ -1429,8 +1376,6 @@ impl SessionsSidebar {
             meta.title.clone().into(),
             cx,
         )
-        // The 44pt grip must reach the page edge; `list_row`'s trailing inset
-        // would push it in.
         .pr(cx.theme().tokens.spacing.xs)
         .child(
             v_flex()

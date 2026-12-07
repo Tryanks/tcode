@@ -32,7 +32,6 @@ pub(crate) enum FileRead {
     Failed(Unread),
 }
 
-/// Why a page's file was not read.
 pub(crate) enum Unread {
     Host(String),
     TooLarge,

@@ -12,8 +12,6 @@ use super::nodes::{
 pub(crate) struct ParsedDocument {
     pub(crate) root: BlockNode,
     pub(crate) root_starts: Option<Vec<usize>>,
-    /// The source defines a link reference, which a link in any of its
-    /// blocks, before or after the definition, resolves against.
     pub(crate) defines_links: bool,
     pub(crate) fallback: bool,
 }
@@ -168,12 +166,6 @@ fn block_node(
     Some(block)
 }
 
-/// How the fence opening at byte `fence` of `source`, with `content_lines`
-/// lines of code, ends: whether its closing fence has arrived -- the line
-/// after its code, inside any quote markers and indentation, is a run of the
-/// fence's character at least as long as the opening one -- and whether its
-/// source stops inside its last line, which rushdown ends with a newline all
-/// the same. rushdown keeps the fence it matched to itself.
 fn fence_end(source: &str, fence: usize, content_lines: usize) -> (bool, bool) {
     let line_after = |from: usize| source[from..].find('\n').map(|ix| from + ix + 1);
     let Some(&fence_char) = source.as_bytes().get(fence) else {
@@ -499,8 +491,6 @@ fn descendant_text(arena: &Arena, parent: NodeRef, source: &str) -> String {
     result
 }
 
-/// A link's or image's destination as it was written: decoding its backslash escapes would
-/// take separators out of a Windows path (`C:\Users\me\.claude`).
 fn destination(value: &rushdown::text::Value, source: &str) -> String {
     value.str(source).into_owned()
 }
@@ -669,7 +659,6 @@ x&-y\\
         assert_eq!(paragraph("&#32;x\n&#9;y &amp; z").text(), " x\n\ty & z");
         assert_eq!(paragraph(r"\*not italic\*").text(), "*not italic*");
         assert_eq!(paragraph(r"\\").text(), r"\");
-        // `\` before a non-punctuation char is kept literally.
         assert_eq!(paragraph(r"\a").text(), r"\a");
         assert_eq!(paragraph(r"\&amp\;").text(), "&amp;");
         assert_eq!(paragraph(r"\*&#32;\*").text(), "* *");

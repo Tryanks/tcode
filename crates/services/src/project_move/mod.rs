@@ -55,8 +55,6 @@ pub enum CheckoutKind {
     Worktree { thread_id: String, name: String },
 }
 
-/// A name another machine gives for a file or directory here: one plain path
-/// component, never one that walks out of where it is put.
 pub fn safe_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 128
@@ -220,8 +218,6 @@ pub fn ignored_files(
         .collect()
 }
 
-/// The parts of a move already built in `out`, when every one of them is
-/// still what was recorded.
 pub fn built_parts(out: &Path) -> Option<Vec<MovePart>> {
     let parts: Vec<MovePart> = read_json(&out.join(PARTS_FILE)).ok()?;
     parts
@@ -450,8 +446,6 @@ pub fn stage_begin(
     Ok(held)
 }
 
-/// What move `move_id` staged, if it is staging here; what is staged and
-/// cannot be read is an error.
 pub fn staged(data_dir: &Path, move_id: &str) -> io::Result<Option<Staged>> {
     if !safe_name(move_id) {
         return Ok(None);
@@ -510,7 +504,6 @@ pub struct Arrival<'a> {
 
 pub struct Arrived {
     pub threads: Vec<SessionMeta>,
-    /// The staging that is left, and why it could not be removed.
     pub staging_left: Option<String>,
 }
 
@@ -569,13 +562,6 @@ impl Made {
     }
 }
 
-/// Make the project staged by `arrival.move_id` and all its threads at once:
-/// each part checked against its size and SHA-256, the code put at the
-/// root, each thread worktree made where this machine keeps that thread's,
-/// then one store transaction creating the project, every thread with its
-/// events and the move's record. Until that commits nothing is visible, and a
-/// failure takes back what was made on disk and keeps the staging. Answers
-/// the threads as they are here.
 pub fn arrive(store: &SessionStore, arrival: &Arrival<'_>) -> Result<Arrived, String> {
     let data_dir = store.root().clone();
     let dir = staging_dir(&data_dir, arrival.move_id);
@@ -770,12 +756,6 @@ fn place(
     Ok(metas)
 }
 
-/// A thread's meta as it arrives: in the new project, its paths where they
-/// are here, and its next turn starting a fresh session of its harness from
-/// the conversation so far, as a move to another directory does when the
-/// native session cannot go along — no native session travels. A path the
-/// move did not carry fails the arrival: [`uncarried_paths`] found it before
-/// the move began.
 fn arrived_meta(
     mut meta: SessionMeta,
     paths: &PathMap,

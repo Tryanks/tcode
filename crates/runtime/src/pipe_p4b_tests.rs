@@ -111,9 +111,6 @@ fn preview_client(link: &HostLink, name: &str, on_host: bool) -> tcode_protocol:
     client
 }
 
-/// [`fixture`], whose thread's turn runs on a provider the test plays, which
-/// the host gave its preview tools: the registration the provider calls them
-/// with.
 fn preview_fixture() -> (
     SpawnedHost,
     HostMux,
@@ -372,7 +369,6 @@ fn an_agent_preview_request_reaches_only_the_client_rendering_its_thread() {
             url: "http://localhost:5173".into()
         }
     );
-    // Subscribing now answers after anything the host sent the laptop before.
     watch_session(&laptop, &session_id);
     let seen = next(&laptop_events, |event| {
         matches!(
@@ -462,8 +458,6 @@ fn show_here_moves_rendering_and_the_page_with_it() {
         Some(desk_client.clone())
     );
 
-    // Showing the preview where another client renders it does not take
-    // it, and only the rendering client's pages are the thread's.
     show_here(&laptop, &session_id, &laptop_client, false);
     laptop
         .command_blocking(Command::ReportPreviewTabs {
@@ -513,7 +507,6 @@ fn show_here_moves_rendering_and_the_page_with_it() {
             "renderedOn": "Laptop",
         }))
     );
-    // The desk let go before the request went out: it never sees it.
     watch_session(&desk, &session_id);
     let seen = next(&desk_events, |event| {
         matches!(
@@ -525,8 +518,6 @@ fn show_here_moves_rendering_and_the_page_with_it() {
     desk.command_blocking(Command::ShutdownAllAndFlush).unwrap();
 }
 
-/// A phone that connects after the host's own window does not take an
-/// agent's preview: the window opens what the agent serves on its machine.
 #[test]
 fn an_agent_preview_nobody_renders_opens_in_the_host_window_before_a_later_device() {
     let (_host, mux, desk, session_id, preview) = preview_fixture();
@@ -540,7 +531,6 @@ fn an_agent_preview_nobody_renders_opens_in_the_host_window_before_a_later_devic
     let request_id = request_id(next(&desk_events, |event| {
         matches!(event, ServerEvent::PreviewRequest { .. })
     }));
-    // Subscribing now answers after anything the host sent the phone before.
     watch_session(&phone, &session_id);
     let seen = next(&phone_events, |event| {
         matches!(
@@ -658,9 +648,6 @@ fn runtime_read_budget_comes_from_the_attachment() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A host with a project but no session, plus the temp root the store owns.
-/// The root is deliberately distinct per test so a sentinel found by search
-/// can only have come from this host's own store.
 fn project_fixture() -> (SpawnedHost, HostMux, HostLink, PathBuf, String) {
     project_fixture_over(|_, _| {})
 }
@@ -685,7 +672,6 @@ fn project_fixture_over(
     (host, mux, link, root, project_id)
 }
 
-/// Write a minimal Claude Code transcript and the thread record pointing at it.
 fn claude_thread(dir: &Path, id: &str, text: &str) -> ExternalThread {
     let file = dir.join(format!("{id}.jsonl"));
     std::fs::create_dir_all(dir).unwrap();
@@ -731,10 +717,6 @@ fn import_status(event: &ServerEvent) -> Option<&ExternalImportStatus> {
     }
 }
 
-/// An import that runs refuses another for its project; one that finished
-/// does not (import_status_survives_clients_and_gates_new_runs_by_lifecycle).
-/// The import runs while it reads a transcript that is still being written:
-/// a FIFO, which its reader waits on until the writer is done.
 #[cfg(unix)]
 #[test]
 fn a_running_import_refuses_another_for_its_project() {
@@ -804,7 +786,6 @@ fn import_status_survives_clients_and_gates_new_runs_by_lifecycle() {
         },
     })
     .unwrap();
-    // Before any run the retained status is explicitly absent.
     assert!(
         import_status(&next(&events, |event| matches!(
             event,
@@ -837,8 +818,6 @@ fn import_status_survives_clients_and_gates_new_runs_by_lifecycle() {
         }
     );
 
-    // A client that attaches only after that instantaneous completion still
-    // recovers the outcome, because the snapshot retains the latest run.
     let late = linked(&mux);
     let late_events = observed_events(&late);
     late.subscribe(Subscription {
@@ -862,7 +841,6 @@ fn import_status_survives_clients_and_gates_new_runs_by_lifecycle() {
         }
     );
 
-    // A finished run does not block the next one; only a live one does.
     assert_eq!(
         link.command_blocking(Command::StartExternalImport {
             project_id,
@@ -933,8 +911,6 @@ fn import_finalizes_the_index_before_finished_even_after_the_initiator_disconnec
         matches!(event, ServerEvent::ExternalImportStatusReplaced { .. })
     });
 
-    // The initiator is a raw mux connection so the test can genuinely drop it
-    // mid-run; completion must not depend on it still being attached.
     let initiator = mux.attach(
         tcode_protocol::Principal::Full,
         tcode_client::attachment::AttachmentPolicy::network(),
@@ -967,7 +943,6 @@ fn import_finalizes_the_index_before_finished_even_after_the_initiator_disconnec
     }
     drop(initiator);
 
-    // Scan in arrival order: the finalized index must precede `Finished`.
     let mut imported_ids = std::collections::HashSet::new();
     let mut profiles = std::collections::BTreeMap::new();
     loop {
@@ -1019,8 +994,6 @@ fn import_finalizes_the_index_before_finished_even_after_the_initiator_disconnec
         .unwrap();
 }
 
-/// A dev server the user started in a thread's directory: a process other
-/// than the host, listening on loopback until its stdin closes.
 #[test]
 #[ignore = "the dev server of a_remote_client_sees_the_dev_servers_the_host_machine_runs, which starts it"]
 fn dev_server_process() {
@@ -1095,7 +1068,6 @@ fn a_remote_client_sees_the_dev_servers_the_host_machine_runs() {
             port,
             pid: server.id(),
             process: name.unwrap().to_string_lossy().into_owned(),
-            // Windows tells no other process's working directory cheaply.
             cwd: (!cfg!(windows)).then(String::new),
         }
     );

@@ -36,9 +36,6 @@ use gpui::{
 };
 use gpui_base::ScrollbarHandle;
 
-/// A silence longer than this ends a gesture. Momentum arrives once a
-/// frame, and a precise stream with no phases (Linux, a browser) has no
-/// other end; gpui-base ends such a stream after the same pause.
 const GESTURE_GAP: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -82,9 +79,6 @@ fn is_wheel(event: &ScrollEvent) -> bool {
     matches!(event.delta, ScrollDelta::Lines(_))
 }
 
-/// Follows the window's scroll gestures. It must be the first element of the
-/// window to listen to scroll events, so that it hears each packet before any
-/// area acts on it; a window without it scrolls packet by packet.
 pub(crate) fn recorder() -> impl IntoElement {
     canvas(
         |_, _, _| {},
@@ -174,9 +168,6 @@ pub(crate) fn run_out(
     crate::edge_back::catch_fling(point(px(-1.), px(-1.)), window, cx);
 }
 
-/// Ends a fling that runs into the end of the page `handle` scrolls, under
-/// `hitbox`. Call it while painting, before the page: its listeners take
-/// each packet as it is captured.
 pub(super) fn end_flings_at_page_end<H: ScrollbarHandle + 'static>(
     hitbox: HitboxId,
     handle: H,

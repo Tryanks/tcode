@@ -19,12 +19,10 @@ use crate::widgets::switch::Switch;
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// The width of a text field beside its row's label; gpui-base has no form-field width token.
 pub const FIELD_WIDTH: f32 = 240.;
 
 pub const CONTENT_MAX_WIDTH: f32 = 768.;
@@ -53,9 +51,6 @@ pub(crate) fn content_column(
         .justify_center()
         .px(inset)
         .py(spacing.xl)
-        // Keep this width definite before capping it. Reversing these
-        // constraints makes nested multiline inputs resolve their percentage
-        // width to zero when the cap applies.
         .child(column.w(px(CONTENT_MAX_WIDTH)).max_w_full())
 }
 
@@ -77,12 +72,6 @@ pub fn settings_group(
         .child(crate::material::group(cx).children(rows))
 }
 
-/// Keyed rows of a [`crate::material::grouped`] card, each built by `build`
-/// and carrying the hairline above it, so a line comes, goes and moves with
-/// its row instead of appearing or vanishing between two that are moving
-/// ([`crate::motion::keyed`]). The first row's line sits under the card's
-/// top border, which clips it, so the row that becomes first slides its
-/// line out of sight as the one above it folds away.
 pub fn grouped_keyed<T: Clone + 'static, C: std::borrow::BorrowMut<App>>(
     id: impl Into<gpui::ElementId>,
     items: impl IntoIterator<Item = (SharedString, T)>,
@@ -125,11 +114,6 @@ pub fn external_link(id: impl Into<SharedString>, label: SharedString, url: Stri
         .on_click(move |_, _, cx| cx.open_url(&url))
 }
 
-/// Left description block (title + muted description). `reset` is the
-/// per-item "restore default" affordance and rides inline right after the
-/// title, so it reads as belonging to that setting rather than to the row's
-/// control on the far right. A row without a description is one whose title
-/// and control already say everything.
 pub fn row_labels(
     title: impl Into<SharedString>,
     description: Option<SharedString>,
@@ -138,9 +122,6 @@ pub fn row_labels(
     cx: &App,
 ) -> gpui::Div {
     v_flex()
-        // A stacked row aligns its parts to the start, which would size these
-        // labels to their content, and a GPUI text's minimum is its unwrapped
-        // line: only a definite width makes a long title wrap.
         .w_full()
         .flex_1()
         .min_w_0()
@@ -155,10 +136,6 @@ pub fn row_labels(
         .children(description.map(|desc| div().text_secondary(compact, cx).child(desc)))
 }
 
-/// The per-item "restore default" button: icon-only, ghost, and shown only
-/// while `overridden` — a row showing its factory value has nothing to
-/// restore, so the affordance would just be noise. It fades in when a value
-/// is changed and out when it is restored.
 pub fn reset_action(
     id: impl Into<gpui::ElementId>,
     overridden: bool,
@@ -201,8 +178,6 @@ impl RenderOnce for ResetAction {
                     .tooltip(label.clone())
                     .aria_label(label)
                     .on_click(move |event, window, cx| {
-                        // Toggle rows are clickable as a whole; a click that
-                        // lands on this button must not also flip the switch.
                         cx.stop_propagation();
                         on_reset(event, window, cx);
                     }),
@@ -219,11 +194,6 @@ pub fn row_frame(compact: bool, cx: &App) -> gpui::Div {
     }
 }
 
-/// A [`row_frame`] that moves rather than jumps when the window turns compact
-/// or wide: its parts glide from where the other layout drew them and its
-/// height glides to the new one's. The clocks are kept in the owner's
-/// [`Owned`] store, because the window draws a page under another parent
-/// when it turns, where element state would start over.
 pub(crate) struct FlipRow {
     reflow: Reflow,
     height: GlideState,
@@ -315,10 +285,6 @@ impl FlipRow {
         )
     }
 
-    /// A control as wide as the row under the labels, and as wide as itself
-    /// beside them, its width gliding between the two. Its own width is the
-    /// one it last had at rest beside the labels; until it has been drawn
-    /// there it takes either width at once.
     pub(crate) fn stretch(&self, control: impl IntoElement, cx: &App) -> gpui::Div {
         let frame = self.glide_field(
             control,
@@ -352,9 +318,6 @@ impl FlipRow {
             )
             .width;
         let state = self.field.clone();
-        // The field is laid out at its layout's own width, so what is beside
-        // it never makes room for a width it is only passing through, and
-        // is drawn at the gliding one; at rest the two are the same.
         let id = self.id.clone();
         let drawn = div()
             .debug_selector(move || format!("{id}-field"))
@@ -381,9 +344,6 @@ impl FlipRow {
     }
 }
 
-/// A settings row whose control is a switch. The whole row is the control:
-/// it owns click, focus, Space activation and the toggled state, and the
-/// switch inside it only draws that state.
 type ToggleHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
@@ -427,7 +387,6 @@ impl ToggleRow {
         self
     }
 
-    /// Why the switch did not take, under the title in the danger colour.
     pub fn error(mut self, error: Option<SharedString>) -> Self {
         self.error = error;
         self
@@ -463,9 +422,6 @@ impl RenderOnce for ToggleRow {
             accessory,
             on_toggle,
         } = self;
-        // The row is the tab stop, but the inline reset button is one too, so
-        // the row owns an explicit handle (`accessible_clickable`'s implicit one
-        // cannot be queried) and applies the tab order to it by hand.
         let focus = window
             .use_keyed_state(SharedString::from(format!("{id}-focus")), cx, |_, cx| {
                 cx.focus_handle().tab_stop(true).tab_index(0)
@@ -498,10 +454,6 @@ impl RenderOnce for ToggleRow {
         })
         .when(!disabled, |row| {
             row.cursor_pointer()
-                // Handle Space during capture so the native event cannot fall
-                // through to scrolling/text input before the row's synthesized
-                // click runs. Enter continues to use GPUI's standard
-                // focused-click behavior.
                 .capture_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
                     if !row_focus.is_focused(window) {
                         return;
@@ -671,8 +623,6 @@ pub(crate) fn select_menu<T: Clone + 'static>(
         })
 }
 
-/// Show `value` in a field that follows a saved setting, unless the field
-/// already shows it or is being typed in. Returns whether it was shown.
 pub(crate) fn follow_input(
     state: &gpui::Entity<InputState>,
     value: &str,

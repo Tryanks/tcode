@@ -1,8 +1,3 @@
-//! A thread's row in the threads view: its project and marks, its title, and
-//! what the thread does before its harness and the model it runs. The desktop
-//! list and the phone's draw it from one [`RowShows`] and one
-//! [`SessionsSidebar::row_lines`], so the two say the same.
-
 use super::*;
 
 pub(super) const DESKTOP_ROW_HEIGHT: f32 = 74.;
@@ -11,7 +6,6 @@ const DESKTOP_ROW_RADIUS: f32 = 12.;
 pub(super) const PHONE_ROW_HEIGHT: f32 = 84.;
 pub(super) const PHONE_ROW_INSET: f32 = 20.;
 const PINNED_FILL: f32 = 0.05;
-/// Between a row's status and the harness's glyph after it.
 const STATUS_GAP: gpui::Pixels = px(8.);
 const SETTLED_ARTWORK: f32 = 0.5;
 
@@ -49,7 +43,6 @@ impl Scale {
     }
 }
 
-/// What a row's third line says its thread does, before the model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StatusKind {
     Approval,
@@ -89,7 +82,6 @@ impl StatusKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RowStatus {
     pub(super) kind: StatusKind,
-    /// Who waits on the user, after the verb.
     pub(super) name: Option<SharedString>,
 }
 
@@ -160,7 +152,6 @@ impl RowStatus {
         self.kind.color(cx)
     }
 
-    /// Only background work keeps the thread going.
     pub(super) fn breathes(&self) -> bool {
         self.kind == StatusKind::Background
     }
@@ -201,7 +192,6 @@ pub(super) struct RowShows {
     pub(super) project: Option<SharedString>,
     pub(super) host: Option<SharedString>,
     pub(super) harness: (agent::ProviderKind, gpui::Hsla),
-    /// What its thread does, unless it is at rest.
     pub(super) status: Option<RowStatus>,
     pub(super) model: SharedString,
 }
@@ -237,8 +227,6 @@ impl RowShows {
         }
     }
 
-    /// What the row's accessible label says after the thread's title: its
-    /// project, what it does, its model, and that it is pinned.
     pub(super) fn details(&self) -> Vec<String> {
         let mut details: Vec<String> = self.project.iter().map(|p| p.to_string()).collect();
         details.extend(self.status.as_ref().map(RowStatus::spoken));
@@ -290,9 +278,6 @@ fn sized_text<E: gpui::Styled>(el: E, (size, line): (gpui::Pixels, gpui::Pixels)
 }
 
 impl SessionsSidebar {
-    /// The three lines of `state`'s row as `shows` has them, `time` at the
-    /// first line's end. On the desktop its marks offer what they mark on
-    /// hover; on the phone they are only shown.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn row_lines(
         &self,
@@ -372,7 +357,6 @@ impl SessionsSidebar {
                         move || format!("flat-host-{name}")
                     })
                     .min_w_0()
-                    // The host gives up its width before the project.
                     .flex_shrink(1000.)
                     .overflow_hidden()
                     .child(crate::widgets::fade_text(host))
@@ -500,7 +484,6 @@ impl SessionsSidebar {
         let who = folded_status(
             format!("row-who-{name}"),
             status.and_then(|status| Some((status.name.clone()?, status.color(cx)))),
-            // Who waits gives up its width before the model.
             div().min_w_0().flex_shrink(1000.).overflow_hidden(),
             window,
             cx,

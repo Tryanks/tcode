@@ -8,8 +8,6 @@ pub(super) struct PendingMoved {
     thread: ThreadKey,
     position: Option<u64>,
     pane: Option<WeakEntity<ThreadPanel>>,
-    /// The thread is known to have gone there: it is waited for until the
-    /// machine lists it, rather than given up on as missing.
     moved: bool,
 }
 
@@ -118,8 +116,6 @@ impl AppShell {
         }
     }
 
-    /// A pane whose thread `store` closed because it went with its project:
-    /// the pane follows it, or says where it went.
     pub(super) fn pane_thread_moved(
         &mut self,
         pane: &Entity<ThreadPanel>,
@@ -141,9 +137,6 @@ impl AppShell {
         );
     }
 
-    /// A pane whose draft `store` closed because its project went to
-    /// `machine`: no thread went with it, so the pane says where the project
-    /// is, with the way to that machine.
     pub(super) fn pane_draft_moved(
         &mut self,
         pane: &Entity<ThreadPanel>,

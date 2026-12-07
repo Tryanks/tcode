@@ -6,15 +6,9 @@ use serde_json::Value;
 
 use super::ReplyTx;
 
-/// One failed navigation, as the platform described it. A failed navigation
-/// is invisible to the page: WebKit, WebKitGTK and WebView2 keep the previous
-/// document, so only the engine can tell an untrusted certificate from a
-/// slow dev server.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LoadError {
     pub(crate) url: String,
-    /// `NSURLErrorDomain -1202` on macOS, `CertificateIsInvalid` on Windows,
-    /// `g-io-error-quark ConnectionRefused` on Linux.
     pub(crate) code: String,
     pub(crate) message: String,
 }
@@ -28,7 +22,6 @@ impl LoadError {
         })
     }
 
-    /// The one-line form used where a tool can only answer with an error.
     pub(crate) fn describe(&self) -> String {
         format!(
             "navigation to {} failed: {} ({})",
@@ -56,7 +49,6 @@ pub(crate) enum Event {
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Source {
     Engine,
-    /// The page agent's hooks, which miss what they cannot see.
     Script,
 }
 
@@ -119,11 +111,9 @@ struct Call {
     wait: Option<Wait>,
 }
 
-/// What the lifecycle does after a page's state changed.
 #[derive(Default)]
 #[must_use]
 pub(crate) struct Outcome {
-    /// Scripts for the agent's world, in order.
     pub(crate) scripts: Vec<String>,
     pub(crate) evaluations: Vec<(String, ReplyTx)>,
     pub(crate) user_acted: bool,
@@ -194,7 +184,6 @@ impl PageEvents {
         self.navigating
     }
 
-    /// Tcode loads a URL: until the next document is ready, calls wait.
     pub(crate) fn navigate(&mut self, now: Instant) -> Outcome {
         self.handle(Event::Started, now)
     }
@@ -290,8 +279,6 @@ impl PageEvents {
         }
     }
 
-    /// A new document's agent is ready: calls the old one never answered
-    /// fail, and waits move to the new one.
     fn replaced(&mut self, doc: &str) {
         let stale: Vec<u64> = self
             .calls
@@ -374,8 +361,6 @@ impl PageEvents {
         }
     }
 
-    /// Why a call has no document to run in: the navigation's own error
-    /// when the last load failed, `otherwise` when none did.
     fn no_document(&self, otherwise: &str) -> String {
         self.load_error
             .as_ref()
@@ -411,7 +396,6 @@ impl PageEvents {
         };
         let args = match &call.wait {
             Some(wait) if !wait.has_dom() => {
-                // Only the URL is awaited, which the page reports unasked.
                 call.sent_to = Some(doc);
                 return;
             }
@@ -470,7 +454,6 @@ impl PageEvents {
         self.register(method, args, answer, None, now)
     }
 
-    /// Wait until every condition holds or the deadline passes.
     pub(crate) fn wait(
         &mut self,
         conditions: WaitFor,
@@ -570,9 +553,6 @@ pub(crate) fn wait_timeout_message(pending: &[String]) -> String {
     )
 }
 
-/// Android's page events, as `PreviewHost` numbers them. Errors apply only
-/// to the main frame, and an error document's own finish must not clear the
-/// failure: Android also finishes the generated error document.
 #[cfg(any(target_os = "android", test))]
 pub(super) fn android_event(kind: i32, url: String, code: i32, message: String) -> Option<Event> {
     match kind {
@@ -600,8 +580,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// The moment the page's events happen at in these tests: an opaque
-    /// origin, which no test moves.
     fn at() -> Instant {
         static AT: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
         *AT.get_or_init(Instant::now)
@@ -638,8 +616,6 @@ mod tests {
         page
     }
 
-    /// A snapshot asked for right after a navigation reads the new
-    /// document, once its agent is ready, not the one being replaced.
     #[test]
     fn calls_during_a_navigation_go_to_the_next_document() {
         let mut page = page_on("http://localhost/a");
@@ -660,8 +636,6 @@ mod tests {
         assert_eq!(answered.try_recv().unwrap(), Ok(json!({"title": "B"})));
     }
 
-    /// A document replaced while a call was out fails the call instead of
-    /// leaving it to time out; a wait moves to the new document.
     #[test]
     fn a_new_document_fails_calls_and_rearms_waits() {
         let mut page = page_on("http://localhost/a");

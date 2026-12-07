@@ -19,7 +19,6 @@ pub enum CredentialError {
     NotSignedIn,
     CliFailed(String),
     HostMismatch,
-    /// The token Tcode saved could not be read.
     SavedUnreadable,
 }
 
@@ -38,7 +37,6 @@ pub struct Credential {
     pub(super) host: String,
     pub(super) token: String,
     pub(super) fingerprint: String,
-    /// The fingerprint the host's checks are recorded under.
     verification: String,
     pub(super) source: CredentialSource,
 }
@@ -63,7 +61,6 @@ impl Credential {
     }
 }
 
-/// Why gh gave no answer.
 enum GhFailure {
     Missing,
     Ran(crate::forge::CliFailure),
@@ -239,7 +236,6 @@ impl Credentials {
         }
     }
 
-    /// The variables the host's environment token is read from, in order.
     fn environment_keys(&self, host: &str) -> Option<[&'static str; 2]> {
         if host == "github.com" || host.ends_with(".ghe.com") {
             Some(["GH_TOKEN", "GITHUB_TOKEN"])
@@ -283,8 +279,6 @@ impl Credentials {
         if let Some(account) = account {
             args.extend(["--user", account]);
         }
-        // Without a token for the host gh fails like any other error, saying "no oauth token
-        // found for <host>" (gh 2.103, `pkg/cmd/auth/token/token.go`); that is no login.
         match self.run_gh(&args) {
             Ok(output) => nonempty(output).ok_or(CredentialError::NotSignedIn),
             Err(GhFailure::Ran(failure))
@@ -306,7 +300,6 @@ impl Credentials {
             args,
             None,
             &environment,
-            // Ambient tokens must not let gh bypass the explicit GH_HOST binding.
             &[
                 "GH_TOKEN",
                 "GITHUB_TOKEN",
@@ -318,7 +311,6 @@ impl Credentials {
         .map_err(GhFailure::Ran)
     }
 
-    /// Discovery is safe to replicate: login names and source only, never a token or fingerprint.
     pub fn discover(&self) -> BTreeMap<String, HostStatus> {
         let gh = self
             .run_gh(&["auth", "status", "--json", "hosts"])
@@ -344,7 +336,6 @@ impl Credentials {
         };
         let accounts = gh.unwrap_or_default();
         let configured = self.hosts.read().unwrap().clone();
-        // Whether only settings name the host.
         let mut hosts: BTreeMap<String, bool> =
             configured.keys().map(|host| (host.clone(), true)).collect();
         hosts.insert("github.com".into(), false);
@@ -471,10 +462,6 @@ fn nonempty(value: String) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// gh's variables name the token for each host: `GH_TOKEN` (then `GITHUB_TOKEN`) for
-    /// github.com and its data-residency hosts, `GH_ENTERPRISE_TOKEN` (then
-    /// `GITHUB_ENTERPRISE_TOKEN`) for the Enterprise Server `GH_HOST` names. A token saved in
-    /// Tcode goes before them, and a host turned off gets none.
     #[test]
     fn each_host_gets_the_token_that_is_for_it() {
         let root =

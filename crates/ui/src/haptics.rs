@@ -1,5 +1,3 @@
-/// The haptic a phone plays when a long press is recognized, before the
-/// finger lifts: the moment the press has done its work and can be released.
 pub(crate) fn long_press() {
     #[cfg(target_os = "ios")]
     gpui_ios::haptic_long_press();

@@ -10,8 +10,6 @@ pub const ORCHESTRATE_QUESTION_ID_PHRASE: &str = "question_id: ";
 pub const ORCHESTRATE_QUESTIONS_PHRASE: &str = "). Questions: ";
 
 pub const ORCHESTRATE_REPORT_LABEL: &str = "Result (reported via report_result):\n";
-/// Opens a callback body carrying a child's final message because it went
-/// quiet twice without calling `report_result`.
 pub const ORCHESTRATE_FALLBACK_LABEL: &str =
     "Final message (the child ended without report_result; this is a fallback, not its report):\n";
 
@@ -38,9 +36,6 @@ pub fn callback_header(child_id: &str, machine: Option<&str>, title: &str) -> St
     )
 }
 
-/// `thread {thread_id} ("{title}")`, which every `[control]` message opens with after its
-/// prefix: the title as a JSON string, so no title can pose as another message. The thread
-/// is named with its `machine` when it is on another machine of the group.
 pub fn control_header(thread_id: &str, machine: Option<&str>, title: &str) -> String {
     format!(
         "thread {} ({})",
@@ -102,13 +97,8 @@ pub fn control_thread(message: &str) -> Option<ControlThread<'_>> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostNotice {
-    /// Callbacks that raced into one wake-up turn arrive as one message, in
-    /// delivery order.
     Orchestrate(Vec<OrchestrateCallback>),
-    PullRequest {
-        number: u64,
-        notice: WatchNotice,
-    },
+    PullRequest { number: u64, notice: WatchNotice },
     ReportReminder,
     Control(Vec<String>),
 }
@@ -126,8 +116,6 @@ pub fn host_notice(text: &str) -> Option<HostNotice> {
     parse_callbacks(text).map(HostNotice::Orchestrate)
 }
 
-/// The runtime joins control messages that race into one wake with a blank line, and
-/// never merges them with orchestrate callbacks.
 fn parse_control(text: &str) -> Option<Vec<String>> {
     text.split("\n\n")
         .map(|message| {
@@ -151,8 +139,6 @@ pub struct OrchestrateCallback {
     pub machine: Option<String>,
     pub title: String,
     pub event: CallbackEvent,
-    /// For an ending, everything after the header line; for a request,
-    /// everything after the header.
     pub body: String,
 }
 
@@ -224,9 +210,6 @@ impl OrchestrateCallback {
     }
 }
 
-/// The runtime joins callbacks that race into one wake with a blank line; a
-/// blank line inside a report is not a boundary unless a callback header
-/// follows it.
 fn parse_callbacks(text: &str) -> Option<Vec<OrchestrateCallback>> {
     let separator = format!("\n\n{ORCHESTRATE_CALLBACK_PREFIX}");
     let mut callbacks = Vec::new();
@@ -265,7 +248,6 @@ fn parse_callback(text: &str) -> Option<OrchestrateCallback> {
         }
     }
     let (first_line, body) = after.split_once('\n').unwrap_or((after, ""));
-    // Titles may contain quotes, but the state word after the last `") ` never does.
     let close = first_line.rfind("\") ")?;
     let state = first_line[close + 3..]
         .split('.')
@@ -337,8 +319,6 @@ mod tests {
         assert_eq!(merged[1].body, "the provider closed");
     }
 
-    /// Requests carry JSON after the header, whose `") ` must not be read as
-    /// the end of the title.
     #[test]
     fn approvals_and_questions_are_requests_not_results() {
         let [approval] = &callbacks(

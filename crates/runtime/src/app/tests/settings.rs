@@ -55,7 +55,6 @@ fn reset_settings_clears_preferences_but_keeps_credentials_installs_and_unknown_
     let test_store = TestStore::new("tcode-reset-settings-scope-test");
     let state = cx.new_entity(TestClientState::new((*test_store).clone()));
 
-    // Preferences the reset must clear.
     let mut settings = Settings {
         theme_mode: ThemeMode::Dark,
         language: Some("zh-CN".into()),
@@ -152,9 +151,6 @@ fn reset_settings_clears_preferences_but_keeps_credentials_installs_and_unknown_
     });
 }
 
-/// A secrets.json this build cannot read at start: the host runs, clients
-/// are told the saved secrets could not be read rather than shown none,
-/// saving a secret says why it is refused, and the file is left as it is.
 #[test]
 fn unreadable_secrets_are_reported_and_never_written_over() {
     let test_store = TestStore::new("tcode-secrets-unreadable");
@@ -221,10 +217,6 @@ fn unreadable_secrets_are_reported_and_never_written_over() {
     );
 }
 
-/// A finished turn refreshes the account usage of the profile it ran on and
-/// of no other, and asks the thread's own running harness for it instead of
-/// starting another. Claude Code reports `max` for the Ultra plan too, so the
-/// plan is the one its account file names.
 #[test]
 fn a_turn_refreshes_only_its_profiles_usage_from_its_running_harness() {
     let cx = &mut TestAppContext::default();
@@ -277,9 +269,6 @@ fn a_turn_refreshes_only_its_profiles_usage_from_its_running_harness() {
     assert_eq!(providers.count(), 1, "no other harness is started for it");
 }
 
-/// Another Claude account starts from a copy of the user's own configuration,
-/// never the default account's sign-in, endpoint or history. A provider
-/// without account sign-in is refused.
 #[cfg(unix)]
 #[test]
 fn another_claude_account_inherits_configuration_but_not_the_account() {
@@ -318,7 +307,6 @@ fn another_claude_account_inherits_configuration_but_not_the_account() {
     std::os::unix::fs::symlink("..", default.join("skills/review/up")).unwrap();
     let mut host = TestClientState::new((*test_store).clone());
     let claude = host.settings.provider_mut(ProviderKind::ClaudeCode);
-    // The sign-in the new profile starts must not reach a `claude` on PATH.
     claude.binary_path = Some(test_store.root().join("no-claude"));
     claude.home_path = Some(default.clone());
     let cx = &mut TestAppContext::default();
@@ -402,12 +390,9 @@ fn another_claude_account_inherits_configuration_but_not_the_account() {
     }
 }
 
-/// Another Codex account gets its own `CODEX_HOME` with a copy of the user's
-/// configuration, never the default account's sign-in or sessions.
 #[test]
 fn another_codex_account_inherits_configuration_but_not_the_account() {
     let test_store = TestStore::new("tcode-codex-account-test");
-    // The sign-in the new profile starts must not reach a `codex` on PATH.
     let binary = test_store.root().join("no-codex");
     let default = test_store.root().join("codex-default");
     for (path, contents) in [
@@ -465,9 +450,6 @@ fn another_codex_account_inherits_configuration_but_not_the_account() {
     }
 }
 
-/// Each settings edit writes the one field it names: the harness's own
-/// fields on its built-in profile, where an account without its own follows
-/// them, and never the config directory an account's sign-in lives in.
 #[test]
 fn a_settings_edit_writes_the_field_it_names() {
     let test_store = TestStore::new("tcode-profile-patch-test");
@@ -712,10 +694,6 @@ fn marketplace_items_are_runtime_owned_views() {
     );
 }
 
-/// A settings file this build cannot read — one a newer build wrote, opened
-/// by an older install on the same machine — is never written over: the
-/// host runs on defaults, every change it refuses says why, and the file
-/// stays for the build that reads it.
 #[test]
 fn an_unreadable_settings_file_is_never_written_over() {
     let store = TestStore::new("tcode-unreadable-settings");
@@ -881,8 +859,6 @@ fn deleting_a_profile_takes_its_stars_with_it() {
     });
 }
 
-/// Verifying a token saves it only when the server takes it: one the host cannot ask the
-/// server about stays unsaved, and saving it anyway leaves it saved and unverified.
 #[test]
 fn a_token_the_server_cannot_be_asked_about_is_saved_only_when_saved_anyway() {
     let cx = &mut TestAppContext::default();

@@ -31,15 +31,10 @@ pub enum ThreadExportFormat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TurnDue {
-    /// This many seconds after the host takes the command in.
     AfterSecs(u64),
     AtUnixSecs(u64),
 }
 
-/// A backend mutation requested by a client.
-///
-/// Variants correspond to serializable `AppState` mutations used by the UI.
-/// UI-only consuming selectors are intentionally absent.
 #[allow(clippy::large_enum_variant)] // Wire DTOs preserve direct, typed payload fields.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
@@ -63,17 +58,11 @@ pub enum Command {
         request_id: u64,
         response: Result<crate::PreviewResponse, String>,
     },
-    /// Render `session_id`'s preview on the client subscribed to
-    /// [`crate::Topic::Preview`] as `client_id`. With `take_over`, the
-    /// rendering client, if any, lets its page go; without it, only a thread
-    /// that no attached client renders comes here.
     ShowPreviewHere {
         session_id: String,
         client_id: String,
         take_over: bool,
     },
-    /// The rendering client's pages of `session_id`, after they changed.
-    /// From any other client it changes nothing.
     ReportPreviewTabs {
         session_id: String,
         client_id: String,
@@ -85,20 +74,14 @@ pub enum Command {
     },
     ApplyPendingRelaunch,
     OpenLatestSession,
-    /// Shut down every live provider and PTY, then acknowledge only after the
-    /// FIFO store-write barrier has drained.
     ShutdownAllAndFlush,
     ReloadProvider,
     SetHostToken {
         host: String,
         token: Option<String>,
-        /// The account email a host that takes one authenticates the token with; with no
-        /// token, the one already saved with an email goes on with this one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         email: Option<String>,
     },
-    /// Asks the host whose `token` is and saves it only when the host takes it, answering
-    /// with [`CommandResponse::TokenCheck`].
     VerifyHostToken {
         host: String,
         token: String,
@@ -133,8 +116,6 @@ pub enum Command {
         paths: Vec<String>,
         viewed: bool,
     },
-    /// A write to a linked pull request, answered with [`CommandResponse::PullRequestAction`].
-    /// It is never retained for redelivery: a write resent after a lost answer could apply twice.
     RunPullRequestAction {
         session_id: String,
         key: tcode_core::pull_request::PullRequestKey,
@@ -167,11 +148,6 @@ pub enum Command {
         api_key: String,
         inherit_config: bool,
     },
-    /// Add a profile for another account of `provider`, in its own config
-    /// directory, and start its sign-in. Answers with the new profile's id.
-    /// `inherit_config` copies the user's settings, skills, commands and
-    /// agents from the built-in profile's config directory, never its
-    /// credentials.
     CreateAccountProfile {
         provider: ProviderKind,
         name: String,
@@ -194,12 +170,8 @@ pub enum Command {
         profile_id: String,
     },
     RefreshProviderStatus,
-    /// Re-fetch account usage / rate-limit windows for every usage-capable
-    /// provider profile (Codex, Claude Code).
     RefreshProviderUsage,
     CheckProviderVersions,
-    /// Measure the host's [`crate::Topic::DiskUsage`] again, unless a
-    /// measurement runs.
     MeasureDiskUsage,
     UpdateProviders {
         providers: Vec<ProviderKind>,
@@ -351,11 +323,6 @@ pub enum Command {
         project_id: String,
         png: Option<Vec<u8>>,
     },
-    /// Register a project rooted at `root`. The host reads the path by its own
-    /// rules — a leading `~` is its home and `..` folds — and validates it
-    /// against its own filesystem; a client never decides whether a host path
-    /// is absolute or exists. It answers `invalid_project_root` when the path is
-    /// not an absolute, existing directory there.
     CreateProject {
         root: PathBuf,
     },
@@ -364,22 +331,11 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent: Option<String>,
     },
-    /// Point a project at `root`, carrying every thread's working directory
-    /// under the old root along. With `move_files` the host moves the old
-    /// directory to `root` first, which must not exist yet; without it `root`
-    /// must already be a directory there. A project already at `root` absorbs
-    /// this one, threads included, and this one's id disappears. Refused with
-    /// `project_busy` while a thread of the project has a turn in flight.
     SetProjectRoot {
         project_id: String,
         root: PathBuf,
         move_files: bool,
     },
-    /// Start an import run. Progress, completion and the finalized index are
-    /// host-owned: subscribe to [`crate::Topic::ExternalImport`] before sending
-    /// this, and read the outcome from that replicated status. Returns
-    /// [`CommandResponse::ExternalImportStarted(false)`] for an unknown
-    /// project, and an `import_in_progress` error for a second concurrent run.
     StartExternalImport {
         project_id: String,
         threads: Vec<ExternalThread>,
@@ -459,18 +415,11 @@ pub enum Command {
     CancelTitleGeneration {
         session_id: String,
     },
-    /// Fork the whole thread, or what came before the message `at` names.
-    /// With `at`, holding everything through a finished turn.
     ForkThread {
         id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<ForkAt>,
     },
-    /// Move a thread into another project, continuing in `cwd` (the project root when
-    /// absent; a relative path is taken from the root, and the directory must lie inside
-    /// it). The next turn starts a fresh provider session there and hands it the
-    /// conversation so far. Refused for archived threads, drafts, native subagent mirrors,
-    /// threads with a dedicated worktree and busy threads.
     MoveSession {
         session_id: String,
         project_id: String,
@@ -496,9 +445,6 @@ pub enum Command {
     ResumeProjectMove {
         project_id: String,
     },
-    /// Stop a project's move before it is committed on the other machine.
-    /// With `force` the move ends here whatever the other machine did with
-    /// it, which may then hold the project too.
     CancelProjectMove {
         project_id: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -507,10 +453,6 @@ pub enum Command {
     MarkSessionUnread {
         session_id: String,
     },
-    /// The client has loaded the thread's conversation and shown it as of
-    /// the thread's `updated_at` value `through`. A subscription alone never
-    /// marks a thread read: it may arrive long after the user gave up on a
-    /// view that never loaded.
     MarkSessionRead {
         session_id: String,
         through: u64,
@@ -527,9 +469,6 @@ pub enum Command {
     RestoreDraft {
         session_id: String,
     },
-    /// What the composer of a thread never sent to holds. With text the host
-    /// keeps the draft and lists it in the index; without, it is the
-    /// project's new thread page again. A thread that was sent to ignores it.
     SetDraftText {
         session_id: String,
         text: String,
@@ -540,9 +479,6 @@ pub enum Command {
         text: String,
         attachment_paths: Vec<PathBuf>,
     },
-    /// Keep a user-authored turn in the session's in-memory queue until it is
-    /// due. Scheduled turns deliberately share the ordinary queue and are not
-    /// persisted as conversation events before delivery.
     ScheduleTurn {
         session_id: String,
         text: String,
@@ -567,7 +503,6 @@ pub enum Command {
         session_id: String,
         id: u64,
     },
-    /// Put queued message `id` just before `before`, or last when `None`.
     MoveQueued {
         session_id: String,
         id: u64,
@@ -583,25 +518,17 @@ pub enum Command {
     ForceTerminate {
         session_id: String,
     },
-    /// Stop one piece of the thread's background work, or all of it with no
-    /// `task_id`; only offered where the provider's `Caps::background` stops it.
     StopBackgroundTask {
         session_id: String,
         task_id: Option<String>,
     },
-    /// Move the thread's running call `item_id` into the background; only
-    /// offered where the provider's `Caps::background` can.
     MoveToBackground {
         session_id: String,
         item_id: String,
     },
-    /// Ask the provider to compact the session's context now; only offered
-    /// where the provider has a native operation (`Caps::manual_compaction`).
     CompactContext {
         session_id: String,
     },
-    /// Set, replace, pause or resume the harness's standing goal; only offered
-    /// where the provider has one (`Caps::goals`). `None` keeps the value.
     SetGoal {
         session_id: String,
         objective: Option<String>,
@@ -654,8 +581,6 @@ pub enum Command {
         acp_agent_id: Option<String>,
         model: String,
     },
-    /// Rewind the thread to before the prompt that opened absolute turn
-    /// `turn`, or before the steer `steer` in it, through its harness.
     RewindTurn {
         session_id: String,
         turn: usize,
@@ -667,9 +592,6 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         client_id: Option<String>,
     },
-    /// What [`Self::RewindTurn`] would restore, where the harness can tell
-    /// before restoring anything; answered with
-    /// [`CommandResponse::RewindPreview`].
     PreviewRewind {
         session_id: String,
         turn: usize,
@@ -679,8 +601,6 @@ pub enum Command {
         checkpoint_id: Option<String>,
         mode: RewindMode,
     },
-    /// Undo the thread's latest rewind while its harness keeps it undoable
-    /// (until the next message), or return to the branch it left.
     UndoRewind {
         session_id: String,
         checkpoint_id: String,
@@ -717,15 +637,11 @@ pub enum CommandResponse {
     },
     ExternalImportStarted(bool),
     ChildrenSettled(SettleChildrenResult),
-    /// `VerifyHostToken`: what the host answered; the token was saved only when accepted.
     TokenCheck(tcode_core::settings::TokenCheck),
     RewindPreview(agent::RewindPreviewResult),
-    /// `Interrupt` before the next turn reached the provider: the messages
-    /// that were waiting for it, taken out of the queue for the composer.
     Unsent(Vec<UnsentMessage>),
 }
 
-/// A message the user sent that Stop took back before the provider had it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnsentMessage {
     pub text: String,
@@ -827,7 +743,6 @@ impl Command {
         }
     }
 
-    /// Secret-bearing payloads may be retained in memory, never on disk.
     pub fn contains_secret(&self) -> bool {
         matches!(
             self,
@@ -839,17 +754,6 @@ impl Command {
         )
     }
 
-    /// Idempotent controls and reads do not need retained delivery, and a
-    /// pull request action must not have it. All other variants are retained
-    /// writes, including settings assignments: repeating an old assignment
-    /// after a newer one would undo user intent.
-    ///
-    /// Terminal input (keys, pastes, mouse and focus reports) and the drawer
-    /// height are a live stream, not retained: bytes typed for whatever the
-    /// terminal showed then are wrong to replay into it after a relaunch, and
-    /// a burst of them would evict pending messages from the bounded outbox.
-    /// A preview report is not retained either: losing the link releases
-    /// rendering, so the host would refuse it when replayed.
     pub fn requires_delivery_key(&self) -> bool {
         !matches!(
             self,

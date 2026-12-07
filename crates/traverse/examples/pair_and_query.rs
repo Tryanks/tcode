@@ -1,18 +1,3 @@
-//! Pair with a running machine from its invite link and exchange one
-//! `Query`/`QueryResult` over the main stream, or connect again to a
-//! machine paired earlier — after it restarted on another address, say —
-//! and show how it was found:
-//!
-//! ```sh
-//! cargo run -p tcode-headless -- serve --name test --data-dir /tmp/tcode-traverse-test
-//! cargo run -p tcode-traverse --example pair_and_query -- 'tcode://pair?v=3&...' [ip]
-//! cargo run -p tcode-traverse --example pair_and_query -- --connect
-//! ```
-//!
-//! The link names no address, so pairing takes the relay, lookups and the
-//! LAN browse, as a phone does. An `ip` after the link is dialed at the
-//! link's port as well, as the address a person types once nothing found
-//! the machine. `RUST_LOG=tcode_traverse=debug` shows the LAN lookup at work.
 use std::time::{Duration, Instant};
 
 use tcode_client::ConnectionState;

@@ -6,7 +6,6 @@ use tcode_core::session::PendingUserInput;
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
@@ -44,16 +43,6 @@ impl Composer {
         }
     }
 
-    /// One card for every question, whichever way it was delivered. A strip
-    /// names the question and stays one line tall; the answer area below it
-    /// collapses so the conversation behind it can be read while deciding,
-    /// and scrolls inside a fraction of the window so the composer never
-    /// leaves the screen however long the question runs. A blocking question
-    /// arrives open, because the agent is waiting; a non-blocking one arrives
-    /// closed and can be hidden, because the agent keeps working.
-    ///
-    /// Hiding the card folds it away as the pill that brings it back folds
-    /// in, and back.
     pub(in super::super) fn render_user_input_panel(
         &self,
         pending: &PendingUserInput,
@@ -384,9 +373,6 @@ impl Composer {
                 ),
             );
 
-        // A single-select click is its question's answer and moves on by
-        // itself. A multi-select click cannot say "I'm finished", so that
-        // question carries the button that does.
         let hint = if multi {
             Some(crate::tr!("userinput.multi_hint"))
         } else if !blocking {
@@ -413,28 +399,19 @@ impl Composer {
             )
             .motion(&self.motion)
             .w_full()
-            .content(
-                v_flex()
-                    .w_full()
-                    // A machine that lets this device only view it shows the
-                    // questions and takes no answer from it.
-                    .map(|content| {
-                        if self.view_only(cx) {
-                            content.child(event_card::section(cx).child(body)).child(
-                                event_card::section(cx)
-                                    .text_secondary(self.compact, cx)
-                                    .child(crate::composer::not_answerable(
-                                        &self.workspace_store,
-                                        cx,
-                                    )),
-                            )
-                        } else {
-                            content
-                                .child(event_card::section(cx).child(body).child(custom_answer))
-                                .children(footer)
-                        }
-                    }),
-            ),
+            .content(v_flex().w_full().map(|content| {
+                if self.view_only(cx) {
+                    content.child(event_card::section(cx).child(body)).child(
+                        event_card::section(cx)
+                            .text_secondary(self.compact, cx)
+                            .child(crate::composer::not_answerable(&self.workspace_store, cx)),
+                    )
+                } else {
+                    content
+                        .child(event_card::section(cx).child(body).child(custom_answer))
+                        .children(footer)
+                }
+            })),
         )
         .into_any_element()
     }
@@ -472,8 +449,6 @@ impl Composer {
             let question_for_click = question.clone();
             let questions_for_click = questions.to_vec();
             let request_for_click = request_id.clone();
-            // The mark fills and its dot comes in as the option is chosen, so
-            // the choice registers before the card moves on.
             let chosen = self.motion.transition(
                 self.motion_key(format_args!(
                     "ui-opt-{request_id}-{}-{opt_index}",
@@ -544,8 +519,6 @@ impl Composer {
                             h_flex()
                                 .gap_1p5()
                                 .items_center()
-                                // Digits select only while the agent is
-                                // blocked; the composer keeps them otherwise.
                                 .when(blocking, |row| {
                                     row.child(
                                         div()
@@ -600,12 +573,6 @@ impl Composer {
             .into_any_element()
     }
 
-    /// Number keys 1-9 pressed in the (empty) main composer input select the
-    /// matching option of the pending blocking question. Returns true when
-    /// consumed. Deliberately NOT wired to the panel itself: the only focusable
-    /// child there is the custom-answer textarea, where digits must stay
-    /// literal. While a non-blocking question is open the composer still
-    /// writes ordinary messages, so digits stay literal there too.
     pub(in super::super) fn handle_user_input_digit(
         &mut self,
         ev: &gpui::KeyDownEvent,
@@ -723,8 +690,6 @@ impl Composer {
             .update(cx, |state, cx| state.set_value(prefill, window, cx));
     }
 
-    /// Advance to the next unanswered question or submit a completed answer
-    /// set. The brief pause lets the selection mark register before moving on.
     pub(in super::super) fn ui_advance_or_submit(
         &mut self,
         questions: &[UserInputQuestion],
@@ -862,9 +827,6 @@ mod tests {
         }
     }
 
-    /// The strip's own buttons sit inside a clickable strip; a click on one
-    /// must act once, not also reach the strip underneath. A non-blocking
-    /// question arrives closed and can be hidden, with a way back.
     #[gpui::test]
     fn async_question_strip_controls(cx: &mut TestAppContext) {
         let mut click = question_card(
@@ -881,8 +843,6 @@ mod tests {
         assert_eq!(click("ui-reveal"), ((true, 0), true, true));
     }
 
-    /// A blocking question arrives open, folds away so the conversation can
-    /// be read while deciding, and cannot be hidden while the agent waits.
     #[gpui::test]
     fn blocking_question_collapses_but_stays(cx: &mut TestAppContext) {
         let mut click = question_card(
@@ -895,9 +855,6 @@ mod tests {
         assert_eq!(click("ui-next"), ((true, 1), true, false));
     }
 
-    /// Choosing options of a multi-select question never says the answer is
-    /// finished, so the question carries the button that does: among several
-    /// questions it leads to the next one still unanswered.
     #[gpui::test]
     fn multi_select_question_is_confirmed_onward(cx: &mut TestAppContext) {
         let mut click = question_card(

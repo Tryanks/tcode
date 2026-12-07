@@ -17,7 +17,6 @@ pub fn lead<'a>(
     by_id: impl Fn(&str) -> Option<&'a SessionMeta>,
 ) -> &'a SessionMeta {
     let mut lead = meta;
-    // A stored parent cycle ends at its depth rather than never.
     for _ in 0..64 {
         match lead.parent_session_id.as_deref().and_then(&by_id) {
             Some(parent) => lead = parent,
@@ -48,8 +47,6 @@ pub fn thread_section(meta: &SessionMeta) -> ThreadSection {
     }
 }
 
-/// How much an active thread wants its user, the most first: what the
-/// Active section orders by before time.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Attention {
     Waiting,
@@ -118,7 +115,6 @@ pub fn sort_threads(sessions: &mut [SessionMeta], standing: impl Fn(&SessionMeta
     sessions.sort_by_cached_key(|meta| (thread_rank(meta, standing(meta)), meta.id.clone()));
 }
 
-/// Threads split by section, each keeping the order it was given in.
 #[derive(Debug, Default)]
 pub struct ThreadSections<T> {
     pub pinned: Vec<T>,
@@ -162,10 +158,6 @@ pub fn partition_threads<'a>(
     sections
 }
 
-/// Several hosts' rows of one section as one list, each sequence already in
-/// its host's order: the head with the least `key` goes next, earlier
-/// sequences first on a tie. Hosts are never sorted against each other, so
-/// the order each host's user arranged by hand survives the merge.
 pub fn merge_hosts<T, K: Ord>(
     sequences: impl IntoIterator<Item = Vec<T>>,
     key: impl Fn(&T) -> K,
@@ -192,10 +184,6 @@ pub fn merge_hosts<T, K: Ord>(
     }
 }
 
-// Order keys are base-26 fractions in (0, 1) written with the digits a–z and
-// compared as plain strings, so a move writes one key to one thread and every
-// client converges on the same order. A trailing `a` would leave no key
-// immediately before it; generators never produce one.
 const DIGITS: &[u8; 26] = b"abcdefghijklmnopqrstuvwxyz";
 
 fn valid_order_key(key: &str) -> bool {
@@ -241,8 +229,6 @@ pub fn order_key_between(before: Option<&str>, after: Option<&str>) -> Option<St
     String::from_utf8(midpoint(a.as_bytes(), b.as_bytes())).ok()
 }
 
-/// `count` evenly spaced keys in ascending order, wide enough that a key
-/// still fits between any two of them.
 pub fn spread_order_keys(count: usize) -> Vec<String> {
     let base = DIGITS.len() as u64;
     let mut width = 2;
@@ -268,12 +254,6 @@ pub fn spread_order_keys(count: usize) -> Vec<String> {
         .collect()
 }
 
-/// The key writes that put a section in `ordered` (thread id and current
-/// key, after the move) once `moved` has moved. Between keyed neighbours this
-/// is one write to `moved`; next to a keyless neighbour, or between corrupt
-/// keys, every listed thread gets a fresh spread key. `hidden` holds the keys
-/// of the section's threads that are not listed: they are never written and
-/// never reused, so those threads keep their places.
 pub fn plan_reorder(
     ordered: &[(&str, Option<&str>)],
     hidden: &[&str],
@@ -322,10 +302,6 @@ mod tests {
         sessions.into_iter().map(|meta| meta.id.as_str()).collect()
     }
 
-    /// Active threads order by what they want of the user and then by their
-    /// last message or run, which a later change to the meta alone does not
-    /// move; a reopen counts as activity, and a pin given a key before the
-    /// first pinned one leads Pinned.
     #[test]
     fn active_threads_order_by_attention_then_activity() {
         let standing = |meta: &SessionMeta| {
@@ -381,8 +357,6 @@ mod tests {
         assert_eq!(ids(&sessions)[..2], ["recent", "pinned"]);
     }
 
-    /// Two hosts' Active threads, each in its host's order, merge by the
-    /// same rank; on a tie the first host's row leads.
     #[test]
     fn several_hosts_active_threads_merge_by_rank() {
         let standing = |meta: &SessionMeta| Standing {

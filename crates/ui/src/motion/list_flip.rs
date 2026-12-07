@@ -1,17 +1,3 @@
-//! Rows of a gpui `list` that glide to their new places when the list's rows
-//! are replaced: a reorder, a row moved to another section.
-//!
-//! A `list` lays out only the rows in view and places each one itself, so a
-//! row whose index changed is simply drawn at its new place; gpui-base has no
-//! layout animation. [`keyed`](super::keyed) glides rows in ordinary flow by
-//! measuring every row each frame, which a virtual list (whose rows outside
-//! the view are not laid out, and whose layer may replay rows it did not lay
-//! out again) cannot do. So [`ListFlip`] asks the list, just before its owner
-//! replaces the rows, where it draws each row in view, and hands that place to
-//! the row at its new index, which on the next layout is drawn from there and
-//! glides on [`flip_offset`] to where it now is. A row that comes into view
-//! with the change is drawn where it is.
-
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{AnyElement, App, Bounds, ElementId, IntoElement, ListState, Pixels, Point, Window, px};
@@ -20,15 +6,10 @@ use super::keyed::{flip_offset, prepaint_gliding};
 
 const FLIP: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Where the rows a list showed were drawn before its rows were replaced, by
-/// their index in the rows that replaced them; kept by the list's owner.
 #[derive(Clone, Default)]
 pub(crate) struct ListFlip(Rc<RefCell<HashMap<usize, Point<Pixels>>>>);
 
 impl ListFlip {
-    /// Notes where `list` draws each row in view, whose key `old` gives by
-    /// its index, before the owner replaces its rows with `new`: a row `new`
-    /// still has glides from there to its new place.
     pub(crate) fn replace<K: PartialEq>(
         &self,
         list: &ListState,
@@ -55,10 +36,6 @@ impl ListFlip {
         window.on_next_frame(move |_, _| flip.0.borrow_mut().clear());
     }
 
-    /// `child` as the list's row at `index`: on the frame after
-    /// [`Self::replace`] it is drawn, and takes the pointer, where the row
-    /// was, and glides to where it is laid out. `id` names the row, not its
-    /// index, so a row moved again mid-glide carries on from where it is.
     pub(crate) fn row(
         &self,
         index: usize,

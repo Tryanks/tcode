@@ -13,7 +13,6 @@ use gpui::{
 };
 use gpui_base::{h_flex, v_flex};
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub type ToastId = u64;

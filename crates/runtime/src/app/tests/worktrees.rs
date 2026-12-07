@@ -67,10 +67,6 @@ fn a_worktree_draft_starts_from_the_picked_base() {
     remove_git_worktree(&repo, &cwd).unwrap();
 }
 
-/// A thread may move into a worktree of its project's repository that lives outside the
-/// project's directory; a directory of no checkout of that repository is still refused. A
-/// project rooted in a subdirectory of its repository reaches only that subdirectory of
-/// each checkout.
 #[test]
 fn a_thread_moves_into_a_worktree_of_its_projects_repository() {
     let cx = &mut TestAppContext::default();

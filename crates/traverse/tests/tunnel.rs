@@ -109,8 +109,6 @@ fn attach(machine: &Machine) -> Device {
     }
 }
 
-/// The next message on `channel`, or `None` once it has closed. A message
-/// that never comes is ended by the test runner.
 fn next<T>(channel: &async_channel::Receiver<T>) -> Option<T> {
     channel.recv_blocking().ok()
 }
@@ -156,8 +154,6 @@ fn tunnel_carries_bytes_both_ways_and_preserves_half_close_in_each_direction() {
     let machine = Machine::start();
     let device = attach(&machine);
 
-    // Device finishes first: the service sees EOF after the request, then
-    // answers on its still-open write side.
     let service = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = service.local_addr().unwrap().port();
     let service = std::thread::spawn(move || {
@@ -302,9 +298,6 @@ fn a_connect_before_hello_is_refused_and_tunnels_per_connection_are_bounded() {
     assert_eq!(error.to_string(), "too many tunnels");
     drop(tunnels);
     drop(held.join().unwrap());
-    // The slots come back once the machine has seen those tunnels end, which
-    // no stream orders before the next open: until then it refuses that open
-    // as it does any over the bound, and the device asks again.
     let service = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = service.local_addr().unwrap().port();
     let accepted = std::thread::spawn(move || service.accept().map(drop));
@@ -319,7 +312,6 @@ fn a_connect_before_hello_is_refused_and_tunnels_per_connection_are_bounded() {
     drop(reopened);
 }
 
-/// A tunnel as the tokio streams russh speaks over.
 struct TokioTunnel(Tunnel);
 
 impl tokio::io::AsyncRead for TokioTunnel {
@@ -366,8 +358,6 @@ impl tokio::io::AsyncWrite for TokioTunnel {
     }
 }
 
-/// An SSH client that trusts the machine's key: the iroh connection
-/// already authenticated it.
 struct TrustingClient;
 
 impl russh::client::Handler for TrustingClient {

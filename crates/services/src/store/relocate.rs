@@ -1,19 +1,3 @@
-//! Moving the data dir an older build kept in the platform data directory
-//! (`~/Library/Application Support/tcode`, `~/.local/share/tcode`,
-//! `%APPDATA%\tcode`), or the one `LEGACY_TCODE_DATA_DIR` names, into the data
-//! dir, before anything else reads either.
-//!
-//! Every entry of the older directory is renamed into the data dir. Across
-//! filesystems an entry is instead copied into `tcode.relocating/` in the data
-//! dir and synced; the source is then retired into the older directory's
-//! `tcode.relocated/`, the copy renamed into place and the retired source
-//! deleted. `tcode.relocating/` marks the move as
-//! started and is removed last, after the emptied older directory.
-//!
-//! A start after an interruption publishes a staged copy whose source was
-//! retired (it was complete first), discards any other staged copy, deletes
-//! retired sources whose copy is in place, and moves what is left.
-
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -28,11 +12,7 @@ use crate::fs_tree::{copy_tree, remove_if_present, tree_size};
 const LEGACY_DATA_DIR_ENV: &str = "LEGACY_TCODE_DATA_DIR";
 const STAGING_DIR: &str = "tcode.relocating";
 const RETIRED_DIR: &str = "tcode.relocated";
-/// Not data: the older directory's lock and Finder's view settings are deleted
-/// with it rather than moved, so they never collide with the data dir's own.
 const LEFT_BEHIND: [&str; 2] = [LOCK_FILE, ".DS_Store"];
-/// What makes a directory a data dir rather than, say, `~/.tcode` holding only
-/// Orchestrate's `worktrees/`.
 const DATA_FILES: [&str; 7] = [
     DB_FILE,
     "tcode.db.migrating",
@@ -43,9 +23,6 @@ const DATA_FILES: [&str; 7] = [
     "device.json",
 ];
 
-/// The directory to move from: `LEGACY_TCODE_DATA_DIR`, else the platform
-/// data directory an older build used, unless the data dir was chosen
-/// explicitly (`TCODE_DATA_DIR` or `--data-dir`).
 pub(super) fn source(explicit_root: bool) -> Option<PathBuf> {
     match std::env::var_os(LEGACY_DATA_DIR_ENV).filter(|dir| !dir.is_empty()) {
         Some(dir) => Some(PathBuf::from(dir)),
@@ -54,9 +31,6 @@ pub(super) fn source(explicit_root: bool) -> Option<PathBuf> {
     }
 }
 
-/// Whether `previous` has to move into `root` before the store opens: a move
-/// was started, or `root` holds no data and `previous`, another directory,
-/// does.
 pub(super) fn needed(root: &Path, previous: Option<&Path>) -> io::Result<bool> {
     let Some(previous) = previous else {
         return Ok(false);
@@ -89,11 +63,6 @@ fn holds_data(dir: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
-/// Move `previous` into `root` if [`needed`], reporting
-/// [`MigrationPhase::Relocating`]. `cancel` is checked after every entry and
-/// every chunk copied; a cancelled move keeps what it moved, discards a
-/// partial copy and is continued by the next start. Called with the data dir's
-/// ownership lock held.
 pub(super) fn run(
     root: &Path,
     previous: Option<&Path>,
@@ -134,7 +103,6 @@ pub(super) fn run(
 fn relocate(root: &Path, previous: &Path, progress: &mut Progress) -> io::Result<()> {
     let staging = root.join(STAGING_DIR);
     if !previous.exists() {
-        // Interrupted after the older directory was removed.
         fs::remove_dir_all(&staging)?;
         return sync_dir(root);
     }
@@ -209,7 +177,6 @@ fn relocate(root: &Path, previous: &Path, progress: &mut Progress) -> io::Result
     }
     sync_dir(root)?;
 
-    // Windows keeps a deleted file's name until its last handle closes.
     drop(lock);
     for name in LEFT_BEHIND {
         remove_if_present(&previous.join(name))?;
@@ -239,8 +206,6 @@ fn relocate(root: &Path, previous: &Path, progress: &mut Progress) -> io::Result
     Ok(())
 }
 
-/// Hold the older directory's lock, which the build that used it takes while
-/// it runs. Kept until the lock file is deleted with the directory.
 fn lock(previous: &Path) -> io::Result<File> {
     let path = previous.join(LOCK_FILE);
     let file = fs::OpenOptions::new()

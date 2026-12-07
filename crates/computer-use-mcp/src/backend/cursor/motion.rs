@@ -5,11 +5,9 @@ use std::time::{Duration, Instant};
 
 pub(crate) type Point = (f64, f64);
 
-/// Effect played when the cursor reaches a waypoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Effect {
     Click,
-    /// Starts a drag: the cursor shrinks and trails ripples until `Release`.
     Press,
     Release,
 }
@@ -17,8 +15,6 @@ pub(crate) enum Effect {
 pub(crate) struct Waypoint {
     pub(crate) point: Point,
     pub(crate) effect: Option<Effect>,
-    /// Signalled when the cursor reaches the point; dropping it unsent (the
-    /// waypoint was discarded) releases the waiter as well.
     pub(crate) reached: Option<SyncSender<()>>,
 }
 
@@ -39,21 +35,13 @@ impl Waypoint {
     }
 }
 
-// Actions normally wait for the cursor, so a backlog only builds when they do
-// not. Beyond this the oldest waypoints are dropped so the cursor never trails
-// the agent by seconds.
 const MAX_QUEUED: usize = 6;
 const DWELL_AFTER_EFFECT: Duration = Duration::from_millis(120);
-// With Reduce Motion the cursor moves to a point at once and waits there about
-// as long as a glide would have taken, so the action is still seen coming.
 const REDUCED_MOTION_HOLD: Duration = Duration::from_millis(300);
 
-// Appearing is quick so the first action is seen where it lands; leaving is
-// slow enough to read as the agent letting go rather than the cursor breaking.
 const FADE_IN: Duration = Duration::from_millis(140);
 const FADE_OUT: Duration = Duration::from_millis(600);
 
-/// The cursor's opacity, eased in and out of view.
 pub(crate) struct Fade {
     progress: f64,
 }
@@ -162,8 +150,6 @@ impl Leg {
     }
 }
 
-/// Cursor path in the backend's global screen coordinates, advanced by the
-/// overlay's frame tick.
 pub(crate) struct Motion {
     resting: Option<Point>,
     active: Option<Leg>,
@@ -198,22 +184,14 @@ impl Motion {
         self.active.is_some() || !self.queued.is_empty()
     }
 
-    /// Whether a drag holds the button, from its press until its release.
     pub(crate) fn is_pressed(&self) -> bool {
         self.pressed
     }
 
-    /// Reduce Motion: later legs jump to their point instead of gliding.
     pub(crate) fn set_reduced(&mut self, reduced: bool) {
         self.reduced = reduced;
     }
 
-    /// Returns effects that happen immediately because the cursor had no
-    /// position yet and appears on its first waypoint.
-    ///
-    /// A leg that ends in an effect finishes before later waypoints start, so
-    /// each effect lands where its action happened; a plain glide is
-    /// redirected from wherever it currently is.
     pub(crate) fn push(&mut self, now: Instant, waypoints: Vec<Waypoint>) -> Vec<Effect> {
         let mut waypoints = waypoints.into_iter();
         let mut fired = Vec::new();
@@ -255,7 +233,6 @@ impl Motion {
         }
     }
 
-    /// Stops where the cursor is and forgets pending waypoints.
     pub(crate) fn halt(&mut self, now: Instant) {
         self.resting = self.position(now);
         self.active = None;
@@ -310,10 +287,6 @@ fn hold(from: Point, to: Point) -> Vec<Segment> {
     }]
 }
 
-/// Plans a hand-like path: a gently bowed, minimum-jerk stroke whose duration
-/// follows Fitts' law, sometimes preceded by a hesitation (a small backswing
-/// or a loop on the spot) and sometimes overshooting before settling. A drag
-/// is slower and steadier, with neither.
 fn plan(from: Point, to: Point, dragging: bool, rng: &mut Rng) -> Vec<Segment> {
     let (dx, dy) = (to.0 - from.0, to.1 - from.1);
     let distance = dx.hypot(dy);
@@ -397,8 +370,6 @@ fn plan(from: Point, to: Point, dragging: bool, rng: &mut Rng) -> Vec<Segment> {
     segments
 }
 
-/// SplitMix64: the path only needs to look varied, and a seed keeps tests
-/// deterministic.
 struct Rng(u64);
 
 impl Rng {

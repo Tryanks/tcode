@@ -188,8 +188,6 @@ fn kitty_key_bytes(key: &str, modifiers: Modifiers, mode: KeyboardModes) -> Opti
     if has_modifiers || associated_text.is_some() {
         sequence.push_str(&format!(";{modifier}"));
     }
-    // tcode currently receives presses only. Kitty's `:1` press suffix is
-    // optional, so REPORT_EVENT_TYPES does not change a press encoding.
     if let Some(text) = associated_text {
         sequence.push(';');
         let mut codepoints = text.chars().map(u32::from);
@@ -211,9 +209,6 @@ fn kitty_functional_key(key: &str) -> Option<(String, char)> {
     {
         return Some(((57_363 + number).to_string(), 'u'));
     }
-    // The names GPUI gives these keys: the DOM key value lowercased on the
-    // web, the xkb keysym name lowercased on Linux, and `menu` for the
-    // application key on Windows and Linux.
     let code = match key {
         "f3" => return Some(("13".to_string(), '~')),
         "scrolllock" | "scroll_lock" => 57_359,
@@ -282,10 +277,6 @@ fn kitty_all_key(key: &str, mode: KeyboardModes) -> Option<(String, char)> {
     if !mode.contains(KeyboardModes::REPORT_ALL_KEYS_AS_ESC) {
         return None;
     }
-    // Every platform reports Shift, Control, Alt, Command and Caps Lock as a
-    // modifier change, never as a key; these are the lock and modifier keys
-    // the web reports as keys. GPUI does not expose left/right key location,
-    // so they use kitty's left-side codes.
     let code = match key {
         "numlock" => 57_360,
         "super" => 57_444,
@@ -357,9 +348,6 @@ fn shifted_key(ch: char, shift: bool) -> (char, char) {
 }
 
 fn modify_other_keys_bytes(key: &str, modifiers: Modifiers, level: Option<u8>) -> Option<Vec<u8>> {
-    // Level 1's compatibility exception table is intentionally left to the
-    // legacy encoder. Level 2 has unambiguous semantics and covers the input
-    // values GPUI exposes without physical-key/location information.
     if level != Some(2)
         || !(modifiers.shift || modifiers.alt || modifiers.control || modifiers.platform)
     {
@@ -760,11 +748,9 @@ mod tests {
             ("a", plain, Mode::empty(), legacy, Some(2), None),
             ("a", ctrl, Mode::empty(), kitty, Some(2), Some("\x1b[97;5u")),
             ("ab", plain, Mode::empty(), kitty, None, None),
-            // GPUI's "back" is the browser Back key, not Backspace.
             ("back", plain, Mode::empty(), legacy, None, None),
             ("back", plain, Mode::empty(), kitty, None, None),
             ("back", ctrl, Mode::empty(), legacy, Some(2), None),
-            // Alt as Meta prefixes the key's character, never its name.
             ("space", alt, Mode::empty(), legacy, None, Some("\x1b ")),
             ("forward", alt, Mode::empty(), legacy, None, None),
             ("f21", alt, Mode::empty(), legacy, None, None),

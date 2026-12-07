@@ -1,6 +1,3 @@
-//! Codex provider: a small client for the newline-delimited JSON protocol used
-//! by `codex app-server`.
-
 use crate::JsonValueExt as _;
 use crate::{
     ApprovalPolicy, ApprovalReviewer, ForkPoint, LaterHistory, PermissionSandbox,
@@ -45,7 +42,6 @@ pub use developer_instructions::PREVIEW_BROWSER_INSTRUCTIONS;
 
 const INSTRUCTIONS_CONTEXT_KEY: &str = "tcode";
 
-/// The id of Codex's permission control ([`permission_control`]).
 const PERMISSIONS_OPTION_ID: &str = "permissions";
 
 const ELICITATION_URL_ACK_LABEL: &str = "I've opened the link";
@@ -121,8 +117,6 @@ fn current_permission_option(effective: &str, settings: &Value) -> SelectOption 
         .or_else(|| settings.get("sandbox"))
         .and_then(|sandbox| sandbox.get("type"))
         .and_then(Value::as_str);
-    // `v2/SandboxPolicy.ts`, `AskForApproval.ts` and `ApprovalsReviewer.ts`
-    // (codex 0.167.0); the reviewer is `user` when unset.
     let sandbox = match sandbox {
         Some("readOnly") => Some(PermissionSandbox::ReadOnly),
         Some("workspaceWrite") => Some(PermissionSandbox::WorkspaceWrite),
@@ -219,7 +213,6 @@ fn permission_descriptor(
     descriptor
 }
 
-/// Starts an app-server process and waits until its thread is ready.
 pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     crate::spawn_session(
         ProviderKind::Codex,
@@ -230,12 +223,6 @@ pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     .await
 }
 
-/// Spawn `codex app-server`, page through `model/list` (initial `{}`, then
-/// `{cursor}` until `nextCursor` is empty), read the account's rate limits
-/// when `read_usage`, and tear the process down. Every `codex app-server`
-/// fetches Codex's model catalog over the network as it starts (0.174.0),
-/// whatever it is then asked, so the one started for the models answers for
-/// the usage too.
 pub async fn list_models(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
@@ -260,8 +247,6 @@ pub async fn list_models(
     finish_one_shot(child, stdin, &mut stderr_tail, result).await
 }
 
-/// Read the account-wide rate limits from `codex app-server` and tear the
-/// process down after the single request completes.
 pub async fn read_rate_limits(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
@@ -327,10 +312,6 @@ async fn initialize(
     send_json(stdin, &json!({ "method": "initialized" }))
 }
 
-/// Codex's home: `CODEX_HOME` as the CLI launched with `launch_env` sees it,
-/// else `~/.codex`.
-// What a new account copies of another's home: never `auth.json`, the
-// sessions or the history, which belong to the account they were made in.
 const INHERITED_CONFIG: [&str; 4] = ["config.toml", "AGENTS.md", "prompts", "skills"];
 
 pub fn inherit_config(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -350,8 +331,6 @@ pub fn home_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
         })
 }
 
-/// The `model/list` entries the picker shows, each with the context windows
-/// Codex caches under the home `launch_env` gives it.
 fn map_models(entries: &[Value], launch_env: &LaunchEnv) -> Vec<ModelSpec> {
     let windows = home_dir(launch_env)
         .map(|home| model_windows::read(&home))
@@ -365,9 +344,6 @@ fn map_models(entries: &[Value], launch_env: &LaunchEnv) -> Vec<ModelSpec> {
         .collect()
 }
 
-/// Every `model/list` entry, page after page (initial `{}`, then `{cursor}`
-/// until `nextCursor` is empty); `include_hidden` adds the models hidden from
-/// the picker.
 async fn list_models_raw(
     stdin: &mut BufWriter<ChildStdin>,
     lines: &Receiver<ChildOutput>,
@@ -501,9 +477,6 @@ fn map_model(model: &Value, windows: Option<&model_windows::ModelWindows>) -> Op
     })
 }
 
-/// The `contextWindow` selector: the native window (default) and the largest
-/// one Codex accepts for `model_context_window`. Without cached windows the
-/// selector has no presets and the custom size stands alone.
 fn context_window_descriptor(windows: Option<&model_windows::ModelWindows>) -> OptionDescriptor {
     let preset = |tokens: u64| {
         let label = crate::context_window::format(tokens);
@@ -571,9 +544,6 @@ fn service_tiers(model: &Value) -> Vec<SelectOption> {
     Vec::new()
 }
 
-/// Which service tiers are Codex's fast mode, as ChatGPT.app (26.1103) tells
-/// them: the `priority` or `fast` id or a tier named Fast, and the
-/// `ultrafast` id or a tier named Ultrafast.
 fn tier_speed(id: &str, name: &str) -> Option<Speed> {
     let name = name.trim().to_ascii_lowercase();
     if matches!(id, "priority" | "fast") || name == "fast" {
@@ -585,8 +555,6 @@ fn tier_speed(id: &str, name: &str) -> Option<Speed> {
     }
 }
 
-/// Format model ids for display: `gpt…` → `GPT…`, capitalizing the letter
-/// after each hyphen.
 fn codex_display_name(raw: &str) -> String {
     let base = if raw.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("gpt")) {
         format!("GPT{}", &raw[3..])
@@ -658,10 +626,6 @@ impl ModelEfforts {
         efforts
     }
 
-    /// The effort a turn of `model` runs at, in ChatGPT.app's order: the one
-    /// chosen or configured when the model supports it, else the model's
-    /// default; for a model the list does not have, the chosen or configured
-    /// one, else the default model's default, and only then `medium`.
     fn resolve(&self, model: &str, chosen: Option<&str>) -> String {
         match self.models.get(model) {
             Some((supported, default)) => chosen
@@ -683,24 +647,16 @@ fn codex_service_tier(selections: &[OptionSelection]) -> Option<String> {
     selection_str(selections, "serviceTier")
 }
 
-/// Per-thread `config` overrides for `thread/start`, `thread/resume` and
-/// `thread/fork`: nothing is written to the user's `config.toml`. A selected
-/// context window becomes `model_context_window`, which Codex clamps to the
-/// model's largest window and compacts against.
 fn thread_config(selections: &[OptionSelection]) -> Option<Value> {
     let window = crate::context_window::selected(&[], selections)?;
     Some(json!({ "model_context_window": window }))
 }
 
-/// How soon after a turn ends the list is read, so a command ending with it
-/// is not listed.
 const BACKGROUND_TERMINAL_TURN_END_READ: std::time::Duration = std::time::Duration::from_secs(1);
 
 const BACKGROUND_TERMINAL_READ_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
 enum PendingRequest {
-    /// `thread/revert` for [`SessionCommand::Rewind`]; the checkpoint is the
-    /// native id of the turn reverted with everything after it.
     Revert {
         checkpoint_id: String,
     },
@@ -749,7 +705,6 @@ struct PendingElicitation {
 struct ElicitField {
     key: String,
     kind: ElicitFieldKind,
-    /// Listed in the schema's `required`.
     required: bool,
     values: HashMap<String, String>,
 }
@@ -777,12 +732,9 @@ struct Actor {
     model: String,
     default_model: String,
     effort: Option<String>,
-    /// The effort Codex's configuration sets, if any: the thread's
-    /// `reasoningEffort` as `thread/start`, `resume` or `fork` reported it.
     config_effort: Option<String>,
     model_efforts: ModelEfforts,
     service_tier: Option<String>,
-    /// What the thread started with that only a new thread changes.
     thread_config: Option<Value>,
     requested_permission: String,
     effective_permission: String,
@@ -791,14 +743,8 @@ struct Actor {
     pending_requests: HashMap<i64, PendingRequest>,
     approvals: HashMap<String, PendingApproval>,
     guardian_denials: HashMap<String, Value>,
-    /// Pending `item/tool/requestUserInput` requests: canonical request_id → the
-    /// server-to-client JSON-RPC id we must reply to.
     user_inputs: HashMap<String, Value>,
     elicitations: HashMap<String, PendingElicitation>,
-    /// Open `request_user_input_async` questions of the running turn, under
-    /// the request id of the latest asking message. The model keeps working;
-    /// answers go back as a `turn/steer` carrying Codex's reply envelope, and
-    /// the turn's end discards whatever is still unanswered.
     async_questions: Option<(String, Vec<UserInputQuestion>)>,
     items: HashMap<String, ThreadItem>,
     subagents: HashMap<String, CodexSubagent>,
@@ -807,9 +753,6 @@ struct Actor {
     stopped_commands: HashSet<String>,
     terminal_input: HashMap<String, String>,
     background_terminal_read: Option<std::time::Instant>,
-    /// Stable parent capsule for each provider-native child thread. Codex 0.150
-    /// gives completion activities a fresh item id, so the activity id cannot
-    /// be the lifecycle identity after spawn.
     subagent_parent_by_thread: HashMap<String, String>,
     seen_subagent_activities: HashSet<String>,
     usage_by_turn: HashMap<String, TokenUsage>,
@@ -817,21 +760,11 @@ struct Actor {
     retry: Option<crate::TurnRetry>,
     last_turn_options: Option<TurnOptions>,
     interrupted: bool,
-    /// Steers the server acknowledged but has not yet consumed, as
-    /// `(request_id, text)`. `turn/steer` only enqueues the input; the turn
-    /// loop drains it before its next model request and echoes it back as a
-    /// `userMessage` item, which is the real acceptance signal.
     pending_steers: Vec<(String, String)>,
-    /// The directory [`SessionCommand::MoveTo`] named, sent as `turn/start.cwd`
-    /// until Codex takes a turn there: the thread runs there from then on.
     moved_to: Option<PathBuf>,
     instructions: Option<String>,
-    /// A retry's `turn/start` with empty input is on its way: the turn it
-    /// starts has no prompt to rewind to.
     continuing: bool,
     continuations: HashSet<String>,
-    /// The `summary` of each `configWarning`. Codex says each again to the
-    /// thread as a `warning` with the same text (0.169.0), shown once.
     config_warnings: HashSet<String>,
 }
 
@@ -1179,8 +1112,6 @@ impl SessionActor for Actor {
                     let result = match elicitation_result(&pending.fields, &answers) {
                         Ok(result) => result,
                         Err(unusable) => {
-                            // Nothing is sent until the answers fit the schema: a decline
-                            // would tell the server the user refused.
                             for question in &mut pending.questions {
                                 question.prefill = answers
                                     .get(&question.id)
@@ -1241,9 +1172,6 @@ impl SessionActor for Actor {
                     .await;
                 Ok(())
             }
-            // `turn/start` carries the model and effort on every turn, and the
-            // service tier "for this turn and subsequent turns" (0.167.0); the
-            // context window is thread config, set only when the thread starts.
             SessionCommand::ApplySettings {
                 model,
                 option_selections,
@@ -1300,16 +1228,6 @@ impl SessionActor for Actor {
                 text,
                 attachments,
             } => {
-                // Native same-turn steering: `turn/steer` injects the message
-                // into the ALREADY-RUNNING turn (the model picks it up at its
-                // next input checkpoint) and resolves with the *same* turnId —
-                // no new turn is started, so there is no extra `turn/started`
-                // and our turn accounting stays intact.
-                //
-                // `expectedTurnId` is a required precondition: the app-server
-                // rejects the request when it does not match the active turn,
-                // which is exactly the race we want to lose loudly rather than
-                // silently start a second turn.
                 let Some(turn_id) = self.active_turn.clone() else {
                     self.events
                         .emit(AgentEvent::SteerRejected { request_id })
@@ -1439,9 +1357,6 @@ fn mcp_args(registrations: &[crate::McpRegistration]) -> Vec<String> {
         .collect()
 }
 
-/// Append the child's exit status and captured stderr to a process-death
-/// message, so the error shows the provider's own words instead of a bare
-/// "exited".
 fn describe_child_failure(
     base: String,
     status: Option<std::process::ExitStatus>,
@@ -1494,11 +1409,10 @@ fn spawn_server(
     for (key, value) in launch_env.pairs(ProviderKind::Codex) {
         cmd.env(key, value);
     }
-    if let Some(home) = &launch_env.home {
-        // Codex refuses to start against a CODEX_HOME that does not exist.
-        if let Err(err) = std::fs::create_dir_all(home) {
-            log::warn!("could not create CODEX_HOME {}: {err}", home.display());
-        }
+    if let Some(home) = &launch_env.home
+        && let Err(err) = std::fs::create_dir_all(home)
+    {
+        log::warn!("could not create CODEX_HOME {}: {err}", home.display());
     }
     crate::process::refuse_batch_line_breaks(cmd.get_program(), cmd.get_args())?;
     let mut child = ProcessTree::new(
@@ -1535,8 +1449,6 @@ fn spawn_server(
 
 struct OpenedThread {
     thread_id: String,
-    /// Why `thread/revert` refuses this thread, when it does: only paginated
-    /// threads that are written to disk can be reverted.
     unrevertable: Option<RewindFailureReason>,
     model: String,
     default_model: String,
@@ -1549,9 +1461,6 @@ struct OpenedThread {
     permission_descriptor: OptionDescriptor,
     effective_permission: String,
     warnings: Vec<String>,
-    /// What Codex wrote while the thread opened besides the answers awaited:
-    /// the configuration's warnings and deprecations, the thread's own
-    /// notifications. The actor reads them first.
     said: Vec<String>,
 }
 
@@ -1615,10 +1524,6 @@ async fn initialize_and_open_thread(
         || result.pointer("/thread/historyMode") != Some(&json!("paginated")))
     .then_some(RewindFailureReason::Unsupported);
 
-    // The thread is open either way: a failed listing is reported once the
-    // session has started. The app-server expands a `$name` mention in plain
-    // turn text itself; it has no request to list or run `~/.codex/prompts`
-    // files, so those are not offered.
     let mut warnings = Vec::new();
     let mut next_id = 3;
     let profiles = request_permission_profiles(&opts.cwd, stdin, lines, &mut next_id, &mut said)
@@ -1646,8 +1551,6 @@ async fn initialize_and_open_thread(
                 (ModelEfforts::default(), None)
             }
         };
-    // Without a chosen model Codex ran the configured one or its default; a
-    // chosen one hides which, and the list's default stands in.
     let default_model = match &opts.model {
         None => model.clone(),
         Some(_) => model_efforts
@@ -1732,9 +1635,6 @@ async fn request_permission_profiles(
     Ok(profiles)
 }
 
-/// Query `skills/list` for `cwd` and map the entries into `Skill`-kind
-/// [`ProviderCommand`]s. The response shape (verified against codex 0.144.1) is
-/// `{data: [{cwd, skills: [{name, description, interface:{…}}]}]}`.
 async fn request_codex_skills(
     cwd: &Path,
     stdin: &mut BufWriter<ChildStdin>,
@@ -1782,10 +1682,6 @@ fn parse_codex_skills(result: &Value) -> Vec<ProviderCommand> {
     out
 }
 
-/// Render a JSON-RPC error object with everything the server sent — message,
-/// code, and the `data` payload — falling back to the raw JSON when even the
-/// message is missing. Losing any of it makes provider failures undiagnosable.
-/// Why `thread/revert` refused, from its JSON-RPC error.
 fn revert_failure_reason(error: &Value) -> RewindFailureReason {
     let message = error.str_at("message").unwrap_or("");
     if message.contains("ephemeral") || message.contains("paginated") {
@@ -1815,8 +1711,6 @@ async fn wait_for_response(lines: &Receiver<ChildOutput>, id: i64) -> Result<Val
     wait_for_answer(lines, id, &mut Vec::new()).await
 }
 
-/// The answer to request `id`. Every other line Codex writes meanwhile goes to
-/// `said`, in order.
 async fn wait_for_answer(
     lines: &Receiver<ChildOutput>,
     id: i64,
@@ -2004,10 +1898,6 @@ impl Actor {
             .await;
     }
 
-    /// The effort and service tier `model`'s thread is set to, as Codex
-    /// reported them (`reasoningEffort` or `effort`, and `serviceTier`,
-    /// 0.167.1): no effort runs the model's default, as ChatGPT.app takes it,
-    /// and no tier the standard one.
     async fn emit_model_settings(&mut self, model: &str, effort: Option<&str>, tier: Option<&str>) {
         let effort = self.model_efforts.resolve(model, effort);
         self.events
@@ -2082,9 +1972,6 @@ impl Actor {
             })
             .await;
     }
-    /// Compaction drops the developer message carrying the instructions, and Codex sends
-    /// `additionalContext` again only when it changes; put it back as Codex rendered it, mid-turn
-    /// included.
     fn restore_instructions(&mut self) {
         let Some(instructions) = &self.instructions else {
             return;
@@ -2105,8 +1992,6 @@ impl Actor {
         }
     }
 
-    /// Codex says nothing when a terminal ends, so the list is read when a
-    /// turn ends and again while any runs (`background_terminal_read`).
     fn read_background_terminals(&mut self) -> Result<(), String> {
         let thread_id = self.thread_id.clone();
         self.request(
@@ -2140,9 +2025,6 @@ impl Actor {
         if tasks == self.background_terminals {
             return;
         }
-        // Codex returns a command's call once it yields and says nothing of
-        // its terminal going on but this list: the call it names went on in
-        // the background.
         let backgrounded: Vec<String> = tasks
             .iter()
             .filter_map(|task| task.item_id.clone())
@@ -2191,8 +2073,6 @@ impl Actor {
         }
     }
 
-    /// The user's Retry of a turn that failed on an overloaded server: the
-    /// thread goes on with empty input, as ChatGPT.app's Retry does.
     fn retry_turn(&mut self) -> Result<(), String> {
         if self
             .pending_requests
@@ -2244,8 +2124,6 @@ impl Actor {
         if let Some(tier) = &self.service_tier {
             params["serviceTier"] = json!(tier);
         }
-        // Codex sends an entry to the model when its value changes, as a `<key>value</key>`
-        // developer message beside the thread's developer instructions.
         if let Some(instructions) = &self.instructions {
             params["additionalContext"] = json!({
                 INSTRUCTIONS_CONTEXT_KEY: {"kind": "application", "value": instructions},
@@ -2338,8 +2216,6 @@ impl Actor {
             if let Some(PendingRequest::Steer { request_id, .. }) = &pending
                 && (value.get("error").is_some() || value.get("result").is_none())
             {
-                // `expectedTurnId` no longer matches: the turn ended before the
-                // steer reached the server, so the input was never enqueued.
                 self.events
                     .emit(AgentEvent::SteerRejected {
                         request_id: request_id.clone(),
@@ -2458,10 +2334,6 @@ impl Actor {
         self.events.emit(event).await;
     }
 
-    /// Codex echoes user input as a `userMessage` item only once the turn loop
-    /// has drained it into the model context. Match the echo's text against
-    /// the acknowledged steers (oldest first) rather than assuming FIFO, since
-    /// the turn's own prompt echo can land after a fast steer was sent.
     async fn accept_echoed_steer(&mut self, item: &Value) {
         let echoed = user_message_text(item);
         let Some(position) = self
@@ -2477,12 +2349,6 @@ impl Actor {
             .await;
     }
 
-    /// A `turn/start` the runtime already accepted was rejected by the server
-    /// (JSON-RPC error or missing result): no `turn/started` will follow, so no
-    /// `turn/completed` ever arrives and the runtime's turn flag would stay set
-    /// forever. Synthesize the terminal event the protocol will never send. The
-    /// `active_turn` guard keeps a late duplicate response from failing a turn
-    /// that did start.
     async fn fail_rejected_turn_start(&mut self, pending: Option<&PendingRequest>) {
         if !matches!(pending, Some(PendingRequest::TurnStart { .. })) || self.active_turn.is_some()
         {
@@ -2498,9 +2364,6 @@ impl Actor {
             .await;
     }
 
-    /// `serverRequest/resolved`: Codex no longer waits on one of its requests.
-    /// One Tcode answered is already gone; one still here was settled by Codex
-    /// itself, as when the turn it belongs to ends or is interrupted.
     async fn on_server_request_resolved(&mut self, params: &Value) {
         let Some(id) = params.get("requestId") else {
             return;
@@ -2513,11 +2376,6 @@ impl Actor {
                     decision: ApprovalDecision::Cancel,
                 })
                 .await;
-            // Codex started the item when it asked, and on settling the
-            // request itself, as a turn's end does, drops the item without
-            // completing it (`on_command_execution_request_approval_response`
-            // and its file-change twin in `bespoke_event_handling.rs`
-            // return on a turn-transition error): it never ran.
             let Some(mut item) = approval
                 .item_id
                 .and_then(|item_id| self.items.get(&item_id).cloned())

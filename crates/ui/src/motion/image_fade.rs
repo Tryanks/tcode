@@ -1,13 +1,3 @@
-//! Pictures that fade in over what stands in for them once they decode.
-//!
-//! GPUI's `img` decodes asynchronously and draws nothing (or its loading
-//! element) until the decode lands, then the picture at once; it tells its
-//! caller nothing about where it stands. Every source Tcode draws is a
-//! `store::images` reader, so [`image_load`] asks the same reader `img` will
-//! ask, and [`image_arrival`] turns the answer into an opacity that rises
-//! once it lands. Asking first starts the read `img` would have started; it
-//! is the same read, decoded once.
-
 use std::sync::Arc;
 
 use gpui::{App, ElementId, ImageCacheError, ImageSource, Pixels, RenderImage, Size, Window, px};
@@ -41,7 +31,6 @@ pub(crate) fn image_load(source: &ImageSource, window: &mut Window, cx: &mut App
         ImageSource::Custom(load) => load(window, cx),
         ImageSource::Render(image) => Some(Ok(image.clone())),
         ImageSource::Resource(_) | ImageSource::Image(_) => {
-            // GPUI's memo would keep this picture for the session.
             if cfg!(debug_assertions) {
                 panic!("draw pictures through `store::images`, which holds them within a budget");
             }

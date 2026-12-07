@@ -1,10 +1,3 @@
-//! Google Antigravity CLI (`agy`): `agy acp [--process-per-session] [flags]`,
-//! an ACP agent with Antigravity's `_meta.antigravity` extensions, session
-//! resumption, steering, and headless `/usage` quota queries.
-//!
-//! The protocol machinery is [`crate::acp_session`]; this module is
-//! Antigravity's dialect.
-
 pub(crate) mod plugins;
 mod record;
 mod subagents;
@@ -29,8 +22,6 @@ use crate::{
     SessionProcesses, ThreadItem, TokenUsage,
 };
 
-/// The directories the Antigravity CLI launched with `launch_env` keeps its
-/// configuration and conversation state in: `~/.gemini/antigravity-cli`.
 pub fn state_dirs(launch_env: &LaunchEnv) -> Vec<PathBuf> {
     launch_env
         .child_home(ProviderKind::Antigravity)
@@ -39,15 +30,12 @@ pub fn state_dirs(launch_env: &LaunchEnv) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The user-level MCP configuration file Antigravity CLI documents:
-/// `~/.gemini/config/mcp_config.json`.
 pub fn mcp_config_path(launch_env: &LaunchEnv) -> Option<PathBuf> {
     launch_env
         .child_home(ProviderKind::Antigravity)
         .map(|home| home.join(".gemini").join("config").join("mcp_config.json"))
 }
 
-/// Start (or resume) an Antigravity session.
 pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     if opts.fork.is_some() {
         return Err(AgentError::Protocol(
@@ -57,9 +45,6 @@ pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     acp_session::start(ProviderKind::Antigravity, Antigravity::default(), opts).await
 }
 
-/// The models Antigravity's `session/new` advertises for the signed-in account,
-/// each with the model-scoped options (such as `thought_level`) reported when
-/// selected via `session/set_config_option`.
 pub async fn list_models(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
@@ -81,8 +66,6 @@ pub async fn list_models(
     .await
 }
 
-/// Whether the agent opens a session for the account it is launched with.
-/// The agent answers at once either way and never starts a sign-in.
 pub async fn signed_in(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
@@ -172,8 +155,6 @@ async fn outside_a_thread<R: Send + 'static>(
     answer
 }
 
-/// Open a session in `cwd`, leaving it open until [`close_session`]. `None`
-/// when the agent asks for credentials it has none of.
 async fn create_session(
     connection: &Connection,
     cwd: &Path,
@@ -271,8 +252,6 @@ async fn list_session_models(
     models
 }
 
-/// Model-scoped option descriptors from `config_options` (excluding the model
-/// selector itself and thread-level permission controls).
 fn model_options(config_options: &[acp::SessionConfigOption]) -> Vec<OptionDescriptor> {
     acp_session::catalog(ProviderKind::Antigravity, None, Some(config_options))
         .options
@@ -292,14 +271,6 @@ fn model_options(config_options: &[acp::SessionConfigOption]) -> Vec<OptionDescr
         .collect()
 }
 
-/// Ask a short-lived `agy --print /usage --output-format json` process for
-/// account quota windows (handled locally by the CLI with zero model turns).
-///
-/// Print mode signs in on its own when it finds no Google sign-in: it opens
-/// Google's sign-in page in the browser and waits a minute for it (1.5.15,
-/// also when `GEMINI_API_KEY` is set, before or after `agy acp` has chosen the
-/// key). So it is started only for a Google sign-in, which `session/new`
-/// reports at once without signing in, and never while the key is set.
 pub async fn read_usage(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
@@ -330,7 +301,6 @@ pub async fn read_usage(
         .await
         .map_err(|err| AgentError::Spawn(format!("spawning `{binary_display}`: {err}")))?;
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    // A failed command still prints its envelope, whose `error` says why.
     let envelope = serde_json::from_str(&stdout);
     if output.status.success() || envelope.is_ok() {
         return envelope.map_err(|err| {
@@ -349,12 +319,6 @@ pub async fn read_usage(
     }))
 }
 
-/// Answer the agent's "Authentication required" with its API-key sign-in,
-/// which reads `GEMINI_API_KEY` from the agent's own environment and is
-/// refused when there is none. `agy acp` asks for credentials until a client
-/// has chosen a sign-in method once, and keeps the choice afterwards (1.5.14:
-/// with the key set and no Google login, `session/new` is refused before this
-/// request and answered after it, in that process and the next).
 async fn sign_in_with_api_key(connection: &Connection) -> bool {
     connection
         .send_request(acp::AuthenticateRequest::new("gemini-api-key"))
@@ -370,10 +334,6 @@ fn signed_out() -> AgentError {
     )
 }
 
-/// Build `agy acp` launch arguments: `--process-per-session` is passed when
-/// HTTP MCP servers are attached (as Antigravity's ACP docs specify), and
-/// `--dangerously-skip-permissions` when Full access is selected, unless
-/// already supplied in `extra_args`.
 pub(crate) fn launch_args(
     has_mcp_servers: bool,
     full_access: bool,
@@ -394,8 +354,6 @@ pub(crate) fn launch_args(
     args
 }
 
-/// Build the `_meta` object for `session/new` and `session/resume` carrying
-/// `_meta.antigravity.systemPrompt.append` when the server advertises it.
 pub(crate) fn session_meta(
     init: &acp::InitializeResponse,
     instructions: Option<&str>,
@@ -421,11 +379,6 @@ pub(crate) fn session_meta(
     Some(meta)
 }
 
-/// Antigravity names an MCP tool `mcp_<server>_<tool>` (and reports it in ACP
-/// tool titles as `Run mcp_<server>_<tool>`), which cannot be split back on
-/// `_` because server names themselves contain underscores. Against the
-/// session's known server names, normalize it to `server/tool` so
-/// [`crate::ToolName`] and Tcode's own tool views recognize it.
 pub(super) fn normalize_mcp_tool_name(raw: &str, mcp_servers: &[String]) -> Option<String> {
     let stripped = raw.strip_prefix("Run ").unwrap_or(raw);
     let rest = stripped.strip_prefix("mcp_")?;
@@ -631,10 +584,6 @@ fn chunk_is_empty(block: &acp::ContentBlock) -> bool {
     }
 }
 
-/// When Antigravity's `read_file` reads an image over ACP (`agy` 1.5.x), it
-/// sends only the text placeholder `"Showing binary file of type image/..."`
-/// with no `ContentBlock::Image`. Extract the file path and declared MIME type
-/// so Tcode can capture the image bytes from disk.
 fn binary_image_read_target(event: &AgentEvent, cwd: &Path) -> Option<(PathBuf, String)> {
     let AgentEvent::ItemCompleted(ThreadItem {
         content:
@@ -1127,9 +1076,6 @@ impl Dialect for Antigravity {
                             ack,
                         });
                     }
-                    // The immediate `completed` update on `invoke_subagent`
-                    // only acknowledges the async spawn; the watcher settles
-                    // the subagent item from its on-disk trajectory.
                     return events;
                 }
                 let plan_update = {
@@ -1372,9 +1318,6 @@ impl Dialect for Antigravity {
         text: String,
         attachments: Vec<Attachment>,
     ) {
-        // `agy acp` steers a running turn when a second `session/prompt` arrives
-        // on the same session: it immediately answers the superseded prompt with
-        // `end_turn` and keeps streaming until the steering prompt completes.
         if session.steer_prompt(session_id, &text, &attachments) {
             self.proactive
                 .lock()
@@ -1453,8 +1396,6 @@ mod tests {
         );
     }
 
-    /// `_meta.antigravity.systemPrompt.append` is sent only when `initialize`
-    /// advertises it (observed in `agy acp` 1.5.13).
     #[test]
     fn session_meta_carries_system_prompt_append_only_when_advertised() {
         let advertised: acp::InitializeResponse = serde_json::from_value(json!({
@@ -1533,8 +1474,6 @@ mod tests {
         assert_eq!(usage.total_processed_tokens, None);
         assert_eq!(dialect.proactive.lock().unwrap().seen, Some(1));
 
-        // Even an interrupted turn advances `seen` so a later proactive turn
-        // will not recount steps before it.
         smol::future::block_on(async {
             let database = turso::Builder::new_local(&db.to_string_lossy())
                 .build()
@@ -1583,9 +1522,6 @@ mod tests {
         );
     }
 
-    /// Autonomous updates after a prompt returns open a proactive turn and can
-    /// be interrupted on Stop, while late `tool_call_update`s on an earlier
-    /// turn's `schedule` tool do not open a turn of their own.
     #[test]
     fn proactive_reply_opens_and_interrupts_cleanly() {
         let dialect = Antigravity::default();
@@ -1727,9 +1663,6 @@ mod tests {
         assert!(ack.is_empty());
     }
 
-    /// `model_options` extracts model-scoped controls (`thought_level` ->
-    /// `EFFORT_OPTION_ID`) and drops the model selector and permission mode
-    /// (observed in `agy acp` 1.5.20).
     #[test]
     fn model_options_extracts_thought_level_and_excludes_model_and_permission_mode() {
         let with_effort: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
@@ -1816,10 +1749,6 @@ mod tests {
         assert!(model_options(&without_effort).is_empty());
     }
 
-    /// A tool left `in_progress` when a turn completes (such as an `IsDaemon:
-    /// true` command or a `schedule` timer) is marked backgrounded before the
-    /// turn closes and drops from the count when its late completion arrives;
-    /// an interrupted turn does not background it.
     #[test]
     fn open_tools_outliving_a_completed_turn_background_and_settle() {
         let dialect = Antigravity::default();
@@ -1880,11 +1809,6 @@ mod tests {
         ));
     }
 
-    /// Antigravity reports MCP calls in `title` as `Run mcp_<server>_<tool>`
-    /// (and in child transcripts as `mcp_<server>_<tool>`). Normalizing against
-    /// the session's server names turns them into `server/tool` so `ToolName`
-    /// and Tcode's own tool views (such as `tcode_visualize`) recognize them,
-    /// while leaving built-in tools untouched.
     #[test]
     fn mcp_tool_titles_normalize_to_slashed_server_and_tool_names() {
         let dialect = Antigravity::default();
@@ -1956,10 +1880,6 @@ mod tests {
         assert_eq!(normalize_mcp_tool_name("read_file", &servers), None);
     }
 
-    /// `exit_plan_mode` and `enter_plan_mode` map to canonical `Plan` and
-    /// `PlanModeEntered` items across `tool_call` -> `tool_call_update`
-    /// (observed in `agy acp` 1.5.20 orchestrator turns), while failures keep
-    /// their error visible as a failed `ToolCall` and empty plans fall through.
     #[test]
     fn plan_mode_tools_map_to_plan_and_plan_mode_entered() {
         let dialect = Antigravity::default();
@@ -2101,10 +2021,6 @@ mod tests {
         ));
     }
 
-    /// `read_file` on an image over `agy acp` 1.5.23 sends only the text
-    /// placeholder `"Showing binary file of type image/..."` with no inline
-    /// image block; `enrich_events` captures the file from disk, skips
-    /// non-image binaries, and does not duplicate inline images.
     #[test]
     fn read_file_image_captures_bytes_from_disk_and_skips_non_images() {
         use base64::Engine as _;
@@ -2196,7 +2112,6 @@ mod tests {
             })] if image_reads.len() == 1
         ));
 
-        // Non-image binary reads (such as PDF) stay text-only.
         let mut pdf = dialect.session_update(
             &mut state,
             notification(json!({

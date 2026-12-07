@@ -35,43 +35,12 @@ impl Panel {
         }
     }
 
-    /// Keep the panel in the group while it is not shown, at nothing, and
-    /// its size in the group's state at nothing with it: for a panel before
-    /// others, whose place the state's sizes are indexed by. A panel left
-    /// out of the group would leave its last size in the state, and the
-    /// state counts it against the container.
     pub(crate) fn kept(mut self) -> Self {
         self.kept = true;
         self
     }
 }
 
-/// A resizable group's panels gliding to their new sizes when the group
-/// starts or stops showing one of them: a panel opening grows out of
-/// nothing, a closing one stays mounted while it shrinks to nothing, and the
-/// panels that take what the others leave follow. Owned by the view that
-/// renders the group and sampled in its render, once per frame, before the
-/// group is built.
-///
-/// gpui-base's `h_resizable`/`v_resizable` keep panel sizes in
-/// [`ResizableState`] and have no size transition: a panel mounted into a
-/// group, or taken out, snaps; this goes once they glide. The glide never writes the state while it
-/// runs, so a drag or a restore the owner makes meanwhile is not fought;
-/// it pins each sized panel's `size_range` to the glide's size for the
-/// frame instead, the one constraint the panel lets its caller set that
-/// overrides the state's size, and lets the panels that take the rest go
-/// down to nothing. On the frame a change lands, the glide's last or, when
-/// it does not glide, the change's own, it pins the targets and has the
-/// group measure every panel afresh from that layout, so the next frame,
-/// unpinned, draws the same layout, and a drag starts from it.
-///
-/// Only a change of which panels are shown glides; a size that changes
-/// while they stay the same (a window resize, a drag) is followed at once,
-/// and a glide under way turns toward it.
-///
-/// The chat column's dock glides its splits with [`crate::panes::Glides`]
-/// instead: its slots take no `size_range` from the caller, so that one
-/// writes the sizes into the dock's tree on every frame.
 pub(crate) struct ResizeGlide {
     id: ElementId,
     axis: Axis,
@@ -84,9 +53,6 @@ pub(crate) struct ResizeGlide {
 #[derive(Default)]
 struct Slot {
     shown: bool,
-    /// The size the panel's content was drawn at, recorded by
-    /// [`ResizeFrame::hold`]; both sides, so a group that turns to the other
-    /// axis knows where its panels start.
     drawn: Rc<Cell<Option<Size<Pixels>>>>,
 }
 
@@ -112,8 +78,6 @@ enum Pin {
         shown: bool,
         kept: bool,
     },
-    /// `end`: the panel is before the first one that takes the rest, so its
-    /// content keeps to its far edge and slides in and out with it.
     Sized {
         size: Pixels,
         hold: Pixels,
@@ -153,10 +117,6 @@ impl ResizeGlide {
         self.glide = None;
     }
 
-    /// This frame's layout for the group, whose state is `state`, showing
-    /// `panels` in order. A change of which panels are shown glides
-    /// when `animate`, and lands at once otherwise; the first frame never
-    /// glides, nor does one whose shown panels have not all been drawn.
     pub(crate) fn sample(
         &mut self,
         panels: &[Panel],
@@ -377,11 +337,6 @@ impl ResizeFrame {
         }
     }
 
-    /// Panel `ix`'s content: while the group glides, laid out at the size
-    /// it is drawn at when it is shown at both ends, and otherwise at its
-    /// widest, clipped to the panel and kept to the edge it slides in from;
-    /// measured, so a glide knows where it starts. Always the same elements,
-    /// so the content keeps what it holds by its place in the tree.
     pub(crate) fn hold(&self, ix: usize, content: impl IntoElement) -> AnyElement {
         let (hold, end) = match self.pins.get(ix) {
             Some(Pin::Sized { hold, end, .. }) => (Some(*hold), *end),
@@ -421,23 +376,10 @@ fn along(size: Size<Pixels>, axis: Axis) -> Pixels {
     }
 }
 
-/// Have the group measure every panel's size from this frame's layout, as
-/// it does on its first frame: for a frame that lands a change of which
-/// panels show, before the group is built.
-///
-/// gpui-base takes a panel's size into the state only from the panel's
-/// first measured bounds, and a panel joining the group leaves the others'
-/// sizes as they were; a drag then starts from those sizes rather than
-/// from the bounds. A panel that joined at its full size would leave its
-/// neighbour's size from before it was there, and the first drag would
-/// move the edge by that difference.
 fn lay_out_afresh(state: &Entity<ResizableState>, cx: &mut App) {
     state.update(cx, |state, _| state.clear());
 }
 
-/// Bring the group's state into line with `panels` after this frame's
-/// prepaint, which records the ranges this frame gives them: every kept panel
-/// not shown at nothing. A glide that `landed` draws the next frame, unpinned.
 fn settle(
     state: &Entity<ResizableState>,
     panels: &[Panel],

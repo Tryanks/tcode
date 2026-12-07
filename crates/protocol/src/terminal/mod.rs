@@ -6,8 +6,6 @@ pub mod mappings;
 
 pub const MAX_TERMINAL_CELLS: u16 = 1000;
 
-/// The height, in points, of a thread's terminal drawer until its edge is
-/// dragged, and again once the edge is double clicked.
 pub const DEFAULT_TERMINAL_HEIGHT: f32 = 240.;
 
 bitflags::bitflags! {
@@ -60,8 +58,6 @@ impl KeyboardModes {
     pub const NO_MODE: Self = Self::empty();
 }
 
-/// Everything an input encoder needs, carried as raw bits so the client never
-/// links a parser to learn them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalModes {
     pub mode: u32,
@@ -205,7 +201,6 @@ pub struct TerminalRowUpdate {
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum TerminalHistoryUpdate {
     Appended(Vec<TerminalRow>),
-    /// The whole retained scrollback, after a burst too large to stream.
     Replaced(Vec<TerminalRow>),
 }
 
@@ -234,7 +229,6 @@ pub struct TerminalFrame {
     pub visible: Vec<TerminalRow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<TerminalRow>,
-    /// Lines the host dropped from its own scrollback before `history`.
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub lines_evicted: u64,
     pub title: String,
@@ -246,11 +240,6 @@ pub struct TerminalFrame {
     pub exit_code: Option<i32>,
 }
 
-/// An incremental update to a [`TerminalFrame`].
-///
-/// Dimensions, cursor, modes and eviction count are unconditional: they are a
-/// few dozen bytes and they remove every "did this change?" flag from the
-/// contract. Everything else appears only when it changed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalDelta {
     pub cols: u16,
@@ -262,8 +251,6 @@ pub struct TerminalDelta {
     pub lines_evicted: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub styles: Vec<TerminalStyle>,
-    /// The screen scrolled up this many rows: its rows move up before
-    /// `rows_replaced` applies, and as many blank rows enter at the bottom.
     #[serde(default, skip_serializing_if = "is_zero_u16")]
     pub scrolled: u16,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

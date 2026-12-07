@@ -51,8 +51,6 @@ impl AppState {
                         let requested_path = expand_home(path);
                         host.unblock(move || {
                             let path = requested_path.canonicalize().map_err(io_error)?;
-                            // Windows rejects `File::open` on a directory with `PermissionDenied`;
-                            // check metadata before opening, then recheck the opened handle.
                             if !std::fs::metadata(&path).map_err(io_error)?.is_file() {
                                 return Err(not_a_file());
                             }
@@ -178,8 +176,6 @@ impl AppState {
         .detach();
     }
 
-    /// A recorded image as the session's history holds it now, with its bytes only when `bytes`
-    /// is set.
     fn recorded_image(
         &mut self,
         session_id: &str,
@@ -237,7 +233,6 @@ enum Source {
 }
 
 struct ItemImage {
-    /// The last row that recorded the item, and the image's decoded length.
     identity: (u64, u64),
     mime: String,
     data_base64: String,
@@ -280,8 +275,6 @@ fn stream_blocks(
         if output.is_closed() {
             return Err(error("original read cancelled"));
         }
-        // A base64 decoder yields 768 bytes per read, and every block is a
-        // hand-over to the viewer's thread, so blocks are filled before they go.
         let mut block = Vec::with_capacity(BLOCK);
         let count = read
             .by_ref()

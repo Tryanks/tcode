@@ -90,8 +90,6 @@ pub trait TooltipTrigger: ParentElement + StatefulInteractiveElement + Sized {
                     track(owner, hitbox, bounds, build, window, cx)
                 },
             )
-            // Without an inset, an absolute child starts after the padding but
-            // is still sized to the padding box, overhanging the far edges.
             .absolute()
             .top_0()
             .left_0()
@@ -199,10 +197,6 @@ fn track(
     );
 }
 
-/// Tell the tooltip layer which part of a trigger the pointer rests on, and
-/// when it leaves, the way GPUI reports hover: on a pointer move, on the
-/// pointer leaving the window, and when the trigger is drawn under (or away
-/// from) a pointer that did not move. Call while painting the trigger.
 pub(crate) fn track_parts(
     owner: Entity<TooltipOwner>,
     part_at: impl Fn(&Window, &App) -> Option<TooltipPart> + 'static,

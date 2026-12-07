@@ -1,17 +1,9 @@
-//! Pictures Tcode rasterizes itself from SVG: how large one is drawn and how
-//! many drawn ones are kept, for Mermaid diagrams and for the SVG of an HTML
-//! visual alike. `markdown::mermaid` says why they are rasterized here and
-//! not by GPUI's `img`.
-
 use std::{collections::VecDeque, rc::Rc, sync::Arc};
 
 use gpui::{App, ImageSource, Pixels, RenderImage, Size, SvgRenderer};
 
 pub(crate) const MAX_PIXELS: f32 = 16_000_000.;
 
-/// The scale a picture of `natural` size is rasterized at when it is shown
-/// at up to `shown` times that size: twice what it is shown at, as GPUI
-/// rasterizes SVG, and within [`MAX_PIXELS`].
 pub(crate) fn scale(natural: Size<f32>, shown: f32) -> f32 {
     if natural.width <= 0. || natural.height <= 0. {
         return gpui::SMOOTH_SVG_SCALE_FACTOR;
@@ -49,12 +41,6 @@ pub(crate) fn rasterize(
     }
 }
 
-/// SVG rasterized with a font database read from Android's font directories.
-///
-/// GPUI's `SvgRenderer` takes its fonts from fontdb's `load_system_fonts()`,
-/// which loads nothing on Android (fontdb 0.24), so every `<text>` of a
-/// Mermaid diagram or an inline SVG was dropped there. Remove this once
-/// fontdb reads Android's fonts.
 #[cfg(target_os = "android")]
 pub(crate) mod android {
     use std::path::Path;
@@ -63,7 +49,6 @@ pub(crate) mod android {
     use gpui::{Pixels, RenderImage, Size};
     use resvg::usvg::{self, fontdb};
 
-    /// GPUI's `rasterize_tree` texture dimension cap.
     const MAX_SIZE: f32 = 8192.0;
 
     const FONT_DIRS: [&str; 3] = ["/system/fonts", "/product/fonts", "/system_ext/fonts"];
@@ -143,8 +128,6 @@ pub(crate) mod android {
         }
     }
 
-    /// fontdb names Microsoft's families for the generic ones, which Android
-    /// does not have.
     fn set_generic_families(db: &mut fontdb::Database) {
         let first = |db: &fontdb::Database, names: &[&str]| {
             names.iter().find_map(|name| {

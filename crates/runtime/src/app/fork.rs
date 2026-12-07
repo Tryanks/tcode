@@ -25,9 +25,6 @@ impl AppState {
         if Self::conversation_read_only(&active.meta) {
             return None;
         }
-        // A branch not started yet holds the source's cursor, not its session's.
-        // A thread Tcode rewound or forked itself holds its conversation in
-        // its log alone until the next message.
         let own = active.meta.provider.caps().fork_at
             && (active.meta.resume_cursor.is_some() || active.meta.handoff_due)
             && !matches!(active.meta.pending_fork, Some(ForkPoint::Branch { .. }));
@@ -46,8 +43,6 @@ impl AppState {
         if timeline.turns.get(at.turn)?.provider_checkpoint_id != at.checkpoint_id {
             return None;
         }
-        // `fork_edge` answers for a session a handoff left only where it can
-        // be gone on in.
         let left = timeline.left_session(at.turn).and_then(|left| {
             Some(LeftBackend {
                 provider: left.provider,
@@ -90,12 +85,6 @@ impl AppState {
         })
     }
 
-    /// Duplicate a stored transcript and arrange for its next provider start to
-    /// fork the source's native session, or, for a harness with no fork
-    /// ([`agent::Caps::relayed_history`]), to start a session anew that the
-    /// first message hands the transcript to. The fork stays idle until its
-    /// first user turn, exactly like a cold-opened stored thread. A thread
-    /// that cannot be forked now answers why.
     pub fn fork_thread(&mut self, id: &str, cx: &mut HostCx) -> Result<String, &'static str> {
         let resident = self.resident(id);
         let source = resident
@@ -126,9 +115,6 @@ impl AppState {
         Some(self.make_fork(&source, plan, cx))
     }
 
-    /// The branch the rewind whose divider opened `turn` left, once it can no
-    /// longer be undone in the thread: while it can, the thread may still go
-    /// back to that branch, which two threads cannot both go on in.
     pub(super) fn rewound_branch(
         active: &ActiveSession,
         turn: usize,
@@ -149,10 +135,6 @@ impl AppState {
             })
     }
 
-    /// Go on in the branch a rewind left, in a thread of its own: the one
-    /// already on it, or a new one holding that branch's turns, which are the
-    /// log before the rewind. The thread goes on in the harness's kept
-    /// session, not a copy of it.
     pub fn open_rewound_branch(
         &mut self,
         id: &str,
@@ -189,10 +171,6 @@ impl AppState {
         ))
     }
 
-    /// A branch thread that rewound and sent has left the branch it was
-    /// opened on for a session of its own: its claim goes, so that branch,
-    /// which the harness keeps, can be opened again as a thread of its own.
-    /// Until the send the thread can still return to it, and keeps it.
     pub(super) fn release_left_branch(&mut self, id: &str, cx: &mut HostCx) {
         let Some(session) = self.resident(id) else {
             return;
@@ -253,9 +231,6 @@ impl AppState {
             title: source.title.clone(),
             branch: plan.branch,
         });
-        // `worktree` deliberately stays absent: it is an ownership/cleanup
-        // marker. The cwd may be shared, but the fork must not own the source's
-        // generated worktree or offer to delete it.
 
         let fork_id = fork.id.clone();
         self.upsert_session_in_memory(fork.clone());

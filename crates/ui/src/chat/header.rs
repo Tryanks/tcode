@@ -4,13 +4,10 @@ use tcode_core::project::SessionMeta;
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Show or hide one of the panels a thread's header toggles, as its button
-/// or its row in the header's overflow menu does.
 #[derive(Action, Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_chat, no_json)]
 pub(super) enum TogglePanel {
@@ -32,24 +29,10 @@ struct HeaderPanels {
     pull_requests: Option<bool>,
 }
 
-/// The compact header fits from this width, measured in the running app: at
-/// 8pt padding a side, the sidebar toggle, the title's 168pt stretch, the git
-/// and Open split buttons as icon and chevron, the five panel toggles and the
-/// pane menu. It holds no text but the title, so it measures the same in every
-/// locale. Below it the panel toggles, the Open button and the pane menu fold
-/// into one overflow menu; above it by what the git and Open labels measure
-/// (`measure_labels`), the buttons take their labels.
-/// [`header_extra_width_for`] adds what a thread's header holds beyond that.
 pub(crate) const HEADER_COMPACT_MIN_WIDTH: f32 = 490.;
 
-/// At 8pt padding a side the overflow header fits: the sidebar toggle, the title's
-/// 168pt stretch, the git split button as icon and chevron, and the overflow
-/// button measure 295pt. It holds no text but the title, so it measures the
-/// same in every locale.
 pub(crate) const HEADER_OVERFLOW_MIN_WIDTH: f32 = 300.;
 
-/// Among several panes every tier also holds the pane's close button at its
-/// right end: a 24pt button and the 4pt gap before it.
 pub(crate) const PANE_CLOSE_WIDTH: f32 = 28.;
 
 const PARENT_LINK_COMPACT_WIDTH: f32 = 28.;
@@ -82,9 +65,6 @@ fn traffic_light_clearance(under_traffic_lights: bool) -> f32 {
     }
 }
 
-/// How much wider than the plain header `session_id`'s header is, with
-/// its split buttons labelled or not: the padding that clears the macOS
-/// traffic lights, and the parent link.
 pub(crate) fn header_extra_width_for(
     store: &WorkspaceStore,
     session_id: Option<&str>,
@@ -187,8 +167,6 @@ fn pane_items(menu: PopupMenu, panes: crate::shell::PaneControls) -> PopupMenu {
         Box::new(CloseOtherPanes),
         panes.close_others,
     )
-    // Only the sides with a pane: four rows each that do nothing would
-    // bury the ones that do.
     .when(panes.neighbours.contains(&true), |menu| {
         let swaps = panes.sides().fold(menu.separator(), |menu, side| {
             let swap = SwapPane(side);
@@ -209,17 +187,6 @@ pub(super) fn stop_press(_: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App)
 }
 
 impl ChatView {
-    /// The row over the foot of the timeline where the rail does not show
-    /// (a phone, or a desktop window too narrow for it): the background
-    /// work's pill first, then the Agents pill, then the linked pull
-    /// requests, scrolling sideways when they overflow. On a desktop it
-    /// carries only what the rail would have shown. A subagent's thread has,
-    /// in the Agents pill's place and wherever it is drawn, a chip for each
-    /// agent the subagent started. It floats over the chat
-    /// instead of taking height from it, so each chip carries its own
-    /// backing; the last row's padding clears it at the tail. It rises in
-    /// with the first of them and sinks out, as it last stood, with the
-    /// last; the second element is how far in it is.
     pub(super) fn render_phone_strip(
         &self,
         agents: Option<&crate::agents_panel::Agents>,
@@ -229,9 +196,6 @@ impl ChatView {
     ) -> Option<(AnyElement, f32)> {
         use super::rail::RailCard;
         let compact = self.window_state.read(cx).compact;
-        // A desktop window shows the row while the rail cannot show; then
-        // only what the rail would have shown, and what is managed in the
-        // panel beside the thread opens there.
         let shows = |card: RailCard| compact || (!self.body.rail() && rail_cards.contains(&card));
         let background = self
             .background(cx)
@@ -298,8 +262,6 @@ impl ChatView {
             });
         let started = (!started.is_empty()).then(|| {
             let (store, host) = (self.workspace_store.clone(), self.agent_host(cx));
-            // Each chip carries the gap before it, so the gap goes with it;
-            // the row starts a gap early so the first sits at its start.
             crate::motion::keyed_across(
                 "phone-agent-chips",
                 started
@@ -561,9 +523,6 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// The phone entry to the Agents view: a pill that opens the sheet, shown
-    /// while the thread has agents. It counts those not settled; with every
-    /// one settled it only names the sheet, whose Settled shelf holds them.
     fn render_agents_pill(
         &self,
         count: usize,
@@ -908,9 +867,6 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let collapsed = crate::device::DevicePreferences::sidebar_collapsed(cx);
-        // Windows: with no right panel open this header is the window's
-        // top-right corner, so it hosts the caption buttons — flush to the
-        // right edge, past the header's usual inset.
         let drawer = self
             .workspace_store
             .read(cx)
@@ -941,9 +897,6 @@ impl ChatView {
             true,
         ) + close_width
             + caption_width;
-        // The labels are what the git and Open buttons measured wider with
-        // them than without on the frame before; until they have been
-        // measured the buttons go without.
         let labelled = self
             .header_label_width
             .get()
@@ -1074,10 +1027,6 @@ impl ChatView {
                     |this, labelled, cx| this.render_git_button(labelled, &this.motion, cx),
                 ))
             });
-        // A change of tier cross-fades the controls after the git button:
-        // the panel toggles, the Open button and the pane menu give way to
-        // the overflow button and back, and the title's stretch narrows or
-        // widens with them.
         let tier = show_actions.then(|| {
             let swap = motion
                 .swap("header-tier", usize::from(overflow), 2, CHANGE, window, cx)
@@ -1212,8 +1161,6 @@ impl ChatView {
         });
         let header = header
             .children(tier)
-            // After every tier's controls, so it keeps the right end however
-            // the header folds.
             .children(self.pane_close.as_ref().map(|close| {
                 close.fade(
                     crate::panes::close_button("pane-close", close.value.clone())
@@ -1237,10 +1184,6 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// The sidebar toggle: the header's first control, immediately left of
-    /// the title. It lives here rather than in the sidebar because a
-    /// collapsed sidebar occupies no width at all (`crate::shell`), so a
-    /// control mounted inside it would have nowhere to be.
     fn sidebar_toggle(&self, collapsed: bool) -> Button {
         Button::new("toggle-sidebar")
             .motion(&self.motion)
@@ -1329,8 +1272,6 @@ impl ChatView {
             .session_status_for(self.session_id.as_deref(), cx)
             .and_then(|status| status.control.as_ref())
             .is_some_and(|control| control.self_settle.is_some());
-        // A machine that lets this device only view it keeps what reads the
-        // thread here, and nothing that changes it.
         let changes = !self.workspace_store.read(cx).view_only();
         let self_settles = changes && self_settles;
         let movable = changes && !is_draft && {
@@ -1536,9 +1477,6 @@ impl ChatView {
         });
     }
 
-    /// The overflow header's one button: a menu of the panel toggles, each
-    /// checked while its panel shows, then the Open button's choices and the
-    /// pane commands. The agents' cue rides on the button.
     fn render_header_overflow(
         &self,
         panels: HeaderPanels,
@@ -1726,7 +1664,6 @@ impl ChatView {
                 .border_color(border)
                 .overflow_hidden()
                 .child(main)
-                // A control press must not arm the header window drag region.
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(div().w_px().h(px(16.)).bg(border))
                 .child(chevron)
@@ -1768,7 +1705,6 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The git controls are offered only for a thread's checkout.
         let Some(session_id) = self.session_id.clone() else {
             return;
         };
@@ -1824,7 +1760,6 @@ impl ChatView {
 
         h_flex()
             .flex_none()
-            // A control press must not arm the header window drag region.
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .items_center()
             .rounded(crate::material::radius_input(cx))
@@ -1858,9 +1793,6 @@ impl ChatView {
     }
 }
 
-/// What the header offers for the thread's directory, in the Open button's
-/// menu and in the overflow menu alike: open it in Zed where `host` has an
-/// editor, reveal it (only where it is on this client), copy its path.
 fn directory_items(
     menu: PopupMenu,
     cwd: &str,
@@ -1926,8 +1858,6 @@ fn render_commit_footer(
         .into_any_element()
 }
 
-/// The two ends of a segmented control's border: a half takes the control's
-/// radius on its outer side only, so its hover fill stays inside the border.
 fn segment_corners(leading: bool, cx: &App) -> gpui::Corners<gpui::Pixels> {
     let (radius, flat) = (crate::material::radius_input(cx), px(0.));
     if leading {

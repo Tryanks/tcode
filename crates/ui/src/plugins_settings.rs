@@ -1,12 +1,3 @@
-//! Settings → Plugins: one page per Harness whose plugins Tcode manages.
-//! A Harness keeps plugins in each account's own configuration directory,
-//! so the page lists plugins as rows and accounts as columns, one switch per
-//! account; a project's own scopes are files every account shares, so a
-//! project's plugins get one switch and a line on which accounts have them.
-//! Every action, scope and confirmation comes from the catalogs the host
-//! listed and the Harness's capabilities; a control the host did not offer is
-//! never drawn.
-
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -101,13 +92,9 @@ pub struct PluginsSettingsPanel {
     store: Entity<WorkspaceStore>,
     window_state: Entity<WindowState>,
     page_scroll: ScrollHandle,
-    /// Whether the page is on screen. Entering it lists every account again,
-    /// and challenges are only presented while it shows.
     shown: bool,
     harness: Option<ProviderKind>,
     page: Page,
-    /// The project whose scopes the page shows; until one is picked, the
-    /// open thread's.
     project: Option<String>,
     listed: HashSet<(String, Option<PathBuf>)>,
     expanded: HashSet<String>,
@@ -115,15 +102,11 @@ pub struct PluginsSettingsPanel {
     marketplace_filter: Option<String>,
     install: Option<InstallDraft>,
     column: Option<String>,
-    /// Whether the window is laid out for touch: larger text, a page per
-    /// level and sheets instead of popovers.
     touch: bool,
     marketplace_source: Entity<InputState>,
     marketplace_accounts: BTreeSet<String>,
     package_in_project: bool,
     challenge: Option<RuntimeOperationId>,
-    /// Challenges this client already answered; the replica keeps showing
-    /// them until the host's answer arrives.
     answered: HashSet<RuntimeOperationId>,
     motion: crate::motion::owned::Owned,
     _subscriptions: Vec<Subscription>,
@@ -170,7 +153,6 @@ impl Account {
             .any(|catalog| catalog.loading)
     }
 
-    /// Whether the user stopped one of its listings before it finished.
     fn stopped(&self) -> bool {
         [&self.user, &self.project]
             .into_iter()
@@ -226,7 +208,6 @@ fn scope_enabled(entry: &ProviderPluginEntry, scope: PluginScope) -> bool {
         .unwrap_or(entry.enabled == Tri::Yes)
 }
 
-/// Plugins in `scope` across `accounts`, keyed by id in first-listed order.
 fn rows(accounts: &[Account], project: bool, scope: PluginScope) -> Vec<Row> {
     let mut ids: Vec<String> = Vec::new();
     for account in accounts {
@@ -552,9 +533,6 @@ impl PluginsSettingsPanel {
         });
     }
 
-    /// Ask for a marketplace source and the accounts to add it to.
-    /// A dialog taking a source and the accounts it goes to. `project` is
-    /// where a package can go instead of its accounts.
     fn open_add_source(
         &mut self,
         added: AddedSource,

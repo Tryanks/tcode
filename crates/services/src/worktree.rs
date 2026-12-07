@@ -9,7 +9,6 @@ use crate::store::SessionStore;
 
 const REPOSITORY_NAME_CHARS: usize = 24;
 
-/// Removal deletes only branches in this namespace: Tcode created them.
 const BRANCH_PREFIX: &str = "tcode/";
 
 const ORPHAN_MIN_AGE: Duration = Duration::from_secs(60 * 60);
@@ -29,7 +28,6 @@ pub struct ProvisionedWorktree {
     pub seed_summary: WorktreeSeedSummary,
 }
 
-/// Provisioning failed before the lifecycle could be completed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProvisionError {
     NotRepositoryRoot { path: PathBuf },
@@ -69,9 +67,6 @@ impl From<WorktreeError> for ProvisionError {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CleanupSummary {
     pub removed: Vec<PathBuf>,
-    /// Possible orphans the sweep could not judge or remove, with why. One
-    /// left on purpose (too new, holding uncommitted work, not a worktree)
-    /// is not among them.
     pub failed: Vec<(PathBuf, String)>,
 }
 
@@ -165,9 +160,6 @@ fn repository_key(checkout: &Path) -> Result<String, WorktreeError> {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    // Git refuses a worktree whose `<path>/.git` is longer than its PATH_MAX
-    // less 40, 220 characters on Windows: the readable part stays short and
-    // the hash keeps repositories apart.
     let mut readable = path_safe(directory);
     readable.truncate(REPOSITORY_NAME_CHARS);
     Ok(format!("{}-{hash}", readable.trim_end_matches('-')))
@@ -205,7 +197,6 @@ fn provision_at(
     let branch = available_branch(root, &requested_branch)?;
     let output = add(root, &path, &branch, base)?;
     if !output.status.success() {
-        // `worktree add -b` makes the branch before it checks it out.
         delete_branch_without_own_commits(root, &branch);
         return Err(WorktreeError(
             String::from_utf8_lossy(&output.stderr).trim().to_string(),
@@ -347,9 +338,6 @@ fn same_path(left: &Path, right: &Path) -> bool {
         || matches!((resolved(left), resolved(right)), (Some(left), Some(right)) if left == right)
 }
 
-/// Re-point the `.git` files of `worktrees` at `root` after the main
-/// repository moved; a path that is not a registered worktree is reported by
-/// git and skipped.
 pub fn repair(root: &Path, worktrees: &[PathBuf]) -> Result<(), WorktreeError> {
     if worktrees.is_empty() {
         return Ok(());
@@ -422,7 +410,6 @@ fn remove_registered(root: &Path, path: &Path, force: bool) -> Result<(), Worktr
 }
 
 fn delete_branch_without_own_commits(root: &Path, branch: &str) {
-    // `--exclude` takes a glob; a name that is not literal cannot be excluded.
     if !branch.starts_with(BRANCH_PREFIX) || branch.contains(['*', '?', '[', '\\']) {
         return;
     }
@@ -452,8 +439,6 @@ fn delete_branch_without_own_commits(root: &Path, branch: &str) {
     }
 }
 
-/// Integrate `branch` from `worktree` into the branch checked out at
-/// `destination`. Both trees must be clean; conflicts are aborted.
 pub fn merge_back(
     destination: &Path,
     worktree: &Path,
@@ -510,19 +495,10 @@ fn tree_is_clean(cwd: &Path) -> Result<bool, MergeBackError> {
         .map_err(MergeBackError::Git)
 }
 
-/// A data dir's worktrees live inside it: its sweep can only tell which ones
-/// its own threads use or keep.
 pub fn worktrees_root(data_dir: &Path) -> PathBuf {
     data_dir.join("worktrees")
 }
 
-/// Remove old, clean app-owned worktrees in `store`'s data dir that none of
-/// its threads works in and that were not kept when their thread was deleted.
-///
-/// Fresh unknown entries are presumed live and preserved for at least
-/// [`ORPHAN_MIN_AGE`]. Removal is never forced: a worktree may hold
-/// uncommitted work. Nothing is removed when the store cannot be read, and
-/// that is the error. `now` is the host's time.
 pub fn cleanup_orphans(store: &SessionStore, now: SystemTime) -> std::io::Result<CleanupSummary> {
     let sessions = store.read_file()?.sessions;
     let kept = store.kept_worktrees()?;
@@ -544,10 +520,6 @@ pub fn cleanup_orphans(store: &SessionStore, now: SystemTime) -> std::io::Result
     ))
 }
 
-/// `in_use` holds paths that keep the worktree containing them: thread cwds,
-/// the other worktrees threads own, and kept worktrees. A worktree sits either in a repository's directory
-/// (`<worktrees>/<repository>/<name>`) or, provisioned before those existed,
-/// directly in `worktrees` under its thread's id.
 fn cleanup_orphans_at(
     worktrees: &Path,
     known_session_ids: &HashSet<String>,
@@ -674,9 +646,6 @@ pub fn worktree_include_files(checkout: &Path) -> Result<Vec<String>, WorktreeEr
     read_seed_plan(checkout).map(|plan| plan.files)
 }
 
-/// The files `.worktreeinclude` selects, read as Claude Code 2.1.322 reads
-/// its file of the same name: gitignore patterns, matched against the
-/// untracked files Git ignores, which is all a new checkout lacks.
 #[derive(Debug)]
 struct SeedPlan {
     manifest_found: bool,
@@ -769,11 +738,6 @@ fn read_seed_plan(root: &Path) -> Result<SeedPlan, WorktreeError> {
     Ok(plan)
 }
 
-/// Whether a directory Git listed whole may hold a file a pattern selects,
-/// as Claude Code 2.1.322 decides which such directories to list: a
-/// pattern that starts with the directory, whose literal part before its
-/// first wildcard the directory starts with, or that begins with `**/`
-/// and names one of the directory's components.
 fn may_hold_selected(patterns: &[&str], directory: &str) -> bool {
     let is_wildcard = |c: char| matches!(c, '*' | '?' | '[');
     let components: Vec<String> = directory
@@ -832,7 +796,6 @@ fn seed(worktree: &Path, plan: SeedPlan) -> Result<WorktreeSeedSummary, Worktree
     Ok(summary)
 }
 
-/// Copy one selected file; a link, as Claude Code does, is not copied.
 fn copy_seed_file(
     source_root: &Path,
     destination_root: &Path,
@@ -1077,11 +1040,6 @@ mod tests {
         }
     }
 
-    /// `.worktreeinclude` in the syntax Claude Code 2.1.322 reads it with:
-    /// gitignore patterns, selecting among the untracked files Git ignores.
-    /// A pattern reaches into a directory Git ignores whole, a file the
-    /// patterns do not select stays behind however Git treats it, and a
-    /// tracked file the checkout already has is left as it is.
     #[test]
     fn seeding_copies_the_ignored_files_the_patterns_select() {
         let (temp, root) = scratch_repo("tcode-worktree-seed-test");
@@ -1182,10 +1140,8 @@ mod tests {
         let modified = std::fs::metadata(&orphan).unwrap().modified().unwrap();
         let kept = provision_for_test(&root, "kept", &temp).path;
         let forked = provision_for_test(&root, "deleted-source", &temp).path;
-        // Unknown, but holding uncommitted work: removal is never forced.
         let dirty = provision_for_test(&root, "kept-on-delete", &temp).path;
         std::fs::write(dirty.join("notes.txt"), "uncommitted\n").unwrap();
-        // Provisioned before worktrees were grouped by repository.
         let legacy = |id: &str| {
             let path = worktrees.join(id);
             let branch = format!("tcode/{id}");

@@ -24,8 +24,6 @@ pub(crate) fn answered<T>(result: Result<T, ForgeError>) -> Outcome {
 
 pub(crate) type Step<'a> = (Vec<String>, Box<dyn FnOnce() -> Outcome + 'a>);
 
-/// Sends the steps in order until one is not applied; when some went through before it, the
-/// answer is [`Outcome::Partial`] by the names each covers.
 pub(crate) fn in_order(steps: Vec<Step<'_>>) -> Outcome {
     let mut applied = Vec::new();
     let mut steps = steps.into_iter();
@@ -50,9 +48,6 @@ pub(crate) fn in_order(steps: Vec<Step<'_>>) -> Outcome {
     Outcome::Applied
 }
 
-/// The client a host's API is reached with. An answer of any status comes back to be read,
-/// a redirect included: following one, or refusing to, is the caller's, because the caller
-/// knows where its credential may go and ureq's own rule compares hosts without their ports.
 pub(crate) fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .http_status_as_error(false)
@@ -112,17 +107,12 @@ pub(crate) fn text<'a>(
     answer.headers().get(name)?.to_str().ok()
 }
 
-/// Whether two URLs are one origin: scheme, host and port. A token goes nowhere else, so a
-/// redirect to another port of the same host never carries it.
 pub(crate) fn same_origin(left: &url::Url, right: &url::Url) -> bool {
     left.scheme() == right.scheme()
         && left.host_str() == right.host_str()
         && left.port_or_known_default() == right.port_or_known_default()
 }
 
-/// Media on a host's own server, read with `authorization` as its Authorization header. A
-/// redirect may lead to object storage that authorizes with its own signature, which never
-/// sees the credential. `host` names the host in error descriptions.
 pub(crate) enum MediaError {
     NotFound,
     TooLarge,
@@ -268,11 +258,9 @@ pub(crate) fn media(
     })
 }
 
-/// Why a host CLI gave no answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CliFailure {
     pub(crate) exited: bool,
-    /// What it wrote to stderr, trimmed, or why it could not be run.
     pub(crate) said: String,
 }
 
@@ -397,7 +385,6 @@ mod tests {
         );
     }
 
-    /// An upload's redirect keeps the token only on the server's own origin.
     #[test]
     fn a_redirect_off_the_servers_origin_drops_the_token() {
         let url = |value: &str| url::Url::parse(value).unwrap();

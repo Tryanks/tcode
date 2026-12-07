@@ -1,31 +1,12 @@
-//! GUI-launch environment repair.
-//!
-//! Desktop launches can lack the shell's PATH entries for provider CLIs.
-//! Before other threads start, capture the login shell's environment: replace
-//! PATH and fill missing variables without overwriting inherited configuration.
-
-/// Printed by the shell before `env -0` so config-file noise on stdout can be
-/// discarded (some rc files `echo` unconditionally).
 #[cfg(unix)]
 const MARKER: &str = "__TCODE_LOGIN_SHELL_ENV__";
 
-/// How long the login shell gets to start and dump its environment. Generous —
-/// nvm-heavy configs can take a while — but bounded, so a shell that blocks on
-/// input can never wedge app startup.
 #[cfg(unix)]
 const SHELL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[cfg(unix)]
 const SKIP_VARS: &[&str] = &["PWD", "OLDPWD", "SHLVL", "_", "PS1", "PROMPT"];
 
-/// Merge the login shell's environment into this process, or say why it
-/// could not be read: the process then keeps the environment it was
-/// launched with. Must be called from `main` before any other thread exists
-/// (it writes the process environment).
-///
-/// No-op on Windows (GUI apps inherit the user's registry environment there)
-/// and when launched from a terminal (`TERM` set → the environment is already
-/// the shell's).
 pub fn import_login_shell_environment() -> Result<(), String> {
     #[cfg(unix)]
     {
@@ -55,8 +36,6 @@ fn capture_login_shell_env() -> Result<String, String> {
         .spawn()
         .map_err(|err| format!("failed to spawn `{shell}`: {err}"))?;
 
-    // Bounded wait: collect the output on a helper thread so a shell that
-    // ignores `-c` and sits on a prompt cannot wedge startup.
     let (tx, rx) = std::sync::mpsc::channel();
     let waiter = std::thread::spawn(move || {
         let _ = tx.send(child.wait_with_output());
@@ -81,7 +60,6 @@ fn default_shell() -> &'static str {
     }
 }
 
-/// Extract the `env -0` block after [`MARKER`] into key/value pairs.
 #[cfg(unix)]
 fn parse_env_output(stdout: &str) -> Vec<(String, String)> {
     let Some((_, tail)) = stdout.split_once(MARKER) else {
@@ -97,9 +75,6 @@ fn parse_env_output(stdout: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Write the captured vars into the process environment: PATH always wins
-/// (replacing the launchd stub is the whole point), everything else only fills
-/// a gap.
 #[cfg(unix)]
 fn apply(vars: Vec<(String, String)>) {
     for (key, value) in vars {

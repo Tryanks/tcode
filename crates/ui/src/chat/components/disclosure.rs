@@ -13,7 +13,6 @@ use super::super::model::one_line;
 
 const DISCLOSURE_CARD_MAX_HEIGHT: f32 = 320.;
 
-/// One line naming a notice. A row per callback names only its callback.
 pub(crate) fn notice_label(notice: &HostNotice) -> String {
     match notice {
         HostNotice::Orchestrate(callbacks) => callbacks
@@ -52,8 +51,6 @@ pub(crate) fn disclosure_body(key: &str, full_text: &str, cx: &App) -> Div {
     let muted = cx.theme().muted_foreground;
     crate::material::card(cx)
         .w_full()
-        // The card keeps clicks to itself, but a pan that its body cannot use
-        // must still reach the timeline behind it.
         .block_mouse_except_scroll()
         .child(
             div()

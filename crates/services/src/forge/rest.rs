@@ -21,7 +21,6 @@ use tcode_protocol::{
 
 const REDIRECTS: usize = 3;
 pub(crate) const READ_TTL: Duration = Duration::from_secs(60);
-/// Text at a commit never changes; the bound is only on how long it holds memory.
 pub(crate) const TEXT_TTL: Duration = Duration::from_secs(600);
 pub(crate) const FILE_BYTES: usize = 1024 * 1024;
 pub(crate) const ANONYMOUS: &str = "anonymous";
@@ -709,7 +708,6 @@ pub(crate) fn build_host_status(
     }
 }
 
-/// `Retry-After` as seconds or as an HTTP date (RFC 9110, 10.2.3).
 fn parse_retry_after(value: &str) -> Option<SystemTime> {
     let value = value.trim();
     if let Ok(seconds) = value.parse::<u64>() {

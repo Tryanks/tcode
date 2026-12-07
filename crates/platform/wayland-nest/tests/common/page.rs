@@ -1,7 +1,3 @@
-//! A WebKitGTK page on the nest, hosted as the preview hosts it: GTK in this
-//! process on the nest's socket and run by [`run_gtk`], the view drawn on a
-//! surface of the session, the session's pointer on that surface.
-
 use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
@@ -52,9 +48,6 @@ pub struct Page {
 }
 
 impl Page {
-    /// Starts a session, the nest in it and GTK on the nest, then opens
-    /// [`PAGE`] in a view that fills the host's surface and has the
-    /// keyboard, and waits for the session to show it.
     pub fn open() -> Self {
         let session = Session::start();
         // SAFETY: the session's connection and surface outlive the test.
@@ -126,17 +119,12 @@ impl Page {
             .unwrap_or_default()
     }
 
-    /// Runs GTK, answering the page as the host does, until `done` holds for
-    /// the page's state. Looks again at each change of state and each event
-    /// of the nest.
     pub fn run_until(&mut self, what: &str, mut done: impl FnMut(&serde_json::Value) -> bool) {
         while !done(&self.state()) {
             self.turn(what);
         }
     }
 
-    /// Runs GTK until the page has copied to the host's clipboard again;
-    /// returns what it copied.
     pub fn next_copy(&mut self) -> String {
         loop {
             if let Some(Event::Copied(text)) = self.turn("a copy") {
@@ -145,8 +133,6 @@ impl Page {
         }
     }
 
-    /// Runs GTK until the session shows something at `(x, y)` of the view
-    /// that `done` accepts.
     pub fn until_shown(
         &mut self,
         what: &str,
@@ -163,8 +149,6 @@ impl Page {
         }
     }
 
-    /// Runs GTK until the page's state changes or the nest sends an event,
-    /// which is handled as the host handles it and returned.
     fn turn(&mut self, what: &str) -> Option<Event> {
         let (titles, events) = (self.titles.clone(), self.events.clone());
         let woke = drive(&mut self.gtk, async {
@@ -205,13 +189,10 @@ impl Page {
 
 impl Drop for Page {
     fn drop(&mut self) {
-        // As the host does before it closes its connection to the session.
         self.nest.leave_host();
     }
 }
 
-/// Runs `future` to its end with GTK running beside it, as the host's loop
-/// runs both.
 fn drive<T>(
     gtk: &mut Pin<Box<dyn Future<Output = Infallible>>>,
     future: impl Future<Output = T>,

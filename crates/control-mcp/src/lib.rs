@@ -1,8 +1,3 @@
-//! In-process MCP server through which a thread's model observes and operates Tcode.
-//! Every tool is offered to every thread the server is given to: what a call may do without
-//! asking is the harness's permission mode to decide, as for any other tool, and each tool's
-//! description says when it is the user's to ask for.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -12,12 +7,8 @@ mod tools;
 pub use params::*;
 pub use tools::{instructions, tool_descriptions};
 
-/// How a call names the thread making it. Which thread that is comes from the connection: the
-/// model cannot be told its id, since a fork's conversation is its source's and a harness
-/// shows a server's instructions and its own system prompt once per conversation.
 pub const OWN_THREAD: &str = "self";
 
-/// One call of a `tcode_control` tool, with its parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ControlOp {
     ListProjects(ListProjectsParams),
@@ -57,10 +48,6 @@ pub enum ControlOp {
     StartThreadOnMachine(StartThreadOnMachineParams),
 }
 
-/// What decides which tools a thread is offered: whether threads are given `tcode_control`
-/// at all, whether another thread started this one as a subagent, whether the user opened
-/// it to research a model's guide, and whether its machine lets it start threads on the
-/// other machines of its group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThreadAccess {
     pub enabled: bool,
@@ -79,10 +66,6 @@ impl ThreadAccess {
         }
     }
 
-    /// Every tool, but `report_result` only for a subagent, its one channel to the thread
-    /// that started it, `set_model_guide` only for the thread that researches a guide, and
-    /// the tools about the group's machines only where the machine lets its threads reach
-    /// them.
     pub fn offers(&self, tool: &str) -> bool {
         self.enabled
             && match tool {
@@ -100,7 +83,6 @@ const LIST_MACHINES: &str = "list_machines";
 const START_THREAD_ON_MACHINE: &str = "start_thread_on_machine";
 
 impl ControlOp {
-    /// The call of `tool` with `args`, read as the server reads a call's arguments.
     pub fn parse(tool: &str, args: serde_json::Value) -> Result<Self, String> {
         fn read<P: serde::de::DeserializeOwned>(args: serde_json::Value) -> Result<P, String> {
             serde_json::from_value(args).map_err(|error| format!("invalid arguments: {error}"))
@@ -145,7 +127,6 @@ impl ControlOp {
         })
     }
 
-    /// The call's arguments, as [`Self::parse`] reads them back.
     pub fn args(&self) -> serde_json::Value {
         let args = match self {
             Self::ListProjects(p) => serde_json::to_value(p),
@@ -227,8 +208,6 @@ impl ControlOp {
         }
     }
 
-    /// Whether the call answers per target, so a target that is unknown or closed to the
-    /// caller skips that item instead of refusing the whole call.
     pub fn answers_per_target(&self) -> bool {
         matches!(
             self,
@@ -240,7 +219,6 @@ impl ControlOp {
         )
     }
 
-    /// Threads the call acts on or reads, as named in its parameters.
     pub fn target_thread_ids(&self) -> Vec<&str> {
         match self {
             Self::GetThread(p) => vec![p.thread_id.as_str()],
@@ -297,7 +275,6 @@ impl ControlOp {
         }
     }
 
-    /// Put the calling thread's id wherever the call names it as [`OWN_THREAD`].
     pub fn name_caller(&mut self, caller: &str) {
         let ids: Vec<&mut String> = match self {
             Self::GetThread(p) => vec![&mut p.thread_id],
@@ -346,10 +323,8 @@ impl ControlOp {
 
 #[derive(Debug)]
 pub struct BrokerRequest {
-    /// The calling thread, baked into its bearer token.
     pub thread_id: String,
     pub op: ControlOp,
-    /// The machine of the group the call is for; `None` for this one.
     pub machine: Option<String>,
     pub reply: async_channel::Sender<Result<serde_json::Value, String>>,
 }
@@ -357,16 +332,10 @@ pub struct BrokerRequest {
 pub type Broker = mcp_host::Broker<BrokerRequest>;
 pub type TokenRegistry = mcp_host::TokenRegistry<tools::Service>;
 
-/// Answers a thread id with its current access; `None` for a thread the host does not know,
-/// which is offered nothing.
 pub type AccessResolver = Arc<dyn Fn(&str) -> Option<ThreadAccess> + Send + Sync>;
 
-/// Tool names with the descriptions a connection listed them with.
 pub type ListedTools = Vec<(String, String)>;
 
-/// The resolver the runtime installs when it attaches the server, and the tools each
-/// thread's latest connection was actually given. Until a resolver is set, and for a thread
-/// it does not know, a connection is offered nothing.
 #[derive(Clone, Default)]
 pub struct AccessSource {
     resolver: Arc<Mutex<Option<AccessResolver>>>,
@@ -385,9 +354,6 @@ impl AccessSource {
             .unwrap_or_else(ThreadAccess::none)
     }
 
-    /// The tools, with descriptions, the thread's latest connection listed; `None` before
-    /// its provider first connected. Access changed since then shows here only once the
-    /// provider connects again.
     pub fn offered(&self, thread_id: &str) -> Option<ListedTools> {
         self.offered.lock().unwrap().get(thread_id).cloned()
     }

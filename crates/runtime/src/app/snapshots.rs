@@ -320,10 +320,6 @@ impl DomainDiff {
         self.subscriptions.clone_from(&state.subscriptions);
     }
 
-    /// Bring the index summary up to date when only residents borrowed one
-    /// at a time moved: their activity and their ancestors' (whom a child
-    /// holds) is all such a change can reach. `false` when a touched thread
-    /// is not an unarchived stored one, which only a full rebuild places.
     fn update_touched_activity(&mut self, state: &AppState, cx: &mut HostCx) -> bool {
         let Some(activity) =
             state.touched_activity(state.residents.touched_since(self.residents_seen))
@@ -359,10 +355,6 @@ impl DomainDiff {
     }
 }
 
-/// The value each of `descriptors` runs at, and the ids of those whose value
-/// is only what Tcode sent. With no process, it is what a launch sends: the
-/// thread's choice, else the option's default. A running harness says itself
-/// for the options it reports, and until it has, those have no value here.
 fn running_options(
     session: &ActiveSession,
     descriptors: &[OptionDescriptor],
@@ -416,9 +408,6 @@ fn running_options(
     (running, unconfirmed)
 }
 
-/// The model the session runs, and whether that is only what Tcode sent: with
-/// no process, the thread's; else what the harness reported, nothing until it
-/// has, and what was sent when it reports none.
 fn running_model(session: &ActiveSession) -> (Option<String>, bool) {
     if matches!(session.runtime, Runtime::Idle) {
         return (session.meta.model.clone(), false);
@@ -450,9 +439,6 @@ fn index_changes(
             events.push(ServerEvent::IndexUpsertSession(Box::new(meta.clone())));
         }
     }
-    // A project goes before what it held: a client showing its draft, which
-    // is listed for being shown, then looks for what to show next among the
-    // projects that remain.
     for project in &old.projects {
         if !new_projects.contains(project.id.as_str()) {
             events.push(ServerEvent::IndexRemoveProject {
@@ -514,8 +500,6 @@ fn index_summary_changes(
     events
 }
 
-/// Visiting a thread changes only its visit time, so that alone crosses the
-/// wire rather than every setting.
 fn settings_change(old: &Settings, new: &Settings) -> ServerEvent {
     let only_visits = Settings {
         last_visited: new.last_visited.clone(),
@@ -818,8 +802,6 @@ impl AppState {
         summary
     }
 
-    /// Settled threads after `before`, the most recently settled first, with
-    /// what the index's summary would say of them.
     pub(crate) fn settled_sessions(
         &self,
         principal: &tcode_protocol::Principal,
@@ -1201,9 +1183,6 @@ impl AppState {
         }
     }
 
-    /// The profiles and models `policy` lets a space's members run.
-    /// A provider none of whose permission modes the policy allows is not
-    /// offered, nor is a profile the policy leaves no model of.
     pub(super) fn scoped_provider_choices(
         &self,
         policy: &tcode_protocol::SpacePolicy,
@@ -1238,7 +1217,6 @@ impl AppState {
 
     fn scope_snapshot(&self, principal: &tcode_protocol::Principal) -> tcode_protocol::Scope {
         match principal {
-            // A machine never subscribes; a viewer sees what a full device sees.
             tcode_protocol::Principal::Full
             | tcode_protocol::Principal::Viewer { .. }
             | tcode_protocol::Principal::Machine { .. } => tcode_protocol::Scope::Full,
@@ -1319,9 +1297,6 @@ impl AppState {
         }
     }
 
-    /// Reconcile the deliberate local live-terminal handle registry after one
-    /// host mailbox turn. Only opaque `Arc<Terminal>` values cross this path;
-    /// layout and context data are emitted in `SessionStatus`.
     pub(crate) fn sync_terminal_handles(&self) {
         self.terminal_registry.replace_from(
             self.residents
@@ -1387,9 +1362,6 @@ impl AppState {
             }
             Topic::DiskUsage => ServerEvent::DiskUsageReplaced(self.disk_usage.clone()),
             Topic::ProjectMoves => ServerEvent::ProjectMovesReplaced(self.project_moves_snapshot()),
-            // Retained latest-run status, so a client that subscribes after a
-            // fast completion still recovers the outcome. `None` means no run
-            // has ever started for this project.
             Topic::ExternalImport { project_id } => ServerEvent::ExternalImportStatusReplaced {
                 project_id: project_id.clone(),
                 status: self.external_imports.get(project_id).cloned(),
@@ -1424,8 +1396,6 @@ impl AppState {
         })
     }
 
-    /// The requests a session waits on. A provider shut down without a closing
-    /// record leaves them open in the timeline; only an in-flight turn waits.
     fn open_requests<'a>(
         &'a self,
         session_id: &str,
@@ -1443,8 +1413,6 @@ impl AppState {
         )
     }
 
-    /// What `lead_id`'s `tcode_control` children wait on now, in child id
-    /// order.
     fn child_requests(&self, lead_id: &str) -> Vec<tcode_protocol::ChildRequests> {
         let mut children: Vec<_> = self
             .residents
@@ -1497,10 +1465,6 @@ impl AppState {
         self.session_status_with_activity(session_id, &ActivityProjection::new(self))
     }
 
-    /// The active model's option descriptors: pushed over the wire by the
-    /// provider, or read from the provider's model catalog. Before a wire
-    /// provider goes live, fall back to the model's catalog descriptors so
-    /// drafts and idle threads expose per-model controls (such as effort).
     pub(super) fn model_option_descriptors(
         &self,
         session: &ActiveSession,
@@ -1566,8 +1530,6 @@ impl AppState {
             })
         });
         let (approvals, user_input) = self.open_requests(session_id, session);
-        // The provider reports the window it was launched with; a selection
-        // made since then caps the meter until the restart that applies it.
         let selected_window =
             agent::context_window::selected(&provider_option_descriptors, &meta.option_selections);
         let context_window = session
@@ -1651,8 +1613,6 @@ impl AppState {
             terminal_split_available: self.terminal_split_available(session),
             usage: session.timeline.usage,
             context_window,
-            // A provider shut down without a closing record leaves its turn
-            // running in the timeline; only an in-flight turn is live.
             running_turn: session
                 .turn_in_flight
                 .then(|| session.timeline.running_turn())
@@ -1723,9 +1683,6 @@ impl AppState {
             .sort_by_key(|meta| std::cmp::Reverse(meta.updated_at));
     }
 
-    /// Enqueue a FIFO barrier used by the application quit hook. The returned
-    /// receiver resolves only after every earlier store write has committed,
-    /// with the store failure that lost one if any did.
     pub fn store_write_barrier(
         &mut self,
         cx: &mut HostCx,

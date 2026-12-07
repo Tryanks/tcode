@@ -120,9 +120,6 @@ pub(crate) fn work_log_body(rows: Vec<AnyElement>) -> Div {
     v_flex().w_full().gap_1().pl(px(22.)).children(rows)
 }
 
-/// The spinner while the run goes on; once it settles, how long it took and,
-/// only for a bad ending, a chip saying so. One cross-fades into the other.
-/// The duration sits on the baseline of the header's `label`.
 #[allow(clippy::too_many_arguments)]
 fn settled_state(
     motion: &crate::motion::owned::Owned,
@@ -154,7 +151,6 @@ fn settled_state(
                         .child(Spinner::new().color(primary))
                         .into_any_element();
                 }
-                // A settled run needs no badge; only a bad ending is called out.
                 let failure = match outcome {
                     TurnStatus::Completed => None,
                     TurnStatus::Failed => Some(crate::tr!("chat.work_log_failed")),

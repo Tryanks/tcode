@@ -1,12 +1,3 @@
-//! Rows that come into a sidebar list and go out of it: a thread started,
-//! archived or settled away, a caption a section brings, the rows "Show
-//! more" adds, the hint an emptied list shows.
-//!
-//! A sidebar list's disclosures fold their own rows (`fold_row`), so a row
-//! one brings or takes — one below full height, or one a moving disclosure
-//! leaves out of the list — is the disclosure's, and arrives or leaves here
-//! only when no disclosure moves it.
-
 use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
@@ -41,21 +32,6 @@ impl<V> Default for RowPresence<V> {
 }
 
 impl<V: Clone> RowPresence<V> {
-    /// The list's rows are now `rows`, each a key with its fold factor (a
-    /// negative one is a row a moving disclosure leaves out, which the list
-    /// does not hold). Called every frame, before `list` is spliced for rows
-    /// that changed, while it still lays out the rows it drew: a row that
-    /// came in where the view was arrives, and one that went while in view
-    /// folds away, drawn from what `left` gives for its old index. A list
-    /// replaced whole (another project filter, another layout) is the same
-    /// change of many rows at once. The rows a list opens with are in place
-    /// at once, as are rows that came in out of view. While a disclosure
-    /// moves (`folding`), what comes and goes is its rows, which it folds.
-    ///
-    /// A row whose factor moved while the list kept its rows is measured
-    /// again: `list` measures only the rows in its view, so one a disclosure
-    /// grows past the view's edge would keep, and scroll by, the height it
-    /// had there.
     pub(super) fn update(
         &mut self,
         rows: &[(u64, f32)],

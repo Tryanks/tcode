@@ -1,10 +1,5 @@
 use super::*;
 
-/// request_user_input is answered by question id (`{"answers": {<id>:
-/// {"answers": [...]}}}`, `protocol/src/request_user_input.rs` at
-/// rust-v0.167.0); request_user_input_async asks titles with bare
-/// option labels and is answered later (`AsyncUserInputQuestion`,
-/// `protocol/src/items.rs`). Content invented.
 #[test]
 fn a_question_is_what_it_asked_and_the_answers_by_its_id() {
     let asked = question_family(
@@ -266,11 +261,6 @@ fn permission_profile_list_uses_cwd_and_preserves_availability() {
     });
 }
 
-/// Codex 0.167.0 settles its own open requests when their turn ends or is
-/// interrupted and says so with `serverRequest/resolved` (`v2/ServerRequestResolvedNotification.ts`;
-/// `abort_pending_server_requests` and `resolve_server_request` in
-/// `codex-rs/app-server` at `rust-v0.167.0`). It also follows an answer
-/// Tcode gave, which is then already settled.
 #[test]
 fn requests_codex_settles_itself_are_reported_resolved() {
     smol::block_on(async {
@@ -549,9 +539,6 @@ fn auto_review_denial_is_visible_and_only_explicitly_overridden() {
     });
 }
 
-/// A fork before a turn is `thread/fork` with `beforeTurnId`, which
-/// `v2/ThreadForkParams.ts` of 0.167.0 defines as "fork before, excluding
-/// that turn and all later turns"; ChatGPT.app 26.1103 sends it the same way.
 #[test]
 fn fork_request_uses_native_method_and_resume_thread_id() {
     let resume = ResumeCursor(json!({"thread_id": "thread-source"}));
@@ -632,8 +619,6 @@ fn mcp_builder_handles_both_one_and_none() {
                 table["http_headers"]["Authorization"].as_str(),
                 Some(authorization)
             );
-            // Nothing else: no `bearer_token`, which Codex refuses for
-            // HTTP, and no key that approves the server's tools ahead.
             assert_eq!(
                 table.as_table().unwrap().keys().collect::<Vec<_>>(),
                 ["http_headers", "url"]
@@ -717,9 +702,6 @@ fn test_actor() -> (Actor, Receiver<AgentEvent>) {
     )
 }
 
-/// Everything Tcode wrote to Codex since the last call, in order. The
-/// echo child returns lines in the order they were written, so a marker
-/// written now comes back after all of them.
 async fn written(actor: &mut Actor) -> Vec<Value> {
     let marker = json!({"tcode_test_marker": true});
     send_json(&mut actor.stdin, &marker).unwrap();
@@ -736,7 +718,6 @@ async fn written(actor: &mut Actor) -> Vec<Value> {
     }
 }
 
-/// The one message Tcode wrote to Codex since the last read.
 async fn sent(actor: &mut Actor) -> Value {
     let written = written(actor).await;
     let [message] = <[Value; 1]>::try_from(written)
@@ -744,8 +725,6 @@ async fn sent(actor: &mut Actor) -> Value {
     message
 }
 
-/// A moved thread's next `turn/start` names the directory it moved to, and so does
-/// every one after it until Codex starts a turn there: a refused request moved nothing.
 #[test]
 fn a_move_rides_turn_start_until_codex_starts_a_turn_there() {
     smol::block_on(async {
@@ -807,7 +786,6 @@ fn a_move_rides_turn_start_until_codex_starts_a_turn_there() {
 fn child_thread_lifecycle_preserves_parent_steer_and_interrupt() {
     smol::block_on(async {
         let (mut actor, events) = test_actor();
-        // The child's turn ends before the parent's does.
         for (method, thread, turn) in [
             ("turn/started", "thread-1", json!({"id":"T1"})),
             ("turn/started", "thread_child", json!({"id":"T2"})),
@@ -854,8 +832,6 @@ fn child_thread_lifecycle_preserves_parent_steer_and_interrupt() {
     });
 }
 
-/// Shapes from the 0.164.0 app-server schema (`ThreadGoalSetParams`,
-/// `ThreadGoalUpdatedNotification`, `ThreadGoalClearedNotification`).
 #[test]
 fn goal_commands_and_notifications_use_the_thread_goal_wire() {
     smol::block_on(async {
@@ -1071,7 +1047,6 @@ fn async_question_answers_steer_the_running_turn_with_codex_reply_envelope() {
             events.try_recv().unwrap(),
             AgentEvent::TurnStarted { .. }
         ));
-        // `request_user_input_async` as the 0.167.0 schema shapes it (`v2/ThreadItem.ts`, `v2/AsyncUserInputQuestion.ts`).
         actor
                 .handle_line(
                     &json!({"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{
@@ -1242,8 +1217,6 @@ fn steer_acceptance_waits_for_the_consumed_user_message_echo() {
             "the turn/steer reply only means the input was enqueued"
         );
 
-        // The turn's own prompt echo arriving late must not be mistaken
-        // for the steer.
         actor
                 .handle_line(&json!({"method":"item/started","params":{"threadId":"thread-1","item":{
                     "type":"userMessage","id":"u0","content":[{"type":"text","text":"original prompt"}]
@@ -1304,10 +1277,6 @@ fn steer_acceptance_waits_for_the_consumed_user_message_echo() {
     });
 }
 
-/// The runtime routes a steer while its own turn flag is still set, but
-/// `turn/completed` can already be on the wire. The actor then has no turn
-/// to steer into and must say which request it dropped, so the runtime can
-/// send the text as a new turn instead of losing it.
 #[test]
 fn steer_after_turn_completed_is_rejected_by_request_id() {
     smol::block_on(async {
@@ -1389,7 +1358,6 @@ fn rejected_turn_start_synthesizes_failed_completion() {
             }
         ));
 
-        // A rejection that races an already-started turn must not fail it.
         actor
             .handle_command(SessionCommand::SendTurn {
                 delivery_id: 8,
@@ -1402,7 +1370,6 @@ fn rejected_turn_start_synthesizes_failed_completion() {
         let _ = events.try_recv().unwrap(); // TurnAccepted
         let request = sent(&mut actor).await;
         let id = request["id"].as_i64().unwrap();
-        // The turn started before Codex refused the duplicate request.
         actor
                 .handle_line(r#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-live"}}}"#)
                 .await;
@@ -1490,7 +1457,6 @@ fn maps_model_list_entry_to_spec() {
         }
         other => panic!("expected serviceTier Select, got {other:?}"),
     }
-    // Native window first and default; the largest one Codex clamps to last.
     match &spec.options[2] {
         OptionDescriptor::Select {
             id,
@@ -1508,8 +1474,6 @@ fn maps_model_list_entry_to_spec() {
     }
 }
 
-/// `v2/Model.ts` `serviceTiers` (codex 0.167.0); which of them are fast
-/// mode is ChatGPT.app's rule (26.1103).
 #[test]
 fn hidden_model_is_skipped_and_fast_tiers_say_so() {
     assert!(
@@ -1572,9 +1536,6 @@ fn hidden_model_is_skipped_and_fast_tiers_say_so() {
     }
 }
 
-/// Codex takes an image as a `data:` URL and a sound by its file's path
-/// (`localAudio`); a PDF or any other file reaches it as its path after the
-/// text.
 #[test]
 fn turn_input_carries_images_and_sounds_and_other_files_by_path() {
     let file = |media_type: &str, path: &str| Attachment {
@@ -1621,9 +1582,6 @@ fn skills_list_response_parses_to_provider_commands() {
     );
 }
 
-/// A configured codex that dies at startup (as a broken npm install does)
-/// says why in the startup error: its exit status and its stderr, not
-/// just "exited during startup". `cat app-server` is such a process.
 #[cfg(unix)]
 #[test]
 fn startup_failure_reports_exit_status_and_stderr_tail() {
@@ -1664,11 +1622,6 @@ fn a_usage_read_asks_the_running_app_server() {
     });
 }
 
-/// What is written to a running command's stdin is part of the command:
-/// each line it finishes, as ChatGPT.app lists them (a backspace takes
-/// back a character, ^C drops the line so far), and the item Codex
-/// completes keeps them. Shapes from the 0.167.0 schema
-/// (`v2/TerminalInteractionNotification.ts`, `v2/ThreadItem.ts`).
 #[test]
 fn the_lines_typed_into_a_command_are_part_of_it() {
     smol::block_on(async {
@@ -1737,7 +1690,6 @@ fn background_terminals_are_listed_read_again_and_stopped() {
         let list = sent(&mut actor).await;
         assert_eq!(list["method"], "thread/backgroundTerminals/list");
         assert_eq!(list["params"], json!({"threadId": "thread-1"}));
-        // `v2/ThreadBackgroundTerminalsListResponse.ts` of the 0.167.0 schema.
         let running = json!({"data":[{
                 "itemId":"call_1","processId":"98412","command":"sleep 40",
                 "cwd":"/tmp/project","osPid":null,"cpuPercent":null,"rssKb":null
@@ -1872,10 +1824,6 @@ fn a_new_model_and_effort_go_out_with_the_next_turn() {
     });
 }
 
-/// A turn that fails on an overloaded server offers Retry with no
-/// countdown, as ChatGPT.app 26.1103 does against app-server 0.162.0-alpha.18
-/// and later. Retry continues the thread with empty input, once, even when
-/// the background-terminal read the failed turn scheduled has come due.
 #[test]
 fn capacity_failure_offers_a_manual_retry() {
     smol::block_on(async {
@@ -1886,7 +1834,6 @@ fn capacity_failure_offers_a_manual_retry() {
                 &json!({"threadId": "thread-1", "turn": {"id": "overloaded"}}),
             )
             .await;
-        // `v2/TurnCompletedNotification.ts` and `v2/TurnError.ts` of 0.167.0.
         actor
             .handle_line(
                 &json!({"method": "turn/completed", "params": {
@@ -1924,7 +1871,6 @@ fn capacity_failure_offers_a_manual_retry() {
         assert_eq!(request["method"], "turn/start");
         assert_eq!(request["params"]["threadId"], "thread-1");
         assert_eq!(request["params"]["input"], json!([]));
-        // A second client cannot submit the same retry while start is pending.
         actor
             .handle_command(SessionCommand::RetryTurn {
                 turn_id: "overloaded".into(),
@@ -2194,9 +2140,6 @@ fn subagent_interaction_preserves_completion_until_work_restarts() {
     });
 }
 
-/// The lead's turn ends while the child it spawned still works, as
-/// Codex 0.166 reports a spawn the model did not wait on: the spawn goes
-/// on in the background, said once, and a child that has finished is not.
 #[test]
 fn a_subagent_a_completed_turn_left_running_goes_on_in_the_background() {
     smol::block_on(async {
@@ -2534,10 +2477,6 @@ fn maps_core_item_kinds() {
     );
 }
 
-/// A sleep and an image generation, as Codex sent them, arrive as the
-/// calls a rollout records them as, of the families they are: the sleep
-/// finished once it completes, the picture an image the call holds,
-/// kept where Codex saved it.
 #[test]
 fn sleeps_and_image_generations_arrive_as_their_calls() {
     let sleep = json!({"type":"sleep","id":"call_000000000000000000000003","durationMs":20000});
@@ -2681,7 +2620,6 @@ fn request_user_input_maps_questions_and_answer_wire_shape() {
                 assert_eq!(questions[0].id, "os");
                 assert_eq!(questions[0].options[0].label, "macOS");
                 assert!(!questions[0].multi_select);
-                // Free-text-only questions remain valid with empty options.
                 assert_eq!(questions[1].id, "free");
                 assert_eq!(questions[1].header, "");
                 assert_eq!(questions[1].question, "Any notes?");
@@ -2888,11 +2826,6 @@ fn elicitation_form_maps_fields_and_accepts_typed_content() {
     });
 }
 
-/// An answer that does not fit the form's schema is not sent: the request
-/// goes back to the user with the answers filled in, as ChatGPT.app 26.1103
-/// keeps its form open ("Check this answer and try again"), and the
-/// corrected answers are accepted. The request is `form` mode of
-/// `v2/McpServerElicitationRequestParams.ts` of 0.167.0.
 #[test]
 fn elicitation_answer_that_does_not_fit_goes_back_to_the_user() {
     smol::block_on(async {
@@ -3066,13 +2999,6 @@ fn openai_form_elicitation_declines_with_result_and_warning() {
     });
 }
 
-/// What Codex says outside a turn's items reaches the user in its own
-/// words, and a configuration warning Codex repeats to the thread is shown
-/// once. Shapes are `ConfigWarningNotification`, `WarningNotification`,
-/// `DeprecationNoticeNotification` and
-/// `McpServerStatusUpdatedNotification` of `ServerNotification.json`
-/// (`codex app-server generate-json-schema --experimental`, codex-cli
-/// 0.169.0); the content is invented.
 #[test]
 fn notices_outside_a_turn_reach_the_user_as_codex_gave_them() {
     smol::block_on(async {
@@ -3205,7 +3131,6 @@ fn maps_fixture_envelopes_and_approval_response() {
             (ApprovalDecision::Cancel, "cancel"),
         ] {
             if decision == ApprovalDecision::Cancel {
-                // Re-enter through the native request, never a seeded pending map.
                 actor.handle_line(approval_line).await;
                 assert!(matches!(
                     events.try_recv().unwrap(),
@@ -3233,10 +3158,6 @@ fn maps_fixture_envelopes_and_approval_response() {
     });
 }
 
-/// The 0.166.0 `thread/revert` wire: a finished turn's native id is its
-/// restore point; the revert names it as `beforeTurnId`; a turn it stops
-/// ends interrupted before the rewind is reported; a refusal keeps
-/// Codex's words and says why.
 #[test]
 fn a_rewind_reverts_the_thread_before_a_finished_turn() {
     smol::block_on(async {
@@ -3320,8 +3241,6 @@ fn a_rewind_reverts_the_thread_before_a_finished_turn() {
     });
 }
 
-/// Replies queued in the order Codex sends them, for a startup step that
-/// reads its own replies off the transport.
 async fn replies(replies: impl IntoIterator<Item = (i64, Value)>) -> Receiver<ChildOutput> {
     let (tx, rx) = smol::channel::unbounded();
     for (id, result) in replies {
@@ -3331,11 +3250,6 @@ async fn replies(replies: impl IntoIterator<Item = (i64, Value)>) -> Receiver<Ch
     rx
 }
 
-/// A turn's `collaborationMode` names the model and effort as ChatGPT.app
-/// 26.1103 fills them: the chosen effort, else the configured one (the
-/// thread's `reasoningEffort`), else the model's own default from
-/// `model/list`; the model is the one the thread runs. The replies are
-/// `v2/ThreadStartResponse.ts` and `v2/Model.ts` of 0.167.0.
 #[test]
 fn a_turn_runs_at_the_chosen_then_configured_then_the_models_effort() {
     smol::block_on(async {
@@ -3442,9 +3356,6 @@ fn a_turn_runs_at_the_chosen_then_configured_then_the_models_effort() {
     });
 }
 
-/// Only a paginated thread written to disk can be reverted, so each
-/// session says whether its thread can, from the `thread/start` result
-/// (`v2/ThreadStartResponse.ts` and `v2/Thread.ts` of 0.167.0).
 #[test]
 fn a_thread_says_whether_it_can_be_reverted() {
     smol::block_on(async {

@@ -160,7 +160,6 @@ impl WorkspaceStore {
         self.providers_replica.thread_models(provider, acp_agent_id)
     }
 
-    /// Installed ACP agent `id`'s own models; none before it listed them.
     pub(crate) fn acp_models(&self, id: &str) -> &[agent::ModelSpec] {
         self.providers_replica
             .acp_models
@@ -168,7 +167,6 @@ impl WorkspaceStore {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// Why the latest listing of `provider`'s models failed.
     pub(crate) fn models_error(&self, provider: agent::ProviderKind) -> Option<&str> {
         self.providers_replica
             .model_errors
@@ -308,8 +306,6 @@ impl WorkspaceStore {
         self.settings_replica.provider_color(profile_id)
     }
 
-    /// Why the host's saved secrets could not be read.
-    /// What of `provider`'s model catalog could not be read.
     pub fn model_problems(&self, provider: agent::ProviderKind) -> &[String] {
         self.providers_replica
             .model_problems

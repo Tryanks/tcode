@@ -2,10 +2,6 @@ use super::*;
 use agent::{ApprovalDecision, ApprovalKind, FileChangeKind, RewindMode};
 use serde_json::json;
 
-/// A thread's latest activity is what it last started: the stream of a
-/// running item leaves it be, an item only ever seen through its deltas
-/// counts from the first, a child's items are its mirror's, and the end
-/// of the turn clears it for good, whatever straggles in after.
 #[test]
 fn latest_activity_follows_item_starts_and_clears_when_the_turn_ends() {
     let item = |id: &str, content| ThreadItem {
@@ -137,8 +133,6 @@ fn latest_activity_follows_item_starts_and_clears_when_the_turn_ends() {
     }
 }
 
-/// An item that starts before it can say what it does names it once it
-/// can, and whatever it names is clipped for the index.
 #[test]
 fn latest_activity_takes_what_an_update_names_and_clips_it() {
     let call = |input| {
@@ -253,10 +247,6 @@ fn latest_activity_prefers_an_earlier_in_progress_command_over_interim_prose() {
     }
 }
 
-/// A tool window says how long its call took: the time between the
-/// item's start and its completion, and nothing for an item that only
-/// ever arrived complete (an import, a provider that reports results
-/// alone).
 #[test]
 fn an_item_seen_starting_keeps_when_it_finished() {
     let read = |id: &str, status| ThreadItem {
@@ -448,8 +438,6 @@ fn provider_relay_marker_folds_before_the_next_user_message() {
 
 #[test]
 fn repeated_compacting_status_announces_one_compaction() {
-    // Claude re-sends `status: compacting` per compaction phase and as a
-    // 30s keepalive while one compaction runs.
     let compacting = || {
         AgentEvent::ContextCompacted(agent::Compaction {
             in_progress: true,
@@ -557,7 +545,6 @@ fn divider(timeline: &Timeline) -> &Rewound {
 #[test]
 fn provider_conversation_rewind_is_an_append_only_timeline_marker() {
     let mut events = checkpointed_turns(3);
-    // A rewind as logs before rewind dividers recorded it.
     events.push(
             serde_json::from_str(
                 r#"{"type":"rewind_completed","checkpoint_id":"checkpoint-2","mode":"conversation","prefill":"prompt 2"}"#,
@@ -583,8 +570,6 @@ fn provider_conversation_rewind_is_an_append_only_timeline_marker() {
         EntryContent::Item(ItemContent::UserMessage { text, .. }) if text == "prompt 2"
     ));
 
-    // New work after the divider joins its turn; removed history does not
-    // reappear even though the underlying log remains append-only.
     timeline.apply_at(None, &user_msg("user-4", "replacement prompt"));
     assert_eq!(timeline.turns.len(), 2);
     assert!(matches!(
@@ -593,11 +578,6 @@ fn provider_conversation_rewind_is_an_append_only_timeline_marker() {
     ));
 }
 
-/// A thread outlives its provider processes, and a process numbers its
-/// turns from scratch (Claude Code's and an ACP agent's `turn-1`, …). A
-/// restore point a later process reports lands on that process's turn,
-/// not on the thread's first turn of the same name, or rewinding the
-/// first turn would cut at the later prompt.
 #[test]
 fn a_restore_point_lands_on_the_latest_turn_its_provider_named() {
     let mut events = Vec::new();
@@ -737,7 +717,6 @@ fn a_rewind_to_a_steer_keeps_the_turn_before_it() {
         "no restore point is left for a steer the cut removed"
     );
     assert_eq!(timeline.turns.len(), 2);
-    // A client that still showed the later steer cannot cut there again.
     let mut stale = rewind(None);
     if let AgentEvent::RewindCompleted { checkpoint_id, .. } = &mut stale {
         *checkpoint_id = "later-steer-checkpoint".into();
@@ -1014,8 +993,6 @@ fn correlated_steering_replays_pending_then_only_matching_acceptance() {
         }
     ));
 
-    // A restart folds the persisted request and acceptance to the same
-    // accepted state; confirmation cannot regress to pending on replay.
     let replayed = Timeline::fold_events([
         user_msg("user-a", "start"),
         AgentEvent::TurnStarted {
@@ -1637,8 +1614,6 @@ fn assistant(id: &str, text: &str) -> AgentEvent {
     })
 }
 
-/// A statusless tool-like item: its lifecycle is only knowable from the
-/// event variant that carried it (Codex maps `webSearch` this way).
 fn web_search(id: &str) -> ThreadItem {
     ThreadItem {
         id: id.into(),
@@ -2023,11 +1998,6 @@ fn served_model_change_sets_turn_meta_and_adds_one_divider() {
     }
 }
 
-/// Logs recorded before pi named its streamed messages carry every
-/// turn's assistant stream under the same placeholder id. A stream
-/// continues the open turn's item; the earlier turn's entry is a
-/// different message, and a suffix of the log (as history pages load)
-/// must fold its turns exactly like the whole log does.
 #[test]
 fn streamed_deltas_follow_background_items_and_keep_reused_replies_in_their_turns() {
     let turn = |n: u64| {
@@ -2146,13 +2116,6 @@ fn streamed_deltas_follow_background_items_and_keep_reused_replies_in_their_turn
     );
 }
 
-/// The ACP session (`acp_session.rs`, shared by ACP agents, Cursor and
-/// Grok) names text blocks `thought-N` / `msg-N` from a counter that
-/// starts at zero in every provider process, so the first turn after a
-/// restart (app relaunch, or the one-hour idle reap) streams and completes
-/// the same ids the thread's first process used. The recorded Grok
-/// `resumed_turn.jsonl` shows a resumed process's first turn as
-/// `thought-1`, `msg-2`. Each turn must keep its own reply.
 #[test]
 fn a_restarted_provider_reusing_an_earlier_turns_item_ids_keeps_both_turns_replies() {
     let reasoning = |id: &str, text: &str| {

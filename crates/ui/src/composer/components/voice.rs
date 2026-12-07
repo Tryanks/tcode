@@ -17,10 +17,7 @@ pub(in super::super) struct Voice {
     pub(in super::super) pending_submit: Option<bool>,
 }
 
-/// Where a dictation writes. Its settled text stays as written; each
-/// revision replaces only the hypothesis after it.
 struct Insertion {
-    /// Where the hypothesis starts, after the settled text.
     start: usize,
     hypothesis: String,
     writes: std::collections::VecDeque<(std::ops::Range<usize>, usize)>,
@@ -55,8 +52,6 @@ impl Voice {
             }),
         );
         subscriptions.push(cx.observe(&state, |_, _, cx| cx.notify()));
-        // A permission granted or revoked in System Settings shows once the
-        // user comes back to Tcode.
         subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.voice
@@ -86,7 +81,6 @@ impl Composer {
         if locale != self.voice.locale {
             self.abort_dictation(cx);
             self.voice.state.update(cx, |state, cx| {
-                // Preserve session ids so a previous sink cannot address a new session.
                 let previous = std::mem::replace(state, SpeechState::new(cx));
                 *state = client::configure(previous, locale, cx);
             });
@@ -190,8 +184,6 @@ impl Composer {
         status.is_active()
     }
 
-    /// Stops an active dictation and defers the send until its final
-    /// transcript is in the draft.
     pub(in super::super) fn submit_after_dictation(
         &mut self,
         steer: bool,
@@ -277,9 +269,6 @@ impl Composer {
         cx.notify();
     }
 
-    /// Settled text is written once and each revision replaces only the
-    /// hypothesis after it, so a write, and the undo step it leaves, is the
-    /// size of the revision rather than of the session.
     fn write_revision(&mut self, revision: &Revision, window: &mut Window, cx: &mut Context<Self>) {
         let Some(insertion) = self.voice.insertion.as_mut() else {
             return;

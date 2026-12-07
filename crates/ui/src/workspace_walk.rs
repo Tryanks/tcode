@@ -9,9 +9,6 @@ pub fn relativize_to_workspace(path: &str, cwd: &Path) -> String {
         .unwrap_or_else(|_| path.to_owned())
 }
 
-/// A ranked filter over workspace entries (case-insensitive), capped at `limit`.
-/// Basename matches rank above path-only matches; a basename prefix match ranks
-/// first. Empty query returns the first `limit` entries.
 pub fn filter_entries<'a>(
     entries: &'a [PathEntry],
     query: &str,

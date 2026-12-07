@@ -1,23 +1,3 @@
-//! Windows-only caption controls: minimize, maximize/restore, close.
-//!
-//! On Windows the window is client-decorated (`crates/app/src/main.rs` marks the
-//! titlebar transparent there), so the system draws no caption buttons and the
-//! app must supply them. macOS keeps its native traffic lights and Linux keeps
-//! its system titlebar, so on both this module renders nothing.
-//!
-//! The window has no titlebar row of its own: the sidebar, chat and right-panel
-//! columns all run to the window top. So the cluster rides the top strip of
-//! whichever column is currently *rightmost* — [`hosts_caption_for_state`] is
-//! that routing rule, and it names at most one surface so no layout can render
-//! two clusters.
-//!
-//! The buttons are hit-tested natively: each declares a
-//! [`gpui::WindowControlArea`], which the Windows backend answers `WM_NCHITTEST`
-//! with (`HTMINBUTTON`/`HTMAXBUTTON`/`HTCLOSE`). That gives real Windows
-//! behavior — snap layouts on maximize hover included — and means the buttons
-//! need no click handlers of their own and are never part of the surrounding
-//! drag area.
-
 use crate::theme::ActiveTheme as _;
 use crate::{
     icon::{Icon, IconName},
@@ -34,12 +14,8 @@ use crate::window_state::Route;
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) const CAPTION_STRIP_HEIGHT: f32 = 52.;
-/// Width of one button — the width Windows uses for its own caption buttons.
 const CAPTION_BUTTON_WIDTH: f32 = 46.;
-/// Horizontal space the whole cluster occupies, for surfaces that must reserve
-/// room for it rather than simply place it last in a row.
 pub(crate) const CAPTION_CLUSTER_WIDTH: f32 = CAPTION_BUTTON_WIDTH * 3.;
-/// Whether this build owns its window chrome and must draw caption buttons.
 const CLIENT_DECORATED: bool = cfg!(target_os = "windows");
 pub(crate) const RIGHT_PANEL_CAPTION_WIDTH: f32 = if CLIENT_DECORATED {
     CAPTION_CLUSTER_WIDTH
@@ -49,16 +25,10 @@ pub(crate) const RIGHT_PANEL_CAPTION_WIDTH: f32 = if CLIENT_DECORATED {
 
 pub(crate) const TRAFFIC_LIGHT_INSET: f32 = 80.;
 
-/// Whether the system draws traffic lights over the top-left of this app's
-/// windows outside full screen. Only macOS has them, and not where the app
-/// lays out as a mobile build: the window the phone preview opens there
-/// (`examples/phone.rs`) has no titlebar to hold them.
 pub(crate) fn has_traffic_lights(cx: &App) -> bool {
     cfg!(target_os = "macos") && !crate::window_seam::is_mobile(cx)
 }
 
-/// Left inset a top strip keeps clear of the native macOS traffic lights,
-/// which the system draws over the window's top-left outside full screen.
 pub(crate) fn traffic_light_inset(window: &Window, cx: &App) -> Pixels {
     if has_traffic_lights(cx) && !window.is_fullscreen() {
         px(TRAFFIC_LIGHT_INSET)
@@ -80,9 +50,6 @@ pub(crate) fn compact_hosts_caption() -> bool {
     CLIENT_DECORATED
 }
 
-/// Whether `surface` must render the caption cluster this frame: the one whose
-/// top strip owns the window's top-right corner, on a build that draws its
-/// own caption buttons.
 pub(crate) fn hosts_caption_for_state(
     surface: CaptionSurface,
     route: Route,
@@ -134,17 +101,6 @@ impl CaptionButton {
     }
 }
 
-/// Mark an *inert* stretch of a top strip as the window's drag handle.
-///
-/// [`crate::window_drag_area`] moves the window with `start_window_move` and
-/// zooms it with `titlebar_double_click` — both no-ops on Windows, where the
-/// only way to drag (and to double-click-maximize, and to get snap) is a native
-/// `HTCAPTION` region. So on Windows the strips additionally hand their empty
-/// area to the platform.
-///
-/// Apply this only to elements with no controls inside: an `HTCAPTION` area
-/// swallows clicks on anything under it that does not [`InteractiveElement::occlude`]
-/// itself — which is exactly why the caption buttons above do occlude.
 pub(crate) fn drag_region<E: InteractiveElement>(el: E) -> E {
     if CLIENT_DECORATED {
         el.window_control_area(WindowControlArea::Drag)
@@ -164,8 +120,6 @@ pub(crate) fn below_caption(close: impl IntoElement, cx: &App) -> gpui::Div {
         .child(close)
 }
 
-/// The caption cluster, in Windows order: minimize, maximize/restore, close.
-/// Call only when [`hosts_caption`] is true for the surface being rendered.
 pub(crate) fn caption_controls(window: &Window, cx: &App) -> impl IntoElement {
     let maximized = window.is_maximized();
     div()
@@ -184,11 +138,6 @@ pub(crate) fn caption_controls(window: &Window, cx: &App) -> impl IntoElement {
 }
 
 fn caption_button(button: CaptionButton, maximized: bool, cx: &App) -> impl IntoElement {
-    // Close is destructive, so it takes the full danger fill; the ordinary
-    // controls stay subtle. The glyph on that fill is `primary_foreground`
-    // (white in both modes) — Windows' own white close glyph. Not
-    // `danger_foreground`: that token is the *red* used to write danger text on
-    // a normal background, so it would be red-on-red here.
     let (hover_bg, pressed_bg, active_fg) = if button == CaptionButton::Close {
         (
             cx.theme().danger,
@@ -237,9 +186,6 @@ fn caption_button(button: CaptionButton, maximized: bool, cx: &App) -> impl Into
             .bg(fill)
             .text_color(fg)
             .window_control_area(button.area())
-            // Blocking the mouse ends gpui's hit test at this button, so neither the
-            // header's drag listeners nor any enclosing `Drag` control area is in
-            // the hit set — the platform sees a caption button, never a drag area.
             .occlude()
             .on_hover(on_hover)
             .active(move |style| style.bg(pressed_bg).text_color(active_fg))

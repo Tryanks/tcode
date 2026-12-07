@@ -6,9 +6,6 @@ use std::{
 };
 use tcode_core::project::SessionMeta;
 
-/// Ordered metadata with id and parent lookups invalidated by every mutable
-/// access. Positions are cached only while the underlying order and metadata
-/// are immutable.
 pub struct SessionIndex {
     records: Revisioned<Vec<SessionMeta>>,
     children: OnceCell<HashMap<String, Vec<usize>>>,

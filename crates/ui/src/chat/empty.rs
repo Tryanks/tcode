@@ -11,7 +11,6 @@ impl ChatView {
             )
             .into_any_element();
         }
-        // No draft comes to a machine that lets this device only view it.
         if self.workspace_store.read(cx).view_only() {
             return crate::material::empty_state(
                 Icon::new(IconName::Folder),
@@ -33,8 +32,6 @@ impl ChatView {
             )
             .into_any_element();
         }
-        // A full workspace with nothing to show is on its way to a draft the
-        // shell asked for; a page of its own here would only flash by.
         div().flex_1().into_any_element()
     }
 }

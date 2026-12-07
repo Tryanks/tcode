@@ -11,8 +11,6 @@ use super::*;
 use crate::settings_page::SettingsPage;
 use crate::store::WorkspaceAttachment;
 
-/// The project as the host names it: a path on the host, which this
-/// client never reads.
 const ROOT: &str = "/host/work/tcode";
 
 struct Host {
@@ -80,8 +78,6 @@ fn send(incoming: &async_channel::Sender<String>, topic: Topic, event: ServerEve
         .unwrap();
 }
 
-/// Two Claude Code accounts, the built-in `claude` and `user`, with
-/// the project last worked in.
 fn settings() -> Settings {
     let mut settings = Settings {
         last_project_id: Some("tcode".into()),
@@ -173,10 +169,6 @@ fn catalog(
 const USER: PluginScope = PluginScope::User;
 const PROJECT: PluginScope = PluginScope::Project;
 
-/// What the host listed for the two accounts. `alpha` is installed in
-/// both, on in `claude` and off in `user`; `delta` only in `claude`,
-/// from a marketplace `user` lacks; `beta` is enabled by the project
-/// and only `claude` has its files; `gamma` is offered to both.
 fn catalogs() -> Vec<ProviderPluginCatalog> {
     let alpha = |on: bool| {
         installed(
@@ -465,8 +457,6 @@ fn destructive_challenge_lists_uninstalls_and_accept_answers_it(cx: &mut TestApp
             accept: true
         }]
     );
-    // The replica still shows the challenge until the host has acted on
-    // the answer; the person is not asked again meanwhile.
     host.replicate(pending, cx);
     assert!(cx.debug_bounds("plugin-challenge-accept").is_none());
 }

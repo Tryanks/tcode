@@ -1,73 +1,3 @@
-//! In-process `tcode_computer_use` MCP server: desktop automation for every
-//! MCP-capable provider (accessibility-tree observation, state-scoped refs,
-//! transactional actions). The tool design was informed by
-//! <https://github.com/injaneity/pi-computer-use>.
-//!
-//! Served over the shared loopback streamable-HTTP host with a distinct bearer
-//! token, registered per session when computer use is enabled. It runs inside
-//! Tcode so macOS permissions apply to the running app; there is no helper
-//! app. macOS uses AX/CGEvent and Windows adapts the `uiautomation` crate;
-//! other platforms report that computer use is unsupported rather than timing
-//! out. Browser automation is the separate `tcode_preview` server: this one
-//! exposes desktop windows, not CDP browser roots.
-//!
-//! # Tool surface
-//!
-//! `find_roots` (ranked window roots `@rN`), `observe_ui` (folded outline with
-//! element refs `@eN`, a `state_id` and, per image mode, a screenshot),
-//! `search_ui` / `expand_ui` / `inspect_ui` (queries over the stored outline
-//! that never touch the live UI), `act_ui` (a transaction of `press`, `click`,
-//! `set_text`, `type_text`, `keypress`, `scroll`, `drag`, `move_mouse` against a
-//! `state_id`, optionally with an `expect` postcondition), `read_text` (page
-//! through long text) and `wait_for` (a text/role condition).
-//!
-//! # Contract
-//!
-//! - Every `@e` ref belongs to the `state_id` that produced it. Observations
-//!   are immutable and kept in a bounded LRU (default 8) of the session's
-//!   own, which no other thread's calls evict; acting from an
-//!   evicted state is rejected and the model must observe again. A step
-//!   whose target's live role or title no longer matches the state fails.
-//! - `act_ui` reports `worked` / `didnt` / `unknown` per step, stops at the
-//!   first failure, and never treats event delivery alone as semantic success
-//!   when an `expect` was given. Each step reports its `delivery` (`ax`,
-//!   `background_pid`, `window_message`, `none`) and the transaction its
-//!   `activation` (`none`, `background`).
-//! - Model-visible text is capped; oversized results return a preview plus a
-//!   continuation ref for `read_text`.
-//! - A window of at least 20,000 square points whose outline exposes fewer
-//!   than three titled, valued or described descendants (the root title does
-//!   not count) is reported `text_sparse`. Image mode `auto` then attaches one
-//!   downscaled window screenshot when capture permission exists; `always` and
-//!   `never` do what they say. The fallback is OCR-free and synthesizes no
-//!   nodes.
-//! - macOS tries AX actions before synthesizing input, posts events to the
-//!   target process without stealing focus, and relies on optional private
-//!   routing APIs, so delivery never implies the application changed.
-//!   When background key delivery cannot start for `type_text`, `keypress`
-//!   or `set_text`'s keyboard replacement, the step fails with the cause and
-//!   delivery `none`; no step brings an app to the front.
-//! - Windows tries UI Automation patterns first and otherwise posts window
-//!   messages to the target's own windows (`backend::windows::input`, which
-//!   names what posted messages cannot reach); it never activates a window
-//!   except through UI Automation focus.
-//! - No action moves the user's pointer: `clippy.toml` refuses the global
-//!   input APIs. `show_agent_cursor`
-//!   (default on) draws the agent cursor (`backend::cursor`, drawn by each
-//!   platform's overlay); the cursor and everything it draws, ripples
-//!   included, are visible only while no other application's window covers
-//!   the action point on the target window.
-//! - macOS needs Accessibility (`AXIsProcessTrusted`) and, for screenshots,
-//!   Screen Recording (`CGPreflightScreenCaptureAccess`); `permissions`
-//!   checks and requests them, and Screen Recording grants that need a
-//!   relaunch are carried across it by `tcode_services::relaunch`. Windows has
-//!   no such gate and reports both as available.
-//!
-//! Compilation establishes none of the native permission or input-delivery
-//! behaviour: exercise backend changes on the target platform, and run the
-//! ignored `macos_overlay` test (`cargo test -p computer-use-mcp --test
-//! macos_overlay -- --ignored`) only when a desktop slot is free.
-
 pub mod backend;
 pub mod config;
 mod feedback;
@@ -76,22 +6,13 @@ pub mod permissions;
 pub mod state;
 pub mod tools;
 
-/// Return the frontmost application pid on macOS, or `None` elsewhere.
 pub use backend::frontmost_pid;
 
-/// A running computer-use MCP server and the bearer token required to access it.
 pub struct ComputerUseMcpServer {
-    /// Streamable-HTTP endpoint, e.g. `http://127.0.0.1:53211/computer-use`.
     pub url: String,
     pub tokens: TokenRegistry,
 }
 
-/// Diagnostic entry for `tcode --cu-smoke`: exercises the platform backend
-/// (root enumeration + observing every root) against the live desktop and
-/// returns a human-readable summary. Used to validate a backend on real
-/// hardware without wiring an MCP client. Read-only: it never performs an
-/// action, so it cannot disturb the live session. Never panics — every failure
-/// becomes a line in the summary.
 pub fn smoke() -> String {
     use std::fmt::Write as _;
 
@@ -153,8 +74,6 @@ pub fn start(host: &mut mcp_host::Host) -> ComputerUseMcpServer {
     ComputerUseMcpServer { url, tokens }
 }
 
-/// Uses the shared authenticated registry; weak feedback controls do not keep a
-/// mounted service alive after its actual route and handlers have been dropped.
 #[derive(Clone)]
 pub struct TokenRegistry {
     services: mcp_host::TokenRegistry<tools::Service>,
@@ -180,7 +99,6 @@ impl TokenRegistry {
             session.cancel();
         }
     }
-    /// Refuse the session's calls until [`Self::resume`].
     pub fn suspend(&self, session_id: &str) {
         self.services.suspend(session_id);
     }
@@ -258,7 +176,6 @@ mod feedback_lifecycle_tests {
         let published_success = success.ticket();
         success.complete();
         drop(success);
-        // rmcp cancels a request's token as it sends that request's response.
         answered.cancel();
         assert!(
             published_success.is_current(),

@@ -1,5 +1,3 @@
-//! The WebKit slot's native navigation boundary. The transport owns URL identity;
-//! this adapter preserves WebKit requests and resumes them on GPUI's foreground.
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -26,8 +24,6 @@ use wry::WebViewExtMacOS as _;
 
 use super::lifecycle::BrowserLifecycle;
 
-/// objc2-web-kit declares WKWebView, and the delegate methods that take one,
-/// for macOS only.
 #[cfg(target_os = "ios")]
 type WKWebView = AnyObject;
 
@@ -60,7 +56,6 @@ define_class!(
     unsafe impl NSObjectProtocol for NavigationDelegate {
         #[unsafe(method(respondsToSelector:))]
         fn responds_to(&self, selector: Sel) -> bool {
-            // WebKit caches optional delegate methods at installation time.
             (unsafe { msg_send![super(self), respondsToSelector: selector] })
                 || self.ivars().original.respondsToSelector(selector)
         }
@@ -77,9 +72,6 @@ define_class!(
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
         fn policy(&self, webview: &WKWebView, action: &WKNavigationAction,
             handler: &block2::Block<dyn Fn(WKNavigationActionPolicy)>) {
-            // wry's URL-only callback loses frame identity and request bytes.
-            // Keep its policy for subframes and pass the full request for a
-            // top-level redirect, including method/body/site authorization.
             let main_frame = unsafe { action.targetFrame() }.is_some_and(|frame| unsafe { frame.isMainFrame() });
             let request = unsafe { action.request() };
             let actual = request.URL().and_then(|url| url.absoluteString()).map(|url| url.to_string());

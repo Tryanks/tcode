@@ -1,7 +1,3 @@
-//! Writes to a GitHub native stack: the asynchronous merge of a layer with the layers below it,
-//! and the rebase of every unmerged layer onto the one below it. Each re-reads the stack first
-//! and goes ahead only at exactly the layers and heads the user confirmed.
-
 use super::{
     GitHubError, RequestOptions, RestRequest,
     api::Authentication,
@@ -87,8 +83,6 @@ pub fn merge_outcome(status: &MergeStatus) -> Option<Outcome> {
     })
 }
 
-/// The layers a write goes ahead with must be exactly `expected`, each at its confirmed head:
-/// a layer added, removed or reordered, or a head moved, rejects it before anything is sent.
 fn check_heads(
     layers: &[&PullRequestStackLayerState],
     expected: &[PullRequestStackHead],
@@ -269,10 +263,6 @@ impl PullRequestReads {
         })
     }
 
-    /// Submits GitHub's asynchronous merge of `key` and every unmerged layer below it, once a
-    /// fresh read of the stack shows exactly the confirmed scope at its confirmed heads, every
-    /// layer of it open and ready for review. A conflict naming an operation already running is
-    /// followed instead of submitting another.
     pub fn merge_stack(
         &self,
         key: &PullRequestKey,
@@ -373,8 +363,6 @@ impl PullRequestReads {
         };
         let parsed: Value = response.json().unwrap_or_default();
         if response.status == 409 {
-            // GitHub keeps one merge request per stack; the one it names is followed, never
-            // a second submitted.
             return match parsed["details"]["uuid"]
                 .as_str()
                 .or(parsed["uuid"].as_str())
@@ -486,8 +474,6 @@ impl PullRequestReads {
 }
 
 impl RebasePlan {
-    /// Runs the planned rebase until it ends or `stop` stops it, telling `progress` each layer's
-    /// step, and answers how it ended.
     pub fn run(
         &self,
         stop: &stack_rebase::Stop,

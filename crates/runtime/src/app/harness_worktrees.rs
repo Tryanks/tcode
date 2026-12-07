@@ -122,10 +122,6 @@ impl AppState {
     }
 }
 
-/// Provision `name` for a harness asking from `cwd`: in the checkout `cwd` is in, from
-/// what it has checked out now. A name the thread was given a worktree for before is
-/// answered with that worktree while it is there, as Claude Code resumes an existing
-/// worktree of the name its `EnterWorktree` is given.
 fn provision_for_harness(
     cwd: &Path,
     name: &str,

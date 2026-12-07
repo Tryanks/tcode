@@ -120,27 +120,17 @@ fn child_id(id: &ElementId, channel: impl Into<gpui::SharedString>) -> ElementId
     ElementId::NamedChild(std::sync::Arc::new(id.clone()), channel.into())
 }
 
-/// Something a page shows only some of the time, sampled by [`shown`]: what
-/// to draw, and how far in it is.
 #[derive(Clone, PartialEq)]
 pub(crate) struct Shown<T> {
     id: ElementId,
     pub value: T,
     progress: f32,
     leaving: bool,
-    /// Where its fold keeps its measurement when an owner holds it
-    /// ([`owned::Owned::shown`]); in element state otherwise.
     measure: Option<Measure>,
 }
 
 pub(crate) type Measure = std::rc::Rc<std::cell::Cell<Option<Size<Pixels>>>>;
 
-/// Follow `value` in and out of a page along `curve`. Once it is `None` the
-/// last value it had is kept until it has gone, so whatever leaves is drawn
-/// as it was. A page that opens with it shows it at rest. The caller draws
-/// the result through [`Shown::fold`] or [`Shown::fade`] whenever this is
-/// `Some`, at the same place in the tree, so the element keeps its ids while
-/// it comes and goes.
 pub(crate) fn shown<T: Clone + PartialEq + 'static>(
     id: impl Into<ElementId>,
     value: Option<T>,
@@ -168,10 +158,6 @@ impl<T> Shown<T> {
         self.fold_across_gap(px(0.), content)
     }
 
-    /// [`Self::fold_across`] in a row with a `gap` between its children: the
-    /// gap before it comes and goes with it, so nothing beside it jumps by
-    /// the gap as it starts or finishes. At rest it is its content in the
-    /// row: it shrinks as far as its content does and no further.
     pub(crate) fn fold_across_gap(&self, gap: Pixels, content: impl IntoElement) -> AnyElement {
         self.reveal("fold-across", Axis::Horizontal, gap, content)
     }
@@ -196,10 +182,6 @@ impl<T> Shown<T> {
         .into_any_element()
     }
 
-    /// In a row that divides its width among its children (a segmented
-    /// track): its share grows from nothing and fades in, and gives itself
-    /// back to the others as it fades out, with the `gap` before it. At
-    /// rest it takes a whole share, and no less than its content.
     pub(crate) fn fold_share(&self, gap: Pixels, content: impl IntoElement) -> AnyElement {
         let progress = self.progress.clamp(0., 1.);
         self.frame(content)
@@ -250,29 +232,13 @@ pub(crate) fn fold(
     .fold(content)
 }
 
-/// A fold's clipped, measured height, or width: every fold Tcode draws.
-///
-/// gpui-base's `MotionReveal` lays a child it has not measured yet out at
-/// zero height, so a section open on the frame that first draws it (a
-/// message's actions, an open disclosure) comes in a frame late and moves
-/// what is below; and it folds only heights. This one lays its child out as
-/// itself while it is at rest or unmeasured, and clips it to its measurement
-/// scaled by the progress only while it folds. Its content keeps its place
-/// in the tree in both.
-///
-/// In a row at rest it lays out its content alone, as if it were not there:
-/// a box of its own around the content would let the row shrink the box
-/// below what the content can shrink to, and the content would be drawn at
-/// its own width over what is beside it.
 struct Reveal {
     id: ElementId,
     progress: f32,
     leaving: bool,
     measure: Option<Measure>,
     axis: Axis,
-    /// In a row, the gap before it that it brings and takes away.
     gap: Pixels,
-    /// What it draws, until it is laid out as [`Self::child`].
     content: Option<AnyElement>,
     child: Option<AnyElement>,
 }
@@ -316,10 +282,6 @@ impl gpui::Element for Reveal {
                 Axis::Vertical => {
                     style.size.width = gpui::relative(1.).into();
                     style.size.height = (size.height * progress.clamp(0., 1.)).into();
-                    // Content at rest is no shorter than itself in a column
-                    // that overflows; a box with only a height would be
-                    // shrunk to make room, to nothing in a full scroll
-                    // column, and the fold would jump open at its end.
                     style.flex_shrink = 0.;
                 }
                 Axis::Horizontal => {
@@ -522,14 +484,6 @@ fn draw_change(
         .into_any_element()
 }
 
-/// Mutually exclusive states of one region (loading, loaded, failed) that
-/// cross-fade: each state draws in its own layer, so its element tree holds
-/// while it fades. The current layer is laid out; a leaving one is drawn
-/// under it from the top, inert. With [`CrossFade::fill`] every layer fills
-/// the region, which then needs a definite size. Unlike [`cross_fade`],
-/// which gives each new value a fresh slot, a state keeps its layer however
-/// its content changes, so a list's scroll or a page's inputs hold; and only
-/// the layers on screen are built.
 pub(crate) struct CrossFade {
     id: ElementId,
     current: usize,
@@ -554,9 +508,6 @@ impl CrossFade {
         Clock::Element.layers(id, current, count, &curve.into(), window, cx)
     }
 
-    /// Layers at the opacities their owner sampled from a clock it keeps,
-    /// for a region whose fade must stay in step with other motion that
-    /// clock drives, and whose owner decides when a change snaps.
     pub(crate) fn sampled(id: impl Into<ElementId>, current: usize, opacity: Vec<f32>) -> Self {
         Self {
             id: id.into(),
@@ -591,26 +542,16 @@ impl CrossFade {
         self
     }
 
-    /// Draws `layer` even while it is out: unseen and covered, so it lays
-    /// itself out and readies what it shows (a thread's rows measured, its
-    /// Markdown built) before it fades in, in the place it will fade in from.
     pub(crate) fn stage(mut self, layer: usize) -> Self {
         self.staged = Some(layer);
         self
     }
 
-    /// A press anywhere in the region gives the keyboard to `focus`, the
-    /// handle its owner tracks. A leaving or staged layer's shield occludes
-    /// every hitbox painted before it, the owner's own among them, so
-    /// GPUI's focus-on-press, which asks the owner's hitbox whether it is
-    /// hovered, never sees a press over the shield; the shield takes the
-    /// press for the owner instead, so what it covers still gets none.
     pub(crate) fn keyboard(mut self, focus: gpui::FocusHandle) -> Self {
         self.keyboard = Some(focus);
         self
     }
 
-    /// Whether `layer` is drawn this frame, so only those are built.
     pub(crate) fn shows(&self, layer: usize) -> bool {
         layer == self.current
             || self.staged == Some(layer)
@@ -662,8 +603,6 @@ impl CrossFade {
                     .child(faded::faded(self.opacity[layer], content))
                     .when(leaving, |el| {
                         el.child(shield().when_some(keyboard.clone(), |shield, focus| {
-                            // As GPUI's own focus-on-press: a press something
-                            // drawn over the shield took is left to it.
                             shield.on_any_mouse_down(move |_, window, cx| {
                                 if !window.default_prevented() {
                                     window.focus(&focus, cx);
@@ -732,8 +671,6 @@ pub(crate) fn status_icon_sized(
     )
 }
 
-/// An element built when it renders, for a helper that holds only `&App`
-/// and so cannot reach the window a transition samples.
 #[derive(IntoElement)]
 pub(crate) struct Sampled(Build);
 

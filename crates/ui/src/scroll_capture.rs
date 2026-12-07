@@ -1,12 +1,3 @@
-//! The chat timeline as the target of the platform's scrolling screenshot.
-//!
-//! Android's screenshot tool extends a capture by asking the app which view
-//! scrolls, then for the pixels that would sit above or below the viewport,
-//! one tile at a time. GPUI cannot read its own frames back, so the host
-//! answers with the timeline's rectangle, scrolls the timeline to each tile
-//! and lets the platform copy the window after the frame is painted. Every
-//! call here is in window pixels; the host converts to the device scale.
-
 use gpui::{App, Bounds, Pixels};
 
 pub use crate::chat::CaptureScroll;
@@ -31,7 +22,6 @@ pub fn viewport(cx: &mut App) -> Option<Bounds<Pixels>> {
     with_chat(cx, |chat, _| chat.capture_viewport()).flatten()
 }
 
-/// Device pixels per window pixel for the window being captured.
 pub fn scale_factor(cx: &mut App) -> Option<f32> {
     let (window, _) = current_window_shell(cx)?;
     window.update(cx, |_, window, _| window.scale_factor()).ok()
@@ -41,9 +31,6 @@ pub fn begin(cx: &mut App) -> bool {
     with_chat(cx, |chat, cx| chat.capture_begin(cx)).unwrap_or(false)
 }
 
-/// Scroll so that the content `offset` below the viewport's top at the start
-/// of the capture is at the top now. `None` once the timeline is no longer
-/// being captured.
 pub fn scroll(cx: &mut App, offset: Pixels) -> Option<CaptureScroll> {
     with_chat(cx, |chat, cx| chat.capture_scroll(offset, cx)).flatten()
 }

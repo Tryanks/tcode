@@ -143,10 +143,6 @@ impl RenderOnce for Checkbox {
             window,
             cx,
         );
-        // gpui-base's Checkbox keeps its own focus handle, leaving only GPUI's
-        // `focus_visible`, which switches at once, to show the keyboard's
-        // focus: it is handed this handle instead, and the ring fades in and
-        // out over the box (`motion::focus_ring`).
         let focus = crate::motion::focus_ring::handle(&self.id, window, cx);
         let radius = cx.theme().tokens.radius.sm;
         self.base

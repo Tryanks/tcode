@@ -24,15 +24,10 @@ pub fn attachment_dir(data_root: &Path, session_id: &str) -> PathBuf {
     attachments_root(data_root).join(session_id)
 }
 
-/// Where a thread's record of what its sessions wrote, as their agent
-/// reported it, is kept ([`agent::write_journal`]): in Tcode's data, never the
-/// workspace.
 pub fn write_journal_dir(data_root: &Path, session_id: &str) -> PathBuf {
     data_root.join("write-journals").join(session_id)
 }
 
-/// The directory every session's attachment directory lives under; a client
-/// may only save attachments below it.
 pub fn attachments_root(data_root: &Path) -> PathBuf {
     data_root.join("attachments")
 }
@@ -62,9 +57,6 @@ fn upload_file_name(name: &str) -> String {
 
 const MAX_UPLOAD_NAME_BYTES: usize = 200;
 
-/// Write `bytes` at `offset` of a reserved upload, returning its new length.
-/// Only the next bytes in order are taken, so a chunk can never overwrite or
-/// leave a hole in what already arrived.
 pub fn append_upload(path: &Path, offset: u64, bytes: &[u8]) -> io::Result<u64> {
     let mut file = std::fs::OpenOptions::new().append(true).open(path)?;
     let length = file.metadata()?.len();
@@ -130,9 +122,6 @@ impl UserDirectories {
         })
     }
 
-    /// `path` as this machine names it: a leading `~` component is the home;
-    /// anything else must be absolute. `..` and `.` are folded away without
-    /// following links, so the path keeps the shape the user typed.
     pub fn resolve_host_path(&self, path: &Path) -> io::Result<PathBuf> {
         let expanded = match path.strip_prefix("~") {
             Ok(rest) => self
@@ -285,9 +274,6 @@ fn create_directory(path: &Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    /// Add Project's folder list: `~` is this host's home, `..` folds without
-    /// following links, only folders are listed (a link to one included, in
-    /// name order ignoring case), and a path the host cannot place is refused.
     #[test]
     fn browsing_lists_the_folders_of_a_host_directory() {
         let home = std::env::temp_dir().join(format!("tcode-browse-{}", uuid::Uuid::new_v4()));

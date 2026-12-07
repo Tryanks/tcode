@@ -1,11 +1,3 @@
-//! The pictures of an HTML visual: inline `<svg>` and `data:image/*`, drawn
-//! on the background executor and held while the visual shows them.
-//!
-//! An inline `<svg>` is rewritten before `usvg` draws it, because `usvg`
-//! knows nothing of the page around it: `var(--...)` and `currentColor`
-//! take their values from the element, the page's `<style>` rules are put
-//! inside it, and whatever would make `usvg` read a file is taken out.
-
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -89,8 +81,6 @@ impl MediaSlots {
         self.resolved.contains_key(&key)
     }
 
-    /// The drawing `key` names, held here or drawn recently; failing that,
-    /// the same picture at another scale, to show until this one is drawn.
     pub(crate) fn find(&self, key: RasterKey) -> Option<(RasterKey, RasterState)> {
         if let Some(state) = self.resolved.get(&key) {
             return Some((key, state.clone()));
@@ -178,8 +168,6 @@ pub(crate) struct SvgPage<'a> {
 }
 
 impl SvgPage<'_> {
-    /// The families `usvg` sets the page's text in: the theme's font names
-    /// a face of the system's that `usvg` finds by its fallbacks only.
     fn sans(&self) -> String {
         (!self.font_sans.is_empty())
             .then_some(self.font_sans)
@@ -190,9 +178,6 @@ impl SvgPage<'_> {
             + "sans-serif"
     }
 
-    /// `text` as `usvg` reads it: the custom properties and `currentColor`
-    /// by their values, the theme's fonts as families it can look up, and a
-    /// colour only CSS writes as one SVG writes. `None` past `limit`.
     fn resolve(&self, text: &str, limit: usize) -> Option<String> {
         let mono = format!("'{}', monospace", self.font_mono);
         let text = replace_ascii_case_insensitive(text, "var(--font-sans)", &self.sans());
@@ -390,16 +375,6 @@ fn with_text_fill(xml: &str, color: &str) -> String {
     out
 }
 
-/// Preprocess an inline `<svg>` for `usvg`/`resvg`:
-/// - resolves `var(--...)` custom properties
-/// - replaces `currentColor` with the element's resolved foreground color
-/// - takes out references to anything outside the text itself
-/// - ensures `xmlns="http://www.w3.org/2000/svg"` is present
-/// - puts `css`, the [`page_css`], inside it so classes inside SVG work
-/// - puts `paint`, what the page's rules give the `<svg>` itself, on it
-/// - determines natural dimensions from `width`/`height`/`viewBox`
-///
-/// `None` when the result would be longer than [`MAX_SVG_BYTES`].
 pub(crate) fn prepare_svg(
     raw_svg: &str,
     page: &SvgPage<'_>,
@@ -413,8 +388,6 @@ pub(crate) fn prepare_svg(
 
     let natural = extract_svg_dimensions(&xml);
 
-    // Ensure `<svg ...>` carries xmlns, default color, and explicit pixel dimensions
-    // (usvg cannot rasterize percentage dimensions like `width="100%"` reliably without a viewport).
     if let Some(gt) = open_tag_end(&xml) {
         let open_tag = &xml[..gt];
         let mut additions = String::new();
@@ -508,7 +481,6 @@ pub(crate) fn draw_data_image(data_uri: &str, renderer: &SvgRenderer) -> Drawn {
             .into());
     }
     let mut bgra = reader()?.decode().map_err(failed)?.into_rgba8();
-    // Convert RGBA -> BGRA as GPUI's `RenderImage` expects.
     for pixel in bgra.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
@@ -517,15 +489,6 @@ pub(crate) fn draw_data_image(data_uri: &str, renderer: &SvgRenderer) -> Drawn {
     Ok((render_image, size(px(w as f32), px(h as f32))))
 }
 
-/// `svg` without what makes `usvg` read anything but the text it is given.
-///
-/// `usvg` reads the file an `<image>` names, relative or absolute, and a
-/// document type can declare entities that spell such a name where it cannot
-/// be seen. So the document type goes, and with it every entity but XML's
-/// own, and so does every `href` (`xlink:href`, or under any other prefix)
-/// that is neither a `data:` address nor a `#fragment` of this text. The
-/// search is by text, not by element: it also takes an `href="…"` written
-/// out in a text node or a comment, which draws nothing.
 fn without_external_references(svg: &str) -> String {
     let svg = without_doctype(svg);
     let bytes = svg.as_bytes();

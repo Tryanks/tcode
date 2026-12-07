@@ -1,11 +1,6 @@
 use std::io;
 use std::path::Path;
 
-/// Command names the Zed CLI is installed under. Upstream's installer uses
-/// `zed`, but on Linux that collides with the ZFS event daemon (also `zed`),
-/// so several distributions rename the editor's binary — Zed's own packaging
-/// docs suggest `zedit`, `zeditor`, or `zed-cli`. Try each in turn; the first
-/// one present on PATH wins.
 const ZED_CLI_CANDIDATES: &[&str] = &["zed", "zeditor", "zed-cli", "zedit"];
 
 pub fn open_in_zed(cwd: &Path) -> io::Result<()> {

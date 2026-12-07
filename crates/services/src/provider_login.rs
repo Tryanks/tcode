@@ -1,6 +1,3 @@
-//! A harness CLI's own account sign-in and sign-out (`claude auth login`,
-//! `codex login --device-auth`, …), run for one profile's config directory.
-
 use std::path::Path;
 use std::process::ExitStatus;
 use std::time::Duration;
@@ -88,12 +85,9 @@ enum Step {
     Exited(std::io::Result<ExitStatus>),
 }
 
-/// How long output the CLI wrote before exiting is still read; a process it
-/// started may hold its pipes open long after.
 const DRAIN: Duration = Duration::from_secs(1);
 
 impl LoginRun {
-    /// The next event; `None` after [`LoginEvent::Finished`].
     pub async fn next(&mut self) -> Option<LoginEvent> {
         loop {
             if let Some(event) = self.pending.pop_front() {
@@ -196,7 +190,6 @@ impl LoginRun {
     }
 }
 
-/// The next chunk of a stream, `None` at its end; a closed stream never yields.
 async fn read_chunk(stream: &mut Option<impl futures_lite::AsyncRead + Unpin>) -> Option<Vec<u8>> {
     let Some(stream) = stream else {
         return future::pending().await;
@@ -220,7 +213,6 @@ struct LoginOutput {
 impl LoginOutput {
     fn feed(&mut self, chunk: &[u8]) -> Vec<LoginEvent> {
         self.text.extend_from_slice(chunk);
-        // Codex colors its output even into a pipe.
         let text = agent::strip_ansi(&String::from_utf8_lossy(&self.text));
         let mut events = Vec::new();
         let complete = text.rfind('\n').map_or("", |end| &text[..end]);

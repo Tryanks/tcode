@@ -4,18 +4,9 @@ use tcode_services::store::{CloneBound, Mutation};
 
 use super::storage_pass::{StorageJob, StorageJobDone};
 
-/// A drain of the queue is committed in transactions of at most this many
-/// writes and about this many bytes; streamed deltas then share a commit
-/// instead of each paying for one.
 const MAX_BATCH_WRITES: usize = 256;
 const MAX_BATCH_BYTES: usize = 4 << 20;
 
-/// How long a streamed delta may wait for the ones after it before its
-/// commit. Providers stream deltas tens of milliseconds apart, so committing
-/// each one would pay a full drive flush per delta. A power loss can take at
-/// most this much of an in-flight stream's tail, which replays exactly like
-/// a crash this much earlier: a delta only appends text, and the record that
-/// completes its item commits every delta before it.
 const DELTA_WINDOW: Duration = Duration::from_millis(200);
 
 pub(super) enum StoreWrite {
@@ -62,7 +53,6 @@ pub(super) enum StoreWrite {
         host: String,
         token: Option<String>,
         email: Option<String>,
-        /// The host took the token, signed in as this login when it said.
         accepted: Option<Option<String>>,
         completion: smol::channel::Sender<Result<(), String>>,
     },
@@ -71,22 +61,15 @@ pub(super) enum StoreWrite {
         job: StorageJob,
         completion: smol::channel::Sender<Result<(StorageJobDone, Duration), String>>,
     },
-    /// Pin the committed end and turn index after all earlier queued writes
-    /// have been attempted. A failed write does not prevent a read.
     SnapshotLog {
         id: String,
         end: smol::channel::Sender<Result<tcode_services::store::LogRead, String>>,
     },
-    /// Answered once every write queued before it has committed, or with the
-    /// first store failure since the writer started: a write that failed is
-    /// never certified by a later flush.
     Flush(smol::channel::Sender<Result<(), String>>),
 }
 
 pub(super) enum StoreWriteFailure {
     Error(RuntimeError),
-    /// The store stopped serving after a panic or a broken connection; the
-    /// failed writes are reported separately.
     StoreFailed(String),
 }
 
@@ -210,8 +193,6 @@ impl StoreWrite {
         }
     }
 
-    /// Fail a write the writer never accepted: its waiter hears why, and
-    /// anything else is reported like a failed write.
     pub(super) fn reject(self, reason: &str) -> Option<StoreWriteFailure> {
         match self {
             StoreWrite::Storage { completion, .. } => {
@@ -240,7 +221,6 @@ fn recv_until(
 ) -> Result<Option<StoreWrite>, smol::channel::RecvError> {
     use smol::future::FutureExt as _;
     let timer = clock.timer_at(deadline);
-    // A window that has run out commits before the write that arrived with it.
     smol::block_on(
         async {
             timer.await;
@@ -260,7 +240,6 @@ pub(super) struct StoreWriter {
     pub(super) store: SessionStore,
     pub(super) settings_store: SettingsStore,
     pub(super) failures: smol::channel::Sender<StoreWriteFailure>,
-    /// The first failed database write, until the writer stops.
     unresolved: Option<String>,
     clock: crate::clock::HostClock,
 }
@@ -281,11 +260,6 @@ impl StoreWriter {
         }
     }
 
-    /// Serve `writes` until every sender is gone and the queue is drained.
-    ///
-    /// Streamed deltas wait up to [`DELTA_WINDOW`] for more; any other write
-    /// (an item or turn boundary, a meta, a flush, a log read) commits them
-    /// together with itself at once, and so does the host closing the queue.
     pub(super) fn run(mut self, writes: smol::channel::Receiver<StoreWrite>) {
         let mut queue = Vec::new();
         let mut deadline = None;
@@ -321,8 +295,6 @@ impl StoreWriter {
         self.process(queue);
     }
 
-    /// Database writes accumulate into one transaction; any other write is an
-    /// ordered boundary that commits what came before it first.
     fn process(&mut self, queue: Vec<StoreWrite>) {
         let mut batch = Batch::default();
         for write in queue {

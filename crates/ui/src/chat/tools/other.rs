@@ -1,6 +1,3 @@
-//! Windows for calls about neither the workspace nor the session: a wait,
-//! an image generated.
-
 use std::path::Path;
 
 use agent::ToolFamily;

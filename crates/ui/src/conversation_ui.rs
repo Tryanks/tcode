@@ -19,8 +19,6 @@ pub(crate) struct ConversationUiState {
     pub diff_refresh_generation: u64,
     pub terminal_open: bool,
     pub terminal_height: f32,
-    /// The agent shown beside this conversation in its chat. Kept for the
-    /// session only: a reopened lead shows it again, a restart does not.
     pub side_thread: Option<String>,
 }
 

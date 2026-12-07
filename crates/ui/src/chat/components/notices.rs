@@ -1,12 +1,3 @@
-//! The notices of the flow that are not a divider: the capsules a change of
-//! model or of harness is drawn with; a message Tcode or another thread sent
-//! the model, drawn as a bubble coming in; tags under the message they
-//! describe; what the harness said in a turn, a warning or a request tried
-//! again, as a centred line of its words; amber lines for what went wrong
-//! while the thread carries on; a muted line for what other threads did; a
-//! placeholder for content that is missing; and the thread's banner for
-//! records this build cannot read.
-
 use std::path::Path;
 
 use crate::icon::{Icon, IconName};
@@ -28,17 +19,14 @@ use tcode_core::session::SteeringStatus;
 
 use super::changed_files::ClickHandler;
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// The tallest an opened line's texts stand before they scroll.
 const BODY_MAX_HEIGHT: f32 = 320.;
 
 fn selector(selector: String) -> impl Fn() -> String {
     move || selector.clone()
 }
 
-/// What one capsule names: a model or a harness, after its vendor's glyph.
 pub(crate) struct Capsule {
     pub(crate) glyph: Option<Icon>,
     pub(crate) label: String,
@@ -99,10 +87,6 @@ fn capsule(id: SharedString, capsule: Capsule, warning: bool, cx: &App) -> AnyEl
     }
 }
 
-/// A change from one capsule to another, centred, with what follows it on
-/// the same line (`trailing`); one capsule alone where nothing was named
-/// before. `warning` tints the capsules for a change the harness made on
-/// its own.
 pub(crate) fn capsule_row(
     id: SharedString,
     from: Option<Capsule>,
@@ -191,9 +175,6 @@ pub(crate) struct SenderThread {
     pub(crate) on_open: Option<ClickHandler>,
 }
 
-/// `link`, a thread's title drawn as a link, in `row`, on the machine named
-/// `machine` when it is another machine's, in the order the locale puts the
-/// two.
 fn on_machine(row: gpui::Div, link: AnyElement, machine: Option<&str>) -> gpui::Div {
     let Some(machine) = machine else {
         return row.child(link);
@@ -530,8 +511,6 @@ pub(crate) fn message_tags(entry_id: &str, tags: &[MessageTag], cx: &App) -> Any
         .into_any_element()
 }
 
-/// The leading part of a message's action row while a rewind or its undo
-/// failed: why, in amber, until the next message is sent.
 pub(crate) fn rewind_failure(key: &str, label: String, cx: &App) -> AnyElement {
     let tooltip = label.clone();
     h_flex()

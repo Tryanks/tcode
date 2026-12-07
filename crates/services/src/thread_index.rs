@@ -1,9 +1,3 @@
-//! A thread's content as an agent reads it: the folded timeline addressed by
-//! the log positions that recorded each entry, an outline of its turns,
-//! bounded reads with continuation cursors, search inside one output, a
-//! file's edit history, redaction of common secret formats, and the fence
-//! that marks quoted content as data.
-
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
 use std::ops::RangeInclusive;
@@ -16,7 +10,6 @@ use tcode_core::session::{EntryContent, Timeline, TimelineEntry};
 
 use crate::store::EventLog;
 
-/// One entry of one thread: the log position that first recorded it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Anchor {
     pub session_id: String,
@@ -63,8 +56,6 @@ impl FromStr for Anchor {
 pub struct IndexedLog {
     timeline: Timeline,
     positions: Vec<u64>,
-    /// Each conversation rewind: the row that recorded it and the turns the
-    /// fold kept.
     rewinds: Vec<(u64, usize)>,
     as_of: u64,
 }
@@ -74,8 +65,6 @@ impl IndexedLog {
         let mut timeline = Timeline::default();
         let mut positions: Vec<u64> = Vec::new();
         let mut rewinds = Vec::new();
-        // Where each entry a rewind took out was recorded, for an undo that
-        // puts it back.
         let mut removed = HashMap::new();
         for (record, &row) in log.records.iter().zip(&log.rows) {
             if reorders_entries(&record.event) {
@@ -87,8 +76,6 @@ impl IndexedLog {
                     .collect();
                 timeline.apply_stored(record);
                 positions = reconcile(before, &timeline.entries, row, &mut removed);
-                // The divider ends the log so far and sits in the turn after
-                // the ones the cut kept.
                 if let (AgentEvent::RewindCompleted { .. }, Some(divider)) =
                     (&record.event, timeline.entries.last())
                     && matches!(divider.content, EntryContent::Rewound(_))
@@ -108,8 +95,6 @@ impl IndexedLog {
         }
     }
 
-    /// Every entry the fold shows, with the position that first recorded it,
-    /// in timeline order.
     pub fn entries(&self) -> impl Iterator<Item = (u64, &TimelineEntry)> {
         self.positions
             .iter()
@@ -136,7 +121,6 @@ impl IndexedLog {
     }
 }
 
-/// The events whose fold removes or moves entries instead of appending.
 fn reorders_entries(event: &AgentEvent) -> bool {
     match event {
         AgentEvent::RewindCompleted { mode, .. } => mode.includes_conversation(),
@@ -147,9 +131,6 @@ fn reorders_entries(event: &AgentEvent) -> bool {
     }
 }
 
-/// The positions of `entries` after an event that moved or removed some:
-/// each keeps the position it had `before`, or had when it last left the
-/// fold (`removed`, which takes those that leave now); a new one is `row`'s.
 fn reconcile(
     before: Vec<(String, u64)>,
     entries: &[Arc<TimelineEntry>],
@@ -274,10 +255,6 @@ const SEGMENT_GAP_MS: u64 = 5 * 60 * 1000;
 const HINT_LIMIT: usize = 20;
 const REFERENCE_SCAN_BYTES: usize = 4096;
 
-/// The skeleton of a thread: one row per turn, within `budget_bytes` of
-/// JSON. A budget the detail does not fit is met first by dropping to a
-/// coarser level, then by keeping only the newest turns; `omitted` says
-/// which.
 pub fn outline(
     log: &IndexedLog,
     level: OutlineLevel,
@@ -627,8 +604,6 @@ fn summarize_segment(entries: &[(u64, &TimelineEntry)]) -> OutlineSegment {
     segment
 }
 
-/// Split a turn where a steer arrives, where more than five minutes pass
-/// between entries, and where the assistant speaks again after tool work.
 fn segments<'a, 'e>(
     entries: &'a [(u64, &'e TimelineEntry)],
 ) -> Vec<&'a [(u64, &'e TimelineEntry)]> {
@@ -764,8 +739,6 @@ fn is_hex(text: &str) -> bool {
     text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// Commit hashes named after the word "commit", `#N` references, and
-/// pull-request URLs, in order of first appearance.
 fn collect_references(text: &str, out: &mut Vec<String>) {
     let mut after_commit = false;
     for token in tokens(text) {
@@ -950,11 +923,7 @@ fn redact_outline(outline: &mut Outline) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadSelection {
     Anchors(Vec<u64>),
-    Range {
-        from: u64,
-        to: u64,
-    },
-    /// A `<position>@<offset>` cursor from an earlier read's [`Truncation`].
+    Range { from: u64, to: u64 },
     Cursor(String),
 }
 
@@ -974,8 +943,6 @@ pub struct ReadEntry {
     pub kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ts: Option<u64>,
-    /// The entry's text after redaction and before fencing; the caller wraps
-    /// it with [`fence`].
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub truncated: Option<Truncation>,
@@ -987,18 +954,12 @@ pub struct Truncation {
     pub offset: usize,
     pub shown_head_bytes: usize,
     pub shown_tail_bytes: usize,
-    /// Continues the text after the head; absent when the view reached the end.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
 }
 
-/// The smallest budget a further entry is started with; below it the rest is
-/// reported as omitted instead of cut to a useless stub.
 const MIN_ENTRY_BYTES: usize = 256;
 
-/// The selected entries' text within `max_bytes` in total. An entry longer
-/// than what remains is shown head and tail with a cursor that continues it;
-/// entries after the budget is spent are named in `omitted`.
 pub fn read(log: &IndexedLog, selection: ReadSelection, max_bytes: usize) -> ReadResult {
     let mut result = ReadResult {
         as_of_position: log.as_of_position(),
@@ -1411,9 +1372,6 @@ pub struct FileEdit {
 
 const DIFF_HEAD_BYTES: usize = 2048;
 
-/// Every recorded change to `path`, in log order. `path` matches a recorded
-/// path exactly or as a trailing run of its components, in either direction,
-/// so a relative path finds the absolute one the provider recorded.
 pub fn file_history(log: &IndexedLog, path: &str) -> Vec<FileEdit> {
     let wanted = path.trim_end_matches('/');
     let mut edits = Vec::new();
@@ -1471,10 +1429,6 @@ fn same_file(recorded: &str, wanted: &str) -> bool {
 
 const REDACTED: &str = "[redacted]";
 
-/// `text` with common secret formats replaced by `[redacted]`, and how many
-/// were replaced: AWS access key ids, GitHub tokens, `sk-` API keys, Slack
-/// tokens, bearer tokens and PEM private-key blocks. A heuristic, not a
-/// guarantee.
 pub fn redact(text: &str) -> (String, usize) {
     let bytes = text.as_bytes();
     let mut out = String::new();
@@ -1510,7 +1464,6 @@ fn is_token_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
-/// The byte range of a secret starting at `i`, if one does.
 fn secret_at(text: &str, i: usize) -> Option<(usize, usize)> {
     let rest = &text[i..];
     let bytes = rest.as_bytes();
@@ -1581,8 +1534,6 @@ fn secret_at(text: &str, i: usize) -> Option<(usize, usize)> {
     None
 }
 
-/// `body` between lines that name it as quoted data. The delimiter grows
-/// until no line of the body could be mistaken for it.
 pub fn fence(label: &str, body: &str) -> String {
     let mut dashes = 3;
     loop {

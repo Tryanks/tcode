@@ -1,6 +1,3 @@
-//! Writes to a GitLab merge request. Each is sent once; an answer that cannot say whether the
-//! server applied it is uncertain, never retried.
-
 use super::{
     api::{Request, Response},
     reads::{Mr, PULL_REQUEST, award_name, merge_methods, nodes, text},
@@ -57,7 +54,6 @@ impl Mr<'_> {
                 "React",
             )));
         }
-        // GitLab takes an award back by its id, never by its emoji.
         let viewer = self
             .viewer()
             .map_err(ForgeError::rejection)?
@@ -128,7 +124,6 @@ impl Mr<'_> {
             return Err(Rejection::Invalid);
         }
         let squash = method == PullRequestMergeMethod::Squash;
-        // A merge that is not to wait must say so, or GitLab may keep it for the pipeline.
         let mut body = json!({
             "sha": head,
             "squash": squash,
@@ -172,9 +167,6 @@ const SET_REVIEWERS: &str = "mutation($input: MergeRequestSetReviewersInput!) {
   mergeRequestSetReviewers(input: $input) { errors mergeRequest { reviewers { nodes { username } } } }
 }";
 
-/// Which of `names` a reviewer change in `mode` took, by the reviewers GitLab answered with, and
-/// what became of the rest. A server that takes one reviewer at a time keeps its set without
-/// an error, so only the answered set says whether the change happened.
 pub(super) fn reviewer_change(
     mode: &str,
     names: &[String],
@@ -289,8 +281,6 @@ pub(super) fn act(mr: &Mr<'_>, action: &PullRequestAction) -> Outcome {
                 }
                 answered(mr.write("PUT", mr.path(""), Some(Value::Object(fields)), "Edit"))
             }
-            // Labels by name, which is GitLab's id for them in a write; a name never holds a
-            // comma, which the write separates them by.
             PullRequestAction::SetLabels { add, remove } => {
                 if (add.is_empty() && remove.is_empty())
                     || add
@@ -407,8 +397,6 @@ pub(super) fn act(mr: &Mr<'_>, action: &PullRequestAction) -> Outcome {
     result().unwrap_or_else(Outcome::Rejected)
 }
 
-/// The old and new line numbers of a line on one side of a file's hunks: an unchanged line has
-/// both, an added one only the new, a removed one only the old. `None` outside the hunks.
 pub(super) fn lines_at(
     hunks: &str,
     side: ReviewSide,
@@ -426,7 +414,6 @@ pub(super) fn lines_at(
                     .parse::<u32>()
                     .ok()
             };
-            // Each line counts itself in, so the counts stand one before the hunk's first.
             old = start(ranges.next(), '-')?.saturating_sub(1);
             new = start(ranges.next(), '+')?.saturating_sub(1);
             continue;
@@ -458,9 +445,6 @@ pub(super) fn lines_at(
     None
 }
 
-/// GitLab has no review: its line comments go first, each a discussion on its line at the
-/// diff the merge request has now, then the summary as a note, then the approval, so a review
-/// cut short is never an approval. One that stops part way is [`Outcome::Partial`].
 pub(super) fn submit_review(
     mr: &Mr<'_>,
     files: &[PullRequestFile],
@@ -546,8 +530,6 @@ pub(super) fn submit_review(
 mod tests {
     use super::*;
 
-    /// A line comment on an unchanged line names both sides' lines, as GitLab requires; on an
-    /// added or removed line only its own side's.
     #[test]
     fn a_comment_names_the_lines_gitlab_places_it_by() {
         let hunks = "@@ -10,3 +10,4 @@ fn x\n a\n-b\n+c\n+d\n e\n";

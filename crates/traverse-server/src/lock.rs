@@ -1,10 +1,3 @@
-//! Region lock: an [`AccessControl`] that keeps a relay for the clients it
-//! is close to. iroh-relay hands the hook only the upgrade request, not the
-//! socket, so the lock reads what a reverse proxy in front of it adds:
-//! `X-TCP-RTT` (microseconds, nginx `$tcpinfo_rtt`) and `X-Forwarded-For`.
-//! Those headers are read only when the config trusts the proxy; a client
-//! can send them itself. Otherwise every client looks far away and shares
-//! the quota.
 use std::{collections::HashSet, net::IpAddr, sync::Mutex, time::Duration};
 
 use http::HeaderMap;
@@ -173,7 +166,6 @@ mod tests {
         );
         lock.on_disconnect(first.endpoint_id(), first.connection_id());
         assert_eq!(lock.on_connect(&third).await, Access::Allow);
-        // A near client's disconnect never touches the quota.
         let near = request(&[("x-tcp-rtt", "1000")]);
         assert_eq!(lock.on_connect(&near).await, Access::Allow);
         lock.on_disconnect(near.endpoint_id(), near.connection_id());

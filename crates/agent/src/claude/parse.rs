@@ -11,9 +11,6 @@ pub(crate) fn is_agent_tool(normalized: &str) -> bool {
     matches!(normalized, "agent" | "task")
 }
 
-/// The in-progress Subagent snapshot for an Agent tool call. The call only
-/// carries a model alias when the caller picked one; the resolved model and
-/// effort arrive with the child's first assistant message.
 pub(crate) fn spawned_subagent(input: &Value) -> ItemContent {
     ItemContent::Subagent {
         agent_type: input
@@ -44,20 +41,14 @@ pub(super) fn subagent_description(input: &Value) -> String {
         })
 }
 
-/// The tool Claude Code calls to enter plan mode.
 pub(super) const ENTER_PLAN_MODE: &str = "EnterPlanMode";
 
-/// The tool Claude Code calls to present its plan and leave plan mode.
 pub(super) const EXIT_PLAN_MODE: &str = "ExitPlanMode";
 
-/// The plan `ExitPlanMode` presents, which Claude Code fills in from the plan
-/// file it wrote.
 pub(super) fn plan_markdown(input: &Value) -> String {
     input.str_at("plan").unwrap_or_default().to_owned()
 }
 
-/// The Claude Code tools (2.1.322) whose approval has a category of its own;
-/// every other tool, an MCP tool included, asks as itself.
 pub(super) fn classify_claude_tool(name: &str) -> ClaudeRequestType {
     match name {
         "Read" | "Glob" | "Grep" | "WebSearch" => ClaudeRequestType::FileRead,
@@ -88,9 +79,6 @@ pub(super) fn approval_detail(tool_name: &str, input: &Value) -> String {
     }
 }
 
-/// Parse `AskUserQuestion` tool input into canonical [`UserInputQuestion`]s
-/// with the complete question text as `id` (falling back to `q-<index>`);
-/// options and empty labels are preserved (the Claude side does not filter).
 pub(super) fn parse_ask_user_questions(input: &Value) -> Vec<UserInputQuestion> {
     let questions = match input.array_at("questions") {
         Some(q) => q,
@@ -139,13 +127,8 @@ pub(super) fn parse_ask_user_questions(input: &Value) -> Vec<UserInputQuestion> 
 }
 
 pub(super) enum PendingUserInput {
-    AskUserQuestion {
-        questions: Value,
-    },
-    /// A form-mode MCP elicitation: its fields, in the order asked.
-    Elicitation {
-        fields: Vec<ElicitationField>,
-    },
+    AskUserQuestion { questions: Value },
+    Elicitation { fields: Vec<ElicitationField> },
 }
 
 pub(super) struct ElicitationField {
@@ -161,11 +144,6 @@ pub(super) enum ElicitationKind {
     Choices(Vec<(String, String)>),
 }
 
-/// The questions asking a form-mode `elicitation` control request's fields
-/// (Claude Code 2.1.323 control schema; the field shapes are MCP 2025-11-25's
-/// `PrimitiveSchemaDefinition`), each naming the server and its message.
-/// `None` when the request is not a form or a field is of a shape a question
-/// cannot ask.
 pub(super) fn elicitation_questions(
     request: &Value,
 ) -> Option<(Vec<UserInputQuestion>, Vec<ElicitationField>)> {
@@ -176,14 +154,10 @@ pub(super) fn elicitation_questions(
         .pointer("/requested_schema/properties")
         .and_then(Value::as_object)
         .filter(|properties| !properties.is_empty())?;
-    // `property_order` is the order the server listed them in, which the
-    // parsed object no longer has.
     let keys: Vec<&str> = match request.array_at("property_order") {
         Some(order) => order.iter().filter_map(Value::as_str).collect(),
         None => properties.keys().map(String::as_str).collect(),
     };
-    // A field the schema's `required` does not list may be left out; with no
-    // `required`, none is (JSON Schema).
     let required: Vec<&str> = request
         .pointer("/requested_schema/required")
         .and_then(Value::as_array)
@@ -294,10 +268,6 @@ pub(super) fn elicitation_questions(
     Some((questions, fields))
 }
 
-/// The `content` of an accepted elicitation: each answered field's value in
-/// the type its schema asks for. A field left empty is left out, and an answer
-/// that is none of a field's options or not of its type goes as the user gave
-/// it, for the server to judge.
 pub(super) fn elicitation_content(
     fields: &[ElicitationField],
     answers: &serde_json::Map<String, Value>,
@@ -386,10 +356,6 @@ pub(super) fn file_changes(name: &str, input: &Value) -> Vec<FileChange> {
     }
 }
 
-/// The file change that follows a command whose Bash result carries
-/// `bashEditDiff`: the files Claude Code saw change while it ran. Those it
-/// gives a diff for come first (`files`), then the rest of `changedFiles`,
-/// whose operation it does not say.
 pub fn command_changes(command_id: &str, tool_use_result: Option<&Value>) -> Option<ThreadItem> {
     let edit_diff = tool_use_result?.get("bashEditDiff")?;
     let list = |key: &str| edit_diff.get(key).and_then(Value::as_array);
@@ -436,7 +402,6 @@ pub fn command_changes(command_id: &str, tool_use_result: Option<&Value>) -> Opt
     })
 }
 
-/// Render Claude's structured edit hunks as a unified diff body.
 pub(super) fn render_structured_patch(value: &Value) -> Option<String> {
     let hunks = value.as_array()?;
     let mut rendered = Vec::new();
@@ -495,11 +460,6 @@ pub(super) fn map_usage(usage: &Value, model_usage: Option<&Value>) -> TokenUsag
     }
 }
 
-/// Parse Claude system-init `slash_commands` (→ [`ProviderCommandKind::Command`])
-/// and `skills` (→ [`ProviderCommandKind::Skill`]) into [`ProviderCommand`]s.
-/// Both are arrays of bare name strings; the CLI supplies no descriptions. A
-/// skill is listed under both, which is how the runtime knows a `$name`
-/// mention of it is sent as the `/name` command the CLI expands.
 pub(super) fn parse_provider_commands(init: &Value) -> Vec<ProviderCommand> {
     let mut out = Vec::new();
     let mut push = |field: &str, kind: ProviderCommandKind| {
@@ -521,10 +481,6 @@ pub(super) fn parse_provider_commands(init: &Value) -> Vec<ProviderCommand> {
     out
 }
 
-/// The commands of a `commands_changed` push: objects with a `name`, a
-/// `description` and the `aliases` the command also answers to (2.1.332).
-/// One that `skills`, the skills init named, holds under any of those names
-/// is listed as that skill too, as init lists it.
 pub(super) fn pushed_provider_commands(
     pushed: &[Value],
     skills: &[String],

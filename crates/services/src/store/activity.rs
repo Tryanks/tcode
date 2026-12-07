@@ -170,8 +170,6 @@ impl SessionStore {
         })
     }
 
-    /// A `None` activity must be retried because its log changed during the fold.
-    /// Sessions absent from the store are omitted from the result.
     pub fn backfill_thread_activity(
         &self,
         ids: &[String],

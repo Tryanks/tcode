@@ -1,7 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-/// One request from another machine of the group, answered by one
-/// [`MachineResponse`]. Only a [`crate::Principal::Machine`] may send it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum MachineRequest {
@@ -32,8 +30,6 @@ pub enum MachineRequest {
         root: Option<String>,
         thread_ids: Vec<String>,
     },
-    /// Stage a move here: the threads it brings, by id, so one this machine
-    /// already has is refused before any bytes, and the parts it sends.
     MoveBegin {
         move_id: String,
         project_name: String,
@@ -92,7 +88,6 @@ pub struct MachineCaller {
     pub request_id: Option<String>,
 }
 
-/// One file a move sends, staged under its name until the commit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MovePart {
     pub name: String,
@@ -123,8 +118,6 @@ pub enum MoveState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectMovePreview {
-    /// Where the project would go on the other machine unless another root
-    /// is chosen.
     pub default_root: String,
     pub git: bool,
     pub branches: u32,
@@ -132,7 +125,6 @@ pub struct ProjectMovePreview {
     pub dirty_checkouts: u32,
     pub threads: u32,
     pub archived_threads: u32,
-    /// Files git ignores that a move leaves behind unless they are included.
     pub ignored_files: Vec<String>,
     pub blockers: Vec<MoveBlocker>,
     pub relayed: bool,
@@ -160,8 +152,6 @@ pub struct ProjectMovesState {
     pub ended: Vec<EndedProjectMove>,
 }
 
-/// A move that ended on this machine. The host keeps it until it stops: a move
-/// is rare and the record is a few strings, so nothing counts or ages it out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EndedProjectMove {
     pub move_id: String,
@@ -187,29 +177,21 @@ pub struct ProjectMoveStatus {
     pub phase: MovePhase,
     pub done: u64,
     pub total: u64,
-    /// The commit was sent and its outcome is not known yet: the move can
-    /// only be cancelled with `force`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub commit_unknown: bool,
-    /// Why the move waits, while it is paused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused: Option<MovePause>,
 }
 
-/// Why a move is paused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum MovePause {
-    /// The other machine cannot be reached; the move tries again by itself.
     Unreachable,
     Refused,
     NoGroup,
-    /// The other machine runs another protocol version.
     Version,
     NotMember,
-    Failed {
-        message: String,
-    },
+    Failed { message: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

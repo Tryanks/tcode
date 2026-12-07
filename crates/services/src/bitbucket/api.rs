@@ -1,7 +1,3 @@
-//! Bitbucket Cloud's REST 2.0 API at api.bitbucket.org, reached with the bitbucket.org
-//! credential: an API token sent with its Atlassian account's email, or an access token alone.
-//! Reads of a public repository need neither; writes do.
-
 pub(super) use crate::forge::rest::{Auth, Redirects, Request, Response, RestCore, error};
 use crate::{
     forge::{ForgeError, ForgeErrorKind, account, unparsed},
@@ -220,7 +216,6 @@ impl Api {
         Ok(viewer)
     }
 
-    /// The URL a request path names: below the API, or a `next` page on the API's origin.
     fn url(path: &str) -> Result<url::Url, ForgeError> {
         let invalid = || error(ForgeErrorKind::InvalidInput, "Bitbucket URL off the API");
         let api = url::Url::parse(API).map_err(|_| invalid())?;

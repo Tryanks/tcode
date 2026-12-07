@@ -1,5 +1,3 @@
-//! Client-local speech capture. Transcripts never pass through the remote host.
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum SpeechEvent {
     Ready,
@@ -44,13 +42,9 @@ impl From<&str> for SpeechError {
     }
 }
 
-/// The platform owns microphone capture, permissions and recognition resources.
-/// Dropping a session cancels it; finish flushes its last result before Finished.
 pub trait SpeechSession {
     fn finish(&mut self);
 
-    /// Drive platform callbacks on the client thread. Callback-only platforms
-    /// can leave this pending; dropping the session cancels this work too.
     fn poll(&mut self, _: &mut std::task::Context<'_>) -> std::task::Poll<()> {
         std::task::Poll::Pending
     }
@@ -58,9 +52,6 @@ pub trait SpeechSession {
 
 pub trait SpeechRecognizer {
     fn is_available(&self, locale: &str) -> bool;
-    /// Work that re-reads a permission the user can change outside Tcode, as
-    /// in System Settings, for `is_available` to answer from afterwards. It
-    /// may block on a system service, so it runs off the main thread.
     fn permission_refresh(&self) -> Option<fn()> {
         None
     }
@@ -106,17 +97,12 @@ pub enum DictationEvent {
     Error(SpeechError),
 }
 
-/// What the recognizer changed since the previous revision: `settled`
-/// replaces the hypothesis the previous revision left, and `hypothesis`
-/// follows it until a later revision replaces it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Revision {
     pub settled: String,
     pub hypothesis: String,
 }
 
-/// One client-local dictation. Each session has a distinct identity so queued
-/// platform callbacks cannot write into a replacement session.
 #[derive(Default)]
 pub struct Dictation {
     next_session: u64,
@@ -162,9 +148,6 @@ impl Dictation {
         Some(DictationEvent::Cancelled)
     }
 
-    /// Applies platform events that arrived together, in order. Their text
-    /// becomes one revision, ahead of the event that ends the session, so
-    /// a backlog costs the draft one edit however long it grew.
     pub fn apply(
         &mut self,
         id: u64,
@@ -248,8 +231,6 @@ mod tests {
         ] {
             assert_eq!(state.apply(id, [event]), [revision]);
         }
-        // Results that queued together are one revision: every settled
-        // phrase in order, then the latest hypothesis.
         assert_eq!(
             state.apply(
                 id,

@@ -1,13 +1,3 @@
-//! Hover: whether the pointer is over an element, and the fill that glides
-//! as it comes and goes.
-//!
-//! GPUI's `hover` and `group_hover` are styles that switch at once, with no
-//! transition, so a hover that glides is read at render instead
-//! ([`hovered`]) and its fill sampled on a [`Clock`]. Every hover fill —
-//! an item's ([`hover_fill`], [`hover_layer`]), a list's
-//! ([`super::ListHover`]), a button's — paints the one [`blend`] of its rest
-//! and hovered fills.
-
 use gpui::{
     App, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement as _, Pixels, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -22,12 +12,6 @@ pub(crate) fn blend(rest: Hsla, hover: Hsla, reveal: f32) -> Hsla {
     Colour(rest).interpolate(&Colour(hover), reveal).0
 }
 
-/// `listener`, for an element's `on_hover`, hearing only a pointer come in.
-/// gpui-fast's `on_hover` hit-tests the last touch as a pointer at rest, so
-/// the element a finger tapped or panned over is reported entered and stays
-/// so until another touch lands elsewhere; its own `hover` styles skip that
-/// report through `Window::last_input_was_touch`, and so does this. Leaving
-/// is always passed on.
 pub(crate) fn pointer_hover(
     listener: impl Fn(&bool, &mut Window, &mut App) + 'static,
 ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
@@ -81,12 +65,6 @@ pub(crate) fn hovered<I: Into<ElementId>>(
     (hover.pointer, on_hover)
 }
 
-/// Keeps the [`hover_layer`] of the element `owner` hovered while `held`,
-/// wherever the pointer goes: the layer's one fill is what stays, so a pointer
-/// over the element adds nothing to it, and the fill never leaves to come
-/// back as the pointer moves off. Called from above the element, before it
-/// renders. An element with no hover layer of its own (a message, a
-/// terminal) has no hover to keep, and shows nothing.
 pub(crate) fn hold_hover_layer(owner: ElementId, held: bool, window: &mut Window, cx: &mut App) {
     let layer = ElementId::Name(std::any::type_name::<Sampled>().into());
     let state = window.with_id(owner, |window| {
@@ -114,16 +92,6 @@ pub(crate) fn hover_fill<I: Into<ElementId>>(
     (fill.0, on_hover)
 }
 
-/// The fill of an item built with `&App` only (a menu item, a selectable
-/// row), for its frame's first child, under the item's content:
-/// [`hover_fill`] from `rest`, rounded by `radius`, sampled when the item
-/// renders. Its clock is kept under the item's id, or by `owner` under its
-/// key for an item its view draws under another parent (a list on a page
-/// the window re-parents as it turns compact or wide), whose fill would
-/// otherwise start over there. It hears the pointer through its own hitbox,
-/// which covers the item and leaves the pointer to the item and its
-/// content, so the item's own `on_hover` stays the caller's. The item must
-/// be positioned and have an id.
 pub(crate) fn hover_layer(
     owner: Option<(&Owned, SharedString)>,
     rest: Hsla,

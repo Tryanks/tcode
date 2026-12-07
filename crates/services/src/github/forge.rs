@@ -193,7 +193,6 @@ impl Forge for GitHub {
                 reads.action_state(key)?,
                 PullRequestReadResponse::ActionState,
             ),
-            // Read for one confirmation and never kept: the write reads it again.
             PullRequestRead::StackState { rebase } => (
                 PullRequestReadResponse::StackState(reads.stack_state(key, rebase)?),
                 SystemTime::now(),

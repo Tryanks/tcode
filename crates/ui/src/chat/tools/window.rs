@@ -14,7 +14,6 @@ use crate::typography::TextRole as _;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 use crate::widgets::{BreathingDot, Spinner};
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
@@ -42,7 +41,6 @@ pub(in crate::chat) struct Argument {
     pub(in crate::chat) text: String,
     pub(in crate::chat) mono: bool,
     pub(in crate::chat) markers: Vec<Range<usize>>,
-    /// Muted context after the argument: where a search looked.
     pub(in crate::chat) detail: Option<String>,
     pub(in crate::chat) machine: Option<String>,
 }
@@ -86,8 +84,6 @@ pub(in crate::chat) struct Header {
     pub(in crate::chat) icon: SharedString,
     pub(in crate::chat) verb: Option<Verb>,
     pub(in crate::chat) shimmer: bool,
-    /// A name the verb applies to, in the verb's weight: a tool the window
-    /// knows only by name.
     pub(in crate::chat) subject: Option<SharedString>,
     pub(in crate::chat) title: Option<SharedString>,
     pub(in crate::chat) argument: Option<Argument>,
@@ -96,7 +92,6 @@ pub(in crate::chat) struct Header {
     pub(in crate::chat) elapsed_ms: Option<u64>,
     pub(in crate::chat) background: bool,
     pub(in crate::chat) undone_when_failed: bool,
-    /// What the header offers at its end, before its chevron.
     pub(in crate::chat) actions: Vec<AnyElement>,
 }
 
@@ -252,8 +247,6 @@ pub(in crate::chat) struct WindowSpec {
     pub(in crate::chat) elapsed_ms: Option<u64>,
     pub(in crate::chat) compact: bool,
     pub(in crate::chat) copy: Vec<(String, String)>,
-    /// The copy of an output the record holds only a preview of, which the
-    /// chat takes whole.
     pub(in crate::chat) whole_output: Option<(String, crate::chat::CopyWholeOutput)>,
     pub(in crate::chat) path: Option<(String, std::path::PathBuf)>,
     pub(in crate::chat) hover: crate::motion::ListHover,
@@ -600,8 +593,6 @@ fn chip_element(key: &str, chip: Chip, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Interrupted and declined calls say so in words: neither failed, and a
-/// declined one never ran.
 pub(in crate::chat) fn status_chip(key: &str, status: ItemStatus, cx: &App) -> Option<AnyElement> {
     let theme = cx.theme();
     let (label, color) = match status {
@@ -626,11 +617,6 @@ enum Glyph {
     Settled { failed: bool },
 }
 
-/// The type icon at row scale, a spinner while the turn waits on the call,
-/// or a breathing dot while the work it started goes on in the background;
-/// each cross-fades into the next. Failure never recolours the glyph — it
-/// hangs a small red X off its corner, on a disc of the row background so
-/// the badge stays legible over whatever it overlaps.
 fn status_glyph(
     motion: &crate::motion::owned::Owned,
     key: &str,

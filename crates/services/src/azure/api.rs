@@ -1,7 +1,3 @@
-//! Azure DevOps Services' REST API, each organization reached at dev.azure.com with its own
-//! credential: a personal access token, or the Entra token of az's signed-in account. Reads of
-//! a public project need neither for the pull request and its threads; writes do.
-
 pub(super) use crate::forge::rest::{
     Auth, Cached, Redirects, Request as RestRequest, Response, RestCore, error, find_program,
     message_field,

@@ -10,7 +10,6 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-/// Sources past these bounds get no preview; a client opens the original only when asked to.
 const MAX_SOURCE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_DECODED_BYTES: u64 = 512 * 1024 * 1024;
 const JPEG_QUALITY: u8 = 80;
@@ -100,7 +99,6 @@ static EVICTING: Mutex<()> = Mutex::new(());
 fn cache_key(mut hash: Sha256, width: u32, height: u32, cover: bool) -> [u8; 32] {
     hash.update(width.to_le_bytes());
     hash.update(height.to_le_bytes());
-    // 1 keyed the cropped previews this cache held before; a cover must never be served one.
     hash.update([if cover { 2 } else { 0 }]);
     hash.finalize().into()
 }
@@ -127,7 +125,6 @@ fn cached(
         return Ok(bytes);
     }
     let bytes = generate()?;
-    // A read-only or full data directory must not prevent displaying a preview.
     let _ = (|| -> io::Result<()> {
         let _eviction = EVICTING.lock().unwrap_or_else(|e| e.into_inner());
         std::fs::create_dir_all(&directory)?;
@@ -249,8 +246,6 @@ fn preview(
     }
 }
 
-/// The size a `width`×`height` source is previewed at for a target box: inside it, or for a cover
-/// reaching both of its edges with neither side past [`MAX_PREVIEW_SIDE`]. Never enlarged.
 fn preview_size(
     (width, height): (u32, u32),
     (target_width, target_height): (u32, u32),
@@ -294,7 +289,6 @@ fn scaled_jpeg(
     ) {
         return Ok(None);
     }
-    // scale() accepts either axis; both requests must exclude the next smaller DCT size.
     let request = if factor == 8 {
         (width.div_ceil(8), height.div_ceil(8))
     } else {

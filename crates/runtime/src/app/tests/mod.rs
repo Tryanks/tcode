@@ -12,7 +12,6 @@ use tcode_core::settings::{SettingsPatch, ThemeMode};
 
 use tcode_protocol::{BackgroundTaskStatus, Command, CommandResponse, HostMessage, Subscription};
 
-/// What crosses the wire for `thread`'s index entry from now on, in order.
 fn published_activity(
     cx: &mut TestAppContext,
     thread: &str,
@@ -47,9 +46,6 @@ fn is_turn_end(event: &AgentEvent) -> bool {
     matches!(event, AgentEvent::TurnCompleted { .. })
 }
 
-/// How the mirror's single turn ends: the Subagent item reaching a terminal
-/// status, or the parent process closing while it is still running. A parent
-/// `TurnCompleted` is never an ending — a background subagent outlives it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum MirrorEnd {
     SubagentCompleted,
@@ -57,10 +53,6 @@ enum MirrorEnd {
     SessionClosed,
 }
 
-/// A lead's provider runs a subagent of its own: its mirror holds one turn,
-/// from the spawn to its end, however the mirror leaves and comes back into
-/// the host's memory, whatever arrives after the end, and whether the lead's
-/// own turn ends first.
 fn assert_native_mirror_turn_lifecycle(
     cx: &mut TestAppContext,
     state: &TestEntity,
@@ -168,8 +160,6 @@ fn assert_native_mirror_turn_lifecycle(
     state.leave(cx, &mirror_id);
 }
 
-/// Threads only the user visits, enough of them that leaving them all lets
-/// a thread left before them go from the host's memory.
 const NATIVE_MIRROR_FILLERS: [&str; MAX_IDLE_REPLAY_RESIDENTS] =
     ["visited-1", "visited-2", "visited-3", "visited-4"];
 
@@ -229,10 +219,6 @@ fn subagent_item(
     }
 }
 
-/// A lead whose turn runs, and the subagents it sent their brief to through
-/// `tcode_control`, each running the turn that brief opened and shown on the
-/// client. Every thread was stored before the host started, the subagents
-/// under the lead, each working in a directory of its own.
 struct Fleet {
     state: TestEntity,
     providers: Providers,
@@ -292,7 +278,6 @@ impl Fleet {
         &self.children[id]
     }
 
-    /// The lead sends `children` `text` after their running turn.
     fn dispatch(
         &self,
         cx: &mut TestAppContext,
@@ -308,8 +293,6 @@ impl Fleet {
             .unwrap()
     }
 
-    /// What the lead is told of its subagents, steered into its running
-    /// turn, until the host has taken everything `children` said so far.
     fn callbacks(&self, cx: &mut TestAppContext, children: &[&str]) -> Vec<String> {
         for child in children {
             self.child(child).fence(cx, child);
@@ -357,7 +340,6 @@ fn native(session: &str) -> agent::ResumeCursor {
     agent::ResumeCursor(serde_json::json!({ "session_id": session }))
 }
 
-/// The option the thread had chosen while it ran in Codex.
 fn codex_effort() -> agent::OptionSelection {
     agent::OptionSelection {
         id: "effort".into(),
@@ -365,9 +347,6 @@ fn codex_effort() -> agent::OptionSelection {
     }
 }
 
-/// A thread that ran two turns in Codex with that option and was handed to Claude Code, which
-/// ran a third: each harness reported its session and a restore point per
-/// prompt, as it does.
 fn handed_over(cx: &mut TestAppContext, test_store: &TestStore) -> (TestEntity, Providers) {
     stored_thread(
         test_store,
@@ -515,9 +494,6 @@ fn acked(
     .unwrap()
 }
 
-/// Wait for the provider of `launch` to be sent a turn, answering the usage reads before it
-/// as [`next_command`] does; the turn's delivery id, text and the channel its events go back
-/// on.
 fn next_turn(
     cx: &mut TestAppContext,
     launches: &Launches,
@@ -560,9 +536,6 @@ fn next_worktree_answer(
     }
 }
 
-/// Two Claude accounts, each signed in through its own config directory, an
-/// Anthropic-compatible endpoint profile, and a thread whose first turn ran on the built-in
-/// account under the native session `native-1`.
 struct AccountSwitch {
     _store: TestStore,
     state: TestEntity,
@@ -575,10 +548,6 @@ struct AccountSwitch {
 const CLI_PROJECT_DIR: &str = "-tmp-release-project-3f2a";
 
 impl AccountSwitch {
-    /// With `on_disk`, the built-in account's home holds the session as the CLI writes it:
-    /// the transcript, the subagent transcripts and stored tool results beside it, its file
-    /// checkpoints, task list, todo lists, hook environment and the plans of the slug its
-    /// transcript records, next to another session of the same project with its own.
     fn new(cx: &mut TestAppContext, name: &str, on_disk: bool) -> Self {
         let store = TestStore::new(name);
         let cwd = store.root().join("release");
@@ -588,8 +557,6 @@ impl AccountSwitch {
         let project = Project::from_root(cwd.clone());
         store.upsert_project(&project).unwrap();
         let (launcher, launches) = recording_launcher();
-        // No `claude` runs here: a usage read the scripted provider leaves unanswered
-        // would otherwise start the CLI.
         let binary = Some(store.root().join("no-claude"));
         let mut host = TestClientState::new((*store).clone());
         host.set_provider_launcher(launcher);
@@ -726,7 +693,6 @@ impl AccountSwitch {
         )
     }
 
-    /// Answer the turn the provider was sent, as Claude Code does on `native-1`.
     fn run_turn(
         &self,
         cx: &mut TestAppContext,
@@ -768,7 +734,6 @@ impl AccountSwitch {
         });
     }
 
-    /// The config directory and resume cursor launch `launch` started with.
     fn launched(&self, launch: usize) -> (Option<PathBuf>, Option<agent::ResumeCursor>) {
         let launches = self.launches.lock().unwrap();
         let options = &launches[launch].0;
@@ -798,9 +763,6 @@ fn native_session() -> Option<agent::ResumeCursor> {
     ))
 }
 
-/// A Claude Code thread whose harness runs `live` and whose turn has ended,
-/// with `background` pieces of work going on, the user then choosing
-/// `chosen` for its next message.
 fn settings_scene(
     cx: &mut TestAppContext,
     store: &SessionStore,
@@ -1049,8 +1011,6 @@ fn send_to_host(
     state.deliver(cx, id, payload);
 }
 
-/// Run the host until it answered client message `id` and parked, and
-/// return every message it serialized since the last drain.
 fn answered(cx: &mut TestAppContext, id: u64) -> Vec<HostMessage> {
     cx.run_until_sent(|message| {
         matches!(message, HostMessage::Ack { id: reply, .. } | HostMessage::QueryResult { id: reply, .. } if *reply == id)
@@ -1165,12 +1125,6 @@ fn next_host_event(events: &async_channel::Receiver<EventEnvelope>) -> EventEnve
         .expect("the host publishes the lifecycle change before it stops")
 }
 
-/// A message sent to a thread whose turn was running when its process went
-/// away, with the host that restarted or on its own while the host ran,
-/// opens a turn of its own that runs from the provider taking it until the
-/// provider ends it, leaving the thread and coming back included; the turn
-/// the gone process left ends as interrupted instead of taking the message
-/// in, and after a restart it ends when its work stopped.
 fn a_message_after_its_process_went_mid_turn_runs_a_turn_of_its_own(restarted: bool) {
     let test_store = TestStore::new("tcode-gone-mid-turn-test");
     let cwd = test_store.root().join("project");
@@ -1193,7 +1147,6 @@ fn a_message_after_its_process_went_mid_turn_runs_a_turn_of_its_own(restarted: b
             },
         }),
     ];
-    // The host stopped an hour before the thread was opened again.
     let stopped = test_clock().host_clock().unix_millis();
     test_store.upsert_meta(&meta).unwrap();
     if restarted {
@@ -1236,7 +1189,6 @@ fn a_message_after_its_process_went_mid_turn_runs_a_turn_of_its_own(restarted: b
         let SessionCommand::SendTurn { delivery_id, .. } = cx.run_until_command(&commands) else {
             panic!("expected the message to reach the provider")
         };
-        // What the Claude Code client emits once the message is written.
         for event in [
             AgentEvent::TurnAccepted { delivery_id },
             AgentEvent::TurnStarted {

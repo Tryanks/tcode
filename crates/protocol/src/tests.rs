@@ -438,9 +438,6 @@ fn applying_a_delta_replaces_rows_and_trims_history_at_the_cap() {
     );
 }
 
-/// The mux reads a subscription's topic and a pushed event's type from the
-/// JSON itself, and keeps only the latest `command_output_replaced` of a
-/// topic for a slow client.
 #[test]
 fn command_output_subscription_uses_its_documented_wire_shape() {
     use crate::terminal::{TerminalCell, TerminalFrame, TerminalRow, TerminalStyle};
@@ -481,7 +478,6 @@ fn command_output_subscription_uses_its_documented_wire_shape() {
         request
     );
 
-    // A rendered screen: no cursor, no scrollback, no session behind it.
     let pushed = HostMessage::Event(EventEnvelope {
         request_id: None,
         topic,

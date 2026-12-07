@@ -1,4 +1,3 @@
-//! Supplies native selection, UTF-16 length queries, and iOS paste action dispatch.
 #[cfg(any(target_os = "ios", target_family = "wasm"))]
 use gpui::Focusable as _;
 use gpui::{

@@ -1,6 +1,3 @@
-//! Native implementation of the transport-agnostic client host contract,
-//! shared by the desktop, iOS and Android bootstraps.
-
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -78,10 +75,6 @@ impl NativeClientHost {
         Ok(device)
     }
 
-    /// The platform saw connectivity change or the app return to the
-    /// foreground: rebind the device endpoint's paths and probe every live
-    /// transport now. Before the first connection there is nothing to
-    /// notify, so the identity is not loaded for this.
     pub fn network_changed(&self) {
         if let Some(Ok(device)) = self.device.get() {
             device.network_changed();
@@ -94,7 +87,6 @@ impl NativeClientHost {
         }
     }
 
-    /// Operating system name and version reported to hosts, e.g. `Android 15`.
     pub fn with_platform(mut self, platform: impl Into<String>) -> Self {
         self.platform = Some(platform.into());
         self
@@ -108,8 +100,6 @@ impl NativeClientHost {
         self
     }
 
-    /// Segment words with `segmenter` instead of what the client finds on
-    /// its own.
     pub fn with_word_segmenter(
         mut self,
         segmenter: impl tcode_client::words::WordSegmenter + 'static,
@@ -142,24 +132,16 @@ impl NativeClientHost {
         self
     }
 
-    /// Held around every DNS-SD browse: Android delivers multicast to an
-    /// app only while it holds the Wi-Fi multicast lock. Called from the
-    /// transport's threads.
     pub fn with_multicast_lock(mut self, lock: impl Fn(bool) + Send + Sync + 'static) -> Self {
         self.multicast_lock = Some(Arc::new(lock));
         self
     }
 
-    /// Browse DNS-SD through the platform instead of a socket of our own;
-    /// iOS reserves raw multicast for entitled apps.
     pub fn with_system_browser(mut self, browser: Arc<SystemBrowser>) -> Self {
         self.system_browser = Some(browser);
         self
     }
 
-    /// Supply the external-editor launcher. It is injected because launching a
-    /// process belongs to the composition root that already owns the process
-    /// helpers, not to this transport crate.
     pub fn with_editor_opener(
         mut self,
         open: impl Fn(&Path) -> Result<(), String> + 'static,
@@ -197,8 +179,6 @@ impl NativeClientHost {
         read.map_err(|error| FileFailure::new(PREFS_FILE, error))
     }
 
-    /// Change the saved preferences. A file that cannot be read is left as
-    /// it is rather than replaced by the change alone.
     fn update_prefs(&self, update: impl FnOnce(&mut serde_json::Value)) -> Result<(), FileFailure> {
         let mut prefs = self.prefs()?;
         update(&mut prefs);
@@ -221,8 +201,6 @@ impl ClientHost for NativeClientHost {
         self.words.clone().or_else(tcode_client::words::system)
     }
 
-    /// The default name while the preferences cannot be read; the window
-    /// reports that file.
     fn device_name(&self) -> String {
         self.load_preferences()
             .ok()
@@ -329,7 +307,6 @@ impl ClientHost for NativeClientHost {
             .map_err(|error| FileFailure::new(crate::identity::HOST_FILE, error))
     }
 
-    /// None while mobile.json cannot be read; the window reports that file.
     fn last_host_id(&self) -> Option<String> {
         self.prefs()
             .ok()?
@@ -350,8 +327,6 @@ impl ClientHost for NativeClientHost {
         }
     }
 
-    /// Pairing runs on the Traverse runtime; the UI executor only awaits the
-    /// result.
     fn pair(
         &self,
         invite: PairInvite,
@@ -385,8 +360,6 @@ impl ClientHost for NativeClientHost {
         match self.device() {
             Ok(device) => crate::connect(host, &device),
             Err(error) => {
-                // A link that reports itself offline instead of a panic in
-                // the shell; the profile directory is the thing to fix.
                 log::error!("{error}");
                 let (to_host, _) = async_channel::unbounded();
                 let (_, from_host) = async_channel::unbounded();
@@ -471,9 +444,6 @@ fn resolve_device_name(
         .unwrap_or_else(|| "Tcode".into())
 }
 
-/// This operating system's name and version, e.g. `macOS 26.0`,
-/// `Windows 10.0.26100` or an `/etc/os-release` pretty name. `None` where the
-/// platform bootstrap supplies it instead.
 pub fn default_device_platform() -> Option<String> {
     static PLATFORM: OnceLock<Option<String>> = OnceLock::new();
     PLATFORM
@@ -753,11 +723,6 @@ mod tests {
         assert_eq!(fs::read(dir.0.join("mobile.json")).unwrap(), damaged);
     }
 
-    /// Every appearance and sidebar layout a release wrote to mobile.json is
-    /// read: v0.1.51 wrote "light", "dark" or null, v0.4.0 also "system"
-    /// and the layouts "flat" and "grouped". A value this build does not
-    /// know, or one of the wrong kind, makes the record unreadable, and a
-    /// save neither replaces nor nulls it.
     #[test]
     fn preferences_releases_wrote_are_read_and_others_are_kept_unread() {
         for (written, appearance, layout) in [
@@ -802,8 +767,6 @@ mod tests {
         }
     }
 
-    /// A hosts.json this build cannot read is reported, not shown as no
-    /// machines, and neither pairing nor forgetting writes over it.
     #[test]
     fn unreadable_saved_machines_are_reported_and_kept() {
         let dir = TestDir::new();
@@ -958,7 +921,6 @@ mod tests {
         assert_eq!(host.last_host_id().as_deref(), Some("next-host"));
         assert_eq!(host.device_name(), "Renamed");
         assert_eq!(host.device_id().unwrap(), device_id);
-        // Check the write before reopening can refresh the identity's details.
         let identity: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.0.join("device.json")).unwrap()).unwrap();
         assert_eq!(identity["v"], 1);

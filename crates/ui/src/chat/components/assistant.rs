@@ -22,16 +22,11 @@ use tcode_core::session::TimelineEntry;
 use super::super::ForkThroughTurn;
 use super::super::model::{MdSync, md_sync};
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) struct MdState {
     pub(crate) state: Entity<MarkdownState>,
     pub(crate) synced: Arc<str>,
-    /// The entry `synced` was last taken from. An entry is never changed
-    /// in place while a weak reference to it is held (the fold's
-    /// `Arc::make_mut` moves it to a new allocation instead), so the same
-    /// allocation means the same text.
     synced_from: Weak<TimelineEntry>,
     streaming: Cell<bool>,
 }
@@ -61,8 +56,6 @@ impl MdState {
     }
 
     pub(crate) fn set_streaming(&self, streaming: bool, cx: &mut App) {
-        // Updating the state while the chat renders counts as writing it,
-        // which draws the message again; only a change is written.
         if self.streaming.replace(streaming) != streaming {
             self.state
                 .update(cx, |state, cx| state.set_streaming(streaming, cx));
@@ -70,7 +63,6 @@ impl MdState {
     }
 
     pub(crate) fn settle(&self, cx: &mut App) {
-        // Only a reveal under way is written, as in `set_streaming`.
         if self.state.read(cx).revealing() {
             self.state.update(cx, |state, cx| state.settle(cx));
         }
@@ -136,7 +128,6 @@ impl PartialEq for TurnFork {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MessageActions {
     None,
-    /// In a row under the message, for one its turn goes on after.
     Below,
     InFooter,
 }
@@ -355,8 +346,6 @@ pub(crate) fn assistant(
     let fork_id = id.to_owned();
     let key = format!("assistant:{id}");
     let below = actions == MessageActions::Below;
-    // Only a message with actions takes the timeline's hover, so a row
-    // moving under a still pointer redraws nothing it need not.
     let reveals = !compact
         && match actions {
             MessageActions::None => false,
@@ -408,10 +397,6 @@ pub(crate) fn assistant(
         .into_any_element()
 }
 
-/// Reserve action-row height so hover visibility never shifts the timeline.
-/// Unpinned on a pointer, the row is drawn at `reveal`, the message's hover
-/// reveal from the timeline's [`crate::motion::ListHover`], and takes no
-/// input while it is out.
 pub(crate) fn reserve_action_row(
     actions: impl IntoElement,
     reveal: f32,

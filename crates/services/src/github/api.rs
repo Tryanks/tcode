@@ -12,30 +12,20 @@ use std::{
 };
 
 pub type Headers = BTreeMap<String, String>;
-/// Every request ends by this deadline; only diff and file reads ask for more than the default.
 pub const DEADLINE_CAP: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GitHubError {
     Credential(CredentialError),
-    Paused {
-        retry_at: SystemTime,
-    },
-    RateLimited {
-        status: u16,
-        retry_at: SystemTime,
-    },
+    Paused { retry_at: SystemTime },
+    RateLimited { status: u16, retry_at: SystemTime },
     Unauthorized,
     NotFound,
-    Response {
-        status: u16,
-        messages: Vec<String>,
-    },
+    Response { status: u16, messages: Vec<String> },
     Request,
     Deadline,
     BodyTooLarge,
     InvalidResponse,
-    /// A read Tcode refuses before any request: an invalid revision, path or media URL.
     InvalidInput,
     UnsupportedMedia,
 }
@@ -70,7 +60,6 @@ pub enum Authentication {
     #[default]
     Automatic,
     Pinned(Credential),
-    /// A separate ledger scope, so unauthenticated quota never mixes with a credential's.
     Anonymous,
 }
 
@@ -120,7 +109,6 @@ pub struct Response {
     pub status: u16,
     pub headers: Headers,
     pub body: Vec<u8>,
-    /// REST exposes bounded bytes; structured consumers must reject a cut response.
     pub truncated: bool,
 }
 impl Response {
@@ -227,8 +215,6 @@ impl GitHubApi {
         )
     }
 
-    /// Whose `token` is on the host, and which of the scopes Tcode needs a classic token
-    /// lacks. A fine-grained token names no scopes, so none are missing.
     pub fn whose(&self, host: &str, token: &str) -> crate::forge::account::Whose {
         use tcode_core::settings::TokenCheck;
         let host = normalize_host(host).map_err(|_| TokenCheck::Unreachable { status: None })?;
@@ -265,7 +251,6 @@ impl GitHubApi {
         ))
     }
 
-    /// Learns whose the saved or environment token in use is, when that is not yet known.
     pub fn identify(&self, host: &str) {
         if let Ok(credential) = self.credentials.get(host) {
             self.credentials
@@ -296,8 +281,6 @@ impl GitHubApi {
         let scope = credential
             .as_ref()
             .map_or("anonymous", |credential| &credential.fingerprint);
-        // Callers run this inside HostCx::unblock, so a dropped waiter leaves the job, and
-        // its permit, alive until the request's deadline, name lookup included.
         let _permit = self.gate.acquire();
         let lease = self.ledger.lock().unwrap().admit(
             &host,
@@ -342,8 +325,6 @@ impl GitHubApi {
             .body
             .map(|body| serde_json::to_vec(body).map_err(|_| GitHubError::InvalidResponse))
             .transpose()?;
-        // Past the deadline ureq answers with its own timeout, from the call or wrapped in
-        // the error of a body read.
         let failed = |error: ureq::Error| {
             if matches!(error, ureq::Error::Timeout(_)) || started.elapsed() >= timeout {
                 GitHubError::Deadline
@@ -500,8 +481,6 @@ impl GitHubApi {
     }
 }
 
-/// Where the host's REST API is: api.github.com for github.com, `api.` before a data-residency
-/// host, and `/api/v3` on an Enterprise Server.
 fn api_root(host: &str) -> String {
     if host == "github.com" {
         "https://api.github.com".to_owned()

@@ -1,27 +1,3 @@
-//! A pane's right panel. A pane is `[conversation | panel]`: the panel holds
-//! its width beside the conversation, which takes what is left, and the seam
-//! between them is the panel's left edge. Opening and closing glide the split
-//! within a thread. A pane too narrow for both has the panel cover it, sliding
-//! in from its right edge, and an expanded panel covers the pane with the
-//! conversation still laid out at its width beneath. The panel never leaves
-//! the pane: other panes each have their own.
-//!
-//! Whether it is open, its tab and whether it is expanded are the
-//! conversation's ([`ConversationUiState`]), so a pane shows the panel exactly
-//! when its thread has it open, and the panel stays with the thread when the
-//! thread changes panes. Its width is one preference of the user's, which
-//! each pane clamps to itself. Another thread in the pane
-//! is a new scene: the panel lands in that thread's state at once, open or
-//! shut, never as if the reader had opened or closed it.
-//!
-//! gpui-base's PopoverState and Sheet are modal: a popover registers a
-//! deferred popup, which suspends the text fields' context menus and the
-//! chat's scrolling capture window-wide, and a sheet traps focus. The panel
-//! leaves the chat beside it working, so it keeps to the pane's own layout,
-//! and where it covers the chat it takes and returns the keyboard itself.
-//!
-//! [`ConversationUiState`]: crate::conversation_ui::ConversationUiState
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -44,16 +20,12 @@ use crate::window_state::WindowState;
 
 actions!(tcode_shell, [CloseRightPanel]);
 
-/// The key context of a panel covering its pane, where Escape closes it: a
-/// docked one holds comment editors and web pages where Escape means
-/// something else.
 pub(crate) const RIGHT_PANEL_CONTEXT: &str = "RightPanel";
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// The panel's width until the user drags its edge.
 const RIGHT_PANEL_WIDTH: f32 = 560.;
 
 const RIGHT_PANEL_MIN_WIDTH: f32 =
@@ -86,14 +58,6 @@ fn rest_width(chosen: Pixels, pane: Pixels) -> Rest {
     }
 }
 
-/// What one pane keeps of its drawer. Its tabs are made as it first opens
-/// and stay for the pane's life, what they built let go once it has shut.
-///
-/// An entity of its own rather than the pane's state: the panel is laid out
-/// in the frame's prepaint, once the pane's width is known, and what it
-/// keeps from frame to frame is written there. Written into the pane, that
-/// would draw again every view that reads the pane (the threads list reads
-/// which thread it shows) on the frame after each one the pane draws.
 pub(crate) struct Drawer {
     pane: WeakEntity<ThreadPanel>,
     pane_width: Pixels,
@@ -118,16 +82,12 @@ pub(crate) struct Drawer {
 
 struct PanelFrame {
     tab: RightTab,
-    /// Whether it rests over the pane, where Escape closes it.
     covers: bool,
     lift: f32,
     leaving: bool,
     subject: Option<String>,
 }
 
-/// Lays a pane's content out at the pane's width this frame: the drawer
-/// works out the panel's room from it before the conversation is laid out in
-/// what is left.
 pub(super) type Split = crate::width_frame::WidthFrame<Drawer>;
 
 impl Render for Drawer {
@@ -214,16 +174,12 @@ impl ThreadPanel {
         }
     }
 
-    /// The Diff, Plan, Agents and Pull Requests tabs of the pane's drawer,
-    /// made now if they never showed: the compact layout's panel page shows
-    /// the same entity, as a page.
     pub(crate) fn drawer_tabs(&mut self, cx: &mut Context<Self>) -> Entity<DiffPanel> {
         let host = self.drawer_host();
         self.drawer
             .update(cx, |drawer, cx| drawer.tabs_for(&host, cx))
     }
 
-    /// The Preview tab of the pane's drawer, made now if it never showed.
     pub(crate) fn drawer_preview(
         &mut self,
         window: &mut Window,
@@ -255,8 +211,6 @@ impl ThreadPanel {
         }
     }
 
-    /// Hide the pane's page before the layout it sits in goes: a native view
-    /// outlives its element.
     pub(crate) fn sync_preview(this: &Entity<Self>, cx: &mut App) {
         let preview = this.read(cx).preview.borrow().clone();
         if let Some(preview) = preview {
@@ -301,8 +255,6 @@ impl ThreadPanel {
 }
 
 impl Drawer {
-    /// The Diff, Plan, Agents and Pull Requests tabs, made now if they never
-    /// showed.
     fn tabs_for(&mut self, host: &Host, cx: &mut Context<Self>) -> Entity<DiffPanel> {
         let subject = host.subject(cx);
         let lead = host
@@ -326,7 +278,6 @@ impl Drawer {
         tabs
     }
 
-    /// The Preview tab, made now if it never showed.
     fn preview_for(
         &mut self,
         host: &Host,
@@ -425,14 +376,6 @@ impl Drawer {
         let drawn = panel_open || glide.mounted(1) || (cover > 0. && slide > 0.);
         let leaving = !panel_open && drawn;
 
-        // The keyboard stays where it was as a docked panel opens. Over the
-        // pane the panel is what the reader sees, so it takes the keyboard,
-        // and either way closing it from inside gives the keyboard back.
-        // A pane narrowing into cover hands the panel the keyboard held in
-        // what it covers, so nothing is typed into what cannot be seen, and
-        // widening hands it back, unless the reader went on inside the panel.
-        // Another thread in the pane shows its own panel as that thread left
-        // it, keyboard and all.
         let was_open = std::mem::replace(&mut self.open, panel_open);
         let was_covering = std::mem::replace(&mut self.covering, covering);
         if new_scene {
@@ -513,10 +456,6 @@ impl Drawer {
                 window,
                 cx,
             );
-            // Docked and still, the panel is its slot, so a drag of the seam
-            // lays it out at every step as it does the conversation: the
-            // width it is drawn at otherwise comes from the preference,
-            // which the drag writes only once it ends.
             let fills_slot = glide.size(1).is_none() && cover == 0. && expand == 0.;
             div()
                 .absolute()
@@ -578,7 +517,6 @@ impl Drawer {
                     .size_range(glide.range(0, chat_min..Pixels::MAX))
                     .child(glide.hold(0, conversation)),
             )
-            // Not `children`: the group's replaces the panels added before.
             .when_some(slot, |group, slot| group.child(slot));
         div()
             .relative()

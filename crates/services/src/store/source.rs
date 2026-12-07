@@ -1,17 +1,3 @@
-//! The older build's `tcode.db` while its threads move into the current one.
-//!
-//! The first start of this build turns the data dir over in one short step
-//! before the store opens ([`switch`]): the older file is checkpointed, its
-//! metadata copied into a new schema-3 file staged as `tcode.db.next`, the
-//! older file hard-linked to `tcode.db.v1`, and the new file renamed over
-//! `tcode.db`. At every instant `tcode.db` is either the complete older file or
-//! the complete new one, so a crash anywhere before the rename leaves the older
-//! file in place and the next start does the step again. An older build only
-//! ever opens `tcode.db`, and refuses it from then on by its version.
-//!
-//! From then on `tcode.db.v1` is the source: only read, never written, until
-//! every thread has moved out of it and it is deleted.
-
 use std::collections::HashMap;
 use std::fs;
 use std::io;
@@ -83,7 +69,6 @@ impl Source {
         self.retired.store(true, Ordering::Release);
     }
 
-    /// The position after `id`'s last row; it never changes.
     pub(super) fn end(&self, id: &str) -> io::Result<u64> {
         if let Some(end) = self.ends.lock().unwrap_or_else(|p| p.into_inner()).get(id) {
             return Ok(*end);
@@ -122,8 +107,6 @@ impl Source {
         })
     }
 
-    /// The thread after `after` in id order, found through the primary key
-    /// without scanning rows.
     pub(super) fn next_thread(&self, after: Option<&str>) -> io::Result<Option<String>> {
         self.db().read(|db, connection| {
             let mut next = None;
@@ -180,8 +163,6 @@ impl Drop for Source {
     }
 }
 
-/// Delete a source every thread has moved out of. A failure (another handle
-/// still open on Windows) is retried by the next start.
 pub(super) fn remove_source(path: &Path) {
     for file in [wal_path(path), path.to_path_buf()] {
         match fs::remove_file(&file) {
@@ -227,17 +208,12 @@ fn tables(db: &Db, connection: &Connection) -> io::Result<Vec<String>> {
     Ok(names)
 }
 
-/// A turn index row: thread, fold version, turns, starts, state.
 type CarriedIndex = (String, i64, i64, Vec<u8>, Vec<u8>);
 
-/// What the new file starts with: the metadata, and the derived per-thread
-/// state that stays true while the rows it was derived from are only moved.
 struct Carried {
     index: Vec<(String, Vec<u8>)>,
     projects: Vec<(String, Vec<u8>)>,
     kept_worktrees: Vec<String>,
-    /// Every thread with a log or metadata, with the position after its last
-    /// row.
     threads: Vec<(String, u64)>,
     turn_index: Vec<CarriedIndex>,
     activity: Vec<(String, i64, i64, Vec<u8>)>,
@@ -342,9 +318,6 @@ pub(super) fn needed(root: &Path) -> io::Result<bool> {
     Ok(db.user_version()? == V1_VERSION)
 }
 
-/// Turn an older build's `tcode.db` into the source of a new schema-3
-/// `tcode.db`. Called with the data dir's ownership lock held and nothing
-/// open.
 pub(super) fn switch(root: &Path) -> io::Result<()> {
     let path = root.join(DB_FILE);
     let staging = root.join(STAGING_FILE);
@@ -465,8 +438,6 @@ pub(super) fn switch(root: &Path) -> io::Result<()> {
         .sync_all()?;
     fs::hard_link(&path, &linked)?;
     sync_dir(root)?;
-    // The checkpoint left the older file's WAL empty; the new file must not
-    // take it over.
     match fs::remove_file(wal_path(&path)) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}

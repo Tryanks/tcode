@@ -30,11 +30,6 @@ pub enum RightTab {
     PullRequests,
 }
 
-/// Stable identity for client-owned state attached to a conversation surface.
-///
-/// Stored threads follow their session id. An unsent draft follows its project
-/// because reopening that project's New thread surface creates a fresh
-/// transient session id.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "id", rename_all = "snake_case")]
 pub enum ConversationDestination {

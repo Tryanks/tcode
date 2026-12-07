@@ -148,8 +148,6 @@ fn grid_paint_preserves_column_boundaries_and_style() {
     }
 }
 
-/// A screen that scrolls keeps each row's text with the row as it moves
-/// up, and lays out only the row that comes in.
 #[test]
 fn cached_grid_paint_follows_rows_the_screen_scrolls() {
     let palette = TerminalPalette {

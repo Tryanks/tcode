@@ -1,13 +1,3 @@
-//! A layout put in while the chat column is faded out.
-//!
-//! Not a [`crate::motion::Scene`], which keeps the scene left drawn beneath
-//! the one rising over it so that what they share holds still: the column is
-//! one dock holding one pane tree, and a layout replaces that tree, building
-//! every group anew around the same pane views, so no layout is left to draw
-//! beneath the new one. GPUI cannot draw the column into a texture to fade a
-//! snapshot of it either, so the one column dips through near-nothing while
-//! its layout is replaced.
-
 use gpui::{App, ElementId, Window};
 use gpui_base::motion::{Presence, PresencePhase, PresenceSample, Transition};
 

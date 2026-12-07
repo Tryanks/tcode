@@ -37,8 +37,6 @@ impl ClientHost for Desktop {
     }
 }
 
-/// The theme and gpui-base, and this client's attachment: the process-wide
-/// state every window of a client has before it opens.
 pub(crate) fn init(cx: &mut App) {
     crate::theme::init(cx);
     attach(Rc::new(Desktop(None)), true, cx);

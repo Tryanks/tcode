@@ -117,9 +117,6 @@ fn park_and_reconnect_reach_every_host(cx: &mut TestAppContext) {
     }
 }
 
-/// Only the column's host is asked for its last project's draft; once
-/// that host leaves the workspace, the column goes to the host left,
-/// which is asked for its own, and the host left stays out.
 #[gpui::test]
 fn only_the_columns_host_offers_its_draft_until_it_leaves(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -160,10 +157,6 @@ fn only_the_columns_host_offers_its_draft_until_it_leaves(cx: &mut TestAppContex
     assert_eq!(workspace.left, ["host-a"]);
 }
 
-/// A window reopens on the thread it showed and on that thread's host:
-/// the column starts there though another host comes first, with the
-/// thread in its pane before the baseline, so no host is asked for a
-/// draft. The other host is opened and listened to, nothing more.
 #[gpui::test]
 fn a_cold_start_reopens_the_thread_on_the_host_it_showed(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -281,8 +274,6 @@ fn pairing_switches_to_the_paired_group_standalone_or_space(cx: &mut TestAppCont
     let solo = store_on(&shell, "solo", cx);
     hosts[&key_solo].come_up(&solo, Vec::new(), None, cx);
 
-    // Pairing with a machine in a group (which also saves its peer in the
-    // roster) opens only that group, never mixing in `solo`.
     let _b = WorkspaceHost::offer(&client, "host-b", cx);
     let _c = WorkspaceHost::offer(&client, "host-c", cx);
     client.remember_host(saved_machine("host-c", true)).unwrap();
@@ -317,9 +308,6 @@ fn pairing_switches_to_the_paired_group_standalone_or_space(cx: &mut TestAppCont
     assert_eq!(linked(&shell, cx), [HostKey::Remote("host-e".into())]);
 }
 
-/// Saving a new group member never invades a standalone machine's view; when
-/// the window is viewing that group, a newly learned member of the same group
-/// opens immediately beside the existing ones.
 #[gpui::test]
 fn group_roster_updates_stay_out_of_standalone_views_and_open_in_their_group(
     cx: &mut TestAppContext,
@@ -341,8 +329,6 @@ fn group_roster_updates_stay_out_of_standalone_views_and_open_in_their_group(
     assert_eq!(linked(&shell, cx), std::slice::from_ref(&key_solo));
     assert_eq!(store_of(&shell, cx), solo);
 
-    // Opening that group shows only the group; a new member of the same group
-    // then opens immediately beside it while an unrelated standalone host does not.
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             shell.open_group("group".into(), None, window, cx)
@@ -473,7 +459,6 @@ fn machines_page_opens_the_clicked_group_member_or_standalone_machine(cx: &mut T
         crate::test_frames::draw_settled(cx);
     };
 
-    // Click the machine group row -> opens only the group's members.
     open_hosts(cx);
     let group_row = cx
         .debug_bounds("host-group-group")
@@ -607,9 +592,6 @@ fn a_relaunch_returns_to_the_current_panes_host(cx: &mut TestAppContext) {
     assert_eq!(returns_to(cx), Some(key_b), "the thread the pane shows");
 }
 
-/// A thread of a machine that lets this device only view it takes nothing
-/// typed into its composer, while a thread of the other machine beside it
-/// does.
 #[gpui::test]
 fn a_view_only_machines_thread_takes_no_message(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -900,8 +882,6 @@ fn a_message_search_asks_every_host_and_opens_a_hit_on_its_own(cx: &mut TestAppC
     assert_eq!(pane_threads(&shell, cx), [Some("thread-2".into())]);
 }
 
-/// A host's answer to a search the user has since typed past is not
-/// listed, even when it arrives after the answer to what they typed.
 #[gpui::test]
 fn a_search_answer_for_an_earlier_query_is_not_listed(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1067,12 +1047,6 @@ fn a_hosts_toast_names_it_and_its_operations_stay_its_own(cx: &mut TestAppContex
     );
 }
 
-/// Stopping a plugin change from its toast ends the command the change
-/// started, whatever that command was doing. The profile's harness is
-/// set to a program that runs no harness: `/bin/sh`, which pi's install
-/// arguments (`install <source>`) have run the script `install` in the
-/// profile's home. The script opens the source, a FIFO this test reads,
-/// and sleeps holding it, so the read ends only when that process ends.
 #[cfg(unix)]
 #[gpui::test]
 fn stopping_a_plugin_change_from_its_toast_ends_the_command_it_started(cx: &mut TestAppContext) {
@@ -1080,8 +1054,6 @@ fn stopping_a_plugin_change_from_its_toast_ends_the_command_it_started(cx: &mut 
     use tcode_core::settings::ProfileSettingsPatch;
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::set_locale(crate::LANGUAGE_ENGLISH);
-    // The change's toast spins while it runs, which rests only with
-    // motion reduced.
     cx.update(|cx| cx.set_reduce_motion(true));
     let root = crate::store::tests::scratch_root("plugin-change-stop");
     let home = root.join("home");
@@ -1145,9 +1117,6 @@ fn stopping_a_plugin_change_from_its_toast_ends_the_command_it_started(cx: &mut 
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A failed git action's toast carries git's own words, which Copy
-/// error gives back as they came, and its Retry sends the host the
-/// action that failed, as it was asked.
 #[gpui::test]
 fn a_failed_git_actions_toast_gives_its_detail_and_retries_the_same_action(
     cx: &mut TestAppContext,
@@ -1539,10 +1508,6 @@ fn connecting_from_the_hosts_panel_releases_its_entity_before_attachment(cx: &mu
     assert!(!cx.update(|window, cx| shell.update(cx, |shell, cx| shell.back(window, cx))));
 }
 
-/// A local host that did not start at launch is on Machines from the
-/// first frame, whatever the window attached to. Retry asks bootstrap to
-/// start it again; a failed start keeps the machine the window is on, and
-/// one that comes up joins it.
 #[gpui::test]
 fn a_local_host_that_does_not_start_is_shown_and_retried(cx: &mut TestAppContext) {
     struct Desk {
@@ -1607,7 +1572,6 @@ fn a_local_host_that_does_not_start_is_shown_and_retried(cx: &mut TestAppContext
     cx.update(crate::test_client::init);
     let busy = "another Tcode host is already using the data directory /tmp/demo";
     let (local_transport, local_incoming) = transport();
-    // Answered from the back: busy on the first Retry, up on the second.
     let answers = RefCell::new(vec![Ok(local_transport), Err(busy.to_owned())]);
     let attempts = Rc::new(Cell::new(0));
     let local: LocalTransport = {

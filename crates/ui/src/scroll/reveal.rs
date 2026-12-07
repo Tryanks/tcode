@@ -32,13 +32,6 @@ pub(super) struct Reveals<H> {
     child: AnyElement,
 }
 
-/// What was asked to be in view, as a span of the content, and the viewport
-/// it was last brought into.
-///
-/// The request comes on the frame the keyboard is known, while the page is
-/// still as tall as it was and has nowhere to scroll to; its inset from the
-/// keyboard glides in over the frames after. The span is kept and brought
-/// into view again until the viewport has stopped changing.
 #[derive(Clone, Copy)]
 struct Pending {
     top: Pixels,
@@ -77,7 +70,6 @@ impl<H: ScrollbarHandle + 'static> Element for Reveals<H> {
         window: &mut Window,
         cx: &mut App,
     ) {
-        // A request made before this area, outside it, is an ancestor's.
         let outside = window.take_autoscroll();
         self.child.prepaint(window, cx);
         let request = window.take_autoscroll();

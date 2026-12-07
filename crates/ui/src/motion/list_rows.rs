@@ -1,61 +1,3 @@
-//! Rows of a gpui `list` that arrive, leave and change height.
-//!
-//! gpui's `list` has no insert, remove or item-height motion: a splice or a
-//! remeasure changes the rows' heights in one frame, and every row below
-//! jumps. gpui-base's `MotionReveal` scales its previous frame's measurement
-//! by a progress, and that measurement, like every keyed element state, ends
-//! when a row leaves the list's rendered window. So the motion of a list's
-//! rows is kept by the list's owner, by row key, until gpui or gpui-base
-//! moves list rows themselves:
-//!
-//! - [`ListRows`] holds the stamps: when each row that arrived came in, and
-//!   each row that left, with the value it was last drawn from.
-//! - [`RowGlide`] lays a row out at a gliding height: an arriving row from
-//!   nothing to its measurement, a leaving one back to nothing, the live end
-//!   of a followed list to each new measurement ([`Glide::Tail`]).
-//!
-//! # Using it with a `list`
-//!
-//! The owner keeps a `ListRows` beside its `ListState` and its row model,
-//! each row known by a key that stays the same for as long as the row means
-//! the same thing.
-//!
-//! 1. When the model changes, the owner splices the `ListState` as before.
-//!    For a change the reader sees happen (a live record, the reader's own
-//!    toggle), it stamps what the splices brought with [`arrived_rows`] and
-//!    [`ListRows::arrive`], and gives each removed row to
-//!    [`ListRows::leave`] with what it was drawn from and the surviving row
-//!    it folds against ([`Attach`]). A change the reader did not see happen
-//!    (opening the list, a page of history, a reset, catching up) stamps
-//!    nothing, or calls [`ListRows::clear`], so it is in place at once.
-//! 2. The list's row renderer draws each row through a [`RowGlide`]: its
-//!    [`ListRows::entering`] progress as [`Glide::Enter`], and the rows that
-//!    left against it ([`ListRows::leaving`]) above or below its content, each
-//!    rebuilt from its value through [`RowGlide::leaving`], which takes no
-//!    input. While either moves it asks for frames. A row whose content opens
-//!    from the top over time keeps the rest out ([`RowGlide::withheld`]) and
-//!    says until when ([`ListRows::hold`]).
-//! 3. Each render the owner calls [`ListRows::settle`] and remeasures the
-//!    rows it names, whose motion has ended: `list` measures only the rows
-//!    in and near its view, so a row its motion moved out of view would keep,
-//!    and the list's height and scroll range with it, the height it had there.
-//!
-//! The list itself is never spliced late: a leaving row is out of the model
-//! and the `ListState` at once, so indices, the reader's anchor and the
-//! measured heights of every other row stay the owner's as they were. It is
-//! drawn by the row it folds against, which the list measures each frame.
-//! A reader following the tail stays on it as rows grow and fold, because
-//! the list keeps its end on the viewport's bottom edge; one who paused is
-//! not moved by rows arriving above the row at the top of the viewport if
-//! the owner stamps only rows below it.
-//!
-//! A list whose rows are replaced whole (a sidebar re-sorted, filtered and
-//! grown in one change) finds what arrived and what left from the keys
-//! before and after with [`changes`] instead of splices, and hands
-//! [`super::list_flip::ListFlip::replace`] the same keys, so the rows that
-//! stayed glide to their new places while the others fold in and out:
-//! `ListFlip::row(index, id, RowGlide::new(id, glide, content))`.
-
 use std::{collections::HashMap, ops::Range, rc::Rc, time::Duration};
 
 #[cfg(not(target_family = "wasm"))]
@@ -73,8 +15,6 @@ const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Arrival {
-    /// After every row the list had: the row above gives up the end's
-    /// padding, which the glide hands over.
     Appended,
     Inserted,
     Replaced,
@@ -129,8 +69,6 @@ pub(crate) struct ListRows<A, V> {
     arrivals: HashMap<u64, Arrived<A>>,
     leaving: Vec<Leaving<V>>,
     held: HashMap<u64, Instant>,
-    /// Rows whose motion was let go of before it ended, which the next
-    /// [`Self::settle`] names.
     ended: Vec<u64>,
     duration: Duration,
     scene: super::InScene,
@@ -166,8 +104,6 @@ impl<A, V> ListRows<A, V> {
             .extend(self.leaving.drain(..).map(|left| left.attach.key()));
     }
 
-    /// Row `key` is laid out short of its content until `until`: a row moved
-    /// out of view meanwhile is measured again then, as an arrival is.
     pub(crate) fn hold(&mut self, key: u64, until: Instant) {
         self.held.insert(key, until);
     }
@@ -196,9 +132,6 @@ impl<A: Copy, V> ListRows<A, V> {
         );
     }
 
-    /// Row `key` left `at`, drawn from `value` against `attach` until it has
-    /// folded away. A row still arriving folds from where it is; rows that
-    /// were folding against it fold against `attach` now.
     pub(crate) fn leave(&mut self, key: u64, value: V, attach: Attach, at: Instant) {
         self.enter();
         let mut start = at;
@@ -227,8 +160,6 @@ impl<A: Copy, V> ListRows<A, V> {
         (!arrived.settled(now)).then(|| (*arrived, arrived.progress(now)))
     }
 
-    /// The rows folding away against row `key`: those above its content,
-    /// then those below, each in the order they stood.
     pub(crate) fn leaving(&self, key: u64, now: Instant) -> (Vec<Left<'_, V>>, Vec<Left<'_, V>>) {
         let current = self.scene.current();
         let left = |side: fn(u64) -> Attach| {
@@ -476,8 +407,6 @@ pub(crate) enum Glide {
 pub(crate) struct RowGlide {
     id: ElementId,
     glide: Glide,
-    /// Where its measurement and its tail's glide are kept when an owner
-    /// keeps them; in element state otherwise.
     owner: Option<Owner>,
     withheld: Pixels,
     child: AnyElement,
@@ -514,11 +443,6 @@ impl RowGlide {
         }
     }
 
-    /// The row short by `withheld` of its content's height, while it arrives
-    /// and on [`Glide::Tail`]: as `withheld` falls the row opens, gliding as
-    /// it does to a new measurement. It only opens: a row shown taller stays
-    /// so until its content's height has caught up, and it never stands
-    /// taller than its content.
     pub(crate) fn withheld(mut self, withheld: Pixels) -> Self {
         self.withheld = withheld;
         self
@@ -580,8 +504,6 @@ fn opacity(progress: f32) -> f32 {
 struct Measured {
     height: Option<Pixels>,
     content: Option<u64>,
-    /// The measurement the tail glides to: the one taken after its content
-    /// last changed, or the latest while part of it is withheld.
     target: Option<Pixels>,
     aim: Pixels,
     retarget: bool,
@@ -710,8 +632,6 @@ impl Element for RowGlide {
         let lift = match layout {
             GlideLayout::Plain => {
                 self.child.prepaint(window, cx);
-                // A row an owner keeps may take up a glide after any rest,
-                // and takes it up from the height it shows.
                 if self.owner.is_some()
                     || matches!(
                         self.glide,
@@ -762,9 +682,6 @@ impl Element for RowGlide {
         if moved {
             window.request_animation_frame();
         }
-        // A row gliding its height at rest is clipped only while its room is
-        // short of its content, so what reaches past it (a card's shadow) is
-        // cut off no longer than it has to be.
         let clip =
             !matches!(self.glide, Glide::Height { .. }) || bounds.size.height + px(0.5) < measured;
         if let GlideLayout::Clipped { clip: clipped, .. } = layout {

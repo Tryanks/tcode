@@ -1,12 +1,3 @@
-//! Drawing the user back to Tcode when a thread starts waiting on a Harness
-//! approval while no Tcode window is active. The window system is asked for
-//! attention: the Dock icon bounces once on macOS, the taskbar button flashes
-//! on Windows until the window comes to the front, and an X11 window is
-//! marked urgent. Activating the app brings the window, so nothing is
-//! clicked. Where this device turned system notifications on, the thread is
-//! also posted to the operating system's notification center: a click opens
-//! it, and the notification is taken back once the thread stops waiting.
-
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
@@ -106,12 +97,6 @@ impl Notices {
     }
 }
 
-/// Ask for the user's attention to `window`. GPUI's request bounces the Dock
-/// icon once on macOS (AppKit cancels it when the app is activated) and sets
-/// the X11 urgency hint, which it clears on activation; its Wayland backend
-/// has no attention request, so a Wayland session gets none. On Windows GPUI
-/// flashes the taskbar button once; it flashes here until the window comes
-/// to the front. Phones and browsers ask for nothing.
 pub(crate) fn request(window: &Window) {
     #[cfg(all(target_os = "windows", feature = "window-attention"))]
     {
@@ -250,9 +235,6 @@ mod tests {
         cx.update(|_, cx| attention.update(store, cx))
     }
 
-    /// Away from Tcode a thread that starts to wait on an approval asks for
-    /// attention once, and again only after it stopped and starts again; in
-    /// front the window already shows it.
     #[gpui::test]
     fn a_thread_starting_to_wait_while_tcode_is_away_asks_for_attention_once(
         cx: &mut TestAppContext,
@@ -274,10 +256,6 @@ mod tests {
         assert!(!show(true, window), "the window shows it");
     }
 
-    /// System notifications are off until this device turns them on. Then a
-    /// thread that starts waiting while Tcode is away is posted once under
-    /// its title, taken back when it stops waiting, and a click on it opens
-    /// that thread.
     #[gpui::test]
     fn a_device_that_turned_notifications_on_is_told_and_a_click_opens_the_thread(
         cx: &mut TestAppContext,

@@ -89,8 +89,6 @@ impl TimelineView {
             .session_id
             .as_deref()
             .map_or(&[][..], |session_id| store.pull_requests(session_id));
-        // The wake names only the number: a title shows where one linked
-        // pull request has it.
         let mut numbered = links.iter().filter(|link| link.key.number == number);
         let pull_request_title = match (numbered.next(), numbered.next()) {
             (Some(link), None) => link

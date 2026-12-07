@@ -169,10 +169,6 @@ fn archived_delete_uses_response_worktree_sharing_and_preserves_the_cleanup_choi
     }
 }
 
-/// A client attached to another machine shows that machine's storage
-/// migration in Maintenance only while the host says one runs: nothing
-/// before, a card while it runs, nothing once it is done; and it stops
-/// following once Maintenance closes.
 #[gpui::test]
 fn maintenance_shows_the_hosts_storage_migration_only_while_it_runs(cx: &mut TestAppContext) {
     use tcode_protocol::{
@@ -257,10 +253,6 @@ fn maintenance_shows_the_hosts_storage_migration_only_while_it_runs(cx: &mut Tes
     );
 }
 
-/// Maintenance on a client attached to another machine shows that
-/// machine's disk usage as its host measured it: a compact loading state
-/// before the first measurement, then Tcode's total and a row for each
-/// provider the host listed, which stay while the host measures again.
 #[gpui::test]
 fn maintenance_shows_the_hosts_disk_usage_and_keeps_it_while_measuring_again(
     cx: &mut TestAppContext,
@@ -286,7 +278,6 @@ fn maintenance_shows_the_hosts_disk_usage_and_keeps_it_while_measuring_again(
         gpui_base::Root::new(view, window, cx)
     });
     let page = page.unwrap();
-    // The spinner of a measurement running rests only with motion reduced.
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let send = |request_id, state| {
         incoming
@@ -446,11 +437,6 @@ fn compact_list_groups_sections_omits_inapplicable_and_folds_advanced(cx: &mut T
     });
     let cx: &mut VisualTestContext = cx;
     cx.simulate_resize(size(px(393.), px(852.)));
-    // The navigation consumes capability values supplied by platform
-    // owners. Exercise each policy row through its rendered section list;
-    // local permission eligibility is a policy check, not an OS grant test.
-    // `machine_spaces`: a desktop over another machine manages that
-    // machine's shared spaces, whether or not it hosts itself.
     for (capabilities, local_permissions, folded, browser, remote, machine_spaces) in [
         (
             capabilities(true, true, true, false),
@@ -664,10 +650,6 @@ fn the_activity_list_pages_and_filters_through_the_host(cx: &mut TestAppContext)
     assert_eq!(filter.thread_id.as_deref(), Some("target"));
 }
 
-/// A client that renders before its host answers must not present its own
-/// defaults as the host's configuration, must adopt the host's values the
-/// moment they arrive, and must never overwrite what the user has since
-/// typed — no matter how many snapshots follow.
 #[gpui::test]
 fn editable_settings_wait_for_the_host_and_then_keep_the_user_edit(cx: &mut TestAppContext) {
     let root = crate::store::tests::scratch_root("settings-hydration");
@@ -683,8 +665,6 @@ fn editable_settings_wait_for_the_host_and_then_keep_the_user_edit(cx: &mut Test
     )
     .expect("spawn settings test host");
 
-    // No blocking seed: this is the portable client's timeline, where the
-    // first snapshot lands after the page already exists.
     let mut driver = crate::store::tests::LocalHostDriver::new(&host);
     let store = cx.new(|cx| {
         WorkspaceStore::new_attached(
@@ -751,9 +731,6 @@ fn editable_settings_wait_for_the_host_and_then_keep_the_user_edit(cx: &mut Test
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// The new project folder's placeholder is written under the host's
-/// home, which the page asks the host for; a failed ask says why and is
-/// not made again with every drawing.
 #[gpui::test]
 fn a_failed_ask_for_the_host_home_says_why_once(cx: &mut TestAppContext) {
     use tcode_protocol::{ClientPayload, HostMessage, Query, decode_client_line, encode_line};
@@ -839,9 +816,6 @@ fn a_failed_ask_for_the_host_home_says_why_once(cx: &mut TestAppContext) {
     );
 }
 
-/// The attachment limit is taken when the user leaves the field. A value
-/// it cannot take is not saved, and the field shows the limit in effect
-/// rather than what was typed.
 #[gpui::test]
 fn an_attachment_limit_the_field_cannot_take_shows_the_one_in_effect(cx: &mut TestAppContext) {
     use tcode_client::host::ClientHost as _;
@@ -877,7 +851,6 @@ fn an_attachment_limit_the_field_cannot_take_shows_the_one_in_effect(cx: &mut Te
     let field = page.read_with(cx, |page, _| {
         page.remote_attachment_limit_input.state.clone()
     });
-    // What the user types after clearing the field, then leaving it.
     let type_and_leave = |typed: &str, cx: &mut gpui::VisualTestContext| {
         let row = cx
             .debug_bounds("settings-remote-attachment-limit-row")

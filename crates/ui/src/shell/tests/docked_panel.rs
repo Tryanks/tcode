@@ -1,7 +1,3 @@
-//! A pane is `[conversation | panel]`: the right panel docks beside the
-//! conversation it belongs to, and covers the pane only where there is no
-//! room for both or the reader expanded it.
-
 use super::*;
 
 const ROOMY: f32 = 1345.;
@@ -30,9 +26,6 @@ fn one_pane(width: f32, cx: &mut VisualTestContext) {
     crate::test_frames::draw_settled(cx);
 }
 
-/// A panel opens beside its conversation. The composer keeps the keyboard,
-/// and Escape, which means something else in a docked panel, does not close
-/// it.
 #[gpui::test]
 fn a_panel_docks_beside_the_conversation_and_leaves_the_keyboard(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -51,7 +44,6 @@ fn a_panel_docks_beside_the_conversation_and_leaves_the_keyboard(cx: &mut TestAp
         "the composer keeps it"
     );
 
-    // Escape is the panel's own to use with the keyboard in it.
     cx.simulate_click(panel_at.center(), gpui::Modifiers::default());
     draw(cx);
     assert_eq!(typed_reaches(&host, cx), NOWHERE, "the press takes it");
@@ -60,9 +52,6 @@ fn a_panel_docks_beside_the_conversation_and_leaves_the_keyboard(cx: &mut TestAp
     assert_eq!(panel_of(&store, "thread-1", cx), Some(RightTab::Plan));
 }
 
-/// In a pane too narrow for both, the panel covers that pane, as it is what
-/// the reader sees there: it takes the keyboard, Escape closes it, and the
-/// keyboard goes back.
 #[gpui::test]
 fn a_narrow_pane_is_covered_and_its_panel_takes_the_keyboard(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -94,7 +83,6 @@ fn a_narrow_pane_is_covered_and_its_panel_takes_the_keyboard(cx: &mut TestAppCon
 fn an_agent_opened_from_a_covering_panel_closes_it(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, host, cx) = mount_lead_with_agent(cx);
-    // Its agent runs, and what shows that rests only with motion reduced.
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let store = store_of(&shell, cx);
     for (width, expanded) in [(800., false), (2000., true)] {
@@ -122,8 +110,6 @@ fn an_agent_opened_from_a_covering_panel_closes_it(cx: &mut TestAppContext) {
     }
 }
 
-/// An expanded panel covers its pane, so Escape closes it, as it does in a
-/// pane too narrow for both.
 #[gpui::test]
 fn escape_closes_an_expanded_panel(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -139,9 +125,6 @@ fn escape_closes_an_expanded_panel(cx: &mut TestAppContext) {
     assert_eq!(panel_of(&store, "thread-1", cx), None);
 }
 
-/// A pane narrowing into cover hands the panel the keyboard held in what it
-/// now covers, so nothing is typed into what cannot be seen, and widening
-/// back hands it to where it was. A pane without the keyboard takes nothing.
 #[gpui::test]
 fn a_pane_narrowing_into_cover_hands_the_panel_the_keyboard(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();

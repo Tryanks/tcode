@@ -18,10 +18,6 @@ mod watches;
 
 const CONTROL_ACTIVITY_LIMIT: usize = 200;
 
-/// What one answer may hold, whatever the caller asks for, in bytes of JSON. Claude Code
-/// refuses an MCP tool result over 25 000 tokens by default (`MAX_MCP_OUTPUT_TOKENS`), and
-/// an answer made of thread ids, anchors and field names runs near two bytes a token: a
-/// 64 KiB search answer of them was refused.
 const RESPONSE_CAP: usize = 32 * 1024;
 
 fn json_len<T: serde::Serialize>(value: &T) -> usize {
@@ -31,7 +27,6 @@ fn json_len<T: serde::Serialize>(value: &T) -> usize {
 pub(super) struct ControlState {
     activity: VecDeque<ControlActivityEntry>,
     activity_unreadable: Option<UnreadableFile>,
-    /// Answers to recent calls that carried a `request_id`, so a retry does not act twice.
     answered: VecDeque<(String, serde_json::Value)>,
 }
 
@@ -49,17 +44,11 @@ impl ControlState {
     }
 }
 
-/// A call's answer: ready on the host thread, or computed off it because it runs git, reads
-/// the store or waits for work the call started, which would stall every client if awaited
-/// on the host thread. A `Later` task is dropped once its caller goes.
 pub(in crate::app) enum Answer {
     Now(Result<serde_json::Value, String>),
     Later(HostTask<Result<serde_json::Value, String>>),
 }
 
-/// The part of a call that needs the host state, run on the host thread once the call's
-/// off-thread work has finished; its result is the call's answer. It runs in `call_cx`, the
-/// context the call was given: the host's own carries no author, origin or space.
 pub(in crate::app) async fn finish_on_host(
     call_cx: HostCx,
     finish: impl FnOnce(&mut AppState, &mut HostCx) -> Result<serde_json::Value, String>
@@ -152,10 +141,6 @@ impl AppState {
         });
     }
 
-    /// What the control server offers `meta`'s thread: nothing with the feature off,
-    /// otherwise every tool and, for a subagent, `report_result`, for the thread the
-    /// user opened to research a model's guide, `set_model_guide`, and the tools about the
-    /// group's machines where this machine reaches a group and lets its threads do so.
     pub(super) fn control_access(&self, meta: &SessionMeta) -> ThreadAccess {
         ThreadAccess {
             enabled: self.settings.control.enabled,
@@ -226,9 +211,6 @@ impl AppState {
         }
     }
 
-    /// Re-read every registered thread's access after the setting changed, so the next
-    /// connection lists the right tools; with the feature off a registered thread is offered
-    /// none.
     pub(in crate::app) fn refresh_control_access(&mut self) {
         let registered: Vec<String> = self.mcp.control_registrations.keys().cloned().collect();
         let access: Vec<(String, ThreadAccess)> = registered
@@ -364,10 +346,6 @@ impl AppState {
         self.control.answered.truncate(CONTROL_ACTIVITY_LIMIT);
     }
 
-    /// What every call passes host-side. A call is closed only where no thread's model may
-    /// go: what a space withholds from its members' turns, the settings no agent changes, and
-    /// a target that is unknown, the caller's own Orchestrate ancestor or outside its space.
-    /// Whether a call that is open should be made is the harness's permission mode to settle.
     pub(in crate::app) fn authorize_control(
         &self,
         caller: &Caller,
@@ -403,7 +381,6 @@ impl AppState {
         Ok(())
     }
 
-    /// Why `target` is closed to `caller`, or its meta when it is open.
     fn check_target(&self, caller: &Caller, target: &str) -> Result<SessionMeta, TargetRefusal> {
         let Some(meta) = self.find_meta(target) else {
             return Err(match self.moved_thread_machine(target) {

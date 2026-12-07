@@ -6,17 +6,13 @@ pub enum TransferLink {
     Lan,
     Tunnel,
     Relay,
-    /// Remote, but the transport cannot say how (the browser client).
     Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransferVerdict {
     Send,
-    /// Over a punched path the user decides; the cost is only their time.
     Confirm,
-    /// A relay never carries it: the path is shared with everyone else on
-    /// the service and the main stream would stall behind it.
     Reject,
 }
 

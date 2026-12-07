@@ -13,8 +13,6 @@ fn turn_ended() -> AgentEvent {
     }
 }
 
-/// A thread of `project` that the store held before the host started; its last turn ended
-/// at `ended_at`, unix ms, when one is given.
 fn stored(
     store: &TestStore,
     id: &str,
@@ -88,9 +86,6 @@ fn ids(page: &serde_json::Value, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// `list_threads` lists the caller's project by default, hides orchestrated children and
-/// archived threads unless asked, orders by last activity, or by creation where a thread has
-/// none, and pages without gaps or repeats.
 #[test]
 fn list_threads_honours_scope_hides_children_and_archived_and_pages() {
     let cx = &mut TestAppContext::default();
@@ -183,8 +178,6 @@ fn list_threads_honours_scope_hides_children_and_archived_and_pages() {
     assert_eq!(ids(&page, "threads")[0], "elsewhere");
 }
 
-/// For an unsettled thread, `get_thread` names why automatic settlement does not apply, and
-/// gives the due time when it would.
 #[test]
 fn get_thread_explains_why_an_unsettled_thread_was_not_auto_settled() {
     let cx = &mut TestAppContext::default();
@@ -330,9 +323,6 @@ fn search_covers_the_scope_and_any_thread_it_names_and_returns_anchors() {
     assert_eq!(answer["total"], 1);
 }
 
-/// A search whose page and counts would not fit one tool result is answered within the
-/// budget: the hits that fit, with a cursor that continues at the first one left off, and
-/// the per-turn counts it had no room for named as left out.
 #[test]
 fn a_search_too_large_for_one_answer_fits_and_continues_where_it_stopped() {
     let cx = &mut TestAppContext::default();
@@ -513,8 +503,6 @@ fn review_candidates_changes_no_state_and_reports_coverage() {
     );
 }
 
-/// `get_settings` shows the settings without environment values, keys this build does not
-/// know, or token-shaped strings, and says how many it redacted.
 #[test]
 fn get_settings_leaves_out_env_values_unknown_keys_and_tokens() {
     let cx = &mut TestAppContext::default();

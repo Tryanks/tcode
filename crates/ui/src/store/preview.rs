@@ -1,10 +1,3 @@
-//! This client's side of the host-held previews: the threads it renders, and
-//! each shown thread's preview as the host holds it.
-//!
-//! One client renders a thread's pages ([`tcode_protocol::PreviewSession`]).
-//! Showing a preview no client renders takes it; showing one rendered
-//! elsewhere shows where, until the user asks for it here.
-
 use std::collections::{HashMap, HashSet};
 
 use gpui::{App, Context, Entity};
@@ -38,23 +31,18 @@ pub(super) struct PreviewReplica {
     pub(super) offered: bool,
     sessions: HashMap<String, HeldPreview>,
     rendering: HashSet<String>,
-    /// Threads this client asked to render, until the host answers: with
-    /// `true` it took them over and renders them meanwhile.
     asked: HashMap<String, bool>,
     dev_servers: HashMap<String, DevServersShown>,
 }
 
 struct DevServersShown {
     shown: usize,
-    /// None until the host's first read answers.
     servers: Option<Vec<DevServer>>,
     revision: Entity<Revision>,
 }
 
 struct HeldPreview {
     session: PreviewSession,
-    /// Whether `session` is the host's, rather than only what this client
-    /// wrote before the host's arrived.
     replicated: bool,
     revision: Entity<Revision>,
 }
@@ -231,9 +219,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// Show the host's dev servers for `session_id` on a surface here,
-    /// until [`Self::hide_dev_servers`]. The host reads its listeners only
-    /// while some client shows them.
     pub(crate) fn show_dev_servers(&mut self, session_id: &str, cx: &mut App) {
         if !self.scope.is_full() {
             return;
@@ -309,8 +294,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// The thread's preview is shown here: render it, unless another client
-    /// does.
     pub(crate) fn claim_preview(&mut self, session_id: &str) {
         if !self.preview.offered
             || self.preview.rendering.contains(session_id)

@@ -423,8 +423,6 @@ impl SessionsSidebar {
         );
     }
 
-    /// Send `commands` to `host` in order and stop at the first refusal;
-    /// once every one is accepted, offer `undo` in the shared toast.
     pub(super) fn perform_lifecycle(
         &mut self,
         host: &HostKey,

@@ -6,7 +6,6 @@ use tcode_protocol::BackgroundTaskStatus;
 
 #[derive(Default)]
 pub(super) struct BackgroundWork {
-    /// What the harness lists now, in its order.
     tasks: Vec<BackgroundTask>,
     stops: HashMap<String, u64>,
     listed_calls: HashSet<String>,
@@ -33,9 +32,6 @@ impl BackgroundWork {
         *self = Self::default();
     }
 
-    /// The work as clients see it: what the harness lists, in its order,
-    /// then the calls of `timeline` going on in the background that none of
-    /// that claims.
     pub(super) fn statuses(&self, timeline: &Timeline) -> Vec<BackgroundTaskStatus> {
         let claimed: HashSet<&str> = self
             .tasks

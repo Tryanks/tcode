@@ -1,13 +1,3 @@
-//! The tasks a running machine starts, each of which may hold the machine,
-//! its endpoint or a connection on it.
-//!
-//! [`TraverseHost::shutdown`](super::TraverseHost::shutdown) ends them all
-//! and waits until each is gone, so that the machine's own handle is the
-//! last one on the endpoint's UDP sockets and they close on the caller's
-//! thread before it returns. netwatch closes a socket dropped on a runtime
-//! thread later, on the blocking pool; Settings starts the machine again on
-//! the same port at once to apply a new name or Traverse instance, and that
-//! bind found the port still taken.
 use std::{
     collections::HashMap,
     future::Future,
@@ -25,11 +15,8 @@ use tokio::task::AbortHandle;
 pub(super) struct Tasks(Arc<Inner>);
 
 struct Inner {
-    /// The tasks still running, by key; `None` once the machine is shutting
-    /// down, after which nothing new starts.
     running: Mutex<Option<HashMap<u64, AbortHandle>>>,
     next: AtomicU64,
-    /// Every task holds a clone, dropped after the task's own future.
     alive: Mutex<Option<async_channel::Sender<()>>>,
     gone: async_channel::Receiver<()>,
 }
@@ -45,8 +32,6 @@ impl Tasks {
         }))
     }
 
-    /// Run `task` on the runtime until it ends or the machine shuts down. A
-    /// task asked for once shutdown has begun is dropped unstarted.
     pub(super) fn spawn(
         &self,
         task: impl Future<Output = ()> + Send + 'static,
@@ -64,8 +49,6 @@ impl Tasks {
             })
             .abort_handle();
         match self.0.running.lock().unwrap().as_mut() {
-            // A task that ended before this point has already looked for
-            // its entry; one ending from here on finds it.
             Some(running) if !handle.is_finished() => {
                 running.insert(key, handle.clone());
             }
@@ -75,7 +58,6 @@ impl Tasks {
         Some(handle)
     }
 
-    /// End every task and wait until all of them are gone.
     pub(super) async fn end(&self) {
         let running = self.0.running.lock().unwrap().take();
         self.0.alive.lock().unwrap().take();
@@ -86,7 +68,6 @@ impl Tasks {
     }
 }
 
-/// A task's future, which is dropped before the token saying it is gone.
 struct Tracked {
     task: Pin<Box<dyn Future<Output = ()> + Send>>,
     _ended: Ended,

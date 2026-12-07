@@ -1,13 +1,3 @@
-//! Tool windows: what each tool call did, drawn from its canonical item.
-//!
-//! A window is chosen from what the item carries, never from the provider
-//! that produced it (Principle 4): first its `ItemContent` kind — a command
-//! and a file change are only ever those items — and then, for a
-//! `ToolCall`, the family its adapter read it to be ([`agent::ToolFamily`]).
-//! A call of no family is a tool of an MCP server ([`agent::ToolName`], so
-//! `mcp__s__t` and `s/t` name one tool) whose window reads its input's
-//! shape, or the generic window.
-
 pub(in crate::chat) mod desktop;
 pub(in crate::chat) mod diff;
 pub(in crate::chat) mod generic;
@@ -108,10 +98,7 @@ pub(crate) fn subject(name: ToolName<'_>) -> String {
 
 pub(in crate::chat) trait ToolView {
     fn header(&self, call: &Call<'_>, cwd: &Path) -> Header;
-    /// The window's body, built only while it is open.
     fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement;
-    /// What the window's context menu copies: whole values a text selection
-    /// cannot reach in a preview.
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)>;
     fn path(&self) -> Option<&str> {
         None
@@ -120,8 +107,6 @@ pub(in crate::chat) trait ToolView {
 
 type Matcher = for<'a> fn(&Call<'a>) -> Option<Box<dyn ToolView + 'a>>;
 
-/// Every family that claims calls by name and shape, in the order they are
-/// asked. The generic window takes whatever none accepts.
 const FAMILIES: &[Matcher] = &[
     read::tool_call,
     search::tool_call,
@@ -196,7 +181,6 @@ pub(in crate::chat) fn family(entry: &TimelineEntry) -> Option<Family> {
     })
 }
 
-/// An activity's window as its kind gives it, before its body.
 pub(in crate::chat) struct Activity {
     pub(in crate::chat) header: Header,
     pub(in crate::chat) status: ItemStatus,
@@ -332,7 +316,6 @@ pub(in crate::chat) enum ElidedOutput {
     },
 }
 
-/// The chat services a window's body reaches, and only through here.
 pub(in crate::chat) struct ToolCtx<'a, 'b> {
     pub(in crate::chat) chat: &'a mut TimelineView,
     pub(in crate::chat) cx: &'a mut Context<'b, TimelineView>,
@@ -364,14 +347,10 @@ impl ToolCtx<'_, '_> {
         }))
     }
 
-    /// How much of `entry`'s output this client holds, when the record
-    /// carried only a preview of it.
     pub(in crate::chat) fn elided(&mut self, entry: &TimelineEntry) -> Option<ElidedOutput> {
         self.chat.elided_output(&entry.id, entry.turn, self.cx)
     }
 
-    /// What `derive` makes of `input`, derived again only once `input`
-    /// differs from the text it was last derived from under `key`.
     pub(in crate::chat) fn derived<T: 'static>(
         &mut self,
         key: String,
@@ -386,11 +365,6 @@ impl ToolCtx<'_, '_> {
     }
 }
 
-/// What the windows' bodies derive from their calls' text -- the lines they
-/// show, the highlighting, an output pretty-printed -- kept while a window
-/// is drawn, so a frame that draws it again does not derive it again. A
-/// finished call's text never changes; a running one's is compared, not
-/// trusted, so what changed is derived again.
 #[derive(Default)]
 pub(in crate::chat) struct DerivedTexts {
     entries: HashMap<String, Derived>,
@@ -408,8 +382,6 @@ impl DerivedTexts {
         self.entries.clear();
     }
 
-    /// Call once per frame, before the rows render: what the last frame did
-    /// not draw goes, and everything once the highlighting theme changed.
     pub(in crate::chat) fn sweep(&mut self, theme: &Arc<crate::highlight::HighlightTheme>) {
         if !self
             .theme
@@ -449,7 +421,6 @@ impl DerivedTexts {
     }
 }
 
-/// How much of a long text a body shows before the reader asks for more.
 #[derive(Clone, Copy)]
 pub(in crate::chat) struct Bound {
     pub(in crate::chat) head: usize,
@@ -608,9 +579,6 @@ impl Shown {
     }
 }
 
-/// The call's output as this client holds it — the whole one once the
-/// reader loaded it — and, while the record carried only a preview, the
-/// control that loads the rest.
 pub(in crate::chat) fn full_output<'a>(
     call: &Call<'a>,
     ctx: &mut ToolCtx<'_, '_>,
@@ -840,8 +808,6 @@ pub(in crate::chat) fn thumbnails_titled(
     ))
 }
 
-/// Code a call ran, folded to its size until asked for, then highlighted
-/// whole as `language` in a capped scroll.
 pub(in crate::chat) fn code_section(
     call: &Call<'_>,
     code: &str,
@@ -911,8 +877,6 @@ fn code_block(key: String, code: &str, language: &str, ctx: &mut ToolCtx<'_, '_>
         .into_any_element()
 }
 
-/// The output a body read a structured view from, as the call returned
-/// it: folded until asked for, then bounded as any output is.
 pub(in crate::chat) fn raw_section(
     entry: &TimelineEntry,
     text: &str,

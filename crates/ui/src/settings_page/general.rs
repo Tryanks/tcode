@@ -132,8 +132,6 @@ impl SettingsPage {
         )
     }
 
-    /// The whole-settings escape hatch: the per-item buttons cover single
-    /// settings, this one covers the rest and keeps its confirm dialog.
     pub(super) fn restore_all_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let row = self.flip_row("restore-all", cx);
         let layout = row.row(
@@ -213,10 +211,6 @@ impl SettingsPage {
         row.render(layout)
     }
 
-    /// Whether this device also posts a system notification when a thread
-    /// starts waiting on an approval while Tcode is away. GPUI has no
-    /// notification center on phones or in a browser, so only a desktop
-    /// shows the row.
     pub(super) fn system_notifications_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let enabled = DevicePreferences::system_notifications(cx);
         let compact = self.window_state.read(cx).compact;

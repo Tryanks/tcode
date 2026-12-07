@@ -3,7 +3,6 @@ use crate::chat::tools;
 use crate::widgets::input::{InputEvent, TextareaState};
 use tcode_core::notice::CallbackEvent;
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
@@ -16,8 +15,6 @@ pub(in crate::chat) enum FullOutput {
     Failed(String),
 }
 
-/// A withheld record being read whole on request, or why that failed; once
-/// read it takes its placeholder's place in the store's log.
 pub(in crate::chat) enum WithheldLoad {
     Loading { _request: Task<()> },
     Failed(String),
@@ -474,9 +471,6 @@ impl TimelineView {
         let motion = self.motion.scope(format!("turn-{number}"));
         let gap_above = (!segments.is_empty()).then(|| px(SEGMENT_GAP) * trailer_gap);
 
-        // Changed-file evidence is the turn's settled summary: while the turn
-        // still runs, the live per-file rows inside the work log carry this
-        // information, so the section folds in only once the turn finishes.
         let (changes, completeness) = self.workspace_store.read(cx).chat_turn_changes_for(
             self.session_id.as_deref(),
             index,
@@ -529,10 +523,6 @@ impl TimelineView {
         });
         trailing |= changes.is_some();
 
-        // The turn's liveness, bare after everything it produced: no fold can
-        // reach it, so collapsing the last disclosure never hides that we work.
-        // It cross-fades into the finished turn's footer as the turn ends:
-        // the actions of the message it ends on, and its time row.
         let finished_at = turn.end_ts.or(entries.last().and_then(|e| e.ts));
         let mut status = None;
         let last = self
@@ -554,8 +544,6 @@ impl TimelineView {
             let served_model =
                 divergent_served_model(turn.served_model.as_deref(), requested_model.as_deref())
                     .map(|served| self.model_name(served, cx));
-            // After Stop the turn says it is stopping until it ends, however
-            // long its harness takes to take the stop.
             let stopping = self
                 .workspace_store
                 .read(cx)
@@ -566,8 +554,6 @@ impl TimelineView {
                 .map(|start| self.workspace_store.read(cx).host_moment_here(start));
             let turn = turn.clone();
             trailing = true;
-            // The status moves with the trailer when the turn gains a last
-            // row, as a steer landing after everything does.
             let status_key = SharedString::from(format!("turn-status-{number}"));
             self.shared.arrive(
                 &status_key,
@@ -624,9 +610,6 @@ impl TimelineView {
                 Vec::new()
             };
             let hover = self.hover.clone();
-            // The footer is one hover with the message whose actions it
-            // draws, the gap above it included when it leads the trailer:
-            // the pointer crossing from the message to Copy never leaves it.
             let on_hover = ending
                 .as_ref()
                 .and_then(|(actions, _)| actions.on_hover(&hover));
@@ -688,12 +671,6 @@ impl TimelineView {
 
         let lead_gap = gap_above.filter(|_| changes.is_some() || status.is_none());
 
-        // Pending steers float below every live transcript/work-log element.
-        // They are read from the whole turn, not this row's segment, so FIFO
-        // order holds without making their request-time position look
-        // model-visible.
-        // A steer the agent takes leaves them: its place folds away, and the
-        // message travels to where it now stands in the turn.
         let pending: Vec<_> = segment_entries(entries, turn.running)
             .pending_steers
             .into_iter()
@@ -879,8 +856,6 @@ impl TimelineView {
         let status = store
             .session_status_for(self.session_id.as_deref(), cx)
             .and_then(|status| status.rewind.as_ref())
-            // A machine that lets this device only view it takes no undo from it, and
-            // opens no branch for it.
             .filter(|_| !store.view_only());
         let checkpoint = rewound.checkpoint_id.clone();
         let this = cx.entity().downgrade();
@@ -1021,7 +996,6 @@ impl TimelineView {
             return div().into_any_element();
         }
 
-        // A steer is a target only once its harness has a restore point for it.
         let steer = matches!(steering, Some(SteeringStatus::Accepted)).then(|| entry_id.to_owned());
         let rewind_target = (steering.is_none() || steer.is_some())
             .then(|| {
@@ -1033,8 +1007,6 @@ impl TimelineView {
                 )
             })
             .flatten();
-        // What the last rewind to the message failed at stands in its action
-        // row until a message is sent, while no other is being made.
         let rewind_failure = rewind_target
             .as_ref()
             .filter(|target| !target.in_progress)
@@ -1318,8 +1290,6 @@ impl TimelineView {
                 cx,
             );
         };
-        // A notice is the host's, never the user's words: a card, or the
-        // message coming in, without an action row.
         let pending = steering == Some(SteeringStatus::Pending);
         let mut column = v_flex().w_full().gap_2();
         let mut keys = notice_keys(&notice, &entry.id).into_iter();
@@ -1525,7 +1495,6 @@ impl TimelineView {
             .find(|waiting| waiting.child_id == child_id);
         let online = !matches!(store.connection_state(),
             tcode_client::ConnectionState::Offline { reason } if reason.is_terminal());
-        // A machine that lets this device only view it takes no answer from it.
         let online = online && !store.view_only();
         Some(match callback.event {
             CallbackEvent::Approval => {
@@ -1991,7 +1960,6 @@ impl TimelineView {
                     .filter_map(|id| run.iter().find(|entry| entry.id == *id).copied())
                     .collect();
                 if entries.is_empty() {
-                    // It left the run: only its place folds away.
                     return div().into_any_element();
                 }
                 let rows = self.compose_activity_window(
@@ -2013,9 +1981,6 @@ impl TimelineView {
         .render(v_flex().w_full().mb(-gap))
     }
 
-    /// One window of a Work Log: a computer run, an edit's file windows, the
-    /// one window of the files a command changed, or one activity, with
-    /// `newer` windows after it in its list that have taken its place.
     fn compose_activity_window(
         &mut self,
         activities: &[&TimelineEntry],
@@ -2719,12 +2684,6 @@ impl TimelineView {
             && self.workspace_store.read(cx).live_command_panel()
     }
 
-    /// For each of `windows`, how many of the windows after it have taken
-    /// its place: those that ended, and those still going on that already
-    /// show something of their own, as a running command's output or an
-    /// edit's streamed diff. One still going on with nothing to show yet —
-    /// an edit before its diff, a thought, a call not yet returned — leaves
-    /// what is open before it open.
     fn successors(
         &self,
         activities: &[&TimelineEntry],

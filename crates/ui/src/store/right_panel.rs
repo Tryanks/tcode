@@ -223,8 +223,6 @@ impl WorkspaceStore {
             .and_then(|ui| ui.pending_diff_focus.clone())
     }
 
-    /// UI-only consuming selector. The underlying diff focus is replica state;
-    /// this does not cross the host boundary.
     pub(crate) fn take_diff_focus_for(
         &mut self,
         session_id: Option<&str>,

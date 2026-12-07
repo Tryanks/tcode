@@ -22,9 +22,6 @@ use super::OverlayExt as _;
 const DIALOG_WIDTH: f32 = 448.;
 const DIALOG_WIDE_WIDTH: f32 = 640.;
 
-/// gpui `list`/`uniform_list` need a definite height, and the dialog's own
-/// height cannot be read back from a builder; the two list dialogs (ACP
-/// agents, plugins) share this one height.
 pub(crate) const DIALOG_LIST_HEIGHT: f32 = 456.;
 
 type Decision = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) -> bool>;
@@ -149,8 +146,6 @@ impl DialogActions {
         }
     }
 
-    /// Actions on the left of the row, wrapping before they push the trailing
-    /// actions (the element's children) off the right edge.
     pub fn leading(mut self, children: impl IntoIterator<Item = impl IntoElement>) -> Self {
         self.leading
             .extend(children.into_iter().map(IntoElement::into_any_element));
@@ -244,10 +239,6 @@ impl DialogBase {
     }
 }
 
-/// A dialog's sheet form on gpui-base's [`gpui_base::Sheet`]. That host has no
-/// `Confirm` action, topmost switch or Escape switch of its own, which is why
-/// [`Dialog::sheet`] is kept to dialogs that do not close on Enter, and it
-/// announces no dialog, so the surface takes that role.
 struct SheetForm {
     focus: FocusHandle,
     close: super::SheetClose,
@@ -394,17 +385,11 @@ impl Dialog {
         self
     }
 
-    /// Span the whole window instead of floating a card: the surface brings
-    /// its own chrome, as the image viewer does.
     pub fn fill(mut self) -> Self {
         self.fill = true;
         self
     }
 
-    /// On a compact window, rise from the bottom edge as a sheet instead of
-    /// floating a card: for a short form the thumb and the keyboard work from
-    /// there. A dialog that closes on Enter stays a card (see the sheet's
-    /// host in `render`).
     pub fn sheet(mut self) -> Self {
         self.sheet = true;
         self
@@ -481,12 +466,6 @@ impl Styled for Dialog {
 impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let viewport = window.viewport_size();
-        // Every dialog carries a desktop design width, and the same views now
-        // open in phone-sized and browser viewports. Clamp here rather than at
-        // each call site: a wider-than-viewport dialog is also positioned
-        // off-screen, because `x` is derived from the same width. The height cap
-        // below keeps the footer actions reachable; `DialogContent` can shrink
-        // to nothing (`min_h_0`), so a scrolling body shrinks into it.
         let width = crate::sizing::fit_viewport(f32::from(self.width), viewport.width);
         let x = viewport.width / 2. - width / 2.;
         let inset = cx.theme().tokens.spacing.lg;
@@ -602,12 +581,6 @@ impl RenderOnce for Dialog {
                         ),
                 )
             });
-        // A leaving dialog keeps the open one's element tree, so its scroll
-        // and input state hold through the exit. It is inert by the base's
-        // own switches: not topmost, no Escape, no backdrop press. Focus has
-        // already gone back to the opener, so its focus trap confines nothing;
-        // the occluding scrim and the shield over the card keep the pointer
-        // from its controls, from focusing it, and from what lies beneath.
         let popup = crate::material::raised(popup).when(exiting, |el| {
             el.child(
                 div()

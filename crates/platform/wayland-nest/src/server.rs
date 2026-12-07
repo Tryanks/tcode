@@ -64,15 +64,8 @@ const TEXT_MIME_TYPES: [&str; 5] = [
     "STRING",
 ];
 
-/// The socket's name, before the process id.
 const SOCKET_PREFIX: &str = "tcode-nest-";
 
-/// A running nested compositor.
-///
-/// Once its client has connected, the compositor thread outlives this handle
-/// and serves the client for the life of the process: GDK exits the process
-/// when its display connection is lost, and the embedded client is GTK in
-/// this process.
 pub struct Nest {
     socket: String,
     commands: Sender<Command>,
@@ -124,8 +117,6 @@ impl Nest {
             .ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR is not set"))?;
         let socket = format!("{SOCKET_PREFIX}{}", std::process::id());
         let path = runtime.join(&socket);
-        // A run with this process id that ended before its client connected
-        // left its socket behind.
         match std::fs::remove_file(&path) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -209,10 +200,6 @@ impl Nest {
         self.send(Command::Key { code, pressed });
     }
 
-    /// Types `c` on the view with keyboard focus as a key press, for a
-    /// character the nest's US layout ([`evdev_key`](crate::evdev_key))
-    /// cannot type. Unlike [`Nest::commit_text`], it reaches the client in
-    /// order with the keys around it.
     pub fn type_char(&self, c: char) {
         self.send(Command::Type(c));
     }
@@ -225,9 +212,6 @@ impl Nest {
         self.send(Command::CommitText(text));
     }
 
-    /// Shows `text` as the focused text field's composition, with its cursor
-    /// at the byte range `cursor` of `text` (`None` hides the cursor). Empty
-    /// `text` ends the composition without inserting anything.
     pub fn compose_text(&self, text: String, cursor: Option<Range<usize>>) {
         let cursor = cursor.map(|cursor| (cursor.start, cursor.end));
         self.send(Command::ComposeText { text, cursor });
@@ -253,8 +237,6 @@ impl Paste {
     }
 }
 
-/// The evdev code of the key [`State::type_char`] rebinds: F24, which the
-/// host never sends since no key of a US layout types it.
 const SPARE_KEY: u32 = 194;
 
 fn keymap(spare: Option<char>) -> String {
@@ -271,8 +253,6 @@ fn keymap(spare: Option<char>) -> String {
     )
 }
 
-/// Runs the compositor until the handle is dropped with no client connected,
-/// or the event loop fails.
 fn run(
     listener: UnixListener,
     path: PathBuf,
@@ -332,7 +312,6 @@ fn run(
         .map_err(|error| io::Error::other(error.error))?;
 
     let _ = ready.send(Ok(()));
-    // With a client connected the thread must go on: see [`Nest`].
     while !(state.abandoned && state.client.is_none()) {
         event_loop
             .dispatch(None, &mut state)
@@ -378,8 +357,6 @@ struct View {
     dirty: bool,
 }
 
-/// A surface's committed buffer, held until the client replaces it and read
-/// where it lies.
 struct Contents {
     surface: WlSurface,
     buffer: WlBuffer,
@@ -405,7 +382,6 @@ pub(crate) struct State {
     keyboard: KeyboardHandle<State>,
     views: HashMap<ViewId, View>,
     unclaimed: Vec<ToplevelSurface>,
-    /// Sizes asked for before the view's toplevel appeared.
     requested: HashMap<ViewId, Size<i32, Logical>>,
     contents: HashMap<ObjectId, Contents>,
     keyboard_view: Option<ViewId>,
@@ -430,8 +406,6 @@ impl State {
         let shm = ShmState::new::<Self>(&dh, Vec::new());
         let data_device = DataDeviceState::new::<Self>(&dh);
         let outputs = OutputManagerState::new_with_xdg_output::<Self>(&dh);
-        // GTK fits windows to their monitor, so the output must be larger than
-        // any view.
         let output = Output::new(
             "nest".into(),
             PhysicalProperties {
@@ -573,10 +547,6 @@ impl State {
         }
     }
 
-    /// Makes the nest's own selection the clipboard: one that asks the host
-    /// for its clipboard's text each time the client pastes. The nest cannot
-    /// watch the session's clipboard, and this way it never holds a copy
-    /// that could be out of date.
     fn offer_clipboard(&self) {
         let mime_types = TEXT_MIME_TYPES.map(String::from).to_vec();
         set_data_device_selection(&self.dh, &self.seat, mime_types, ());
@@ -601,13 +571,6 @@ impl State {
         );
     }
 
-    /// Binds [`SPARE_KEY`] to `c` and presses it.
-    ///
-    /// GTK 3 applies text-input-v3 text while it reads the Wayland
-    /// connection, ahead of the key events GDK has queued from the same
-    /// read, so a character committed that way could land before keys typed
-    /// just before it. Key events stay in order, and GDK reads a keymap
-    /// change in the same stream as the keys.
     fn type_char(&mut self, c: char) {
         if self.spare != Some(c) {
             let keyboard = self.keyboard.clone();
@@ -807,8 +770,6 @@ impl State {
         }
     }
 
-    /// The size of `view`: what it was configured to once its client has
-    /// drawn, otherwise whatever it drew.
     fn view_size(&self, view: &View) -> Size<i32, Logical> {
         self.window_geometry(view.toplevel.wl_surface())
             .map(|geometry| geometry.size)
@@ -862,8 +823,6 @@ impl State {
         parent + popup.geometry.loc
     }
 
-    /// Where `surface` (the view's toplevel, or one of its dialogs or popups)
-    /// has its origin, in the view's coordinates.
     fn surface_origin(&self, view: &View, surface: &WlSurface) -> Point<i32, Logical> {
         let own = self
             .window_geometry(surface)
@@ -872,11 +831,6 @@ impl State {
         self.window_origin(view, surface) - own
     }
 
-    /// Places a popup inside the view, letting the positioner's constraint
-    /// adjustments flip, slide or shrink it to fit (GTK scrolls a shrunken
-    /// menu). A view is drawn on one host surface, cropped to where the view
-    /// is shown, so a popup reaching past it would be cut off; showing it
-    /// beyond the view would take a host surface of its own.
     fn place_popup(
         &self,
         view: &View,
@@ -918,8 +872,6 @@ impl State {
                 }
                 Err(error) => log::error!("wayland nest: reading the client's copy: {error}"),
             }
-            // Only now: a client whose selection is replaced drops what it
-            // copied, read or not.
             let _ = commands.send(Command::OfferClipboard);
         });
     }
@@ -1018,7 +970,6 @@ impl State {
         }
     }
 
-    /// The topmost surface of `id` at `location`, with that surface's origin.
     fn surface_under(
         &self,
         id: ViewId,
@@ -1076,11 +1027,6 @@ impl State {
         pointer.frame(self);
     }
 
-    /// A press outside a grabbing popup still goes to the client, as an
-    /// xdg_popup grab delivers presses on the client's own surfaces, and the
-    /// client closes the popup itself. After popup_done instead, a page whose
-    /// `<select>` popup it closed takes no more clicks or keys (WebKitGTK
-    /// 2.52, GTK 3.24.41).
     pub(crate) fn pointer_button(&mut self, button: u32, pressed: bool) {
         let event = ButtonEvent {
             serial: SERIAL_COUNTER.next_serial(),
@@ -1136,8 +1082,6 @@ fn subsurface_offset(states: &SurfaceData) -> Point<i32, Logical> {
     }
 }
 
-/// Sets the pending configure of a view's toplevel. The tiled states keep GTK
-/// from drawing shadows or resize borders around it.
 fn configure(toplevel: &ToplevelSurface, size: Option<Size<i32, Logical>>) {
     toplevel.with_pending_state(|state| {
         state.size = size;
@@ -1201,9 +1145,6 @@ impl SeatHandler for State {
         self.focus_text_input(focused);
     }
 
-    /// GTK 3 sets its cursors as surfaces it draws, which name no shape; a
-    /// host running the client in its own process reads the cursor from the
-    /// toolkit instead.
     fn cursor_image(&mut self, _seat: &Seat<Self>, _image: CursorImageStatus) {}
 }
 
@@ -1225,11 +1166,6 @@ impl SelectionHandler for State {
                 .iter()
                 .find(|mime| offered.iter().any(|offer| offer == *mime))
         });
-        // smithay stores the new selection only after this returns, so it is
-        // read once the request is dispatched (see
-        // [`State::read_selection`]). A copy with no text in it has nothing
-        // for the host's clipboard, and the nest's selection takes its place
-        // at once.
         match text {
             Some(mime_type) => self.copied = Some((seat, *mime_type)),
             None => {

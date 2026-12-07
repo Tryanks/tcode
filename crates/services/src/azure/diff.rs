@@ -80,9 +80,6 @@ pub(super) fn file(
 
 const CONTEXT: u32 = 3;
 
-/// Unified hunks with three lines of context, as git writes them, and the lines added and
-/// removed. imara-diff 0.2.0's own unified printer is not used: its first hunk's header starts
-/// one line after the context it prints when the change is within six lines of the top.
 fn hunks(old: &str, new: &str) -> (PullRequestPatch, u64, u64) {
     use imara_diff::{Algorithm, Diff, InternedInput};
     let input = InternedInput::new(
@@ -116,8 +113,6 @@ fn hunks(old: &str, new: &str) -> (PullRequestPatch, u64, u64) {
             text.push_str("\n\\ No newline at end of file\n");
         }
     };
-    // Git points an empty range at the line before it and writes a one-line range as its
-    // number alone.
     let range = |start: u32, length: u32| match length {
         0 => format!("{start},0"),
         1 => format!("{}", start + 1),
@@ -180,7 +175,6 @@ mod tests {
             .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         let text = String::from_utf8(output.stdout).unwrap();
-        // Without the function context git writes after a hunk's header.
         let hunks: String = text
             .find("\n@@")
             .map_or("", |at| &text[at + 1..])

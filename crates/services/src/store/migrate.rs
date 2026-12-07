@@ -1,33 +1,3 @@
-//! Creating `tcode.db`, once: empty in the current schema on a fresh install,
-//! or from the JSON index (`sessions.json`) and the per-thread JSONL logs
-//! older builds wrote. A migrated file is built in the layout of
-//! `user_version` 1, which the store then turns over to its own like any
-//! older build's ([`super::source`]).
-//!
-//! The database is built under a staging name and published by a rename, so
-//! a file at the final name is always complete:
-//!
-//! 1. `tcode.db.migrating` is created with the schema and `user_version` 0,
-//!    and the index is imported.
-//! 2. Every `*.jsonl` in the data dir (orphans included) is imported in
-//!    bounded transactions.
-//! 3. `user_version` is set to 1 and the WAL is checkpointed into the main
-//!    file.
-//! 4. The staged file is synced, the list of sources to archive is written to
-//!    `tcode.db.archive`, and the staged file is renamed to `tcode.db`; the
-//!    directory is synced around both.
-//! 5. The sources move into `legacy/`, and the archive list is removed.
-//!    `legacy/` is deleted once the store has opened `tcode.db`
-//!    ([`remove_legacy`]), so a published database that does not open still
-//!    has its sources beside it.
-//!
-//! Nothing before step 4's rename writes, renames or removes a source: the
-//! steps before it only read them. A migration cancelled or failed before
-//! the rename, or a start after one interrupted there, discards the staging
-//! files and leaves no `tcode.db`, so the next run begins again from the
-//! untouched sources. Cancellation is honoured only up to the rename; after
-//! it the next start finishes step 5 from the list.
-
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -45,10 +15,6 @@ const LEGACY_INDEX: &str = "sessions.json";
 const LEGACY_DIR: &str = "legacy";
 pub(super) use crate::fs_tree::CHUNK_BYTES;
 
-/// Where a running migration is. Importing goes through every log once;
-/// publishing and archiving report everything done. While relocating, the
-/// thread counts are the older data dir's entries and the byte counts what a
-/// copy across filesystems has written; a move by rename reports no bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MigrationProgress {
     pub phase: MigrationPhase,
@@ -60,10 +26,7 @@ pub struct MigrationProgress {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MigrationPhase {
-    /// Moving an older build's data dir into this one, before anything else.
     Relocating,
-    /// Listing the logs and importing the index; the totals are not known
-    /// until it ends.
     Scanning,
     Importing,
     Publishing,
@@ -73,10 +36,6 @@ pub enum MigrationPhase {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Migration {
     Completed,
-    /// Stopped before either was: entries already moved into the data dir
-    /// stay there and the rest stay in the older one, and a JSONL migration
-    /// left no staging file, no `tcode.db` and every source where it was. The
-    /// next start continues.
     Cancelled,
 }
 
@@ -84,11 +43,6 @@ pub(super) fn needed(root: &Path) -> io::Result<bool> {
     Ok(!root.join(DB_FILE).exists() && !legacy_sources(root)?.is_empty())
 }
 
-/// Make sure a complete `tcode.db` exists for opening, creating an empty one
-/// on a fresh install, and finish an archival a previous start left half
-/// done. A data dir that still needs migrating is refused: that runs only
-/// through [`run`], which reports progress and can be cancelled. Called with
-/// the data dir's ownership lock held.
 pub(super) fn prepare(root: &Path) -> io::Result<()> {
     if needed(root)? {
         return Err(io::Error::other(format!(
@@ -100,11 +54,6 @@ pub(super) fn prepare(root: &Path) -> io::Result<()> {
     run(root, &mut |_| {}, &AtomicBool::new(false)).map(drop)
 }
 
-/// Migrate the older build's files into `tcode.db`, or create an empty one,
-/// reporting progress after every chunk and every log. `cancel` is checked
-/// at the same points until the staged database is complete; once it is set
-/// there, the staging files are removed and nothing else is changed. Called
-/// with the data dir's ownership lock held.
 pub(super) fn run(
     root: &Path,
     report: &mut dyn FnMut(MigrationProgress),
@@ -167,8 +116,6 @@ pub(super) fn run(
     Ok(Migration::Completed)
 }
 
-/// A fresh install's `tcode.db`, in the current schema, staged and published
-/// like a migrated one.
 fn create_empty(root: &Path) -> io::Result<()> {
     let staging = root.join(STAGING_FILE);
     let db = Db::open(&staging, Some(SCHEMA))?;
@@ -246,8 +193,6 @@ pub(super) fn is_cancelled(error: &io::Error) -> bool {
     error.get_ref().is_some_and(|inner| inner.is::<Cancelled>())
 }
 
-/// Delete `legacy/` and the sources archived in it, once `tcode.db` has
-/// opened. A failure is logged and retried by the next start.
 pub(super) fn remove_legacy(root: &Path) {
     let legacy = root.join(LEGACY_DIR);
     match fs::remove_dir_all(&legacy) {
@@ -257,8 +202,6 @@ pub(super) fn remove_legacy(root: &Path) {
     }
 }
 
-/// An older build that ran after the migration writes JSON again; this build
-/// never reads it back.
 pub(super) fn warn_about_stray_sources(root: &Path) {
     let Ok(sources) = legacy_sources(root) else {
         return;
@@ -283,7 +226,6 @@ struct Summary {
     bytes: u64,
 }
 
-/// Every staging file a previous run may have left. Never the final name's.
 fn remove_staging(root: &Path) -> io::Result<()> {
     let staging = root.join(STAGING_FILE);
     for path in [
@@ -406,8 +348,6 @@ fn seal(db: Db, staging: &Path) -> io::Result<()> {
     sync_file(staging)
 }
 
-/// The object schema or the bare array of the builds before it. A file that
-/// parses as neither stops the migration, which then changes nothing.
 fn read_legacy_index(root: &Path) -> io::Result<IndexFile> {
     let path = root.join(LEGACY_INDEX);
     let bytes = match fs::read(&path) {
@@ -498,9 +438,6 @@ fn publish(root: &Path, sources: &[String]) -> io::Result<()> {
     sync_dir(root)
 }
 
-/// Move the sources named by `tcode.db.archive` into `legacy/`. Safe to repeat:
-/// a moved file is skipped, and a name already taken in `legacy/` keeps its
-/// source where it is.
 fn archive_sources(root: &Path) -> io::Result<()> {
     let list = root.join(ARCHIVE_LIST);
     let names: Vec<String> = match fs::read(&list) {
@@ -544,7 +481,6 @@ fn archive_sources(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Windows flushes only a handle opened for writing.
 pub(super) fn sync_file(path: &Path) -> io::Result<()> {
     fs::OpenOptions::new().write(true).open(path)?.sync_all()
 }

@@ -274,8 +274,6 @@ pub(super) fn decode_stack(raw: &Value, repository: &Repository) -> Option<PullR
     })
 }
 
-/// GitHub's own decision; only where it gives none, as on a repository that requires no review,
-/// what the latest reviews say.
 fn review_decision(raw: &Value) -> Option<ReviewDecision> {
     match raw["reviewDecision"].as_str() {
         Some("APPROVED") => return Some(ReviewDecision::Approved),
@@ -318,11 +316,6 @@ mod tests {
         })
     }
 
-    /// A batched answer in which some aliases failed. Shape: the GraphQL specification's
-    /// response, `data` beside `errors` whose `path` names the failed field (spec.graphql.org,
-    /// "Response", "Errors"), and GitHub's `type` on each error, `NOT_FOUND` for a repository
-    /// the credential cannot see; each alias is the `repository` field the summary document
-    /// asks for. Content is invented.
     #[test]
     fn a_batch_answers_each_pull_request_by_its_own_alias() {
         let response = json!({
@@ -408,9 +401,6 @@ mod tests {
         assert_eq!(decision(Value::Null, &[]), None);
     }
 
-    /// A stack as GitHub's REST API "Get a stack" returns it. Shape: the stack schema of
-    /// docs.github.com/en/rest/pulls/stacks (`id` an integer, `base.ref`, each pull request's
-    /// `number`, `state` open or closed, `merged_at`, `head.ref`). Content is invented.
     #[test]
     fn a_rest_stack_reads_its_layers_bottom_first() {
         let repository = Repository {

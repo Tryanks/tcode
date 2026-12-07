@@ -48,9 +48,6 @@ pub(crate) fn settle(
     )
 }
 
-/// GPUI flings every released pan, a swipe it does not scroll too, and spends
-/// the next touch, a tap included, on catching that invisible fling. A touch
-/// that starts and cancels at once at the pan's `origin` catches it instead.
 pub(crate) fn catch_fling(origin: Point<Pixels>, window: &mut Window, cx: &mut App) {
     window.defer(cx, move |window, cx| {
         for phase in [TouchPhase::Started, TouchPhase::Cancelled] {

@@ -1,12 +1,3 @@
-//! One line of text that fades out at its end when it does not fit, instead
-//! of being cut to an ellipsis.
-//!
-//! gpui-base has no fading truncation, and GPUI's `TextOverflow` can only
-//! replace the cut text with a string. The fade is painted on the glyphs
-//! rather than as a gradient laid over them, because an overlay has to match
-//! whatever is behind the text: a hovered or selected row, or a translucent
-//! material.
-
 use std::ops::Range;
 
 use gpui::{
@@ -15,21 +6,10 @@ use gpui::{
     TextRun, TextStyle, Window, point, px, size,
 };
 
-/// How far before the clipped edge the text starts fading, in ems.
 const FADE_EMS: f32 = 2.;
 const FADE_BAND: Pixels = px(1.);
 const MAX_CHARS: usize = 1000;
 
-/// Text laid out as one unwrapped line in the inherited style, whatever the
-/// text contains, that fades out its last [`FADE_EMS`] when it is given less
-/// width than the line. Like the `truncate()` it replaces, its container
-/// needs `overflow_hidden()` to shrink below the line's width.
-///
-/// The line is painted on the baseline its style's own font gives it,
-/// whatever fonts its text falls back to: a line takes the tallest metrics
-/// of the fonts it is drawn in (see
-/// [`crate::typography::baseline_below_centre`]), so one with CJK in it would
-/// otherwise sit lower in its box than the Latin one beside it.
 pub struct FadeText {
     text: SharedString,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
@@ -106,12 +86,7 @@ impl Element for FadeText {
             .shape_line(text, font_size, &runs, None);
         let drop = crate::typography::line_below_centre(&own, window)
             - crate::typography::line_below_centre(&line, window);
-        // Whole pixels, as GPUI measures text: layout rounds sizes to the
-        // pixel grid, which would otherwise leave a fitting line a fraction
-        // too wide and fade it.
         let width = line.width().ceil();
-        // Hidden overflow lets a flex container shrink the line below its
-        // width, as it would the container.
         let layout_style = Style {
             overflow: point(Overflow::Hidden, Overflow::Hidden),
             ..Default::default()
@@ -191,8 +166,6 @@ impl Element for FadeText {
                 .ok();
         });
 
-        // A glyph's ink can start up to about an em before the band it
-        // reaches; the scene drops whatever falls outside each band.
         let reach = line.font_size;
         let baseline = origin.y + (line_height - line.ascent - line.descent) / 2. + line.ascent;
         let font_size = line.font_size;

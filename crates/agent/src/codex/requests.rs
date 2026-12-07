@@ -233,15 +233,10 @@ pub(super) fn snake_case(value: &str) -> String {
     result
 }
 
-/// The text a message sends Codex: what was typed, with the path of each
-/// attachment [`user_input`] does not carry appended.
 pub(super) fn input_text(text: &str, attachments: &[Attachment]) -> String {
     crate::fold_attachments(text, attachments, takes).0
 }
 
-/// What the app-server takes as user input besides text (`UserInput` of
-/// codex-cli 0.171.0): an image, and a sound by the path of its file
-/// (`localAudio`). It has no document input.
 fn takes(attachment: &Attachment) -> bool {
     match attachment.kind() {
         AttachmentKind::Image => true,
@@ -250,15 +245,8 @@ fn takes(attachment: &Attachment) -> bool {
     }
 }
 
-/// The `input: UserInput[]` array shared by `turn/start` and `turn/steer`: text
-/// first, then one `image` entry per image carrying a
-/// `data:<mime>;base64,<data>` URL (the Codex app-server image-input shape)
-/// and one `localAudio` entry per sound. Any other attachment is a path in
-/// the text ([`input_text`]).
 pub(super) fn user_input(text: &str, attachments: &[Attachment]) -> Value {
     let (text, taken) = crate::fold_attachments(text, attachments, takes);
-    // A message of pictures alone carries no text item, as ChatGPT.app and
-    // Codex's own TUI send one.
     let mut input = Vec::with_capacity(1 + taken.len());
     if !text.is_empty() || taken.is_empty() {
         input.push(json!({ "type": "text", "text": text, "text_elements": [] }));
@@ -278,8 +266,6 @@ pub(super) fn user_input(text: &str, attachments: &[Attachment]) -> Value {
     Value::Array(input)
 }
 
-/// The text parts of a `userMessage` item's `content: UserInput[]`, joined in
-/// order; mirrors what [`user_input`] sent so a steer echo compares equal.
 pub(super) fn user_message_text(item: &Value) -> String {
     item.array_at("content")
         .into_iter()
@@ -334,8 +320,6 @@ pub(super) fn non_empty_string(value: &Value) -> Option<String> {
         .find(|answer| !answer.is_empty())
 }
 
-/// The reply to an elicitation, or the keys of the answers that do not fit
-/// its schema. No answer at all declines.
 pub(super) fn elicitation_result(
     fields: &[ElicitField],
     answers: &serde_json::Map<String, Value>,
@@ -465,8 +449,6 @@ pub(super) fn parse_elicitation_form(
     let mut questions = Vec::new();
     let mut fields = Vec::new();
 
-    // `serde_json`'s `preserve_order` feature keeps questions in the schema's
-    // declaration order, which is also their answering order.
     for (key, schema) in properties {
         let schema_type = schema.str_at("type");
         let (kind, options, values) = match schema_type {
@@ -544,8 +526,6 @@ pub(super) fn parse_elicitation_url(
 ) -> (Vec<UserInputQuestion>, Vec<ElicitField>) {
     let message = params.str_at("message").unwrap_or_default();
     let url = params.str_at("url").unwrap_or_default();
-    // The agent crate has no window handle, so keep the URL visible and
-    // selectable in the question panel instead of attempting to open it.
     let question = UserInputQuestion {
         id: "url".into(),
         header: format!("{server_name}: open link"),
@@ -567,11 +547,6 @@ pub(super) fn parse_elicitation_url(
     (vec![question], vec![field])
 }
 
-/// Map an `item/tool/requestUserInput` params object into canonical
-/// [`UserInputQuestion`]s. A question without a non-empty `id` cannot be
-/// answered and is dropped. Questions with
-/// zero options remain available for free-text answers. `multiSelect` is forced
-/// false.
 pub(super) fn parse_codex_user_input(params: &Value) -> Vec<UserInputQuestion> {
     let questions = match params.array_at("questions") {
         Some(q) => q,
@@ -611,11 +586,6 @@ pub(super) fn parse_codex_user_input(params: &Value) -> Vec<UserInputQuestion> {
         .collect()
 }
 
-/// Map a completed `agentMessage`'s `questions` (the `request_user_input_async`
-/// tool's `{title, options?}` list) into canonical questions. The id is the
-/// desktop app's `JSON.stringify([tool, message id, index])`, which is what
-/// the reply envelope must echo back; the tool has no header. Questions with
-/// an empty title and options with an empty label are dropped.
 pub(super) const ASYNC_QUESTION_TOOL: &str = "request_user_input_async";
 
 pub(super) fn has_async_questions(item: &Value) -> bool {
@@ -658,12 +628,6 @@ pub(super) fn parse_codex_async_questions(
         .collect()
 }
 
-/// Codex's `request_user_input_async` reply: the `<send_user_message_question_reply>`
-/// envelope the desktop app and TUI send, listing each answered question with
-/// its `questionItemId` so the model correlates the answer. Returns the wire
-/// text and the plain `> question` / answer rendering the timeline shows, or
-/// `None` when no question was answered. Question text is flattened to one
-/// line and capped at 512 characters, as the TUI does.
 pub(super) fn async_question_reply(
     questions: &[UserInputQuestion],
     answers: &serde_json::Map<String, Value>,

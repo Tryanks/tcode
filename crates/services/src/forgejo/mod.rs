@@ -1,7 +1,3 @@
-//! Forgejo and Gitea behind the pull request host boundary: one implementation for both, which
-//! share an API. Where the two differ, the server's `/api/v1/version` decides, here and nowhere
-//! else. Call blocking entries via HostCx::unblock.
-
 mod actions;
 mod api;
 mod reads;
@@ -441,7 +437,6 @@ impl Forgejo {
             merge_queue: false,
             merge_methods,
             auto_merge_allowed: false,
-            // The servers never say whether a merge is scheduled.
             auto_merge: None,
             queued: false,
             queue_position: None,
@@ -474,8 +469,6 @@ impl Forgejo {
             .strip_prefix(&format!("/{mount}"))
             .filter(|_| !mount.is_empty())
             .unwrap_or(path);
-        // Uploads and avatars on the pull request's own server, which a private repository
-        // serves only with its token; anything else the client draws by its URL.
         let own = parsed.scheme() == "https"
             && host_port.eq_ignore_ascii_case(server)
             && (below.starts_with("/attachments/")
@@ -525,7 +518,6 @@ impl Forge for Forgejo {
     fn credential_status(&self) -> BTreeMap<String, HostStatus> {
         let configured = self.api.configured();
         let tea = self.api.tea_program().is_some();
-        // Each host's kind, and whether only settings name it.
         let mut hosts: BTreeMap<String, (HostKind, bool)> = configured
             .iter()
             .map(|(host, choice)| (host.clone(), (choice.kind, true)))
@@ -536,7 +528,6 @@ impl Forge for Forgejo {
         };
         let detected = logins.into_iter().chain(self.api.environment_host());
         for host in detected {
-            // tea is Gitea's CLI; a server named for Forgejo, or Codeberg, says otherwise.
             let kind = HostKind::detect(&host)
                 .filter(|kind| *kind != HostKind::Github)
                 .unwrap_or(HostKind::Gitea);
@@ -653,7 +644,6 @@ impl Forge for Forgejo {
         read: PullRequestRead,
     ) -> Result<(PullRequestReadResponse, SystemTime), ForgeError> {
         match read {
-            // The whole diff is one page; a cursor is none Tcode wrote.
             PullRequestRead::Files { cursor: Some(_) } => {
                 Err(error(ForgeErrorKind::InvalidInput, "invalid cursor"))
             }

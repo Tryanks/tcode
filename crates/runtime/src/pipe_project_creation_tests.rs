@@ -1,8 +1,6 @@
 use super::*;
 use tcode_services::user_files::UserDirectories;
 
-/// The host's time in these tests: it stands still, so a run never crosses
-/// midnight.
 fn clock() -> crate::clock::HostClock {
     crate::clock::ManualClock::starting_at(
         std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_780_000_000),
@@ -78,8 +76,6 @@ fn create_new_project_creates_and_registers_a_host_directory() {
         patch: tcode_core::settings::SettingsPatch::NewProjectDir(Some("~/Work".into())),
     })
     .unwrap();
-    // A folder the host cannot place is refused, and the last one stays:
-    // neither a relative path nor another user's home is a folder here.
     for dir in ["Elsewhere", "~someone/Work"] {
         let error = link
             .command_blocking(Command::PatchSettings {
@@ -214,10 +210,6 @@ fn scratch_draft_uses_todays_host_documents_directory_and_reuses_the_draft() {
     }
 }
 
-/// An upload lands in today's scratch directory, the one quick threads work
-/// in, under the name the user gave it and nowhere else whatever the name
-/// says. Chunks are taken only in order and only for that thread's reserved
-/// files, and the files leave with the thread while the day's folder stays.
 #[test]
 fn uploads_land_in_the_scratch_directory_and_leave_with_their_thread() {
     let (host, root) = fixture(true);
@@ -414,7 +406,6 @@ fn a_draft_holding_text_is_kept_and_the_next_new_thread_is_another() {
     assert_eq!(start(&link), second, "emptied: the new thread page again");
     link.unsubscribe(status(&first)).unwrap();
     link.unsubscribe(status(&second)).unwrap();
-    // The command after the unsubscriptions orders the read behind them.
     type_text(&link, &second, "");
     assert_eq!(
         listed(&link, &events),

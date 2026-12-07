@@ -4,13 +4,6 @@ use super::boundaries::TurnBoundaryChange;
 use super::{Timeline, TurnBoundaries};
 use serde::{Deserialize, Serialize};
 
-/// Follows a fold to name the turn-changes snapshot each new one supersedes.
-///
-/// A snapshot replaces its turn's changes wholesale, and nothing the fold does
-/// between two snapshots reads a turn's diffs, so once a later snapshot lands
-/// on the same turn the earlier one's diffs never reach a timeline again. The
-/// turn is the one the fold itself resolves the snapshot to, in the same
-/// lifetime: a rewind ends a turn's lifetime even when its index is reused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnSnapshots<K> {
     latest: Vec<Option<K>>,
@@ -54,9 +47,6 @@ impl<K> TurnSnapshots<K> {
         self.latest[target?].replace(key)
     }
 
-    /// Fold the event recorded at `ts`, which the caller knows as `key`, into
-    /// `fold`. Returns what the event did to the turns and, when it is a
-    /// snapshot that supersedes an earlier one, the earlier one's key.
     pub fn apply_at(
         &mut self,
         fold: &mut Timeline,

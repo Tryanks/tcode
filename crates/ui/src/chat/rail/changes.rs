@@ -120,8 +120,6 @@ pub(super) fn body(
                 let (changes, cwd) = {
                     let store = rail.workspace_store.read(cx);
                     let session = rail.session_id.as_deref();
-                    // The card is drawn every frame, so the turn's changes,
-                    // diffs and all, are copied out only when they change.
                     let held = rail.motion.keep::<HeldChanges>(HELD);
                     let changes = store
                         .with_entries_for(

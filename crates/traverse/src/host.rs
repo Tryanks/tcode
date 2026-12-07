@@ -1,7 +1,3 @@
-//! The machine side: one iroh endpoint that pairs devices over `tcode/pair/1`,
-//! serves paired devices over `tcode/1`, bridging each main stream into the
-//! [`HostMux`], answers and asks the other machines of its group over
-//! `tcode/1` too, and keeps its group in step with them over `tcode/group/1`.
 use std::{
     collections::HashMap,
     io,
@@ -48,8 +44,6 @@ mod tasks;
 use machines::MachineBridge;
 use tasks::Tasks;
 
-/// The device sharing this data directory, if it has one; a `device.json`
-/// that cannot be read is an error naming it.
 fn local_device(data_dir: &std::path::Path) -> io::Result<Option<(EndpointId, DeviceClaim)>> {
     existing_device(data_dir)
         .map_err(|error| io::Error::new(error.kind(), format!("{DEVICE_FILE}: {error}")))
@@ -63,12 +57,9 @@ pub struct HostConfig {
     pub data_dir: PathBuf,
     pub traverse: Vec<ManifestSource>,
     pub pairing_enabled: bool,
-    /// A fixed UDP port instead of a random one, so the invitation's port
-    /// and firewall rules survive restarts.
     pub bind_port: Option<u16>,
 }
 
-/// A minted invitation: the link is the secret.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invitation {
     pub invite: PairInvite,
@@ -107,8 +98,6 @@ struct ActiveInvitation {
     failures: u8,
 }
 
-/// Everything revocation and pairing must see atomically: the allow list,
-/// the active invitation and the connections currently admitted.
 struct State {
     identity: HostIdentity,
     invitation: Option<ActiveInvitation>,
@@ -116,26 +105,15 @@ struct State {
 }
 
 struct Shared {
-    /// Itself, for the timers it starts, which must not keep it alive.
     this: std::sync::Weak<Shared>,
     endpoint: Endpoint,
     mux: HostMux,
     state: Mutex<State>,
-    /// The relay map the endpoint was bound with. iroh shares it with the
-    /// endpoint, so it always reads as what the endpoint dials; empty until
-    /// a source's manifest arrives, and always with no source.
     relays: RelayMap,
-    /// The manifest in effect for each source, in configured order; `None`
-    /// until it first loads. Held across a whole apply so two sources'
-    /// refreshes cannot interleave their changes to the endpoint.
     manifests: tokio::sync::Mutex<Vec<Option<Arc<Manifest>>>>,
-    /// Told the invitation in effect after every change; see
-    /// [`TraverseHost::invitation_events`].
     listeners: Mutex<Vec<async_channel::Sender<Option<Invitation>>>>,
     expiry: Mutex<Option<tokio::task::AbortHandle>>,
     traverse: Vec<String>,
-    /// One per source, in configured order: the manifest each has in hand
-    /// and how its last fetch went.
     loaders: Vec<ManifestLoader>,
     lookup_checks: Arc<live::LookupChecks>,
     status_changed: Arc<tokio::sync::Notify>,
@@ -168,12 +146,6 @@ impl TraverseHost {
                 .iter()
                 .map(|source| ManifestLoader::new(source.clone(), &config.data_dir))
                 .collect();
-            // The copies in hand start the endpoint; only a self-hosted
-            // instance with nothing cached waits for one fetch, all of them
-            // at once. A source that fails is left out rather than holding
-            // the machine back: the other sources and the LAN still work,
-            // and its refresh loop applies the manifest once the instance
-            // answers. The official manifest is never substituted.
             let startups: Vec<_> = loaders
                 .iter()
                 .map(|loader| {
@@ -309,9 +281,6 @@ impl TraverseHost {
         self.shared.endpoint.id().to_string()
     }
 
-    /// Wait until the endpoint has a home relay, up to `timeout`. Only worth
-    /// calling before minting an invite that should work off the LAN; with
-    /// no relay configured or no route to one it simply returns at `timeout`.
     pub fn wait_online(&self, timeout: Duration) {
         let endpoint = self.shared.endpoint.clone();
         block_on(async move {
@@ -323,9 +292,6 @@ impl TraverseHost {
         self.shared.snapshot()
     }
 
-    /// The direct addresses the endpoint knows for itself right now, for a
-    /// person to read off this machine and type on a device that found no
-    /// path; invitations never carry them.
     pub fn direct_addrs(&self) -> Vec<std::net::SocketAddr> {
         self.shared.endpoint.addr().ip_addrs().copied().collect()
     }
@@ -340,9 +306,6 @@ impl TraverseHost {
         self.shared.current_invitation(&state, &addr)
     }
 
-    /// Every change to the invitation, carrying what is in effect after it:
-    /// the invitation minted, or `None` once it is used, expires or pairing
-    /// is turned off. Each call gets its own stream of every later change.
     pub fn invitation_events(&self) -> async_channel::Receiver<Option<Invitation>> {
         let (sender, receiver) = async_channel::unbounded();
         self.shared.listeners.lock().unwrap().push(sender);
@@ -357,10 +320,6 @@ impl TraverseHost {
         self.shared.devices()
     }
 
-    /// Remove a device and close every connection it holds. A new
-    /// connection from it is refused from this call on. When the allow list
-    /// cannot be written the device stays paired and connected, so a
-    /// revocation never appears to have happened without lasting.
     pub fn revoke(&self, id: &str) -> io::Result<()> {
         self.shared.revoke(id)
     }
@@ -438,14 +397,10 @@ impl TraverseHost {
             .map(|_| ())
     }
 
-    /// How each Traverse source is doing right now, in configured order.
     pub fn traverse_status(&self) -> Vec<TraverseSourceStatus> {
         self.shared.traverse_status()
     }
 
-    /// The Traverse status after every change, at most once per
-    /// [`STATUS_COALESCE`]. Each call gets its own stream of every later
-    /// change.
     pub fn traverse_events(&self) -> async_channel::Receiver<Vec<TraverseSourceStatus>> {
         let (sender, receiver) = async_channel::unbounded();
         self.shared.status_listeners.lock().unwrap().push(sender);
@@ -456,25 +411,14 @@ impl TraverseHost {
         self.shared.hosting(action)
     }
 
-    /// The hosting state after every change but to its invitation's
-    /// countdown and its Traverse status, at most once per
-    /// [`HOSTING_COALESCE`]. Each call gets its own stream of every later
-    /// change; read the state after taking it.
     pub fn hosting_events(&self) -> async_channel::Receiver<HostingState> {
         self.shared.hosting_events()
     }
 
-    /// A handle that answers hosting queries from any thread, for a caller
-    /// that must not wait on the UI thread: joining a group dials another
-    /// machine.
     pub fn hosting_handle(&self) -> HostingHandle {
         HostingHandle(self.shared.clone())
     }
 
-    /// Close the endpoint and end everything the machine runs. Called off
-    /// the runtime with no [`HostingHandle`] still held, it returns with the
-    /// machine's UDP port free, so the machine can start on it again at
-    /// once (see the `tasks` module for why that needs waiting for).
     pub fn shutdown(self) {
         drop(self.advertisement);
         self.shared.hosting_listeners.lock().unwrap().clear();
@@ -505,9 +449,6 @@ fn bound_port(endpoint: &Endpoint) -> Option<u16> {
     v4.or(v6).map(|addr| addr.port())
 }
 
-/// Advertise the endpoint's UDP port on the LAN; see [`lan`]. Without a
-/// port shared by both address families only IPv4 is advertised, since one
-/// SRV record carries one port. Unavailable mDNS is logged, not fatal.
 fn advertise(endpoint: &Endpoint, host_name: &str) -> Option<lan::Advertisement> {
     let port = bound_port(endpoint)?;
     let ipv6 = endpoint
@@ -523,9 +464,6 @@ fn advertise(endpoint: &Endpoint, host_name: &str) -> Option<lan::Advertisement>
     }
 }
 
-/// What invitations list for the Traverse instances this machine publishes
-/// to, in configured order; see [`PairInvite::traverse`]. The official
-/// instance alone is the empty list, which the link leaves out.
 fn invite_traverse(sources: &[ManifestSource]) -> Vec<String> {
     match sources {
         [] => vec![TRAVERSE_OFF.to_owned()],
@@ -543,9 +481,6 @@ fn source_name(source: &ManifestSource) -> String {
 
 pub const STATUS_COALESCE: Duration = Duration::from_secs(1);
 
-/// Tell the status listeners what changed: woken by a new network report,
-/// a home relay's connection, a manifest fetch or a lookup check, then
-/// coalesced, and only sent when the status differs from the last sent.
 async fn watch_status(shared: std::sync::Weak<Shared>) {
     let Some((mut report, mut home, changed)) = shared.upgrade().map(|shared| {
         (
@@ -603,10 +538,6 @@ pub(crate) fn same_hosting(a: &HostingState, b: &HostingState) -> bool {
         && *group == b.group
 }
 
-/// Tell the hosting listeners what changed: woken by a change to the allow
-/// list, the spaces, the group, the invitation, a device's connections or
-/// paths, or the endpoint's address, then coalesced, and only sent when it
-/// shows something new. Nothing is read while no one listens.
 async fn watch_hosting(shared: std::sync::Weak<Shared>) {
     let Some((mut addr, changed)) = shared
         .upgrade()
@@ -730,8 +661,6 @@ impl Shared {
         self.mint_in(&mut state, addr)
     }
 
-    /// Replace the active invitation, under the state lock, with a new
-    /// secret naming the group this machine is in now.
     fn mint_in(&self, state: &mut State, addr: EndpointAddrSnapshot) -> Invitation {
         let mut random = [0_u8; tcode_client::pairing::SECRET_BYTES];
         getrandom::fill(&mut random).expect("the OS random source is available");
@@ -767,7 +696,6 @@ impl Shared {
         invitation
     }
 
-    /// The invitation `secret` ran out of time.
     fn expire(&self, secret: &str) {
         let mut state = self.state.lock().unwrap();
         let expired = state.invitation.as_ref().is_some_and(|active| {
@@ -779,8 +707,6 @@ impl Shared {
         }
     }
 
-    /// Under the state lock, so listeners hear changes in the order they
-    /// happened.
     fn notify(&self, invitation: Option<Invitation>) {
         self.listeners
             .lock()
@@ -800,8 +726,6 @@ impl Shared {
         receiver
     }
 
-    /// The unexpired invitation with `addr` as its routing hints. The
-    /// secret never changes; only the relay the link names does.
     fn current_invitation(
         &self,
         state: &State,
@@ -1070,8 +994,6 @@ impl Shared {
             close_device(&mut state, &id, code, b"space changed");
         }
         self.observe_spaces(&state);
-        // What its former members left queued must not go on under the policy
-        // the space had: the host holds it under one that allows nothing.
         if let Some(id) = deleted {
             self.mux.observe(Principal::Space {
                 policy_revision: state.identity.policy_revision,
@@ -1230,10 +1152,6 @@ impl Shared {
         })
     }
 
-    /// Exchange an invitation's secret for a place on the allow list.
-    /// Expiry, single use and the failure budget are judged under the one
-    /// lock every requester shares, and the device is on disk before it is
-    /// told so.
     fn pair(
         &self,
         remote: EndpointId,
@@ -1330,9 +1248,6 @@ impl Shared {
         }
     }
 
-    /// Spend the active invitation on `secret`: single use, unexpired, and
-    /// dropped after [`MAX_PAIRING_FAILURES`] wrong secrets. Devices and
-    /// joining machines share it.
     fn take_invitation(&self, state: &mut State, secret: &str) -> bool {
         match state.invitation.as_mut() {
             None => false,
@@ -1441,8 +1356,6 @@ impl Shared {
         Ok(())
     }
 
-    /// Keep the window sharing this data directory current with the group's
-    /// machines, as a device of the group would be after connecting.
     fn write_local_hosts(&self, roster: Option<Roster>) {
         let Some(roster) = roster else {
             crate::hosts::notify(&self.data_dir);
@@ -1539,9 +1452,6 @@ struct Hints {
     addrs: Vec<String>,
 }
 
-/// Only the selected direct path is kept: the other paths are candidates
-/// that may never have answered, and see [`Shared::this_machine`] for what
-/// a wrong candidate costs.
 fn connection_hints(connection: &Connection) -> Hints {
     let mut hints = Hints {
         relay: None,
@@ -1561,9 +1471,6 @@ fn group_id(identity: &HostIdentity) -> Option<String> {
     identity.group.as_ref().map(|group| group.state.id.clone())
 }
 
-/// The group's machines, for `device` while it is a member of the group:
-/// a full device left out of the group would only learn of machines that
-/// refuse it.
 fn roster(identity: &HostIdentity, device: &str) -> Option<Roster> {
     let group = identity.group.as_ref()?;
     group
@@ -1592,8 +1499,6 @@ fn machine_labels(identity: &HostIdentity) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
-/// A label as the group action gives it: blank clears it, and what is left
-/// must be a valid name.
 fn machine_label(label: Option<String>) -> io::Result<Option<String>> {
     match label.as_deref().map(str::trim) {
         None | Some("") => Ok(None),
@@ -1642,13 +1547,6 @@ fn run_blocking<F: std::future::Future>(future: F) -> F::Output {
 }
 
 impl Shared {
-    /// This machine as it reports itself to the group: no direct addresses.
-    /// An interface address is only meaningful on its own network (every
-    /// Docker host's bridge is 172.17.0.1), and iroh 1.3 fails a whole dial,
-    /// relay included, when any candidate address is answered by a different
-    /// endpoint, then keeps failing for that id until the dialling endpoint
-    /// restarts. Members and devices get only addresses a connection to this
-    /// machine actually selected.
     fn this_machine(&self, identity: &HostIdentity, addr: &EndpointAddrSnapshot) -> GroupMachine {
         GroupMachine {
             accepts: Some(identity.accepts()),
@@ -2450,8 +2348,6 @@ impl ProtocolHandler for PairHandler {
         };
         wire::write_line(&mut send, &reply).await?;
         send.finish()?;
-        // Let the reply drain before closing; the device closes once it
-        // has read it.
         let _ = tokio::time::timeout(wire::CONTROL_TIMEOUT, connection.closed()).await;
         connection.close(0_u32.into(), b"done");
         Ok(())
@@ -2524,8 +2420,6 @@ impl ProtocolHandler for MainHandler {
             return Ok(());
         }
         if peer.is_none() {
-            // Say why before closing, so the device stops retrying and asks
-            // to pair again instead of treating this as a network fault.
             if let Ok(Ok((mut send, recv))) =
                 tokio::time::timeout(wire::CONTROL_TIMEOUT, connection.accept_bi()).await
             {
@@ -2553,8 +2447,6 @@ impl ProtocolHandler for MainHandler {
     }
 }
 
-/// Serve every stream an admitted connection opens until it closes: a
-/// device's, or with `machine`, a member machine's.
 async fn serve_streams(
     shared: &Arc<Shared>,
     connection: &Connection,
@@ -2778,9 +2670,6 @@ impl StreamTask {
         }
     }
 
-    /// Pump NDJSON between the stream and one mux attachment until either
-    /// side ends. Retained-command keys are scoped to the device so its
-    /// dedup cache cannot be shared with or spoofed by another device.
     async fn bridge(
         &self,
         send: SendStream,
@@ -2849,8 +2738,6 @@ impl StreamTask {
                             let outbound = outbound.clone();
                             _following = Some(Following(
                                 tokio::spawn(async move {
-                                    // The state as it stands reaches the
-                                    // device before any change to it.
                                     if outbound.send(reply).await.is_err() {
                                         return;
                                     }
@@ -2935,8 +2822,6 @@ impl Drop for Following {
     }
 }
 
-/// The reply to a hosting subscription: the state as it stands, or why
-/// there is none.
 pub(crate) fn hosting_reply(
     id: u64,
     state: Result<HostingState, ProtocolError>,
@@ -3026,8 +2911,6 @@ mod tests {
         });
     }
 
-    /// A self-hosted instance that does not answer at start: the machine
-    /// runs with no relay and no lookup, and its hosting status says why.
     #[test]
     fn a_self_hosted_machine_starts_without_its_manifest_and_says_why() {
         let dir = std::env::temp_dir().join(format!(
@@ -3064,7 +2947,6 @@ mod tests {
             host.new_invitation().invite.traverse,
             std::slice::from_ref(&source)
         );
-        // The hosting status says why the source has nothing to offer yet.
         let [status] = <[_; 1]>::try_from(host.hosting(HostingAction::State).unwrap().traverse)
             .expect("one source");
         assert_eq!(status.source, source);

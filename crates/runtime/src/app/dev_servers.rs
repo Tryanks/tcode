@@ -1,11 +1,3 @@
-//! The dev servers a thread's preview offers to open: the host machine's TCP
-//! listeners held by the user's processes, as every client sees them.
-//!
-//! No operating system tells when a listener opens or closes, so the host
-//! reads its listeners again every [`REFRESH`] — and only while some client
-//! subscribes to a [`Topic::DevServers`], which a client does while it shows
-//! the picks. With no subscriber left, the next read finds that out and stops.
-
 use super::*;
 use std::cmp::Reverse;
 use tcode_protocol::DevServer;
@@ -17,9 +9,6 @@ const COMMON_PORTS: &[u16] = &[
     3000, 3001, 4000, 4173, 4200, 4321, 5000, 5173, 5174, 8000, 8080, 8081, 8888, 9000,
 ];
 
-/// Where operating systems hand out ports to whoever asks for any: a
-/// listener here is someone's helper rather than a server the user started,
-/// unless it runs in the thread's directory.
 const EPHEMERAL: u16 = 49152;
 
 #[derive(Default)]
@@ -114,8 +103,6 @@ impl AppState {
         self.dev_servers.threads = kept;
     }
 
-    /// The answer to subscribing: the picks of the last read, or none before
-    /// the first, which the read then sends.
     pub(super) fn dev_servers_snapshot(&self, session_id: &str) -> Option<Vec<DevServer>> {
         self.dev_servers.listeners.as_ref()?;
         let dir = match self.dev_servers.threads.get(session_id) {

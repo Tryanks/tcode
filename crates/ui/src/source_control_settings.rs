@@ -1,8 +1,3 @@
-//! Settings → Git Platforms: every platform Tcode reads pull requests from, whatever its kind.
-//! The host decides which platforms exist, where each token comes from, whose it is and what is
-//! wrong; this panel lists them, one row each, and connects or manages one in a dialog (a
-//! pushed page on a phone).
-
 mod add;
 mod host;
 
@@ -71,13 +66,10 @@ pub(crate) struct Platform {
     pub kind: HostKind,
     pub choice: HostSettings,
     pub status: Option<HostStatus>,
-    /// Only the user's settings name it, so only they may remove it.
     pub added: bool,
 }
 
 impl Platform {
-    /// `chosen` is the kind the user just gave the host, until settings name it; `None` for a
-    /// host of no kind Tcode knows.
     pub(crate) fn read(
         store: &WorkspaceStore,
         host: &str,
@@ -159,26 +151,12 @@ impl Platform {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Standing {
     Paused,
-    Connected {
-        login: Option<String>,
-    },
-    /// The platform refused the token in use.
-    Rejected {
-        status: u16,
-        at: u64,
-    },
-    /// A saved token the platform has not answered yet.
+    Connected { login: Option<String> },
+    Rejected { status: u16, at: u64 },
     Unverified,
-    NotSignedIn {
-        tool: String,
-    },
-    CredentialsUnreadable {
-        error: String,
-    },
-    CliFailed {
-        tool: String,
-        error: String,
-    },
+    NotSignedIn { tool: String },
+    CredentialsUnreadable { error: String },
+    CliFailed { tool: String, error: String },
     NotConnected,
 }
 
@@ -249,8 +227,6 @@ pub(crate) fn status_text(standing: &Standing, cx: &App) -> AnyElement {
     }
 }
 
-/// "Connected as @login", with the login set apart, and the account's name after it when
-/// known.
 pub(crate) fn connected_as(login: &str, name: Option<&str>, cx: &App) -> AnyElement {
     const AT: &str = "\u{1}";
     let sentence = match name {
@@ -271,7 +247,6 @@ pub(crate) fn connected_as(login: &str, name: Option<&str>, cx: &App) -> AnyElem
         .into_any_element()
 }
 
-/// Where the token in use comes from, as a row names it.
 pub(crate) fn source_label(source: &CredentialSource) -> String {
     match source {
         CredentialSource::Saved | CredentialSource::SavedBearer => {
@@ -289,7 +264,6 @@ pub(crate) fn source_label(source: &CredentialSource) -> String {
     }
 }
 
-/// The platform's resolution order, the first that works being used.
 pub(crate) fn order(status: Option<&HostStatus>) -> String {
     status
         .map(|status| {
@@ -306,7 +280,6 @@ pub(crate) fn order(status: Option<&HostStatus>) -> String {
         .unwrap_or_default()
 }
 
-/// The status dot before a status, in its color; a ring for a platform not connected.
 pub(crate) fn dot(standing: &Standing, cx: &App) -> Option<AnyElement> {
     let (color, filled) = standing.dot(cx)?;
     Some(if filled {
@@ -319,8 +292,6 @@ pub(crate) fn dot(standing: &Standing, cx: &App) -> Option<AnyElement> {
     })
 }
 
-/// The second line of a platform's row: its status, then where its token comes from, or its
-/// kind when nothing is in use.
 pub(crate) fn status_line(platform: &Platform, compact: bool, cx: &App) -> gpui::Div {
     let standing = platform.standing();
     let detail = match (&standing, platform.source()) {
@@ -571,7 +542,6 @@ impl Render for SourceControlPanel {
     }
 }
 
-/// Asks before removing a platform the user added, with its saved token.
 pub(crate) fn confirm_remove(
     store: Entity<WorkspaceStore>,
     host: String,

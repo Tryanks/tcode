@@ -20,9 +20,6 @@ pub struct CheckoutSnapshot {
     pub worktree_ref: String,
 }
 
-/// One `git` in `cwd`, as a move runs it: no optional locks, so no status
-/// refresh rewrites an index it only reads, and an identity of its own for the
-/// commits it makes, so a machine without one configured can still make them.
 fn git(cwd: &Path) -> std::process::Command {
     let mut command = crate::process::command("git");
     command
@@ -135,9 +132,6 @@ pub fn object_bytes(dir: &Path) -> Result<u64, String> {
         * 1024)
 }
 
-/// Keep the state of the checkout `dir` under `prefix` (`refs/tcode/move/<move>/<label>`):
-/// a commit of its index and one of its working tree, both on HEAD, made from
-/// copies of its index in `scratch` so the checkout's own is never written.
 pub fn snapshot(dir: &Path, prefix: &str, scratch: &Path) -> Result<CheckoutSnapshot, String> {
     let head_commit = verify(dir, "HEAD^{commit}")?;
     let branch = git(dir)
@@ -163,7 +157,6 @@ pub fn snapshot(dir: &Path, prefix: &str, scratch: &Path) -> Result<CheckoutSnap
         let path = scratch.join(name);
         match std::fs::copy(&index, &path) {
             Ok(_) => Ok(path),
-            // A checkout that never had anything staged has no index yet.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(path),
             Err(error) => Err(format!("cannot copy {}: {error}", index.display())),
         }

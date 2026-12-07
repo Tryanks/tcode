@@ -25,7 +25,6 @@ impl DataDir {
         SessionStore::open_at(self.0.clone()).unwrap()
     }
 
-    /// A store over this data dir after the migration a start runs first.
     fn migrated(&self) -> SessionStore {
         let store = self.store();
         assert_eq!(migrate(&store).unwrap(), Migration::Completed);
@@ -43,11 +42,6 @@ impl Drop for DataDir {
     }
 }
 
-/// A log as older builds wrote it, with every irregularity a real one can
-/// hold: a legacy bare event, a subagent's own item written into its
-/// parent's log (`ThreadItem.parent_item_id`, crates/agent/src/lib.rs at
-/// v0.1.41; the text is invented), CRLF, a blank line, an unparseable line, a
-/// line that is not UTF-8, and a torn last line without its newline.
 const MIXED_LOG: &[u8] = b"{\"type\":\"turn_started\",\"turn_id\":\"legacy\"}\n\
 {\"ts\":1500,\"event\":{\"type\":\"item_completed\",\"id\":\"spawn:text-1\",\"parent_item_id\":\"spawn\",\"content\":{\"kind\":\"assistant_message\",\"text\":\"child reply\"}}}\n\
 {\"ts\":2000,\"event\":{\"type\":\"turn_completed\",\"turn_id\":\"legacy\",\"status\":\"completed\",\"usage\":null}}\r\n\
@@ -62,9 +56,6 @@ const SUBAGENT_ROW: &str = "{\"ts\":1500,\"event\":{\"type\":\"item_completed\",
 const ORPHAN_LOG: &[u8] =
     b"{\"ts\":1,\"event\":{\"type\":\"turn_started\",\"turn_id\":\"orphan\"}}\n";
 
-/// `sessions.json` in the current object schema, with one session that
-/// carries fields older builds wrote and this one dropped, and one that has
-/// no project yet and was settled before settling recorded an override.
 fn legacy_index() -> serde_json::Value {
     serde_json::json!({
         "projects": [
@@ -129,7 +120,6 @@ fn turn_ids(events: &[StoredEvent]) -> Vec<(Option<u64>, String)> {
         .collect()
 }
 
-/// What the fixture must read back as, wherever it was migrated.
 fn assert_fixture_migrated(store: &SessionStore, root: &Path) {
     let file = store.read_file().unwrap();
     assert_eq!(file.projects.len(), 2);
@@ -155,8 +145,6 @@ fn assert_fixture_migrated(store: &SessionStore, root: &Path) {
     assert_eq!(store.read_event_log("mixed").unwrap(), MIXED_LOG);
     assert_eq!(store.read_event_log("orphan").unwrap(), ORPHAN_LOG);
     assert!(store.read_event_log("empty").unwrap().is_empty());
-    // A row this build cannot read, or a subagent's item it no longer takes
-    // as the parent's, is read as it is stored, in its place.
     let mixed = store.read_events("mixed").unwrap();
     assert_eq!(
         turn_ids(&mixed),
@@ -353,8 +341,6 @@ fn first_start_migrates_the_json_index_and_every_log_byte_for_byte() {
     store.close().unwrap();
     assert!(store.read_file().is_err(), "a closed store serves nothing");
 
-    // A later start opens the database as it is: the data dir now holds only
-    // what an older build would write, and that is ignored.
     fs::write(dir.path().join("sessions.json"), b"[]").unwrap();
     fs::write(dir.path().join("mixed.jsonl"), b"").unwrap();
     let reopened = dir.store();
@@ -413,8 +399,6 @@ fn legacy_bare_array_index_migrates_with_one_derived_project_per_root() {
     );
 }
 
-/// An index that parses as no schema stops the migration before anything is
-/// written, so its threads' metadata is never migrated away.
 #[test]
 fn an_unparseable_index_stops_the_migration_and_changes_nothing() {
     let dir = DataDir::new();
@@ -448,9 +432,6 @@ fn a_start_after_an_interrupted_migration_discards_the_staging_files_and_starts_
     assert_fixture_migrated(&store, dir.path());
     store.close().unwrap();
 
-    // Killed after the staged database was complete and the archive list was
-    // written, but before the rename was durable: the sources are all still
-    // in the data dir.
     fs::rename(
         dir.path().join(DB_FILE),
         dir.path().join("tcode.db.migrating"),
@@ -466,9 +447,6 @@ fn a_start_after_an_interrupted_migration_discards_the_staging_files_and_starts_
     assert_fixture_migrated(&store, dir.path());
 }
 
-/// Every file in `root`, by name, with its bytes; `legacy/` as a marker.
-/// The store's own files are recorded by name only: Windows locks the whole
-/// of a file the store holds, so even the empty `tcode.lock` cannot be read.
 fn snapshot(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     fs::read_dir(root)
         .unwrap()
@@ -587,9 +565,6 @@ fn a_start_after_an_interrupted_archival_finishes_it_and_loses_no_source() {
     write_legacy_fixture(dir.path());
     dir.migrated().close().unwrap();
 
-    // Killed after the rename while moving the sources: two are still in the
-    // data dir. One of them also has a copy in legacy/ already, so the source
-    // stays where it is rather than replace it.
     fs::rename(
         dir.path().join("legacy/mixed.jsonl"),
         dir.path().join("mixed.jsonl"),
@@ -637,7 +612,6 @@ fn an_unfinished_newer_or_corrupt_database_is_refused_and_left_untouched() {
             .unwrap();
         dir.store().close().unwrap();
         set_version(dir.path(), version);
-        // The sources a migration archived stay until a database opens.
         fs::create_dir(dir.path().join(LEGACY_DIR_NAME)).unwrap();
         fs::write(dir.path().join("legacy/mixed.jsonl"), MIXED_LOG).unwrap();
         let before = fs::read(dir.path().join(DB_FILE)).unwrap();
@@ -815,11 +789,6 @@ fn command_cache_is_kept_per_native_home_and_acp_agent() {
     assert_eq!(reopened.load_commands(&shadow_home), native);
 }
 
-/// This test binary, re-run as another process that starts as a host does —
-/// with `TCODE_DATA_DIR` set to `root`, and `LEGACY_TCODE_DATA_DIR` to
-/// `previous` if given — and holds the data dir until its stdin closes. It
-/// reports the phases its preparation went through, then `OPEN` or
-/// `ERR <kind> <message>`.
 struct Child {
     process: std::process::Child,
     stdout: BufReader<std::process::ChildStdout>,
@@ -929,7 +898,6 @@ fn a_second_process_is_refused_and_a_relaunch_waits_for_the_owner_to_exit() {
         "{error}"
     );
 
-    // A permission relaunch starts while the old instance is still closing.
     crate::relaunch::write(
         dir.path(),
         &crate::relaunch::RelaunchMarker {
@@ -944,7 +912,6 @@ fn a_second_process_is_refused_and_a_relaunch_waits_for_the_owner_to_exit() {
     });
     owner.release();
     waiting.join().unwrap().unwrap();
-    // Only peeked: the host consumes the marker once it owns the data dir.
     assert!(crate::relaunch::pending(dir.path()));
 }
 
@@ -1053,9 +1020,6 @@ fn a_start_moves_an_older_data_dir_in_then_migrates_it_and_leaves_nothing_behind
     assert_fixture_migrated(&SessionStore::open_at(root.clone()).unwrap(), &root);
 }
 
-/// A Codex log as stored: every turn-changes snapshot carries the turn's whole
-/// diff so far, so each one supersedes the one before it on its turn. One
-/// legacy bare snapshot and a blank row are among them.
 const SNAPSHOT_LOG: &[u8] = b"{\"ts\":1,\"event\":{\"type\":\"turn_started\",\"turn_id\":\"t1\"}}\n\
 {\"type\":\"turn_changes_updated\",\"turn_id\":\"t1\",\"changes\":[{\"path\":\"f\",\"kind\":\"modify\",\"diff\":\"-a\\n+b\\n\"}],\"completeness\":\"exact\"}\n\
 \n\
@@ -1083,11 +1047,6 @@ fn rows(store: &SessionStore, id: &str) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// The pass drops the diffs of exactly the snapshots a later one supersedes,
-/// in the form each was stored in, without moving a row; the thread folds as
-/// before, and it is not passed again until its rows are replaced or an
-/// append leaves a superseded diff it could not name. Rows without a session
-/// are never listed.
 #[test]
 fn superseded_snapshots_lose_their_diffs_in_place_once() {
     let dir = DataDir::new();
@@ -1168,8 +1127,6 @@ fn superseded_snapshots_lose_their_diffs_in_place_once() {
     compact(&store, "codex");
 }
 
-/// A tolerant read folds without a row it cannot decode, so it could name
-/// the wrong snapshots: such a thread keeps every row as it is.
 #[test]
 fn a_thread_with_an_undecodable_row_keeps_every_row() {
     let dir = DataDir::new();
@@ -1232,10 +1189,6 @@ fn appended_turn_boundaries_match_replay_across_restarts_imports_and_forks() {
     }
     let expected = TurnIndex {
         turns: 2,
-        // The turns the fold holds: the divider's of the rewind at row 60
-        // (to before the first turn) and of the one at row 68; a rewind's
-        // row opens the turn its divider stands in, and the turns it took
-        // out leave their starts behind.
         starts: vec![60, 68],
     };
     assert_eq!(store.turn_index("thread").unwrap(), Some(expected.clone()));
@@ -1294,12 +1247,6 @@ fn appended_turn_boundaries_match_replay_across_restarts_imports_and_forks() {
     assert!(store.turn_index("thread").unwrap().is_none());
 }
 
-/// Item rows as builds before v0.4.0 recorded them, in the shape tcode.db
-/// holds them (invented content, 1x1 pictures): tool results in their
-/// provider's shape, Codex items recorded as `Other`, a Codex file creation
-/// whose diff is the whole file, and a Grok MCP call named `server__tool`.
-/// Every row is read as a record, enters the timeline and search, and is
-/// exported and read back.
 #[test]
 fn item_rows_recorded_before_canonical_items_are_read() {
     use std::collections::HashSet;
@@ -1411,9 +1358,6 @@ fn image_bytes(seed: u32, len: usize) -> Vec<u8> {
         .collect()
 }
 
-/// `fixtures/legacy-images.jsonl` with its placeholders filled: runs long
-/// enough to leave their rows (A–F), a short one (G) and a long run that is
-/// not base64 (H), which stay.
 fn images_log() -> Vec<u8> {
     use base64::Engine as _;
     let mut log = include_str!("fixtures/legacy-images.jsonl").to_owned();
@@ -1435,9 +1379,6 @@ fn images_log() -> Vec<u8> {
     log.replace("@H@", &"A".repeat(5_001)).into_bytes()
 }
 
-/// A thread that streams text and command output: items whose completion
-/// repeats their deltas, one whose completion abbreviates them, and one that
-/// never completes.
 fn stream_log(turns: usize) -> Vec<u8> {
     let mut log = String::new();
     let mut ts = 1;
@@ -1521,8 +1462,6 @@ fn copy_data_dir(from: &DataDir) -> DataDir {
     dir
 }
 
-/// Run the storage pass's steps in the order the host does, committing at
-/// most `limit` of them; returns how many it committed.
 fn storage_pass(store: &SessionStore, limit: usize) -> usize {
     let committed = std::cell::Cell::new(0);
     let commit = |step: StorageStep| {
@@ -1698,8 +1637,6 @@ fn an_older_store_moves_in_the_background_and_every_thread_reads_back_the_same()
     );
 }
 
-/// Stopping the pass after any commit and starting it again on a reopened
-/// store ends with the store an uninterrupted pass leaves.
 #[test]
 fn an_interrupted_storage_pass_resumes_and_converges() {
     let logs = [("stream", stream_log(200)), ("images", images_log())];
@@ -1740,11 +1677,6 @@ fn an_interrupted_storage_pass_resumes_and_converges() {
     }
 }
 
-/// Writes to a thread between reading a chunk of it and committing the
-/// chunk: an append keeps both, a replacement or removal makes the chunk
-/// stale so the older rows never come back, and a fork takes the rows still
-/// to move. Blobs only a stale chunk wrote are collected; no blob a row
-/// names ever is.
 #[test]
 fn a_thread_written_while_it_moves_loses_nothing() {
     let logs = [
@@ -1831,8 +1763,6 @@ fn a_thread_written_while_it_moves_loses_nothing() {
             .count()
     };
     let named = files();
-    // A blob's age is its file's modification time: this cutoff is after
-    // every blob the test writes.
     let after_every_blob = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(u32::MAX.into());
     let swept: usize = store
         .prepare_sweep(after_every_blob)
@@ -1866,10 +1796,6 @@ fn a_thread_written_while_it_moves_loses_nothing() {
     }
 }
 
-/// A switch a crash interrupted is done again from the older file, which
-/// stays whole until the new one is in place; a file under the source's name
-/// that is not the older store itself is kept aside. An older build only
-/// ever opens `tcode.db`, and from the switch on refuses it.
 #[test]
 fn an_interrupted_switch_starts_over_and_an_older_build_never_opens_a_partial_store() {
     let logs = [("images", images_log())];

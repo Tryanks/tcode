@@ -21,13 +21,8 @@ use super::super::model::{TurnTimeClause, format_elapsed, format_local_time, tur
 use crate::time::now_millis;
 use tcode_core::session::TurnMeta;
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// A running turn's working indicator, drawn by a view whose clock ticks
-/// only while a frame draws it: the view is the element's state, so a turn
-/// scrolled out of the timeline's rows drops it, and its clock with it.
-/// What a working indicator's clock was made for: its start, and whether it stops.
 type Shown = (Option<u64>, bool);
 
 #[derive(IntoElement)]
@@ -193,9 +188,6 @@ pub(crate) fn working_indicator(
 
 pub(crate) type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-/// One still-running activity from an earlier folded Work Log of the open
-/// turn, surfaced below the working indicator so the reader can see why the
-/// turn has not ended and jump straight to it.
 #[derive(Clone)]
 pub(crate) struct RunningActivityRow {
     pub(crate) id: String,
@@ -207,10 +199,6 @@ pub(crate) struct RunningActivityRow {
 
 const MAX_SHOWN_RUNNING_ACTIVITIES: usize = 3;
 
-/// A running turn's liveness, bare in the flow after every segment: the pixel
-/// grid, the shimmer label, the timer, and the served-model warning, followed
-/// by any still-running activities folded earlier in the turn. It belongs to
-/// the turn, not to any disclosure, so no fold can hide it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn turn_working_indicator(
     turn: usize,
@@ -324,10 +312,6 @@ pub(crate) fn turn_working_indicator(
         .into_any_element()
 }
 
-/// A finished turn's footer: on the leading edge the actions of the message
-/// it ends on, if any, and on the trailing edge its quiet mono timing, kept
-/// to one line: as the column narrows the last clause fades out first, then
-/// the one before it. `before_time` stands whole just before the timing.
 fn turn_time_footer(
     id: SharedString,
     clauses: Vec<TurnTimeClause>,
@@ -364,8 +348,6 @@ fn turn_time_footer(
                 .children(clauses.into_iter().enumerate().map(|(index, clause)| {
                     let selector = clause.selector;
                     let drop = mono_baseline - below_centre(&clause.text);
-                    // Each clause after the first leads with its separator,
-                    // which fades out with it.
                     let lead = if index > 0 { " · " } else { "" };
                     let line = format!("{lead}{}", clause.text);
                     let highlights = clause.warning.then(|| {
@@ -375,10 +357,6 @@ fn turn_time_footer(
                         };
                         (lead.len()..line.len(), style)
                     });
-                    // The clause alone triggers its tooltip, which stands
-                    // beside what it explains. Each gives way so much more
-                    // readily than the one before it that the row shrinks it
-                    // to nothing before touching that one.
                     div()
                         .id(selector)
                         .min_w_0()
@@ -395,7 +373,6 @@ fn turn_time_footer(
         )
 }
 
-/// How much more readily each timing clause gives way than the one before.
 const SHRINK_STEP: f32 = 1000.;
 
 pub(crate) fn finished_turn_time(

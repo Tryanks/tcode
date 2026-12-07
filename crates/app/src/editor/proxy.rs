@@ -5,8 +5,6 @@ use std::{
 
 use super::endpoint::LocalStream;
 
-/// Run the proxy for `args`, the words after `ssh-proxy`; the process's
-/// exit status.
 pub(crate) fn run(args: &[String]) -> i32 {
     tcode_ui::settings::apply_locale(None);
     let mut machine = None;

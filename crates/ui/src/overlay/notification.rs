@@ -279,7 +279,6 @@ impl Render for Notification {
                     this.dismiss(window, cx);
                     if this.is_error() {
                         let note = cx.entity();
-                        // The dialog reads this entity after its click update completes.
                         window.defer(cx, move |window, cx| {
                             super::open_notification_dialog(note, window, cx);
                         });
@@ -400,8 +399,6 @@ fn toast_manager(compact: bool) -> ToastManager<NotificationId, Entity<Notificat
     })
 }
 
-/// How long `note` stays before it leaves on its own: a compact pill always
-/// leaves, later when it offers an action.
 fn timeout(note: &Notification, compact: bool) -> Option<Duration> {
     if compact {
         Some(Duration::from_secs(if note.action.is_some() {
@@ -420,9 +417,6 @@ pub(crate) struct NotificationList {
     compact: bool,
     focus_handle: FocusHandle,
     subscriptions: HashMap<NotificationId, Subscription>,
-    /// Whether the clock that ages the notifications runs. It runs only
-    /// while one of them changes with time, so a window with nothing to show
-    /// never wakes for it.
     ticking: bool,
 }
 
@@ -438,8 +432,6 @@ impl NotificationList {
         }
     }
 
-    /// Starts the clock unless it runs or nothing needs it; it stops itself
-    /// once no notification changes with time.
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.ticking || !self.changes_with_time(cx) {
             return;
@@ -475,7 +467,6 @@ impl NotificationList {
         let id = note.id.clone();
         let existing = self.manager.get(&id).cloned();
         if compact {
-            // Replacement is immediate: discarded messages never reappear later.
             self.manager = toast_manager(true);
             self.subscriptions
                 .retain(|kept, _| existing.is_some() && *kept == id);

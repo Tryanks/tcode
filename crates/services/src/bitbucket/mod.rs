@@ -81,8 +81,6 @@ impl Bitbucket {
         }
     }
 
-    /// The reading account's uuid and nickname, `None` anonymously or with an access token
-    /// Bitbucket names no account for.
     fn viewer(&self) -> Result<Option<(String, Option<String>)>, ForgeError> {
         Ok(self
             .api
@@ -309,8 +307,6 @@ impl Bitbucket {
                 .iter()
                 .filter(|check| check.status == CheckStatus::Pending)
                 .count() as u32,
-            // Bitbucket's permission read is gone (it answers 410), so whoever signs in may
-            // try, and Bitbucket refuses what they may not do.
             can_update: signed_in,
             can_update_branch: false,
             can_merge: signed_in,
@@ -403,8 +399,6 @@ impl Forge for Bitbucket {
         )])
     }
 
-    // The credential is read from the store on every request; what was read with the one
-    // before is dropped, as reads kept longer while anonymous would otherwise outlive a token.
     fn forget_credential(&self, _: &str) {
         self.api.forget();
         self.summaries.lock().unwrap().clear();
@@ -481,7 +475,6 @@ impl Forge for Bitbucket {
         read: PullRequestRead,
     ) -> Result<(PullRequestReadResponse, SystemTime), ForgeError> {
         match read {
-            // The whole diff is one page; a cursor is none Tcode wrote.
             PullRequestRead::Files { cursor: Some(_) } => {
                 Err(error(ForgeErrorKind::InvalidInput, "invalid cursor"))
             }
@@ -647,7 +640,6 @@ impl Forge for Bitbucket {
 mod tests {
     use super::*;
 
-    /// bitbucket.org is listed once settings or `BITBUCKET_TOKEN` name it, never by default.
     #[test]
     fn bitbucket_org_is_listed_once_something_names_it() {
         let root =

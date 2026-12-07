@@ -274,9 +274,6 @@ fn an_anchor_link_opens_its_thread_at_the_anchored_turn(cx: &mut TestAppContext)
     driver.shutdown(cx, &host);
 }
 
-/// A reader following the tail keeps following while the last message
-/// grows in place. A scroll up, however slow, leaves the reply streaming
-/// below the reader, until they are back at the end.
 #[gpui::test]
 fn a_streaming_reply_is_followed_until_the_reader_scrolls_up(cx: &mut TestAppContext) {
     use gpui::{VisualTestContext, px};
@@ -719,8 +716,6 @@ fn jump_to_latest_shows_behind_the_end_and_the_reader_keeps_their_place(cx: &mut
         });
         draw_settled(cx);
     };
-    // Small wheel deltas must accumulate, rather than snapping back while
-    // the viewport is still inside the one-screen follow threshold.
     for _ in 0..12 {
         scroll(height / 4., gpui::TouchPhase::Moved, cx);
     }
@@ -804,12 +799,9 @@ fn a_scrolling_capture_starts_where_the_reader_is_stops_at_the_ends_and_restores
             let _ = window.draw(cx);
         });
     };
-    // The rows on screen are built and measured before a capture starts.
     crate::test_frames::draw_settled(cx);
     let list = view.read_with(cx, |chat, _| chat.list_state.clone());
     assert!(list.is_following_tail());
-    // Rows measured for the first time move the list; the capturer scrolls
-    // again after each frame until nothing moves.
     let settle = |offset: gpui::Pixels, cx: &mut gpui::VisualTestContext| {
         for _ in 0..8 {
             let scroll = view
@@ -886,10 +878,6 @@ fn a_scrolling_capture_starts_where_the_reader_is_stops_at_the_ends_and_restores
     assert!(!list.is_following_tail());
 }
 
-/// A long streamed conversation opens with one partial turn: the snapshot
-/// holds only its last records. The first page completes that turn and
-/// adds an earlier one; the reader's position must survive rather than
-/// resetting to the tail.
 #[gpui::test]
 fn completing_the_only_partial_turn_keeps_the_reading_anchor(cx: &mut TestAppContext) {
     use gpui::{FollowMode, ListOffset, px};
@@ -989,7 +977,6 @@ fn a_page_that_moves_a_background_agent_back_keeps_the_reader_in_place(cx: &mut 
             events
         })
         .collect();
-    // The window opens at turn 6, after the agent started.
     let held_from = events
         .iter()
         .position(
@@ -997,8 +984,6 @@ fn a_page_that_moves_a_background_agent_back_keeps_the_reader_in_place(cx: &mut 
         )
         .unwrap();
     let mut thread = ScriptedThread::new(cx, events, held_from, false);
-    // The page in flight shows a spinner, which rests only with motion
-    // reduced.
     cx.update(|cx| cx.set_reduce_motion(true));
     let (view, cx) = thread.open(cx);
     draw_settled(cx);
@@ -1293,10 +1278,6 @@ fn a_page_with_reused_item_ids_keeps_the_reader_in_place(cx: &mut TestAppContext
     assert_same_position(cx, "after unrelated store notify");
 }
 
-/// The scrollbar spans the whole thread before it is held: the turns not
-/// held yet are reserved at the height of those held. A reader who goes to
-/// the top stays at the top, as the scrollbar shows them, while the pages
-/// fill the thread in below them.
 #[gpui::test]
 fn a_reader_at_the_top_stays_there_as_the_pages_fill_the_thread_in(cx: &mut TestAppContext) {
     use gpui::{FollowMode, ListOffset, px};

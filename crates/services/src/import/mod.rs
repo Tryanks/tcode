@@ -22,10 +22,6 @@ pub struct ExternalRoots {
 }
 
 impl ExternalRoots {
-    /// The history in each Claude Code config directory and Codex home a
-    /// profile's CLI runs with: `projects/` in the one, `sessions/` and
-    /// `archived_sessions/` in the other. A directory two profiles share is
-    /// scanned once, for the first.
     pub fn in_config_dirs(
         claude: Vec<(Option<String>, PathBuf)>,
         codex: Vec<(Option<String>, PathBuf)>,
@@ -98,8 +94,6 @@ struct ConvertedThread {
 enum ConvertedEntry {
     Item {
         ts: u64,
-        /// When the source recorded the item's end, for one whose start it
-        /// recorded first: the item then took the time between the two.
         finished_ts: Option<u64>,
         item: Box<ThreadItem>,
     },
@@ -278,8 +272,6 @@ pub fn import_thread(
         ));
     }
 
-    // The transcript and its meta commit together, so a failure never leaves
-    // an orphan log behind.
     let mut mutations = Vec::with_capacity(events.len() + 1);
     for (ts, event) in &events {
         match Mutation::append_event(&meta.id, *ts, event) {
@@ -297,8 +289,6 @@ pub fn import_thread(
     ImportOutcome::Imported
 }
 
-/// The ends of the started items in `ending` that come by `until`, or all
-/// of them, each at its own time.
 fn end_items(
     events: &mut Vec<(u64, AgentEvent)>,
     ending: &mut Vec<(u64, ThreadItem)>,
@@ -337,8 +327,6 @@ fn file_modified_ms(path: &std::path::Path) -> u64 {
         .unwrap_or(0)
 }
 
-/// The files under `root` that `predicate` takes; a directory that cannot be
-/// read is added to `unreadable`, and a missing `root` holds nothing.
 fn collect_files(
     root: &std::path::Path,
     predicate: &impl Fn(&std::path::Path) -> bool,

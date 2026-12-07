@@ -1,9 +1,3 @@
-//! Render a command's captured output into a [`TerminalFrame`].
-//!
-//! Clients keep no emulator, so the width they can show is a subscription and
-//! the wrapped, styled grid is what the host pushes. This runs on the host's
-//! blocking-I/O executor: it is pure CPU over one string.
-
 use tcode_protocol::{
     MAX_STORED_OUTPUT_COLS, STORED_OUTPUT_ROWS,
     terminal::{TerminalDelta, TerminalExit, TerminalFrame, TerminalRow, TerminalRowUpdate},
@@ -14,15 +8,6 @@ use super::projection::same_row;
 
 const TAIL_BYTES: usize = 512 * 1024;
 
-/// Render the end of `output` as it would look in a `cols`-wide terminal: its
-/// last [`STORED_OUTPUT_ROWS`] rows, and in `lines_evicted` how many came
-/// before them. The rows are the screen's, a long line wrapped into as many
-/// as it takes, so a frame holds at most that many rows of `cols` cells
-/// whatever the output's lines are. A client shows the rows it has room for;
-/// the whole output is read from the record.
-///
-/// `cols` is capped at [`MAX_STORED_OUTPUT_COLS`], so the frame's own `cols`
-/// is the authority on what the caller actually got.
 pub fn render(output: &str, cols: u16) -> TerminalFrame {
     let cols = cols.min(MAX_STORED_OUTPUT_COLS);
     let (tail, dropped) = tail(output, TAIL_BYTES);
@@ -97,10 +82,6 @@ pub fn delta(previous: &TerminalFrame, next: &TerminalFrame) -> TerminalDelta {
     }
 }
 
-/// The last `limit` bytes of `output`, from a character, and how many whole
-/// lines come before them. The cut does not look for a line's start: a line
-/// longer than `limit` has none in reach, and the line the cut falls in is
-/// thousands of rows above the ones a frame holds.
 fn tail(output: &str, limit: usize) -> (&str, u64) {
     let start = output.ceil_char_boundary(output.len().saturating_sub(limit));
     let dropped = output.as_bytes()[..start]
@@ -110,8 +91,6 @@ fn tail(output: &str, limit: usize) -> (&str, u64) {
     (&output[start..], dropped as u64)
 }
 
-/// Captured output is a log, not a PTY stream: a bare LF means "next line at
-/// column zero". Feeding it raw would leave every line indented by the last.
 fn normalized(bytes: &[u8]) -> Vec<u8> {
     let mut previous_was_cr = false;
     let mut normalized = Vec::with_capacity(bytes.len());
@@ -152,9 +131,6 @@ mod tests {
         (1..=count).map(|line| format!("line {line}\n")).collect()
     }
 
-    /// A frame holds the output's last rows and counts every line before
-    /// them, whether they scrolled off its screen or lie before the tail the
-    /// host replays; an output that fits is all there.
     #[test]
     fn a_frame_holds_an_outputs_last_rows_and_counts_the_rest() {
         let past_the_tail = 2 * super::TAIL_BYTES / "line 1\n".len();

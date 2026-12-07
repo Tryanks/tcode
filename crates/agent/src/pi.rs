@@ -1,7 +1,3 @@
-//! Native pi provider: persistent `pi --mode rpc` JSONL transport.
-//!
-//! RPC records are framed by LF only. Extension confirmation UI is transported generically.
-
 use crate::JsonValueExt as _;
 use crate::{LaterHistory, RewindFailure, RewindFailureReason, RewindMode};
 use std::collections::{HashMap, HashSet};
@@ -209,9 +205,6 @@ fn thinking_label(level: &str) -> String {
         .unwrap_or_default()
 }
 
-/// pi's thinking level in effect, as `get_state` and `thinking_level_changed`
-/// give it (1.5.2): pi clamps a level the model lacks, and says so only by
-/// these.
 fn thinking_level(level: Option<&Value>) -> Option<AgentEvent> {
     let level = level?.as_str()?;
     Some(AgentEvent::ProviderOptions {
@@ -223,8 +216,6 @@ fn thinking_level(level: Option<&Value>) -> Option<AgentEvent> {
     })
 }
 
-/// The window of a `Model` (pi-ai 1.5.2 `dist/types.d.ts`). pi itself reads
-/// one that is not positive as no window (`getContextUsage`).
 fn context_window(model: Option<&Value>) -> Option<u64> {
     crate::json_u64(model?.get("contextWindow")).filter(|window| *window > 0)
 }
@@ -253,14 +244,11 @@ async fn run_actor(
     };
     let mut cmd = crate::process::harness_command(&binary);
     cmd.args(&opts.extra_args).arg("--mode").arg("rpc");
-    // Which entry to fork before, or `None` for the leaf.
     let fork_at = match &opts.fork {
         Some(ForkPoint::Before { checkpoint_id }) => Some(Some(checkpoint_id.clone())),
         Some(ForkPoint::Tail) => Some(None),
         Some(ForkPoint::Branch { .. }) | None => None,
     };
-    // A level set at launch is written to the session opened, which a fork
-    // must leave as it found it: it goes to the fork once that is made.
     let thinking = selected_thinking(&opts.option_selections);
     if let Some(thinking) = thinking.filter(|_| fork_at.is_none()) {
         cmd.arg("--thinking").arg(thinking);
@@ -400,23 +388,14 @@ struct PiActor {
     next_request: u64,
     pending_approvals: HashSet<String>,
     pending_dialogs: HashSet<String>,
-    /// When pi itself settles an open dialog or confirmation that gave a
-    /// `timeout`: it resolves it with its default and tells no client.
     answered_by_pi_at: HashMap<String, Instant>,
     early_requests: Vec<(Value, Instant)>,
-    /// Native prompt request id -> canonical steering request id. pi's prompt
-    /// response is only an acceptance signal, but it is stronger than merely
-    /// acknowledging the stdin write.
     pending_steers: HashMap<String, String>,
     requested_model: Option<String>,
     pending_settings: Option<PendingSettings>,
-    /// The entry to fork before at startup, or `None` to clone at the leaf,
-    /// and the thinking level to set in the fork.
     fork_at: Option<(Option<String>, Option<String>)>,
     stderr_tail: crate::process::StderrTail,
     requests: HashMap<String, PiRequest>,
-    /// The last session entry `get_entries` returned; the next read starts
-    /// after it.
     entries_cursor: Option<String>,
     session_file: Option<String>,
     launch_files: LaunchFiles,
@@ -429,18 +408,14 @@ struct PendingSettings {
 }
 
 enum PiRequest {
-    /// The session's new entries: the first user message after the cursor is
-    /// the prompt of `turn`, when one just finished.
     Entries {
         turn: Option<String>,
     },
-    /// `fork` before the user message `checkpoint_id`, leaving `previous`.
     Fork {
         checkpoint_id: String,
         previous: Option<String>,
         stops_turn: bool,
     },
-    /// `get_state` after a fork: the new session the conversation goes on in.
     Forked {
         checkpoint_id: String,
         prefill: Option<String>,
@@ -449,7 +424,6 @@ enum PiRequest {
     Return {
         checkpoint_id: String,
     },
-    /// `get_state` after returning.
     Returned {
         checkpoint_id: String,
     },
@@ -701,7 +675,6 @@ impl SessionActor for PiActor {
 
 impl PiActor {
     async fn initialize(&mut self) -> Result<(), AgentError> {
-        // Before anything that writes to the session open now, the source.
         if let Some((entry_id, thinking)) = self.fork_at.take() {
             let request = match entry_id {
                 Some(entry_id) => json!({"id":"tcode-fork","type":"fork","entryId":entry_id}),
@@ -812,20 +785,11 @@ impl PiActor {
                         ensure_success(&message)?;
                         return Ok(message);
                     }
-                    // Extensions load before this handshake completes, so a
-                    // notification such as one explaining a broken extension,
-                    // or a question for the user, arrives while we are still
-                    // here. A question waits for the handshake to end and is
-                    // then the user's to answer.
                     if let Some(warning) = extension_notice(&message) {
                         self.events
                             .emit(AgentEvent::Warning { message: warning })
                             .await;
                     } else if message.str_at("type") == Some("extension_error") {
-                        // pi connects what an extension registers only while
-                        // its built-in MCP support is loaded (`--no-mcp`, an
-                        // extension replacing `/mcp`), and says so here.
-                        // Tcode's instructions speak of those servers' tools.
                         if self.refused_tcode_servers(&message) {
                             self.launch_files.instructions = None;
                             self.events.emit(AgentEvent::McpServersNotAttached).await;
@@ -885,8 +849,6 @@ impl PiActor {
         }
     }
 
-    /// Read the entries after the cursor; `turn` names the turn that just
-    /// finished, whose prompt they hold.
     fn read_entries(&mut self, turn: Option<String>) -> Result<(), String> {
         let id = self.request_id();
         let mut request = json!({"id":id,"type":"get_entries"});
@@ -1062,7 +1024,6 @@ impl PiActor {
         };
         if message.str_at("type") == Some("response") {
             let success = message.flag("success");
-            // `set_model` answers with the model it set (1.5.2).
             if success
                 && message.str_at("command") == Some("set_model")
                 && let Some(model) = model_wire_id(message.get("data"))
@@ -1109,15 +1070,13 @@ impl PiActor {
         for event in events {
             self.events.emit(event).await;
         }
-        if let Some(turn_id) = turn_completed {
-            // Its prompt is now an entry: a point a fork can go back before.
-            if let Err(err) = self.read_entries(Some(turn_id)) {
-                log::warn!("pi get_entries not sent: {err}");
-            }
+        if let Some(turn_id) = turn_completed
+            && let Err(err) = self.read_entries(Some(turn_id))
+        {
+            log::warn!("pi get_entries not sent: {err}");
         }
     }
 
-    /// `arrived` is when pi sent it, which a `timeout` it gives counts from.
     async fn handle_extension_ui(&mut self, message: &Value, arrived: Instant) {
         if let Some(id) = message.str_at("id")
             && let Some(timeout) = message.u64_at("timeout")
@@ -1217,8 +1176,6 @@ impl PiActor {
         if model != self.requested_model {
             let Some((provider, model_id)) = model.as_deref().and_then(|m| m.split_once('/'))
             else {
-                // The default model is chosen at start; a running process
-                // cannot be asked for it.
                 self.pending_settings = None;
                 let _ = self
                     .events
@@ -1307,17 +1264,9 @@ struct PiMapper {
     context_window: Option<u64>,
     interrupt_pending: bool,
     failed: bool,
-    /// Why the run's request failed. pi says at `agent_end` whether it tries
-    /// the request again, and then tells the reason with that attempt.
     failure: Option<String>,
     tool_items: HashMap<String, PiTool>,
-    /// Item ids of this turn's assistant messages, keyed by the message
-    /// `timestamp` (the only field present from `message_start` through
-    /// `message_end`), with a count so two messages stamped in the same
-    /// millisecond still get distinct ids.
     assistant_ids: HashMap<u64, (String, u32)>,
-    /// Id of the assistant message being streamed. `message_update` carries
-    /// only the delta, so the id is taken from `message_start`.
     streaming_assistant: Option<String>,
 }
 
@@ -1421,15 +1370,10 @@ impl PiMapper {
                     ),
                 }]
             }
-            // pi ends a retry with success once a retried request answers;
-            // the failures it retried are behind the turn then.
             "auto_retry_end" if message.flag("success") => {
                 self.failed = false;
                 Vec::new()
             }
-            // Out of attempts, pi repeats here the reason its `agent_end`
-            // already left as the run's error; a retry the user stopped has
-            // none.
             "auto_retry_end" if self.failure.is_some() => {
                 self.failed = true;
                 Vec::new()
@@ -1517,9 +1461,6 @@ impl PiMapper {
     fn message_end(&mut self, event: &Value) -> Vec<AgentEvent> {
         let message = event.get("message").unwrap_or(&Value::Null);
         match message.str_at("role") {
-            // The app records the canonical user message before sending the
-            // prompt. pi echoes it back; mapping that echo would duplicate the
-            // user bubble, as with Codex/OpenCode.
             Some("user") => Vec::new(),
             Some("custom") if message.flag("display") => {
                 let summary = match message.get("content") {
@@ -1550,8 +1491,6 @@ impl PiMapper {
                 })]
             }
             Some("assistant") => {
-                // pi ends a failed provider request with this message, its
-                // `errorMessage` saying why; no `message_update` reports it.
                 if message.str_at("stopReason") == Some("error") {
                     self.failed = true;
                     self.failure = message.str_at("errorMessage").map(str::to_owned);
@@ -1592,9 +1531,6 @@ impl PiMapper {
                     };
                     let turn = self.turn_usage.get_or_insert_default();
                     turn.merge(usage);
-                    // `merge` adds up a turn's traffic. What the context holds
-                    // and the window it is in are the last message's: each
-                    // `totalTokens` already counts everything before it.
                     turn.used_tokens = usage.used_tokens;
                     turn.context_window = usage.context_window;
                     events.push(AgentEvent::TokenUsage(usage));
@@ -1612,10 +1548,6 @@ impl PiMapper {
         }
     }
 
-    /// Names a new assistant message. pi stamps `timestamp` when it creates
-    /// the message, before the first delta, and keeps it on the final
-    /// message; `responseId` only arrives with the provider response, so it
-    /// cannot name the item that was streamed.
     fn allocate_assistant_id(&mut self, message: &Value) -> String {
         let timestamp = crate::json_u64(message.get("timestamp")).unwrap_or(0);
         let (id, count) = self
@@ -1757,10 +1689,6 @@ fn tool_item(id: &str, tool: &PiTool, status: ItemStatus) -> ThreadItem {
     }
 }
 
-/// What pi's own tool `name` is, from its input and, once it succeeded, its
-/// text and `result` (`{content, details?}`). Returns the family and the
-/// output the call shows: the text, or what is left of it once the family's
-/// fields are read out. Formats are 1.5.2's (`dist/core/tools/`).
 fn tool_family(
     name: &str,
     input: &Value,
@@ -1770,8 +1698,6 @@ fn tool_family(
 ) -> (Option<ToolFamily>, Option<String>) {
     let field = |key: &str| input.get(key).and_then(Value::as_str).map(str::to_owned);
     match name {
-        // `read.js`: the lines read as they are, from `offset` (1-based);
-        // when the file goes on, a blank line and a `[…]` notice after them.
         "read" => {
             let Some(path) = field("path") else {
                 return (None, text);
@@ -1822,8 +1748,6 @@ fn tool_family(
             ),
             None => (None, text),
         },
-        // `grep.js`, `find.js`, `ls.js`: one line each, relative to the
-        // directory searched, before any `[…]` notice after a blank line.
         "grep" | "find" | "ls" => {
             let path = field("path");
             let hits = text
@@ -1896,10 +1820,6 @@ fn found(tool: &str, searched: Option<&str>, text: &str) -> Vec<SearchHit> {
         .collect()
 }
 
-/// The text of a `notify` from a pi extension, at any of its levels.
-///
-/// pi's fire-and-forget UI methods expect no response, so an extension that
-/// tells the user something this way is otherwise invisible to them.
 fn extension_notice(message: &Value) -> Option<String> {
     if message.str_at("type") != Some("extension_ui_request")
         || message.str_at("method") != Some("notify")
@@ -2040,16 +1960,10 @@ fn map_usage(usage: Option<&Value>) -> Option<TokenUsage> {
     })
 }
 
-/// What one message cost, in US dollars: `Usage.cost.total` of pi-ai 1.5.2
-/// (`dist/types.d.ts`), the provider's billed cost where it reports one and
-/// pi's catalog estimate otherwise.
 fn message_cost(usage: Option<&Value>) -> Option<f64> {
     usage?.pointer("/cost/total")?.as_f64()
 }
 
-/// The `prompt` RPC's `message` and `images`: pi takes images alone
-/// (`AgentSession.prompt` of pi-coding-agent 1.6.0), so any other attachment
-/// is a path in the message.
 fn attach_images(request: &mut Value, text: &str, attachments: &[Attachment]) {
     let (message, images) = crate::fold_attachments(text, attachments, |attachment| {
         attachment.kind() == crate::AttachmentKind::Image
@@ -2142,14 +2056,6 @@ impl LaunchFiles {
     }
 }
 
-/// A pi extension registering `servers` for the session and giving its model
-/// the text of `instructions`.
-///
-/// The servers' tools are declared to the model as `mcp__<server>__<tool>`
-/// (`exposure: "direct"`): pi's default, `codemode`, reaches them only from
-/// inside a script, whose calls are not tool calls of the conversation. The
-/// text is a section of the system prompt: pi takes `--append-system-prompt`
-/// in place of the user's `APPEND_SYSTEM.md`, not beside it.
 fn launch_extension(servers: &[McpRegistration], instructions: Option<&Path>) -> String {
     let servers: serde_json::Map<String, Value> = servers
         .iter()

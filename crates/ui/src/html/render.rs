@@ -1,6 +1,3 @@
-//! Builds a frame's GPUI elements from a parsed [`Document`] and its
-//! [`Computed`] styles.
-
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -61,9 +58,6 @@ struct RenderCtx<'a> {
     frame: Frame,
     text: TextSink,
     stretch: bool,
-    /// The next box built is in a column that does not stretch it across,
-    /// where GPUI makes it as wide as what it holds: it is no wider than
-    /// the column.
     capped: bool,
     words: usize,
 }
@@ -163,9 +157,6 @@ fn render_children(
         DisplayKind::Flex | DisplayKind::InlineFlex
     );
     let is_flex_or_grid = is_flex || is_grid;
-    // A row that sets its items on one baseline: GPUI knows no box's
-    // baseline and sets them on their bottom edges, which is right between
-    // lines of text and puts a box with no text below the line.
     let in_column = is_flex
         && matches!(
             parent_style.flex_direction,
@@ -173,8 +164,6 @@ fn render_children(
         );
     let on_baseline =
         is_flex && !in_column && parent_style.align_items == Some(AlignItems::Baseline);
-    // A grid sets each item across its column; GPUI's grid has only the
-    // setting down its row, so a box around the item sets it across.
     let across = |item: AnyElement| match parent_style.justify_items.filter(|_| is_grid) {
         Some(AlignItems::Center) => div()
             .flex()
@@ -264,11 +253,6 @@ fn render_children(
     out
 }
 
-/// Whether the element at `id` may be made narrower than what it holds: it
-/// clips what it holds, or holds text that wraps. GPUI takes a text's
-/// narrowest width to be its whole line, so a box of text that wraps is
-/// told it may be narrower; a box of none, or of text that does not wrap,
-/// is as wide as what it holds at the least, as a browser has it.
 fn narrows(doc: &Document, computed: &Computed, id: NodeId, style: &ComputedStyle) -> bool {
     if matches!(style.overflow_x, Some(Overflow::Hidden | Overflow::Scroll)) {
         return true;
@@ -296,9 +280,6 @@ fn has_text(doc: &Document, id: NodeId) -> bool {
         })
 }
 
-/// How far above the bottom of a line of `style`'s text its baseline is,
-/// reckoned from the shape of the interface font: GPUI gives a box no
-/// baseline to set another box by.
 fn baseline_from_bottom(style: &ComputedStyle) -> f32 {
     let size = style.font_size;
     let line = match style.line_height {
@@ -309,9 +290,6 @@ fn baseline_from_bottom(style: &ComputedStyle) -> f32 {
     (line - 1.19 * size) / 2.0 + 0.24 * size
 }
 
-/// What a box is drawn with that GPUI's own background and border cannot
-/// draw: a gradient of more than two stops, and borders of other colours
-/// than the box's. Each is a box laid over the box's own.
 fn decorations(style: &ComputedStyle) -> Vec<AnyElement> {
     let mut out = Vec::new();
     if let Some(gradient) = &style.gradient {
@@ -474,9 +452,6 @@ fn render_element(
         children.push(render_pseudo(after, ctx));
     }
 
-    // A box scrolls on an axis it asks to and can overflow on: sideways
-    // always, and down only when something bounds its height. `crate::scroll`
-    // says why these are its areas and not GPUI's scroll containers.
     let scrolls_x = style.overflow_x == Some(Overflow::Scroll);
     let scrolls_y = style.overflow_y == Some(Overflow::Scroll)
         && (style.height.is_some() || style.max_height.is_some());
@@ -696,8 +671,6 @@ fn render_static_input(
     let checked = el.attr("checked").is_some();
     let number = |name: &str| el.attr(name).and_then(super::css::number);
     match kind.as_str() {
-        // Nothing here runs, so no control can be changed: each is drawn as
-        // its widget draws one that cannot.
         "checkbox" => Checkbox::new(("html-checkbox", node_id))
             .checked(checked)
             .disabled(true)
@@ -771,10 +744,6 @@ fn render_static_input(
     }
 }
 
-/// Render a CSS Grid whose `grid-template-columns` specifies non-uniform tracks
-/// (e.g. `180px 1fr`, `1fr 2fr`, `120px 1fr 120px`).
-/// What a grid of named tracks lays out, in the order it places them: each
-/// item with the track it starts in and how many it spans, row by row.
 fn track_items(
     doc: &Document,
     computed: &Computed,
@@ -816,10 +785,6 @@ fn track_items(
     items
 }
 
-/// A grid of named tracks, as rows of boxes: GPUI's grid has only tracks of
-/// one size. Every row gives a track the same room, which is its length, its
-/// share of what is left, or for an `auto` track the width
-/// [`measure`] found its widest item to have.
 fn render_track_grid(
     node_id: NodeId,
     style: &ComputedStyle,
@@ -1053,7 +1018,6 @@ enum ColumnRoom {
     Even,
 }
 
-/// A table cell's box and what it holds, before its column gives it room.
 fn table_cell(
     cell_id: NodeId,
     cell_style: &ComputedStyle,
@@ -1076,10 +1040,6 @@ fn table_cell(
         .children(children)
 }
 
-/// Native GPUI HTML `<table>` renderer with header styling, borders, `colspan`,
-/// caption support, and horizontal scrolling for wide tables. A column has
-/// the same room in every row: the width a cell of it names, else the width
-/// [`measure`] found its widest cell to have.
 fn render_table(
     node_id: NodeId,
     table_style: &ComputedStyle,
@@ -1226,14 +1186,6 @@ fn render_table(
         .into_any_element()
 }
 
-/// Find the widths [`render_track_grid`] and [`render_table`] give their
-/// columns by: for each `auto` track of a grid and each column of a table,
-/// the width its widest item has when nothing narrows it. GPUI lays a row
-/// out by itself, so what the rows of one column share is found first, by
-/// laying each item out alone.
-///
-/// An element is laid out under the styles of what is around the visual,
-/// so each item is put in a box with the page's own.
 pub(crate) fn measure(
     doc: &Document,
     computed: &Computed,
@@ -1243,7 +1195,6 @@ pub(crate) fn measure(
 ) {
     let media = MediaSlots::default();
     let mut left = MAX_MEASURED;
-    // Last first: what is inside is measured before what holds it.
     for node_id in (0..doc.nodes.len()).rev() {
         let (Some(el), Some(style)) = (doc.element(node_id), computed.shown(node_id)) else {
             continue;
@@ -1277,8 +1228,6 @@ pub(crate) fn measure(
             continue;
         }
         left -= items.len();
-        // After the widths, as many more: the width each column cannot be
-        // narrower than, which is that of its widest item that does not wrap.
         let mut widths = vec![0.0f32; count * 2];
         for (item, column, is_cell) in items {
             let built = {
@@ -1378,10 +1327,6 @@ fn render_inline_run(
         );
     }
 
-    // A line of text with boxes in it: badges, pictures, links, text of
-    // another size. GPUI wraps the text of one box and nothing around it, so
-    // the line is a wrapping row of the boxes and of the text between them,
-    // word by word.
     let mut row = h_flex().w_full().min_w_0().items_baseline();
     if parent_style.white_space != WhiteSpaceMode::NoWrap {
         row = row.flex_wrap();
@@ -1403,7 +1348,6 @@ fn render_inline_run(
     (!flow.items.is_empty()).then(|| row.children(flow.items).into_any_element())
 }
 
-/// The boxes of a line as it is built, in order.
 struct InlineFlow<'a> {
     block: &'a ComputedStyle,
     items: Vec<AnyElement>,
@@ -1513,8 +1457,6 @@ impl<'a> InlineFlow<'a> {
         }
     }
 
-    /// `line` without the white space at its ends, which is kept as the
-    /// space before the next box.
     fn inner<'t>(
         &mut self,
         line: &'t str,
@@ -1527,8 +1469,6 @@ impl<'a> InlineFlow<'a> {
         line.trim_start()
     }
 
-    /// The white space before the next box, as a box: it is drawn where a
-    /// line goes on, and a line that ends at it loses only its width.
     fn spaced(&mut self, ctx: &mut RenderCtx<'_>) {
         if let Some((style, background)) = self.space.take()
             && !self.fresh
@@ -1550,11 +1490,6 @@ impl<'a> InlineFlow<'a> {
         if let Some(background) = background {
             piece = piece.bg(background);
         }
-        // No line breaks before what closes a phrase, whatever box it
-        // follows: the two are one box of the row.
-        // CoreText measures a line without the blank half of a full-width
-        // mark at either end of it, as a line of a paragraph is set. A word
-        // is a line to it and is no line's end here, so the half is put back.
         if cfg!(target_vendor = "apple") {
             let half = px(style.font_size / 2.0);
             if text.ends_with([
@@ -1614,8 +1549,6 @@ impl<'a> InlineFlow<'a> {
             return rendered;
         }
         let line = baseline_from_bottom(self.block);
-        // A box of text stands on its own last line, which is never above
-        // the line's: only a box with none is moved up to it.
         let stands = if has_text(ctx.doc, node) {
             (line - baseline_from_bottom(style) - style.chrome_below()).max(0.0)
         } else {
@@ -1660,8 +1593,6 @@ fn line_height(style: &ComputedStyle) -> f32 {
     }
 }
 
-/// Whether an inline element is drawn as text of its line, which wraps
-/// inside it: it has no box of its own, and nothing put before or after it.
 fn flows_as_text(
     nid: NodeId,
     el: &ElementData,
@@ -1723,9 +1654,6 @@ fn is_cjk(c: char) -> bool {
     )
 }
 
-/// `text` cut where a line may break: after white space, and on either side
-/// of a CJK character, but never before what closes a phrase nor after what
-/// opens one. White space after a word stays with it.
 fn words(text: &str) -> Vec<&str> {
     let closes = closes_phrase;
     let opens = |c: char| {
@@ -1806,10 +1734,6 @@ struct InlineRun<'a, 'c> {
 }
 
 impl InlineRun<'_, '_> {
-    /// One range for each text node, in order, so that the ranges never
-    /// overlap: GPUI builds a run for each as it comes and takes them to be
-    /// sorted and apart. `background` is the nearest inline ancestor's, which
-    /// a style does not inherit.
     fn collect(
         &self,
         nodes: &[NodeId],
@@ -1950,8 +1874,6 @@ fn render_img_element(
 ) -> Option<AnyElement> {
     let alt = el.attr("alt").filter(|alt| !alt.is_empty());
     let Some(PictureOf::DataImage { content }) = ctx.computed.picture(node_id) else {
-        // Only a picture written into the visual is drawn: nothing here
-        // reads a file or an address. Its alternative text stands for it.
         return alt.map(|alt| {
             div()
                 .px_2()
@@ -2047,11 +1969,6 @@ fn horizontal_chrome(style: &ComputedStyle, width: f32) -> f32 {
     .max(0.0)
 }
 
-/// The box of a picture fitted to `w` by `h`: as wide as the page asks, a
-/// share of what holds it where the page gives a percentage, never wider than
-/// what holds it, and as tall as its shape then makes it. The fitted size is
-/// reckoned from the whole view's width, which a box nested in padding is
-/// narrower than.
 fn fit_media_box(target: &mut gpui::StyleRefinement, style: &ComputedStyle, w: f32, h: f32) {
     target.size.width = Some(match style.width {
         Some(Length::Definite(DefiniteLength::Fraction(share))) => relative(share).into(),
@@ -2116,12 +2033,6 @@ fn fitted_media_size(
     (w.max(1.0), h.max(1.0))
 }
 
-/// The box a run of text set at `font_size` is drawn in. GPUI breaks a
-/// word that is wider than its box wherever the box ends, `100%` into `100`
-/// and `%`; a browser breaks only at a break opportunity and lets the word
-/// overflow. So a run that has none is not wrapped, and one that has is no
-/// narrower than its longest word, as near as that is known before the text
-/// is set: three fifths of its size for each letter, its size for a CJK character.
 fn text_box(text: &str, font_size: f32) -> gpui::Div {
     if !can_wrap(text) {
         return div().whitespace_nowrap();

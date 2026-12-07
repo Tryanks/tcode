@@ -77,7 +77,6 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                             {
                                 let result = value.get("toolUseResult");
                                 item.content = call.finish(block, result);
-                                // The call ran until the row of its result.
                                 *finished_ts = Some(ts);
                                 if matches!(item.content, ItemContent::CommandExecution { .. }) {
                                     changed = agent::claude::command_changes(&item.id, result);
@@ -179,7 +178,6 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
             path.display()
         ));
     }
-    // A call the transcript never answered was cut off with its turn.
     for (index, _) in pending.into_values() {
         if let Some(ConvertedEntry::Item { item, .. }) = entries.get_mut(index)
             && let ItemContent::CommandExecution { status, .. }
@@ -190,8 +188,6 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
         }
     }
     let created_ms = first_ts.unwrap_or(fallback_ts);
-    // Claude Code 2.1.322 names a session by its agent name, else its
-    // custom title, else its generated title, before any prompt.
     let title = ["agent-name", "custom-title", "ai-title"]
         .into_iter()
         .find_map(|kind| titles.remove(kind).flatten());
@@ -211,16 +207,6 @@ fn is_row(value: &Value) -> bool {
     )
 }
 
-/// The uuids of the branch Claude Code resumes, read as 2.1.322's transcript
-/// loader picks it. Its leaf is the last row of the main conversation,
-/// unless a `last-prompt` record names another (`leafUuid`): one a rewind
-/// wrote (`explicit: true`) with no row after it, or one the last row does not
-/// descend from. A rewind back to before the first message writes a
-/// `last-prompt` with `explicit: true` and no leaf, and a compaction drops the
-/// leaf named before it. From the leaf the branch runs up through each
-/// record's `parentUuid`; a compaction boundary, whose `parentUuid` is null,
-/// continues through its `logicalParentUuid`, so what was compacted still
-/// shows. The rows a rewind left behind are on no such path.
 fn live_branch(records: &[Value]) -> HashSet<String> {
     let text = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
     let mut parents = HashMap::<String, Option<String>>::new();
@@ -289,15 +275,7 @@ fn should_skip(value: &Value) -> bool {
         || value.get("isMeta").and_then(Value::as_bool) == Some(true)
 }
 
-/// What a user text shows, read as Claude Code 2.1.322 writes and shows it.
-/// A slash command is recorded as its `<command-message>`, `<command-name>`
-/// and `<command-args>` tags and shown as the command line; a local
-/// command's output is recorded in `<local-command-stdout>` and
-/// `<local-command-stderr>` and shown unless it is empty or "(no content)";
-/// the caveat recorded before such output is not shown.
 fn user_text(text: String) -> Vec<ItemContent> {
-    // Claude Code's own mark that it cut a request off, which it shows as
-    // its notice of the interruption and not as the user's words.
     if agent::claude::is_interruption_marker(&text) {
         return Vec::new();
     }

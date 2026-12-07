@@ -16,10 +16,6 @@ const THUMB_PRESSED_SIZE: f32 = 32.;
 const TICK_SIZE: f32 = 4.;
 const END_INSET: f32 = TRACK_HEIGHT / 2. + 1.;
 
-/// A stepped horizontal slider in Codex's model-picker style: a 24px pill track
-/// filled up to the thumb, a dot at every step, and a 28px white thumb that
-/// glides between steps. The fill and thumb follow the stepped value rather
-/// than the pointer.
 #[derive(IntoElement)]
 pub struct Slider {
     state: Entity<SliderState>,
@@ -162,9 +158,6 @@ impl RenderOnce for Slider {
                                         .bottom_0()
                                         .left(px(-END_INSET))
                                         .right(relative(1. - filled))
-                                        // The track's overflow clip is
-                                        // rectangular, so the fill rounds its
-                                        // own end cap.
                                         .rounded_l_full()
                                         .bg(fill),
                                 ),

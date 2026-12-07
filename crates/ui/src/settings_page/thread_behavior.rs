@@ -313,7 +313,6 @@ impl SettingsPage {
             cx,
         );
 
-        // The custom folder applies only while Custom is chosen, and folds with it.
         let custom_row = crate::widgets::Collapsible::new(
             "project-start-custom-fold",
             start == ProjectStart::Custom,
@@ -493,7 +492,6 @@ impl SettingsPage {
                 store.set_auto_settle_after_days(checked.then_some(AUTO_SETTLE_DEFAULT_DAYS))
             },
         ));
-        // The days apply only while auto-settle is on, and fold with it.
         rows.push(
             crate::widgets::Collapsible::new(
                 "auto-settle-days-fold",

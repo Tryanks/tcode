@@ -187,8 +187,6 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
             .is_none()
     );
 
-    // Its turn is interrupted on its machine, which the lead's record cannot
-    // tell from running.
     send_events(
         &hosts[&key_b].host,
         vec![at_rest(AgentExecution::Interrupted)],

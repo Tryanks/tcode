@@ -84,7 +84,6 @@ fn composer_on<'a>(
         gpui_base::Root::new(composer, window, cx)
     });
     let composer: Entity<Composer> = slot.get().unwrap().clone();
-    // An upload's spinner never rests otherwise.
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(gpui::size(px(1024.), px(768.)));
     cx.update(|window, cx| {
@@ -254,9 +253,6 @@ fn a_pasted_file_is_attached_rather_than_refused(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A remote client uploads the file in chunks and the message carries the
-/// host's copy. Until the last chunk lands a send cannot lose the file; a
-/// failed chunk holds the message until the retry goes through.
 #[gpui::test]
 fn a_remote_file_uploads_in_chunks_and_a_failure_can_be_retried(cx: &mut TestAppContext) {
     use tcode_protocol::{Query, QueryResponse};
@@ -338,10 +334,6 @@ fn a_remote_file_uploads_in_chunks_and_a_failure_can_be_retried(cx: &mut TestApp
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A folder has no remote path to carry, and a file over the device's
-/// ceiling never leaves a link that cannot be trusted with it: one whose
-/// path is not known yet, or a relay. On the machine's own network it
-/// goes.
 #[gpui::test]
 fn a_remote_client_refuses_folders_and_files_over_the_link_ceiling(cx: &mut TestAppContext) {
     let path = |direct, lan| tcode_protocol::PathInfo {
@@ -399,9 +391,6 @@ fn replace(incoming: &async_channel::Sender<String>, topic: Topic, event: Server
         .unwrap();
 }
 
-/// The prompt a rewind gives back goes into the composer of the client
-/// that asked for the rewind, ahead of what the user had typed, which it
-/// never replaces; another client's rewind leaves this composer alone.
 #[gpui::test]
 fn a_rewound_prompt_goes_before_the_draft_of_the_client_that_asked(cx: &mut TestAppContext) {
     let (store, incoming, outgoing, status) = attach(cx);
@@ -595,9 +584,6 @@ impl tcode_client::speech::SpeechRecognizer for Recognizer {
     }
 }
 
-/// Dictation started from the mic writes where the cursor was, and a
-/// send pressed while it listens asks the recognizer to finish and goes
-/// once its last words are in the draft, with them.
 #[gpui::test]
 fn a_send_during_dictation_goes_with_the_recognizers_last_words(cx: &mut TestAppContext) {
     use tcode_client::speech::SpeechEvent;
@@ -623,8 +609,6 @@ fn a_send_during_dictation_goes_with_the_recognizers_last_words(cx: &mut TestApp
         cx.run_until_parked();
     }
 
-    // Sent with the button: the test platform types an Enter the field
-    // passes on as a line break, which neither macOS nor Windows does.
     draw_settled(cx);
     let send = cx.debug_bounds("send-message").expect("send button");
     cx.simulate_click(send.center(), Modifiers::default());
@@ -646,7 +630,6 @@ fn a_send_during_dictation_goes_with_the_recognizers_last_words(cx: &mut TestApp
     assert_eq!(sent_texts(&outgoing), ["Note: fix the bug before lunch"]);
 }
 
-/// A value the provider reports as unavailable is shown but never sent.
 #[gpui::test]
 fn unavailable_permission_rows_cannot_be_chosen(cx: &mut TestAppContext) {
     let (store, incoming, outgoing, mut status) = attach(cx);
@@ -708,8 +691,6 @@ fn unavailable_permission_rows_cannot_be_chosen(cx: &mut TestAppContext) {
     assert_eq!(sent(), [(id, Some(serde_json::Value::String(chosen)))]);
 }
 
-/// A draft on the built-in Claude account of a host with a second account
-/// of that CLI, which lists the same two models.
 struct TwoAccounts {
     root: std::path::PathBuf,
     host: tcode_runtime::pipe::SpawnedHost,
@@ -963,9 +944,6 @@ fn a_favorite_under_the_second_account_stars_only_that_row(cx: &mut TestAppConte
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// Starring an ACP agent's model lights only that agent's row, floats it to
-/// the top of the agent's rail, lists it in Favorites, and picks that agent
-/// and model from Favorites.
 #[gpui::test]
 fn an_acp_model_can_be_starred_and_picked_from_favorites(cx: &mut TestAppContext) {
     use crate::test_frames::draw_settled;
@@ -1177,8 +1155,6 @@ fn the_phone_queue_buttons_release_height_sends_steer_queue_or_nothing(cx: &mut 
     status.steering_supported = true;
     let mut unsupported = status.clone();
     unsupported.steering_supported = false;
-    // A phone sends only once its screen is current, so every baseline
-    // topic is answered.
     let session_id = status.session_id.clone();
     let baseline = [
         (
@@ -1366,10 +1342,6 @@ fn the_phone_queue_buttons_release_height_sends_steer_queue_or_nothing(cx: &mut 
     assert_eq!(sent(cx), vec![("queue", "kept".to_string())]);
 }
 
-/// A stop the harness has not answered for a while offers to kill its
-/// process, counted by this client's clock from when it first saw the
-/// stop: the host's stamp names the stop, and the host's clock is not
-/// this one. The offer itself only asks.
 #[gpui::test]
 fn an_unanswered_stop_offers_force_terminate_behind_a_confirmation(cx: &mut TestAppContext) {
     let (store, incoming, outgoing, mut status) = attach(cx);
@@ -1450,10 +1422,6 @@ fn a_turn_still_being_prepared_offers_stop(cx: &mut TestAppContext) {
     );
 }
 
-/// The option chosen is the answer, whatever the free-form field holds.
-/// A select field with a default arrives with the default in that field
-/// (OpenCode's `form_question` makes it the prefill); choosing another
-/// option answers with the one chosen.
 #[gpui::test]
 fn a_chosen_option_is_the_answer_whatever_the_custom_field_holds(cx: &mut TestAppContext) {
     let (store, incoming, outgoing, mut status) = attach(cx);
@@ -1924,9 +1892,6 @@ fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
     let _ = std::fs::remove_dir_all(&env.root);
 }
 
-/// Typing locally on a draft does not get clobbered by stale host echoes, even
-/// when an earlier echo arrives after a later save's ack; once settled, a
-/// remote edit updates the field.
 #[gpui::test]
 fn draft_composer_ignores_stale_host_echoes_while_typing(cx: &mut TestAppContext) {
     let (store, incoming, outgoing, mut status) = attach(cx);
@@ -2015,8 +1980,6 @@ fn draft_composer_ignores_stale_host_echoes_while_typing(cx: &mut TestAppContext
     let (second_id, second_text) = &saves[0];
     assert_eq!(second_text, "hello");
 
-    // Both acks arrive before the first echo; the stale "h" echo must not
-    // overwrite "hello".
     ack(*first_id);
     ack(*second_id);
     cx.run_until_parked();

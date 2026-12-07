@@ -1,16 +1,3 @@
-//! Reusable, pure-Rust static HTML + CSS + inline SVG renderer for GPUI.
-//!
-//! Translates self-contained HTML fragments and `<style>` blocks directly into
-//! native GPUI elements (Flexbox, Grid, tables, gradients, shadows, typography,
-//! CSS custom properties, `@media (prefers-color-scheme)`), while rasterizing
-//! inline `<svg>` and `data:image/*` asynchronously on the background executor.
-//! No JavaScript is executed, and nothing is read but the text it is given:
-//! no file and no network address.
-//!
-//! The text is a model's, so every part of this module takes it as hostile:
-//! what it costs to parse, to cascade and to draw is bounded here, and the
-//! view says so under the visual when a bound left something out.
-
 mod color;
 mod css;
 mod dom;
@@ -122,7 +109,6 @@ impl HtmlState {
         Rc::new(frame.text)
     }
 
-    /// Replace the HTML source only when its contents actually changed.
     pub fn set_html(&mut self, html: &str, cx: &mut Context<Self>) {
         if self.source.as_ref() == html {
             return;
@@ -199,8 +185,6 @@ struct Computed {
     after: HashMap<NodeId, ComputedStyle>,
     pictures: HashMap<NodeId, PictureOf>,
     symbols: Vec<(String, String)>,
-    /// For a grid or a table, the width of the widest item of each of its
-    /// columns; `None` until [`render::measure`] has found them.
     measures: RefCell<Option<HashMap<NodeId, Rc<[f32]>>>>,
     left_out: bool,
 }
@@ -384,7 +368,6 @@ impl PageCss {
     }
 }
 
-/// Standalone GPUI component that renders an [`HtmlState`].
 #[derive(IntoElement)]
 pub struct HtmlView {
     state: Entity<HtmlState>,
@@ -439,9 +422,6 @@ impl RenderOnce for HtmlView {
             return page.child(element);
         };
         let view = self.state.entity_id();
-        // Before the page, whose runs register themselves as they are
-        // placed: the runs of the frame before go, and the document learns
-        // where this entry is drawn.
         let placed = canvas(
             {
                 let (membership, focus) = (membership.clone(), focus.clone());
@@ -524,8 +504,6 @@ pub(crate) mod tests {
         format!("{}{inner}{}", open.repeat(depth), close.repeat(depth))
     }
 
-    /// Text a model could write that crashed, hung or blanked the card, each
-    /// with something that must still be drawn beside it.
     #[gpui::test]
     fn hostile_input_is_drawn(cx: &mut TestAppContext) {
         let fan_out: String = (0..16)
@@ -703,8 +681,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// Markup written without the tags HTML implies, each with a selector
-    /// that matches only in the tree a browser builds from it.
     #[gpui::test]
     fn tags_left_out_are_implied_as_html_implies_them(cx: &mut TestAppContext) {
         let cases = [
@@ -771,7 +747,6 @@ pub(crate) mod tests {
     fn text_beside_a_box_wraps_in_its_line(cx: &mut TestAppContext) {
         let words = "a ".repeat(40);
         let line = drawn("<div>a</div>", &mut cx.new_app()).size.height;
-        // After an inline box, as a badge before its sentence is.
         let badge = r#"<span style="display:inline-block;width:60px;height:10px"></span>"#;
         let inline = format!(r#"<div style="width:100px">{badge} {words}</div>"#);
         assert!(drawn(&inline, &mut cx.new_app()).size.height >= line * 3.0);

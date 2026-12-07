@@ -1,9 +1,3 @@
-//! The other machines of a group as this window names and reaches them. A
-//! thread one of them runs is that machine's: what the window shows of it
-//! comes from that machine's store while the window is linked to it, and
-//! otherwise only from what the host that asked for it kept, its reference
-//! and last known state.
-
 use gpui::{App, Context, Entity, SharedString, Subscription};
 use tcode_core::control::{RemoteChild, RemoteChildOp, RemoteChildState};
 use tcode_core::settlement::AgentExecution;
@@ -60,7 +54,6 @@ pub(crate) struct Machine {
     pub(crate) name: String,
     pub(crate) store: Option<Entity<WorkspaceStore>>,
     pub(crate) connected: bool,
-    /// When this device last reached it (unix seconds), as it recorded it.
     pub(crate) last_connected: Option<u64>,
 }
 
@@ -82,8 +75,6 @@ pub(crate) fn own_name(store: &Entity<WorkspaceStore>, cx: &mut App) -> Option<S
         .filter(|name| !name.trim().is_empty())
 }
 
-/// What `store`'s machine is called by the store itself: this process's own
-/// name for the local one, the name the window attached it under otherwise.
 fn named_by_store(store: &WorkspaceStore, cx: &App) -> Option<String> {
     match store.host_key() {
         HostKey::Local => crate::remote::local_machine_name(cx),
@@ -91,8 +82,6 @@ fn named_by_store(store: &WorkspaceStore, cx: &App) -> Option<String> {
     }
 }
 
-/// [`WorkspaceStore::host_title`], with a machine of a group called by its
-/// label: a device reaching only a space has no group to ask.
 pub(crate) fn host_title(store: &Entity<WorkspaceStore>, cx: &mut App) -> SharedString {
     let (remote, full) = {
         let store = store.read(cx);
@@ -203,8 +192,6 @@ pub(crate) fn open_thread(
     true
 }
 
-/// Why something that opens a thread on `machine` does not: the window is
-/// not linked to it.
 pub(crate) fn not_open(machine: &str) -> SharedString {
     crate::tr!("machines.dispatch.not_open", machine = machine)
         .into_owned()
@@ -239,8 +226,6 @@ pub(crate) fn standing(child: &RemoteChild, machine: &Machine, cx: &App) -> Stan
     }
 }
 
-/// The muted lines under a thread elsewhere: what its lead still has to
-/// tell its machine, and why it may not be heard from.
 pub(crate) fn notes(
     child: &RemoteChild,
     standing: Standing,
@@ -278,8 +263,6 @@ pub(crate) fn notes(
 pub(crate) struct Followed(Vec<(HostKey, Subscription)>);
 
 impl Followed {
-    /// Follow the stores of `machines` this window is linked to, and only
-    /// those, calling `changed` on the view when one of them changes.
     pub(crate) fn follow<V: 'static>(
         &mut self,
         machines: impl IntoIterator<Item = String>,

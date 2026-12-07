@@ -17,15 +17,6 @@ pub(crate) fn appearance(
     Rc::new(move |handle, _, cx| Some(line(handle, on_reset.clone(), cx)))
 }
 
-/// What `handle` paints: gpui-base's own line, in a layer over the handle's
-/// whole band that hears a double click.
-///
-/// gpui-base's `resize_handle` takes listeners through the interactive
-/// element traits, but a group (`h_resizable`, `v_resizable`, the dock's
-/// splits) builds its handles itself and hands on only their appearance
-/// (0.10). The listener comes in with the appearance, which replaces base's
-/// line and so draws it again: one pixel on the seam, in the colours base
-/// resolves for a handle at rest and for one the pointer holds.
 pub(crate) fn line(handle: &ResizeHandleContext, on_reset: Reset, cx: &App) -> AnyElement {
     let theme = cx.global::<gpui_base::Theme>();
     let colour = if handle.is_active() {

@@ -1,11 +1,5 @@
-//! Composer inline-trigger detection and mention serialization.
-//!
-//! Detects `@file`, `$skill` and `/command` at a UTF-8 cursor offset, and
-//! serializes selected paths and threads as Markdown links.
-
 use std::ops::Range;
 
-/// The kind of inline trigger active at the cursor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TriggerKind {
     Path,
@@ -14,8 +8,6 @@ pub enum TriggerKind {
     Skill,
 }
 
-/// A detected trigger: its kind, the query typed after the trigger char, and the
-/// byte range (trigger char … cursor) that a selection replaces.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComposerTrigger {
     pub kind: TriggerKind,
@@ -23,22 +15,14 @@ pub struct ComposerTrigger {
     pub range: Range<usize>,
 }
 
-/// ASCII whitespace token boundary.
 fn is_ws(b: u8) -> bool {
     matches!(b, b' ' | b'\n' | b'\t' | b'\r')
 }
 
-/// Detect an active trigger at `cursor`, the input's caret: a UTF-8 byte
-/// offset into `text`, on a character boundary.
-///
-/// `/` is recognized only at the start of the message: Claude Code expands a
-/// command only there, and Tcode's own commands are whole-message too. A `/`
-/// token with a second `/` in it is a path. `@` and `$` follow whitespace.
 pub fn detect_composer_trigger(text: &str, cursor: usize) -> Option<ComposerTrigger> {
     let prefix = &text[..cursor];
 
     if let Some(rest) = prefix.strip_prefix('/') {
-        // `^/([^\s/]*)$`: a slash command with no whitespace after the slash.
         if !rest.bytes().any(is_ws) {
             if rest.contains('/') {
                 return None;
@@ -102,8 +86,6 @@ fn escape_markdown_link_label(label: &str) -> String {
         .replace(']', "\\]")
 }
 
-/// Percent-encode like JS `encodeURI`: keep unreserved + reserved URI chars,
-/// escape everything else per UTF-8 byte.
 fn encode_uri(s: &str) -> String {
     const KEEP: &[u8] =
         b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'();,/?:@&=+$#";

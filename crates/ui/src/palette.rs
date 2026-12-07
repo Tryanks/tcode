@@ -1,17 +1,3 @@
-//! Command palette with action, thread-title and message-content search.
-//!
-//! Rendered by [`crate::AppShell`] as a full-window overlay only while
-//! [`crate::WindowState::palette_mounted`] holds, over every host the window
-//! is open on. Sources:
-//! - Threads: fuzzy match over session titles (enter opens the thread).
-//! - Messages: debounced full-text search over persisted conversation events.
-//! - Actions: "New thread…" per project, "Open settings", "Toggle theme",
-//!   "Toggle diff panel".
-//!
-//! Title and action search use [`fuzzy_score`]; message search runs through
-//! each host. Threads and messages are listed host by host, never ranked
-//! across hosts.
-
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
@@ -43,8 +29,6 @@ const MESSAGE_HITS: u32 = 50;
 
 const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How far below the window's top the desktop palette hangs. See the host's
-/// note in [`CommandPalette`]'s render on why it does not use `overlay::Dialog`.
 const DESKTOP_TOP_OFFSET: f32 = 96.;
 
 #[derive(Clone)]
@@ -102,8 +86,6 @@ struct Item {
     subtitle: Option<String>,
     provider: Option<(ProviderKind, Option<String>)>,
     updated_at: Option<u64>,
-    /// A project picker's row over several hosts: the host the place is on,
-    /// named after it.
     host_name: Option<String>,
     current: bool,
     action: Action,
@@ -131,7 +113,6 @@ struct Results {
 }
 
 pub struct CommandPalette {
-    /// Every host the window is open on, in the window's order.
     hosts: Vec<PaletteHost>,
     window_state: Entity<WindowState>,
     query: Entity<InputState>,
@@ -196,8 +177,6 @@ impl CommandPalette {
         }
     }
 
-    /// List the hosts of `stores`, in that order. A host still listed keeps
-    /// its subscription and its messages' hits.
     pub(crate) fn set_stores(
         &mut self,
         stores: Vec<Entity<WorkspaceStore>>,
@@ -243,9 +222,6 @@ impl CommandPalette {
         }
     }
 
-    /// Reset the palette as it opens. With `focus_query` the search input
-    /// takes focus; without it the overlay does, so Escape still closes the
-    /// palette but no software keyboard is raised.
     pub fn open(&mut self, focus_query: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.query.update(cx, |state, cx| {
             state.set_value(String::new(), window, cx);
@@ -285,7 +261,6 @@ impl CommandPalette {
         }
     }
 
-    /// Ask `store`'s host for `limit` content hits after `debounce`.
     fn search_host(
         store: Entity<WorkspaceStore>,
         query: String,
@@ -317,7 +292,6 @@ impl CommandPalette {
         })
     }
 
-    /// List `host`'s next [`MESSAGE_HITS`] content hits after the ones shown.
     fn more_hits(&mut self, host: &HostKey, cx: &mut Context<Self>) {
         let Some(store) = self.store_of(host, cx) else {
             return;
@@ -358,8 +332,6 @@ impl CommandPalette {
         if let Some(results) = &self.results {
             return results.clone();
         }
-        // A host's messages' hits come after the rows a keystroke listed,
-        // and fold in under them; a keystroke replaces the rows at once.
         self.arrived.clear();
         let arrived = std::mem::take(&mut self.hits_arrived);
         let at = cx.background_executor().now();
@@ -838,7 +810,6 @@ impl CommandPalette {
                 );
             }
         }
-        // Most recent first; what was never active after, by name.
         items.sort_by(|a, b| {
             b.updated_at
                 .cmp(&a.updated_at)
@@ -1453,7 +1424,6 @@ impl Render for CommandPalette {
             .occlude()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
-            // Pressing the card must not move query focus or arm text selection.
             .on_mouse_down(gpui::MouseButton::Left, |_, window, cx| {
                 window.prevent_default();
                 cx.stop_propagation();
@@ -1506,9 +1476,6 @@ impl Render for CommandPalette {
                 );
             return reflow.render(sheet);
         }
-        // A leaving palette keeps the open one's element tree and is inert:
-        // not topmost, no Escape, no backdrop press, and an occluding scrim
-        // and a shield over the card keep the pointer from it.
         let card = card
             .relative()
             .top(crate::motion::lift(presence))
@@ -1566,8 +1533,6 @@ mod tests {
 
     impl PaletteHarness {
         fn new(store: Entity<WorkspaceStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-            // A wide window draws the palette only on an attached
-            // workspace's Chat route.
             let window_state = cx.new(|cx| {
                 let mut state = WindowState::default();
                 state.enter_workspace(cx);
@@ -1618,10 +1583,6 @@ mod tests {
         });
     }
 
-    /// The project picker is one list over the host's projects and its
-    /// quick threads alike, most recently active first and the never active
-    /// last; it opens on where it was opened from, and Enter there starts a
-    /// draft in the place selected.
     #[gpui::test]
     fn the_project_picker_lists_places_by_activity_and_starts_the_chosen_one(
         cx: &mut TestAppContext,

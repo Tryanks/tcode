@@ -49,15 +49,12 @@ use tcode_protocol::{GitDiffResult, GitDiffScope, GitFileText};
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const SUBJECT_WIDEST: f32 = 180.;
 
-/// A diff view toggle. The compact toolbar reaches these through its overflow
-/// menu, which addresses items by action rather than by callback.
 #[derive(Action, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_diff, no_json)]
 enum DiffViewOption {
@@ -88,8 +85,6 @@ struct RenderFileContext<'a> {
     whitespace_style: &'a HighlightStyle,
 }
 
-/// Why the lines around a file's hunks cannot be shown: the file as it is
-/// now was read to rebuild both sides of the diff, and that did not work.
 #[derive(Debug, Clone)]
 enum NoContext {
     Unreadable(String),
@@ -109,9 +104,6 @@ impl NoContext {
     }
 }
 
-/// `file` rendered from what is known of it, and why its unchanged lines
-/// cannot be shown when the file as it is now (`current`, when it was read)
-/// could not stand in for them.
 fn render_file(
     change: &FileChange,
     texts: Option<&GitFileText>,
@@ -173,7 +165,6 @@ struct DiffCache {
     show_invisibles: bool,
     list: DiffList,
     fallback_texts: HashMap<String, Result<String, NoContext>>,
-    /// Why each file of `list`, by position, shows no lines around its hunks.
     no_context: Vec<Option<NoContext>>,
 }
 
@@ -194,9 +185,6 @@ struct RenderAppearance {
 }
 
 impl RenderAppearance {
-    /// The colours a rendered file bakes into its text, from the shown
-    /// mode's palette at rest: the file is kept until the mode changes
-    /// again, so colours sampled while the theme glides would stay.
     fn of(cx: &App) -> Self {
         let theme = crate::theme::palette(cx.theme().mode, cx);
         Self {
@@ -248,8 +236,6 @@ pub struct DiffPanel {
     comment_input: Option<Entity<InputState>>,
     observed_review_comments: Vec<ReviewComment>,
     motion: crate::motion::owned::Owned,
-    /// Whether the tab strip last measured too narrow for its labels; only
-    /// its layout knows, and its prepaint writes it here.
     tab_icons: Rc<std::cell::Cell<Option<bool>>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -277,8 +263,6 @@ impl DiffPanel {
                 this.sync_review_comments(cx);
                 cx.notify();
             }),
-            // A status replaced notifies only its thread's readers, and the
-            // drafts it carries are compared here, not as the panel renders.
             cx.subscribe(&workspace_store, |this, _, change: &StoreChange, cx| {
                 if change.topic == crate::store::TopicKind::SessionStatus {
                     this.sync_review_comments(cx);
@@ -383,8 +367,6 @@ impl DiffPanel {
             .update(cx, |pull_requests, cx| pull_requests.share_scene(scene, cx));
     }
 
-    /// The held turn `turn`'s number in the whole thread: the turns of its
-    /// log before the held ones count too.
     fn turn_number(&self, session: &str, turn: usize, cx: &App) -> usize {
         self.workspace_store
             .read(cx)
@@ -697,8 +679,6 @@ impl DiffPanel {
                 active.cwd,
             )
         };
-        // Another view's files and build are dropped; this view's stay on screen while a
-        // newer build is pending, so a refresh never blanks the panel.
         if self
             .cache
             .as_ref()
@@ -805,10 +785,6 @@ impl DiffPanel {
         let panel_open = chrome.right_panel_open;
         let expanded = chrome.right_panel_expanded;
         let active = chrome.right_tab;
-        // Windows: the open Diff/Plan panel is the rightmost column, so this
-        // strip hosts the caption buttons. It is shorter than the 52px shell
-        // header, so grow it to match — the buttons must reach the window top,
-        // and a taller strip keeps the tabs aligned with the chat header.
         let hosts_caption = self.at_window_corner
             && window_caption::hosts_caption_for_state(
                 window_caption::CaptionSurface::RightPanel,
@@ -889,11 +865,6 @@ impl DiffPanel {
                 .on_click(move |_, _, cx| select_pr(RightTab::PullRequests, cx)),
             )
         };
-        // Measure the labelled bar even when icons are shown, so growing the
-        // panel can restore labels without alternating between the two widths.
-        // The labels dropping or coming back cross-fades the two bars: the
-        // width that decides it is measured as the strip lays out, so the
-        // frame after it changes starts the fade, on the panel's clock.
         let measured = self.tab_icons.get();
         let icons = measured.map(|icons| {
             self.motion.transition(
@@ -1003,11 +974,6 @@ impl DiffPanel {
             .when(hosts_caption, |strip| strip.pr_0())
             .child(tabs)
             .children(subject)
-            // The gap between the tabs and the icon cluster holds nothing, so
-            // it doubles as the window's drag handle: `window_drag_area` for the
-            // app-owned move (macOS), `drag_region` for native HTCAPTION
-            // (Windows). `h_full` is load-bearing: the strip centers its
-            // children, so without it the drag hitbox collapses to zero height.
             .child(window_caption::drag_region(crate::window_drag_area(
                 "right-panel-tabs-drag",
                 div().flex_none().w(cx.theme().tokens.spacing.sm).h_full(),
@@ -1402,8 +1368,6 @@ impl DiffPanel {
         let store = self.workspace_store.read(cx);
         let wrap_on = store.diff_word_wrap_for(self.session_id.as_deref());
         let split_on = store.diff_split_for(self.session_id.as_deref());
-        // One description of the view options, rendered as four dense toggles on
-        // the desktop and as one overflow menu on a page with no room for them.
         let options = [
             (
                 DiffViewOption::Split,
@@ -1442,8 +1406,6 @@ impl DiffPanel {
         let mut toolbar =
             material::bar("diff-toolbar", material::Bar::Toolbar, compact, cx).child(selector);
         if compact {
-            // The scope and base pickers are the row; everything else is one
-            // overflow menu, so a 393pt page never has to choose what to clip.
             toolbar = toolbar.child(base_selector).child(div().flex_1()).child(
                 material::toolbar_icon_button(
                     "diff-view-options",
@@ -1969,10 +1931,6 @@ impl Render for DiffPanel {
             .read(cx)
             .panel_state_for(self.session_id.as_deref())
             .right_tab;
-        // Compact: the Panel page's segmented control is the only selector, and
-        // Back is the only way off the page. This panel's own tab row and its
-        // expand / split / close cluster are wide-layout affordances, so the
-        // whole strip stays unbuilt rather than being drawn and ignored.
         let compact = self.compact(cx);
         let strip = self
             .motion
@@ -1987,7 +1945,6 @@ impl Render for DiffPanel {
             .on_action(cx.listener(Self::on_view_option))
             .on_action(cx.listener(Self::on_selection_menu))
             .child(div().flex_none().child(strip.render(strip_layer)));
-        // Tab bodies cross-fade, each in its own layer, built only while it shows.
         let layer = match tab {
             RightTab::Diff | RightTab::Preview => 0,
             RightTab::PullRequests => 1,
@@ -2004,8 +1961,6 @@ impl Render for DiffPanel {
                 body()
                     .debug_selector(|| "diff-tab-body".into())
                     .child({
-                        // The overflow menu and the four toggles trade places
-                        // as the window turns.
                         let toolbar = self.motion.swap(
                             "toolbar",
                             usize::from(compact),

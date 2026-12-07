@@ -1,6 +1,3 @@
-//! GitLab REST v4 and GraphQL, each server reached directly with its own token. Reads of a
-//! public project need none; writes do.
-
 pub(super) use crate::forge::rest::{
     Auth, Redirects, Request, Response, RestCore, TokenCache, cached_lookup, error, find_program,
     git_credential_password, nonempty,
@@ -418,7 +415,6 @@ pub(super) fn messages(body: &[u8]) -> Vec<String> {
     }
 }
 
-/// The servers `glab auth status --all --output json` lists.
 fn logins(output: &str) -> serde_json::Result<Vec<String>> {
     let status: Value = serde_json::from_str(output)?;
     Ok(status["hosts"]

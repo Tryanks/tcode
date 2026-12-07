@@ -1,41 +1,20 @@
-//! The page agent: the script Tcode installs at document start in every
-//! preview page, and the messages it and Tcode exchange.
-//!
-//! The agent keeps refs, builds the accessibility outline, acts on the page
-//! with synthetic input, waits on DOM conditions, and reports the user's own
-//! input; where an engine has no native console source, a hook script in the
-//! page's world captures it. A client installs both through
-//! its engine and drives the agent with [`call`]; the agent answers with
-//! [`Message`]s over the engine's script-message channel.
-
 use serde::Deserialize;
 use serde_json::Value;
 
 const AGENT: &str = include_str!("agent.js");
 const HOOKS: &str = include_str!("hooks.js");
 
-/// The script-message channel the agent posts to.
 pub struct Transport<'a> {
-    /// A JavaScript expression, evaluated at document start, for a function
-    /// that sends one string to Tcode.
     pub post: &'a str,
-    /// Whether the agent runs in the page's own world (Android): the page can
-    /// then see it, and the capture hooks run inside the agent's bundle.
     pub page_world: bool,
 }
 
-/// The scripts to install at document start in the top frame.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Scripts {
-    /// For the agent's world.
     pub agent: String,
-    /// For the page's world, when the agent has its own and the console is
-    /// captured by script.
     pub hooks: Option<String>,
 }
 
-/// `console`: capture the console by script, where the engine has no
-/// native source.
 pub fn scripts(transport: &Transport<'_>, nonce: &str, console: bool) -> Scripts {
     if transport.page_world {
         let config = serde_json::json!({ "nonce": nonce });
@@ -45,8 +24,6 @@ pub fn scripts(transport: &Transport<'_>, nonce: &str, console: bool) -> Scripts
             hooks: None,
         };
     }
-    // The hooks hand entries to the agent's world through a DOM event only
-    // they and the agent know the name of.
     let event = format!("tcode-{nonce}");
     let config = serde_json::json!({
         "nonce": nonce,
@@ -69,8 +46,6 @@ pub fn scripts(transport: &Transport<'_>, nonce: &str, console: bool) -> Scripts
     }
 }
 
-/// The script that asks the agent to run `method`; it answers with a
-/// [`Message::Reply`] carrying `id`.
 pub fn call(id: u64, method: &str, args: &Value) -> String {
     format!(
         "globalThis.__tcodePage && globalThis.__tcodePage.call({id}, {}, {args}); void 0;",
@@ -78,13 +53,10 @@ pub fn call(id: u64, method: &str, args: &Value) -> String {
     )
 }
 
-/// One message from the agent, as it arrives over the channel.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Envelope {
-    /// The page's nonce: a message without it did not come from the agent.
     #[serde(rename = "n")]
     pub nonce: String,
-    /// The document the agent runs in, fresh for each.
     pub doc: String,
     #[serde(flatten)]
     pub message: Message,
@@ -99,11 +71,9 @@ impl Envelope {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
 pub enum Message {
-    /// The agent is installed in a new document, at document start.
     Ready {
         url: String,
     },
-    /// A call's answer.
     Reply {
         id: u64,
         ok: bool,
@@ -112,11 +82,9 @@ pub enum Message {
         #[serde(default)]
         error: Option<String>,
     },
-    /// The user acted on the page since the agent's last snapshot.
     Input {
         generation: u64,
     },
-    /// The document's URL changed without a new document.
     Url {
         url: String,
     },
@@ -125,23 +93,16 @@ pub enum Message {
 
 #[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
 pub struct ConsoleEntry {
-    /// `log`, `info`, `warn`, `error` or `debug`.
     pub level: String,
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<String>,
 }
 
-/// Wrap an expression the agent asked to evaluate in the page's own world so
-/// its value is returned to the engine's callback.
 pub fn evaluate(expression: &str) -> String {
-    // Parenthesize so an object-literal expression isn't parsed as a block.
     format!("(() => {{ return ({expression}); }})()")
 }
 
-/// Decode the JSON an engine's evaluation callback yields; anything that is
-/// not JSON, such as WebKit's empty string for `undefined`, is returned as
-/// text.
 pub fn parse_result(raw: &str) -> Value {
     serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.to_string()))
 }
@@ -151,8 +112,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// What an agent passes reaches the page agent as data: a selector or
-    /// text cannot end the call and run as script.
     #[test]
     fn call_arguments_stay_data() {
         let hostile = "\"});alert(1);//\n</script>";
@@ -168,11 +127,6 @@ mod tests {
         );
     }
 
-    /// Every message agent.js posts. Shapes are agent.js's own: `send` adds `n` and
-    /// `doc` to each; `ready` is the last statement, `reply` is the `reply` helper's
-    /// two objects, `input` is sent from `userActed`, `url` from `checkUrl`, and
-    /// `console` from `relay`, whose `location` is optional. Contents are invented.
-    /// Only a real engine shows that the script still sends these.
     #[test]
     fn agent_messages_parse() {
         let cases = [

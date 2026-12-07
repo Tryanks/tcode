@@ -1,7 +1,3 @@
-//! The text global search reads: each thread's searchable entries, extracted
-//! from its folded log and kept with the identity of the log they came from,
-//! so a search reads text instead of reading and folding every log.
-
 use std::io;
 
 use turso::Connection;
@@ -47,14 +43,9 @@ pub(super) fn forget(st: &Storage, connection: &Connection, thread: &Thread) -> 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchSource {
     revision: Vec<u8>,
-    /// The row after the last one the entries were extracted from.
     pub end: u64,
 }
 
-/// One searchable entry as it is kept: `text` is what a hit's snippet is cut
-/// from, with its whitespace collapsed as a snippet collapses it, and
-/// `folded` that text lowercased as a query is; `position` is the log row
-/// that first recorded the entry.
 pub struct IndexedEntry<'a> {
     pub entry_id: &'a str,
     pub position: u64,
@@ -70,9 +61,6 @@ pub struct SearchMatch<'a> {
     pub turn: usize,
     pub kind: &'a str,
     pub text: &'a str,
-    /// The text lowercases otherwise than ASCII lowercasing would, so the
-    /// query may have matched inside the lowercase form of one of its
-    /// characters. Otherwise the match lies on whole characters of `text`.
     pub unicode_folded: bool,
 }
 
@@ -96,8 +84,6 @@ impl SessionStore {
         })
     }
 
-    /// Whether `id`'s searchable entries were extracted under `version` from
-    /// its log as it is now.
     pub fn search_entries_current(&self, id: &str, version: u32) -> io::Result<bool> {
         self.run("check search entries", |st| {
             st.read(|st, connection| {
@@ -122,8 +108,6 @@ impl SessionStore {
         })
     }
 
-    /// Replace `id`'s searchable entries with those extracted under `version`
-    /// from the log `source` names.
     pub fn replace_search_entries<'a>(
         &self,
         id: &str,
@@ -136,8 +120,6 @@ impl SessionStore {
                 let thread = rows::ensure_thread(st, connection, id)?;
                 forget(st, connection, &thread)?;
                 for (ordinal, entry) in entries.into_iter().enumerate() {
-                    // `lower()` folds ASCII alone, so only text it would fold
-                    // differently from a query keeps its folded form.
                     let folded =
                         (entry.folded != entry.text.to_ascii_lowercase()).then_some(entry.folded);
                     st.execute(
@@ -173,8 +155,6 @@ impl SessionStore {
         })
     }
 
-    /// Visit `id`'s searchable entries whose folded text contains `folded`, in
-    /// order, while `each` asks for more.
     pub fn visit_search_matches(
         &self,
         id: &str,

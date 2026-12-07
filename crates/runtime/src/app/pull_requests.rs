@@ -23,8 +23,6 @@ pub(super) struct PullRequestRuntime {
     pub(super) stack_writes: HashSet<super::pull_request_stacks::StackKey>,
     pub(super) rebase_stops:
         HashMap<super::pull_request_stacks::StackKey, smol::channel::Sender<()>>,
-    /// Counts the review submissions that have landed, so a conversation read clears an
-    /// unanswered one only when it began after it.
     submissions: u64,
 }
 impl PullRequestRuntime {
@@ -367,9 +365,6 @@ impl AppState {
             });
         });
     }
-    /// Reads answer only for a pull request the thread shows, linked or a layer of a linked
-    /// stack, so a client reads nothing through a thread it can see that the thread does not
-    /// show.
     fn linked_pull_request(
         &self,
         session_id: &str,
@@ -442,8 +437,6 @@ impl AppState {
         self.request_pull_request_sync(key, cx);
         Ok(())
     }
-    /// A conversation read that began after every submission landed shows what the host made of
-    /// them, which is what an unanswered one waits for.
     fn read_after_submission(
         &mut self,
         session_id: &str,
@@ -484,9 +477,6 @@ impl AppState {
                 .map_err(read_error)
         })
     }
-    /// A write to the pull request. Whenever the host may have applied it, the sync reads the pull
-    /// request again. A review takes the account's draft and leaves it only once the host took it;
-    /// a revert's new pull request is linked to the thread.
     pub fn run_pull_request_action(
         &mut self,
         session_id: &str,
@@ -503,9 +493,6 @@ impl AppState {
         ) {
             return self.run_stack_action(session_id, key, action, cx);
         }
-        // A native stack merges a layer with the layers below it only through its own route, so
-        // nothing of one pull request's merge is sent for a layer, nor for a pull request whose
-        // stack is not known yet.
         if matches!(
             action,
             PullRequestAction::Merge { .. } | PullRequestAction::UpdateBranch { .. }
@@ -551,7 +538,6 @@ impl AppState {
                         ),
                         None => ("", String::new(), &[][..]),
                     };
-                // Comments are anchored at the draft's head, which is what the host must still be at.
                 let head = if comments.is_empty() { head } else { anchor };
                 let outcome = forge.submit_review(&writing, *verdict, head, &body, comments);
                 let sent = match &outcome {
@@ -650,8 +636,6 @@ impl AppState {
             .map(|meta| meta.pull_request_reviews)
             .unwrap_or_default()
     }
-    /// A new comment is taken only on lines the host would accept at the draft's head, and moving
-    /// the draft reads where each comment's lines are now; both read the diff first.
     pub fn edit_pull_request_review_draft(
         &mut self,
         session_id: &str,
@@ -874,7 +858,6 @@ impl AppState {
             self.save_pull_request_meta(meta, cx);
         }
     }
-    /// Requests a read of the thread's open links, as after an agent merged or closed one.
     fn refresh_open_pull_requests(&mut self, id: &str, cx: &mut HostCx) {
         if let Some(meta) = self.find_meta(id) {
             for link in meta.pull_requests.into_iter().filter(|link| {
@@ -961,8 +944,6 @@ impl AppState {
                 if !group.projects.contains(&meta.project_id) {
                     group.projects.push(meta.project_id.clone());
                 }
-                // Settled threads share updates without independently scheduling reads, except
-                // for a link never read, which nothing else would read after a restart.
                 if !meta.is_settled() || snapshot.is_none() {
                     group.observations.push((snapshot.clone(), stack));
                 }

@@ -92,8 +92,6 @@ impl AppState {
             .caps()
             .relayed_history
             .then(|| self.write_journal_dir(&meta.id));
-        // The thread switched accounts since its session last ran: that session
-        // is copied into this profile's home before the provider resumes it.
         let transfer = meta
             .session_transfer_from
             .as_deref()
@@ -231,8 +229,6 @@ impl AppState {
                                 let event_session = pump_session.clone();
                                 let event_commands = pump_commands.clone();
                                 pump_cx.enqueue(move |state, cx| {
-                                    // A provider detached to idle may still have events
-                                    // queued; they must not reach a restarted one.
                                     let current = state.resident(&event_session).is_some_and(
                                         |session| matches!(&session.runtime, Runtime::Live(live) if live.same_channel(&event_commands)),
                                     );
@@ -313,11 +309,6 @@ impl AppState {
                             return;
                         }
                         if matches_active || matches_parked {
-                            // The queue is deliberately KEPT in both cases: it
-                            // holds text the user typed but that was never
-                            // sent. It stays visible in the queue strip and
-                            // flushes on the next successful start; clearing it
-                            // would destroy their words along with the process.
                             if let Some(resident) = state.resident_mut(&session_id) {
                                 resident.runtime = Runtime::Idle;
                                 resident.delivery_in_flight = None;
@@ -404,8 +395,6 @@ impl AppState {
     }
 
     pub(super) fn meta_mut(&mut self, session_id: &str) -> Option<&mut SessionMeta> {
-        // Parked sessions keep receiving meta updates (resume cursor, updated_at)
-        // — losing the cursor while parked would break the next cold resume.
         self.resident_mut(session_id)
             .map(|session| &mut session.meta)
     }
@@ -448,9 +437,6 @@ impl AppState {
         });
     }
 
-    /// Close what this thread's provider leaves open before it goes away: the
-    /// persisted turn and requests, and its native subagent mirrors. Execution
-    /// children own independent providers and keep running.
     pub(super) fn retire_provider_work(&mut self, id: &str, cx: &mut HostCx) {
         let has_open_work = self.resident(id).is_some_and(|session| {
             !session.draft
@@ -495,7 +481,6 @@ impl AppState {
         self.release_stale_session_logs(cx);
     }
 
-    /// Shut down every provider process before the application exits.
     pub fn shutdown_all(&mut self, cx: &mut HostCx) {
         self.stop_storage_pass();
         self.stop_pull_request_workers();
@@ -519,9 +504,6 @@ impl AppState {
         self.rewind_previews.clear();
     }
 
-    /// Leave the active session without killing its provider or in-memory work.
-    /// Every "switch away" path goes through here; only destructive paths use
-    /// `shutdown_active` directly.
     pub(super) fn park_active(&mut self, target_id: &str, cx: &mut HostCx) {
         let Some(mut active) = self.residents.live.remove(target_id) else {
             return;
@@ -560,7 +542,6 @@ impl AppState {
     pub(super) fn mark_resident_idle(&mut self, session_id: &str, cx: &mut HostCx) {
         let rewind_pending = self.rewind_requests.contains_key(session_id);
         let native_subagents_running = self.has_running_native_subagents(session_id);
-        // A draft holding text exists nowhere but here, so it never idles out.
         let Some(session) = self.residents.resident_mut(session_id).filter(|session| {
             !rewind_pending
                 && !native_subagents_running
@@ -636,9 +617,6 @@ impl AppState {
         });
     }
 
-    /// The idle grace timer's expiry: act only if the resident is still in the
-    /// idle period the timer was started for. A parked resident is forgotten;
-    /// a viewed one keeps its timeline and only loses its provider process.
     pub(super) fn reap_idle_resident(
         &mut self,
         session_id: &str,
@@ -675,8 +653,6 @@ impl AppState {
     }
 
     pub(super) fn close_orchestrator_children(&mut self, parent_id: &str, cx: &mut HostCx) {
-        // Nested subagent mirrors hang under other mirrors, yet they belong to
-        // the one provider process that just closed.
         let descendants = descendant_session_ids(&self.sessions, parent_id);
         let child_ids: Vec<_> = self
             .sessions

@@ -1,10 +1,3 @@
-//! The Turso database file behind [`super::SessionStore`]: opening it, the
-//! single writer connection, reader connections, and the checkpoint that
-//! leaves the main file self-contained.
-//!
-//! Turso's API is async but drives its own I/O, so every call is run to
-//! completion with `block_on` on the calling (blocking) thread.
-
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -15,11 +8,6 @@ use std::sync::{
 use futures_lite::future::block_on;
 use turso::{Builder, Connection, Database, Row, Value};
 
-/// `PRAGMA user_version` of a completed store. A staged database keeps 0
-/// until its last write, so a file at the final name with 0 was never
-/// finished, and a larger value was written by a newer Tcode. A build that
-/// knows only [`V1_VERSION`] refuses this one, so it never shows a store
-/// whose threads are still moving out of the file it knew.
 pub(super) const SCHEMA_VERSION: i64 = 3;
 
 pub(super) const SCHEMA: &str = "
@@ -40,8 +28,6 @@ CREATE TABLE event_refs (key INTEGER PRIMARY KEY, hashes BLOB NOT NULL);
 CREATE TABLE codec_dicts (id INTEGER PRIMARY KEY, dict BLOB NOT NULL);
 ";
 
-/// The version and schema of the store before [`SCHEMA_VERSION`]: an
-/// older build's `tcode.db`, and what the JSONL migration still produces.
 pub(super) const V1_VERSION: i64 = 1;
 
 pub(super) const V1_SCHEMA: &str = "
@@ -55,8 +41,6 @@ CREATE TABLE events (
 );
 ";
 
-/// A failure after which the connection or database can no longer be
-/// trusted; the store stops serving every handle once it sees one.
 #[derive(Debug)]
 pub(super) struct Broken(pub(super) String);
 
@@ -77,18 +61,11 @@ pub(super) struct Db {
     cancelled: AtomicBool,
     pinned: Mutex<Vec<Weak<Mutex<Option<Connection>>>>>,
     database: Database,
-    /// Every write goes through this one connection, one transaction at a
-    /// time. Turso's `busy_timeout` spins the CPU, so a second writer is never
-    /// allowed to contend instead.
     writer: Mutex<Connection>,
-    /// Idle reader connections. Readers see the last committed snapshot and
-    /// never wait for the writer.
     readers: Mutex<Vec<Connection>>,
 }
 
 impl Db {
-    /// Open an existing database file, or create an empty one with `schema`
-    /// (only ever on a staging path).
     pub(super) fn open(path: &Path, schema: Option<&str>) -> io::Result<Self> {
         if schema.is_none() && !path.is_file() {
             return Err(io::Error::new(
@@ -161,9 +138,6 @@ impl Db {
             .map_err(|_| io::Error::other(Broken("the store writer panicked".into())))
     }
 
-    /// Run `body` in one IMMEDIATE transaction on the writer connection and
-    /// commit it. Any failure rolls back explicitly; a connection whose
-    /// rollback cannot be confirmed is reported [`Broken`] and never reused.
     pub(super) fn write<R>(
         &self,
         body: impl FnOnce(&Self, &Connection) -> io::Result<R>,
@@ -227,8 +201,6 @@ impl Db {
         result
     }
 
-    /// Execute one statement to completion; its statement is finished before
-    /// this returns, so the next statement never meets an active one.
     pub(super) fn execute(
         &self,
         connection: &Connection,
@@ -236,16 +208,12 @@ impl Db {
         params: impl turso::IntoParams,
     ) -> io::Result<u64> {
         block_on(async {
-            // Cached: migration and batches run the same few statements for
-            // every line.
             let mut statement = connection.prepare_cached(sql).await?;
             statement.execute(params).await
         })
         .map_err(|error| sql_error(&self.path, sql, error))
     }
 
-    /// Run a query and hand every row to `each`, draining the statement so it
-    /// is finished before this returns.
     pub(super) fn query(
         &self,
         connection: &Connection,
@@ -256,8 +224,6 @@ impl Db {
         self.query_while(connection, sql, params, |row| each(row).map(|()| true))
     }
 
-    /// Stop a read when its consumer has enough rows. Reset even on an early
-    /// stop so a pooled connection never keeps the statement's read snapshot.
     pub(super) fn query_while(
         &self,
         connection: &Connection,
@@ -317,9 +283,6 @@ impl Db {
             .unwrap_or(0))
     }
 
-    /// Copy every committed frame into the main file and truncate the WAL,
-    /// failing when Turso reports the checkpoint incomplete: after this the
-    /// main file alone is the database.
     pub(super) fn checkpoint(&self) -> io::Result<()> {
         let writer = self.writer()?;
         let mut busy = None;

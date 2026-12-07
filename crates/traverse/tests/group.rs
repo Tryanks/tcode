@@ -29,8 +29,6 @@ impl Drop for TestDir {
     }
 }
 
-/// A machine whose application side is never asked anything: these tests
-/// only open connections.
 struct Machine {
     host: TraverseHost,
     _channels: (
@@ -60,8 +58,6 @@ fn machine(dir: &TestDir, name: &str) -> Machine {
     }
 }
 
-/// A device that finds machines only at the addresses it saved, as a phone
-/// off any service does once nothing else answers.
 fn device(dir: &TestDir, name: &str) -> DeviceIdentity {
     let device = DeviceIdentity::load_or_create(&dir.0).unwrap();
     device.set_details(name.into(), None);
@@ -108,14 +104,10 @@ fn saved(device: &DeviceIdentity, machine: &Machine) -> PairedHost {
         .unwrap_or_else(|| panic!("{id} is not saved"))
 }
 
-/// The next message on `channel`, or `None` once it has closed. A message
-/// that never comes is ended by the test runner.
 fn next<T>(channel: &async_channel::Receiver<T>) -> Option<T> {
     channel.recv_blocking().ok()
 }
 
-/// Waits until `check` holds on `machine`, which says so through its hosting
-/// state as it changes.
 fn eventually(machine: &Machine, what: &str, check: impl Fn() -> bool) {
     let changes = machine.host.hosting_events();
     while !check() {
@@ -146,14 +138,6 @@ fn up(state: &ConnectionState) -> bool {
     )
 }
 
-/// #935's scenario: the headless machine starts a group with the device
-/// already paired to it, the desktop joins with the headless machine's
-/// invitation and brings its window, a phone pairs with the desktop's
-/// invitation and reaches the headless machine too; once the headless
-/// machine has left, the phone still reaches the desktop, and a new phone
-/// pairs with the desktop alone. An invitation outstanding when the group
-/// is created gives way to one that names the group, which the desktop joins
-/// with; the earlier secret no longer admits anyone.
 #[test]
 fn a_device_paired_with_one_member_reaches_every_member_and_outlives_the_first() {
     let headless_dir = TestDir::new("headless");

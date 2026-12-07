@@ -69,7 +69,6 @@ impl Host {
         }
     }
 
-    /// The settings edits the client sent, in order.
     fn sent_patches(&self) -> Vec<(String, ProfileSettingsPatch)> {
         std::iter::from_fn(|| self.outgoing.try_recv().ok())
             .filter_map(|line| match decode_client_line(&line).ok()?.payload {
@@ -117,8 +116,6 @@ fn ready(email: Option<&str>, label: Option<&str>) -> ProviderSnapshot {
     }
 }
 
-/// Claude Code with a second account, pi, Codex and an ACP agent, every
-/// harness described by the host and every profile probed ready.
 fn settings_and_status() -> (Settings, ProvidersStatus) {
     let mut settings = Settings::default();
     settings.profiles.insert(
@@ -182,11 +179,6 @@ fn settings_and_status() -> (Settings, ProvidersStatus) {
     (settings, status)
 }
 
-/// Which sections a harness's settings have comes from what the host says
-/// the harness is: accounts listed where they can be added, one account's
-/// sign-in and models on the overview otherwise, a switch where the
-/// harness declares one, and an ACP agent with neither accounts nor
-/// models.
 #[gpui::test]
 fn sections_follow_the_harness_description(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -261,8 +253,6 @@ fn sections_follow_the_harness_description(cx: &mut TestAppContext) {
     }
 }
 
-/// Secrets the host could not read are not shown as none saved: the
-/// variables say why.
 #[gpui::test]
 fn unreadable_secrets_are_said_beside_the_variables(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -273,9 +263,6 @@ fn unreadable_secrets_are_said_beside_the_variables(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("harness-secrets-unreadable").is_some());
 }
 
-/// The dialog lists what the host read from the harness's own files and
-/// offers nothing to change there; the default permission it does offer
-/// goes to the host as the harness's patch.
 #[gpui::test]
 fn a_harness_shows_its_own_mcp_servers_and_saves_its_default_permission(cx: &mut TestAppContext) {
     use tcode_protocol::{ClientPayload, Command, Query, QueryResponse, decode_client_line};
@@ -343,9 +330,6 @@ fn a_harness_shows_its_own_mcp_servers_and_saves_its_default_permission(cx: &mut
     assert!(saved, "the choice reaches the host");
 }
 
-/// What is wrong with a harness is said at the top of its settings: off,
-/// failing to run, older than Tcode supports, out of date; and a harness
-/// whose CLI is missing shows only how to install it.
 #[gpui::test]
 fn states_show_as_banners_and_a_missing_cli_as_its_install(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();

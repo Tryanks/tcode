@@ -10,7 +10,6 @@ use gpui_base::slider::{SliderEvent, SliderState};
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
@@ -20,13 +19,8 @@ struct ModelRow {
     model: Option<String>,
     name: String,
     provider: ProviderKind,
-    /// Which provider profile this row belongs to (`None` = the built-in profile
-    /// for `provider`). Lets a native provider expose several profiles — e.g.
-    /// official Claude and a third-party endpoint — in one rail.
     profile_id: Option<String>,
     acp_agent_id: Option<String>,
-    /// Whether the model, or the collaboration, is starred; `None` for a row Favorites
-    /// cannot hold.
     favorite: Option<bool>,
     collaboration: Option<(String, String)>,
 }
@@ -44,7 +38,6 @@ struct SelectedModel {
 struct ModelMarks {
     running: Option<SelectedModel>,
     pending: Option<SelectedModel>,
-    /// Why the model checked may not be the one in effect.
     note: Option<gpui::SharedString>,
 }
 
@@ -99,8 +92,6 @@ impl Composer {
         thread_rail(provider, agent_id, profile_id)
     }
 
-    /// The model-picker button + popover (anchored above, ~360px), with the
-    /// model's name; none before the thread has a model.
     pub(in super::super) fn render_model_picker(
         &self,
         cx: &mut Context<Self>,
@@ -113,10 +104,6 @@ impl Composer {
         let acp_agent_id = active_model.acp_agent_id;
         let active_profile = active_model.profile_id;
         let catalog = store.thread_models(provider, acp_agent_id.as_deref());
-        // The picker honors the provider card's Models section: hidden models
-        // are gone, custom slugs are present, and the persisted order (plus
-        // favorites-first) decides the sequence. When a third-party profile is
-        // active, resolve against *its* card so its custom models are named.
         let resolved = store.picker_models_for_profile(
             active_profile
                 .as_deref()
@@ -150,10 +137,6 @@ impl Composer {
         .into();
         let collaboration_id = active_collaboration.map(|collaboration| collaboration.id.clone());
 
-        // Build the filtered row list for the current frame. Favorites open
-        // first when any exist. The favorites sweep covers every
-        // enabled profile — built-ins *and* third-party (e.g. a Kimi endpoint)
-        // — and every enabled ACP agent in rail order.
         let query = self.model_search.read(cx).value().to_lowercase();
         let fav_profiles: Vec<(String, ProviderKind)> = {
             let profiles = store.enabled_profiles();
@@ -205,12 +188,9 @@ impl Composer {
             .filter(|r| query.is_empty() || r.name.to_lowercase().contains(&query))
             .cloned()
             .collect();
-        // Only the built-in profiles have a probed catalog that can still be
-        // loading; a third-party profile shows its own slugs immediately.
         let builtin_rail = matches!(&rail, PickerRail::Profile(id) if tcode_core::settings::Settings::is_builtin_profile_id(id));
         let loading =
             store.models_loading(provider) && builtin_rail && rows.is_empty() && query.is_empty();
-        // A catalog that could not be listed says why rather than that it is empty.
         let unlisted = (builtin_rail && all_rows.is_empty())
             .then(|| store.models_error(provider))
             .flatten()
@@ -320,11 +300,6 @@ impl Composer {
                     ),
             );
 
-        // A desktop window types into the search the moment the picker opens.
-        // A phone lists models to tap: focusing the search there would raise
-        // the software keyboard over the sheet, so the popover keeps its own
-        // focus (Escape and Back still close it) and a tap on the search
-        // field asks for the keyboard.
         let search_focus = (!crate::window_seam::is_mobile(cx))
             .then(|| self.model_search.read(cx).focus_handle(cx));
         let picker =
@@ -596,8 +571,6 @@ impl Composer {
             .into_any_element()
     }
 
-    /// The "+": a menu of the platform's pickers on a client that has them,
-    /// and otherwise, on a desktop, the system's file picker.
     pub(in super::super) fn render_attach_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let composer = cx.entity();
         let compact = self.compact;
@@ -681,8 +654,6 @@ impl Composer {
             .into_any_element()
     }
 
-    /// Whether a folded row has anything to keep behind its "⋯": the model's
-    /// traits, or the permission or what the provider says in its place.
     pub(in super::super) fn has_overflow_controls(&self, cx: &App) -> bool {
         let composer = self.composer_state(cx);
         !traits_spec(&composer).options.is_empty()
@@ -693,9 +664,6 @@ impl Composer {
                 .is_some()
     }
 
-    /// The "⋯" a folded row has in place of its traits chip and permission
-    /// picker: one popover holding both panes, so what the row has no room
-    /// for can still be changed.
     pub(in super::super) fn render_overflow_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let trigger = crate::material::toolbar_icon_button(
             "overflow-controls",
@@ -819,10 +787,6 @@ fn rail_rows(
                     })
             }))
             .collect(),
-        // Each profile is its own rail and lists only its own models: the
-        // built-in profiles and other accounts show the official catalog; a
-        // third-party profile (e.g. Klaude Kode → Kimi) shows only the models
-        // added to its card.
         PickerRail::Profile(id) => match store.provider_profile_kind(id) {
             Some(kind) => {
                 let is_builtin = tcode_core::settings::Settings::is_builtin_profile_id(id);
@@ -842,8 +806,6 @@ fn rail_rows(
             }
             None => Vec::new(),
         },
-        // The agent's own models; until it lists any, the agent itself,
-        // which runs on whichever model it starts with.
         PickerRail::Acp(id) => {
             let models = store.picker_models_for_acp(id);
             if models.is_empty() {
@@ -878,9 +840,6 @@ fn rail_rows(
     }
 }
 
-/// The model's descriptors the traits pane lists, as its spec. The
-/// permission has a picker of its own and the context window is the context
-/// meter's, so neither is among them.
 fn traits_spec(composer: &crate::store::ComposerState) -> ModelSpec {
     let options = composer
         .active_option_descriptors
@@ -925,8 +884,6 @@ fn effort_descriptor(descriptors: &[OptionDescriptor]) -> Option<&OptionDescript
 #[allow(clippy::too_many_arguments)]
 fn render_model_pane(
     rows: Rc<[ModelRow]>,
-    // The rail's rows before the search filtered them, which a row the
-    // search takes away is drawn from as it folds.
     all_rows: Rc<[ModelRow]>,
     selected: &ModelMarks,
     rail: PickerRail,
@@ -934,7 +891,6 @@ fn render_model_pane(
     acp_agents: &[(String, String)],
     pending_restart: bool,
     loading: bool,
-    // Why the rail's catalog could not be listed, when it has none.
     unlisted: Option<String>,
     store_entity: &Entity<WorkspaceStore>,
     model_search: &Entity<InputState>,
@@ -1020,7 +976,6 @@ fn render_model_pane(
     }
     let show_source = rail == PickerRail::Favorites;
     let lists_collaborations = rail == PickerRail::Collaborations;
-    // A window on the whole host writes collaborations; a space's member only runs them.
     let writes_collaborations = lists_collaborations && store_entity.read(cx).may_operate();
     let rail = div()
         .id("model-provider-rail")
@@ -1273,7 +1228,6 @@ fn render_compact_model_footer(
     let states = OptionStates::of(&composer_state);
     let effort = match effort_descriptor(&composer_state.active_option_descriptors) {
         Some(OptionDescriptor::Select { id, options, .. }) => {
-            // Use the localized shared label instead of provider-specific copy.
             let mut label = crate::tr!("composer.effort").into_owned();
             if states.pending(id).is_some() {
                 label = format!("{label} · {}", crate::tr!("permission.pending"));
@@ -1396,8 +1350,6 @@ fn render_compact_model_footer(
         .into_any_element()
 }
 
-/// `show_source` names each row's profile under it: only Favorites spans
-/// profiles, so every other rail's rows are its own profile's.
 #[allow(clippy::too_many_arguments)]
 fn render_model_row(
     row: &ModelRow,
@@ -1419,7 +1371,6 @@ fn render_model_row(
     let fav_profile_id = row.profile_id.clone();
     let fav_acp_agent_id = row.acp_agent_id.clone();
     let fav_collaboration = row.collaboration_id().map(str::to_owned);
-    // A window on the whole host writes collaborations; a space's member only runs them.
     let edited = fav_collaboration
         .clone()
         .filter(|_| store_entity.read(cx).may_operate());
@@ -1609,7 +1560,6 @@ struct PermissionControl {
     rows: Vec<PermissionRow>,
     current: Option<serde_json::Value>,
     requested: Option<serde_json::Value>,
-    /// Why the value checked may not be the one in effect.
     note: Option<gpui::SharedString>,
     apply: agent::ApplyTiming,
 }
@@ -1697,8 +1647,6 @@ impl PermissionControl {
             .map(|row| row.label.clone())
     }
 
-    /// What the composer shows: the pending choice while one is in flight,
-    /// otherwise the provider's confirmed value.
     fn shown_label(&self) -> String {
         self.row_label(self.requested.as_ref().or(self.current.as_ref()))
             .unwrap_or_else(|| self.label.clone())
@@ -1874,11 +1822,6 @@ fn render_permission_pane(
     pane.into_any_element()
 }
 
-/// The traits pane's effort control, in Codex's model-picker style: the
-/// resolved level centered over a stepped slider of the active model's
-/// `reasoningEffort` levels. Each step applies as it is reached and leaves the
-/// pane open. `None` when the model describes fewer than two levels, or
-/// neither a selection nor a default names the level it runs at.
 fn render_effort_slider(
     store_entity: &Entity<WorkspaceStore>,
     session_id: Option<String>,
@@ -2038,8 +1981,6 @@ fn render_traits_pane(
 ) -> AnyElement {
     let primary = cx.theme().primary;
     let default_suffix = crate::tr!("composer.option_default").into_owned();
-    // A section's note that its value is only what was sent, and a row's
-    // mark that its value is chosen and not yet in effect.
     let section_note = |id: &str, cx: &mut Context<PopoverState>| {
         states.unconfirmed_note(id).map(|note| {
             div()
@@ -2074,9 +2015,6 @@ fn render_traits_pane(
 
     let mut pane = v_flex().w_full().p_1().gap_0p5();
 
-    // The bolt in the corner owns fast mode: a speed boolean's rows are
-    // dropped and a speed select keeps only its choices that are not fast
-    // (hidden entirely when one is all that is left).
     let fast = FastMode::of(spec);
     for descriptor in &spec.options {
         let fast_owned = fast.as_ref().is_some_and(|fast| {
@@ -2276,7 +2214,6 @@ fn render_traits_pane(
         .into_any_element()
 }
 
-// Wheel input over the bolt must still reach the options list beneath it.
 fn render_fast_mode_bolt(
     fast: Option<&FastMode>,
     selections: &[agent::OptionSelection],
@@ -2299,7 +2236,6 @@ fn render_fast_mode_bolt(
         .right_1()
         .block_mouse_except_scroll();
     let Some(fast) = fast else {
-        // Inert: disabled, with the tooltip explaining why.
         let tooltip = crate::tr!("composer.fast_mode_unsupported");
         return wrapper
             .child(
@@ -2359,8 +2295,6 @@ fn render_overflow_pane(
             cx,
         )
     });
-    // Under the traits the permission's rows need their name, which the
-    // chip they open from carries elsewhere.
     let permission = match PermissionControl::from_composer(&composer) {
         Some(control) => v_flex()
             .w_full()
@@ -2533,8 +2467,6 @@ fn render_context_meter_pane(
             .child(crate::tr!(freshness)),
     );
 
-    // "Total processed" — the session-cumulative token count, when the provider
-    // reports it (a native running total or timeline accumulation).
     if let Some(shown) = crate::motion::shown(
         glide("total"),
         usage.and_then(|u| u.total_processed_tokens),
@@ -2566,8 +2498,6 @@ fn render_context_meter_pane(
         )));
     }
 
-    // Show only the rate-limit windows reported by the provider; the
-    // section folds in once they are known, and away if they go.
     if let Some(shown) = crate::motion::shown(
         glide("account"),
         account_usage.filter(|a| a.error.is_some() || !a.windows.is_empty()),
@@ -2578,8 +2508,6 @@ fn render_context_meter_pane(
         let account = shown.value.clone();
         let mut section = v_flex().w_full().gap_2();
         section = section.child(crate::material::faded_hairline(cx));
-        // 256px only affords one trailing fact: the plan when the provider
-        // named it, otherwise how fresh the numbers are.
         let trailing = account
             .plan
             .as_deref()
@@ -2598,8 +2526,6 @@ fn render_context_meter_pane(
                 .child(crate::widgets::fade_text(crate::tr!("usage.title")))
                 .child(crate::widgets::fade_text(trailing)),
         );
-        // The raw provider error is Settings-only; at 256px this pane just
-        // says the latest number is missing, above whatever was last fetched.
         if let Some(unavailable) = crate::motion::shown(
             glide("unavailable"),
             account.error.is_some().then_some(()),
@@ -2680,8 +2606,6 @@ fn render_context_meter_pane(
     pane.into_any_element()
 }
 
-/// A note under a pane (a restart notice) that folds in while `present` and
-/// away after.
 fn folding_note(
     id: impl Into<gpui::ElementId>,
     present: bool,
@@ -2710,8 +2634,6 @@ fn model_row_key(row: &ModelRow) -> u64 {
     hasher.finish()
 }
 
-/// A suffix beside a label (a "pending" note) that widens in while
-/// `present` and narrows away after, with the `gap` before it.
 fn folding_suffix(
     id: impl Into<gpui::ElementId>,
     present: bool,

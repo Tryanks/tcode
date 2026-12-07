@@ -132,8 +132,6 @@ impl SpaceHost {
         self.member_under(device, 1, tcode_protocol::SpacePolicy::unrestricted())
     }
 
-    /// A member of space A as the machine shows them after `revision`
-    /// changes to the space, under `policy`.
     fn member_under(&self, device: &str, revision: u64, policy: SpacePolicy) -> Principal {
         Principal::Space {
             policy_revision: revision,
@@ -271,8 +269,6 @@ impl SpaceHost {
         let reopened = SessionStore::open_at(root.clone()).unwrap();
         let records = reopened.read_events("a").unwrap();
         reopened.close().unwrap();
-        // Windows may still hold a terminal's cwd under the root for a moment
-        // after shutdown; a leftover temp dir is not a test failure.
         let _ = std::fs::remove_dir_all(root);
         records
     }
@@ -501,7 +497,6 @@ fn space_refuses_foreign_sessions_paths_terminals_and_host_subscriptions() {
             client_id: "member-device".into(),
             take_over: true,
         },
-        // A space moves its threads only between its own projects.
         Command::MoveSession {
             session_id: "a".into(),
             project_id: host.b.id.clone(),
@@ -984,8 +979,6 @@ fn space_policy_refuses_what_it_withholds() {
             host.command(member.clone(), title);
         }
     }
-    // The machine's own user is not bound by it, and a member then cannot
-    // send on what the thread was switched to.
     host.command(Principal::Full, permission("full_access"));
     refused_by_policy(host.request(
         member,
@@ -1026,8 +1019,6 @@ fn a_queued_message_waits_for_its_space_to_allow_the_thread() {
     host.command(host.member_under("one", 1, open.clone()), send("first"));
     assert_eq!(host.start_next_turn("first"), "first");
     host.command(host.member_under("two", 1, open.clone()), send("queued"));
-    // The owner narrows the space: the thread's default permission mode,
-    // which asks a person, is no longer one its members may run.
     host.query(host.member_under("three", 2, reviewed.clone()), Query::Ping);
     host.provider
         .events
@@ -1143,8 +1134,6 @@ fn a_reviewed_only_space_declines_what_its_members_turns_ask() {
     ] {
         host.provider.events.send_blocking(event).unwrap();
     }
-    // Commands reach the provider in order: the first answer is the
-    // command's, so the plan's was never sent.
     let answer = crate::app::next_command_blocking(&host.provider.commands).unwrap();
     assert!(
         matches!(&answer, SessionCommand::RespondApproval { request_id, decision: agent::ApprovalDecision::Option(option) }
@@ -1154,8 +1143,6 @@ fn a_reviewed_only_space_declines_what_its_members_turns_ask() {
     host.finish();
 }
 
-/// A member's new thread starts on an agent and permission mode their space
-/// allows, not on the machine's defaults, so their first message goes.
 #[test]
 fn a_members_draft_starts_on_what_the_space_allows() {
     let mut host = SpaceHost::new();

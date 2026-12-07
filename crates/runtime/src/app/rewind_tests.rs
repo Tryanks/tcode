@@ -12,7 +12,6 @@ use tcode_protocol::{
 use super::*;
 use crate::app::test_support::*;
 
-/// Sends one command and runs the host until it answers.
 fn acked(
     state: &TestEntity,
     cx: &mut TestAppContext,
@@ -114,9 +113,6 @@ fn divider_count(state: &AppState) -> usize {
         .count()
 }
 
-/// A rewind on a thread whose provider is not running starts it, and once
-/// the harness answers, the restored prompt goes to the client that asked
-/// and the provider is let go after the idle grace like after any turn.
 #[test]
 fn a_cold_rewind_answers_the_client_that_asked_and_lets_the_provider_go() {
     let cx = &mut TestAppContext::default();
@@ -431,7 +427,6 @@ fn a_rewind_during_a_running_turn_keeps_the_queued_message_waiting() {
         Ok(SessionCommand::Rewind { checkpoint_id, .. }) if checkpoint_id == "checkpoint-2"
     ));
 
-    // Claude stops the turn, then rewinds.
     state.update(cx, |state, cx| {
         state.on_event(
             "rewound-thread",
@@ -476,10 +471,6 @@ fn a_rewind_during_a_running_turn_keeps_the_queued_message_waiting() {
     );
 }
 
-/// A Harness that answers a conversation rewind without the prompt (Codex's
-/// `thread/revert`) still gives the asking client its prompt back: the one
-/// Tcode stored for the turn, as Codex's own client refills from its
-/// transcript.
 #[test]
 fn a_rewind_answered_without_the_prompt_refills_the_one_tcode_stored() {
     let cx = &mut TestAppContext::default();
@@ -542,10 +533,6 @@ fn a_rewind_answered_without_the_prompt_refills_the_one_tcode_stored() {
     assert_eq!(prefills, [("phone".into(), "the second prompt".into())]);
 }
 
-/// A client folds only the window of the log it was sent. When that window
-/// began after a rewind's target but before the rewind, the client's fold
-/// could not find where to cut and showed the removed turns as the
-/// conversation, with turn numbers that no longer matched the host's.
 #[test]
 fn a_history_window_never_begins_inside_turns_a_rewind_took_out() {
     let cx = &mut TestAppContext::default();
@@ -607,9 +594,6 @@ fn a_history_window_never_begins_inside_turns_a_rewind_took_out() {
         }
         state.record_event("rewound-thread", &rewind, cx);
     });
-    // The host holds the thread's log once it is read off the host; a
-    // subscription made before then is answered with the log as it was read,
-    // and the records after it follow the window.
     cx.run_until(|state| state.event_records.contains_key("rewound-thread"));
     cx.drain_outgoing();
     state.deliver(

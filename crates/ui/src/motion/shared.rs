@@ -1,21 +1,3 @@
-//! An element that moves from one place in a view to another — another row
-//! of a list, another container — travelling between them.
-//!
-//! gpui-base has no shared-element transition, and gpui draws an element
-//! built under another parent as a new element in its new place at once,
-//! clipped by its new parent. [`SharedMoves`] is the view's record of where
-//! each shared element was last drawn, and in which site; the frame an
-//! element is drawn in another site than the one it was drawn in on the
-//! last frame, it travels there from where it was ([`Shared`]). While it
-//! travels it is drawn on top of the view, clipped only to the view's
-//! scope ([`SharedMoves::begin_frame`]), so it can cross rows that clip
-//! their own content as they fold; its layout is in its new place all the
-//! while, so nothing around it waits for it.
-//!
-//! An element whose old place was not drawn on the last frame (a list row
-//! scrolled out of its rendered window) has nowhere to travel from, and is
-//! simply drawn in its new place.
-
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 #[cfg(not(target_family = "wasm"))]
@@ -145,8 +127,6 @@ impl SharedMoves {
         })
     }
 
-    /// Whether element `key`, last drawn in `site`, is now drawn elsewhere:
-    /// what stays behind in `site` while it folds away is only its place.
     pub(crate) fn departed(&self, key: &SharedString, site: &SharedString) -> bool {
         let moves = self.moves();
         moves

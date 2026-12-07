@@ -26,9 +26,6 @@ const MIN_PICTURE: f32 = 80.;
 
 const ASPECT: f32 = 10. / 16.;
 
-/// The box a preview is decoded for: the picture's at the widest rail, so
-/// resizing the window only scales the picture rather than reading it
-/// again at each width.
 const PREVIEW_WIDTH: f32 = CHAT_RAIL_WIDEST - 2. * CARD_INSET;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -65,10 +62,6 @@ pub(in crate::chat) struct Screenshots {
 }
 
 impl Screenshots {
-    /// Lists the screenshots in `entries` again. The timeline holds only the
-    /// history window the reader has paged in, so a screenshot from a turn
-    /// above it is not listed until a page brings it in; one the reader
-    /// stepped to that leaves the window gives way to the latest.
     pub(in crate::chat) fn sync(&mut self, entries: &[Arc<TimelineEntry>]) {
         self.shots.clear();
         for entry in entries {
@@ -128,8 +121,6 @@ fn scaled(rail: &RailView) -> Rc<Cell<Option<f32>>> {
     rail.motion.keep("rail-screen-scaled")
 }
 
-/// The picture, which scales down in a rail too short for every card
-/// before the card scrolls.
 pub(super) fn scale(rail: &RailView) -> super::stack::Scale {
     let full = (f32::from(rail.layout.body.width()) - 2. * CARD_INSET) * ASPECT;
     super::stack::Scale {
@@ -149,8 +140,6 @@ pub(super) fn body(
     let total = screen.shots.len();
     let session_id = rail.session_id.clone()?;
     let full = f32::from(rail.layout.body.width()) - 2. * CARD_INSET;
-    // In a rail too short for every card the picture scales down, its
-    // width following its height, before the card scrolls.
     let height = scaled(rail).get().unwrap_or(full * ASPECT);
     let width = height / ASPECT;
     let host = rail.workspace_store.read(cx).image_host();
@@ -165,9 +154,6 @@ pub(super) fn body(
         )
     };
     let target = &screen.shots[position];
-    // The screenshot shown gives way to another only once that one has
-    // decoded, so a new one cross-fades in over the last rather than over
-    // an empty box. With none shown yet, the first fades in over the box.
     let shown: Rc<RefCell<Option<Shot>>> = rail.motion.keep("rail-screen-shown");
     let ready = crate::motion::image_load(&preview(target), window, cx).settled();
     let current = {

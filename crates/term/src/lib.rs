@@ -103,14 +103,10 @@ const DEFAULT_CELL_HEIGHT_PX: u32 = 17;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TermEvent {
-    /// The terminal grid or cursor changed.
     Wakeup,
     Bell,
     Exited,
-    ClipboardStore {
-        kind: ClipboardType,
-        text: String,
-    },
+    ClipboardStore { kind: ClipboardType, text: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,7 +130,6 @@ pub struct TermSnapshot {
     pub exited: bool,
     pub exit_code: Option<i32>,
     pub history_size: usize,
-    /// Lines evicted from rio's scrollback ring before the retained history.
     pub lines_evicted: u64,
     pub mode: Mode,
     pub keyboard_mode: KeyboardModes,
@@ -315,8 +310,6 @@ impl Terminal {
         self.pty.activity_mark()
     }
 
-    /// Inspect the process tree now; blocking. `Some(true)` only when the
-    /// shell itself is in the foreground and has no child process.
     pub fn idle_shell(&self) -> Option<bool> {
         self.pty.idle_shell()
     }

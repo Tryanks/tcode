@@ -1,22 +1,3 @@
-//! A whole surface changing to another scene: a route of the window.
-//!
-//! [`super::CrossFade`] fades both of its layers, which suits a region whose
-//! states share nothing; a window's scenes share most of what they draw —
-//! the canvas, a sidebar both routes keep — and two layers each at half
-//! opacity show what they share at three quarters, a visible dip. Here the
-//! scene left stays at full opacity beneath the one arriving, which rises
-//! over it, so what the two share holds still and only what differs
-//! dissolves. That holds only where the scene arriving covers the one it
-//! leaves: over a translucent canvas, a column one scene draws where the
-//! other draws a different one shows through it at full strength, so the
-//! owner fades such a part out beneath the scene rising over it
-//! ([`SceneFrame::unshared`]). gpui-base has no such transition, and GPUI
-//! cannot draw a scene into a texture to fade a snapshot of it, so both
-//! scenes are drawn while the new one rises.
-//!
-//! What a surface shows changing to another of its kind (a pane showing
-//! another thread) is a new scene too, which [`Epoch`] names.
-
 use std::{
     cell::{Cell, RefCell},
     hash::{DefaultHasher, Hash, Hasher as _},
@@ -135,8 +116,6 @@ impl<K: Clone + Eq + Hash> SceneFrame<K> {
         self.layers.iter().map(|(key, _)| key)
     }
 
-    /// The surface holding the `scenes`, each filling it, in the order
-    /// [`Self::scenes`] gave them. Only the current one takes input.
     pub(crate) fn render(self, scenes: impl IntoIterator<Item = AnyElement>) -> Stateful<Div> {
         let id = self.id;
         div().id(id.clone()).relative().size_full().children(
@@ -210,8 +189,6 @@ impl InScene {
             .is_some_and(|(epoch, seen)| seen.replace(epoch.count()) != epoch.count())
     }
 
-    /// Whether what the store keeps is this scene's, for a reader that
-    /// cannot forget it.
     pub(crate) fn current(&self) -> bool {
         self.0
             .as_ref()

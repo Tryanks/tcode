@@ -1,5 +1,3 @@
-//! Admission is bounded before crossing the transport task boundary. A line
-//! remains charged while a disconnected adapter holds it for retry.
 use crate::recovery::Wake;
 use async_channel::{Receiver, Sender};
 use std::{
@@ -8,7 +6,6 @@ use std::{
 };
 
 pub const MAX_LINES: usize = 256;
-/// The queue must admit one line of the protocol's maximum size on its own.
 pub const MAX_BYTES: usize = tcode_protocol::MAX_LINE_BYTES;
 
 #[derive(Default)]
@@ -18,7 +15,6 @@ struct Queue {
     count: usize,
     bytes: usize,
     refused: bool,
-    /// Told once the adapter takes a line after a refusal.
     space: Option<Sender<()>>,
 }
 
@@ -122,8 +118,6 @@ impl Outgoing {
         }
         let mut queue = queue.lock().unwrap();
         if let Some(key) = subscription_key(&line) {
-            // Recovery queues Scope before the other baselines. Coalescing must
-            // keep the latest requests in admission order, even under backpressure.
             queue.subscriptions.retain(|(topic, _)| topic != &key);
             queue.subscriptions.push_back((key, line));
         } else {
@@ -165,8 +159,6 @@ impl Outgoing {
         }
     }
 
-    /// Signal `space` when the adapter takes a line after one was refused.
-    /// A plain channel has no adapter queue to watch and never signals.
     pub fn on_space(&self, space: Sender<()>) {
         if let Some(queue) = &self.queue {
             queue.lock().unwrap().space = Some(space);

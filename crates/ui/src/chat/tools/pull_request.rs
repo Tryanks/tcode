@@ -7,7 +7,6 @@ use super::Call;
 
 pub(in crate::chat) struct Linked {
     pub(in crate::chat) key: PullRequestKey,
-    /// The thread had it linked before the call.
     pub(in crate::chat) already: bool,
 }
 
@@ -55,8 +54,6 @@ struct SelfLink<'a> {
     linked: Linked,
 }
 
-/// Only a call that names `self` is known here to link its own thread: one
-/// that names a thread by its id may name another, and stays a tool row.
 fn self_link<'a>(call: &Call<'a>) -> Option<SelfLink<'a>> {
     if !call.served(&[McpRegistration::SERVER_NAME_CONTROL], &["pull_request"]) {
         return None;

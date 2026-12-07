@@ -24,7 +24,6 @@ use latex_rust::{MathBox, MathFont, MathStyle, layout, parse};
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// A laid-out formula, or why latex-rust could not parse or lay it out.
 type Formula = Result<Arc<MathBox>, SharedString>;
 
 type FormulaCache = RecentCache<(String, bool), Formula>;
@@ -139,12 +138,6 @@ pub(super) fn block(
         )
         .motion(&buttons)
     };
-    // Revealed on hover like the message actions, and pinned where there is
-    // no hover or while the source shows. Faded rather than hidden: over its
-    // own mouse-blocking hitbox the block no longer counts as hovered, so the
-    // actions are a part of the block's hover. Pinned beside a rendered
-    // formula on a narrow screen, so it never covers the formula's end; the
-    // pin fades and the actions glide there as the window turns compact.
     let beside = compact && tree.is_some() && !show_source;
     let pinned = actions_pinned(view, path, compact, window, cx);
     let reflow = view
@@ -199,8 +192,6 @@ pub(super) fn block(
         .items_start()
         .child(shown)
         .child(reflow.part("actions", actions));
-    // Shown as its source or as the formula, the block's height glides
-    // between the two, and the blocks after it follow.
     let body = crate::motion::SizeGlide::new(&view.read(cx).glide(path), reflow.render(body))
         .on_change(show_source as u64);
     let block = div()

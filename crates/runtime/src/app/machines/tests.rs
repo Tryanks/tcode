@@ -435,8 +435,6 @@ fn a_thread_started_on_another_machine_is_a_root_thread_there_once_per_request()
     );
 }
 
-/// A report made while the lead's machine is out of reach reaches the lead once that
-/// machine is back, and the subagent's machine keeps it until the lead's harness took it.
 #[test]
 fn a_report_made_while_the_lead_s_machine_is_unreachable_reaches_the_lead_when_it_returns() {
     let mut pair = pair("report");
@@ -516,8 +514,6 @@ fn a_machine_is_refused_what_lies_outside_what_machines_may_ask() {
         );
     }
 
-    // Of the laptop's threads the lead reaches only the one its machine started there:
-    // another is answered as no thread at all.
     let child = start_subagent(&pair, "build-1").unwrap()["thread_id"]
         .as_str()
         .unwrap()
@@ -581,8 +577,6 @@ fn a_machine_is_refused_what_lies_outside_what_machines_may_ask() {
     );
 }
 
-/// Cancelling one's subagent on a machine that cannot be reached is kept, and reaches it
-/// when the machine is back.
 #[test]
 fn a_cancel_issued_while_the_machine_is_unreachable_reaches_it_when_it_returns() {
     let mut pair = pair("cancel");

@@ -14,9 +14,6 @@ fn main() {
     let requested = args
         .iter()
         .any(|arg| arg == "--ignored" || arg == "--include-ignored");
-    // cargo-nextest enumerates custom harnesses with `--list --format terse`
-    // and expects one `<name>: test` line per test; the ignored listing
-    // (`--list --ignored`) is the only one this opt-in test belongs in.
     if args.iter().any(|arg| arg == "--list") {
         if requested {
             println!("macos_overlay: test");

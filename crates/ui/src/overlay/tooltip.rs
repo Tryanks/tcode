@@ -1,14 +1,3 @@
-//! The window's tooltip layer.
-//!
-//! gpui-base's `TooltipOverlay` drops its content the frame it hides and
-//! exposes neither its state nor a presence hook, and GPUI's own `.tooltip()`
-//! drops the tooltip view the moment it hides, so neither lets a tooltip
-//! leave. This host repeats `TooltipOverlay`'s lifecycle — the show delay and
-//! grace period of [`TooltipDefaults`], the immediate switch while one is
-//! shown or was just shown, no hover tooltips on a phone — and keeps what it
-//! hid drawn, inert, until its exit has played. Placement is gpui-base's
-//! [`TooltipPositioner`].
-
 use std::rc::Rc;
 
 use gpui::{
@@ -78,8 +67,6 @@ impl TooltipHost {
             .plugin::<Self>()
     }
 
-    /// The pointer entered `part` of `owner`: show its tooltip after the show
-    /// delay, or at once while another is shown or was just hidden.
     pub(crate) fn request_show(
         &mut self,
         owner: &Entity<TooltipOwner>,
@@ -122,8 +109,6 @@ impl TooltipHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Another trigger may have taken over in the same pointer move,
-        // before this one heard that the pointer left it.
         if !self.owns(owner.entity_id()) {
             return;
         }
@@ -254,30 +239,26 @@ impl Render for TooltipHost {
             layers.push(Self::layer(shown, progress, window, cx).into_any_element());
         }
         let host = cx.entity();
-        div()
-            .children(layers)
-            // A press or a scroll anywhere in the window hides a tooltip at
-            // once, as GPUI's own tooltips do.
-            .child(
-                gpui::canvas(
-                    |_, _, _| {},
-                    move |_, _, window, _| {
-                        let pressed = host.clone();
-                        window.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, _, cx| {
-                            if phase.capture() {
-                                pressed.update(cx, |host, cx| host.hide(cx));
-                            }
-                        });
-                        let scrolled = host.clone();
-                        window.on_mouse_event(move |_: &gpui::ScrollEvent, phase, _, cx| {
-                            if phase.capture() {
-                                scrolled.update(cx, |host, cx| host.hide(cx));
-                            }
-                        });
-                    },
-                )
-                .absolute()
-                .size(gpui::px(0.)),
+        div().children(layers).child(
+            gpui::canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let pressed = host.clone();
+                    window.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, _, cx| {
+                        if phase.capture() {
+                            pressed.update(cx, |host, cx| host.hide(cx));
+                        }
+                    });
+                    let scrolled = host.clone();
+                    window.on_mouse_event(move |_: &gpui::ScrollEvent, phase, _, cx| {
+                        if phase.capture() {
+                            scrolled.update(cx, |host, cx| host.hide(cx));
+                        }
+                    });
+                },
             )
+            .absolute()
+            .size(gpui::px(0.)),
+        )
     }
 }

@@ -263,8 +263,6 @@ fn moving() -> tcode_protocol::ProjectMoveStatus {
     }
 }
 
-/// Cancelling a move asks first, inside the progress view; only the answer
-/// that confirms sends the cancel, and one that keeps the move sends nothing.
 #[gpui::test]
 fn a_move_is_cancelled_only_by_confirming_the_question_in_its_view(cx: &mut TestAppContext) {
     let (store, holder, cx) = holder_window(cx);

@@ -47,11 +47,6 @@ fn a_thread_dropped_on_a_panes_middle_replaces_its_thread(cx: &mut TestAppContex
     });
 }
 
-/// A press on a subagent's card in its lead's timeline opens the
-/// agent's thread beside the lead, in the lead's own pane, with the
-/// keyboard; Escape from it closes it and gives the keyboard back to the
-/// lead's composer; once shown, the same press leaves the one agent
-/// shown rather than opening it twice.
 #[gpui::test]
 fn a_subagent_card_opens_its_thread_beside_its_lead(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -131,7 +126,6 @@ fn a_subagent_card_opens_its_thread_beside_its_lead(cx: &mut TestAppContext) {
     cx.simulate_click(card.center(), gpui::Modifiers::default());
     draw(cx);
     serve_thread(&host, "mirror");
-    // The host makes a native subagent's thread read-only.
     let mut status = session_status("mirror", std::path::Path::new(PANES_CWD));
     status.conversation_read_only = true;
     send_events(
@@ -237,10 +231,6 @@ fn an_agent_opens_beside_its_lead_in_the_leads_pane(cx: &mut TestAppContext) {
     });
 }
 
-/// An agent another agent dispatched, opened beside the lead from that
-/// agent, has Back to that agent as well as Close on its card. Back shows
-/// the agent it came from beside the lead again, which, the lead's own,
-/// has only Close; Close then takes it away.
 #[gpui::test]
 fn an_agent_of_an_agent_goes_back_to_it_beside_the_lead(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -497,9 +487,6 @@ fn spreading_agents_leaves_settled_ones_out(cx: &mut TestAppContext) {
     );
 }
 
-/// Tab and ⇧Tab in a zoomed pane keep the keyboard in it: the panes it
-/// covers are still laid out, tab stops and all, but never take it. Back
-/// in its slot the pane keeps the keyboard, and Tab leaves it again.
 #[gpui::test]
 fn tabbing_in_a_zoomed_pane_never_reaches_the_panes_it_covers(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -574,8 +561,6 @@ fn splitting_a_thread_shows_a_draft_beside_it(cx: &mut TestAppContext) {
     );
 }
 
-/// The keyboard leaving a new pane before its draft is answered drops the
-/// draft: the user has moved on, and it would land in a pane left behind.
 #[gpui::test]
 fn leaving_a_new_pane_drops_its_draft(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -629,8 +614,6 @@ fn splitting_a_draft_leaves_the_new_pane_waiting(cx: &mut TestAppContext) {
     });
 }
 
-/// A pane waiting for a thread has no chat header, so no pane menu: its
-/// corner button closes it, as ⇧⌘W and Escape do with the keyboard in it.
 #[gpui::test]
 fn a_waiting_pane_closes_from_its_corner_and_the_keyboard(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -764,9 +747,6 @@ fn a_click_on_a_pane_catching_up_gives_it_the_keyboard(cx: &mut TestAppContext) 
     assert_eq!(typed_reaches(&host, cx), ["thread-1"]);
 }
 
-/// A click in a pane whose thread is still loading gives it the keyboard,
-/// so what is typed next goes there once it has loaded, not to the pane
-/// that had the keyboard before.
 #[gpui::test]
 fn a_click_on_a_loading_pane_gives_it_the_keyboard(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -813,14 +793,6 @@ fn a_click_on_a_loading_pane_gives_it_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(typed_reaches(&host, cx), ["thread-2"]);
 }
 
-/// A panel toggle in the header of the pane without the keyboard acts on
-/// that pane's thread. Neither the press nor the release moves the
-/// keyboard; the release opens the thread's panel docked in its own pane.
-/// Each toggle closes only the panel of its own thread.
-// Finds the left pane's toggle at the right pane's distance from its
-// pane's end. On Windows the rightmost header ends in the window's
-// caption buttons and the left one does not, so there the point is not
-// the toggle and this drives nothing a user does.
 #[cfg(not(target_os = "windows"))]
 #[gpui::test]
 fn a_header_toggle_acts_on_the_thread_of_its_own_pane(cx: &mut TestAppContext) {
@@ -853,8 +825,6 @@ fn a_header_toggle_acts_on_the_thread_of_its_own_pane(cx: &mut TestAppContext) {
     let close = bounds("diff-close", cx);
     cx.simulate_click(close.center(), gpui::Modifiers::default());
     crate::test_frames::draw_settled(cx);
-    // The header takes its wide tiers again as the conversation widens
-    // after the panel, over the frames a display goes on delivering.
     crate::test_frames::draw_settled(cx);
     assert_eq!(panel_of(&store, "thread-2", cx), None);
     assert_eq!(keyboard_pane(&shell, cx), Some(0), "still where it was");
@@ -950,10 +920,6 @@ fn a_changed_file_on_a_compact_agents_page_opens_the_agents_diff(cx: &mut TestAp
     assert_eq!(panel_of(&store, "thread-1", cx), None);
 }
 
-// Finds the left pane's toggle at the right pane's distance from its
-// pane's end. On Windows the rightmost header ends in the window's
-// caption buttons and the left one does not, so there the point is not
-// the toggle and this drives nothing a user does.
 #[cfg(not(target_os = "windows"))]
 #[gpui::test]
 fn each_pane_has_a_drawer_of_its_own(cx: &mut TestAppContext) {
@@ -1087,10 +1053,6 @@ fn a_width_dragged_in_one_drawer_is_every_drawers(cx: &mut TestAppContext) {
     assert_eq!(other.size.width, chosen, "the other pane's drawer");
 }
 
-/// A file listed in the rail of the pane without the keyboard opens that
-/// thread's diff, also on a tap released before the next frame: the pane
-/// hears the keyboard enter it only once a frame is drawn, so the store
-/// has not moved yet.
 #[gpui::test]
 fn a_changed_file_opens_the_diff_of_the_thread_of_its_own_pane(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1481,9 +1443,6 @@ fn closing_a_pane_focuses_its_neighbours_thread(cx: &mut TestAppContext) {
     );
 }
 
-/// Any press inside a pane makes it current, whatever takes the press,
-/// whether it reaches the pane or not, and the keyboard goes only where
-/// that press sends it. The next thread lands there.
 #[gpui::test]
 fn a_press_anywhere_in_a_pane_makes_it_current(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1776,9 +1735,6 @@ fn a_rows_click_goes_to_its_shown_thread_or_replaces_the_current_pane(cx: &mut T
     );
 }
 
-/// A thread restored at launch takes the keyboard once it has loaded,
-/// with no further input, though it was asked for before the window was
-/// active and before its composer was drawn.
 #[gpui::test]
 fn a_restored_thread_takes_the_keyboard_once_loaded(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();

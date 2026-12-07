@@ -27,7 +27,6 @@ pub fn max_pull_request_media_bytes(mime: &str, validator: Option<&str>) -> usiz
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum PullRequestRead {
-    /// `None` asks for the whole diff; a cursor is sent only after a reply named it.
     Files {
         cursor: Option<String>,
     },
@@ -36,7 +35,6 @@ pub enum PullRequestRead {
         path: String,
     },
     Conversation,
-    /// A review thread's replies after the page the conversation carried.
     ThreadReplies {
         thread_id: String,
         after: String,
@@ -47,8 +45,6 @@ pub enum PullRequestRead {
         validator: Option<String>,
     },
     LabelCandidates,
-    /// Whoever the pull request may be sent to for review, with current requests marked. The
-    /// organization's teams are not listed: that needs `read:org`, which a token need not carry.
     ReviewerCandidates,
     ActionState,
     StackState {
@@ -62,7 +58,6 @@ pub struct PullRequestFiles {
     pub head: String,
     pub files: Vec<PullRequestFile>,
     pub next_cursor: Option<String>,
-    /// Every changed file has been listed once the pages before this one were read too.
     pub complete: bool,
     pub changed_files: Option<u64>,
 }
@@ -102,7 +97,6 @@ pub struct PullRequestActor {
     pub avatar_url: Option<String>,
 }
 
-/// The reactions GitHub offers, in the order its picker shows them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PullRequestReactionContent {
@@ -233,7 +227,6 @@ impl PullRequestCapabilities {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestPermissions {
     pub update: bool,
-    /// Empty when the account may not review; the author may only comment.
     pub verdicts: Vec<PullRequestReviewVerdict>,
     pub label: bool,
     pub request_reviewers: bool,
@@ -265,7 +258,6 @@ pub struct PullRequestThreadReplies {
 pub enum PullRequestViewedState {
     Viewed,
     Unviewed,
-    /// Viewed before a later push changed the file.
     Dismissed,
 }
 
@@ -283,13 +275,11 @@ pub enum PullRequestMedia {
         bytes: Vec<u8>,
         mime: String,
         validator: Option<String>,
-        /// Unix seconds after which a cached copy is read again.
         expires_at: u64,
     },
     NotModified {
         expires_at: u64,
     },
-    /// Video and audio open in the browser until a range-capable read exists.
     External {
         mime: String,
     },
@@ -352,22 +342,17 @@ pub enum PullRequestMergeState {
     Unknown,
 }
 
-/// What a lifecycle action would meet: read fresh before a merge or a branch update, and on
-/// request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestActionState {
-    /// The head a branch update or a merge must still find.
     pub head: String,
     pub merge_state: PullRequestMergeState,
     pub behind_by: Option<u64>,
     pub merge_queue: bool,
-    /// The repository's enabled methods, in GitHub's order.
     pub merge_methods: Vec<PullRequestMergeMethod>,
     pub auto_merge_allowed: bool,
     pub auto_merge: Option<PullRequestMergeMethod>,
     pub queued: bool,
     pub queue_position: Option<u32>,
-    /// Failing checks of the head by name; a list cut short names only the first page's.
     pub failing_checks: Vec<String>,
     pub pending_checks: u32,
     pub can_update: bool,
@@ -376,18 +361,14 @@ pub struct PullRequestActionState {
     pub capabilities: PullRequestCapabilities,
 }
 
-/// A native stack as GitHub has it now, read before a stack write is confirmed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestStackActionState {
     pub stack: u64,
     pub base: String,
     pub layers: Vec<PullRequestStackLayerState>,
-    /// The repository's enabled methods, in GitHub's order.
     pub merge_methods: Vec<PullRequestMergeMethod>,
     pub merge_queue: bool,
     pub can_merge: bool,
-    /// Whether the host's Git has a name and an email to commit the rebased layers with; read
-    /// for a rebase only.
     pub git_identity: Option<bool>,
 }
 
@@ -399,7 +380,6 @@ pub struct PullRequestStackLayerState {
     pub head: Option<String>,
     pub state: PullRequestState,
     pub draft: bool,
-    /// Read for a rebase only, for each unmerged layer.
     pub push: Option<PullRequestStackPushAccess>,
 }
 
@@ -464,8 +444,6 @@ pub enum PullRequestReviewVerdict {
     RequestChanges,
 }
 
-/// A write to a linked pull request. Each is sent once: a result that cannot say whether GitHub
-/// applied it is reported as uncertain, never tried again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum PullRequestAction {
@@ -497,8 +475,6 @@ pub enum PullRequestAction {
         title: Option<String>,
         body: Option<String>,
     },
-    /// Labels by their ids: the additions in one request, then one request per removal, in
-    /// order, stopping at the first that fails.
     SetLabels {
         add: Vec<String>,
         remove: Vec<String>,
@@ -512,15 +488,10 @@ pub enum PullRequestAction {
     Close,
     Reopen,
     Revert,
-    /// Brings the base into the head on GitHub, by a merge commit unless `rebase`. `head` is the
-    /// commit the user saw; a moved head sends nothing.
     UpdateBranch {
         head: String,
         rebase: bool,
     },
-    /// Merges at `head` with `method`, or joins the merge queue when the repository has one.
-    /// With `auto`, a pull request that cannot merge yet has auto-merge armed instead. With
-    /// `remove_credits`, a merge or squash leaves agents' credit lines out of GitHub's message.
     Merge {
         head: String,
         method: PullRequestMergeMethod,
@@ -528,15 +499,11 @@ pub enum PullRequestAction {
         remove_credits: bool,
     },
     DisableAutoMerge,
-    /// GitHub's asynchronous merge of this layer of native stack `stack` and every unmerged
-    /// layer below it, at the heads in `heads`, which must be exactly that scope's.
     MergeStack {
         stack: u64,
         heads: Vec<PullRequestStackHead>,
         method: PullRequestMergeMethod,
     },
-    /// Rebases every unmerged layer of native stack `stack` onto the one below it on the host,
-    /// pushing each with a lease on its head in `heads`, which must be exactly those layers'.
     RebaseStack {
         stack: u64,
         heads: Vec<PullRequestStackHead>,
@@ -565,8 +532,6 @@ pub enum PullRequestActionResult {
         number: u64,
         url: String,
     },
-    /// GitHub took a stack merge as operation `id` and works on it; the host follows it.
-    /// `adopted` when GitHub named an operation already running instead of taking this one.
     Pending {
         id: String,
         adopted: bool,
@@ -626,6 +591,5 @@ pub enum PullRequestRejection {
     OperationRunning,
     MergeRunning,
     NoGitIdentity,
-    /// Stack writes go only from a pull request the thread links.
     NotLinked,
 }

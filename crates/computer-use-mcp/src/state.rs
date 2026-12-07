@@ -105,9 +105,6 @@ pub struct OutputPage {
     pub eof: bool,
 }
 
-/// State and output ids are unique across every session's store, so an id a
-/// model still holds from another registration of its thread never names a
-/// different state.
 static NEXT_STATE: AtomicU64 = AtomicU64::new(1);
 static NEXT_OUTPUT: AtomicU64 = AtomicU64::new(1);
 

@@ -5,12 +5,6 @@ use tcode_client::pairing::{PairError, PairInvite, PairedHost, parse_pair_url};
 
 use crate::widgets::input::InputState;
 
-/// The form holds the invitation link a machine shows, scanned or pasted.
-/// The link is the whole secret, so there is nothing else to type, and a link
-/// that parses is submitted the moment it lands: pairing and connecting are
-/// one step, not a form and a confirmation. Only when an attempt found no
-/// path to the machine does the form ask for one more thing: the machine's
-/// IP address, dialed at the port the link names.
 pub struct PairForm {
     pub invitation: Entity<InputState>,
     pub address: Entity<InputState>,
@@ -18,14 +12,8 @@ pub struct PairForm {
     pub error: Option<String>,
     pub generation: u64,
     attempted: Option<String>,
-    /// The link whose last attempt opened no path to the machine. Its
-    /// secret was never sent, so it may be tried again at a typed address.
     unreachable: Option<String>,
     attempted_address: Option<IpAddr>,
-    /// Why the typed address did not reach the machine either. A first
-    /// attempt that found no path reports nothing here or in [`Self::error`]:
-    /// the address prompt is the whole report, and the transport's cause
-    /// would only repeat it.
     address_error: Option<String>,
 }
 
@@ -48,8 +36,6 @@ impl PairForm {
         parse_pair_url(&self.invitation.read(cx).value())
     }
 
-    /// Whether the field holds something that is not an invitation, so the
-    /// page can say so before the user looks for a disabled button.
     pub fn invalid(&self, cx: &App) -> bool {
         let value = self.invitation.read(cx).value();
         !value.trim().is_empty() && parse_pair_url(&value).is_none()
@@ -69,8 +55,6 @@ impl PairForm {
             .is_some_and(|link| link == self.invitation.read(cx).value().trim())
     }
 
-    /// Why the typed address did not reach the machine, while the prompt
-    /// for it is shown.
     pub fn address_error(&self, cx: &App) -> Option<&str> {
         self.address_error
             .as_deref()
@@ -182,9 +166,6 @@ pub fn joined_message(host: &PairedHost) -> Option<String> {
     })
 }
 
-/// A pairing failure in the user's language, with what to do about it. A
-/// failure that found no path never gets here: the address prompt reports
-/// it.
 pub fn pair_error(error: &PairError) -> String {
     match error {
         PairError::Invalid => crate::tr!("hosts.pair.rejected").into_owned(),
@@ -221,8 +202,6 @@ mod tests {
         }
     }
 
-    /// The link a machine shows is the whole request, however it arrived;
-    /// anything else in the field is flagged and never sent.
     #[gpui::test]
     fn a_pasted_link_is_the_whole_request_and_anything_else_is_flagged(cx: &mut TestAppContext) {
         let (form, cx) = cx.add_window_view(|window, cx| Holder(PairForm::new(window, cx)));
@@ -242,8 +221,6 @@ mod tests {
                 "a link that parses is submitted without a button"
             );
         });
-        // Once tried, the same link is not sent again while it sits in the
-        // field: not while the attempt is in flight, and not after it failed.
         form.update(cx, |holder, cx| {
             let (_, _, generation) = holder.0.begin_pair(cx).expect("a request");
             assert!(!holder.0.should_submit(cx));
@@ -289,7 +266,6 @@ mod tests {
         });
     }
 
-    /// A view is only needed because the inputs live in a window.
     struct Holder(PairForm);
 
     impl gpui::Render for Holder {

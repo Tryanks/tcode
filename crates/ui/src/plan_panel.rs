@@ -20,7 +20,6 @@ const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub struct PlanPanel {
@@ -144,8 +143,6 @@ impl Render for PlanPanel {
     }
 }
 
-/// Whether `plan` has anything to show: steps, or only what the agent said
-/// of it.
 pub(crate) fn shown(plan: &tcode_protocol::SessionPlan) -> bool {
     !plan.steps.is_empty() || explanation(plan).is_some()
 }
@@ -180,7 +177,6 @@ pub(crate) fn render_explanation(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StepLayout {
-    /// A marker column before each step's text.
     Marked,
     Dense,
 }

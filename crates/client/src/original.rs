@@ -50,7 +50,6 @@ impl Drop for OriginalSource {
     }
 }
 
-/// An in-process original uses the host's bounded binary ingress instead of a JSON reply.
 pub struct BackendOriginal {
     pub backend: Arc<dyn OriginalBackend>,
     pub principal: Principal,
@@ -100,7 +99,6 @@ impl OriginalReader for BackendReader {
     }
 }
 
-/// An explicit read, opened only when metadata or bytes are requested.
 pub struct OriginalTransfer {
     opener: Arc<dyn OriginalOpener>,
     target: OriginalTarget,

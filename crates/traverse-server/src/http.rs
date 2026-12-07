@@ -1,8 +1,3 @@
-//! One listener for everything: `GET /relay` is handed to iroh-relay's
-//! embeddable `RelayService` (which upgrades the WebSocket itself), every
-//! other path goes to the axum router. `RelayService` downcasts the upgraded
-//! connection to `TokioIo<MaybeTlsStream>`, so connections are served with
-//! hyper directly instead of `axum::serve`.
 use std::{
     convert::Infallible, future::Future, net::SocketAddr, pin::Pin, sync::Arc, time::Duration,
 };
@@ -125,8 +120,6 @@ pub async fn serve_connection(
     }
 }
 
-/// The routes every Traverse instance serves besides `/relay` and the pkarr
-/// store: manifest, health, and the probes iroh clients send a relay.
 pub fn base_router(manifest_json: Arc<String>) -> Router {
     Router::new()
         .route(
@@ -166,9 +159,6 @@ pub fn base_router(manifest_json: Arc<String>) -> Router {
         )
 }
 
-/// Captive-portal probe: `X-Iroh-Challenge: <token>` is echoed as
-/// `X-Iroh-Response: response <token>` so a client can tell a real relay from
-/// a portal page.
 async fn no_content(request: Request<Body>) -> Response<Body> {
     let mut response = StatusCode::NO_CONTENT.into_response();
     if let Some(challenge) = request.headers().get("x-iroh-challenge")

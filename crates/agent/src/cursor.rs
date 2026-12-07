@@ -1,10 +1,3 @@
-//! Cursor: `cursor-agent [--force] [flags] acp`, an ACP agent with Cursor's
-//! `cursor/*` dialect.
-//!
-//! The protocol machinery is [`crate::acp_session`]; this module is Cursor's
-//! dialect. Its `session/update` mapping beyond the standard one lives in
-//! [`updates`].
-
 mod updates;
 
 #[cfg(test)]
@@ -30,9 +23,6 @@ use crate::{
 
 use updates::Updates;
 
-/// The directories the Cursor CLI launched with `launch_env` keeps its
-/// configuration and chats in: `CURSOR_CONFIG_DIR` and `CURSOR_DATA_DIR`,
-/// each else `~/.cursor`.
 pub fn state_dirs(launch_env: &LaunchEnv) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for key in ["CURSOR_CONFIG_DIR", "CURSOR_DATA_DIR"] {
@@ -57,15 +47,9 @@ const TASK: &str = "cursor/task";
 const GENERATE_IMAGE: &str = "cursor/generate_image";
 const LIST_AVAILABLE_MODELS: &str = "cursor/list_available_models";
 
-/// The `configOptions` id of Cursor's model selector. The composer's model
-/// picker owns the model ([`SessionOptions::model`]); this option is how the
-/// session is put on it.
 const MODEL_CONFIG_ID: &str = "model";
 
-/// The assistant text Cursor's ACP server sends, as the turn's last output,
-/// when its agent run throws; the turn then ends with `end_turn`.
 const RUN_ERROR_PREFIX: &str = "\n\nError: ";
-/// The same, for a run the backend refused until the account acts.
 const RUN_ACTION_REQUIRED: [&str; 4] = [
     "\n\nPlease sign in to continue",
     "\n\nUpgrade your plan to continue",
@@ -73,16 +57,11 @@ const RUN_ACTION_REQUIRED: [&str; 4] = [
     "\n\nCheck your settings to continue",
 ];
 
-/// Start (or resume) a Cursor session.
 pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     let cursor = Cursor::new(&opts);
     acp_session::start(ProviderKind::Cursor, cursor, opts).await
 }
 
-/// The models `cursor/list_available_models` offers the signed-in account.
-/// Each model's parameters arrive over the wire once a session runs it
-/// ([`crate::OptionDescriptors::Wire`]); the catalog marks no default, so a
-/// session without a model runs the one Cursor is set to.
 pub async fn list_models(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
@@ -160,9 +139,7 @@ fn signed_out() -> AgentError {
 
 struct Cursor {
     updates: Mutex<Updates>,
-    /// Cursor's todo list as `cursor/update_todos` last left it.
     todos: Mutex<Vec<Todo>>,
-    /// Whether the running turn's latest output is Cursor's run-failure text.
     run_failed: AtomicBool,
 }
 
@@ -199,8 +176,6 @@ impl Cursor {
         self.run_failed.store(failed, Ordering::Relaxed);
     }
 
-    /// `cursor/update_todos`: the list replaces Cursor's todos, or with
-    /// `merge` updates them by id.
     fn update_todos(&self, params: &Value) -> Vec<PlanStep> {
         let incoming: Vec<Todo> = params
             .array_at("todos")
@@ -236,8 +211,6 @@ impl Dialect for Cursor {
     }
 
     fn launch(&self, opts: &SessionOptions) -> Result<Launch, AgentError> {
-        // Not the generic `agent` name Cursor also installs: that name is too
-        // common to resolve from PATH with confidence.
         let program = crate::resolve_binary(opts.binary_path.as_deref(), "cursor-agent")?;
         let mut args = Vec::new();
         args.push("--force".to_string());
@@ -265,8 +238,6 @@ impl Dialect for Cursor {
             .as_ref()
             .and_then(|cursor| cursor.str_field(&["session_id"]))
             .map(str::to_string);
-        // `authenticate` opens a browser when Cursor is signed out, so it is
-        // never driven from here: a missing login is reported instead.
         let (session_id, modes, config_options) = match resumed {
             Some(session_id) => {
                 let loaded = setup
@@ -319,8 +290,6 @@ impl Dialect for Cursor {
         state: &mut State,
         notification: acp::SessionNotification,
     ) -> Vec<AgentEvent> {
-        // `session/load` replays the whole conversation before it answers;
-        // tcode's own log is the conversation of record.
         if state.loading() {
             return Vec::new();
         }
@@ -337,11 +306,9 @@ impl Dialect for Cursor {
         result: Result<acp::PromptResponse, agent_client_protocol::Error>,
     ) -> TurnEnd {
         let (mut status, message) = prompt_status(&result);
-        // The failure text stays in the transcript as Cursor wrote it.
         if self.run_failed.swap(false, Ordering::Relaxed) && status == TurnStatus::Completed {
             status = TurnStatus::Failed;
         }
-        // Cursor reports no usage over ACP.
         TurnEnd {
             status,
             message,
@@ -423,8 +390,6 @@ impl Dialect for Cursor {
                     .await;
                 Ok(json!({}))
             }
-            // Sent once the task or image tool has finished; Cursor ignores
-            // the reply, and the tool's own updates carry its result.
             _ => Ok(json!({})),
         }
     }
@@ -440,8 +405,6 @@ impl Dialect for Cursor {
         self.updates().subagent_update(&params)
     }
 
-    /// Cursor's file and shell tools are its own: it calls none of these
-    /// services, and not offering them keeps it that way.
     fn client_services(&self) -> bool {
         false
     }
@@ -459,8 +422,6 @@ fn start_failure(err: &agent_client_protocol::Error, context: &str) -> AgentErro
     }
 }
 
-/// The questions of a `cursor/ask_question` request. Canonical answers are
-/// option labels; Cursor takes option ids.
 struct Questions {
     title: String,
     questions: Vec<Question>,
@@ -469,7 +430,6 @@ struct Questions {
 struct Question {
     id: String,
     prompt: String,
-    /// `(label, id)` in Cursor's order.
     options: Vec<(String, String)>,
     allow_multiple: bool,
 }
@@ -530,9 +490,6 @@ impl Questions {
             .collect()
     }
 
-    /// The reply to Cursor, and the prompts whose typed answer matched no
-    /// option (Cursor's answers carry option ids only). `None` is a request
-    /// cancelled by an interrupt or shutdown.
     fn reply(&self, answers: Option<Map<String, Value>>) -> (Value, Vec<String>) {
         let Some(answers) = answers else {
             return (json!({ "outcome": { "outcome": "cancelled" } }), Vec::new());
@@ -567,7 +524,6 @@ impl Questions {
     }
 }
 
-/// One entry of Cursor's todo list.
 #[derive(Clone)]
 struct Todo {
     id: String,
@@ -584,8 +540,6 @@ impl Todo {
         })
     }
 
-    /// A cancelled todo is no longer part of the plan; the canonical plan
-    /// has no cancelled step.
     fn step(&self) -> Option<PlanStep> {
         let status = match self.status.as_str() {
             "in_progress" => PlanStepStatus::InProgress,

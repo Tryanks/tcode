@@ -10,12 +10,8 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
 use crate::wire::{self, ClientLine, HostLine, LineReader};
 
-/// Stream error code for a tunnel that ended because its TCP side failed,
-/// as opposed to a clean end of stream.
 const RESET_BROKEN: u32 = 1;
 
-/// Dial `host:port`, answer, then copy bytes until both directions have
-/// ended or one side fails.
 pub(crate) async fn serve(
     mut send: SendStream,
     mut reader: LineReader,
@@ -77,7 +73,6 @@ async fn pump<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     }
 }
 
-/// Open a tunnel to `target` on `connection`. Must run on the runtime.
 pub(crate) async fn open(connection: &Connection, target: StreamTarget) -> io::Result<Tunnel> {
     let (mut send, recv) = connection
         .open_bi()

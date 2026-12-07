@@ -8,12 +8,8 @@ use serde_json::Value;
 
 use super::{ConvertedEntry, ConvertedThread, file_modified_ms, timestamp_ms};
 
-/// The suffix Codex gives a rollout it compressed: the whole `.jsonl` as one
-/// zstd stream, beside where the plain file was (`rollout/src/compression.rs`
-/// at `rust-v0.167.0`).
 const COMPRESSED: &str = ".zst";
 
-/// A rollout's records, read through its compression when Codex compressed it.
 pub(super) fn open_rollout(path: &Path) -> std::io::Result<Box<dyn BufRead>> {
     let file = File::open(path)?;
     if path
@@ -29,11 +25,6 @@ pub(super) fn open_rollout(path: &Path) -> std::io::Result<Box<dyn BufRead>> {
     }
 }
 
-/// The rollout's file names as Codex writes them (`rollout_file_name.rs`):
-/// `rollout-<YYYY-MM-DDTHH-MM-SS>-<thread id>.jsonl`, with `_<rollout id>`
-/// after the thread id for a rollout `thread/revert` wrote, and
-/// [`COMPRESSED`] after it once compressed. The timestamp, thread id and
-/// rollout id, which is the thread id when the name has no other.
 pub(super) fn rollout_name(path: &Path) -> Option<(&str, &str, &str)> {
     let name = path.file_name()?.to_str()?;
     let name = name.strip_suffix(COMPRESSED).unwrap_or(name);
@@ -44,8 +35,6 @@ pub(super) fn rollout_name(path: &Path) -> Option<(&str, &str, &str)> {
     Some((timestamp, thread, rollout))
 }
 
-/// Whether Codex reads `path`: a rollout's compressed copy is passed over
-/// while its plain file is still there (`should_skip_compressed_sibling`).
 pub(super) fn is_read_rollout(path: &Path) -> bool {
     if rollout_name(path).is_none() {
         return false;
@@ -56,14 +45,6 @@ pub(super) fn is_read_rollout(path: &Path) -> bool {
     }
 }
 
-/// The records a rollout continues from, oldest first, as Codex assembles a
-/// thread's history (`resolve_rollout_lineage`, thread-store
-/// `local/rollout_lineage.rs` at `rust-v0.167.0`). A rollout that
-/// `thread/revert` or a fork wrote names in its `session_meta.history_base`
-/// (`HistoryPosition`, `protocol/src/protocol.rs`) the rollout it continues
-/// and the byte offset just past the last record it takes from it; that
-/// rollout may continue another in turn. A history stops at an attached
-/// fork made at its parent's bookmark ([`at_parent`]).
 fn inherited(path: &Path, meta: &Value, seen: &mut HashSet<String>) -> Result<Vec<String>, String> {
     let Some(base) = meta
         .pointer("/payload/history_base")
@@ -117,15 +98,6 @@ fn inherited(path: &Path, meta: &Value, seen: &mut HashSet<String>) -> Result<Ve
     Ok(lines)
 }
 
-/// Whether the rollout at `path` is a fork attached to its parent and made
-/// at the parent's bookmark, which Codex shows from its own records alone:
-/// none of the parent's, and none of the records it opens with
-/// ([`fork_opening`]). A revert of such a fork may continue its earlier
-/// records instead, and that history goes on to the fork's own start
-/// (`at_parent` in `resolve_rollout_lineage_with_mode`, thread-store
-/// `local/rollout_lineage.rs` at `rust-v0.167.0`, as it reads a history
-/// page; `attached_thread` and `history_base` of `SessionMeta`,
-/// `protocol/src/protocol.rs`).
 fn at_parent(path: &Path, meta: &Value) -> bool {
     let meta = meta.get("payload").unwrap_or(&Value::Null);
     meta.get("attached_thread").and_then(Value::as_bool) == Some(true)
@@ -136,11 +108,6 @@ fn at_parent(path: &Path, meta: &Value) -> bool {
             .is_some_and(|(end, bookmark)| end <= bookmark)
 }
 
-/// The first record of a fork's parent its history does not take: the
-/// fork's `forked_from_ordinal_exclusive`, else the end of its
-/// `history_base` when that is the parent or the rollout is the thread's
-/// first (`forked_from_ordinal_exclusive`, `rollout/src/metadata.rs` at
-/// `rust-v0.167.0`).
 fn fork_bookmark(path: &Path, meta: &Value) -> Option<u64> {
     let parent = meta.get("forked_from_id")?.as_str()?;
     if let Some(bookmark) = meta
@@ -157,11 +124,6 @@ fn fork_bookmark(path: &Path, meta: &Value) -> Option<u64> {
         .flatten()
 }
 
-/// How many of the records after a mid-turn fork's `session_meta` open it:
-/// past settings and response items (the interrupted-turn guidance), up to
-/// and including the `turn_aborted` its parent's turn ended with, when that
-/// is among the first three; none otherwise (`attached_history_start`,
-/// `local/rollout_lineage.rs` at `rust-v0.167.0`).
 fn fork_opening(records: &[String]) -> usize {
     for (index, record) in records.iter().take(3).enumerate() {
         let Ok(record) = serde_json::from_str::<Value>(record) else {
@@ -180,9 +142,6 @@ fn fork_opening(records: &[String]) -> usize {
     0
 }
 
-/// The rollout whose file name carries `rollout` as its rollout id, in the
-/// sessions and then the archived sessions of the Codex home `path` is in
-/// (`find_rollout_path_by_rollout_id`, `rollout/src/list.rs`).
 fn find_rollout(path: &Path, rollout: &str) -> Result<PathBuf, String> {
     let home = path
         .ancestors()
@@ -240,7 +199,6 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
     }
 
     let inherited = inherited(path, &meta, &mut HashSet::new())?;
-    // A mid-turn fork's own history starts after the records it opens with.
     let mut opening = Vec::new();
     if at_parent(path, &meta) {
         for _ in 0..3 {
@@ -263,8 +221,6 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
     let mut updated_ms = first_meta_ts;
     let mut entries = Vec::new();
     let mut pending = HashMap::<String, usize>::new();
-    // Commands still running when their call returned, by the session id
-    // Codex gave them, and the `write_stdin` calls to them.
     let mut sessions = HashMap::<u64, usize>::new();
     let mut stdin = HashMap::<String, usize>::new();
     let mut typing = HashMap::<usize, String>::new();
@@ -359,10 +315,6 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                             .and_then(|text| serde_json::from_str(text).ok())
                             .unwrap_or(arguments);
                         let name = tool_name(payload);
-                        // A write to a running command's stdin is part of
-                        // that command, as Codex shows it live
-                        // (`item/commandExecution/terminalInteraction` on
-                        // the command's item).
                         if name == WRITE_STDIN
                             && let Some(&command) = input
                                 .get("session_id")
@@ -475,8 +427,6 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                         };
                         let (result, failed) =
                             call_output(payload.get("output").unwrap_or(&Value::Null));
-                        // The call ran until its output, unless it never
-                        // ran or what it started goes on past it.
                         *finished_ts = (result.text != NOT_DISPATCHED).then_some(ts);
                         match &mut item.content {
                             ItemContent::CommandExecution {
@@ -491,10 +441,6 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                                     let (code, printed) = exec_result(&result.text);
                                     *exit_code = code;
                                     let running = running_session(&result.text);
-                                    // Codex's own rule for a command's status
-                                    // (`core/src/tools/events.rs`): it failed
-                                    // when it exited non-zero. One still
-                                    // running goes on past its call.
                                     *status = match (code, running) {
                                         (Some(code), _) if code != 0 => ItemStatus::Failed,
                                         (None, Some(session)) => {
@@ -507,9 +453,6 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                                     *output = printed.to_owned();
                                 }
                             }
-                            // An image Codex was shown is the `imageView`
-                            // item it reports live (`view_image.rs`); one it
-                            // could not show stays the call, with its error.
                             ItemContent::ToolCall { name, input, .. }
                                 if name == VIEW_IMAGE && !failed && !result.images.is_empty() =>
                             {
@@ -543,11 +486,6 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                                     ItemStatus::Completed
                                 };
                                 *image_reads = result.images;
-                                // Codex puts `Wall time: …` and `Output:`
-                                // before an MCP tool's result for the model
-                                // (`McpToolOutput::response_payload`,
-                                // `core/src/tools/context.rs`); live, the
-                                // result comes as the server gave it.
                                 *output = Some(if name.contains('/') {
                                     exec_result(&result.text).1.to_owned()
                                 } else {
@@ -582,7 +520,6 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                             }
                         }
                         let mut content = agent::codex::image_generation(&Value::Object(item));
-                        // A generation the rollout ends without a picture for never finished.
                         if let ItemContent::ToolCall { status, .. } = &mut content
                             && *status == ItemStatus::InProgress
                         {
@@ -684,9 +621,6 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                 }
             }
             Some("event_msg") => match value.pointer("/payload/type").and_then(Value::as_str) {
-                // A paginated rollout's own record of a command or a patch,
-                // and a legacy one's of a patch, are what Codex shows for
-                // the call of the same id: they replace its call.
                 Some("item_completed") => {
                     let item = value.pointer("/payload/item").unwrap_or(&Value::Null);
                     let content = match item.get("type").and_then(Value::as_str) {
@@ -739,8 +673,6 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
             _ => {}
         }
     }
-    // A call the rollout never answered, or a command it never saw exit,
-    // was cut off with its turn.
     for index in pending.into_values().chain(sessions.into_values()) {
         if let Some(ConvertedEntry::Item { item, .. }) = entries.get_mut(index)
             && let ItemContent::CommandExecution { status, .. }
@@ -758,10 +690,6 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
     })
 }
 
-/// Drop the last `turns` user turns, as Codex replays a rollback
-/// (`ContextManager::drop_last_n_user_turns`): everything from the user
-/// message that opens the first dropped turn on, and when there are no more
-/// turns than that, from the first user message on.
 fn roll_back(entries: &mut Vec<ConvertedEntry>, pending: &mut HashMap<String, usize>, turns: u64) {
     let starts: Vec<usize> = entries
         .iter()
@@ -857,14 +785,8 @@ fn is_harness_text(text: &str) -> bool {
         .any(|prefix| text.starts_with(prefix))
 }
 
-/// What Codex writes for a call its interrupted turn dropped before it ran
-/// (`abort_message`, `core/src/tools/parallel.rs` at `rust-v0.167.0`).
 const NOT_DISPATCHED: &str = "aborted before dispatch";
 
-/// Whether `output` is what Codex writes for a call its interrupted turn
-/// cut off (`abort_message`, `core/src/tools/parallel.rs` at
-/// `rust-v0.167.0`): one it never dispatched, a command it stopped, or
-/// another call it stopped.
 fn aborted(output: &str) -> bool {
     output == NOT_DISPATCHED
         || output
@@ -875,30 +797,16 @@ fn aborted(output: &str) -> bool {
             .is_some_and(|rest| rest.ends_with('s'))
 }
 
-/// Codex 0.167's tool that runs a command line (`create_exec_command_tool`,
-/// `core/src/tools/handlers/shell_spec.rs`), whose `cmd` is the command.
 const EXEC_COMMAND: &str = "exec_command";
 const WRITE_STDIN: &str = "write_stdin";
-/// The tool that sets Codex's plan (`plan_spec.rs`).
 const UPDATE_PLAN: &str = "update_plan";
-/// The tool that shows Codex an image (`view_image_spec.rs`).
 const VIEW_IMAGE: &str = "view_image";
 
-/// Whether a call is Codex's `sleep` in the `clock` namespace, which takes
-/// `{duration_ms}` (`core/src/tools/handlers/sleep.rs`).
 fn is_sleep(payload: &Value) -> bool {
     payload.get("namespace").and_then(Value::as_str) == Some("clock")
         && payload.get("name").and_then(Value::as_str) == Some("sleep")
 }
 
-/// A command's result as Codex words it for the model: a header of
-/// `Key: value` lines, the code it exited with among them, then `Output:`
-/// and what it printed. `exec_command` writes `Process exited with code N`
-/// (`ExecCommandToolOutput::response_header`, `core/src/tools/context.rs`),
-/// a command run through the exec runtime `Exit code: N`
-/// (`format_exec_output_for_model`, `core/src/tools/mod.rs`); a process
-/// still running when the call returned has no code yet. A text with no
-/// header is all output.
 fn exec_result(text: &str) -> (Option<i32>, &str) {
     let Some((header, printed)) = text
         .split_once("\nOutput:\n")
@@ -960,7 +868,6 @@ fn call_output(raw: &Value) -> (ToolOutput, bool) {
     (output, failed)
 }
 
-/// The text Codex shows for a web search action.
 fn web_search_query(action: &Value) -> String {
     let field = |key: &str| {
         action

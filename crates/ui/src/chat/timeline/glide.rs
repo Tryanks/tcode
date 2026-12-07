@@ -7,19 +7,10 @@ use super::LeftRow;
 use super::TimelineView;
 use super::rows::{RowPart, TimelineRow};
 
-/// The rows a regroup takes out, each with the survivor it folds against.
-/// The reader's anchor is never among them: the header they collapse is on
-/// screen above them.
 #[derive(Default)]
 pub(super) struct Leaving(Vec<(u64, LeftRow, Attach)>);
 
 impl TimelineView {
-    /// Stamp the rows that just arrived live, so they rise in; each notes
-    /// whether it is the first on screen of its turn, so the turn's trailer
-    /// (its working status) arrives with it rather than moving down to it.
-    /// A reader who
-    /// paused above the tail is not moved: only rows below the one at the top
-    /// of the viewport arrive, and they only grow downward.
     pub(super) fn stamp_arrivals(
         &mut self,
         arrived: Vec<(usize, Arrival)>,
@@ -44,12 +35,6 @@ impl TimelineView {
                         .filter(|(index, _)| following || *index > top)
                         .filter_map(|(index, arrival)| {
                             let row = rows.get(index)?;
-                            // A message this window sent was on screen as its
-                            // delivery bubble, and a steer taken after everything
-                            // in its turn as its pending steer in the trailer just
-                            // above: the row is that message moving into place. A
-                            // steer taken before what followed it opens its place
-                            // as its pending one folds away and it travels there.
                             let on_screen = (!row.entry_range.is_empty())
                                 .then(|| timeline.entries.get(row.entry_range.start))
                                 .flatten()

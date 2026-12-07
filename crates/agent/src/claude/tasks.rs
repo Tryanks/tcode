@@ -27,10 +27,6 @@ impl Mapper {
             let request = self.move_to_background_request(tool_use_id.to_owned());
             self.outgoing.push(request);
         }
-        // An agent a subagent starts is reported here too, naming that
-        // subagent's task. Its call is in the subagent's transcript, which
-        // may reach us later or never, so the call is known from this event
-        // and is the subagent's from the start.
         let spawner = msg
             .str_at("parent_task_id")
             .and_then(|task_id| self.task_tools.get(task_id))
@@ -62,8 +58,6 @@ impl Mapper {
                 parent_item_id: Some(parent_id.clone()),
             });
         }
-        // The launch acknowledgement that returns the call is only in the
-        // subagent's transcript, which both feeds replay; this comes once.
         if spawner.is_some() && msg.flag("is_backgrounded") {
             events.push(AgentEvent::ItemBackgrounded {
                 item_id: parent_id,
@@ -106,13 +100,6 @@ impl Mapper {
         };
         self.background_drain_withheld = self.background_tasks.is_empty() && had_background_tasks;
         if self.background_drain_withheld {
-            // `background_tasks_changed []` arrives next to the final
-            // task_notification (recorded traces have it on either side) and
-            // before the provider's self-invoked follow-up turn. Keep the last
-            // non-zero liveness until that turn's result so the runtime cannot
-            // park/restart the process in this handoff window. A task stopped
-            // through `stop_task` starts no such turn; the CLI goes idle
-            // instead, which `session_state_changed` reports (2.1.318).
             vec![list]
         } else {
             vec![
@@ -152,11 +139,6 @@ impl Mapper {
         let Some(tool_use_id) = tool_use_id else {
             return Vec::new();
         };
-        // The task stays in `background_tasks` until the CLI's own
-        // `background_tasks_changed` drops it: removing it here lets a drain
-        // that follows this notification publish zero before the follow-up
-        // turn (see `on_background_tasks_changed`).
-        // Claude Code sends "" for a task with no output file.
         if let Some(path) = msg.str_at("output_file").filter(|path| !path.is_empty()) {
             self.tail_requests.push(TailRequest::PreferPath {
                 parent_id: tool_use_id.clone(),
@@ -298,9 +280,6 @@ impl Mapper {
                 {
                     let mut item = item.clone();
                     let id = item.id.clone();
-                    // A task_notification outranks the tool_result's text
-                    // here as at the top level: this record never says
-                    // whether that text is a report.
                     if let (
                         Some(ToolItem::Subagent {
                             summary: Some(notified),
@@ -353,8 +332,6 @@ impl Mapper {
         events
     }
 
-    /// Terminal snapshots whose tail acknowledgement will never arrive
-    /// (session teardown).
     pub(super) fn take_pending_subagent_terminals(&mut self) -> Vec<AgentEvent> {
         self.tailed.clear();
         std::mem::take(&mut self.pending_subagent_terminals)

@@ -50,9 +50,6 @@ pub(super) struct Environment {
 
 impl Environment {
     pub(super) fn new(proxy: Option<&tcode_traverse::preview::ProxyEntry>) -> Result<Self, String> {
-        // Proxy arguments include an attachment-specific loopback port.
-        // WebView2 cannot share a user-data directory between environments
-        // with different arguments, even while an old creation is finishing.
         let local_profile = crate::client_data_dir()
             .ok_or_else(|| "client data directory was not set at startup".to_string())?
             .join("WebView2");
@@ -140,7 +137,6 @@ fn user_language() -> String {
     String::from_utf16_lossy(&name[..length.min(name.len())])
 }
 
-/// Create a page's composition controller in `parent`, the GPUI window.
 pub(super) async fn create(
     environment: Rc<Environment>,
     parent: HWND,
@@ -173,7 +169,6 @@ pub(super) fn core_webview(
     unsafe { controller.cast::<ICoreWebView2Controller>()?.CoreWebView2() }
 }
 
-/// Close a controller whose page was never installed.
 pub(super) fn discard(controller: &ICoreWebView2CompositionController) {
     if let Ok(controller) = controller.cast::<ICoreWebView2Controller>() {
         let _ = unsafe { controller.Close() };
@@ -249,8 +244,6 @@ struct Placed {
     scale: f32,
 }
 
-/// One page and its native surface, shared with the input and WebView2
-/// callbacks that run outside GPUI's updates.
 struct Page {
     raw: RawWebView,
     composition: ICoreWebView2CompositionController,
@@ -261,17 +254,14 @@ struct Page {
     placed: Cell<Option<Placed>>,
     ahead: Cell<Size<Pixels>>,
     portal_shown: Cell<bool>,
-    /// Whether GPUI last routed the pointer to the page.
     hovered: Cell<bool>,
     cursor: Cell<CursorStyle>,
     focused: Cell<bool>,
     pressed: Cell<bool>,
     wheel: Cell<Point<f32>>,
-    /// Redraw the page's entity: a hover or cursor change.
     changed: RefCell<Option<Box<dyn Fn()>>>,
 }
 
-/// The GPUI owner of one page, which the shared lifecycle holds.
 pub struct WebView {
     page: Rc<Page>,
     visible: bool,
@@ -393,10 +383,6 @@ impl WebView {
         }
     }
 
-    /// While the page's size glides larger, render it at the size it is
-    /// heading for: WebView2 renders a new size a frame or more after it is
-    /// set, and the surface's clip, which follows at once, then reveals
-    /// rendered page instead of what lies beneath it.
     pub(super) fn lead(&self, ahead: Size<Pixels>) {
         self.page.ahead.set(ahead);
     }
@@ -581,9 +567,6 @@ impl Page {
         visual_from(handle).ok()
     }
 
-    /// Commit what this page set on the surface's visual, through the
-    /// surface: it commits its device whenever it places the visual, and a
-    /// root surface's parent is the window's origin.
     fn commit(&self) {
         if let Ok(surface) = self.surface.platform_surface()
             && let Err(error) = surface.set_parent_origin(Point::default())
@@ -655,8 +638,6 @@ impl Page {
         if let Err(error) = surface.set_bounds(portal) {
             log::debug!("preview: failed to place a page's surface: {error:#}");
         }
-        // The surface commits when it moves; otherwise the clip is
-        // committed on its own.
         if !moved {
             self.commit();
         }
@@ -689,7 +670,6 @@ impl Page {
         }
     }
 
-    /// Give the keyboard back to GPUI's window, as wry's `focus_parent`.
     fn focus_parent(&self) {
         if self.focused.replace(false) {
             let _ = unsafe { SetFocus(Some(self.parent)) };
@@ -720,8 +700,6 @@ impl Page {
         }
     }
 
-    /// The pointer GPUI routes to the page's surface: over it, or captured
-    /// by a press that began on it.
     fn input(&self, event: &PlatformInput) -> DispatchEventResult {
         let handled = DispatchEventResult {
             propagate: false,
@@ -800,9 +778,6 @@ impl Page {
         handled
     }
 
-    /// GPUI's scroll back in wheel units: lines through the system's lines
-    /// (or, sideways, characters) per notch, as GPUI derived them; pixels at
-    /// Chromium's 100 pixels per notch.
     fn wheel(&self, delta: &ScrollDelta, shift: bool) -> Vec<(COREWEBVIEW2_MOUSE_EVENT_KIND, i32)> {
         const NOTCH: f32 = 120.;
         let (x, y) = match delta {
@@ -825,8 +800,6 @@ impl Page {
             events.push((COREWEBVIEW2_MOUSE_EVENT_KIND_WHEEL, y_units as i32));
         }
         if x_units != 0. {
-            // Shift turns a vertical wheel sideways in GPUI; the page turns
-            // it again from the same notch and modifier.
             events.push(if shift {
                 (COREWEBVIEW2_MOUSE_EVENT_KIND_WHEEL, x_units as i32)
             } else {
@@ -840,8 +813,6 @@ impl Page {
     }
 }
 
-/// The system's wheel setting GPUI scales a notch by; a page-at-a-time
-/// setting counts as the default three.
 fn system_wheel(
     setting: windows::Win32::UI::WindowsAndMessaging::SYSTEM_PARAMETERS_INFO_ACTION,
 ) -> f32 {
@@ -930,8 +901,6 @@ fn virtual_keys(
     keys
 }
 
-/// The page's system cursor as GPUI's, the inverse of the cursors
-/// gpui-fast-windows loads for each style.
 fn cursor_style(id: u32) -> CursorStyle {
     let is = |cursor: PCWSTR| cursor.0 as usize == id as usize;
     if is(IDC_IBEAM) {
@@ -961,9 +930,6 @@ impl Render for WebView {
     }
 }
 
-/// Where the page is laid out: it places the page's surface as it is
-/// prepainted, and while the page is shown takes its cursor and gives the
-/// keyboard back to GPUI on a press elsewhere.
 struct PageElement {
     view: Entity<WebView>,
 }
@@ -1040,8 +1006,6 @@ impl Element for PageElement {
             if !page.focused.get() {
                 return;
             }
-            // Whether the press reached the page is known once it has
-            // been dispatched, after GPUI's own listeners.
             let page = page.clone();
             cx.defer(move |_| {
                 if !page.pressed.get() {

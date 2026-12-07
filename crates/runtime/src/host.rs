@@ -1,9 +1,3 @@
-//! Dedicated-thread host execution seam.
-//!
-//! `AppState` is a plain `Send` value owned by the host loop. UI clients can
-//! reach it only through serialized protocol messages. Background completions use
-//! the same mailbox via [`HostCx::enqueue`].
-
 use std::future::Future;
 
 use tcode_protocol::{
@@ -23,11 +17,6 @@ pub(crate) type HostFn = Box<dyn FnOnce(&mut AppState, &mut HostCx) + Send + 'st
 
 pub type HostTask<T> = smol::Task<T>;
 
-/// The only execution/event context accepted by [`AppState`] methods.
-///
-/// Clones are `Send` and may be held by background work. All state mutation
-/// returns through `mailbox`; emitted events enter the serialized host-output
-/// stream.
 type CompletedCommands = std::collections::HashMap<
     String,
     std::collections::VecDeque<(
@@ -102,8 +91,6 @@ impl HostCx {
         smol::spawn(fut)
     }
 
-    /// The approved `smol::unblock` site for the runtime: blocking work is
-    /// scheduled here so the host owns every pool hand-off.
     #[allow(clippy::disallowed_methods)]
     pub fn unblock<R, F>(&self, f: F) -> HostTask<R>
     where

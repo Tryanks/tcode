@@ -399,7 +399,6 @@ pub fn list_git_branches(cwd: &Path) -> Result<Vec<String>, String> {
     Ok(parse_branch_list(&String::from_utf8_lossy(&output.stdout)))
 }
 
-/// Why a `git checkout` was refused.
 #[derive(Debug, PartialEq, Eq)]
 pub enum CheckoutError {
     Dirty,
@@ -453,8 +452,6 @@ pub fn run_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// Whether `cwd` is inside a work tree: `false` where git says it is not a repository, and
-/// git's error, or why git could not run, otherwise.
 pub(crate) fn is_git_repo(cwd: &Path) -> Result<bool, String> {
     let args = ["rev-parse", "--is-inside-work-tree"];
     let out = git_command(cwd)
@@ -472,8 +469,6 @@ pub(crate) fn is_git_repo(cwd: &Path) -> Result<bool, String> {
     }
 }
 
-/// The repository state of `cwd`; the default outside a repository, and git's
-/// own error when it cannot tell, or cannot read the status or the changed lines.
 pub fn read_status(cwd: &Path) -> Result<GitStatus, String> {
     if !is_git_repo(cwd)? {
         return Ok(GitStatus::default());
@@ -910,8 +905,6 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(temp);
     }
 
-    /// The branch counts as the default one only when `origin/HEAD` names it:
-    /// a remote that names none leaves it unknown, whatever the branch is called.
     #[test]
     fn status_tracks_the_upstream_and_the_branch_origin_head_names() {
         let (temp, root) = scratch_repo("tcode-status-upstream-test");
@@ -942,8 +935,6 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(temp);
     }
 
-    /// A branch diff asked for without a base is read against the branch `origin/HEAD` names,
-    /// though a `main` exists, and says which base it used.
     #[test]
     fn a_branch_diff_defaults_to_the_base_origin_head_names() {
         let (temp, root) = scratch_repo("tcode-diff-default-base-test");
@@ -970,8 +961,6 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(temp);
     }
 
-    /// A folder git says is no repository has the empty status; one git cannot run in is the
-    /// reason, not "no repository".
     #[test]
     fn no_repository_is_told_apart_from_git_failing_to_run() {
         let temp = std::env::temp_dir().join(format!("tcode-no-repo-{}", uuid::Uuid::new_v4()));
@@ -981,7 +970,6 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(temp);
     }
 
-    /// A repository whose status git cannot read is git's error, not a clean tree.
     #[test]
     fn a_status_git_cannot_read_is_its_error() {
         let (temp, root) = scratch_repo("tcode-status-unreadable-test");

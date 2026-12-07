@@ -1,5 +1,3 @@
-//! Circular context-window meter math and compact token formatting.
-
 use agent::TokenUsage;
 
 pub fn used_tokens(usage: &TokenUsage) -> Option<u64> {
@@ -25,8 +23,6 @@ pub fn is_overloaded(percentage: f32) -> bool {
     percentage > 90.0
 }
 
-/// One decimal below 10% (trim `.0`), otherwise a whole number.
-/// `None` or a non-finite input returns `None`.
 pub fn format_percentage(percentage: Option<f32>) -> Option<String> {
     let value = percentage?;
     if !value.is_finite() {
@@ -41,8 +37,6 @@ pub fn format_percentage(percentage: Option<f32>) -> Option<String> {
     }
 }
 
-/// Compact token count: `<1000` verbatim, `<10_000` as `x.yk`,
-/// `<1_000_000` as `Nk`, otherwise `x.ym`; trailing `.0` is omitted.
 pub fn format_tokens(value: Option<u64>) -> String {
     let Some(v) = value else {
         return crate::tr!("composer.context_unknown").into_owned();

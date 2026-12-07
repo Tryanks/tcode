@@ -141,10 +141,6 @@ fn a_child_awaiting_approval_says_so_first(cx: &mut TestAppContext) {
     link.close();
 }
 
-/// What a running agent is doing comes from the host's index, on the
-/// dispatched agent's thread or a native subagent's mirror, and gives way
-/// to its result as it settles, even before the host's index catches up
-/// with a native subagent the lead's transcript has seen end.
 #[gpui::test]
 fn a_running_agents_activity_gives_way_to_its_result(cx: &mut TestAppContext) {
     use agent::{AgentEvent, ItemContent, ItemStatus, ThreadItem};
@@ -445,8 +441,6 @@ fn settle_all_button_sends_the_lead_command(cx: &mut TestAppContext) {
         gpui_base::Root::new(panel, window, cx)
     });
     cx.simulate_resize(size(px(393.), px(852.)));
-    // The list lays its rows out again at the width it is resized to on
-    // the frame it asks for, which the app draws before a click lands.
     crate::test_frames::draw_settled(cx);
     let button = cx
         .debug_bounds("agents-settle-all")
@@ -475,9 +469,6 @@ fn settle_all_button_sends_the_lead_command(cx: &mut TestAppContext) {
     link.close();
 }
 
-/// Native subagents spawned before the client's loaded timeline page still
-/// appear in `Agents::of` via `SessionStatus::native_subagents`, keep running
-/// spawns ahead of finished ones, and do not duplicate once older history loads.
 #[gpui::test]
 fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplicate(
     cx: &mut TestAppContext,
@@ -569,7 +560,6 @@ fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplic
     let events_topic = Topic::SessionEvents {
         session_id: "lead".into(),
     };
-    // Tail page only contains `spawn_recent`; `spawn_early` is above the window.
     for msg in [
         line(
             Topic::SessionStatus {
@@ -626,8 +616,6 @@ fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplic
     };
     assert_consistent(cx);
 
-    // Loading the full history window containing `spawn_early` must keep the
-    // exact same list and count without duplicating rows.
     let early_spawn = ThreadItem {
         id: "spawn_early".into(),
         parent_item_id: None,

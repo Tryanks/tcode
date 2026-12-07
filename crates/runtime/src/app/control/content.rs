@@ -1,7 +1,3 @@
-//! Reading a thread's content for `tcode_control`: its outline, bounded reads by anchor,
-//! search inside one output and a file's edit history, all over the committed log and
-//! never touching the thread itself.
-
 use super::*;
 use control_mcp::{FileHistoryParams, OutlineParams, ReadParams, SearchInItemParams, parse_anchor};
 use serde::Serialize;
@@ -10,8 +6,6 @@ use tcode_services::thread_index::{self, IndexedLog, OutlineLevel, ReadSelection
 
 const READ_DEFAULT_BYTES: usize = 32 * 1024;
 const CONTEXT_LINES_DEFAULT: usize = 2;
-/// The first hit is shown whatever its size, so its context and lines are bounded: minified
-/// output would otherwise put a megabyte line into one answer.
 const CONTEXT_LINES_MAX: usize = 10;
 const HIT_LINE_BYTES: usize = 1024;
 
@@ -23,8 +17,6 @@ fn to_json<T: Serialize>(value: &T) -> Result<serde_json::Value, String> {
     serde_json::to_value(value).map_err(|error| error.to_string())
 }
 
-/// `build(budget)` with the budget lowered until its answer fits `cap` bytes of JSON: the
-/// services layer budgets text, and anchors, fences and JSON escaping add to it.
 fn fit<T: Serialize>(cap: usize, budget: usize, mut build: impl FnMut(usize) -> T) -> T {
     let mut budget = budget.min(cap);
     let mut answer = build(budget);
@@ -60,7 +52,6 @@ struct ThreadOutline<'a> {
 struct LifecycleMarker {
     kind: &'static str,
     at: u64,
-    /// The last entry recorded before it.
     #[serde(skip_serializing_if = "Option::is_none")]
     after: Option<String>,
 }
@@ -169,7 +160,6 @@ fn invalid_anchor(text: &str) -> String {
     format!("invalid anchor {text:?}: expected <thread_id>#<position>")
 }
 
-/// The read's selection per thread, in the order the caller named them.
 fn read_selections(params: &ReadParams) -> Result<Vec<ThreadSelection>, String> {
     let given = [
         params.anchors.is_some(),
@@ -244,7 +234,6 @@ fn read_selections(params: &ReadParams) -> Result<Vec<ThreadSelection>, String> 
     }])
 }
 
-/// The full output of the tool call or command recorded at `position`.
 fn item_output(log: &IndexedLog, position: u64) -> Option<&str> {
     log.entries()
         .filter(|(at, _)| *at == position)
@@ -625,7 +614,6 @@ fn read_answer(
     })
 }
 
-/// The lines of the output recorded at `position` that match the query, with context.
 fn search_in_item(
     log: &IndexedLog,
     position: u64,

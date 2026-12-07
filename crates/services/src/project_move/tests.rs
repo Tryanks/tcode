@@ -10,7 +10,6 @@ fn git_in(dir: &Path, args: &[&str]) -> String {
     let output = crate::process::command("git")
         .args(args)
         .current_dir(dir)
-        // The test reads; a status refresh must not rewrite what it compares.
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_AUTHOR_NAME", "tcode")
         .env("GIT_AUTHOR_EMAIL", "tcode@localhost")
@@ -39,8 +38,6 @@ fn status(dir: &Path) -> String {
     )
 }
 
-/// Everything of a checkout the move must leave as it was: its status, the
-/// bytes of its index and HEAD, and the stash.
 fn untouched(dir: &Path) -> (String, Vec<u8>, Vec<u8>, String) {
     let path = |name: &str| {
         let path = PathBuf::from(git_in(dir, &["rev-parse", "--git-path", name]).trim());

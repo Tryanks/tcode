@@ -7,18 +7,10 @@ use tcode_services::store::{
 
 use super::*;
 
-/// How long blob files nothing names are kept before collection, so a blob
-/// written for a row about to commit is never taken.
 const BLOB_GRACE: Duration = Duration::from_secs(60 * 60);
-/// How long a pass that ran out of disk waits before trying again.
 const NO_SPACE_RETRY: Duration = Duration::from_secs(15 * 60);
 const REPORT_EVERY: Duration = Duration::from_secs(1);
 
-/// The background pass over the store: train the row dictionary, move an
-/// older build's threads in, retire its file, compact marked threads and
-/// collect unnamed blobs. Every write is one bounded step through the store
-/// writer, queued only once the one before it finished, so the pass never
-/// delays the writes queued behind it by more than one step.
 pub(super) struct StoragePassRun {
     stop: Arc<AtomicBool>,
 }
@@ -68,7 +60,6 @@ enum Finish {
 }
 
 impl AppState {
-    /// Start the pass unless it is running.
     pub(crate) fn start_storage_pass(&mut self, cx: &mut HostCx) {
         if self.storage_pass.is_some() {
             return;
@@ -242,7 +233,6 @@ async fn pass(
         source,
         compactions,
     } = work;
-    // Moving is what clients see; the steps after it are short or routine.
     let mut report = (source && !moves.is_empty()).then(MoveReport::default);
     if let Some(report) = report.as_mut() {
         report.report(store, host_cx).await;
@@ -450,8 +440,6 @@ async fn commit(host_cx: &HostCx, step: StorageStep, totals: &mut Totals) -> Opt
     }
 }
 
-/// A step of the pass that failed, reported to the host's clients with the
-/// store's own words: what it left undone stays undone until the next start.
 fn failed(host_cx: &HostCx, totals: &mut Totals, message: String) {
     totals.failed += 1;
     host_cx.enqueue(move |state, cx| state.report_error(RuntimeError::External(message), cx));

@@ -106,12 +106,6 @@ impl InlineParser for MathParser {
     }
 }
 
-/// A display formula that starts a line (`\[` or `$$`) is a block of its own,
-/// so the lines up to its closing delimiter are never read as paragraph
-/// structure: a lone `=` or `---` inside the formula would otherwise turn the
-/// paragraph into a setext heading or a thematic break and split the formula.
-/// The block keeps its delimiters and is parsed inline like a paragraph, so an
-/// unclosed formula stays visible as text while the message streams in.
 #[derive(Debug)]
 pub(super) struct MathBlock;
 

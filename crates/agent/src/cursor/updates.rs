@@ -1,7 +1,3 @@
-//! Cursor's `session/update`s on top of the standard mapping: tool results
-//! judged by their `rawOutput`, and task tools with the subagent sessions
-//! they run as canonical Subagent items and their children.
-
 use crate::JsonValueExt as _;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -12,11 +8,9 @@ use serde_json::Value;
 use crate::acp_session::State;
 use crate::{AgentEvent, ItemContent, ItemStatus, ThreadItem};
 
-/// One Cursor session and the subagent sessions under it.
 pub(super) struct Updates {
     cwd: PathBuf,
     spawns: HashMap<String, Spawn>,
-    /// Subagent sessions by Cursor session id.
     children: HashMap<String, Child>,
 }
 
@@ -35,9 +29,6 @@ struct Child {
     state: State,
 }
 
-/// Where a subagent session's items go: ids namespaced by its Cursor session
-/// id (a child numbers its text blocks from one as the parent does), parented
-/// to its Subagent item.
 struct Scope<'a> {
     session: &'a str,
     spawn_item_id: &'a str,
@@ -82,8 +73,6 @@ impl Updates {
         }
     }
 
-    /// `subagent_spawned` and `subagent_state_update`, which Cursor sends
-    /// when the client negotiates `_meta.subagents`.
     pub(super) fn subagent_update(&mut self, params: &Value) -> Vec<AgentEvent> {
         let (Some(session), Some(update)) = (params.str_at("sessionId"), params.get("update"))
         else {
@@ -252,7 +241,6 @@ fn item_id(scope: Option<&Scope<'_>>, id: &str) -> String {
     }
 }
 
-/// Cursor's task tool, which runs a subagent: its `rawInput` names itself.
 fn is_task(raw_input: Option<&Value>) -> bool {
     raw_input
         .and_then(|input| input.get("_toolName"))
@@ -315,10 +303,6 @@ impl Spawn {
     }
 }
 
-/// Cursor reports every finished tool `completed`; how it went is only in
-/// its `rawOutput`: a shell's `exitCode`, a tool's `error`, or a call the
-/// user `rejected` or the permissions denied. Also gives a shell result its
-/// output as text. Returns the id of a tool that was declined.
 fn judge_tool_result(update: &mut acp::SessionUpdate) -> Option<String> {
     let acp::SessionUpdate::ToolCallUpdate(update) = update else {
         return None;

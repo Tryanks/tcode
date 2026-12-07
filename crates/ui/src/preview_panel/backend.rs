@@ -19,16 +19,12 @@ use crate::typography::TextRole as _;
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Whether the pointer is dragging a gpui-base resize handle. Base keeps the
-/// handle's drag payload private; the resize cursor its band hands the drag is
-/// the public sign of one.
 fn resize_drag_active(cx: &App) -> bool {
     matches!(
         cx.active_drag_cursor_style(),
@@ -39,21 +35,11 @@ fn resize_drag_active(cx: &App) -> bool {
 #[cfg(not(target_os = "android"))]
 const HANDLE_BAND_REACH: Pixels = px(5.);
 
-/// The even margin between the panel's content area and the page's frame.
-/// It is at least the band's reach, so the resize handle beside the panel
-/// (the right panel's edge) is GPUI content along its whole width and never
-/// lies over the page.
 #[cfg(not(target_os = "android"))]
 fn page_margin(cx: &App) -> Pixels {
     cx.theme().tokens.spacing.sm.max(HANDLE_BAND_REACH)
 }
 
-/// Whether a press lands on the strip left of the page where a resize handle
-/// sits: the margin, the frame's border and the band's half beyond the
-/// panel's edge. Base tells nothing outside a handle's own renderer that the
-/// handle is pressed, and a drag starts only once the pointer is past GPUI's
-/// 2px drag threshold, which from this strip can already be over the page; so
-/// the press itself is the signal.
 #[cfg(not(target_os = "android"))]
 fn on_page_seam(page: Bounds<Pixels>, position: Point<Pixels>, cx: &App) -> bool {
     let distance = page.left() - position.x;
@@ -65,8 +51,6 @@ fn on_page_seam(page: Bounds<Pixels>, position: Point<Pixels>, cx: &App) -> bool
 
 pub(super) struct Backend {
     lifecycle: gpui::Entity<BrowserLifecycle>,
-    /// The lifecycle holds this only weakly so an async Windows completion
-    /// cannot install after its owning panel has been dropped.
     _owner: Rc<()>,
     compact_panel_selected: bool,
     seam_pressed: bool,
@@ -137,10 +121,6 @@ impl PreviewPanel {
         }
     }
 
-    /// Redraw the window that draws [`Self::native_fade`] whenever a fade
-    /// starts: a page shown again by this panel alone, as when a resize
-    /// handle is released, would otherwise wait at transparent for something
-    /// else to redraw it.
     pub(crate) fn observe_native_fade<T: 'static>(
         panel: &gpui::Entity<Self>,
         cx: &mut Context<T>,
@@ -223,16 +203,10 @@ impl PreviewPanel {
             .unwrap_or_else(|| session_id.to_owned())
     }
 
-    /// Hide native children that no longer belong to the visible Preview
-    /// panel. This deliberately never shows a child: an opening transition
-    /// may still have stale bounds until `render` mounts its GPUI owner.
-    /// `AppShell` calls this before it removes Preview from the layout tree.
     pub fn sync_visibility(&mut self, cx: &mut Context<Self>) {
         self.update_visibility(false, cx);
     }
 
-    /// Full show/hide synchronization, called only while `PreviewPanel` is
-    /// mounted and has laid out the WebView owner for this frame.
     fn sync_mounted_visibility(&mut self, cx: &mut Context<Self>) {
         self.update_visibility(true, cx);
     }
@@ -249,12 +223,6 @@ impl PreviewPanel {
             self.preview_tab_showing(cx)
                 && !self.covered
                 && self.store.read(cx).preview_browser_settings().enabled
-                // gpui-fast-macos hands a drag GPUI began to the native
-                // view under the pointer (`send_window_event` hit-tests
-                // whenever no native view owns the press) and GPUI's own view
-                // then drops the event, so a resize handle stops following
-                // the pointer over the page. A hidden view is not hit-tested,
-                // so the page hides at once (`yield_to_resize_handles`).
                 && !yielding
                 && (!window_state.compact
                     || (!self.compact_overflow_open
@@ -276,17 +244,6 @@ impl PreviewPanel {
         });
     }
 
-    /// Keep the page out of the pointer's way while a resize handle is held:
-    /// let it go when a handle beside it is pressed or a resize drag is seen,
-    /// and show it again, at the size the drag left, when the button is
-    /// released. Window listeners, so this holds whether or not anything
-    /// re-renders this panel in between.
-    ///
-    /// The page does not fade out here: a cover would come a frame after the
-    /// press, and an inward drag's first motion would land on the native view
-    /// in that frame, GPUI would never see it, and the divider would not
-    /// move. It hides inside the press, and fades back in where the platform
-    /// allows it ([`BrowserLifecycle::show_for`]).
     #[cfg(not(target_os = "android"))]
     pub(super) fn yield_to_resize_handles(
         &self,
@@ -326,9 +283,6 @@ impl PreviewPanel {
                 });
                 window.on_mouse_event({
                     let panel = panel.clone();
-                    // Capture, while the drag is still active: GPUI ends it
-                    // after this event dispatches, and the render this asks
-                    // for comes after that.
                     move |_: &MouseUpEvent, phase, _, cx| {
                         if !phase.capture() {
                             return;
@@ -713,8 +667,6 @@ impl PreviewPanel {
             .min_h_0()
             .w_full()
             .into_any_element();
-        // `ensure_webview` creates children hidden; make the owning
-        // conversation visible only after the current layout owns it.
         self.sync_mounted_visibility(cx);
         let error = active.and_then(|key| self.lifecycle().read(cx).load_error(key, cx));
         if let Some(shown) = crate::motion::shown("preview-load-error", error, SHOW, window, cx) {
@@ -768,8 +720,6 @@ impl PreviewPanel {
         let key = self.routed_key(&session_id, cx);
         log::info!("preview: handling {} for session {session_id}", op.kind());
 
-        // Gate on the Browser settings: a disabled browser rejects every op;
-        // `allow_evaluate` gates only `preview_evaluate`.
         let browser = self.store.read(cx).preview_browser_settings();
         if !browser.enabled {
             let _ = reply.try_send(Err(crate::tr!("browser.disabled_error").into_owned()));
@@ -782,9 +732,6 @@ impl PreviewPanel {
             return;
         }
 
-        // The conversation may be one nobody is looking at: size its browser
-        // as the panel would before the op drives the page. A resize only
-        // changes that size, so it creates no browser.
         if !matches!(&op, PreviewRequest::Resize { .. }) {
             self.ensure_webview(&key, window, cx);
         }
@@ -877,8 +824,6 @@ impl PreviewPanel {
                 cx.notify();
                 let _ = reply.try_send(Ok(PreviewResponse::Json(payload)));
             }
-            // `key` is the routed conversation key; bind the keyboard key
-            // apart so it cannot shadow it.
             PreviewRequest::Press {
                 key: pressed,
                 modifiers,
@@ -948,7 +893,6 @@ impl PreviewPanel {
         let _ = reply.try_send(Ok(PreviewResponse::Json(payload)));
     }
 
-    /// The browser for `key` exists, or `reply` has heard why not.
     fn ready_or_reply(
         &mut self,
         key: &str,
@@ -994,7 +938,6 @@ impl PreviewPanel {
         self.answer_with(key, answered, reply, |_| {}, cx);
     }
 
-    /// Forward a page's answer to `reply`, after `finish` adds to it.
     fn answer_with(
         &self,
         key: &str,
@@ -1037,9 +980,6 @@ impl PreviewPanel {
         .detach();
     }
 
-    /// The page's URL, title and loading state, with this conversation's
-    /// canvas, the platform's load error and what the console recorded
-    /// since the page last navigated.
     fn status(&mut self, key: &str, reply: ReplyTx, window: &mut Window, cx: &mut Context<Self>) {
         if !self.ready_or_reply(key, &reply, window, cx) {
             return;
@@ -1057,8 +997,6 @@ impl PreviewPanel {
             })
             .unwrap_or_else(|| serde_json::json!({ "mode": "fill" }));
         let lifecycle = self.lifecycle();
-        // The page cannot see a failed navigation, so the agent would keep
-        // describing whatever was on screen before it.
         let load_error = lifecycle.read(cx).load_error(key, cx);
         let summary = lifecycle.read(cx).page_summary(key);
         #[cfg(target_os = "android")]
@@ -1097,8 +1035,6 @@ impl PreviewPanel {
         self.answer_with(key, answered, reply, finish, cx);
     }
 
-    /// Wait until the page meets every condition: the agent watches the DOM
-    /// and the engine the navigations, and nothing polls.
     #[allow(clippy::too_many_arguments)]
     fn wait_for(
         &mut self,
@@ -1207,11 +1143,6 @@ impl PageSize {
     }
 }
 
-/// The page's size: a fixed `canvas` within the area, or the whole area,
-/// gliding over [`GLIDE`] when the one changes to the other or the canvas
-/// changes. gpui has no layout transition and the native view follows its
-/// element's bounds, so the size is eased here; a panel resized is followed
-/// at once. Before the area is known the page fills it.
 fn page_size(canvas: Option<(u32, u32)>, window: &mut Window, cx: &mut App) -> PageSize {
     #[derive(Default)]
     struct Glide {

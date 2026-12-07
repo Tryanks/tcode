@@ -1,16 +1,9 @@
-//! Holding Queue opens the touch chooser; sliding up reveals it early.
-//! Only the finger's height decides the release: above the gap under the
-//! Steer target steers, level with Queue queues, and below Queue cancels,
-//! wherever the finger is horizontally. A tap queues without showing the
-//! chooser.
-
 use super::super::*;
 use gpui::{Bounds, Pixels, Point, TouchDragEvent, TouchPhase, canvas, deferred};
 use gpui_base::Positioner;
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHOICE_GAP: Pixels = px(8.);
@@ -33,11 +26,6 @@ impl SteerGesture {
 }
 
 impl Composer {
-    /// The touch handlers painted over the compact Queue button. The drag is
-    /// claimed on the first touch, before it could become a tap, a long
-    /// press or a scroll of the thread behind it. That claim ends the
-    /// window's own long-press recognition for this touch, so the hold is
-    /// timed here with gpui's long-press duration.
     pub(in super::super) fn render_steer_gesture(&self, cx: &mut Context<Self>) -> AnyElement {
         let composer = cx.entity();
         let touch = canvas(

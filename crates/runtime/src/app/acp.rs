@@ -69,8 +69,6 @@ impl AppState {
             .unwrap_or_default()
     }
 
-    /// Every harness as clients present it: the native ones, then each
-    /// installed ACP agent with the registry's newer version, if any.
     pub(crate) fn harness_descriptions(&self) -> Vec<tcode_protocol::HarnessDescription> {
         let registry = self.acp_marketplace();
         let native = ProviderKind::NATIVE
@@ -238,8 +236,6 @@ impl AppState {
         });
     }
 
-    /// Register a user-defined ACP agent (the escape hatch for anything not in
-    /// the registry): an arbitrary command that speaks ACP over its stdio.
     pub fn add_custom_acp_agent(
         &mut self,
         name: String,
@@ -358,11 +354,6 @@ impl AppState {
         });
     }
 
-    /// A running session of ACP agent `id` reported the models it offers
-    /// ([`AgentEvent::ProviderModels`]), which an agent may fill in after its
-    /// `session/new` answered. A session marks the model it is set to; the
-    /// one a new session starts on is only the listing's to say, and stays
-    /// while the agent still offers it.
     pub(super) fn adopt_acp_session_models(&mut self, id: &str, models: &[ModelSpec]) {
         let Some(catalog) = self.providers.acp_catalogs.get_mut(id) else {
             return;
@@ -447,12 +438,6 @@ impl AppState {
         self.persist_meta(&meta, cx);
     }
 
-    /// Run the thread on installed ACP agent `id` (a row of the model
-    /// picker's rail for that agent): on `model`, one of the agent's own, or
-    /// with none on the one it starts with. Another model of the agent the
-    /// thread runs is taken where the agent runs, keeping the thread's
-    /// options. Another agent cannot take up this one's session, so a thread
-    /// with history relays it once confirmed, as for another provider.
     pub fn set_active_acp_agent(
         &mut self,
         target_id: &str,
@@ -522,14 +507,6 @@ impl AppState {
         self.preview_draft_or_persist_active(target_id, cx);
     }
 
-    /// Reset the *preferences* to defaults. Anything the user had to configure
-    /// or install survives: provider profiles and their credentials, the ACP
-    /// agents on disk, and the legacy binary overrides — wiping those would cost
-    /// re-authentication and re-downloads, which is never what "restore
-    /// defaults" means. Sidebar/UI state (collapsed projects, favorites, sort,
-    /// layout, last-visited) is preserved for the same reason, and `unknown`
-    /// must survive so a newer build's keys are not destroyed by an older one.
-    /// The theme is reset; the caller re-applies it to the window.
     pub fn reset_settings(&mut self, cx: &mut HostCx) {
         let settings = Settings {
             providers: self.settings.providers.clone(),
@@ -567,11 +544,6 @@ pub(super) fn adopt_stored_acp_model(meta: &mut SessionMeta) {
     }
 }
 
-/// What an ACP thread shows before its agent runs, from what the agent
-/// offers a new session: the model it starts on, unless the thread chose one,
-/// and its options, each at the value a session starts at unless the thread
-/// chose another. The options are the catalog's until the agent's own
-/// process describes them.
 fn seed_from_catalog(active: &mut ActiveSession, catalog: &agent::AcpCatalog) {
     if active.meta.model.is_none() {
         active.meta.model = catalog.default_model().map(str::to_owned);

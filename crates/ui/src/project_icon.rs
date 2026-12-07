@@ -23,7 +23,6 @@ use tcode_protocol::{IconImageEntry, QueryResponse};
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
@@ -63,9 +62,6 @@ pub(crate) fn artwork(host: images::ImageHost, project: &Project, size: f32) -> 
     .into_any_element()
 }
 
-/// A project's picture, or its folder when it has none, fading in once it
-/// is known rather than appearing at once after the blank `img` draws while
-/// it decodes.
 #[derive(IntoElement)]
 struct Artwork {
     id: SharedString,
@@ -109,7 +105,6 @@ pub(crate) fn open(
     window.open_dialog(cx, move |dialog, _, _| {
         let content = picker.clone();
         dialog
-            // Enter in a path or filter field must not confirm the dialog.
             .on_ok(|_, _, _| false)
             .title(crate::tr!("project_icon.title"))
             .wide()
@@ -387,9 +382,6 @@ impl Render for Picker {
         let columns = ((f32::from(self.grid_width) + TILE_GAP) / (TILE_WIDTH + TILE_GAP))
             .floor()
             .max(1.) as usize;
-        // The grid is a uniform_list, which needs a definite height; it shares
-        // the dialog with the path and search fields, so it takes what the
-        // window leaves instead of DIALOG_LIST_HEIGHT.
         let viewport_height =
             (f32::from(window.viewport_size().height) * 0.9 - 360.).clamp(48., 320.);
         let leaving = crate::motion::shown(

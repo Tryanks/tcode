@@ -1,19 +1,3 @@
-//! Text selection across one document: a chat transcript, or a standalone
-//! Markdown view such as a pull request comment. What a document selects in
-//! is the text its views paint: a reply's Markdown, and a visualization's
-//! page.
-//!
-//! gpui-base's window text selection serves the whole window, and that reach
-//! is what a transcript cannot live with: every left press anywhere in the
-//! window clears it and begins a gesture, one gesture spans every pane, and
-//! a gesture ends only from a release that reaches the root in the bubble
-//! phase, so a drop target or a click handler that stops the release leaves
-//! it following the pointer. It also selects by screen geometry, so a table
-//! is read row band by row band rather than cell by cell. Here a document
-//! owns its selection: only a press on its own area begins one, the release
-//! is heard in the capture phase, and the ends are positions in the
-//! document's text, which order the way it reads.
-
 use std::{cell::RefCell, ops::RangeInclusive, rc::Rc};
 
 use gpui::{
@@ -33,8 +17,6 @@ use super::{
 use crate::theme::ActiveTheme as _;
 use crate::touch_selection::{EditMenuItem, TouchSelectionLayout, TouchSelectionOverlay};
 
-/// A position in one entry of a document. Entries are numbered in the order
-/// the document shows them; a standalone view is entry 0 of its own.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct DocPoint {
     pub(crate) entry: u64,
@@ -86,7 +68,6 @@ pub(crate) fn render_path(path: &str) -> Rc<[u32]> {
 
 pub(crate) trait EntryText {
     fn text_between(&self, start: &TextPosition, end: &TextPosition) -> String;
-    /// The positions before the entry's first character and after its last.
     fn extent(&self) -> Option<(TextPosition, TextPosition)>;
     fn segment_text(&self, path: &[u32], line: u32) -> Option<String>;
 }
@@ -105,8 +86,6 @@ impl EntryText for BlockNode {
     }
 }
 
-/// The text of the entries a document holds in `range`, in order, for
-/// copying text that is not on screen.
 pub(crate) type EntryNodes = Rc<dyn Fn(RangeInclusive<u64>, &App) -> Vec<(u64, Rc<dyn EntryText>)>>;
 
 pub(crate) struct PaintedRun {
@@ -175,7 +154,6 @@ enum Unit {
 struct Touch {
     active: bool,
     menu_open: bool,
-    /// A finger is panning the text, and the menu steps aside until it lifts.
     panning: bool,
     dragging: Option<(SelectionEdge, Point<Pixels>)>,
 }
@@ -190,9 +168,6 @@ pub struct SelectionDocument {
     anchor: Option<DocPoint>,
     focus: Option<DocPoint>,
     gesture: Option<DocPoint>,
-    /// The word or line a double or triple click selected, and its ends. A
-    /// drag from that click and a shift-click after it extend the selection
-    /// by the same unit, and keep it selected whichever way they go.
     unit: Option<(Unit, DocPoint, DocPoint)>,
     entries: EntryNodes,
     frame: Rc<RefCell<Frame>>,
@@ -231,7 +206,6 @@ impl SelectionDocument {
         }
     }
 
-    /// The selection's ends in document order, when it selects anything.
     pub(crate) fn span(&self) -> Option<(&DocPoint, &DocPoint)> {
         let (anchor, focus) = (self.anchor.as_ref()?, self.focus.as_ref()?);
         match anchor.cmp(focus) {
@@ -281,9 +255,6 @@ impl SelectionDocument {
         self.changed(cx);
     }
 
-    /// The document's entries moved `by` places (entries came or went
-    /// before them): the selection moves with its text, and goes when the
-    /// entry an end is in went.
     pub(crate) fn move_entries(&mut self, by: i64, cx: &mut Context<Self>) {
         if by == 0 || (self.anchor.is_none() && self.gesture.is_none() && self.unit.is_none()) {
             return;
@@ -340,7 +311,6 @@ impl SelectionDocument {
         self.touch.menu_open = true;
     }
 
-    /// The part of the run at `origin`, `len` bytes long, that is selected.
     pub(crate) fn run_range(
         &self,
         entry: u64,
@@ -467,9 +437,6 @@ impl SelectionDocument {
         Some((at(range.start), at(range.end)))
     }
 
-    /// A press: a caret at `point`, or with `extend` the selection from its
-    /// anchor to `point`, by the held unit after a double or triple click,
-    /// which a drag then moves.
     fn press(&mut self, point: DocPoint, extend: bool, cx: &mut Context<Self>) {
         self.touch = Touch::default();
         if extend && let Some(unit) = self.unit.clone() {
@@ -498,8 +465,6 @@ impl SelectionDocument {
         true
     }
 
-    /// Keep the click that selected a unit going: until its button is
-    /// released, a drag extends the selection by that unit.
     fn hold_unit(&mut self, cx: &mut Context<Self>) {
         let start = self.unit.as_ref().map(|(_, start, _)| start.clone());
         self.set_gesture(start, cx);
@@ -782,11 +747,6 @@ impl RenderOnce for SelectionArea {
             let prepaint_document = document.clone();
             canvas(
                 move |bounds, window, cx| {
-                    // Before the content, whose views register what they
-                    // paint into this frame, and whose blocking hitboxes (a
-                    // copy button, a menu) then keep presses for themselves.
-                    // The clip the text scrolls under: a standalone view's own
-                    // bounds are one message, not the page that scrolls it.
                     let viewport = window.content_mask().bounds;
                     prepaint_document.read(cx).begin_frame(viewport);
                     window.insert_hitbox(bounds, HitboxBehavior::Normal)
@@ -886,7 +846,6 @@ fn listen(document: &Entity<SelectionDocument>, hitbox: Hitbox, window: &mut Win
                 return;
             }
             GlobalState::init(cx);
-            // A finger pans; a tap only puts away what a long press selected.
             if GlobalState::is_touch_press(cx) {
                 document.update(cx, |document, cx| document.clear(cx));
                 return;
@@ -946,15 +905,12 @@ fn listen(document: &Entity<SelectionDocument>, hitbox: Hitbox, window: &mut Win
         let document = document.clone();
         move |event: &LongPressEvent, phase, window, cx| {
             let started = event.phase == TouchPhase::Started;
-            // A long press elsewhere selects there instead; heard before a
-            // field that takes the press for itself.
             if phase.capture() {
                 if started && !hitbox.is_hovered(window) {
                     document.update(cx, |document, cx| document.clear(cx));
                 }
                 return;
             }
-            // On the text, it selects unless what lies over the text took it.
             if started {
                 if window.default_prevented() || !hitbox.is_hovered(window) {
                     return;
@@ -970,8 +926,6 @@ fn listen(document: &Entity<SelectionDocument>, hitbox: Hitbox, window: &mut Win
                     document.touch.active = document.has_selection();
                 });
                 if document.read(cx).touch.active {
-                    // The window keeps a capture only from a press whose
-                    // default was taken.
                     window.capture_long_press(&document);
                     window.prevent_default();
                     cx.stop_propagation();
@@ -1066,11 +1020,6 @@ fn clamp_into(pointer: Point<Pixels>, bounds: Bounds<Pixels>) -> Point<Pixels> {
     )
 }
 
-/// The character boundary in a run nearest to `window_point`, on the row at
-/// its height.
-///
-/// `TextLayout::index_for_position` returns the start of the character under
-/// the point; a point on a character's right half ends after it.
 pub(crate) fn nearest_boundary(
     text: &str,
     layout: &TextLayout,
@@ -1125,7 +1074,6 @@ pub(crate) struct Membership {
 }
 
 impl Membership {
-    /// The part of the run at `origin`, `len` bytes long, that is selected.
     pub(crate) fn selected_range(
         &self,
         origin: &RunOrigin,
@@ -1326,14 +1274,11 @@ mod tests {
 
         long_press(cx, point(px(12.), px(8.)));
         assert_eq!(selected(&markdown, cx), "Paragraph");
-        // Read-only text offers Copy and Select All, nothing that edits.
         assert!(cx.debug_bounds("edit-menu-copy").is_some());
         assert!(cx.debug_bounds("edit-menu-select-all").is_some());
         assert!(cx.debug_bounds("edit-menu-cut").is_none());
         assert!(cx.debug_bounds("edit-menu-paste").is_none());
 
-        // Select All takes the whole message, the blocks never laid out
-        // included, and keeps the menu.
         tap(cx, "edit-menu-select-all");
         assert_eq!(selected(&markdown, cx), expected);
         assert!(cx.debug_bounds("edit-menu-copy").is_some());
@@ -1415,8 +1360,6 @@ mod tests {
         assert!(cx.debug_bounds("edit-menu-cut").is_none());
     }
 
-    /// On a phone, a long press on a link offers the link's menu instead of
-    /// selecting its word, and one on plain text still selects.
     #[gpui::test]
     fn long_press_on_a_link_offers_its_menu_on_a_phone(cx: &mut TestAppContext) {
         let (_, markdown, cx) = open_body("Alpha beta\n\n[click](https://example.com)", cx);

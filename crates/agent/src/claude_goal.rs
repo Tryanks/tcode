@@ -1,7 +1,3 @@
-//! A Claude Code session's `/goal`, read from the `goal_status` records its
-//! transcript keeps. stream-json drops the CLI's own `active_goal` event; the
-//! transcript is also what the CLI restores a goal from on `--resume`.
-
 use crate::JsonValueExt as _;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
@@ -52,7 +48,6 @@ impl GoalTranscript {
         let before = self.goal.clone();
         let live = !self.history;
         match read_lines_from(path, &mut self.offset, |line| {
-            // Most records are large and never goals; skip parsing them.
             if !line.contains("\"goal_status\"") {
                 return;
             }
@@ -99,10 +94,6 @@ fn read_lines_from(
     }
 }
 
-/// One transcript record. Setting a goal writes a `sentinel` that is not
-/// `met`, clearing it one that is; each check writes whether it was `met`
-/// (or `failed`, judged impossible) with its reason. A met or failed goal is
-/// cleared by the CLI, so only a live one stays to be shown.
 fn fold(goal: &mut Option<Goal>, record: &Value, live: bool) {
     if record.str_at("type") != Some("attachment") {
         return;
@@ -181,8 +172,6 @@ mod tests {
         std::fs::write(project.join(format!("{session_id}.jsonl")), contents).unwrap();
     }
 
-    /// Recorded from Claude Code 2.1.309: `/goal`, two unmet checks, then a
-    /// met one, each appended while the session runs.
     #[test]
     fn live_records_follow_the_goal_to_completion() {
         let dir = claude_dir();

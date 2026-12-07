@@ -1,6 +1,3 @@
-//! Asking a host whose a token is: one read of its current-user endpoint, before the token is
-//! saved, or for the token in use when its account is not yet known.
-
 use crate::settings::{SettingsStore, Verdict};
 use std::{
     collections::BTreeMap,
@@ -15,14 +12,11 @@ use tcode_core::{
 const DEADLINE: Duration = Duration::from_secs(15);
 const BODY_LIMIT: u64 = 256 * 1024;
 
-/// What the host said about a token it answered: whose it is, and the scopes Tcode needs that
-/// it lacks, where the host names them.
 pub(crate) type Whose = Result<(Option<HostAccount>, Vec<String>), TokenCheck>;
 
 pub(crate) struct Answer {
     pub(crate) status: u16,
     headers: BTreeMap<String, String>,
-    /// What the host answered, or why it could not be read.
     body: Result<serde_json::Value, String>,
 }
 
@@ -35,8 +29,6 @@ impl Answer {
         self.headers.get(name).map(String::as_str)
     }
 
-    /// The body of a success; a refusal of the token, or another answer, as the check it is.
-    /// A success whose body cannot be read says whose the token is to nobody.
     pub(crate) fn accepted(self) -> Result<serde_json::Value, TokenCheck> {
         match self.status {
             200..=299 => self.body.map_err(|error| TokenCheck::Unreadable {
@@ -106,7 +98,6 @@ fn nonempty(value: &serde_json::Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The check a token gets before it is saved.
 pub(crate) fn check(whose: Whose) -> TokenCheck {
     match whose {
         Ok((account, missing)) if missing.is_empty() => TokenCheck::Accepted { account },
@@ -122,8 +113,6 @@ pub(crate) fn now() -> u64 {
         .as_secs()
 }
 
-/// A token, saved or from the environment, that a host answered (`Some(true)`) or refused
-/// (`Some(false)`) a request with. A CLI's login is its own to keep; nothing is recorded for it.
 pub(crate) fn record(
     store: &SettingsStore,
     kind: HostKind,
@@ -148,8 +137,6 @@ pub(crate) fn record(
     }
 }
 
-/// Learns whose the token in use is when that is not yet known, and records the answer: the
-/// account, or a refusal. A CLI's login and a token already refused are left alone.
 pub(crate) fn identify(
     store: &SettingsStore,
     kind: HostKind,
@@ -181,8 +168,6 @@ pub(crate) fn identify(
     }
 }
 
-/// What the host's last answer to the token in use says: the account it signs in as, and a
-/// problem when it was refused, or when a saved one was never answered.
 pub(crate) fn assessed(
     store: &SettingsStore,
     kind: HostKind,

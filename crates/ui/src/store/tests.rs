@@ -437,9 +437,6 @@ impl Drop for ScriptedSpace {
     }
 }
 
-/// The settings a member device keeps for its space cannot be read: the
-/// user is told, the workspace runs on defaults, and a change made there
-/// writes nothing over what the device saved.
 #[gpui::test]
 fn unreadable_member_settings_are_reported_and_never_written_over(cx: &mut TestAppContext) {
     use std::cell::RefCell;
@@ -1212,7 +1209,6 @@ fn scripted_host_send_waits_for_ack_and_rejection_offers_retry(cx: &mut TestAppC
             vec![(accepted_key.clone(), "hello".into(), None, true)]
         );
         store.show_alone("another".into(), cx);
-        // Adoption must survive navigation even when no history is retained.
         store.receive(
             EventEnvelope {
                 request_id: None,
@@ -1511,11 +1507,6 @@ fn archived_list_that_fails_says_why_and_waits_for_a_new_revision(cx: &mut TestA
     link.close();
 }
 
-/// The threads list never says "no threads" before the host's baseline.
-/// A host reached over a link is waited for behind a skeleton, which
-/// fades out over the baseline; the host in this process answers within
-/// moments, so its list stays empty until then and shows at once, with
-/// no skeleton drawn at launch.
 #[gpui::test]
 fn threads_wait_for_baseline_before_rendering_empty(cx: &mut TestAppContext) {
     use gpui::{px, size};
@@ -2071,9 +2062,6 @@ fn a_full_remote_device_attributes_only_space_members(cx: &mut TestAppContext) {
     });
 }
 
-/// A thread is read only once its conversation has loaded and is on
-/// screen, and stays read through updates that land while it is shown. A
-/// view left before its conversation arrived reports nothing.
 #[gpui::test]
 fn a_thread_is_reported_read_once_its_conversation_loads(cx: &mut TestAppContext) {
     let (to_host, outgoing) = async_channel::unbounded();
@@ -2121,8 +2109,6 @@ fn a_thread_is_reported_read_once_its_conversation_loads(cx: &mut TestAppContext
 
         store.show_alone("shown".into(), cx);
         assert_eq!(reads(), [], "nothing has loaded yet");
-        // A compact window went back to the thread list, which keeps the
-        // thread selected, before the conversation arrived.
         store.set_conversation_on_screen(false, cx);
         store.receive(session_snapshot("shown", 0, vec![reply(1)]), cx);
         assert_eq!(reads(), [], "loaded behind the thread list");
@@ -2318,7 +2304,6 @@ fn the_status_settles_the_running_turn_whichever_topic_arrives_first(cx: &mut Te
             })
         };
         workspace.update(cx, |store, cx| {
-            // The status cached from the last visit, before this turn began.
             store.show_alone(id.clone(), cx);
             store.receive(
                 EventEnvelope {
@@ -2347,7 +2332,6 @@ fn the_status_settles_the_running_turn_whichever_topic_arrives_first(cx: &mut Te
         assert_eq!(live_turn(&workspace, cx), Some(1_000));
         assert_eq!(open_question(cx).as_deref(), Some("ask"));
 
-        // The next turn runs before its opening record arrives.
         workspace.update(cx, |store, cx| {
             store.receive(status_event(Some(1), None), cx)
         });
@@ -2553,10 +2537,6 @@ pub(crate) fn place_shown_threads(store: &gpui::Entity<WorkspaceStore>, cx: &mut
     });
 }
 
-/// Wakes the test's thread from [`std::thread::park`]: a host answers from
-/// threads of its own, and a future polled with this goes on once it has.
-/// GPUI's test scheduler unparks the same thread when another thread wakes
-/// one of its tasks.
 struct Unpark(std::thread::Thread);
 
 impl std::task::Wake for Unpark {
@@ -2565,9 +2545,6 @@ impl std::task::Wake for Unpark {
     }
 }
 
-/// A client of a real host whose replies the test's thread decodes, so
-/// what they wake runs on GPUI's test scheduler. Between turns it waits
-/// for the host as the app does: until the host sends something.
 pub(crate) struct LocalHostDriver {
     pub(crate) link: tcode_client::HostLink,
     pump: Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>>,
@@ -2628,8 +2605,6 @@ impl LocalHostDriver {
         answer.expect("reply observed")
     }
 
-    /// What `receiver` hears next, the host turned until it has: a
-    /// scripted provider hears from the host's threads, not the link.
     pub(crate) fn recv<T>(
         &mut self,
         cx: &mut TestAppContext,
@@ -2650,9 +2625,6 @@ impl LocalHostDriver {
         cx.run_until_parked();
     }
 
-    /// Waits until the host sends something or another thread wakes a
-    /// task of the test's. The test fails if the host has closed the link
-    /// while it still waits for `what`.
     pub(crate) fn wait_for_host(&self, what: &str) {
         assert!(
             self.pump.is_some(),
@@ -2676,7 +2648,6 @@ impl LocalHostDriver {
         }
     }
 
-    /// [`Self::wait_until`] for a window, drawn at rest after each turn.
     pub(crate) fn settle_until(
         &mut self,
         cx: &mut gpui::VisualTestContext,
@@ -2699,9 +2670,6 @@ impl LocalHostDriver {
             .expect("typed host command");
     }
 
-    /// Everything sent so far has reached the host, and what the host
-    /// sent for it has reached the client: the host answers in order,
-    /// and sends what an input changed before it reads the next.
     pub(crate) fn round_trip(&mut self, cx: &mut TestAppContext) {
         let link = self.link.clone();
         self.await_with_events(cx, link.query(tcode_protocol::Query::Ping))
@@ -2779,7 +2747,6 @@ fn reconnect_restores_workspace_readiness_once_the_link_answers(cx: &mut TestApp
     };
     let mut driver = LocalHostDriver::from_link(link);
     let pump = driver.pump.take().unwrap();
-    // A busy transport may not read until the whole recovery flight is queued.
     let forwards = async move {
         while let Ok(line) = requests.recv().await {
             if tcode_client::outgoing::subscription_key(&line).is_none() {
@@ -3281,8 +3248,6 @@ pub(crate) fn archived(
     })
 }
 
-/// A settings change made before the host has said what this client may
-/// do goes into the outbox, for the host to take or refuse.
 #[gpui::test]
 fn a_settings_change_before_the_scope_arrives_is_queued(cx: &mut TestAppContext) {
     let (to_host, _requests) = async_channel::unbounded();
@@ -3386,7 +3351,6 @@ fn settled_pages_are_held_beside_the_index(cx: &mut TestAppContext) {
             (
                 held.count(&scope),
                 held.reached(&scope, &settled("done", 20)),
-                // One settled before the page's last row is not read yet.
                 held.reached(&scope, &settled("earlier", 10)),
                 store.thread_meta("done").is_some(),
                 store.cached_index_fingerprint(),
@@ -3606,9 +3570,6 @@ fn delete_all_archived_counts_unarchived_descendants_once(cx: &mut TestAppContex
     assert_eq!((counts, deleted), ((2, 0), vec!["parent".to_string()]));
 }
 
-/// An Orchestrate child archived while on screen hands the workspace to
-/// its parent, keeping the parent's client-side records; archiving a thread
-/// the user is not viewing must not move them at all.
 #[gpui::test]
 fn archiving_the_viewed_child_returns_to_its_parent(cx: &mut TestAppContext) {
     let root = scratch_root("archive-to-parent");
@@ -3672,9 +3633,6 @@ fn archiving_the_viewed_child_returns_to_its_parent(cx: &mut TestAppContext) {
             "the parent resumes from its cursor, not from nothing"
         );
     });
-    // The index and its summary replicate on their own topics: the
-    // return to the parent follows the index, the archived count the
-    // summary, and nothing orders one before the other.
     driver.wait_until(cx, "child archived", |cx| archived(cx, &workspace, "child"));
 
     driver.command(
@@ -3756,8 +3714,6 @@ fn a_draft_beside_an_open_thread_leaves_it_open(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Threads opened before the baseline, one per pane on a restored window
-/// or a scope's first answer, are all subscribed by it.
 #[gpui::test]
 fn a_baseline_subscribes_every_open_thread(cx: &mut TestAppContext) {
     let root = scratch_root("baseline-every-thread");
@@ -3897,8 +3853,6 @@ fn index_and_settings_replicas_follow_representative_commands(cx: &mut TestAppCo
         assert!(store.archived_groups().is_empty());
     });
 
-    // The host validates a project root against its own filesystem, so this
-    // directory has to exist before it will accept it.
     let created_root = root.join("created");
     std::fs::create_dir_all(&created_root).unwrap();
     driver.command(cx, Command::CreateProject { root: created_root });
@@ -3964,10 +3918,6 @@ fn index_and_settings_replicas_follow_representative_commands(cx: &mut TestAppCo
         );
     });
 
-    // A client that attaches now is given the host's index and settings
-    // as they are, and the one that followed every change holds the
-    // same. Credential discovery can change settings after a command's
-    // reply, which both hear.
     let mut fresh_driver = attach(&mux);
     let fresh = fresh_driver.workspace(cx);
     let replicas = |store: &gpui::Entity<WorkspaceStore>, cx: &TestAppContext| {
@@ -4041,10 +3991,6 @@ fn session_status_replica_matches_live_after_queue_change(cx: &mut TestAppContex
             ),
         },
     );
-    // A client that opens the thread now is given its status as the host
-    // holds it. The scripted provider keeps moving the host (delivery,
-    // steering support) after the queue change, which both clients hear,
-    // so the two are compared once they agree.
     let mut fresh_driver = attach(&mux);
     let fresh = fresh_driver.workspace(cx);
     fresh.update(cx, |store, cx| store.show_alone(session_id.clone(), cx));
@@ -4247,9 +4193,6 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A draft's client state follows its project, so deleting the project
-/// takes the draft's `ConversationUiState` with it instead of stranding an
-/// entry keyed by the transient draft session id.
 #[gpui::test]
 fn removing_a_project_closes_its_draft_and_leaves_other_threads_shown(cx: &mut TestAppContext) {
     for viewing_draft in [false, true] {

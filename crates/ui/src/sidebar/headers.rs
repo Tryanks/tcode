@@ -430,7 +430,6 @@ impl SessionsSidebar {
             .collect();
         let add_project = match full.as_slice() {
             [] => None,
-            // Over several hosts the menu names the host before it is asked.
             [(host, _)] if !sectioned => {
                 let host = host.clone();
                 Some(
@@ -493,8 +492,6 @@ impl SessionsSidebar {
         let plus_cwd = group.project.root.clone();
         let plus_project_id = project.project_id.clone();
         let menu_project = project.clone();
-        // A machine that lets this device only view starts and changes
-        // nothing of its projects.
         let view_only = store.read(cx).view_only();
         let can_archive = group
             .sessions
@@ -840,7 +837,6 @@ impl SessionsSidebar {
             status,
             pair,
             mark,
-            // The heading must not arm its own press before the menu opens.
             menu: div()
                 .flex_none()
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1034,8 +1030,6 @@ impl SessionsSidebar {
             waiting_for_input: own_flags.waiting_for_input,
             settle_blocked: own_flags.settle_blocked,
             background: own_flags.background,
-            // A run that failed with a message scheduled after it is waiting for that
-            // message: a turn that hits its usage limit ends failed and queues its own resume.
             failed: own_flags.failed && own_flags.wakes.scheduled_at.is_none(),
             wakes: own_flags.wakes,
             waiting_agent: own_flags.waiting_agent,
@@ -1054,8 +1048,6 @@ impl SessionsSidebar {
     }
 }
 
-/// The muted words beside a machine's name that say it lets this device only
-/// view it, so the reason is seen before a thread is opened.
 pub(super) fn view_only_mark(id: SharedString, compact: bool, cx: &App) -> gpui::AnyElement {
     div()
         .flex_none()

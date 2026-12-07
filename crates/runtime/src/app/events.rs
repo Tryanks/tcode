@@ -105,8 +105,6 @@ impl AppState {
                 return;
             }
             AgentEvent::SessionClosed { reason } => {
-                // A provider started on a carried session that closes before it reports the
-                // session started could not resume the copy.
                 if let Some(resident) = self.resident_mut(session_id)
                     && resident.meta.session_transfer_from.is_some()
                     && resident.live_profile_id == resident.meta.profile_id
@@ -148,8 +146,6 @@ impl AppState {
                             self.release_stale_session_logs(cx);
                         }
                     }
-                    // Otherwise: user-requested shutdowns remove the runtime before
-                    // the provider acknowledges them, so their close stays silent.
                     return;
                 }
 
@@ -173,10 +169,6 @@ impl AppState {
                 return;
             }
 
-            // Provider commands/skills are session metadata for the composer menus —
-            // stored on the live session and in a per-provider cache, never folded
-            // into the timeline or the persisted event log. Parked sessions still
-            // receive provider updates, so update/cache those too.
             AgentEvent::ProviderCommands { commands } => {
                 let owner = self.resident_mut(session_id).map(|resident| {
                     resident.provider_commands.clone_from(commands);
@@ -265,8 +257,6 @@ impl AppState {
                             active.provider_options.push(descriptor.clone());
                         }
                     }
-                    // A permission chosen at launch is the thread's until a
-                    // restart applies it, whatever the running process says.
                     let launch_permission_id =
                         active.permission_descriptor().and_then(|descriptor| {
                             let id = match &descriptor {
@@ -390,9 +380,6 @@ impl AppState {
                     let meta = meta.clone();
                     self.persist_meta(&meta, cx);
                 }
-                // The turn may have switched branches (checkout) or made the
-                // first commit; refresh the display-only branch label and the
-                // git quick-action status.
                 if let Some((session_id, cwd)) = self
                     .residents
                     .live
@@ -461,10 +448,6 @@ impl AppState {
                     .unwrap_or_default();
             }
             AgentEvent::SteerRejected { request_id } => {
-                // The turn ended before the provider could fold the steer in,
-                // so the model never saw the text. Drop the pending bubble and
-                // send the same message as an ordinary turn: with no turn in
-                // flight that starts one, otherwise it waits in the queue.
                 self.record_event(session_id, &event, cx);
                 let steer = self.resident_mut(session_id).and_then(|resident| {
                     let position = resident
@@ -540,8 +523,6 @@ impl AppState {
             | AgentEvent::ProviderStartFailed { .. } => {}
         }
 
-        // An approval still pending here was settled by the harness, not by an
-        // answer the host sent, which recorded it as it went.
         match &event {
             AgentEvent::ApprovalResolved {
                 request_id,
@@ -655,8 +636,6 @@ impl AppState {
         {
             self.resume_provider_queue(session_id, cx);
         }
-        // After the turn's bookkeeping, so the child's flight state and queue
-        // describe what comes next, not the turn that just ended.
         if let AgentEvent::TurnCompleted { status, .. } = &event {
             self.settle_child_expectation(session_id, *status, cx);
             let woken_by_control = self
@@ -674,10 +653,6 @@ impl AppState {
         self.record_event_at(session_id, cx.clock().unix_millis(), event, Vec::new(), cx);
     }
 
-    /// Record `event`, which says the lead's provider took `reports`, in one
-    /// store write with the metas of the children that no longer owe them:
-    /// a host that stops after the provider took a report never finds it
-    /// still owed and sends it again.
     pub(super) fn record_handover(
         &mut self,
         session_id: &str,
@@ -726,8 +701,6 @@ impl AppState {
             }
             _ => None,
         };
-        // Messages the provider reports on its own carry no admission origin;
-        // the activity fold falls back to the thread's historical origin.
         let origin = match event {
             AgentEvent::ItemCompleted(ThreadItem {
                 content: ItemContent::UserMessage { .. },
@@ -829,11 +802,6 @@ impl AppState {
         }
     }
 
-    /// Give a new session an immediate first-message fallback, then ask a fresh
-    /// background provider session for a concise title. The hidden request has
-    /// no resume cursor or MCP servers, so it never enters the conversation or
-    /// gains access to project-specific tools. A late result is applied only
-    /// while the fallback is untouched, preserving an intervening manual rename.
     pub(super) fn maybe_generate_title(
         &mut self,
         target_id: &str,
@@ -1291,9 +1259,6 @@ async fn generate_ai_title_inner(
             | AgentEvent::Error { fatal: true, .. }
             | AgentEvent::SessionClosed { .. } => break None,
             AgentEvent::TurnCompleted { status, usage, .. } => {
-                // Some CLIs surface account/auth refusals as a successful turn
-                // containing explanatory assistant text. Zero generated tokens
-                // proves that text was provider diagnostics, not an AI title.
                 if !title_turn_generated_output(status, usage.as_ref()) {
                     break None;
                 }

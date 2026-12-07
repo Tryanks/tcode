@@ -18,8 +18,6 @@ impl AppState {
         });
     }
 
-    /// A client looking at the hosts: besides what each reports, learn whose the saved or
-    /// environment token of each is when that is not yet known, which asks the host.
     pub fn identify_host_credentials(&mut self, cx: &HostCx) {
         self.refresh_host_credentials(cx);
         let mut hosts: Vec<String> = self
@@ -71,7 +69,6 @@ impl AppState {
         })
     }
 
-    /// Saves the token only when the host takes it, recording whose it is.
     pub fn verify_host_token(
         &mut self,
         host: String,
@@ -113,8 +110,6 @@ impl AppState {
         })
     }
 
-    /// Writes (`Some`) or clears the host's token; `accepted` records that the host took it,
-    /// signed in as the login when it said.
     fn save_host_token(
         &mut self,
         host: String,

@@ -35,8 +35,6 @@ struct Boundary {
 struct User {
     turn: usize,
     pending: bool,
-    /// When the message joined the fold, which orders a turn's messages:
-    /// a cut at a steer removes it and the messages after it.
     seq: u64,
 }
 
@@ -49,8 +47,6 @@ pub struct TurnBoundaryChange {
     pub undone: bool,
 }
 
-/// Where a conversation rewind cut: before turn `turn`, or before the steer
-/// `steer` inside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RewindCut {
     pub turn: usize,
@@ -74,9 +70,6 @@ impl TurnBoundaries {
         self.turns.last().is_some_and(|turn| !turn.closed)
     }
 
-    /// The turn the provider names `id`: the latest so named, since a
-    /// provider process numbers its turns from scratch (Claude Code's and an
-    /// ACP agent's `turn-1`, …) and a thread outlives its processes.
     pub fn provider_turn(&self, id: &str) -> Option<usize> {
         self.turns
             .iter()
@@ -222,7 +215,6 @@ impl TurnBoundaries {
             {
                 if matches!(item.content, ItemContent::UserMessage { .. }) {
                     change.changed = true;
-                    // A message sent after a rewind makes it final.
                     self.undo = None;
                     if let Some(turn) = self.current() {
                         let seq = self.next_seq;
@@ -397,14 +389,9 @@ impl TurnBoundaries {
     }
 }
 
-/// The log rows that opened the turns a fold holds now, in order. A reader
-/// of the log is sent windows that begin at one of them: a window that began
-/// inside turns a later rewind took out would hold the rewind but not its
-/// target, and the reader's fold could not cut where the whole log's does.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnStarts {
     rows: Vec<u64>,
-    /// The rows before the latest rewind, which its undo puts back.
     before_rewind: Option<Vec<u64>>,
 }
 

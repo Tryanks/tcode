@@ -1,12 +1,3 @@
-//! Hosting this machine: the Traverse endpoint and its settings. Settings →
-//! Remote turns it on and names it; the invitation it mints and the devices
-//! that paired are drawn by `access` there and on the Machines page.
-//!
-//! [`RemoteController`] is the process-wide handle the composition root installs.
-//! It owns the local [`HostMux`] and endpoint independently of whichever host
-//! the window is currently attached to, so **Connect** and **Back to local**
-//! never stop it and never disturb another attached client.
-
 use std::path::PathBuf;
 
 use gpui::prelude::FluentBuilder as _;
@@ -29,7 +20,6 @@ use crate::settings_rows::{ToggleRow, row_labels, settings_group};
 use crate::store::WorkspaceStore;
 use crate::widgets::input::{Input, InputEvent, InputState};
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub struct RemoteController {
@@ -39,8 +29,6 @@ pub struct RemoteController {
     bind_port: Option<u16>,
     local_settings_link: HostLink,
     local_settings: Settings,
-    /// Why the last start did not bind, until hosting starts or is turned
-    /// off; Settings → Remote shows it under the hosting switch.
     start_failure: Option<String>,
 }
 
@@ -151,7 +139,6 @@ impl RemoteController {
         Ok(())
     }
 
-    /// Why hosting did not start the last time it was asked to.
     pub fn start_failure(&self) -> Option<&str> {
         self.start_failure.as_deref()
     }
@@ -175,12 +162,6 @@ impl RemoteController {
             .is_some_and(TraverseHost::pairing_enabled)
     }
 
-    /// The active invitation with its remaining lifetime in seconds, or
-    /// `None` once it has expired. It carries where this machine is
-    /// reachable *now*: an invitation is minted the moment hosting starts,
-    /// before the endpoint has found its home relay, so the QR is composed
-    /// at paint time from [`TraverseHost::invitation`], as the hosting query
-    /// answers a remote client.
     pub fn invitation(&self) -> Option<(Invitation, u64)> {
         let (invitation, remaining) = self.host.as_ref()?.invitation()?;
         (remaining.as_secs() > 0).then_some((invitation, remaining.as_secs()))
@@ -224,14 +205,10 @@ impl RemoteController {
             .map_err(|error| error.message)
     }
 
-    /// How each Traverse source is doing after every change, while this
-    /// machine hosts; see [`TraverseHost::traverse_events`].
     pub fn traverse_events(&self) -> Option<async_channel::Receiver<Vec<TraverseSourceStatus>>> {
         self.host.as_ref().map(TraverseHost::traverse_events)
     }
 
-    /// This machine's hosting state after every change, while it hosts; see
-    /// [`TraverseHost::hosting_events`].
     pub fn hosting_events(&self) -> Option<async_channel::Receiver<HostingState>> {
         self.host.as_ref().map(TraverseHost::hosting_events)
     }
@@ -241,8 +218,6 @@ impl RemoteController {
     }
 }
 
-/// Whether this machine has an invitation to show, and if not, why: the
-/// Hosts page names the setting that would change that.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InvitationOffer {
     NotHosting,
@@ -254,10 +229,6 @@ pub enum InvitationOffer {
     },
 }
 
-/// The transport's view of a Traverse setting: its enabled sources. A
-/// self-hosted instance needs a usable base URL; the page validates it
-/// before saving, so a failure here comes from a settings file edited by
-/// hand.
 fn traverse_sources(setting: &TraverseSetting) -> Result<Vec<ManifestSource>, String> {
     setting
         .enabled()
@@ -279,9 +250,6 @@ pub fn machine_name() -> String {
     tcode_traverse::native_host::default_device_name()
 }
 
-/// A row whose control is a text field beside the label. The label keeps
-/// [`FIELD_LABEL_BASIS`] of the width, so where the field does not fit
-/// beside it the field wraps under the label instead of squeezing it.
 pub(super) fn field_row(compact: bool, cx: &App) -> gpui::Div {
     if compact {
         group_row_stacked(cx)
@@ -307,7 +275,6 @@ pub(super) fn reflowing_field_row(
     row.render(layout)
 }
 
-/// The width a [`field_row`]'s label keeps before its field wraps under it.
 const FIELD_LABEL_BASIS: f32 = 200.;
 
 pub(super) fn field_labels(
@@ -364,10 +331,6 @@ pub(super) fn new_invitation() -> super::access::NewInvitation {
     })
 }
 
-/// Settings → Remote: whether this machine hosts, accepts new devices and
-/// what it is called, then its invitation and the devices paired with it.
-/// Their live state lives in the process-wide [`RemoteController`]; only the
-/// name being typed belongs here.
 pub struct HostingPanel {
     host_name_input: Entity<InputState>,
     access: Entity<AccessSection>,
@@ -549,8 +512,6 @@ mod tests {
     use super::*;
     use gpui::TestAppContext;
 
-    /// Every host's settings page has its own Remote panel; the machine's
-    /// name saved on one shows on another, which was opened before it.
     #[gpui::test]
     fn a_machine_name_saved_on_one_page_shows_on_another(cx: &mut TestAppContext) {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -600,16 +561,12 @@ mod tests {
             .unwrap();
     }
 
-    /// Settings → Remote, driven as a user does: the pairing switch exists
-    /// only while hosting; with it on, the invitation is on the same page,
-    /// and turning it off reaches the transport, which drops the invitation.
     #[gpui::test]
     fn the_remote_page_shows_the_invitation_while_accepting_devices(cx: &mut TestAppContext) {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
         cx.executor().allow_parking();
         let root = crate::store::tests::scratch_root("hosting-pairing");
         std::fs::create_dir_all(&root).unwrap();
-        // Idle pipes: the host is never attached to here.
         let (to_host, _host_rx) = async_channel::unbounded::<String>();
         let (_host_tx, from_host) = async_channel::unbounded::<String>();
         let (attachments, _attachment_rx) = async_channel::unbounded();

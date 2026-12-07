@@ -1,19 +1,3 @@
-//! What a thread's sessions wrote, kept so the writes can be taken back for
-//! a harness with no rewind of its own (CONTRIBUTING, Principle 1).
-//!
-//! The journal holds, for the first write to a file in each turn, the bytes
-//! the write replaced, and for every write a digest of what it left, as the
-//! agent reported the write: Antigravity 1.5.14 edits files itself and
-//! reports each completed edit as a whole-file before and after, and makes no
-//! `fs/write_text_file` call. It lives in Tcode's own data, never in the
-//! workspace, and costs what the sessions themselves overwrote: nothing is
-//! scanned, snapshotted or hashed but the files an agent reported writing.
-//!
-//! A restore undoes a suffix of the journal: every write from the first one
-//! of the turns it is given, in the order they were made. Files the agent
-//! changed by running commands are in no such report and not in it
-//! ([`crate::RewindControl::restores_command_edits`]).
-
 use std::collections::{BTreeMap, HashSet};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -63,9 +47,6 @@ impl WriteJournal {
         Self { dir, kept }
     }
 
-    /// Record a write the agent made and reported as a whole-file before and
-    /// after in the turn of `checkpoint`: `before` is `None` where the write
-    /// created `path`, and otherwise the file's bytes before it.
     pub fn record_write(
         &mut self,
         checkpoint: &str,
@@ -115,9 +96,6 @@ impl WriteJournal {
         Ok(name)
     }
 
-    /// What [`restore`] to before the turns of `checkpoints` would change,
-    /// and which of those files something other than the sessions changed
-    /// since, without changing anything.
     pub fn preview(dir: &Path, checkpoints: &[String]) -> RewindPreview {
         let mut preview = RewindPreview::default();
         for (path, undo) in undos(&read_lines(dir), checkpoints).1 {
@@ -150,11 +128,6 @@ impl WriteJournal {
         preview
     }
 
-    /// Put every file the sessions wrote from the turns of `checkpoints` on
-    /// back as it was before the first of those writes, and forget the writes.
-    /// A file a write created is removed. What changed a file since is
-    /// overwritten, as [`preview`] says beforehand. Fails on the first file
-    /// that cannot be put back, with the journal as it was.
     pub fn restore(dir: &Path, checkpoints: &[String]) -> io::Result<RewindFiles> {
         let lines = read_lines(dir);
         let (from, undos) = undos(&lines, checkpoints);
@@ -188,7 +161,6 @@ impl WriteJournal {
     }
 }
 
-/// Rewrite the index as `kept` and drop the blobs only `dropped` named.
 fn forget(dir: &Path, kept: &[Line], dropped: &[Line]) -> io::Result<()> {
     let mut index = Vec::new();
     for line in kept {
@@ -211,8 +183,6 @@ fn forget(dir: &Path, kept: &[Line], dropped: &[Line]) -> io::Result<()> {
     Ok(())
 }
 
-/// The index's whole lines, in the order they were written. A line a crash
-/// cut short is no write that was made: the write follows its line.
 fn read_lines(dir: &Path) -> Vec<Line> {
     let Ok(text) = std::fs::read_to_string(dir.join(INDEX)) else {
         return Vec::new();
@@ -319,12 +289,6 @@ mod tests {
         paths
     }
 
-    /// Restoring to before a turn puts each file back byte for byte as the
-    /// turn's first write found it, whatever later turns wrote, removes the
-    /// files those turns created, and leaves earlier turns' writes alone. The
-    /// bytes include what a text diff does not carry: carriage returns, a
-    /// missing final newline, and bytes that are no text; an empty file is a
-    /// file, not one the write created.
     #[test]
     fn a_restore_puts_back_what_the_turns_first_writes_replaced() {
         let scratch = Scratch::new();
@@ -366,8 +330,6 @@ mod tests {
         );
     }
 
-    /// A file something else changed, or removed, after the sessions' last
-    /// write is named a conflict before the restore, which then overwrites it.
     #[test]
     fn a_preview_names_what_changed_outside_the_sessions_since() {
         let scratch = Scratch::new();
@@ -404,10 +366,6 @@ mod tests {
         assert_eq!(scratch.read("clean.txt"), None);
     }
 
-    /// The writes of turns a conversation-only rewind took out of the log are
-    /// still on disk and still in the journal: a later restore to before an
-    /// earlier turn takes them back too, and one to before a turn made after
-    /// that rewind leaves them.
     #[test]
     fn a_restore_undoes_every_write_made_since_its_first_turn() {
         let scratch = Scratch::new();

@@ -4,15 +4,11 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
-/// What now is, and a wait until a moment of it. The host gives its own,
-/// so a session waits on the time the rest of the host waits on.
 pub trait Timekeeper: Send + Sync {
     fn now(&self) -> Instant;
     fn timer_at(&self, at: Instant) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 }
 
-/// The [`Timekeeper`] a session was started with: the system's unless the
-/// host gave another.
 #[derive(Clone)]
 pub struct Clock(Arc<dyn Timekeeper>);
 

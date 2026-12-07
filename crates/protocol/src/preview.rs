@@ -33,7 +33,6 @@ pub enum PreviewRequest {
         selector: Option<String>,
         r#ref: Option<String>,
     },
-    /// Wait until all requested conditions match or time out.
     WaitFor {
         selector: Option<String>,
         text: Option<String>,
@@ -48,8 +47,6 @@ pub enum PreviewRequest {
 }
 
 impl PreviewRequest {
-    /// Which call this is, without what it carries: a URL, text typed into a
-    /// field or a script can hold a secret, so this is what a log names.
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Open { .. } => "open",
@@ -84,7 +81,6 @@ pub struct PreviewClient {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PreviewTab {
-    /// None for a page sized before anything was loaded into it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -107,8 +103,6 @@ pub struct DevServer {
     pub port: u16,
     pub pid: u32,
     pub process: String,
-    /// The process's working directory relative to the thread's, `""` at its
-    /// root; none when it is outside it or the host cannot tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
 }

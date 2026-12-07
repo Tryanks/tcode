@@ -11,9 +11,6 @@ use tcode_protocol::{
 
 use super::*;
 
-/// How long a probe of the group's machines waits for each one's answer: the
-/// listing is waited on, and a machine that does not answer within it is
-/// listed as unreachable instead of holding back the others.
 const PROBE_BUDGET: Duration = Duration::from_secs(5);
 
 fn error(code: &str, message: impl Into<String>) -> ProtocolError {
@@ -109,8 +106,6 @@ impl Drop for MachineBridge {
 }
 
 impl StreamTask {
-    /// Answer one request of a member machine's stream: the protocol must be
-    /// this machine's, and this machine's switches must take its kind.
     pub(super) async fn serve_machine(
         &self,
         bridge: &MachineBridge,
@@ -349,8 +344,6 @@ impl Shared {
                 continue;
             };
             let (reachable, protocol_ok) = match answer {
-                // The other machine refuses a version that is not its own before it can
-                // answer, so an answer is a match.
                 Ok(Ok(Ok(MachineResponse::Pong))) => (true, Some(true)),
                 Ok(Ok(Err(refused))) if refused.code == PROTOCOL_MISMATCH => (true, Some(false)),
                 Ok(Ok(_)) => (true, None),

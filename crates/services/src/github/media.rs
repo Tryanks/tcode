@@ -4,8 +4,6 @@ use std::time::Duration;
 use tcode_protocol::{MAX_PULL_REQUEST_MEDIA_BYTES, PullRequestMedia};
 use url::Url;
 
-/// The hosts the credential is for. A redirect leads to a signed object URL that authorizes
-/// with its own signature, and the store behind it has no business seeing a token.
 const CREDENTIALED_HOSTS: [&str; 4] = [
     "github.com",
     "www.github.com",
@@ -16,13 +14,8 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MediaSource {
-    /// An upload, a legacy upload or a repository file, which a private repository serves only
-    /// with the github.com credential.
     Credentialed(Url),
-    /// Bytes GitHub serves without a credential: a legacy `user-images` upload, a signed
-    /// `private-user-images` link, or a camo proxy.
     Public(Url),
-    /// An author's avatar, public, and read only for an author the conversation names.
     Avatar(Url),
 }
 
@@ -76,7 +69,6 @@ pub fn classify(source: &str) -> Option<MediaSource> {
             .ok()
             .map(MediaSource::Credentialed);
     }
-    // `blob` and `raw` both address file bytes; the raw host is the one that honours the token.
     match segments.as_slice() {
         [owner, repository, "raw" | "blob", rest @ ..]
             if !owner.is_empty()
@@ -127,8 +119,6 @@ pub(crate) fn type_from_name(url: &Url) -> Option<&'static str> {
     })
 }
 
-/// An SVG is a document; the client draws it as an image only, so its dimensions are the
-/// layout's. Every other image must be one whose dimensions the image crate reads.
 pub(crate) fn bounded(mime: &str, bytes: &[u8]) -> Result<(), GitHubError> {
     if mime != "image/svg+xml" {
         image::ImageReader::new(std::io::Cursor::new(bytes))

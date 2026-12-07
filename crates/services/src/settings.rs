@@ -17,23 +17,16 @@ const CONTROL_ACTIVITY_FILE: &str = "control_activity.json";
 
 type Secrets = BTreeMap<String, BTreeMap<String, String>>;
 
-/// Saved host tokens by kind, then by host. Profile ids are built-in ids or
-/// slugs of ASCII alphanumerics and hyphens, so these keys never name a
-/// profile, and a build that predates one keeps the entry as an unknown
-/// profile's secrets.
 fn token_secrets(kind: HostKind) -> &'static str {
     match kind {
         HostKind::Github => "@github",
-        // One API and one token per server, whichever of the two it runs.
         HostKind::Forgejo | HostKind::Gitea => "@forgejo",
         HostKind::Gitlab => "@gitlab",
         HostKind::Bitbucket => "@bitbucket",
-        // One token per organization, keyed by its host, `dev.azure.com/{organization}`.
         HostKind::Azure => "@azure",
     }
 }
 
-/// The account email saved beside a token of a kind that takes one, by host.
 const EMAIL_SECRETS: &str = "@bitbucket-email";
 const VERIFIED_SECRETS: &str = "@source-control-verified";
 
@@ -90,7 +83,6 @@ struct Check {
 }
 
 impl Check {
-    /// Builds before checks carried a verdict stored the bare fingerprint of an accepted one.
     fn read(value: &str) -> Option<Self> {
         if !value.starts_with('{') {
             return Some(Self {
@@ -118,9 +110,6 @@ impl SettingsStore {
         }
     }
 
-    /// The saved settings, or the defaults when there is no file yet. A file
-    /// that cannot be read or parsed is an error, never the defaults: it may
-    /// be a newer build's, and settings saved from defaults would replace it.
     pub fn try_load(&self) -> std::io::Result<Settings> {
         let bytes = match fs::read(&self.path) {
             Ok(bytes) => bytes,
@@ -148,14 +137,10 @@ impl SettingsStore {
         self.path.with_file_name(name)
     }
 
-    /// Every saved secret; none when there is no file. A file that cannot be
-    /// read or parsed is an error, so no secret is taken to be missing and no
-    /// write replaces secrets it could not read.
     fn read_secrets(&self) -> std::io::Result<Secrets> {
         read_own(&self.secrets_path).map(Option::unwrap_or_default)
     }
 
-    /// Why the saved secrets cannot be read, when they cannot.
     pub(crate) fn secrets_unreadable(&self) -> Option<String> {
         self.read_secrets().err().map(|error| error.to_string())
     }
@@ -194,10 +179,6 @@ impl SettingsStore {
             .map(|check| check.verdict))
     }
 
-    /// Records what the host answered the credential with `fingerprint`, saved or from the
-    /// environment. A response may arrive after a replacement was saved; it only changes the
-    /// credential it was sent with. An answer that names no account keeps the one known. The
-    /// same lock protects token and provider-secret writes.
     pub(crate) fn record_check(
         &self,
         kind: HostKind,
@@ -253,9 +234,6 @@ impl SettingsStore {
         self.set_credential(kind, host, token, None)
     }
 
-    /// Saves (`Some`) or clears (`None`) the host's token. With `email`, the token is one sent
-    /// with that email, and `None` keeps the token already saved; without, any saved email is
-    /// cleared, so one method never outlives the other.
     pub fn set_credential(
         &self,
         kind: HostKind,
@@ -273,7 +251,6 @@ impl SettingsStore {
         let _write = self.secrets_write.lock().unwrap();
         let mut all = self.read_secrets()?;
         let previous = saved_fingerprint(&all, kind, &host);
-        // Only a token already sent with an email may keep going with another.
         let email_saved = all
             .get(EMAIL_SECRETS)
             .is_some_and(|emails| emails.contains_key(&host));
@@ -319,7 +296,6 @@ impl SettingsStore {
         self.write_secrets(&all)
     }
 
-    /// Saves a token the host took, signed in as `login` when it said.
     pub fn set_accepted_credential(
         &self,
         kind: HostKind,
@@ -343,7 +319,6 @@ impl SettingsStore {
         )
     }
 
-    /// Store (`Some`) or clear (`None`) one profile secret, by profile id.
     pub fn set_profile_secret(
         &self,
         profile_id: &str,
@@ -367,7 +342,6 @@ impl SettingsStore {
         self.write_secrets(&all)
     }
 
-    /// Drop every secret stored for a profile id (used when deleting a profile).
     pub fn clear_profile_secrets(&self, profile_id: &str) -> std::io::Result<()> {
         let _write = self.secrets_write.lock().unwrap();
         let mut all = self.read_secrets()?;
@@ -404,8 +378,6 @@ impl SettingsStore {
         self.save_list(CONTROL_ACTIVITY_FILE, entries)
     }
 
-    /// None when there is no file; a file that cannot be read or parsed is an
-    /// error, so a later save never replaces records it could not read.
     fn load_list<T: DeserializeOwned>(&self, name: &str) -> std::io::Result<Vec<T>> {
         read_own(&self.data_file(name)).map(Option::unwrap_or_default)
     }
@@ -428,8 +400,6 @@ impl SettingsStore {
     }
 }
 
-/// A JSON file of the host's own: `None` when it does not exist, an error
-/// naming it when it cannot be read or parsed.
 fn read_own<T: DeserializeOwned>(path: &Path) -> std::io::Result<Option<T>> {
     let unreadable = |kind, error: &dyn std::fmt::Display| {
         std::io::Error::new(kind, format!("{} is unreadable: {error}", path.display()))
@@ -443,9 +413,6 @@ fn read_own<T: DeserializeOwned>(path: &Path) -> std::io::Result<Option<T>> {
     }
 }
 
-/// Rewrites each Claude Code profile directory saved as the CLI's `HOME`,
-/// whose config directory is `<home>/.claude`, to that config directory.
-/// A directory that already holds `projects/` is a config directory itself.
 fn claude_homes_to_config_dirs(settings: &mut Settings) -> bool {
     let builtin = settings
         .providers
@@ -470,7 +437,6 @@ fn claude_config_dir(home: &Path) -> Option<PathBuf> {
     if !config_dir.is_dir() || home.join("projects").exists() {
         return None;
     }
-    // The CLI reads `.claude.json` from its config directory.
     let seed = home.join(".claude.json");
     let copied = config_dir.join(".claude.json");
     if seed.exists()
@@ -512,9 +478,6 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
-    /// Files of the host's own that are missing read as empty; ones that do not
-    /// parse are errors, never empty, so nothing saved later replaces them and
-    /// no saved credential is taken to be absent.
     #[test]
     fn own_files_that_do_not_parse_are_errors_and_missing_ones_are_empty() {
         let root =
@@ -546,9 +509,6 @@ mod tests {
 
     #[test]
     fn loads_legacy_file_and_migrates_binary_paths() {
-        // A settings.json written before the `providers` map existed must still
-        // parse: its flat binary overrides migrate into the per-provider card,
-        // and the newer fields default off / enabled.
         let root =
             std::env::temp_dir().join(format!("tcode-settings-legacy-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
@@ -564,14 +524,12 @@ mod tests {
             loaded.provider(ProviderKind::ClaudeCode).binary_path,
             Some(PathBuf::from("/usr/bin/claude"))
         );
-        // The legacy keys are consumed, not echoed back.
         assert_eq!(loaded.claude_binary, None);
         assert_eq!(loaded.theme_mode, ThemeMode::Light);
         assert_eq!(
             loaded.favorite_ids(ProviderKind::ClaudeCode, "claude"),
             ["opus"]
         );
-        // Never-configured providers default to enabled with no overrides.
         let codex = loaded.provider(ProviderKind::Codex);
         assert!(codex.enabled);
         assert_eq!(codex.binary_path, None);
@@ -587,8 +545,6 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
-    /// A Claude profile directory saved when it was the CLI's `HOME` keeps
-    /// the CLI's config directory, `<home>/.claude`, and its onboarding seed.
     #[test]
     fn claude_profiles_saved_as_a_home_load_their_dot_claude_as_the_config_dir() {
         let root =
@@ -643,7 +599,6 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
-    /// Hosts saved before they had kinds are GitHub hosts, with their switch and account.
     #[test]
     fn github_hosts_from_before_kinds_load_as_github_source_control_hosts() {
         let root =
@@ -693,8 +648,6 @@ mod tests {
             )
             .unwrap();
 
-        // settings.json never contains the secret; the reloaded row keeps its
-        // name + sensitive flag and an empty value (nothing to echo back).
         let raw = fs::read_to_string(&store.path).unwrap();
         assert!(!raw.contains("sk-live"));
         let loaded = store.try_load().unwrap();
@@ -704,7 +657,6 @@ mod tests {
         assert!(env[0].sensitive);
         assert!(env[0].value.is_empty());
 
-        // The value is only reachable through the secrets store, which is 0600.
         let secrets = store.profile_secrets("claude").unwrap();
         assert_eq!(
             secrets.get("ANTHROPIC_API_KEY").map(String::as_str),
@@ -729,8 +681,6 @@ mod tests {
             )
             .unwrap();
         assert!(store.profile_secrets("claude").unwrap().is_empty());
-        // A user profile "klaude-kode" stores its own key, isolated from the
-        // built-in "claude" profile.
         store
             .set_profile_secret("klaude-kode", "ANTHROPIC_API_KEY", Some("sk-kimi-xyz"))
             .unwrap();
@@ -750,7 +700,6 @@ mod tests {
                 .map(String::as_str),
             Some("sk-kimi-xyz")
         );
-        // The built-in Claude profile keeps its `claude` bucket.
         assert_eq!(
             store
                 .profile_secrets("claude")
@@ -760,7 +709,6 @@ mod tests {
             Some("sk-official")
         );
 
-        // Deleting a profile drops only its bucket.
         store.clear_profile_secrets("klaude-kode").unwrap();
         assert!(store.profile_secrets("klaude-kode").unwrap().is_empty());
         assert_eq!(

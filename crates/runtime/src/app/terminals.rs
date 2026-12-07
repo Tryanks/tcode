@@ -26,11 +26,6 @@ impl AppState {
         }));
     }
 
-    /// The frame a subscriber receives on attach.
-    ///
-    /// Rebuilt only for the first subscriber: while anyone is attached the
-    /// retained frame is advanced by the same deltas they receive, so a second
-    /// client must read that shared state rather than start a new sequence.
     pub(crate) fn refresh_terminal_projection(&mut self, terminal_id: u64, cx: &HostCx) {
         let Some(terminal) = self.terminal_handle(terminal_id) else {
             return;
@@ -75,8 +70,6 @@ impl AppState {
         self.schedule_terminal_projection(terminal_id, cx);
     }
 
-    /// Project immediately when the last one is a frame old, otherwise coalesce
-    /// into a single wakeup at the frame boundary.
     pub(crate) fn schedule_terminal_projection(&mut self, terminal_id: u64, cx: &mut HostCx) {
         let Some(projection) = self.terminal_projections.get_mut(&terminal_id) else {
             return;
@@ -309,8 +302,6 @@ impl AppState {
                     return;
                 };
                 state.sync_terminal_handles();
-                // A restart reuses the tab id, so the previous grid must not
-                // survive into the new PTY's projection.
                 state
                     .terminal_projections
                     .insert(terminal_id, TerminalProjection::new());
@@ -452,9 +443,6 @@ impl AppState {
         );
     }
 
-    /// A new tab or split follows the active terminal's foreground directory,
-    /// falling back to the session's own cwd. This used to be a thread-local
-    /// override set by the desktop window, which only worked in-process.
     fn spawn_cwd(&self, target_id: &str) -> PathBuf {
         let Some(active) = self.resident(target_id) else {
             return PathBuf::new();
@@ -618,10 +606,6 @@ impl AppState {
 }
 
 impl AppState {
-    /// Close the thread's terminals that fresh process inspection proves are
-    /// at an idle shell, keeping their output. A terminal used since the
-    /// settle, one that cannot be inspected, and a thread re-engaged
-    /// meanwhile all keep their shells.
     pub(super) fn close_settled_idle_terminals(&mut self, id: &str, cx: &mut HostCx) {
         let terminals: Vec<_> = self
             .resident(id)

@@ -1,10 +1,3 @@
-//! Git quick-actions for the local, single-SCM workflow. This excludes PR/MR
-//! operations and publish-to-provider wizards.
-//!
-//! This core owns status parsing, the adaptive quick-action state machine,
-//! path-spec selection, slug generation, and prompt builders. Process-backed
-//! execution lives in `crates/services/src/git.rs`.
-
 use std::collections::HashSet;
 
 use agent::FileChange;
@@ -43,16 +36,11 @@ pub struct GitStatus {
     pub has_commits: bool,
     pub detached: bool,
     pub branch: Option<String>,
-    /// The branch is the one `origin/HEAD` names; false when it names none.
     pub is_default_branch: bool,
     pub has_working_tree_changes: bool,
-    /// An `origin` remote is configured.
     pub has_origin_remote: bool,
-    /// The current branch has a configured upstream.
     pub has_upstream: bool,
-    /// Commits ahead of upstream.
     pub ahead: u32,
-    /// Commits behind upstream.
     pub behind: u32,
     pub changed_files: Vec<GitFileEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,8 +48,6 @@ pub struct GitStatus {
 }
 
 impl GitStatus {
-    /// The branch diverged from its upstream (both ahead and behind) — a
-    /// fast-forward pull is impossible, so Pull is offered disabled.
     pub fn diverged(&self) -> bool {
         self.ahead > 0 && self.behind > 0
     }
@@ -72,9 +58,7 @@ pub enum GitAction {
     Commit,
     CommitPush,
     Push,
-    /// `git pull --ff-only`.
     Pull,
-    /// `git push -u origin <branch>` (set upstream for a branch that has none).
     PublishBranch,
     InitializeGit,
 }
@@ -134,11 +118,6 @@ impl QuickAction {
     }
 }
 
-/// Resolve the primary quick-action for `status`. `is_busy` is true while an
-/// action is already running (the button is disabled with an in-progress hint).
-///
-/// PR/MR and publish-repository workflows are out of scope; a branch without
-/// an upstream instead resolves to `PublishBranch` (push `-u`).
 pub fn quick_action(status: &GitStatus, is_busy: bool) -> QuickAction {
     if is_busy {
         return QuickAction::hint(GitAction::Commit, GitHint::InProgress);
@@ -150,7 +129,6 @@ pub fn quick_action(status: &GitStatus, is_busy: bool) -> QuickAction {
         return QuickAction::hint(GitAction::Commit, GitHint::Detached);
     }
     let dirty = status.has_working_tree_changes;
-    // A fresh repo with no commit yet: the only thing to do is the first commit.
     if !status.has_commits {
         if dirty {
             return QuickAction::run(GitAction::Commit);
@@ -188,9 +166,6 @@ pub struct MenuItem {
     pub hint: Option<GitHint>,
 }
 
-/// The quick action and menu for a checkout whose remote is out of reach, as
-/// in a space that does not allow it: no action that reaches the remote, and a
-/// quick action that would becomes committing, or why there is nothing to.
 pub fn local_controls(status: &GitStatus, is_busy: bool) -> (QuickAction, Vec<MenuItem>) {
     let mut items = menu_items(status, is_busy);
     items.retain(|item| !item.action.remote());
@@ -224,7 +199,6 @@ pub fn menu_items(status: &GitStatus, is_busy: bool) -> Vec<MenuItem> {
         hint: (!can_commit).then(|| commit_disabled_hint(status)),
     });
 
-    // Push: needs commits ahead of a configured upstream, clean tree.
     let can_push = !is_busy
         && status.has_upstream
         && status.ahead > 0
@@ -236,7 +210,6 @@ pub fn menu_items(status: &GitStatus, is_busy: bool) -> Vec<MenuItem> {
         hint: (!can_push).then(|| push_disabled_hint(status)),
     });
 
-    // Pull: behind a configured upstream, fast-forwardable.
     let can_pull = !is_busy && status.has_upstream && status.behind > 0 && !status.diverged();
     if status.has_upstream {
         items.push(MenuItem {
@@ -246,7 +219,6 @@ pub fn menu_items(status: &GitStatus, is_busy: bool) -> Vec<MenuItem> {
         });
     }
 
-    // Publish branch: no upstream yet but an origin remote exists.
     if !status.has_upstream && status.has_origin_remote {
         let can_publish = !is_busy && status.branch.is_some();
         items.push(MenuItem {
@@ -289,12 +261,6 @@ fn pull_disabled_hint(status: &GitStatus) -> GitHint {
     }
 }
 
-/// The path-spec to stage for a commit given the changed files and the set of
-/// user-*excluded* (unchecked) paths.
-///
-/// Returns `None` when nothing is excluded (stage everything: `git add -A`),
-/// otherwise `Some(included)` — the checked subset, staged explicitly so
-/// unchecked files are left out of the commit.
 pub fn included_paths(all: &[GitFileEntry], excluded: &HashSet<String>) -> Option<Vec<String>> {
     if excluded.is_empty() {
         return None;
@@ -358,8 +324,6 @@ pub fn feature_branch_name(subject: &str) -> String {
 
 const COMMIT_PATCH_MAX: usize = 8_000;
 
-/// Build the plain-text prompt for the headless commit-message generation
-/// (`claude -p`). Includes the diff stat and a truncated patch.
 pub fn build_commit_prompt(stat: &str, patch: &str) -> String {
     let patch = if patch.len() > COMMIT_PATCH_MAX {
         let mut cut = COMMIT_PATCH_MAX;
@@ -384,13 +348,6 @@ pub fn build_commit_prompt(stat: &str, patch: &str) -> String {
     )
 }
 
-/// Parse `git status --porcelain=2 --branch -z` output plus the numstat rows
-/// of the unstaged and the staged diff, which add up per path, into the local
-/// part of a [`GitStatus`]. `default_branch` is the short name from
-/// `origin/HEAD`, `None` when the remote names none; `has_origin_remote`
-/// from `git remote`.
-///
-/// This parser assumes a repository and sets `is_repo` to true.
 pub fn parse_status(
     porcelain: &str,
     numstat: &[(String, u32, u32)],
@@ -486,9 +443,6 @@ fn parse_branch_ab(value: &str) -> (u32, u32) {
     (ahead, behind)
 }
 
-/// Extract the file path from a porcelain=2 changed-entry record, in the
-/// formats git-status(1) gives under "Porcelain Format Version 2". Ignored
-/// items (`!`) are printed only for `--ignored`, which Tcode does not pass.
 fn parse_porcelain_path(line: &str) -> Option<String> {
     let path = match line.split_once(' ')? {
         ("?", path) => path,
@@ -648,8 +602,6 @@ mod tests {
         }
     }
 
-    /// Where the remote is out of reach, nothing offered reaches it: a quick
-    /// action that would push or pull commits, or says why nothing can.
     #[test]
     fn local_controls_offer_nothing_that_reaches_the_remote() {
         let clean = GitStatus {

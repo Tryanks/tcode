@@ -105,8 +105,6 @@ fn mux_clients_target_independent_drafts_and_receive_only_their_session_tail() {
                 .unwrap();
         }
     }
-    // Each client is sent its thread's third record; what either was sent
-    // went out before the acknowledgement of a command sent after that.
     let mut received = [Vec::new(), Vec::new()];
     for (link, received) in [&one, &two].into_iter().zip(&mut received) {
         let events = link.events();
@@ -226,9 +224,6 @@ fn archived_revision_invalidates_sharing_facts_when_another_thread_or_draft_leav
     });
 }
 
-/// The status a client is sent carries the thread's usage and context window
-/// however little of the log the client holds: one opening the thread after
-/// many later records gets a window that starts after the usage.
 #[test]
 fn usage_projection_survives_a_partial_history_window() {
     let cx = &mut TestAppContext::default();
@@ -284,7 +279,6 @@ fn usage_projection_survives_a_partial_history_window() {
     assert_eq!(status.context_window, Some(500_000));
 }
 
-/// A stopped turn reads as stopping until the harness ends it.
 #[test]
 fn interrupt_reports_stopping_until_the_turn_completes() {
     let cx = &mut TestAppContext::default();
@@ -319,9 +313,6 @@ fn interrupt_reports_stopping_until_the_turn_completes() {
     assert!(!status.activity.turn_running);
 }
 
-/// The status says which turn runs and since when, and the requests open on
-/// the running harness: a background subagent's approval stays open after
-/// the turn that spawned it ends.
 #[test]
 fn status_carries_the_running_turn_while_in_flight_and_open_requests_while_live() {
     let cx = &mut TestAppContext::default();
@@ -363,8 +354,6 @@ fn status_carries_the_running_turn_while_in_flight_and_open_requests_while_live(
         Some("ask")
     );
 
-    // A background subagent keeps running, and asking, after the turn that
-    // spawned it ends.
     let approval = |id: &str| {
         AgentEvent::ApprovalRequested(agent::ApprovalRequest {
             id: id.into(),
@@ -399,10 +388,6 @@ fn status_carries_the_running_turn_while_in_flight_and_open_requests_while_live(
     assert!(status.activity.waiting_for_approval);
 }
 
-/// A client back at a thread asks for what followed its cursor. What fits
-/// one reply continues the cursor; what does not is answered, in the same one
-/// reply, with the tail a client opening the thread fresh gets, so the client
-/// is at the end of the log after one round trip either way.
 #[test]
 fn a_cursor_is_answered_in_one_reply_that_reaches_the_end_of_the_log() {
     let cx = &mut TestAppContext::default();
@@ -667,8 +652,6 @@ fn history_snapshot_and_pages_start_at_turn_boundaries() {
     });
 }
 
-/// A record appended to an opened session reaches the window a client
-/// resubscribing after it asks for, and the pages before it.
 #[test]
 fn an_appended_record_reaches_the_window_and_the_pages_after_it() {
     let cx = &mut TestAppContext::default();
@@ -710,9 +693,6 @@ fn an_appended_record_reaches_the_window_and_the_pages_after_it() {
     assert_eq!((from, records.len()), (persisted, 1));
 }
 
-/// Opening or archiving one thread must cost that thread on the wire, not the
-/// whole index or every setting; archived threads leave the index and are
-/// read on demand.
 #[test]
 fn index_and_visit_changes_cross_the_wire_one_thread_at_a_time() {
     let cx = &mut TestAppContext::default();
@@ -874,8 +854,6 @@ fn index_and_visit_changes_cross_the_wire_one_thread_at_a_time() {
     );
 }
 
-/// A tool's screenshot or a long build log costs its preview when a thread
-/// opens; the rest stays on the host until the reader asks for it.
 #[test]
 fn history_sends_output_previews_and_reads_whole_outputs_on_request() {
     let cx = &mut TestAppContext::default();
@@ -1026,10 +1004,6 @@ fn history_sends_output_previews_and_reads_whole_outputs_on_request() {
     });
 }
 
-/// A whole output is sent when one line of the asking client's connection
-/// holds its reply: an in-process client takes any size, and a client over
-/// the network is told by name when the escaped reply is longer than its
-/// connection's line, which would otherwise close the connection.
 #[test]
 fn a_whole_output_is_sent_when_the_clients_line_holds_it() {
     use tcode_client::attachment::AttachmentPolicy;
@@ -1091,8 +1065,6 @@ fn a_whole_output_is_sent_when_the_clients_line_holds_it() {
     );
 }
 
-/// Every update of a turn's changes carries the whole diff set; only the last
-/// one decides what the turn shows, so the earlier ones cross without diffs.
 #[test]
 fn superseded_turn_changes_cross_without_diffs() {
     let cx = &mut TestAppContext::default();
@@ -1216,8 +1188,6 @@ fn an_appended_snapshot_drops_the_superseded_ones_diffs_in_the_same_commit() {
     }
 }
 
-/// The startup pass drops the superseded diffs of every thread stored before
-/// appends did, an open one included, through the store writer.
 #[test]
 fn the_storage_pass_drops_superseded_diffs_of_every_stored_thread() {
     let cx = &mut TestAppContext::default();
@@ -1274,16 +1244,10 @@ fn the_storage_pass_drops_superseded_diffs_of_every_stored_thread() {
     }
 }
 
-/// A full device subscribed to the storage migration hears nothing while no
-/// move runs; while the startup pass moves an older build's threads it hears
-/// how far the move has come, as does one that subscribes then; once every
-/// thread has moved it hears that none runs.
 #[test]
 fn clients_hear_of_the_move_of_an_older_builds_threads_only_while_it_runs() {
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("storage-migration");
-    // An older build's index and log, which a start migrates into an older
-    // build's database before the host opens it.
     let mut log = String::new();
     for turn in 0..3 {
         log.push_str(&format!(
@@ -1362,11 +1326,6 @@ fn clients_hear_of_the_move_of_an_older_builds_threads_only_while_it_runs() {
     assert_eq!(reply, (Some(3), None));
 }
 
-/// A completion appended to a thread a client holds drops from the store the
-/// deltas it repeats: the one that created the entry stays with its text
-/// emptied, and a stream the completion only abbreviates stays whole. A log
-/// an earlier host wrote whole keeps its deltas until the startup pass,
-/// which leaves the same records. Each folds to the same thread.
 #[test]
 fn a_completion_drops_the_deltas_it_repeats_in_the_same_commit() {
     let cx = &mut TestAppContext::default();
@@ -1585,9 +1544,6 @@ fn history_windows_are_byte_budgeted() {
     });
 }
 
-/// A streamed delta that waits for company still reaches the database with
-/// nothing written after it, and one still waiting when the host closes the
-/// queue is committed before the writer stops.
 #[test]
 fn store_writer_commits_a_waiting_delta_on_its_own_and_at_shutdown() {
     let store = TestStore::new("tcode-delta-window");
@@ -1628,8 +1584,6 @@ fn store_writer_commits_a_waiting_delta_on_its_own_and_at_shutdown() {
 
     writes.send_blocking(delta("first")).unwrap();
     smol::block_on(clock.advance_to_next_timer());
-    // The writer opens a window for the next delta only once the last one is
-    // committed, so the window it opens is the moment to read the store.
     writes.send_blocking(delta(" second")).unwrap();
     smol::block_on(clock.next_timer());
     assert_eq!(texts(), ["first"]);
@@ -1763,8 +1717,6 @@ fn clients_opening_a_cold_thread_through_the_mux_get_each_record_once() {
     host.stopped.recv_blocking().unwrap();
 }
 
-/// A subscriber that leaves a cold thread before its log is read gets no
-/// window for it.
 #[test]
 fn a_cold_thread_left_before_its_log_is_read_sends_no_window() {
     let cx = &mut TestAppContext::default();
@@ -1777,7 +1729,6 @@ fn a_cold_thread_left_before_its_log_is_read_sends_no_window() {
     send_to_host(&state, cx, 2, unsubscribe_events("left"));
     state.read(|state| assert!(state.log_hydrations.contains_key("left")));
     let mut messages = answered(cx, 1);
-    // The whole log's read can finish after the subscription is answered.
     cx.run_until(|state| state.log_hydrations.is_empty());
     messages.extend(cx.drain_outgoing());
 
@@ -1829,7 +1780,6 @@ fn pages_and_outputs_of_a_thread_nobody_opened_are_read_from_its_log() {
         query_reply(&through_pipe(&state, cx, 2, read_output), 2),
         QueryResponse::ItemOutput(output)
     );
-    // The bounded read answers first; the whole log's read finishes after.
     cx.run_until(|state| state.log_hydrations.is_empty());
 }
 
@@ -1856,8 +1806,6 @@ fn a_child_completing_while_its_log_is_read_reports_that_turn() {
     assert!(callback.ends_with("\nthe new report"));
 }
 
-/// A message whose attachment cannot be read is not sent: nothing of it
-/// reaches the provider or the queue, and the error names the file.
 #[test]
 fn a_message_with_an_unreadable_attachment_is_not_sent() {
     let cx = &mut TestAppContext::default();
@@ -1894,9 +1842,6 @@ fn a_message_with_an_unreadable_attachment_is_not_sent() {
     assert!(cx.seen().status("thread").queued_messages.is_empty());
 }
 
-/// Each message is recorded with who it came from: the user's, another
-/// thread's agent's, and none for what the provider reports on its own; a
-/// top-level thread's own provider message counts as the human's.
 #[test]
 fn message_origins_survive_queue_acknowledgement_and_callback_steering() {
     let cx = &mut TestAppContext::default();

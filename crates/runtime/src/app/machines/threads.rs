@@ -21,8 +21,6 @@ fn failed(message: String) -> ProtocolError {
     }
 }
 
-/// What another machine's thread brings about here is done under the host's authority and
-/// as an agent's, never the user's: it answers no approval and is no human activity.
 fn agent_cx(cx: &HostCx) -> HostCx {
     let mut cx = cx.clone();
     cx.principal = tcode_protocol::Principal::Full;
@@ -74,10 +72,6 @@ impl AppState {
         })
     }
 
-    /// What a thread on another machine may ask of this one: listing projects and models,
-    /// starting threads, reading and writing to the threads its machine started here
-    /// (`open_to` confines the threads), and what a lead does for its own subagent.
-    /// The match names every tool, so one added later is refused until it is decided here.
     fn machine_may_ask(&self, caller: &Caller, op: ControlOp) -> Result<ControlOp, ProtocolError> {
         let name = op.tool_name();
         let not_for_machines = || {
@@ -215,10 +209,6 @@ impl AppState {
         host_cx.spawn_background(async move { answer })
     }
 
-    /// `peer`'s lead took the report of `child_id`, a thread it started here: the report is
-    /// delivered. [`MachineRequest::ReportTaken`] does not say which report, so only one this
-    /// host has sent is taken; one kept from before a restart goes again first, and `peer`
-    /// answers that it took it.
     fn report_taken_by_lead(
         &mut self,
         peer: &MachinePeer,

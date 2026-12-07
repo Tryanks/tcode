@@ -1,10 +1,3 @@
-//! Grok Build's native plugin management, driven through `grok plugin …`
-//! with one child process per command.
-//!
-//! Grok installs plugins for the user only, so every installation is in the
-//! user scope. Enablement is left out: no `grok plugin` read reports it, and
-//! `grok inspect` reports a disabled plugin as enabled.
-
 use std::path::PathBuf;
 
 use serde::Deserialize;
@@ -109,8 +102,6 @@ async fn run_cli(context: &PluginContext, args: &[String]) -> Result<CliOutput, 
 
 enum InstallStep {
     Finished(PluginOpOutcome),
-    /// Re-run with `--trust`: a person accepted exactly the challenge Grok
-    /// shows now.
     Trust,
 }
 
@@ -168,7 +159,6 @@ fn update_outcome(stdout: &str) -> PluginOpOutcome {
     }
 }
 
-/// One row of `grok plugin list --json --available`.
 #[derive(Deserialize)]
 struct Listed {
     status: String,
@@ -336,10 +326,6 @@ fn listing(listed: Vec<Listed>, marketplaces: Vec<ProviderPluginMarketplace>) ->
     }
 }
 
-/// `plugin details` has no `--json`, and it counts component directories
-/// rather than naming components, so its text stays a native diagnostic. Its
-/// `kind:` line (`local: <path>` or `git: <url>`) is the only place Grok says
-/// what a plugin installed from a path or a URL is.
 fn apply_details(entry: &mut ProviderPluginEntry, text: &str) {
     let detail = |key: &str| {
         text.lines()
@@ -387,8 +373,6 @@ mod tests {
         }
     }
 
-    /// Recorded after installing `alpha@mkt` (local marketplace), `zeta@tools`
-    /// (git marketplace) and the two-plugin repository `multi` from a path.
     #[test]
     fn listing_names_plugins_as_the_cli_takes_them_and_offers_what_it_can_carry_out() {
         let listed = parse_listed(&fixture("plugin-list-available.json")).unwrap();
@@ -448,10 +432,6 @@ mod tests {
         );
         assert_eq!(listing.entries[3].source.kind, PluginSourceKind::Git);
 
-        // Each plugin of a path-installed repository is a live link that
-        // `update` leaves alone, and uninstalling one needs `--confirm`. As in
-        // `list`, its kind comes from its details, which Grok prints per
-        // repository.
         for multi in &mut listing.entries[1..3] {
             apply_details(multi, &fixture("details-delta.txt"));
             assert_eq!(multi.source.kind, PluginSourceKind::LocalPath);
@@ -492,8 +472,6 @@ mod tests {
                 && text.contains("components: 1 skill dir(s), 1 command dir(s)")));
     }
 
-    /// Recorded after installing the same two-plugin repository from a
-    /// `file://` URL instead of its path.
     #[test]
     fn a_repository_installed_from_a_url_is_a_git_checkout() {
         let listed = parse_listed(&fixture("plugin-list-git-install.json")).unwrap();
@@ -527,7 +505,6 @@ mod tests {
             install_step(refused(), Some(&challenge.sha256)).unwrap(),
             InstallStep::Trust
         ));
-        // An acceptance of anything other than what Grok shows now is asked again.
         let stale = "0".repeat(64);
         assert!(matches!(
             install_step(refused(), Some(&stale)).unwrap(),

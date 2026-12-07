@@ -1,33 +1,3 @@
-//! Persistence for tcode threads.
-//!
-//! Projects, thread metadata and every thread's event log live in one Turso
-//! database, `tcode.db`, in the data dir ([`data_dir`]):
-//!   * `projects` and `sessions` hold each [`Project`] / [`SessionMeta`] as the
-//!     JSON serde produces for it.
-//!   * `threads` gives every thread a key; `events` holds each thread's log
-//!     as one row per line, keyed by the thread's key and the line's position
-//!     ([`rows`]). A row's canonical bytes are a `{ ts, event }` record, or
-//!     whatever a migrated or imported log contained, with its `\n`; it is
-//!     stored compressed, with its base64 images in files under `blobs/`
-//!     ([`codec`], [`blobs`]). Positions only grow, and a gap is a row that
-//!     held nothing a fold needs: a turn-changes snapshot that a later one
-//!     supersedes is kept without its diffs
-//!     ([`tcode_core::session::TurnSnapshots`]), and the streamed deltas an
-//!     item's completion repeats are not kept at all
-//!     ([`tcode_core::session::ItemStreams`]).
-//!   * `turn_index` holds append-maintained turn boundaries.
-//!   * `kept_worktrees` holds the path of every worktree whose thread was
-//!     deleted with the worktree kept.
-//!
-//! An older build's `tcode.db` is moved into this layout in the background,
-//! a thread at a time, while the store serves ([`source`], [`moving`]).
-//!
-//! Model and command caches stay as JSON files beside it.
-//!
-//! Replay accepts timestamped records and legacy bare [`AgentEvent`] lines,
-//! reads any other row as it is stored ([`read_row`]), then folds
-//! [`StoredEvent`]s into a [`tcode_core::session::Timeline`].
-
 mod activity;
 mod blobs;
 mod codec;
@@ -75,17 +45,9 @@ use rows::{Storage, Stored};
 
 const DATA_DIR_ENV: &str = "TCODE_DATA_DIR";
 const DB_FILE: &str = "tcode.db";
-/// Held with an OS file lock for as long as a host owns the data dir, which
-/// covers the migration as well as the open database. It is never deleted:
-/// unlinking a lock file while another process waits on it would let two
-/// owners in.
 const LOCK_FILE: &str = "tcode.lock";
-/// A macOS permission relaunch starts the new instance while the old one is
-/// still closing its store.
 const RELAUNCH_WAIT: Duration = Duration::from_secs(15);
 
-/// On-disk envelope wrapping each event with its record time. Kept private:
-/// callers deal in [`StoredEvent`] (which tolerates the legacy bare form).
 #[derive(Serialize, Deserialize)]
 struct EventEnvelope {
     #[serde(default)]
@@ -96,9 +58,6 @@ struct EventEnvelope {
     event: AgentEvent,
 }
 
-/// Stamped on every item row, as `file_diff_version` is on every file
-/// change: the releases from v0.2.1 to v0.4.0 open this database and convert
-/// a row without them from an older shape.
 const ITEM_VERSION: u8 = 1;
 
 #[derive(Serialize)]
@@ -146,9 +105,6 @@ impl<'a> EventEnvelopeRef<'a> {
     }
 }
 
-/// Which installation a cached command list belongs to. Native commands
-/// depend on the provider's home (its plugins, skills and settings), so two
-/// profiles with different homes never seed each other's menus.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandsCacheKey {
     Native {
@@ -184,8 +140,6 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 #[derive(Clone)]
 pub struct SessionStore {
     root: PathBuf,
-    /// An older build's data dir that moves into `root` before the store
-    /// opens ([`SessionStore::migrate`]).
     previous: Option<PathBuf>,
     shared: Arc<Shared>,
 }
@@ -223,26 +177,17 @@ pub fn data_dir() -> io::Result<PathBuf> {
 struct Shared {
     state: Mutex<State>,
     idle: Condvar,
-    /// Per-session event-log generation, advanced after every committed
-    /// change to that log; see [`SessionStore::event_generation`].
     generations: Mutex<HashMap<String, u64>>,
     next_generation: AtomicU64,
 }
 
 enum State {
-    /// Opened on first use, so a handle that only needs the directory (a
-    /// subcommand, a settings file) never takes the data dir.
     Unopened,
-    /// The data dir is owned, for a migration and then the database, but the
-    /// database is not open yet.
     Owned(File),
     Migrating,
     Open(Live),
     Closing(Live),
     Closed,
-    /// A panic or an unrecoverable connection: nothing is served again, and
-    /// the ownership lock stays held while any handle remains, so no other
-    /// process opens a database this one may have left mid-operation.
     Failed {
         reason: String,
         _ownership: Option<File>,
@@ -255,9 +200,6 @@ struct Live {
     in_flight: usize,
 }
 
-/// Every open handle by canonical data dir, so a second
-/// [`SessionStore::open_at`] in one process shares the first one's database
-/// instead of contending for its locks.
 static STORES: LazyLock<Mutex<HashMap<PathBuf, Weak<Shared>>>> = LazyLock::new(Default::default);
 
 #[derive(Debug, Clone)]
@@ -307,8 +249,6 @@ impl Mutation {
         Self::append_authored_event(session_id, ts, event, None, None, |_| None)
     }
 
-    /// `project` returns a derived body using the same policy/version as
-    /// [`LogRead::visit_projected_rows`]; it never replaces the canonical event.
     pub fn append_authored_event(
         session_id: &str,
         ts: u64,
@@ -470,11 +410,6 @@ fn catch_store<R>(context: &str, body: impl FnOnce() -> R) -> Result<R, String> 
 }
 
 impl SessionStore {
-    /// A host's store: in `root` when one is given (`tcode-headless
-    /// --data-dir`), else in [`data_dir`]. An older build's data dir moves in
-    /// first, from `LEGACY_TCODE_DATA_DIR` when it is set, else — unless the
-    /// data dir was chosen explicitly — from the platform data dir an older
-    /// build used; see [`SessionStore::needs_migration`].
     pub fn open_host(root: Option<PathBuf>) -> io::Result<Self> {
         let explicit =
             root.is_some() || std::env::var_os(DATA_DIR_ENV).is_some_and(|dir| !dir.is_empty());
@@ -487,9 +422,6 @@ impl SessionStore {
         Ok(store)
     }
 
-    /// A handle to `root`, created if needed, that never moves an older data
-    /// dir in. The database is not opened until [`SessionStore::open`] or the
-    /// first operation that needs it.
     pub fn open_at(root: PathBuf) -> io::Result<Self> {
         fs::create_dir_all(&root)?;
         let key = fs::canonicalize(&root)?;
@@ -523,12 +455,6 @@ impl SessionStore {
         self.run("open", |_| Ok(()))
     }
 
-    /// Take ownership of the data dir, keeping it for the database opened
-    /// later, and say whether [`SessionStore::migrate`] must prepare it before
-    /// the store opens: an older build's data dir is still to move in, or the
-    /// data dir holds the JSON index or JSONL logs of an older build that must
-    /// move into `tcode.db`. Fails with [`io::ErrorKind::ResourceBusy`] while
-    /// another host owns the directory.
     pub fn needs_migration(&self) -> io::Result<bool> {
         let mut state = self.shared.lock_state()?;
         match &*state {
@@ -540,9 +466,6 @@ impl SessionStore {
         Ok(relocate::needed(&self.root, self.previous.as_deref())? || migrate::needed(&self.root)?)
     }
 
-    /// The older data dir still to move into this one, without taking
-    /// ownership: whatever is written to the data dir before the move would
-    /// stop it with a collision.
     pub fn pending_relocation(&self) -> io::Result<Option<&Path>> {
         Ok(match self.previous.as_deref() {
             Some(previous) if relocate::needed(&self.root, Some(previous))? => Some(previous),
@@ -550,16 +473,6 @@ impl SessionStore {
         })
     }
 
-    /// Prepare the data dir under its ownership lock, which the store keeps
-    /// for the database afterwards: first move an older build's data dir in
-    /// ([`MigrationPhase::Relocating`]), then migrate an older build's JSON
-    /// index and JSONL logs into `tcode.db`. `progress` is called after every
-    /// entry moved, every chunk of about 8 MiB copied or imported, and every
-    /// log; `cancel` is checked at the same points and between phases until
-    /// the migrated database is complete. A cancelled move keeps the entries
-    /// it moved and is continued by the next start; a cancelled migration
-    /// removes its staging files and changes nothing else, and a later one
-    /// starts over.
     pub fn migrate(
         &self,
         mut progress: impl FnMut(MigrationProgress),
@@ -615,15 +528,10 @@ impl SessionStore {
         result
     }
 
-    /// Whether the store stopped serving after a panic or a broken connection.
     pub fn is_failed(&self) -> bool {
         matches!(*lock_recover(&self.shared.state), State::Failed { .. })
     }
 
-    /// Wait for every in-flight operation and a running migration, checkpoint
-    /// the WAL into the main file and release the database and the data dir.
-    /// Every handle of this store fails afterwards; a store that already
-    /// failed is not checkpointed.
     pub fn close(&self) -> io::Result<()> {
         let mut state = self.shared.lock_state()?;
         loop {
@@ -654,8 +562,6 @@ impl SessionStore {
                             "session store is still referenced after its last operation",
                         )),
                     };
-                    // A concurrently launching child can inherit the lock descriptor
-                    // until exec. Closing our copy alone leaves that child holding it.
                     let result = result.and(ownership.unlock());
                     drop(ownership);
                     return result;
@@ -669,9 +575,6 @@ impl SessionStore {
         }
     }
 
-    /// Run `body` against the open database. A panic inside it (Turso asserts
-    /// its invariants by panicking) becomes an error naming `operation` and
-    /// fails the store for every handle.
     fn run<R>(
         &self,
         operation: &str,
@@ -849,8 +752,6 @@ impl SessionStore {
             .join(format!("acp-catalog-{}.json", acp_file_key(agent_id)))
     }
 
-    /// What ACP agent `agent_id` offered a new session when last probed;
-    /// `None` when it never was or the file is unreadable.
     pub fn load_acp_catalog(&self, agent_id: &str) -> Option<agent::AcpCatalog> {
         let bytes = fs::read(self.acp_catalog_path(agent_id)).ok()?;
         serde_json::from_slice(&bytes).ok()
@@ -871,8 +772,6 @@ impl SessionStore {
         }
     }
 
-    /// Load the last-fetched model catalog for `provider` so the picker is
-    /// instant offline. Empty when never fetched / unreadable.
     pub fn load_models(&self, provider: ProviderKind) -> Vec<ModelSpec> {
         let Ok(bytes) = fs::read(self.models_path(provider)) else {
             return Vec::new();
@@ -907,7 +806,6 @@ impl SessionStore {
         fs::rename(&tmp, path)
     }
 
-    /// Forget a cached command list after the installation changed under it.
     pub fn invalidate_commands(&self, key: &CommandsCacheKey) -> io::Result<()> {
         match fs::remove_file(self.commands_path(key)) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -915,9 +813,6 @@ impl SessionStore {
         }
     }
 
-    /// Load every project and session, in the order they were first stored.
-    /// A row this build cannot decode is skipped with a warning and left in
-    /// the database untouched.
     pub fn read_file(&self) -> io::Result<IndexFile> {
         self.run("read index", |st| {
             st.read(|st, connection| {
@@ -969,9 +864,6 @@ impl SessionStore {
         self.read_log_until(id, u64::MAX)
     }
 
-    /// [`SessionStore::read_log`] of the rows before position `end` alone:
-    /// what the log held when [`SessionStore::next_row`] returned `end`, since
-    /// rows are only ever appended.
     pub fn read_log_until(&self, id: &str, end: u64) -> io::Result<EventLog> {
         self.read_rows(id, 0..end)
     }
@@ -1010,7 +902,6 @@ impl SessionStore {
         self.apply(&[Mutation::remove_session(id)])
     }
 
-    /// Every worktree recorded by [`Mutation::keep_worktree`].
     pub fn kept_worktrees(&self) -> io::Result<Vec<PathBuf>> {
         self.run("read kept worktrees", |st| {
             st.read(|st, connection| {
@@ -1084,7 +975,6 @@ fn failed_error(state: &State) -> io::Error {
     )))
 }
 
-/// Why a store in `state` cannot `operation` now.
 fn unavailable(state: &State, operation: &str) -> io::Error {
     match state {
         State::Migrating => io::Error::new(
@@ -1168,18 +1058,9 @@ fn open_live(root: &Path, previous: Option<&Path>, ownership: File) -> io::Resul
 pub struct EventLog {
     pub records: Vec<StoredEvent>,
     pub rows: Vec<u64>,
-    /// The position after the last row read.
     pub next_row: u64,
 }
 
-/// The record a row holds for every reader that folds it: what it decodes
-/// to, or else the row as it is stored ([`AgentEvent::UnreadableRecord`]),
-/// timed by its envelope's `ts` when it has one. `None` for a blank row.
-///
-/// A subagent's own item (one with a `parent_item_id`) is read as it is
-/// stored too: builds before v0.1.42 wrote them into the parent thread's log,
-/// and a subagent's items have lived in its own mirror thread since, so no
-/// fold takes them as the parent's.
 pub(crate) fn read_row(line: &[u8]) -> Option<StoredEvent> {
     match decode_row(line) {
         Ok(Some(record)) if subagent_item(&record.event) => Some(unreadable_row(line)),
@@ -1247,7 +1128,6 @@ fn acquire_ownership(root: &Path) -> io::Result<File> {
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(fs::TryLockError::Error(error)) => Err(error),
-        // Peek only: the marker is consumed by the host after it owns the data dir.
         Err(fs::TryLockError::WouldBlock) if crate::relaunch::pending(root) => {
             let (sender, receiver) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
@@ -1502,9 +1382,6 @@ fn invalid_data(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> i
     io::Error::new(io::ErrorKind::InvalidData, error)
 }
 
-/// An ACP agent's id as a file name. Registry ids are external input and may
-/// contain path separators; hex keeps the name reversible and collision-free
-/// without letting an id escape the data directory.
 fn acp_file_key(agent_id: &str) -> String {
     agent_id
         .as_bytes()
@@ -1513,8 +1390,6 @@ fn acp_file_key(agent_id: &str) -> String {
         .collect()
 }
 
-/// One stored line: a timestamped envelope, or a bare event as builds before
-/// the envelope wrote it (with `ts == None`).
 pub(crate) fn parse_stored_line(line: &str) -> Result<StoredEvent, serde_json::Error> {
     Ok(match serde_json::from_str::<EventEnvelope>(line) {
         Ok(envelope) => StoredEvent {

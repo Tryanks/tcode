@@ -38,7 +38,6 @@ use crate::widgets::button::Button;
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROW_HOVERED_FILL: f32 = 0.6;
@@ -48,8 +47,6 @@ actions!(
     [SplitRight, SplitDown, ClosePane, CloseOtherPanes, ZoomPane]
 );
 
-/// The key context of a pane waiting for a thread beside others, where
-/// Escape closes it.
 pub(crate) const WAITING_CONTEXT: &str = "WaitingPane";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -73,8 +70,6 @@ impl Side {
     }
 }
 
-/// Move the keyboard to another pane: the nearest painted one on a side, or
-/// the next or previous one in the layout's order.
 #[derive(Action, Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode, no_json)]
 pub(crate) enum FocusPane {
@@ -87,7 +82,6 @@ pub(crate) enum FocusPane {
 }
 
 impl FocusPane {
-    /// The side a spatial move goes to; `None` for the layout's order.
     pub(crate) fn side(self) -> Option<Side> {
         match self {
             Self::Left => Some(Side::Left),
@@ -114,10 +108,6 @@ impl SwapPane {
     }
 }
 
-/// Move the acting pane's thread to its neighbour on a side, the thread
-/// there coming back into the acting pane, and the keyboard with the moved
-/// thread: [`SwapPane`]'s exchange, with the keyboard following instead of
-/// staying. Nothing closes.
 #[derive(Action, Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode, no_json)]
 pub(crate) struct MoveThreadToPane(pub(crate) Side);
@@ -137,9 +127,6 @@ impl MoveThreadToPane {
 #[action(namespace = tcode, no_json)]
 pub(crate) struct OpenInNewPane(pub(crate) ThreadKey);
 
-/// Lay the whole column out anew, as a layout swap (see [`LayoutSwap`]). The
-/// panes there fill the new slots in the layout's order, the current pane
-/// first; panes left over close, and slots left over wait for a thread.
 #[derive(Action, Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode, no_json)]
 pub(crate) enum PaneLayout {
@@ -207,18 +194,11 @@ pub(crate) struct ThreadPanel {
     frame: Entity<crate::chat::ChatFrame>,
     drawer: Entity<Drawer>,
     split: Entity<drawer::Split>,
-    /// The drawer's Preview tab once made: the window syncs its page on
-    /// every frame, and a read of the drawer, which writes itself as it lays
-    /// the pane out, would build the window again after each.
     preview: Rc<std::cell::RefCell<Option<Entity<crate::preview_panel::PreviewPanel>>>>,
     conversation: Rc<Cell<Bounds<Pixels>>>,
     session_id: Option<String>,
     store: Entity<WorkspaceStore>,
     moved_away: Option<MovedAway>,
-    /// The pane's own focus, tracked by its tab group. The composer's would
-    /// make the group's click-to-focus bypass the composer's refusals (a
-    /// software keyboard, a read-only thread) and add the composer to the tab
-    /// order a second time.
     focus_handle: FocusHandle,
     group: Option<WeakEntity<TabGroup>>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -229,16 +209,9 @@ pub(crate) struct ThreadPanel {
     closing: bool,
     lease: Option<(Entity<WorkspaceStore>, String)>,
     fading_out: bool,
-    /// A thread came to the pane while it waited beside others: the waiting
-    /// hint stays, and the chat is drawn unseen under it, until the chat
-    /// [appears](ChatView::appears), when one cross-fades into the other.
     awaiting: bool,
     held: Held,
     flight: Option<(Bounds<Pixels>, Instant)>,
-    /// The pane's fades: the waiting hint's cross-fade with its chat, and the
-    /// fill of a hovered row. Kept here because the dock draws the pane under
-    /// a new parent whenever the layout around it changes (see
-    /// [`ThreadPanes`]).
     motion: crate::motion::owned::Owned,
     on_entered: Entered,
     _focus: Subscription,
@@ -273,8 +246,6 @@ impl ThreadPanel {
         let session_id = chat.read(cx).session_id().map(str::to_owned);
         let store = chat.read(cx).workspace_store().clone();
         let frame = chat.read(cx).frame();
-        // A pane taken down mid-fade, or with its glide never landing,
-        // lets its lease go with it.
         let release = cx.on_release(|panel: &mut Self, cx| panel.hold(None, cx));
         let preview = drawer.preview();
         let drawer = {
@@ -319,8 +290,6 @@ impl ThreadPanel {
         panel
     }
 
-    /// Hold `session_id`'s timeline in the store of the chat's host, letting
-    /// go of the one held before, on whichever host that was.
     fn hold(&mut self, session_id: Option<&str>, cx: &mut App) {
         let lease = session_id.map(|session_id| {
             let store = self.chat.read(cx).workspace_store().clone();
@@ -398,9 +367,6 @@ impl ThreadPanel {
     }
 
     pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
-        // Beside others, a pane whose thread closes fades its chat out
-        // under the waiting hint: the chat stays bound to the thread, which
-        // the pane's lease keeps drawn, until the fade has played.
         let fading_out = session_id.is_none()
             && self.among_others
             && (self.session_id.is_some() || self.fading_out);
@@ -559,10 +525,6 @@ impl ThreadPanel {
         self.among_others && (self.session_id.is_none() || self.awaiting)
     }
 
-    /// The pane's conversation: its chat, or the waiting hint over a pane
-    /// beside others with no thread yet, the two cross-fading. The drawer
-    /// draws it beside its panel; the pane changes only as a chat's flight
-    /// lands or a closed thread has faded out.
     pub(super) fn conversation(
         this: &Entity<Self>,
         window: &mut Window,
@@ -714,11 +676,6 @@ impl Render for ThreadPanel {
         div()
             .relative()
             .size_full()
-            // A waiting pane has no composer to hold the keyboard, so the
-            // pane holds it, and pane commands and Escape reach it there.
-            // Drawn over the column, the pane is outside its tab group, which
-            // tracks the pane's focus in the slot, so it tracks it itself and
-            // the keyboard inside it is still the pane's.
             .when(waiting || self.zoom.overlaid, |pane| {
                 pane.track_focus(&self.focus_handle)
             })
@@ -744,10 +701,6 @@ impl Render for ThreadPanel {
                 this.act(PaneCommand::Move(to.0), cx)
             }))
             .child(
-                // Laid out at the width the dock gives it in this frame:
-                // the panel's room comes from it, before the conversation is
-                // laid out in what is left. Clipped, as the panel slides past
-                // the pane's edge.
                 div()
                     .overflow_hidden()
                     .map(|content| match held.size.width {
@@ -789,25 +742,6 @@ pub(crate) fn close_button(id: &'static str, pane: WeakEntity<ThreadPanel>) -> B
 
 pub(crate) type DropTarget = Rc<dyn Fn(&Window, &App) -> Option<Bounds<Pixels>>>;
 
-/// The panes' appearance: the area is the chat column's reading surface.
-///
-/// A pane opening or closing glides its split's slots (see [`Glides`]), a
-/// zoomed pane grows over the column out of its slot (see [`Zoom`]), a
-/// layout is put in while the column is faded out (see [`LayoutSwap`]), and
-/// the seams glide when the window jumps to another size
-/// ([`Glides::resize`]); a window whose edge is dragged is followed at once.
-/// Two panes that swap conversations carry each across to the other
-/// ([`ThreadPanel::replace_chat`]).
-///
-/// The dock re-parents a group whenever the tree around it changes: a
-/// lone group sits in the area's frame, a split puts it under
-/// `("dock-split", node)`, a merge or a close lifts it back out, and a layout
-/// builds every group anew. Element state is keyed by the full id path from
-/// the window root, so keyed state in a pane that moves in the tree starts
-/// over. What must not — a pane's waiting hint, its header's scroll — lives
-/// with the pane's and its chat's entities instead (see
-/// [`crate::motion::owned`]). A zoom moves no group, only the zoomed pane's
-/// own view.
 pub(crate) struct ThreadPanes {
     drop_target: DropTarget,
     handle_held: HandleHeld,
@@ -866,19 +800,6 @@ impl DockAreaRenderer for ThreadPanes {
     }
 }
 
-/// The pane a dragged thread would open as, or the pane it would replace.
-///
-/// Drawn once for the whole area rather than through the tab groups'
-/// `render_drop_indicator`: gpui-base's `TabGroup::render` calls that under
-/// each group's own element path, and stops calling it once the drag leaves
-/// the group, lands or is cancelled, so a group's placeholder could neither
-/// travel to another pane nor leave. This one fades in where the drop first
-/// lands, springs between the edges and middles of one pane and on to the
-/// next pane, and fades out where it last could land: over a spot where the
-/// drop cannot land, once the drag leaves the column, and as the drop lands
-/// or is cancelled. It is built once the area's frame has been rendered, so
-/// it reads the groups' drags as they are now, and painted after the panes,
-/// over them.
 fn drop_placeholder(
     target: Option<Bounds<Pixels>>,
     window: &mut Window,
@@ -1034,8 +955,6 @@ pub(crate) fn same_layout(
     }
 }
 
-/// Where each pane of `node` lies when `node` fills `area`, in the layout's
-/// order.
 pub(crate) fn pane_rects(
     node: &PaneNode,
     area: Bounds<Pixels>,
@@ -1209,8 +1128,6 @@ fn column_edges(edges: WindowEdges, ix: usize, count: usize) -> WindowEdges {
     }
 }
 
-/// The edges row `ix` of stacked ones keeps: the window's chrome sits in its
-/// top corners, so only the top row's header reaches it.
 fn row_edges(edges: WindowEdges, ix: usize) -> WindowEdges {
     WindowEdges {
         left: edges.left && ix == 0,
@@ -1218,11 +1135,6 @@ fn row_edges(edges: WindowEdges, ix: usize) -> WindowEdges {
     }
 }
 
-/// The pane nearest `from` on `side` among those beside it across that
-/// axis.
-///
-/// Local because gpui-base's dock has no keyboard navigation between groups
-/// (see `AppShell::focus_pane`).
 pub(crate) fn neighbour(
     from: Bounds<Pixels>,
     panes: &[Bounds<Pixels>],

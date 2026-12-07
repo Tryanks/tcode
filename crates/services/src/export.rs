@@ -1,17 +1,3 @@
-//! User-facing thread export formats.
-//!
-//! JSONL is the backup format: its first record carries the complete session
-//! metadata and an explicit privacy policy, and all following bytes are the
-//! native append-only event log. Attachment files are referenced by their
-//! recorded paths, not copied into the export. No transcript content is
-//! redacted automatically.
-//!
-//! Markdown is for reading, not restoration. It reuses the provider-relay
-//! transcript renderer with its size limit disabled, then adds stable metadata
-//! and attachment-reference sections. Provider secrets/settings and attachment
-//! bytes are never included; recorded messages and tool summaries are not
-//! redacted.
-
 use std::io;
 
 use agent::{ItemContent, PlanStepStatus};
@@ -56,8 +42,6 @@ pub fn export_mime(format: ThreadExportFormat) -> &'static str {
     }
 }
 
-/// A file name for `title` that is legal on every client OS we ship to, so the
-/// client never has to re-sanitize a host-authored title.
 pub fn export_file_name(title: &str, format: ThreadExportFormat) -> String {
     let extension = match format {
         ThreadExportFormat::Jsonl => "jsonl",
@@ -97,10 +81,6 @@ fn render_jsonl(meta: &SessionMeta, event_log: &[u8]) -> io::Result<Vec<u8>> {
     Ok(output)
 }
 
-/// Render a complete folded timeline without the relay renderer's handoff size
-/// cap. The relay walker already defines stable turn/message/tool/plan order;
-/// export supplements the metadata and attachment behavior it intentionally
-/// omits for provider handoff.
 pub fn render_markdown(meta: &SessionMeta, timeline: &Timeline) -> String {
     let model = meta.model.as_deref().unwrap_or("provider default");
     let mut output = format!(
@@ -337,8 +317,6 @@ mod tests {
             .migrate(|_| {}, &std::sync::atomic::AtomicBool::new(false))
             .unwrap();
         let meta = store.load_index().unwrap().pop().unwrap();
-        // The rows of the plan and approval types v0.2.0 wrote and no
-        // later build has are each read as they are stored, in place.
         let events = store.read_events(&meta.id).unwrap();
         let unreadable: Vec<&str> = events
             .iter()

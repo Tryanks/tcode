@@ -1,14 +1,3 @@
-//! A prompt Antigravity leaves open with nothing more to say.
-//!
-//! `agy acp` can stop sending updates in the middle of a turn while its
-//! process lives on, and leave the turn's `session/prompt` unanswered for
-//! good; a `session/cancel` then goes unanswered too, so the thread would
-//! stay working, or stopping, until the process were killed (reported to
-//! T3 Code as pingdotgg/t3code#30271, and its fix taken here at the
-//! maintainer's word). A turn that hears nothing from the agent for
-//! [`SILENCE`] while nothing it waits on is open fails, and the process is
-//! ended, so the next message starts the session again.
-
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -121,10 +110,6 @@ mod tests {
         let _ = state.apply_update(update);
     }
 
-    /// An open turn fails after fifteen minutes with no word from the agent,
-    /// counted from what it last said; a tool of the turn still running, or a
-    /// subagent, is waited on, and the count starts over when it ends. With
-    /// no turn open there is nothing to fail.
     #[test]
     fn an_open_turn_fails_after_fifteen_silent_minutes_with_nothing_running() {
         let start = Instant::now();

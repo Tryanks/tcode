@@ -1,8 +1,6 @@
 use super::*;
 
 impl SettingsPage {
-    /// Show the rate-limit windows each enabled Codex / Claude Code profile
-    /// reports; missing windows are not synthesized.
     pub(super) fn render_usage(
         &mut self,
         window: &mut Window,
@@ -118,8 +116,6 @@ impl SettingsPage {
         section.child(cards.render(v_flex().w_full()))
     }
 
-    /// One profile's usage: its header, then its windows, or why there are
-    /// none.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn usage_card(
         &self,

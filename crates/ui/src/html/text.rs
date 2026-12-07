@@ -1,11 +1,3 @@
-//! The text of a visual: the runs a frame paints, numbered in the order
-//! they are drawn, which is the order the page reads in. The conversation's
-//! selection takes its ends and what it copies from them.
-//!
-//! What is drawn but is not the page's text takes no part: a list's marker,
-//! a `::before`, the value of a form control, and the text inside an
-//! `<svg>`, which is drawn as a picture.
-
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -20,8 +12,6 @@ use crate::markdown::selection::{
     EntryText, Membership, PaintedRun, PaintedRuns, RunOrigin, paint_selected,
 };
 
-/// What comes between a run and the one before it in the same line of
-/// inline boxes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Lead {
     #[default]
@@ -116,7 +106,6 @@ pub(super) struct Selecting {
     pub(super) runs: PaintedRuns,
 }
 
-/// Takes the runs of a frame as it is built, in the order they are drawn.
 #[derive(Default)]
 pub(super) struct TextSink {
     pub(super) text: PageText,
@@ -169,7 +158,6 @@ impl TextSink {
         outer
     }
 
-    /// A line of inline boxes begins, unless it is inside one already.
     pub(super) fn enter_flow(&mut self) -> Scope {
         let (outer, id) = self.scope();
         if self.flow.is_none() {
@@ -190,7 +178,6 @@ impl TextSink {
             (outer.row, outer.cell, outer.flow, outer.link);
     }
 
-    /// The page breaks the line between the box before and the next.
     pub(super) fn line_break(&mut self) {
         self.lead = Lead::Break;
     }

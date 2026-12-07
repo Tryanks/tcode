@@ -1,13 +1,3 @@
-//! GTK 3, WebKitGTK 4.1 and the libraries they bind, loaded when [`load`] is
-//! called instead of when the process starts.
-//!
-//! A binary that links this crate keeps none of those libraries in its
-//! `DT_NEEDED`, so it starts on a system without them: every function they
-//! export is a local trampoline (see `build.rs`) that jumps through a slot
-//! [`load`] fills. Until a successful [`load`], calling any of them aborts the
-//! process with a message, so callers ask [`load`] first and treat an error as
-//! "this machine has no WebKitGTK".
-
 #[cfg(target_os = "linux")]
 mod linux {
     use std::ffi::{CStr, c_void};
@@ -16,7 +6,6 @@ mod linux {
 
     include!(concat!(env!("OUT_DIR"), "/symbols.rs"));
 
-    /// Where each trampoline jumps: `unloaded` until [`load`] resolves it.
     static SLOTS: [AtomicPtr<c_void>; COUNT] =
         [const { AtomicPtr::new(unloaded as *mut c_void) }; COUNT];
 
@@ -25,12 +14,6 @@ mod linux {
         slots = sym SLOTS,
     );
 
-    /// GObject's table of parameter types: the one variable, where everything
-    /// else is a function, that a binding reads from these libraries (glib
-    /// 0.18's `param_spec.rs` declares it itself; no `-sys` crate does). A
-    /// trampoline cannot stand for a variable, so this is the binary's own
-    /// copy of the pointer, taken once the library is loaded. GObject sets
-    /// it when the library initializes and never again.
     #[unsafe(no_mangle)]
     #[allow(
         non_upper_case_globals,
@@ -38,8 +21,6 @@ mod linux {
     )]
     static g_param_spec_types: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
-    /// What a trampoline runs when its library was never loaded, or the loaded
-    /// one lacks the function the build machine's had.
     extern "C" fn unloaded() -> ! {
         eprintln!(
             "tcode: a GTK or WebKitGTK function was called that is not loaded \
@@ -100,8 +81,5 @@ mod linux {
     }
 }
 
-/// Loads the GTK stack once per process; later calls return the first answer.
-/// The error is the dynamic loader's message for the first library that could
-/// not be loaded.
 #[cfg(target_os = "linux")]
 pub use linux::load;

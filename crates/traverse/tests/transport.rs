@@ -38,8 +38,6 @@ impl Drop for TestDir {
     }
 }
 
-/// A machine whose host is never asked anything: these tests only pair,
-/// connect and use what the transport answers itself.
 struct Silent {
     mux: HostMux,
     _host: (
@@ -113,8 +111,6 @@ fn syncing_directly(state: &ConnectionState) -> bool {
     )
 }
 
-/// The next message on `channel`, or `None` once it has closed. A message
-/// that never comes is ended by the test runner.
 fn next<T>(channel: &async_channel::Receiver<T>) -> Option<T> {
     channel.recv_blocking().ok()
 }
@@ -226,9 +222,6 @@ fn invitations_are_single_use_five_wrong_secrets_invalidate_and_unpaired_devices
     });
     stranger.to_host.close();
 
-    // A switch the allow list cannot record is answered as a failure and
-    // changes nothing. The file is written through `traverse.tmp`; a
-    // directory in its place fails the write on every platform.
     let blocker = host_dir.0.join("traverse.tmp");
     std::fs::create_dir(&blocker).unwrap();
     assert!(matches!(
@@ -244,11 +237,6 @@ fn invitations_are_single_use_five_wrong_secrets_invalidate_and_unpaired_devices
     host.shutdown();
 }
 
-/// A LAN-only machine the browse cannot find: the link names no address,
-/// so the first attempt opens no path and sends no secret. The same
-/// invitation then pairs at the address the person types, on the link's
-/// port, and the paired machine is reached again from its saved addresses,
-/// with nothing else to find it by.
 #[test]
 fn an_invitation_that_finds_no_path_pairs_at_a_typed_address() {
     let host_dir = TestDir::new("typed-host");
@@ -293,9 +281,6 @@ fn an_invitation_that_finds_no_path_pairs_at_a_typed_address() {
     host.shutdown();
 }
 
-/// Whoever keeps a copy of the invitation hears every change, in order:
-/// each mint, the burn after five wrong secrets, its use and pairing being
-/// turned off. A listener added later hears only what follows.
 #[test]
 fn invitation_changes_are_reported_in_order() {
     let host_dir = TestDir::new("events-host");
@@ -342,8 +327,6 @@ fn invitation_changes_are_reported_in_order() {
     host.shutdown();
 }
 
-/// A fresh manifest cache for an instance whose relay is
-/// `https://{name}.relay.test/`, so no test fetches a manifest.
 fn cache_manifest(path: &std::path::Path, name: &str) {
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -370,11 +353,6 @@ fn wait_relays(device: &DeviceIdentity, wanted: &[&str]) {
     tcode_traverse::block_on(relays.wait_for(|seen| seen == wanted)).unwrap();
 }
 
-/// A device's relays are those of its machines' Traverse instances: a
-/// device whose only machine is Off carries none, a machine on the official
-/// service brings the official relays, a custom instance adds its own, and
-/// removing those machines takes their relays away again. Fresh manifest
-/// caches keep discovery local to the test.
 #[test]
 fn device_relays_follow_the_traverse_instances_of_its_machines() {
     let silent = silent_host();
@@ -403,8 +381,6 @@ fn device_relays_follow_the_traverse_instances_of_its_machines() {
     tcode_traverse::hosts::save_hosts(&dir.0, std::slice::from_ref(&off)).unwrap();
     wait_relays(&phone, &[]);
 
-    // The test machine runs Off; its invitation is rewritten to claim the
-    // official service, which the machine never checks.
     let minted = official_host.new_invitation();
     let invite = PairInvite {
         traverse: Vec::new(),
@@ -413,14 +389,10 @@ fn device_relays_follow_the_traverse_instances_of_its_machines() {
     let official = pair(&invite, &phone).unwrap();
     assert!(official.traverse.is_empty());
     wait_relays(&phone, &["https://official.relay.test/"]);
-    // Pair this machine while Off, so its custom source can only be loaded
-    // by the saved-host reconciliation below, not by pairing itself.
     let mut custom = pair(&custom_host.new_invitation().invite, &phone).unwrap();
     custom.traverse = vec![custom_base.to_string()];
     tcode_traverse::hosts::save_hosts(&dir.0, &[off.clone(), official, custom]).unwrap();
     phone.hosts_changed();
-    // The new relay proves reconciliation ran; the saved official source
-    // must survive that same update.
     wait_relays(
         &phone,
         &["https://custom.relay.test/", "https://official.relay.test/"],
@@ -462,11 +434,6 @@ fn device_relays_follow_the_traverse_instances_of_its_machines() {
     custom_host.shutdown();
 }
 
-/// A self-hosted instance that cannot be reached is not a reason to stay
-/// off the LAN: the machine hosts with no relay and no lookup, the device
-/// fetches the same manifest and fails the same way, and pairing and
-/// direct connections still work. The official service is never
-/// substituted on either side.
 #[test]
 fn an_unreachable_self_hosted_instance_still_lets_the_lan_pair_and_connect() {
     let host_dir = TestDir::new("dead-traverse-host");
@@ -514,8 +481,6 @@ fn a_parked_link_closes_the_endpoint_and_the_return_delivers_what_was_written_me
     cache_manifest(&dir.0.join("traverse-manifest-official.json"), "official");
     let phone = device(&dir, "phone");
     let minted = host.new_invitation();
-    // The test machine runs Off; the saved copy claims the official
-    // service, which the machine never checks, so the endpoint carries a relay.
     let paired = PairedHost {
         traverse: Vec::new(),
         ..pair(&minted.invite, &phone).unwrap()
@@ -583,9 +548,6 @@ fn two_devices_route_acks_broadcast_events_and_scope_keys() {
         "the connections are direct: {live:?}"
     );
 
-    // The same retained-command key from each device: the host replays a
-    // key's first answer, so only a key scoped by the authenticated device
-    // lets B's command run on its own.
     let key = "3f2b8c6e-1d4a-4b9e-8c7d-2a1f0e9d8c7b";
     let create = |id: u64, root: &std::path::Path| {
         std::fs::create_dir_all(root).unwrap();
@@ -607,8 +569,6 @@ fn two_devices_route_acks_broadcast_events_and_scope_keys() {
         .to_host
         .send_blocking(create(21, &host_dir.0.join("b")))
         .unwrap();
-    // B's own acknowledgment comes after A's on the host stream, so it also
-    // bounds the check that nothing addressed to A reached B.
     let from_b = loop {
         let line = next(&client_b.from_host).expect("B's command was acknowledged");
         let value: Value = serde_json::from_str(&line).unwrap();
@@ -704,10 +664,6 @@ fn hosting_followers_hear_of_a_change_made_elsewhere() {
     host.shutdown();
 }
 
-/// A revocation is durable or it did not happen: while the allow list
-/// cannot be written, the device stays listed, its connection stays open and
-/// it is still admitted, and the caller is told. Once it is written, the
-/// live connection closes and a reconnect is refused.
 #[test]
 fn revocation_closes_the_live_connection_and_rejects_reconnects() {
     let host_dir = TestDir::new("revoke-host");
@@ -768,11 +724,6 @@ fn revocation_closes_the_live_connection_and_rejects_reconnects() {
     real_host::stop(runtime, &mux);
 }
 
-/// A machine that stops tells its devices so, and started again it is the
-/// same machine: its key, so the device that paired with it is admitted
-/// wherever it is bound now; its devices as they described themselves; its
-/// pairing switch; and the name it was started under. The key is kept in a
-/// file only its user can read.
 #[test]
 fn a_restarted_machine_keeps_its_key_devices_and_pairing_switch() {
     let host_dir = TestDir::new("restart-host");
@@ -1268,8 +1219,6 @@ fn legacy_devices_migrate_to_full_and_v3_missing_or_invalid_access_fails_closed(
     let migrated = std::fs::read(dir.0.join(HOST_FILE)).unwrap();
     let mut persisted: Value = serde_json::from_slice(&migrated).unwrap();
     assert_eq!(identity.policy_revision, 0);
-    // A version 3 file, as releases before groups wrote it, that had no
-    // policy revision yet loads with no group.
     persisted["v"] = 3.into();
     let mut older_v3 = persisted.clone();
     older_v3.as_object_mut().unwrap().remove("policy_revision");
@@ -1281,8 +1230,6 @@ fn legacy_devices_migrate_to_full_and_v3_missing_or_invalid_access_fails_closed(
     let v3 = HostIdentity::load_or_create(&dir.0, "Test Host").unwrap();
     assert_eq!(v3.policy_revision, 0);
     assert!(v3.group.is_none());
-    // A space stored before spaces had a policy keeps what its members could
-    // do then.
     let mut spaced = persisted.clone();
     spaced["spaces"] = json!([{"id":"s","name":"Shared","created_unix":1,"project_ids":["p"],
         "secret":"AAAAAAAAAAAAAAAAAAAAAA","link_enabled":true,"link_failures":0}]);
@@ -1311,15 +1258,8 @@ fn legacy_devices_migrate_to_full_and_v3_missing_or_invalid_access_fails_closed(
     }
 }
 
-/// Several times QUIC's 1.25 MB per-stream receive window (noq-proto 1.4
-/// `TransportConfig::default`), so a transfer stays open on the machine
-/// until the device reads or cancels it.
 const ORIGINAL_BYTES: usize = 4 * 1024 * 1024;
 
-/// Contract: a large original and a recorded image leave control responsive;
-/// with both device slots occupied a further read waits instead of failing,
-/// a read dropped while waiting takes no slot, and cancellation releases
-/// admission to the waiting read.
 #[test]
 fn originals_preserve_control_progress_bytes_and_cancelled_admission() {
     use tcode_client::HostLink;

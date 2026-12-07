@@ -9,28 +9,6 @@ use super::ThreadPanel;
 
 const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// The pane zoomed over the whole chat column: it grows out of its slot until
-/// it covers the column over [`APPEAR`], and shrinks back into its
-/// slot as the zoom ends. The other panes stay where they are, drawn beneath
-/// it and shielded, so they take no pointer and no drop; the dock's tree and
-/// its shares never change for it.
-///
-/// gpui-base's zoom (`DockArea::set_zoomed_in`) draws the zoomed group alone
-/// in the area's frame in place of the tree: it cannot keep the other panes
-/// drawn beneath it, nor draw the group anywhere between its slot and the
-/// frame. So the shell draws the pane over the dock itself, and the dock is
-/// never zoomed.
-///
-/// The pane is drawn over the column from the frame the zoom starts until the
-/// frame it is back in its slot, and laid out at the column's size all that
-/// time, clipped to where it has grown, so it reflows once on the way in and
-/// once on the way out. Its slot keeps a placeholder of the slot's size
-/// meanwhile (`ThreadTabs::render_active_panel`). Being drawn under another
-/// parent, the pane's own keyed state starts over in each of those two frames
-/// (see `ThreadPanes`); the panes beneath it and its slot keep theirs.
-///
-/// The panes beneath stay laid out with their tab stops, so the pane is a
-/// focus trap while it is drawn over them: Tab cycles inside it.
 #[derive(Default)]
 pub(crate) struct Zoom {
     current: Option<Zoomed>,
@@ -39,7 +17,6 @@ pub(crate) struct Zoom {
 
 struct Zoomed {
     pane: Entity<ThreadPanel>,
-    /// Zoomed in, or on its way in; otherwise on its way back to its slot.
     zoomed: bool,
     generation: u64,
     progress: f32,

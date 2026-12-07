@@ -1,5 +1,3 @@
-//! Shared authenticated HTTP host for tcode's in-process MCP tool servers.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 
@@ -17,8 +15,6 @@ pub struct BrokerErrors {
     pub dropped: &'static str,
 }
 
-/// Hands a tool call to the host and waits for its answer. How long a call
-/// may take is the harness's to decide, as for any MCP server it runs.
 pub struct Broker<Request> {
     requests: async_channel::Sender<Request>,
     errors: BrokerErrors,
@@ -97,9 +93,6 @@ impl<Service> TokenRegistry<Service> {
         self.services.write().unwrap().remove(token);
     }
 
-    /// Refuse every call made with `scope`'s tokens until [`Self::resume`],
-    /// keeping them registered: the provider keeps the server and its tools,
-    /// and each call answers that it is not available now.
     pub fn suspend(&self, scope: &str) {
         self.suspended.write().unwrap().insert(scope.to_string());
     }
@@ -213,9 +206,6 @@ mod tests {
 
     impl ServerHandler for Nothing {}
 
-    /// A suspended scope's calls are refused at the door, its tokens kept for when it
-    /// resumes; a revoked token is refused outright; another scope's calls are not
-    /// touched by either.
     #[test]
     fn suspended_and_revoked_tokens_are_refused_at_the_door() {
         let tokens = TokenRegistry::new(|_| {

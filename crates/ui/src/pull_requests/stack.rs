@@ -1,8 +1,3 @@
-//! A GitHub native stack as the thread shows it: the stack map behind the page's layer
-//! selector, what Merge stack and Rebase stack are offered as, their confirmations, the rebase's
-//! progress and the words every answer gets. The host owns every write and its state; the map
-//! reads only the stored topology and links, and each confirmation reads GitHub fresh.
-
 use crate::scroll::AutoscrollTarget as _;
 use crate::widgets::TooltipTrigger as _;
 use std::rc::Rc;
@@ -51,7 +46,6 @@ use crate::{
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
@@ -60,7 +54,6 @@ const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Whether a stack write is offered, and why not when it is shown disabled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Avail {
     Hidden,
@@ -73,7 +66,6 @@ pub(super) struct StackOffer {
     pub(super) key: PullRequestKey,
     links: Rc<Vec<ThreadPullRequestLink>>,
     pub(super) operation: Option<PullRequestStackOperation>,
-    /// The thread links the selected layer itself: only then do its stack's writes go from it.
     pub(super) linked: bool,
 }
 
@@ -204,7 +196,6 @@ fn blocked(blocker: u64, kind: StackBlocker) -> String {
     )
 }
 
-/// "#412, #413 and #414", "#412–#418" for a consecutive run, else a count.
 pub(super) fn list(numbers: &[u64]) -> String {
     let n = |index: usize| numbers[index].to_string();
     match numbers.len() {
@@ -1060,7 +1051,6 @@ pub(super) fn caption(
                             .into_owned(),
                         )),
                 )
-                // The stack's write fades in beside its caption when it starts, and out after.
                 .child({
                     let (operation, links) = (operation.cloned(), links.to_vec());
                     let id = SharedString::from(format!("pr-stack-caption-operation-{}", stack.id));
@@ -1129,8 +1119,6 @@ pub(super) struct Answer<'a> {
     pub(super) late: bool,
 }
 
-/// The words of a stack write's answer. A success goes by itself; anything else stays until
-/// it is read.
 pub(super) fn answer_toast(
     answer: &Answer<'_>,
     result: &PullRequestActionResult,
@@ -1289,7 +1277,6 @@ pub(super) fn answer_toast(
                 }
             }
         }
-        // A rebase that did not start names why and that nothing moved.
         PullRequestActionResult::Rejected(rejection)
             if answer.rebase && *rejection != PullRequestRejection::OperationRunning =>
         {
@@ -1543,7 +1530,6 @@ fn fact(label: String, value: impl IntoElement, cx: &App) -> AnyElement {
         .gap_2()
         .items_start()
         .child(
-            // One label column so the facts' values line up; no token is a column width.
             div()
                 .w(px(104.))
                 .flex_none()
@@ -1649,8 +1635,6 @@ fn layer_row(
         .into_any_element()
 }
 
-/// A scope row's position, in a column fixed so the numbers line up down the rows; no token
-/// is a column width.
 fn step_number(index: usize, cx: &App) -> gpui::Div {
     div()
         .w(px(14.))
@@ -1835,8 +1819,6 @@ impl MergeStackDialog {
 
 impl Render for MergeStackDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // What the dialog read — the scope, or why it could not — fades in in place of what it
-        // showed while it read.
         let phase = match &self.state {
             None => 0,
             Some(Ok(_)) => 1,
@@ -1960,7 +1942,6 @@ impl Render for MergeStackDialog {
         let mut ready = false;
         match &self.state {
             None => {
-                // Until GitHub answers, the stored scope shows with no heads.
                 if let Some(offer) = &target.offer.stack {
                     let map = offer.map();
                     let rows: Vec<_> = map.rows[..=map.selected]
@@ -2720,8 +2701,6 @@ impl Render for RebaseStackDialog {
         } else {
             self.confirm_view(window, cx)
         };
-        // The dialog's height glides as what it read, or the progress, takes the place of what
-        // it showed before.
         let shows = match (self.started, &self.state) {
             (true, _) => 3,
             (false, None) => 0,
@@ -2733,8 +2712,6 @@ impl Render for RebaseStackDialog {
     }
 }
 
-/// The rows of a rebase as the host runs it, or as the host keeps its end until the next sync.
-/// A rebase layer's step: its glyph and its words.
 fn step_parts(
     step: &StackRebaseStep,
     below: Option<u64>,

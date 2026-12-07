@@ -80,8 +80,6 @@ pub enum SettledOverride {
 pub struct ForkOrigin {
     pub thread_id: String,
     pub title: String,
-    /// The branch this thread went on in, by the token of the rewind that left
-    /// it ([`agent::ForkPoint::Branch`]); no other thread may take it up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
 }
@@ -119,11 +117,6 @@ pub struct SessionMeta {
     pub id: String,
     pub title: String,
     pub provider: ProviderKind,
-    /// Which provider *profile* this session runs against. `None` (and absent in
-    /// legacy index files) means the built-in profile for `provider`; `Some(id)`
-    /// selects a user-created profile (e.g. a third-party Anthropic endpoint).
-    /// `provider` stays the protocol discriminant — the profile only changes the
-    /// env / binary / home the same protocol is spawned with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
     pub cwd: PathBuf,
@@ -131,9 +124,6 @@ pub struct SessionMeta {
     pub project_id: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
-    /// Set when the thread is archived (unix secs). Archived threads vanish from
-    /// the sidebar and are reversible from Settings → Archived Threads. Absent in
-    /// legacy files (defaults to "not archived").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archived_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -146,25 +136,16 @@ pub struct SessionMeta {
     pub auto_settle_disabled_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_at: Option<u64>,
-    /// A fractional order key ([`crate::thread_sort::order_key_between`]); a
-    /// pinned row without one sorts by its creation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin_order: Option<String>,
-    /// What the composer of a thread never sent to holds: a draft, which
-    /// outlives its page while this is not empty. Absent on a thread that
-    /// was sent to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft_text: Option<String>,
-    /// Dedicated-worktree mode metadata, when the session runs in its own git
-    /// worktree instead of the project checkout. Absent = local checkout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<WorktreeInfo>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub other_worktrees: Vec<OwnedWorktree>,
     #[serde(default)]
     pub resume_cursor: Option<ResumeCursor>,
-    /// Where the next provider start must go on instead of resuming
-    /// `resume_cursor` in place.
     #[serde(
         default,
         deserialize_with = "stored_pending_fork",
@@ -173,28 +154,16 @@ pub struct SessionMeta {
     pub pending_fork: Option<agent::ForkPoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fork_origin: Option<ForkOrigin>,
-    /// The directory a move to another project took this thread from, until the next turn
-    /// hands the conversation to a fresh provider session in `cwd`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_from: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub handoff_due: bool,
-    /// The provider profile (a built-in one by its id) whose home holds this thread's native
-    /// session, after the thread switched to another account of the same provider and until
-    /// the session starts there: the next start copies it into the current profile's home
-    /// and resumes it. With `resume_cursor` cleared, the session could not be carried, and
-    /// the next message hands the conversation over from that profile instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_transfer_from: Option<String>,
-    /// Set when this thread was imported from another tool's local history
-    /// ("claude:<id>" / "codex:<id>"). Used to keep re-imports idempotent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imported_from: Option<String>,
     #[serde(default)]
     pub option_selections: Vec<OptionSelection>,
-    /// Which ACP agent this session runs (its registry id), when
-    /// `provider == ProviderKind::Acp`. `None` for the native providers, and
-    /// absent in every index file written before ACP existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acp_agent_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -203,15 +172,10 @@ pub struct SessionMeta {
     pub guide_for: Option<crate::collaboration::ModelRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_session_id: Option<String>,
-    /// Set when this session mirrors a provider-native subagent transcript.
-    /// Value is the parent-timeline Subagent item id (reattach key). Mirror
-    /// sessions are read-only: disabled composer, no provider process.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_subagent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancelled_at: Option<u64>,
-    /// The report this subagent owes its lead, opened by the lead's latest message. Absent
-    /// after a cancel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expectation: Option<ChildExpectation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -242,12 +206,8 @@ pub struct ChildExpectation {
     pub opened_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered_item: Option<String>,
-    /// Whether the child was already asked once to report after going quiet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reminded: bool,
-    /// The callback carrying the child's latest report, outcome or failure,
-    /// kept until the lead's provider takes it: the lead's queue does not
-    /// outlive the host, and the next start sends it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undelivered: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -343,8 +303,6 @@ impl SessionMeta {
             || (self.settled_override.is_none() && self.settled_at.is_some())
     }
 
-    /// A subagent another thread started or a provider-native subagent mirror: reached from
-    /// its parent, never listed on its own.
     pub fn is_subagent(&self) -> bool {
         self.parent_session_id.is_some() || self.native_subagent.is_some()
     }
@@ -375,10 +333,6 @@ impl SessionMeta {
                     .is_some_and(|other| other.branch == worktree.branch))
     }
 
-    /// The key [`Settings::provider_color`] resolves this thread's color from:
-    /// a user profile id, an ACP agent (`acp:<id>`), or the built-in profile
-    /// id. A user profile is its own provider to the user even
-    /// when it drives a built-in protocol, so it never inherits the brand color.
     pub fn provider_color_key(&self) -> String {
         if let Some(profile_id) = self
             .profile_id
@@ -450,9 +404,6 @@ impl SessionMeta {
     }
 }
 
-/// `root_id` and every thread under it, each parent before its children:
-/// the threads archive, unarchive and delete act on together. Empty when
-/// `root_id` is not among `sessions`.
 pub fn descendant_session_ids<'a>(
     sessions: impl IntoIterator<Item = &'a SessionMeta>,
     root_id: &str,
@@ -488,10 +439,6 @@ pub struct ProjectGroup {
     pub sessions: Vec<SessionMeta>,
 }
 
-/// Group `sessions` under their `projects` and order projects using `sort`.
-/// Callers choose the row order for their lifecycle or archive surface.
-/// `elsewhere` is the latest change among a project's threads that
-/// `sessions` leaves out, which dates the project all the same.
 pub fn group_sessions<'a>(
     projects: &[Project],
     sessions: impl IntoIterator<Item = &'a SessionMeta> + Clone,
@@ -538,9 +485,6 @@ pub fn group_sessions<'a>(
     groups
 }
 
-/// Every project and session in the store. Also the shape of the legacy
-/// `sessions.json` the store migrates from; older files were a bare
-/// `Vec<SessionMeta>`, and the migration tolerates both.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct IndexFile {
     #[serde(default)]
@@ -549,8 +493,6 @@ pub struct IndexFile {
     pub sessions: Vec<SessionMeta>,
 }
 
-/// Ensure every session belongs to a project, deriving implicit projects from
-/// each orphan session's cwd (deduped by root). Idempotent.
 #[cfg(feature = "process")]
 pub fn migrate_index(mut file: IndexFile) -> IndexFile {
     let mut root_to_id: std::collections::HashMap<PathBuf, String> = file

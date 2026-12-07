@@ -171,7 +171,6 @@ fn link(number: u64, state: Option<PullRequestState>, draft: bool) -> ThreadPull
     }
 }
 
-/// v0.4.0 stored a stack with a `url`, the API address GitHub's REST stack carries.
 #[test]
 fn a_stack_stored_with_its_api_url_still_reads() {
     let stored = serde_json::json!({

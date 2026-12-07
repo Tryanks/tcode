@@ -4,7 +4,6 @@ use crate::store::ComposerState;
 
 use agent::context_window;
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(in super::super) struct ContextWindowDialog {

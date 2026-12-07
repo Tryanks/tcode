@@ -3,14 +3,6 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// How long a host is left alone after its rate limit refuses a request, per host and credential:
-/// until the time the host names, else `min(60 s·2^(n−1), 15 min)` for the n-th refusal in a row.
-/// GitHub asks for at least a minute, growing exponentially while refusals continue, when it names
-/// no time ("Rate limits for the REST API"); GitLab, Azure DevOps and Bitbucket document only the
-/// headers that name one. A success after the pause starts the count again.
-///
-/// A request runs under the lease [`Self::admit`] gave it, so the refusals of requests already in
-/// flight when a pause began count once, not once each.
 #[derive(Default)]
 pub(crate) struct RateLimits {
     pauses: HashMap<(String, String), Pause>,

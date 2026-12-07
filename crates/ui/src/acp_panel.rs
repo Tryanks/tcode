@@ -21,7 +21,6 @@ use tcode_protocol::AcpMarketplaceItem;
 use crate::material;
 use crate::store::{TopicKind, WorkspaceStore, observe_store_topics};
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
@@ -39,7 +38,6 @@ pub struct AcpPanel {
     custom_name: Entity<InputState>,
     custom_command: Entity<InputState>,
     custom_args: Entity<InputState>,
-    /// Why the custom agent's arguments could not be split, when they could not.
     custom_args_error: Option<String>,
     market_list: ListState,
     market_ids: Vec<String>,
@@ -76,10 +74,6 @@ impl AcpPanel {
         }
     }
 
-    /// The registry is asked for on every opening, not when the panel is
-    /// built with the settings page, before a link knows its scope. The host
-    /// answers from its cache while that is fresh, so an opening costs no
-    /// fetch.
     pub fn prepare_to_open(&mut self, cx: &mut Context<Self>) {
         self.view = PanelView::Home;
         self.store
@@ -229,8 +223,6 @@ impl AcpPanel {
         };
         let keys: Rc<[u64]> = market.iter().map(|agent| row_key(&agent.id)).collect();
         if !market.iter().map(|agent| &agent.id).eq(&self.market_ids) {
-            // The registry arriving is in place at once; a keystroke after
-            // it folds agents in and out.
             if !self.market_ids.is_empty() {
                 let old_keys: Vec<u64> = self.market_ids.iter().map(|id| row_key(id)).collect();
                 let everything = self.store.read(cx).acp_marketplace_items();

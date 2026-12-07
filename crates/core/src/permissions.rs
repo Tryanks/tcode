@@ -1,5 +1,3 @@
-//! Computer-use permission facts, reported by the machine running the agent.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,7 +22,6 @@ impl PermissionStatus {
     }
 }
 
-/// Platform semantics are supplied by the host, never inferred by a client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "platform", content = "status", rename_all = "snake_case")]
 pub enum ComputerUsePermissions {

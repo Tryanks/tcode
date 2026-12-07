@@ -70,9 +70,6 @@ fn provider_config_options_remove_retired_wire_controls() {
     assert!(!thinking(&removed.provider_option_requested_selections));
 }
 
-/// A permission the user picks is asked of the running harness, or waits for
-/// its restart where the harness takes one only at launch, and shows as
-/// asked for, not as in force, until the harness says it is.
 #[test]
 fn native_permission_selection_stays_pending_until_provider_confirmation() {
     let cx = &mut TestAppContext::default();
@@ -131,8 +128,6 @@ fn native_permission_selection_stays_pending_until_provider_confirmation() {
         };
         played.play([confirmed(initial.clone())]);
         played.fence(cx, session_id);
-        // What a launch asks of the harness for the thread's permission went
-        // before it said what it runs at.
         while let Ok(command) = next_command(&played.commands) {
             assert!(
                 matches!(command, SessionCommand::SetOption { .. }),
@@ -188,8 +183,6 @@ fn native_permission_selection_stays_pending_until_provider_confirmation() {
     }
 }
 
-/// A message sent after the user chose another context window, while the
-/// harness still runs at the old one, says so as it goes out.
 #[test]
 fn queued_message_stamps_live_context_window_change() {
     let cx = &mut TestAppContext::default();
@@ -221,7 +214,6 @@ fn queued_message_stamps_live_context_window_change() {
         .unwrap();
     state.send(cx, "thread", "queued");
     provider.play([completed_turn("turn")]);
-    // Claude Code takes the new window where it runs.
     assert!(matches!(
         provider.next_command(cx),
         SessionCommand::ApplySettings { .. }
@@ -275,9 +267,6 @@ fn shutdown_all_notifies_active_and_parked_live_providers() {
     }
 }
 
-/// A provider start the user gave up on, landing before or after the start
-/// that replaced it, is shut down and delivers nothing; the current start
-/// takes what waited for it, once.
 #[test]
 fn startup_generation_rejects_stale_same_session_attempt() {
     for stale_after_live in [false, true] {
@@ -339,8 +328,6 @@ fn unaccepted_send_survives_eof_and_is_delivered_once_after_resume() {
         |_| {},
     );
     let (state, providers) = played_host(cx, &test_store);
-    // The preceding model turn has completed, but Claude still owns a
-    // background process. This is the idle-send window from the repro.
     let first = first_turn(&state, cx, &providers, "thread", 0);
     first.play([
         AgentEvent::BackgroundTasksChanged { count: 1 },
@@ -366,7 +353,6 @@ fn unaccepted_send_survives_eof_and_is_delivered_once_after_resume() {
     };
     assert_eq!(delivered(cx), 0);
 
-    // EOF wins before the first actor writes, so no TurnAccepted exists.
     first.play([AgentEvent::SessionClosed {
         reason: Some("claude closed stdout".into()),
     }]);
@@ -380,7 +366,6 @@ fn unaccepted_send_survives_eof_and_is_delivered_once_after_resume() {
     let resumed = providers.started(cx, 1);
     let (retried, text) = resumed.next_turn(cx);
     assert_eq!((retried, text), (delivery_id, submitted));
-    // A duplicate acceptance cannot remove or persist anything twice.
     resumed.play([
         AgentEvent::TurnAccepted {
             delivery_id: retried,
@@ -533,8 +518,6 @@ fn a_later_turn_end_starts_the_idle_grace_again() {
     ));
 }
 
-/// The host keeps a bounded number of idle harnesses for threads nobody
-/// shows: leaving one more stops the one left longest ago, and only that one.
 #[test]
 fn resident_idle_lru_evicts_only_oldest_provider() {
     let cx = &mut TestAppContext::default();
@@ -573,8 +556,6 @@ fn resident_idle_lru_evicts_only_oldest_provider() {
     }
 }
 
-/// A new thread starts at what its project names, else at what its Harness
-/// names, else at the permission Tcode recommends for that Harness.
 #[test]
 fn a_new_threads_permission_is_its_projects_then_its_harness_then_the_recommended() {
     let store = TestStore::new("tcode-permission-default");
@@ -629,10 +610,6 @@ fn a_new_threads_permission_is_its_projects_then_its_harness_then_the_recommende
     }
 }
 
-/// While a harness runs, an option it reports runs at what it reported and
-/// at nothing until it has, never at its default; one it does not report runs
-/// at what Tcode sent, and says so. What it reports leaves the thread's own
-/// choice as it was.
 #[test]
 fn a_running_harness_options_are_what_it_reported_or_what_was_sent() {
     let cx = &mut TestAppContext::default();
@@ -728,9 +705,6 @@ fn a_running_harness_options_are_what_it_reported_or_what_was_sent() {
     }
 }
 
-/// A `$skill` the provider also exposes as a slash command (Claude) goes out
-/// as that command; a skill-only mention (Codex) and an unknown `$word` are
-/// sent as typed.
 #[test]
 fn skill_mentions_use_the_providers_native_invocation() {
     let command = |name: &str, kind| ProviderCommand {
@@ -760,10 +734,6 @@ fn skill_mentions_use_the_providers_native_invocation() {
     }
 }
 
-/// Antigravity switches its four ACP wire modes live, while entering or
-/// leaving launch-only `full-access` (`--dangerously-skip-permissions`) waits
-/// for a session restart without letting wire `ProviderOptions` clobber the
-/// pending choice.
 #[test]
 fn antigravity_full_access_restarts_while_wire_modes_switch_live() {
     let cx = &mut TestAppContext::default();
@@ -814,8 +784,6 @@ fn antigravity_full_access_restarts_while_wire_modes_switch_live() {
     played.fence(cx, "ag");
     assert!(!cx.seen().status("ag").options_pending_restart);
 
-    // Entering `full-access` does not send `SetOption` and marks restart pending,
-    // even if another wire `ProviderOptions` arrives before restart.
     state
         .command(
             cx,
@@ -869,10 +837,6 @@ fn antigravity_full_access_restarts_while_wire_modes_switch_live() {
     assert!(leaving.options_pending_restart);
 }
 
-/// Before an Antigravity process starts, a draft exposes the selected (or
-/// default) model's catalog options, drops them on a model that lacks them,
-/// passes the chosen effort when the first turn starts, and yields to the
-/// live process's wire `ProviderOptions` once running.
 #[test]
 fn antigravity_draft_shows_per_model_thought_level_and_passes_it_on_start() {
     let cx = &mut TestAppContext::default();
@@ -950,7 +914,6 @@ fn antigravity_draft_shows_per_model_thought_level_and_passes_it_on_start() {
         })
     };
 
-    // Selecting Antigravity with no explicit model uses the default model's options.
     state
         .command(
             cx,

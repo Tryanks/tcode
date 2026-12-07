@@ -11,9 +11,6 @@ impl AppShell {
         }
     }
 
-    /// Recompute the layout from the window. Only a flip does anything, and a
-    /// flip reconciles navigation to where the state already is — it is not a
-    /// Back gesture and must not animate like one.
     pub(super) fn sync_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let compact = crate::window_seam::window_is_compact(window, cx);
         let flipped = self.compact(cx) != compact
@@ -28,8 +25,6 @@ impl AppShell {
                 self.drop_leads(0, cx);
                 self.release_leaving(cx);
             }
-            // The visit survives the resize; only a thread selected in the wide
-            // split — which is not a page there — has to become one here.
             if compact
                 && self.destination(cx) == Destination::Threads
                 && self.page_thread(cx).is_some()
@@ -125,8 +120,6 @@ impl AppShell {
         });
     }
 
-    /// Navigating dismisses a software keyboard. Only a mobile build has one,
-    /// and every compact window is a mobile build's.
     pub(super) fn blur_navigation(&self, window: &mut Window, cx: &mut Context<Self>) {
         if crate::window_seam::is_mobile(cx) {
             window.blur(cx);
@@ -138,8 +131,6 @@ impl AppShell {
             .update(cx, |state, cx| state.go(destination, cx));
     }
 
-    /// Answer a platform Back gesture (or a Back control). `true` means it was
-    /// consumed; `false` only at the root, where the platform closes the app.
     pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if crate::window_seam::keyboard_covers_window(window) {
             window.blur(cx);
@@ -168,9 +159,6 @@ impl AppShell {
                 return true;
             }
         }
-        // Everything below is one history: settings detail, settings root, a
-        // Hosts visit, Pair, and the workspace pages all pop the same way.
-        // Leaving a page never touches the links.
         let leaving_thread =
             self.window_state.read(cx).compact && self.destination(cx) == Destination::Thread;
         let consumed = self.window_state.update(cx, |state, cx| state.back(cx));

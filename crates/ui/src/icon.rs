@@ -28,10 +28,6 @@ impl RenderOnce for IconName {
     }
 }
 
-/// Tcode's SVG icon primitive.
-///
-/// An icon with no explicit size takes the current font size, so an icon next
-/// to text is sized by that text's token; call sites do not size inline icons.
 #[derive(IntoElement)]
 pub struct Icon {
     base: Svg,

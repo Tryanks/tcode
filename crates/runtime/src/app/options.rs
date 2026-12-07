@@ -1,22 +1,11 @@
 use super::*;
 
 impl AppState {
-    /// Select a provider-owned `model` (None = provider default) for the active
-    /// session and persist it. On an unsent draft the model picker also selects
-    /// its provider; an established session remains bound to its provider.
-    /// Takes effect with the next `send_turn`: a harness with
-    /// [`agent::Caps::live_settings`] takes it where it runs, otherwise the
-    /// provider restarts.
     pub fn set_active_model(
         &mut self,
         target_id: &str,
         provider: ProviderKind,
         model: Option<String>,
-        // Which provider profile the picked row belongs to (`None` = the built-in
-        // profile for `provider`). Rebinding an established session's profile is
-        // a backend change and goes through the relay confirmation, exactly like
-        // a provider change, unless both profiles are accounts the native
-        // session can be carried between.
         profile_id: Option<String>,
         cx: &mut HostCx,
     ) {
@@ -49,9 +38,6 @@ impl AppState {
         let Some(active) = self.resident_mut(target_id) else {
             return;
         };
-        // In a draft the model picker is also the provider picker. The selected
-        // row carries its provider explicitly: model ids are provider-defined
-        // and custom ids cannot be classified safely from their spelling.
         if active.draft {
             if active.meta.provider == provider
                 && active.meta.model == model
@@ -93,13 +79,6 @@ impl AppState {
             active.provider_commands = provider_commands;
             return;
         }
-        // Established sessions can preview a different provider — or a
-        // different profile of the same provider, which is a different backend
-        // with its own isolated home — but the provider-native cursor is
-        // retained until the user confirms a relay. Between two accounts the
-        // native session itself moves: the next start copies it into the new
-        // account's home and resumes it there, so the model sees what it saw
-        // and nothing is relayed or confirmed.
         if active.meta.provider != provider || active.meta.profile_id != profile_id {
             let source = active.pending_relay.clone().unwrap_or(PendingRelay {
                 from_provider: active.meta.provider,

@@ -51,8 +51,6 @@ fn authority_of(known: &[String], host_port: &str) -> Option<String> {
     .then(|| host_port.to_owned())
 }
 
-/// A merge request's web URL, `https://host[:port]/group[/sub…]/project[/-]/merge_requests/N
-/// [/…]`, on a server in `known` or one whose name says GitLab.
 pub(super) fn pull_request_url(known: &[String], value: &str) -> Option<(PullRequestKey, String)> {
     let rest = web_url_rest(value)?;
     let mut parts = rest.split('/');
@@ -99,7 +97,6 @@ pub(super) fn remote(known: &[String], value: &str) -> Option<Repository> {
     }
 }
 
-/// The checkout's project: `upstream`, then `origin`, then the first remote here.
 pub(super) fn resolve(
     known: &[String],
     checkout: &crate::forge::Checkout<'_>,
@@ -111,9 +108,6 @@ pub(super) fn resolve(
 mod tests {
     use super::*;
 
-    /// A merge request's URL keeps its server's port and the project's subgroups, with or
-    /// without GitLab's `/-/` separator; a remote names the same project over HTTPS or SSH,
-    /// whose port is the SSH server's; an unnamed server is GitLab's only when settings say.
     #[test]
     fn urls_and_remotes_find_the_project_by_port_and_subgroups() {
         let known = vec!["code.acme.test:8443".to_owned()];

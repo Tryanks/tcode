@@ -1,8 +1,3 @@
-//! Change Project Path: point a project at another directory on the *host*,
-//! either moving its directory there or re-pointing after a move made outside
-//! Tcode. The host validates the path and carries the threads along; the only
-//! native step is the directory picker, offered on a local attachment only.
-
 use std::path::PathBuf;
 
 use crate::overlay::{DialogActions, OverlayExt as _};
@@ -20,7 +15,6 @@ use gpui_base::{h_flex, v_flex};
 use crate::store::WorkspaceStore;
 use tcode_protocol::CommandResponse;
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const NATIVE_DIRECTORY_PICKER: bool = cfg!(feature = "native-dialogs");
@@ -72,8 +66,6 @@ pub(super) fn open(
     });
 }
 
-/// A thread could not start because `cwd` is gone: offer to point the
-/// project at where it went, or to remove it from Tcode.
 pub(super) fn open_missing_directory(
     store: Entity<WorkspaceStore>,
     project_id: String,
@@ -200,8 +192,6 @@ impl ChangeProjectRootDialog {
         .detach();
     }
 
-    /// Unreachable: the button is only rendered when `can_browse`, which is
-    /// false without the feature.
     #[cfg(not(feature = "native-dialogs"))]
     fn browse(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
 

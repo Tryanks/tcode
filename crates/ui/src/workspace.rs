@@ -1,10 +1,3 @@
-//! Which hosts this device's window shows at once, and in what order.
-//!
-//! A window shows one scope at a time: this machine alone, one saved machine
-//! (standalone, a group member viewed on its own, or a space), or one machine
-//! group side by side. Standalone machines and different groups never mix into
-//! one multi-host view.
-
 use tcode_client::host::{WorkspaceHost, WorkspacePreference, WorkspaceScope};
 use tcode_client::pairing::PairedHost;
 
@@ -16,7 +9,6 @@ pub(crate) struct Device<'a> {
     pub preference: Option<&'a WorkspacePreference>,
     pub last_host_id: Option<&'a str>,
     pub local: bool,
-    /// That host's machine id, which a saved record never stands in for.
     pub local_machine_id: Option<&'a str>,
     pub local_group_id: Option<&'a str>,
     pub fixed_machine: bool,
@@ -79,7 +71,6 @@ pub(crate) fn active_scope(device: &Device) -> WorkspaceScope {
         }
     };
     if let Some(preference) = device.preference {
-        // Legacy v0.4.0 preference (before `scope` existed).
         if preference.hosts.is_empty() {
             if device.local {
                 return match device.local_group_id {
@@ -150,7 +141,6 @@ pub(crate) fn active_scope(device: &Device) -> WorkspaceScope {
         .unwrap_or(WorkspaceScope::Empty)
 }
 
-/// The hosts shown by the device's active scope, in order.
 pub(crate) fn members(device: &Device) -> Vec<AttachmentTarget> {
     let remote = |host: &PairedHost| AttachmentTarget::Remote(Box::new(host.clone()));
     match active_scope(device) {
@@ -227,8 +217,6 @@ pub(crate) fn members(device: &Device) -> Vec<AttachmentTarget> {
     }
 }
 
-/// Set the active scope without discarding host order, fold states, or hidden
-/// group members kept for other views.
 pub(crate) fn set_scope(workspace: &mut WorkspacePreference, scope: WorkspaceScope) {
     workspace.scope = Some(scope);
 }
@@ -251,8 +239,6 @@ pub(crate) fn clear_left_for<'a>(
     workspace.left.retain(|left| !ids.contains(&left.as_str()));
 }
 
-/// Move `host` one place earlier, or later, among `members`, keeping order and
-/// fold state recorded for hosts outside `members`.
 pub(crate) fn shift(
     workspace: &mut WorkspacePreference,
     members: &[HostKey],
@@ -340,9 +326,6 @@ mod tests {
         }
     }
 
-    /// Each scope shows only its own hosts: standalone hosts never mix with
-    /// machine groups, different groups stay separate, and this machine joins
-    /// only the group it belongs to.
     #[test]
     fn scope_isolates_standalone_hosts_spaces_and_machine_groups() {
         let solo = saved("solo", None, false);

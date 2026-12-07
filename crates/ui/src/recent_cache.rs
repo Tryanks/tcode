@@ -49,8 +49,6 @@ impl<K: Clone + Eq + Hash, V: Clone> RecentCache<K, V> {
         }
         let value = compute();
         let weight = (self.weigh)(&key, &value);
-        // Keep the newest result even when it alone exceeds the budget: a single
-        // large block's visible slices must share one highlighting pass.
         while !self.entries.is_empty()
             && (self.entries.len() >= self.capacity
                 || self.weight.saturating_add(weight) > self.weight_limit)

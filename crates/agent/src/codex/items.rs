@@ -3,17 +3,11 @@ use super::*;
 pub(super) fn map_item(item: &Value) -> Option<ThreadItem> {
     let id = item.str_at("id")?.to_owned();
     let provider_kind = item.str_at("type").unwrap_or("unknown");
-    // The app synthesizes a canonical `UserMessage` event at send time (needed
-    // for universal replay across providers). Codex echoes the same user input
-    // back as a `userMessage` item; emitting it too would render a duplicate
-    // user bubble, so swallow the provider echo here.
     if provider_kind == "userMessage" {
         log::debug!("suppressing provider-echoed userMessage item {id}");
         return None;
     }
     let content = match provider_kind {
-        // `request_user_input_async` output: the text only lists the questions
-        // the input panel shows, so the transcript records the tool call.
         "agentMessage" if has_async_questions(item) => ItemContent::ToolCall {
             image_reads: Vec::new(),
             name: ASYNC_QUESTION_TOOL.into(),
@@ -49,8 +43,6 @@ pub(super) fn map_item(item: &Value) -> Option<ThreadItem> {
                 .map(|changes| changes.iter().filter_map(map_file_change).collect())
                 .unwrap_or_default(),
             status: map_status(item.str_at("status")),
-            // `FileChangeThreadItem` (v2, 0.167.1) says nothing of the patch's
-            // result beyond its status.
             output: None,
             command: None,
         },
@@ -101,9 +93,6 @@ pub(super) fn map_item(item: &Value) -> Option<ThreadItem> {
             path: string_field(item, "path"),
             image: None,
         },
-        // `WebSearchThreadItem` (v2, 0.167.1) has no status: it runs from
-        // item/started to item/completed, as ChatGPT.app's web-search row
-        // streams until its item completes. Its `results` are opaque JSON.
         "webSearch" => {
             let query = string_field(item, "query");
             let mut input = serde_json::Map::new();
@@ -161,11 +150,6 @@ pub(super) fn lifecycle_item(method: &str, value: &Value) -> Option<ThreadItem> 
     Some(item)
 }
 
-/// An `imageGeneration` item as the call of the hosted `image_generation`
-/// tool: the prompt the picture was generated from, the local images it was
-/// given, and the picture, kept where Codex saved it. A rollout records the
-/// same call with the same fields (`image_generation_call`), and the
-/// importer reads it through this.
 pub fn image_generation(item: &Value) -> ItemContent {
     let text = |key: &str| {
         item.get(key)
@@ -209,15 +193,6 @@ pub fn image_generation(item: &Value) -> ItemContent {
     }
 }
 
-/// The questions a call of Codex's question tool `name` asked, from its
-/// input, and the answers each got, from its output. `request_user_input`
-/// asks `{id, question, options: [{label, description}]}` and is answered
-/// `{"answers": {<id>: {"answers": [...]}}}`
-/// (`request_user_input_spec.rs`, `protocol/src/request_user_input.rs` at
-/// `rust-v0.167.0`); `request_user_input_async` asks `{title, options?}`
-/// with option labels alone (`AsyncUserInputQuestion`,
-/// `protocol/src/items.rs`) and is answered in a later message, not here.
-/// The importer reads a rollout's calls through this.
 pub fn question_family(name: &str, input: &Value, output: Option<&str>) -> Option<ToolFamily> {
     let asked = input.get("questions")?.as_array()?;
     let answered: Option<Value> = output.and_then(|output| serde_json::from_str(output).ok());
@@ -276,11 +251,6 @@ pub fn question_family(name: &str, input: &Value, output: Option<&str>) -> Optio
     Some(ToolFamily::Question { questions })
 }
 
-/// The lines `stdin` finishes, written after what `pending` holds of an
-/// unfinished one, which it then holds of the next, as ChatGPT.app lists
-/// what was typed into a command (`applyTerminalInteraction`, 26.1103): a
-/// return or newline ends a line, blank lines are dropped, ^C drops the
-/// line so far, and a backspace or delete takes back its last character.
 pub fn typed_lines(pending: &mut String, stdin: &str) -> Vec<String> {
     let mut lines = Vec::new();
     for character in stdin.chars() {
@@ -302,11 +272,6 @@ pub fn typed_lines(pending: &mut String, stdin: &str) -> Vec<String> {
     lines
 }
 
-/// A command as a rollout records Codex's own `CommandExecution` turn item
-/// (`CommandExecutionItem`, `protocol/src/items.rs` at `rust-v0.167.0`: the
-/// argv as `command`, `aggregated_output`, `exit_code`, a snake_case
-/// `status`), shown as the live `commandExecution` item of the same command
-/// is. The importer reads it through this.
 pub fn rollout_command(item: &Value) -> ItemContent {
     let argv: Vec<&str> = item
         .array_at("command")
@@ -325,14 +290,6 @@ pub fn rollout_command(item: &Value) -> ItemContent {
     }
 }
 
-/// The files a rollout records a patch changing: the `changes` of Codex's
-/// `FileChange` turn item or of its `patch_apply_end` event, each path's
-/// `FileChange` (`protocol/src/protocol.rs` at `rust-v0.167.0`: `add` and
-/// `delete` with the file's `content`, `update` with a `unified_diff` and a
-/// `move_path`). They are converted as the app-server converts them for the
-/// live `fileChange` item (`convert_patch_changes`,
-/// `app-server-protocol/src/protocol/item_builders.rs`), and then read as
-/// that item's changes are.
 pub fn rollout_file_changes(changes: &Value) -> Vec<FileChange> {
     let mut changes: Vec<FileChange> = changes
         .as_object()
@@ -357,9 +314,6 @@ pub fn rollout_file_changes(changes: &Value) -> Vec<FileChange> {
     changes
 }
 
-/// What a rollout records apply_patch printing for a patch, its own
-/// `FileChange` item's or a legacy `patch_apply_end`'s `stdout` and then
-/// `stderr` (`protocol/src/protocol.rs` at `rust-v0.167.0`).
 pub fn rollout_patch_output(record: &Value) -> Option<String> {
     let printed: Vec<&str> = ["stdout", "stderr"]
         .into_iter()
@@ -429,10 +383,6 @@ pub(super) fn item_summary(content: &ItemContent) -> Option<String> {
     }
 }
 
-/// Codex runs every command through the user's login shell and reports the
-/// whole argv, shell-quoted: `/bin/zsh -lc 'sed -n 1,2p hosts'`. Its own TUI
-/// shows the script alone, so that is what Tcode surfaces; anything else is
-/// left as reported.
 pub(super) fn shell_script(command: &str) -> String {
     let Ok(argv) = shell_words::split(command) else {
         return command.to_owned();
@@ -501,12 +451,6 @@ pub(super) fn goal_status_wire(status: GoalStatus) -> &'static str {
     }
 }
 
-/// One `turn/plan/updated` step (`v2/TurnPlanStep.ts`).
-/// The plan an `update_plan` call sets, as a rollout records its
-/// arguments: `{explanation?, plan: [{step, status}]}` with a snake_case
-/// status (`UpdatePlanArgs`, `protocol/src/plan_tool.rs` at
-/// `rust-v0.167.0`). Live, Codex reports the same plan as
-/// `turn/plan/updated`, never as a call; the importer reads it through this.
 pub fn rollout_plan(arguments: &Value) -> Option<(Option<String>, Vec<PlanStep>)> {
     let steps = arguments
         .get("plan")?
@@ -581,7 +525,6 @@ pub(super) fn normalize_file_change_diff(change: &mut FileChange) {
     let Some(content) = change.diff.as_ref().filter(|content| !content.is_empty()) else {
         return;
     };
-    // Codex's add/delete `diff` is the complete file, even when that file itself looks like a patch.
     let lines = content.split_inclusive('\n').count();
     let mut patch = if sign == '+' {
         format!("@@ -0,0 +1,{lines} @@\n")
@@ -598,10 +541,6 @@ pub(super) fn normalize_file_change_diff(change: &mut FileChange) {
     change.diff = Some(patch);
 }
 
-/// A `ConfigWarningNotification` or `DeprecationNoticeNotification`
-/// (app-server protocol v2, codex-cli 0.169.0): its summary, then its details
-/// where it has them. A configuration Codex could not read names the file and
-/// place in `details` already; `path` and `range` say them again as data.
 pub(super) fn notice_text(summary: &str, params: &Value) -> String {
     match params.str_at("details") {
         Some(details) => format!("{summary}\n{details}"),
@@ -624,7 +563,6 @@ pub(super) fn map_usage(value: &Value) -> Option<TokenUsage> {
     })
 }
 
-/// `ModelReroutedNotification` (app-server protocol v2, codex-cli 0.167.1).
 pub(super) fn model_reroute(params: &Value) -> Option<AgentEvent> {
     let to = params.str_at("toModel")?.to_owned();
     let field = |name| params.get(name).and_then(Value::as_str).map(str::to_owned);

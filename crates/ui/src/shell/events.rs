@@ -70,8 +70,6 @@ impl AppShell {
         let host = store.read(cx).host_key();
         let toast_id = match presented.disposition {
             RuntimeToastDisposition::Push => self.take_toast_id(),
-            // A window that opened after an operation started hears of it
-            // first from its progress.
             RuntimeToastDisposition::Start(operation)
             | RuntimeToastDisposition::Update(operation) => {
                 match self.operation_toasts.get(&(host.clone(), operation)) {
@@ -133,8 +131,6 @@ impl AppShell {
         );
     }
 
-    /// `text` from `store`'s host, after the host's name once the window is
-    /// over several.
     pub(super) fn said_by(&self, store: &Entity<WorkspaceStore>, text: String, cx: &App) -> String {
         if self.links.len() > 1 {
             crate::tr!(
@@ -173,7 +169,6 @@ impl AppShell {
         let title = self.said_by(&store, title, cx);
         let (kind, message) = crate::pull_requests::watch_notice_toast(number, notice);
         let id = session_id.to_owned();
-        // A session id is unique only on its host.
         let slot = SharedString::from(format!("{}/{id}", store.read(cx).host_key().name()));
         window.push_notification(
             Notification::new()

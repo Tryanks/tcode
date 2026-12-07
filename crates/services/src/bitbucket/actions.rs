@@ -1,6 +1,3 @@
-//! Writes to a Bitbucket Cloud pull request. Each is sent once; an answer that cannot say
-//! whether Bitbucket applied it is uncertain, never retried.
-
 use super::{
     api::{Request, Response},
     reads::{PULL_REQUEST, Pr, head, text},
@@ -86,8 +83,6 @@ impl Pr<'_> {
     }
 }
 
-/// What a reviewer change came to, by the reviewers Bitbucket answered with: each named
-/// reviewer is where the change put them, or the change only partly took.
 pub(super) fn reviewer_change(
     add: &[PullRequestReviewer],
     remove: &[PullRequestReviewer],
@@ -169,7 +164,6 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
                     "EditComment",
                 ))
             }
-            // Bitbucket's PUT changes only the fields it is given.
             PullRequestAction::Edit { title, body } => {
                 let mut fields = serde_json::Map::new();
                 if let Some(title) = title {
@@ -225,9 +219,6 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
     result().unwrap_or_else(Outcome::Rejected)
 }
 
-/// Bitbucket has no review: its line comments go first, each on its line of the diff the pull
-/// request has now, then the summary as a comment, then the vote, so a review cut short is
-/// never an approval. One that stops part way is [`Outcome::Partial`].
 pub(super) fn submit_review(
     pr: &Pr<'_>,
     files: &[PullRequestFile],

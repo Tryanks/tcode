@@ -50,7 +50,6 @@ pub(crate) fn remotes<T>(
         .collect()
 }
 
-/// The checkout's repository: `upstream`, then `origin`, then the first remote `remote` reads.
 pub(crate) fn resolve(
     checkout: &Checkout<'_>,
     remote: impl Fn(&str) -> Option<Repository>,

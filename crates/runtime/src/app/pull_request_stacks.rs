@@ -1,8 +1,3 @@
-//! The host's writes to a native stack: an asynchronous merge it follows until the pull request
-//! host answers or five minutes pass, and a rebase it runs layer by layer. Either one is the
-//! stack's operation, recorded with every thread that shows the stack so each client, and a
-//! restarted host, knows it; one runs per stack at a time.
-
 use super::pull_requests::failure;
 use super::*;
 use tcode_core::pull_request::{
@@ -17,11 +12,8 @@ use tcode_services::forge::{MergeSubmission, StackRebase};
 
 const UNCONFIRMED_KEPT_SECS: u64 = 24 * 60 * 60;
 
-/// How long the host follows a pending merge after submitting it.
 const MERGE_DEADLINE_SECS: u64 = 300;
 
-/// The seconds after submission at which a pending merge is asked about again: 1, 2, 4, 8 and
-/// then 10 seconds apart, up to five minutes.
 fn poll_schedule() -> Vec<u64> {
     let mut at = Vec::new();
     let mut elapsed = 0;
@@ -35,8 +27,6 @@ fn poll_schedule() -> Vec<u64> {
     at
 }
 
-/// The asks still due `elapsed` seconds after submission: what is left of the schedule, or one
-/// now when a restarted host finds it already past.
 fn due_asks(elapsed: u64) -> Vec<u64> {
     let due: Vec<_> = poll_schedule()
         .into_iter()
@@ -153,8 +143,6 @@ impl AppState {
         }
     }
 
-    /// A merge or rebase of the stack `key` is a layer of. Only a pull request the thread links
-    /// writes to its stack, one write per stack at a time.
     pub(super) fn run_stack_action(
         &mut self,
         session_id: &str,
@@ -260,9 +248,6 @@ impl AppState {
         })
     }
 
-    /// Asks the host what became of the operation on the poll schedule from its submission, and
-    /// once more when a restarted host finds its schedule already past. Still pending at the
-    /// deadline, it is recorded as unconfirmed and never submitted again.
     fn follow_stack_merge(&mut self, operation: PullRequestStackOperation, cx: &mut HostCx) {
         let StackOperationKind::Merging { id, target, .. } = &operation.kind else {
             return;
@@ -453,7 +438,6 @@ impl AppState {
         self.put_stack_operation(stack, Some(operation), cx);
     }
 
-    /// Keeps the rebase with each layer's final step until the next full sync, which drops it.
     fn end_stack_rebase(&mut self, stack: &StackKey, cx: &mut HostCx) {
         let Some(mut operation) = self.stack_operation_record(stack) else {
             return;
@@ -479,8 +463,6 @@ impl AppState {
         }
     }
 
-    /// After a restart: a merge is followed again from where its schedule stands; a rebase
-    /// cannot be, since its Git process ended with the host, so its layers are read again.
     pub(super) fn resume_stack_operations(&mut self, cx: &mut HostCx) {
         let mut seen = HashSet::new();
         let operations: Vec<_> = self

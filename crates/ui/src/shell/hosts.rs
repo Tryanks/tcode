@@ -55,12 +55,6 @@ impl AppShell {
         }));
     }
 
-    /// Take the thread a cold start restored out of the saved checkpoint as
-    /// the first of its content arrives, until its baseline settles: a launch
-    /// that dies loading or first drawing the thread does not open it again.
-    /// A client keeps nothing of a thread between launches, so there is
-    /// nothing of it to draw before its host says something of it, and a
-    /// launch the host never answers leaves the checkpoint on the thread.
     fn withhold_arriving_thread(&mut self, cx: &mut Context<Self>) {
         let Some(pending) = &self.pending_navigation_restore else {
             return;
@@ -201,12 +195,9 @@ impl AppShell {
         crate::workspace::group_name(&group_id, &saved, local_group.as_ref()).map(str::to_owned)
     }
 
-    /// The hosts this device's active scope holds, in order.
     pub(super) fn members(&self, cx: &App) -> Vec<AttachmentTarget> {
         let local = self.setup.local.is_some();
         let client = &self.client;
-        // Saved machines that cannot be read are none; opening the window
-        // said why.
         let saved = client.load_hosts().unwrap_or_default();
         let preference = DevicePreferences::workspace(cx);
         let last_host_id = client.last_host_id();
@@ -228,8 +219,6 @@ impl AppShell {
         change: impl FnOnce(&mut tcode_client::host::WorkspacePreference),
         cx: &mut App,
     ) {
-        // Arranged from saved machines that cannot be read, the workspace
-        // would lose every one of them.
         if self.client.load_hosts().is_err() {
             return;
         }
@@ -239,15 +228,6 @@ impl AppShell {
         });
     }
 
-    /// Open this window's active scope at launch. `initial`, when supplied,
-    /// focuses that host if it belongs to the active scope, or opens it alone
-    /// if the launch explicitly targeted a host outside it (for example
-    /// `--connect`, a pending outbox, or a space); that host is then the
-    /// scope the device keeps, so the one left behind does not open beside
-    /// it when its roster next changes. A launch that names no host opens the
-    /// scope as kept; one with nothing left to show (its machine was removed)
-    /// gives way to the host in this process, where there is one. That host
-    /// is left out unless `with_local`.
     pub(super) fn open_workspace(
         &mut self,
         initial: Option<AttachmentTarget>,
@@ -317,11 +297,6 @@ impl AppShell {
         cx.notify();
     }
 
-    /// Reconcile the window when `hosts.json` (or this machine's group)
-    /// changes. Only a machine group view opens newly learned members of that
-    /// same group; a single-host view is never mixed with unrelated group
-    /// members. On a desktop viewing this machine alone, newly joining a group
-    /// upgrades the view to that group once.
     pub(super) fn on_saved_hosts_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let client = self.client.clone();
         self.machines
@@ -393,8 +368,6 @@ impl AppShell {
             let new: Vec<_> = self
                 .members(cx)
                 .into_iter()
-                // The host in this process is opened at launch, or asked for
-                // again after it failed to start.
                 .filter(|target| *target != AttachmentTarget::Local)
                 .filter(|target| self.link_of(&target.key()).is_none())
                 .collect();
@@ -422,7 +395,6 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let host = target.key();
-        // Already showing only this exact target and it works: return to threads.
         if let [current] = self.links.as_slice()
             && same_target(&current.target, &target)
             && !refused(&current.store, cx)
@@ -440,7 +412,6 @@ impl AppShell {
             self.show_host_section(&host, cx);
             return;
         }
-        // Never drop a working link for a local host that cannot start.
         let prestarted_local = if target == AttachmentTarget::Local {
             if self.link_of(&HostKey::Local).is_some() {
                 None
@@ -477,9 +448,6 @@ impl AppShell {
         );
     }
 
-    /// Switch this window to the multi-host view of `group_id`. If every saved
-    /// member of that group was previously hidden, bring them all back so the
-    /// group is never empty.
     pub(super) fn open_group(
         &mut self,
         group_id: String,
@@ -524,8 +492,6 @@ impl AppShell {
         self.apply_scope_targets(targets, focus, true, window, cx);
     }
 
-    /// Switch this window to a newly paired machine: its machine group when it
-    /// belongs to one, otherwise that machine alone.
     pub(super) fn open_paired(
         &mut self,
         host: tcode_client::pairing::PairedHost,
@@ -560,10 +526,6 @@ impl AppShell {
         self.open_group(group_id, Some(HostKey::Remote(host_id)), window, cx);
     }
 
-    /// Reconcile the window's open links with `targets`: when none of the
-    /// currently open links survive, retire the old workspace as a whole; when
-    /// at least one surviving non-refused link stays open, close only the links
-    /// leaving and open the ones arriving without disturbing surviving links.
     fn apply_scope_targets(
         &mut self,
         targets: Vec<AttachmentTarget>,
@@ -703,17 +665,12 @@ impl AppShell {
         cx.notify();
     }
 
-    /// Take `host` out of the current view: in a machine group, only its link
-    /// closes and it stays hidden from that group; on a single remote host or
-    /// space, a desktop returns to this machine and a client without a local
-    /// host empties the window.
     pub(super) fn leave_host(
         &mut self,
         host: &HostKey,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The host in this process is never disconnected.
         if *host == HostKey::Local || self.link_of(host).is_none() {
             return;
         }
@@ -846,7 +803,6 @@ impl AppShell {
         }
     }
 
-    /// The links in the workspace's order; a host opened outside it last.
     pub(super) fn order_links(&mut self, cx: &App) {
         let order: Vec<HostKey> = self.members(cx).iter().map(AttachmentTarget::key).collect();
         self.links.sort_by_key(|link| {
@@ -914,8 +870,6 @@ impl AppShell {
             .update(cx, |hosts, cx| hosts.set_stores(stores, cx));
     }
 
-    /// The transport of the host in this process when `target` is that host.
-    /// `Err` where it did not start: Hosts says why.
     pub(super) fn start_local(
         &mut self,
         target: &AttachmentTarget,
@@ -964,8 +918,6 @@ impl AppShell {
         }
     }
 
-    /// Link this window to `target`, over `local` when it is the host in
-    /// this process. `None` where this client cannot reach it.
     pub(super) fn open_link(
         &mut self,
         target: AttachmentTarget,
@@ -1026,8 +978,6 @@ impl AppShell {
             ),
         ];
         subscriptions.extend(PreviewPanel::observe_native_fade(&preview, cx));
-        // The host sends a client only the requests of threads it renders,
-        // so only a client that can render pages has any to answer.
         #[cfg(preview_backend)]
         let preview_pump = {
             let requests = store.read(cx).remote_preview_requests();
@@ -1056,8 +1006,6 @@ impl AppShell {
                     };
                     let (reply, receiver) = async_channel::bounded(1);
                     waiting.borrow_mut().insert(request_id, receiver.clone());
-                    // A request sent before the thread's page moved away
-                    // would otherwise open the page here again.
                     if store
                         .read_with(cx, |store, _| !store.renders_preview(&session_id))
                         .unwrap_or(true)
@@ -1073,8 +1021,6 @@ impl AppShell {
                     {
                         break;
                     }
-                    // Each operation waits independently: a slow wait_for must
-                    // not block a second client's navigation or a screenshot.
                     let store = store.clone();
                     let waiting = waiting.clone();
                     cx.spawn(async move |cx| {
@@ -1385,9 +1331,6 @@ impl AppShell {
         }
     }
 
-    /// The only rebind of a pane: it shows `thread`, open from here on, over
-    /// its host in place of the host it showed, and the thread it showed
-    /// closes unless a side card shows that too.
     pub(super) fn bind_pane(
         &mut self,
         pane: &Entity<ThreadPanel>,
@@ -1423,8 +1366,6 @@ impl AppShell {
         pane.update(cx, |pane, cx| {
             pane.set_session(Some(session_id.to_owned()), cx)
         });
-        // A pane that waited with the keyboard had no composer to give it to
-        // until now, nor had one whose composer went with its host.
         if held || (left.is_none() && pane.focus_handle(cx).is_focused(window)) {
             pane.read(cx)
                 .chat()
@@ -1468,9 +1409,6 @@ impl AppShell {
             .or_else(|| panes.first().cloned())
     }
 
-    /// A column showing nothing offers the current pane's host's draft once
-    /// that host's index is in, instead of a dead end. No other host is
-    /// asked: the window would show only one of their drafts.
     pub(super) fn fill_empty_column(
         &mut self,
         store: &Entity<WorkspaceStore>,
@@ -1606,15 +1544,10 @@ impl AppShell {
                 }
             });
         }
-        // Showing another thread can leave the destination unchanged. Its
-        // checkpoint must not depend on the host delivering a notification.
         self.schedule_navigation_save(cx);
         cx.notify();
     }
 
-    /// Record on the saved record when this window actually reached the host,
-    /// so its row in Hosts can say how recently it worked. Only a live
-    /// connection counts; an attempt that never came up is not one.
     pub(super) fn stamp_connected(&mut self, host: &HostKey, cx: &mut Context<Self>) {
         let Some(link) = self.link_of_mut(host) else {
             return;
@@ -1625,8 +1558,6 @@ impl AppShell {
         if std::mem::replace(&mut link.stamped, true) {
             return;
         }
-        // The timestamp mutation must share the transport's persistence
-        // transaction so it cannot restore a pre-migration address.
         cx.global::<crate::remote::ClientAttachment>()
             .host()
             .stamp_connected(&host.host_id, crate::time::now_secs(cx));

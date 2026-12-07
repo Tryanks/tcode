@@ -156,8 +156,6 @@ fn a_phone_row_says_whether_its_thread_works_runs_background_work_or_waits(
     cx: &mut TestAppContext,
 ) {
     use tcode_protocol::{IndexSummary, ServerEvent, Topic};
-    // The thread runs a turn, or only its background work goes on, or
-    // nothing of it runs and a watched pull request will wake it.
     #[derive(Clone, Copy, PartialEq)]
     enum Doing {
         Turn,
@@ -223,10 +221,6 @@ fn a_phone_row_says_whether_its_thread_works_runs_background_work_or_waits(
     }
 }
 
-/// A dispatched agent that waits on the user is named on its lead's row,
-/// after the verb: the verb keeps its whole width however long the agent's
-/// title, the model stays named after them, and the row keeps its height
-/// beside one that says nothing.
 #[gpui::test]
 fn a_lead_row_names_its_waiting_agent_after_a_whole_verb(cx: &mut TestAppContext) {
     let long = "Implement CSV export for every report ".repeat(12);
@@ -387,9 +381,6 @@ impl TestHost {
         Self::spawn(cx, &format!("sidebar-{host_id}"), attachment, threads)
     }
 
-    /// Machine `host_id`, reached as a device of its group while it lets
-    /// those devices only view it: attached through the machine's mux as
-    /// such a device is.
     fn viewed(cx: &mut TestAppContext, host_id: &str, threads: &[(&str, u64)]) -> Self {
         let (host, root) = Self::host(&format!("sidebar-{host_id}"), threads);
         let mux =
@@ -412,7 +403,6 @@ impl TestHost {
         Self::attach(cx, host, driver, attachment, root)
     }
 
-    /// Session ids in the order the host lists them.
     fn listed(&self, cx: &mut TestAppContext) -> Vec<String> {
         self.store.read_with(cx, |store, _| {
             store
@@ -646,8 +636,6 @@ fn dismissing_a_phone_rows_menu_keeps_the_selection_and_the_next_tap_opens(
         .add_window_view(|_, cx| SessionsSidebar::new(vec![store.clone()], navigation.clone(), cx));
     cx.simulate_resize(size(px(393.), px(852.)));
     draw(cx);
-    // A remote host may not have sent status yet. Selection must repaint
-    // from the client notification without waiting for a host event.
     driver.shutdown(cx, &host);
     draw(cx);
     let a = cx.debug_bounds("compact-row-menu-0").unwrap();
@@ -1284,8 +1272,6 @@ fn agents_are_not_listed(cx: &mut TestAppContext) {
         )
     });
     crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
-    // A selection keeps the store from opening a draft against a host
-    // this fake transport never answers.
     store.update(cx, |store, cx| store.show_alone("other".into(), cx));
     let window_state = cx.new(|_| WindowState::default().with_compact(true));
     let (_, cx) = cx.add_window_view(|_, cx| {
@@ -1446,7 +1432,6 @@ fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_ro
         click(cx, "settled-recent");
         verify(cx, 10);
         if !compact {
-            // Only the desktop's flat list has a project filter.
             sidebar.update(cx, |sidebar, cx| {
                 sidebar.project_filter = Some(ProjectKey {
                     host: HostKey::Local,
@@ -1582,7 +1567,6 @@ fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut Tes
     assert!(cx.debug_bounds("sidebar-thread-settled-0").is_none());
     unchanged(cx, "closing the shelf");
 
-    // Beyond the shelf's first page, the open thread shows after it.
     click(cx, "settled-recent");
     let listed =
         |cx: &mut VisualTestContext| sidebar.update(cx, |sidebar, cx| sidebar.navigation_ids(cx));
@@ -1598,8 +1582,6 @@ fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut Tes
     );
     unchanged(cx, "selecting a row");
 
-    // A message lifts the thread at the top edge to the head of Active;
-    // the list stays where it was instead of following it there.
     let (kind, lifted) = top_row.clone();
     assert_eq!(kind, "thread");
     let mut sessions = store.read_with(cx, |store, _| store.sidebar_sessions().to_vec());
@@ -1631,12 +1613,6 @@ fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut Tes
     );
 }
 
-/// The project view lists a project's pinned and active roots as one list
-/// by last update and ends it in a closed "Settled N" shelf, newest
-/// settled first, that opens per project and opens for a selected settled
-/// thread. Projects order by the activity of every thread in them, agents
-/// included. A project shows six active rows until "Show more", whatever
-/// its shelf holds.
 #[gpui::test]
 fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
     use tcode_protocol::{EventEnvelope, HostMessage, ServerEvent, Topic, encode_line};
@@ -2119,12 +2095,6 @@ fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppC
     });
 }
 
-/// Pinned rows lead in key order with keyless pins after them, and Active
-/// rows follow by their last activity, newest first. Dragging an active
-/// row over another active one moves nothing: its rank places it. Dragging
-/// it between two pins pins it with a key between theirs; Escape
-/// cancels a drag; Move down writes only the moved key; unpinning or
-/// settling a pinned thread undoes with its old key.
 #[gpui::test]
 fn pinned_rows_lead_and_a_drag_or_undo_writes_their_keys(cx: &mut TestAppContext) {
     use tcode_protocol::{
@@ -2262,7 +2232,6 @@ fn pinned_rows_lead_and_a_drag_or_undo_writes_their_keys(cx: &mut TestAppContext
         driver.wait_until(cx, "lifecycle commands reach the host", |_| {
             recorded.lock().unwrap().len() >= expected
         });
-        // A FIFO reply also establishes absence after a cancelled gesture.
         let link = driver.link.clone();
         let mut barrier = std::pin::pin!(link.query(tcode_protocol::Query::Ping));
         driver.wait_until(cx, "lifecycle command barrier", |_| {
@@ -2428,9 +2397,6 @@ fn pinned_rows_lead_and_a_drag_or_undo_writes_their_keys(cx: &mut TestAppContext
     driver.link.close();
 }
 
-/// A machine that lets this device only view it says so beside its name
-/// and its project offers no new thread; the other machine in the same
-/// list keeps its own.
 #[gpui::test]
 fn a_machine_that_lets_this_device_only_view_it_starts_no_thread(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -2569,11 +2535,6 @@ fn two_hosts_list_their_projects_and_threads_under_their_headings(cx: &mut TestA
     b.shutdown(cx);
 }
 
-/// Over two machines the threads view lists their threads by time, each
-/// row naming its host. A pinned thread carried over another host's pinned
-/// row lands among its own host's rows, after those above that row; only
-/// its host is asked to move it, and the list keeps each host's order
-/// after.
 #[gpui::test]
 fn a_thread_carried_over_another_hosts_row_lands_among_its_own(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -2618,8 +2579,6 @@ fn a_thread_carried_over_another_hosts_row_lands_among_its_own(cx: &mut TestAppC
         "a row names its host"
     );
 
-    // Pinned is the section arranged by hand: each host pins its threads
-    // in the order it lists them.
     for (host, ids) in [(&mut a, &["a1", "a2", "a3"][..]), (&mut b, &["b1", "b2"])] {
         for (id, key) in ids.iter().zip(["f", "n", "t"]) {
             host.driver.command(

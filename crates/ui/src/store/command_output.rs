@@ -7,8 +7,6 @@ use super::WorkspaceStore;
 #[derive(Default)]
 pub(crate) struct CommandOutputReplica {
     watched: Option<u16>,
-    /// The latest screen, kept across width changes and while unwatched so
-    /// the panel never goes blank waiting for the next one.
     frame: Option<Rc<TerminalFrame>>,
     synced: bool,
 }
@@ -129,8 +127,6 @@ impl WorkspaceStore {
             .filter(|replica| replica.watched == Some(cols) && replica.synced)
             .and_then(|replica| replica.frame.as_mut())
         {
-            // The panel holds the screen only weakly, so this is the only
-            // holder and the screen changes in place.
             Rc::make_mut(frame).apply(delta);
         }
     }

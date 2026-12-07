@@ -19,7 +19,6 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         .and_then(|header| header.strip_prefix("Bearer "))
         .unwrap_or_default()
         .to_owned();
-    // Marked by every revocation and token rotation from here on.
     let mut devices_changed = shared.devices_changed.subscribe();
     let device = shared.auth.lock().unwrap().device_id_for_token(&token);
     let Some(device) = device else {
@@ -158,7 +157,6 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     };
     let revoked = async {
         loop {
-            // Cannot fail: `shared` holds the sender.
             let _ = devices_changed.changed().await;
             if shared.auth.lock().unwrap().device_id_for_token(&token) != Some(device) {
                 break;
@@ -171,8 +169,6 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     }
 }
 
-/// Resolves once the browser closes the connection; it sends nothing after
-/// its request.
 async fn closed<S: AsyncRead + Unpin>(stream: &mut S) {
     let mut byte = [0];
     while let Ok(1..) = stream.read(&mut byte).await {}

@@ -1,5 +1,3 @@
-//! One process-wide tokio runtime shared by host and client endpoints, so
-//! the rest of the application never needs tokio.
 use std::sync::OnceLock;
 
 pub fn runtime() -> &'static tokio::runtime::Runtime {
@@ -14,7 +12,6 @@ pub fn runtime() -> &'static tokio::runtime::Runtime {
     })
 }
 
-/// Run `future` to completion from a non-tokio thread.
 pub fn block_on<F: std::future::Future>(future: F) -> F::Output {
     runtime().block_on(future)
 }

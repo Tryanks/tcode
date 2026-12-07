@@ -1,7 +1,3 @@
-//! Connecting one platform, or managing it: the token the platform takes, checked by the host
-//! against the platform before it is saved; the account a CLI login uses; the switch that
-//! pauses it; and disconnecting or removing it.
-
 use super::{Platform, Standing, mark, noun};
 use crate::{
     icon::{Icon, IconName},
@@ -27,7 +23,6 @@ use gpui_base::{Radio, RadioGroup, h_flex, v_flex};
 use tcode_core::settings::{CredentialSource, HostAccount, TokenCheck};
 use tcode_protocol::CommandResponse;
 
-/// What the host answered the last token sent to it with.
 #[derive(Clone, Debug)]
 enum Answer {
     Checked(TokenCheck),
@@ -37,20 +32,15 @@ enum Answer {
 pub(crate) struct HostEditor {
     store: Entity<WorkspaceStore>,
     pub(crate) host: String,
-    /// Opened to connect a platform with nothing in use: the steps to make a token.
     connect: bool,
     page: bool,
     compact: bool,
     token: Entity<InputState>,
     email: Entity<InputState>,
-    /// Whether the token typed is one sent with the account's email, where the kind takes one;
-    /// unset until chosen, when the saved one decides.
     with_email: Option<bool>,
-    /// A CLI login or an environment token is in use and a token is being typed instead.
     replacing: bool,
     verifying: bool,
     answer: Option<Answer>,
-    /// The kind the user just added the host as, which stands until settings name it.
     chosen: Option<tcode_core::pull_request::HostKind>,
     _subscriptions: Vec<Subscription>,
 }
@@ -128,7 +118,6 @@ impl HostEditor {
         Platform::read(self.store.read(cx), &self.host, self.chosen)
     }
 
-    /// Whether the token typed goes with the account's email.
     fn with_email(&self, platform: &Platform) -> bool {
         platform.kind.takes_email()
             && self
@@ -136,7 +125,6 @@ impl HostEditor {
                 .unwrap_or(platform.source() != Some(&CredentialSource::SavedBearer))
     }
 
-    /// The platform took the token: whose it is, when it said.
     fn accepted(&self) -> Option<Option<&HostAccount>> {
         match &self.answer {
             Some(Answer::Checked(TokenCheck::Accepted { account })) => Some(account.as_ref()),
@@ -144,8 +132,6 @@ impl HostEditor {
         }
     }
 
-    /// Whether a token is asked for: nothing is in use, a saved one is, or the user chose to
-    /// replace a login or an environment token with one.
     fn asks_for_token(&self, platform: &Platform) -> bool {
         self.connect
             || self.replacing
@@ -210,7 +196,6 @@ impl HostEditor {
         .detach();
     }
 
-    /// Saves the token the host could not check, to be checked once the platform answers.
     fn save_anyway(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(platform) = self.platform(cx) else {
             return;
@@ -453,8 +438,6 @@ impl HostEditor {
         actions
     }
 
-    /// The card a check's answer leaves under the token, in its tone; "Save anyway" when the
-    /// host could not check it.
     fn answer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme().clone();
         let host = &self.host;
@@ -558,7 +541,6 @@ impl HostEditor {
         )
     }
 
-    /// The account the platform says the token is, with what Tcode now does there.
     fn connected(&self, account: Option<&HostAccount>, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let compact = self.compact;
@@ -627,7 +609,6 @@ impl HostEditor {
                     .gap_2()
                     .items_center()
                     .child(
-                        // Wraps between words only, so a URL in the command stays whole.
                         h_flex()
                             .flex_1()
                             .min_w_0()
@@ -657,7 +638,6 @@ impl HostEditor {
             .into_any_element()
     }
 
-    /// The scopes the token needs and where to create it.
     fn token_help(&self, platform: &Platform, cx: &mut Context<Self>) -> AnyElement {
         let compact = self.compact;
         let status = platform.status.clone();
@@ -764,7 +744,6 @@ impl HostEditor {
         .into_any_element()
     }
 
-    /// The email field, for an API token, and the token field with its answer.
     fn token_fields(&self, platform: &Platform, cx: &mut Context<Self>) -> AnyElement {
         let compact = self.compact;
         let placeholder = if self.connect {
@@ -1235,8 +1214,6 @@ impl Render for HostEditor {
         if !self.page {
             return body;
         }
-        // A pushed page has no dialog footer: the check runs from a full-width button under the
-        // token, and the platform's destructive actions close the page as their own group.
         let editor = cx.entity();
         let asks = self.accepted().is_none() && self.asks_for_token(&platform);
         let dangers = self.danger_actions(&editor, &platform, cx);
@@ -1287,7 +1264,6 @@ pub(super) fn open(
             .content(move |el, _, _| el.child(content.clone()))
             .footer(HostEditor::footer(&editor, cx))
     });
-    // The dialog takes focus as it opens; connecting starts at the token.
     if connect {
         focus.update(cx, |editor, cx| editor.focus_token(window, cx));
     }

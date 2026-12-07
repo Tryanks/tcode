@@ -50,12 +50,6 @@ struct Client {
 }
 
 impl Session {
-    /// Starts sway in a fresh `XDG_RUNTIME_DIR`, where [`wayland_nest::Nest`]
-    /// also binds its socket, and maps the host's surface.
-    ///
-    /// Each test binary holds one test and calls this before starting
-    /// anything else, so no other thread reads the environment while it
-    /// changes.
     pub fn start() -> Self {
         let runtime = runtime_dir();
         let config = runtime.join("sway.conf");
@@ -135,8 +129,6 @@ impl Session {
         self.connection.flush().expect("flush");
     }
 
-    /// What the session shows at `(x, y)` of the output, read after this
-    /// call: red, green and blue.
     pub async fn shown(&self, x: u32, y: u32) -> [u8; 3] {
         self.look.send((x, y)).expect("the observer is running");
         self.seen.recv().await.expect("the observer is running")
@@ -225,8 +217,6 @@ fn runtime_dir() -> PathBuf {
     dir
 }
 
-/// Connects to sway once it listens. sway says so by creating its socket
-/// after the lock file beside it, so the directory is watched for the socket.
 fn connect(runtime: &Path) -> UnixStream {
     use rustix::fs::inotify;
     let watch = inotify::init(inotify::CreateFlags::CLOEXEC).expect("inotify");

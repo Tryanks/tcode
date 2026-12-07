@@ -1,10 +1,3 @@
-//! The host-authoritative grid projection published on [`Topic::Terminal`].
-//!
-//! One projection per live terminal keeps the frame a subscriber would receive
-//! right now. Deltas are produced from the same snapshot sequence that advances
-//! that frame, so a client attaching at any moment gets frame N and then deltas
-//! N+1…: never a duplicate row, never a gap.
-
 use std::time::{Duration, Instant};
 
 use tcode_protocol::terminal::{
@@ -15,13 +8,8 @@ use term::Projector;
 
 pub(crate) const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
-/// Scrollback rows one delta may stream. A burst larger than this defers to a
-/// single `Replaced` history once the flood settles, instead of shipping the
-/// whole ring on every frame.
 const HISTORY_STREAM_BUDGET: usize = 256;
 
-/// PTY reads can have short gaps during a flood, especially under CPU load.
-/// Wait for scrolling to stop before republishing deferred scrollback.
 const HISTORY_QUIET_INTERVAL: Duration = Duration::from_millis(100);
 
 const STYLE_TABLE_LIMIT: usize = 4096;
@@ -36,11 +24,8 @@ pub(crate) enum TerminalUpdate {
 pub(crate) struct TerminalProjection {
     pub(crate) frame: TerminalFrame,
     scrolled: u64,
-    /// A burst exceeded [`HISTORY_STREAM_BUDGET`]. Republish the retained
-    /// scrollback after this deadline, postponed by each new scrolled row.
     history_deadline: Option<Instant>,
     pub(crate) scheduled: bool,
-    /// When [`Self::project`] last ran; `None` until it first does.
     pub(crate) last_projected: Option<Instant>,
     last_cwd: Option<Instant>,
     pub(crate) bell: bool,
@@ -109,8 +94,6 @@ impl TerminalProjection {
         let scrolled_now = terminal.grid().scrolled_lines();
         let pending = scrolled_now.saturating_sub(self.scrolled);
         let swapped = scrolled_now < self.scrolled;
-        // A column change reflows the scrollback in place, so appending cannot
-        // describe it. Row-only resizes (the drawer's height drag) do not.
         let reflowed = terminal.grid().dimensions().0.min(u16::MAX as usize) as u16
             != self.frame.cols
             && !self.frame.history.is_empty();
@@ -134,9 +117,6 @@ impl TerminalProjection {
 
         let scrolled = snapshot.lines_evicted + snapshot.history_size as u64;
         let appended = scrolled.saturating_sub(self.scrolled) as usize;
-        // Rows that scrolled off moved the screen up by as many, so the
-        // subscriber moves its rows and only what that leaves different is
-        // sent. Damage is relative to the rows before the move.
         let shift = if resized {
             0
         } else {
@@ -250,9 +230,6 @@ impl TerminalProjection {
         self.frame.styles.len() > STYLE_TABLE_LIMIT
     }
 
-    /// A burst deferred its scrollback. The caller must schedule another
-    /// projection, because the terminal may now be idle and produce no further
-    /// wakeup of its own.
     pub(crate) fn owes_history(&self) -> bool {
         self.history_deadline.is_some()
     }

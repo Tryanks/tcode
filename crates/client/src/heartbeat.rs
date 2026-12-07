@@ -1,7 +1,3 @@
-//! Application heartbeat for the browser transport, whose platform hides
-//! WebSocket Pong: after [`BROWSER_IDLE_MS`] without a host line it pings,
-//! and a ping unanswered for [`LIVENESS_REPLY_MS`] drops the socket.
-
 pub const BROWSER_IDLE_MS: u64 = 15_000;
 pub const LIVENESS_REPLY_MS: u64 = 20_000;
 
@@ -56,7 +52,6 @@ mod tests {
         let mut heartbeat = Heartbeat::new(0);
         assert_eq!(heartbeat.tick(15_000), Tick::Ping);
         heartbeat.received(34_999);
-        // A timeout queued before an incoming reply must not kill the socket.
         assert_eq!(heartbeat.tick(35_000), Tick::Wait(14_999));
         assert_eq!(heartbeat.tick(49_999), Tick::Ping);
         assert_eq!(heartbeat.tick(69_999), Tick::Lost);

@@ -96,14 +96,12 @@ pub const TEMPLATES_URL: &str =
     "https://raw.githubusercontent.com/Tryanks/tcode/main/assets/collaborations/templates.json";
 
 impl Templates {
-    /// The only file version this build reads.
     const VERSION: u64 = 1;
 
     pub fn bundled() -> Self {
         Self::parse(BUNDLED_TEMPLATES).expect("the bundled collaboration templates are valid")
     }
 
-    /// A templates file, refused when it is of another version or names no mandate.
     pub fn parse(text: &str) -> Result<Self, String> {
         let templates: Self = serde_json::from_str(text).map_err(|error| error.to_string())?;
         if templates.version != Self::VERSION {

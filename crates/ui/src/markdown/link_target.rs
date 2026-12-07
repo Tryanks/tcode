@@ -105,11 +105,6 @@ pub(super) fn resolve_link(url: &str, base_dir: Option<&Path>, elsewhere: bool) 
         index += 1;
     }
 
-    // Another machine's files cannot be looked for from here, so what is
-    // written as a path is taken as one, without the location it ends with,
-    // and is absolute by that machine's rules, or under its home, which it
-    // expands. What has a scheme of its own (`data:`) is not written as a
-    // path.
     if elsewhere {
         let path = candidates.pop().unwrap_or_default();
         return if path.starts_with('/')
@@ -142,8 +137,6 @@ pub(super) fn resolve_link(url: &str, base_dir: Option<&Path>, elsewhere: bool) 
     LinkTarget::Web(url.to_string())
 }
 
-/// The file a `file://` URL names, percent-decoded and without the location
-/// it ends with, unless a file of that very name is here to be found.
 fn file_url_path(url: &str, elsewhere: bool) -> Option<PathBuf> {
     let raw = url.strip_prefix("file://")?;
     let decoded = if let Ok(parsed) = url::Url::parse(url)

@@ -18,8 +18,6 @@ pub(super) enum Query {
     ScoopManifest(PathBuf),
 }
 
-/// The newest version the system's package manager offers, as
-/// [`super::latest_version`] answers it.
 pub(super) async fn latest(query: &Query) -> Result<Option<String>, String> {
     match query {
         Query::Apt(command) => {
@@ -35,7 +33,6 @@ pub(super) async fn latest(query: &Query) -> Result<Option<String>, String> {
             if candidate.split_whitespace().count() != 1 {
                 return Err(unread(&command.summary()));
             }
-            // The provider reports its upstream version, without Debian's epoch.
             Ok(Some(
                 candidate
                     .split_once(':')
@@ -88,8 +85,6 @@ pub(super) async fn latest(query: &Query) -> Result<Option<String>, String> {
 
 pub(super) async fn resolve(ctx: &Context<'_>) -> Option<Installation> {
     if ctx.canonical.starts_with("/nix/store") {
-        // A store path does not identify the profile, flake, or system configuration
-        // that must be changed. Self-updating its contents would bypass all of them.
         return Some(ctx.managed(InstallSource::Nix, None));
     }
     if cfg!(target_os = "linux") {

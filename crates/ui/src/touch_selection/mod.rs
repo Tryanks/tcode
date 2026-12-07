@@ -61,12 +61,6 @@ impl From<TouchSelectionSnapshot> for TouchSelectionLayout {
     }
 }
 
-/// Draws one touch selection: its handles and, when open, its edit menu.
-///
-/// The handles read the selection's geometry as they paint, so they follow
-/// text that scrolls in the same frame. The menu is placed from the snapshot
-/// read here; it steps aside while the text scrolls, so a frame's lag in its
-/// anchor never shows.
 pub(crate) struct TouchSelectionOverlay {
     id: ElementId,
     source: SnapshotSource,
@@ -102,7 +96,6 @@ impl TouchSelectionOverlay {
 
     pub(crate) fn into_elements(self, window: &Window, cx: &App) -> Vec<AnyElement> {
         let mut elements = Vec::with_capacity(2);
-        // The handles stay mounted after the selection goes, to fade out.
         if let Some(on_drag) = self.on_drag {
             elements.push(
                 SelectionHandles::new(self.id.clone(), self.source.clone(), on_drag)

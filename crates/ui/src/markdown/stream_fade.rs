@@ -1,19 +1,3 @@
-//! Streamed text lights up in reading order: the rendered text an append
-//! adds is cut into words (CJK characters) in document order, across every
-//! paragraph, list item, cell and code line it touches, and the words start
-//! fading in one after another at the pace of what is still waiting: word by
-//! word for a few, faster the more wait. The word the reveal has reached is
-//! its frontier, which the chat timeline's tail follows, so the reveal and
-//! the scroll are one motion.
-//!
-//! gpui-base fades streamed text only inside its own `TextView`
-//! (`TextViewMotion::stream_fade`): its tracker is private to that view and
-//! bound to the document it parses, and it schedules each update from now,
-//! so updates and the leaves within one update can overtake each other.
-//! This is built here on Tcode's render IR, painted through
-//! `HighlightStyle::fade_out` with decoration colours faded alongside,
-//! until gpui-base exposes an ordered tracker for a document it does not own.
-
 use std::{collections::HashMap, ops::Range, rc::Rc, time::Duration};
 
 #[cfg(not(target_family = "wasm"))]
@@ -29,12 +13,8 @@ const STEP: Duration = Duration::from_millis(28);
 
 const DRAIN: Duration = Duration::from_millis(160);
 
-/// The most words that may wait. Those before them start at once: no reader
-/// follows them, and this bounds any block's reveal at about a second.
 const MAX_BACKLOG: f32 = 1000.;
 
-/// A word reaches most of its opacity quickly and the rest slowly: legible
-/// at once, while a batch of words arriving together never flashes in.
 const WORD_QUICK: Duration = Duration::from_millis(120);
 const WORD_SETTLE: Duration = Duration::from_millis(560);
 const WORD_QUICK_SHARE: f32 = 0.7;
@@ -74,7 +54,6 @@ fn backlog_after(time: f32) -> f32 {
 
 struct Segment {
     range: Range<usize>,
-    /// Its place in reading order among every word ever scheduled.
     order: u64,
     start: Option<Instant>,
 }
@@ -82,7 +61,6 @@ struct Segment {
 #[derive(Default)]
 pub(super) struct StreamFade {
     leaves: Vec<(LeafKey, Vec<Segment>)>,
-    /// The next word's place in reading order.
     scheduled: u64,
     backlog: f32,
     paced_at: Option<Instant>,
@@ -112,14 +90,6 @@ impl StreamFade {
         self.paced_at = Some(now);
     }
 
-    /// Schedule what root blocks `new` render that `old` did not, both
-    /// starting at root block `first_block`. Whether the append was too
-    /// large to have been written while the reader watched.
-    ///
-    /// Per leaf, the text up to the length it had before is already shown,
-    /// even where a re-parse rewrote it (`**bo` becoming bold `bo`): only
-    /// text past that length fades, so markup completing never fades glyphs
-    /// the reader has seen.
     pub(super) fn record(
         &mut self,
         old: &[BlockNode],
@@ -215,7 +185,6 @@ impl StreamFade {
             let mut leaf_reached = None;
             let mut leaf_waiting = None;
             segments.retain_mut(|segment| {
-                // A word starts once no more wait than itself and those after it.
                 if segment.start.is_none() && (scheduled - segment.order) as f32 >= backlog {
                     segment.start = Some(now);
                 }
@@ -288,11 +257,6 @@ impl FadeFrame {
     }
 }
 
-/// `fades` widened to whole characters of `text`, the run they paint, a
-/// character two fades share taking the fainter. A formula is laid out anew
-/// as its source grows, but its words were cut from the glyphs of its last
-/// layout (`FormulaSelection::text`), so a fade can end inside the UTF-8 of
-/// a glyph drawn now, and `StyledText` panics on a run that splits one.
 pub(super) fn on_chars(text: &str, fades: Fades) -> Fades {
     let mut whole: Fades = Vec::with_capacity(fades.len());
     for (range, fade) in fades {
@@ -318,9 +282,6 @@ pub(super) fn on_chars(text: &str, fades: Fades) -> Fades {
     whole
 }
 
-/// `highlights` with `fades` layered over them. GPUI fades only the glyph
-/// colour, so an explicit background or decoration colour fades here with
-/// its text, or an inline code chip or a strikethrough would show first.
 pub(super) fn fade_highlights(
     highlights: &[(Range<usize>, HighlightStyle)],
     fades: &[(Range<usize>, f32)],
@@ -354,9 +315,6 @@ pub(super) fn fade_highlights(
     combined
 }
 
-/// The opacity of what surrounds a run of `len` bytes faded by `fades` --
-/// an inline code chip, a list marker: full as soon as any of its text
-/// shows. Fades are in order and do not overlap.
 pub(super) fn surround_opacity(fades: &[(Range<usize>, f32)], len: usize) -> f32 {
     let mut covered = 0;
     let mut fade_out = 1f32;
@@ -373,8 +331,6 @@ pub(super) fn surround_opacity(fades: &[(Range<usize>, f32)], len: usize) -> f32
     1. - fade_out
 }
 
-/// The rendered text of every leaf of `blocks`, root blocks from
-/// `first_block`, in reading order, but for the code lines in `same`.
 fn leaf_texts(
     blocks: &[BlockNode],
     first_block: usize,
@@ -456,7 +412,6 @@ fn is_same(same: &[(Vec<u32>, u32)], (path, line): &LeafKey) -> bool {
     is_same_line(same, path, *line)
 }
 
-/// `ix`, or the char boundary of `text` before it.
 fn floor_boundary(text: &str, ix: usize) -> usize {
     let mut ix = ix.min(text.len());
     while !text.is_char_boundary(ix) {
@@ -465,9 +420,6 @@ fn floor_boundary(text: &str, ix: usize) -> usize {
     ix
 }
 
-/// Split `start..end` of `text` into the units that fade one after another:
-/// a word with the whitespace after it, or one CJK character, which has no
-/// spaces to reveal it by.
 fn fade_units(text: &str, start: usize, end: usize) -> Vec<Range<usize>> {
     let mut units = Vec::new();
     let mut unit_start = start;

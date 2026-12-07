@@ -1,16 +1,3 @@
-//! An edge bounce that carries on when its view is drawn under a new parent.
-//!
-//! gpui-base's `ScrollBounce` keeps its stretch and the spring that returns
-//! it in element state keyed by the whole id path, and its physics is
-//! private: a view drawn under another parent (a pane zoomed over the column,
-//! a window turning compact) starts the bounce over at rest, so an edge on
-//! its way back snapped home. [`Bounce`] watches the displacement the bounce
-//! draws each frame and, on the frame it finds it drawn under a new parent,
-//! takes what was left home itself on the view's clock: gpui-base's own
-//! spring (critically damped at the bounce's response) from the place and
-//! speed the edge had. Remove it once gpui-base can key a bounce's state by
-//! an owner instead of an element path.
-
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
 use std::{
@@ -32,8 +19,6 @@ pub(crate) struct BounceState(Rc<RefCell<State>>);
 #[derive(Default)]
 struct State {
     parent: Option<GlobalElementId>,
-    /// What gpui-base displaced the content by on the last frame and the one
-    /// before it, and when.
     seen: [Option<(f32, Instant)>; 2],
     carried: Option<Carried>,
 }
@@ -51,9 +36,6 @@ fn omega() -> Option<f32> {
 }
 
 impl Carried {
-    /// Where an edge that was at `last` after `before` is heading: the
-    /// position and speed of the critically damped spring through both, or
-    /// let go at rest from `last` when there is only the one.
     fn from(last: (f32, Instant), before: Option<(f32, Instant)>, omega: f32) -> Self {
         let (position, at) = last;
         let released = -omega * position;
@@ -97,9 +79,6 @@ pub(crate) struct Bounce {
 }
 
 impl BounceState {
-    /// The bounce `bounce` makes around `child`, which it must take as its
-    /// own child as it is handed over: what it draws `child` displaced by is
-    /// read from where it draws it.
     pub(crate) fn render<E: IntoElement>(
         &self,
         id: impl Into<ElementId>,

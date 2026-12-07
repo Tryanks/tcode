@@ -1,5 +1,3 @@
-//! GPUI owner for the activity's WebView. The shared lifecycle owns these
-//! entities; Java owns the actual views and only sends owned events/results.
 use super::{
     ReplyTx,
     events::{self, Event},
@@ -74,7 +72,6 @@ impl RawWebView {
     pub(super) fn evaluate_json<T: 'static>(&self, script: &str, reply: ReplyTx, cx: &Context<T>) {
         let request = self.browser.request("evaluate", script);
         cx.spawn(async move |_, _| {
-            // The page's answer is waited for until the caller stops waiting.
             let result = futures::future::select(Box::pin(request), Box::pin(reply.closed())).await;
             let result = match result {
                 futures::future::Either::Left((Ok(Reply::Json(raw)), _)) => Ok(

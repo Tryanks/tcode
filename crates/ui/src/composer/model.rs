@@ -21,17 +21,12 @@ pub(super) enum GoalIntent {
     Edit,
 }
 
-/// The harness's goal control when `/goal` is Tcode's to run. A harness whose
-/// goal change is a turn of its own takes it only between turns; otherwise the
-/// text reaches the provider as typed.
 pub(super) fn goal_offered(state: &crate::store::ComposerState) -> Option<agent::GoalControl> {
     let control = state.goal_control?;
     (!state.conversation_read_only && (control.live || !state.turn_running && !state.stopping))
         .then_some(control)
 }
 
-/// `pause` and `resume` are subcommands only where the goal can be paused;
-/// elsewhere they are an objective like any other, as the harness reads them.
 pub(super) fn parse_goal(text: &str, control: agent::GoalControl) -> Option<GoalIntent> {
     let rest = text.trim().strip_prefix("/goal")?;
     if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
@@ -46,8 +41,6 @@ pub(super) fn parse_goal(text: &str, control: agent::GoalControl) -> Option<Goal
     })
 }
 
-/// Whether `/compact` is Tcode's to run: the provider compacts on request and
-/// no turn is running. Otherwise the text reaches the provider as typed.
 pub(super) fn compact_offered(state: &crate::store::ComposerState) -> bool {
     !state.conversation_read_only
         && !state.turn_running
@@ -63,10 +56,6 @@ pub(super) enum LaterError {
     SkippedTime { hour: u32, minute: u32 },
 }
 
-/// Parse a scheduled-message command into the seconds from `now` until it is
-/// due and the message. A non-command returns `None`, keeping provider
-/// commands and lookalikes on the ordinary submit path; recognized but
-/// malformed commands return an error.
 pub(super) fn parse_later(
     text: &str,
     now: DateTime<Local>,
@@ -116,9 +105,6 @@ pub(super) fn parse_wall_clock(spec: &str) -> Option<(u32, u32)> {
     (hour < 24 && minute < 60).then_some((hour, minute))
 }
 
-/// The next moment after `now` the local clock reads `hour:minute`: today's
-/// if it is still ahead, else tomorrow's, and the first of the two a clock set
-/// back reads. One the clocks skip is not moved to another time.
 fn next_wall_clock(
     now: DateTime<Local>,
     hour: u32,
@@ -130,8 +116,6 @@ fn next_wall_clock(
         let wall_clock = date.and_time(time);
         match Local.from_local_datetime(&wall_clock) {
             LocalResult::Single(at) if at > now => return Ok(at),
-            // chrono 0.4.45's system time zone lists the smaller offset first,
-            // the later instant, though `Ambiguous` documents (earliest, latest).
             LocalResult::Ambiguous(first, second) => {
                 if let Some(at) = [first, second].into_iter().filter(|at| *at > now).min() {
                     return Ok(at);
@@ -208,14 +192,9 @@ pub(super) struct MenuRow {
     pub(super) secondary: String,
     pub(super) icon: MenuIcon,
     pub(super) accept: MenuAccept,
-    /// Group heading emitted before this row when its group changes.
-    /// `None` leaves the file-mention menu ungrouped.
     pub(super) group: Option<&'static str>,
 }
 
-/// Select and rank one provider-command kind with the same fuzzy subsequence
-/// matcher as the command palette. Empty queries preserve provider order;
-/// non-empty queries put the strongest matches first and never truncate.
 pub(super) fn filter_provider_commands<'a>(
     commands: &'a [ProviderCommand],
     kind: ProviderCommandKind,
@@ -235,12 +214,6 @@ pub(super) fn filter_provider_commands<'a>(
     matched.into_iter().map(|(_, _, command)| command).collect()
 }
 
-/// The options as every control of the composer shows them. Each runs at the
-/// value the host gives, which while a harness runs is the one it reported:
-/// a menu checks that. The thread's choice where it is not that value is
-/// pending: a chip, and a control that holds one position, show it with the
-/// mark. An option the harness does not report runs at what was sent, and says
-/// so; until one it reports has, nothing is known of it.
 #[derive(Clone, Default)]
 pub(crate) struct OptionStates {
     running: Vec<agent::OptionSelection>,
@@ -279,7 +252,6 @@ impl OptionStates {
         Self::find(&self.requested, id).filter(|value| Some(*value) != self.running(id))
     }
 
-    /// `id`'s running value is only what Tcode sent: the harness reports none.
     pub(crate) fn unconfirmed(&self, id: &str) -> bool {
         self.unconfirmed.iter().any(|option| option == id)
     }
@@ -378,9 +350,6 @@ pub(super) fn traits_chip_label(spec: &ModelSpec, states: &OptionStates) -> Opti
     }
 }
 
-/// A question counts as answered once it carries at least one selection (or a
-/// recorded custom-text answer, which is stored the same way). An optional
-/// one counts once the user has passed it, even left empty.
 pub(crate) fn user_input_answered(
     question: &UserInputQuestion,
     selections: &std::collections::HashMap<String, Vec<String>>,
@@ -399,8 +368,6 @@ pub(crate) fn user_input_all_answered(
         .all(|question| user_input_answered(question, selections))
 }
 
-/// The next unanswered question after `from`, wrapping around to earlier ones
-/// (and back to `from` itself) so a skipped question is always revisited.
 pub(crate) fn next_unanswered_question(
     questions: &[UserInputQuestion],
     selections: &std::collections::HashMap<String, Vec<String>>,
@@ -600,8 +567,6 @@ mod tests {
         assert_eq!(parse_later("/laters 5min x", now), None);
     }
 
-    /// Codex's `/goal` takes `pause` and `resume`; Claude Code's reads any
-    /// word as the condition, so there they are sent on as one.
     #[test]
     fn goal_subcommands_follow_what_the_harness_can_do() {
         let [claude, codex] = [agent::ProviderKind::ClaudeCode, agent::ProviderKind::Codex]

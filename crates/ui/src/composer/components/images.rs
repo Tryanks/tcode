@@ -16,12 +16,9 @@ pub(in super::super) struct PendingImage {
     pub(in super::super) path: PathBuf,
     pub(in super::super) name: String,
     pub(in super::super) scaled: Option<Scaled>,
-    /// Where the user added it among the others: loads finish in any order,
-    /// and the strip and the message keep the order they were given in.
     pub(in super::super) order: u64,
 }
 
-/// An image's size in pixels before and after fitting shrank it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in super::super) struct Scaled {
     from: (u32, u32),
@@ -65,7 +62,6 @@ struct PreparedImage {
     bytes: Vec<u8>,
     ext: String,
     scaled: Option<Scaled>,
-    /// The image's place among the pending ones ([`PendingImage::order`]).
     order: u64,
 }
 
@@ -94,10 +90,6 @@ fn is_wire_ready_image(mime: &str) -> bool {
     )
 }
 
-/// Bring an image to what the wire and the model take: a format every
-/// provider accepts, no longer than [`MAX_EDGE_PX`] on either side. Bytes
-/// that already qualify pass through untouched so nothing is recompressed;
-/// GIFs always do, since re-encoding keeps only their first frame.
 pub(crate) fn fit_for_upload(mime: &str, bytes: Vec<u8>) -> image::ImageResult<Fitted> {
     let unchanged = |bytes| Fitted {
         mime: mime.to_string(),
@@ -140,9 +132,6 @@ pub(crate) fn fit_for_upload(mime: &str, bytes: Vec<u8>) -> image::ImageResult<F
     })
 }
 
-/// Ask before sending `size` bytes across the internet. `proceed` runs on
-/// confirmation; `release` on any other way out, Escape and the backdrop
-/// included.
 pub(super) fn confirm_large_transfer(
     composer: Entity<Composer>,
     name: String,
@@ -204,8 +193,6 @@ impl Composer {
         }
     }
 
-    /// Validate, fit, and persist an image off the main thread. Completion
-    /// appends only while the same session still owns the strip.
     pub(in super::super) fn add_image(
         &mut self,
         name: String,
@@ -464,9 +451,6 @@ impl Composer {
         self.add_image(name, mime, PendingImageSource::Bytes(bytes), window, cx)
     }
 
-    /// Attach dropped or pasted paths, in their order: each as an image when
-    /// it is one the model can see, otherwise as a file. Returns whether any
-    /// was accepted.
     pub(in super::super) fn add_paths(
         &mut self,
         paths: impl IntoIterator<Item = PathBuf>,
@@ -552,10 +536,6 @@ impl Composer {
         }
     }
 
-    /// The pending images under the field, and a slot for each still
-    /// loading. A thumbnail that goes narrows away and the ones after it move
-    /// over; the strip folds in with its first and away with its last. Each
-    /// thumbnail carries the gap after and above it, so a gap goes with it.
     pub(in super::super) fn render_image_strip(
         &self,
         window: &mut Window,

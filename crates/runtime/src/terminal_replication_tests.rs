@@ -1,10 +1,3 @@
-//! The replicated terminal grid, exercised through the production pipe and the
-//! fan-out mux, plus controlled projection timing for the burst wire budget.
-//!
-//! Every assertion here compares a client's reconstructed model with the host
-//! emulator's own grid, which is the whole point of the projection: a
-//! subscriber that attaches at any moment must see what the host sees.
-
 use std::time::{Duration, Instant};
 
 use super::p4b_tests::{fixture_on, linked, next, observed_events};
@@ -48,8 +41,6 @@ impl Replica {
         }
     }
 
-    /// Apply one delivered event. A frame mid-stream replaces the model; that
-    /// only happens on a restart or a style-table rebuild.
     fn apply(&mut self, envelope: EventEnvelope) {
         match envelope.event {
             ServerEvent::TerminalDelta {
@@ -88,8 +79,6 @@ impl Replica {
         }
     }
 
-    /// Take the host's events until the replica matches the host grid. A
-    /// replica that differs is owed a delta, so each miss waits for the next.
     fn settle(&mut self, terminal: &term::Terminal) {
         loop {
             self.pump();
@@ -202,8 +191,6 @@ struct Session {
     _host: SpawnedHost,
     mux: HostMux,
     link: HostLink,
-    /// This link's replica of the terminal, the only consumer of its events;
-    /// clones would compete for them.
     watch: Replica,
     session_id: String,
     terminal_id: u64,
@@ -227,10 +214,6 @@ fn terminal_session() -> Session {
         unreachable!()
     };
     let terminal_id = status.terminals[0].id;
-    // The host emulator's own grid is what every replica is held to. A client
-    // sees only projections of it, which are what is under test, and
-    // `read_terminal` gives its text redacted, without cells, styles or modes,
-    // so the grid is taken from the host itself.
     let terminal = smol::block_on(
         host.update_state_for_test(move |state, _| state.terminal_handle(terminal_id)),
     )
@@ -271,11 +254,6 @@ impl Session {
             .unwrap();
     }
 
-    /// Take the host's events until the grid shows `needle` and has consumed
-    /// the line ending printed after it. The line discipline hands the
-    /// sentinel and its `\r\n` to the master side as separate writes, so the
-    /// needle alone can show up while the cursor move is still in flight, and
-    /// a grid compared moments later would already differ.
     fn wait_for(&mut self, needle: &str) {
         loop {
             self.watch.pump();
@@ -295,10 +273,6 @@ impl Session {
         }
     }
 
-    /// Replace the user's login shell with plain sh and silence its prompt.
-    /// An explicit title also prevents foreground-process polling from changing
-    /// metadata between replica comparisons. Sentinels are octal-escaped so
-    /// the shell's echo of the typed line never matches.
     fn plain_shell(&mut self) {
         self.send(concat!(
             "exec /bin/sh\rPS1=; stty -echo; printf '\\033]2;replication-test\\007",
@@ -314,9 +288,6 @@ impl Session {
     }
 }
 
-/// The projection is the contract: a client that attaches after modes, a burst
-/// that overflows any byte window, and a resize still reproduces the host grid
-/// exactly — the thing raw-byte replay could not do.
 #[cfg(unix)]
 #[test]
 fn late_attach_and_live_bursts_reproduce_modes_resize_and_retained_history() {
@@ -324,8 +295,6 @@ fn late_attach_and_live_bursts_reproduce_modes_resize_and_retained_history() {
 
     let mut session = terminal_session();
     session.plain_shell();
-    // Alt screen + bracketed paste + steady-bar cursor, then output that
-    // scrolls the screen many times over, then a sentinel.
     session.send(concat!(
         "printf '\\033[?1049h\\033[?2004h\\033[6 q'; ",
         "awk 'BEGIN{for(i=0;i<300;i++) print \"0123456789012345678901234567890123456789012345678901234567890123\"}'; ",
@@ -359,8 +328,6 @@ fn late_attach_and_live_bursts_reproduce_modes_resize_and_retained_history() {
             .any(|row| row.contains("RSZOK"))
     );
 
-    // Continuation: leaving the alternate screen after the attach restores the
-    // primary grid and its scrollback for the already-attached client.
     session.send(
         "printf '\\033[?1049l'; yes | head -n 2000; printf '\\120\\122\\111\\115\\101\\122\\131\\n'\r",
     );
@@ -377,8 +344,6 @@ fn late_attach_and_live_bursts_reproduce_modes_resize_and_retained_history() {
             .contains(TerminalMode::ALT_SCREEN)
     );
 
-    // A resize after the attach, narrow then wide, with a wide character at the
-    // right edge of the narrow grid.
     session.send("printf '\\344\\270\\255\\346\\226\\207\\127\\111\\104\\105\\n'\r");
     session.wait_for("WIDE");
     session.resize(21, 12);
@@ -444,8 +409,6 @@ fn two_mux_clients_share_one_grid_and_one_pty() {
     rejoined.settle(&session.terminal);
     assert_eq!(difference(&session.watch.frame, &rejoined.frame), None);
 
-    // Selection lives in the client. The host stores only what a client sends
-    // it, and publishes that to everyone watching the session.
     let watcher = linked(&session.mux);
     let watcher_events = observed_events(&watcher);
     watcher
@@ -479,9 +442,6 @@ fn two_mux_clients_share_one_grid_and_one_pty() {
     session.shutdown();
 }
 
-/// Output arriving while a client attaches, plus a resize in the same window,
-/// must leave that client with frame N followed by deltas N+1…: no gap, no
-/// duplicate, and scrollback in order.
 #[cfg(unix)]
 #[test]
 fn attachment_between_output_chunks_and_resize_preserves_contiguous_history() {
@@ -506,8 +466,6 @@ fn attachment_between_output_chunks_and_resize_preserves_contiguous_history() {
             .parse::<u32>()
             .ok()
     };
-    // Scrollback follows the screen once the burst has gone quiet: wait until
-    // it reaches the line just above the screen's first.
     let host = host_frame(&session.terminal);
     let first_on_screen = host
         .visible
@@ -539,8 +497,6 @@ fn attachment_between_output_chunks_and_resize_preserves_contiguous_history() {
     session.shutdown();
 }
 
-/// Short gaps between PTY reads must not repeatedly ship the retained ring.
-/// The projection cadence is controlled here so CPU speed cannot change the budget.
 #[cfg(unix)]
 #[test]
 fn projection_sends_changed_rows_and_defers_bursty_history_until_a_stable_gap() {
@@ -548,8 +504,6 @@ fn projection_sends_changed_rows_and_defers_bursty_history_until_a_stable_gap() 
 
     let mut session = terminal_session();
     session.plain_shell();
-    // With no subscriber the host projects nothing, so the projection driven
-    // here is the only reader of the grid's damage.
     session
         .link
         .unsubscribe(Subscription {
@@ -625,8 +579,6 @@ fn projection_sends_changed_rows_and_defers_bursty_history_until_a_stable_gap() 
             None => {}
         }
     }
-    // Even a small tail must stay deferred: appending it would leave a hole
-    // where the earlier burst belongs, and must restart the quiet interval.
     session.terminal.grid().feed(b"tail\r\n");
     last_output += Duration::from_millis(32);
     let Some(TerminalUpdate::Delta(delta)) = projection.update(&session.terminal, last_output)

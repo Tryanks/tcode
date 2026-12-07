@@ -1,14 +1,3 @@
-//! What Tcode's data directory and each provider account's directories take
-//! on disk.
-//!
-//! A directory is measured as it is: every entry under it, links not
-//! followed. On Unix a file counts the blocks the disk allocates for it, once
-//! however many hard links name it; APFS clones and sparse files count as the
-//! blocks each file reports. On Windows a file counts its length, under each
-//! of its names. A directory that is one of the other measured directories
-//! counts only there, so an extra account's directory inside the data
-//! directory counts under its provider and nothing counts twice.
-
 use std::collections::HashSet;
 use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
@@ -40,10 +29,6 @@ pub fn state_dirs(provider: ProviderKind, launch_env: &LaunchEnv) -> Vec<PathBuf
     }
 }
 
-/// Measure `data_dir` and `accounts` on a thread of its own at background
-/// priority, so a large tree never competes with the user's work. A
-/// directory already claimed by the data directory or an earlier account is
-/// counted once, under the first. Blocking.
 pub fn measure(data_dir: &Path, accounts: &[Account]) -> DiskUsage {
     let run = || {
         lower_priority();
@@ -175,8 +160,6 @@ fn measure_here(data_dir: &Path, accounts: &[Account]) -> DiskUsage {
 }
 
 struct Walk<'a> {
-    /// Every measured directory; one met inside another counts only as
-    /// itself.
     roots: &'a HashSet<PathBuf>,
     #[cfg(unix)]
     linked: HashSet<(u64, u64)>,
@@ -216,7 +199,6 @@ impl Walk<'_> {
                 continue;
             };
             for child in entries.flatten() {
-                // A directory entry's metadata never follows a link.
                 let Ok(metadata) = child.metadata() else {
                     continue;
                 };
@@ -266,7 +248,6 @@ fn lower_priority() {
     unsafe {
         libc::setpriority(libc::PRIO_DARWIN_THREAD, 0, libc::PRIO_DARWIN_BG);
     }
-    // Linux keeps a nice value per thread, so this leaves the process alone.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     unsafe {
         libc::setpriority(libc::PRIO_PROCESS, 0, 19);
@@ -284,10 +265,7 @@ fn lower_priority() {
 mod tests {
     use super::*;
 
-    /// The unit the fixture's files are sized in, a whole number of blocks
-    /// on every disk the tests run on.
     const UNIT: u64 = 64 * 1024;
-    /// What the fixture's directories themselves may add to a total.
     const SLACK: u64 = UNIT / 2;
 
     fn file(path: &Path, units: u64) {

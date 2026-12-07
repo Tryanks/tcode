@@ -45,7 +45,6 @@ use crate::{
 };
 use tcode_core::ui::{MAX_TERMINALS_PER_SESSION, TerminalSplitDirection};
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
@@ -229,8 +228,6 @@ enum TerminalTabMenuKind {
     Close,
 }
 
-/// A drawer action that does not fit the compact toolbar row and lives in its
-/// overflow menu, which addresses items by action rather than by callback.
 #[derive(Action, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[action(namespace = tcode_terminal, no_json)]
 enum TerminalOverflow {
@@ -768,9 +765,6 @@ impl TerminalDrawer {
                 self.bell_tabs.insert(terminal_id);
                 window.play_system_bell();
             }
-            // GPUI exposes the system clipboard but no primary-selection
-            // clipboard. macOS has no primary selection, and on other platforms
-            // substituting the system clipboard would be wrong.
             if let Some(clipboard) = clipboard.filter(|clipboard| !clipboard.selection) {
                 cx.write_to_clipboard(ClipboardItem::new_string(clipboard.text));
             }
@@ -806,9 +800,6 @@ impl TerminalDrawer {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
                     }
                 }
-                // Left unhandled, the key makes the browser fire its paste
-                // event, the only way a page receives the clipboard; it
-                // arrives through `TerminalInputHandler::paste`.
                 ClipboardShortcut::Paste if cfg!(target_family = "wasm") => return,
                 ClipboardShortcut::Paste => {
                     if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
@@ -868,9 +859,6 @@ impl TerminalDrawer {
         self.blink = None;
     }
 
-    /// Blink the caret only while the drawer is drawn with a caret that
-    /// blinks: a tick that finds the drawer not drawn since the last one
-    /// ends the blink, and the next render starts it again.
     fn sync_blink(&mut self, cx: &mut Context<Self>) {
         let blinks = self.caret_blinks.replace(false);
         let Some(interval) = blink_interval(cx).filter(|_| blinks) else {
@@ -1020,10 +1008,6 @@ impl TerminalDrawer {
                             cell_height,
                         },
                     );
-                    // The pane's own listeners hear the pointer only while it
-                    // is over the pane; a selection being dragged follows it
-                    // past the pane and the window, and ends wherever the
-                    // button comes up.
                     window.on_mouse_event({
                         let drawer = drawer.clone();
                         move |event: &MouseMoveEvent, phase, _, cx| {
@@ -1113,9 +1097,6 @@ impl TerminalDrawer {
                 });
             },
         )
-        // The pane is rarely an exact multiple of the cell metrics; it centers
-        // this canvas, so the sub-cell remainder is split evenly on both axes
-        // instead of accumulating at the right/bottom edge.
         .w(px(cols as f32 * cell_width))
         .h(px(rows as f32 * cell_height))
         .into_any_element()
@@ -1168,9 +1149,6 @@ impl TerminalDrawer {
             },
         ));
 
-        // The add-to-context button is a pure overlay: it must never affect the
-        // grid's geometry. Reserving space for it while a selection exists
-        // resized the PTY mid-drag — rows jumped and blank lines appeared.
         let link_hovered = self
             .hovered_link
             .as_ref()
@@ -1246,7 +1224,6 @@ impl TerminalDrawer {
                     .small()
                     .label(crate::tr!("terminal.add_context"))
                     .tooltip(format!("{} · {}", label, crate::tr!("terminal.selection")))
-                    // The terminal must keep the selection this action captures.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.workspace_store.update(cx, |store, _cx| {
@@ -1297,8 +1274,6 @@ impl TerminalDrawer {
                         Box::new(TerminalCopy(terminal_id)),
                         has_selection,
                     )
-                    // A browser hands the clipboard only to its own paste
-                    // event, never to a menu the page draws.
                     .when(!cfg!(target_family = "wasm"), |menu| {
                         menu.menu(
                             crate::tr!("terminal.paste").into_owned(),

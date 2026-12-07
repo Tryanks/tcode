@@ -1,16 +1,7 @@
 use super::*;
 
-/// The least room a nav bar keeps on each side for its controls, so the
-/// centered title keeps the same box on every page whose controls fit it: two
-/// 44pt icon buttons. A wider back label ([`Destination::back_label`]), which
-/// never truncates, takes more.
 const NAV_CONTROL_WIDTH: f32 = 104.;
 
-/// A page that is the whole window: one of the compact stack, or the Hosts
-/// page a tablet shows before it attaches. It is inset from the seam on
-/// every side ([`crate::window_seam::inset_from_seam`]). The page paints
-/// there rather than the shell, so those edges show whichever page covers
-/// them and slide with it as it is pushed or dragged back.
 fn page_surface(window: &mut Window, cx: &mut App) -> Div {
     crate::window_seam::inset_from_seam(
         v_flex()
@@ -48,10 +39,6 @@ fn nav_bar(
         .bg(crate::material::content_surface(cx))
         .child(
             window_drag_area("compact-nav-drag", strip, window, cx)
-                // The two sides grow alike from nothing, so the title is centered
-                // while it fits; a side never shrinks below its controls, so a
-                // label wider than the reserved room pushes the title, which
-                // truncates, instead of running into it.
                 .child(
                     h_flex()
                         .flex_1()
@@ -99,8 +86,6 @@ fn nav_bar(
         .child(crate::material::faded_hairline(cx))
 }
 
-/// Back control labelled with the parent destination's short fixed label,
-/// which is never truncated.
 pub(super) fn back_button(
     id: &'static str,
     parent: SharedString,
@@ -111,7 +96,6 @@ pub(super) fn back_button(
         .touch(true)
         .icon(Icon::empty().path("icons/chevron-left.svg"))
         .label(parent)
-        // A control press must not arm the ancestor window drag region.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
@@ -121,7 +105,6 @@ fn nav_icon_button(
     icon: IconName,
 ) -> crate::widgets::button::Button {
     crate::material::toolbar_icon_button(id, icon, aria_label, true)
-        // A control press must not arm the ancestor window drag region.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
@@ -140,8 +123,6 @@ fn compact_label(key: &str) -> String {
 }
 
 impl AppShell {
-    /// The compact stack's topmost thread page, unless a restore is yet to
-    /// say which thread it shows.
     pub(super) fn top_thread_page(&self, cx: &App) -> Option<EntityId> {
         if !self.compact(cx)
             || self.departing.is_some()
@@ -250,10 +231,6 @@ impl AppShell {
         self.sync_nav(NavMotion::Immediate, cx);
     }
 
-    /// Back to the thread under the compact page's agent, whose page comes
-    /// back to the page pane, as it was left. The agent closes, as
-    /// showing another thread would, and stays drawn, leased, on its page
-    /// until that has slid off.
     pub(super) fn pop_lead(&mut self, cx: &mut Context<Self>) {
         let top = self.nav.read(cx).current().map(AnyView::entity_id);
         let window_state = self.window_state.clone();
@@ -290,10 +267,6 @@ impl AppShell {
         window_state.update(cx, |state, cx| state.unstack_threads(1, cx));
     }
 
-    /// Let go of the leads from the `at`th on, each closing unless it is
-    /// still shown. The page of the `at`th takes the page pane's
-    /// conversation again and the thread pages above it go, at once: the
-    /// conversation is what it was, whichever page it is on.
     pub(super) fn drop_leads(&mut self, at: usize, cx: &mut Context<Self>) {
         let Some(column) = &mut self.column else {
             return;
@@ -368,9 +341,6 @@ impl AppShell {
         }
     }
 
-    /// The compact thread page's body, `kept` on a page that keeps its
-    /// conversation: otherwise the skeleton while the thread is restored,
-    /// then its chat rising over it.
     pub(super) fn compact_thread_body(
         &mut self,
         kept: Option<Entity<crate::chat::ChatFrame>>,
@@ -392,8 +362,6 @@ impl AppShell {
         } else {
             ThreadBody::Chat
         };
-        // A chat comes in over what the page shows once it appears; until
-        // then it readies itself unseen beneath, and the page holds still.
         let chat = column.chat(cx);
         let chat_frame = column.page().read(cx).frame();
         let holding = column
@@ -623,7 +591,6 @@ impl AppShell {
         let sidebar = self.sidebar.clone();
         use crate::widgets::button::{Button, ButtonVariants as _};
         let done = div()
-            // A control press must not arm the ancestor window drag region.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 Button::new("arrange-done")
@@ -695,8 +662,6 @@ impl AppShell {
                 true,
             )
             .debug_selector(|| "compact-new-thread".into());
-            // The press must reach the chooser, and not arm the ancestor
-            // window drag region.
             div()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(self.sidebar.read(cx).new_thread_chooser(trigger, true, cx))
@@ -709,7 +674,6 @@ impl AppShell {
                 }))
                 .into_any_element()
         };
-        // No thread starts on a machine that lets this device only view it.
         let starts = self
             .links
             .iter()
@@ -893,8 +857,6 @@ impl AppShell {
         let subtitle = if !store.scope().is_full() {
             Some(store.machine_label())
         } else if self.links.len() > 1 {
-            // Over several hosts it names the thread's host instead, and the
-            // link's state only while the link is not up.
             let state = store.connection_state();
             let down = !matches!(
                 state,
@@ -1323,21 +1285,16 @@ impl AppShell {
         cx.notify();
     }
 
-    // gpui-base has no edge recognizer; observe GPUI's original pan contact so
-    // ordinary taps still reach the Back control. UIKit supplies this on iOS.
     pub(super) fn swipe_back_stack(
         &self,
         stack: impl IntoElement,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let shell = cx.entity().downgrade();
-        // Edge capture must run before ScrollBounce can consume the release packet.
         div().relative().size_full().children([
             canvas(
                 |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
                 move |bounds, hitbox, window, _| {
-                    // Claiming TouchDrag would swallow edge taps. GPUI keeps
-                    // a pan's original contact in ScrollEvent.position.
                     window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, window, cx| {
                         if !phase.capture() {
                             return;
@@ -1439,11 +1396,6 @@ impl AppShell {
             self.release_leaving(cx);
         }
         let width = window.viewport_size().width;
-        // gpui-base exposes NavPage::progress read-only and mounts the
-        // previous entry only after pop. Bind interactive progress here, at the
-        // navigation owner, until base supplies that API. Retain the same views;
-        // compact ChatView excludes the terminal, so Thread and Panel never
-        // mount the composer or terminal twice.
         if self.page_back.is_none() {
             crate::edge_back::settle("page-edge-back", 0., true, window, cx);
         }
@@ -1474,9 +1426,6 @@ impl AppShell {
                 Some((previous, current, progress))
             }
         });
-        // 200ms lateral push/pop. GPUI has no paint transform, so each page is
-        // offset by its own insets; setting `left` and `right` in opposite
-        // directions slides it without resizing it.
         let stack = if let Some((previous, current, progress)) = interactive {
             let offset = crate::edge_back::BackProgress::offset(progress, width);
             let underneath = (offset - width) * 0.25;

@@ -25,11 +25,8 @@ use crate::{
     },
 };
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Where an editor is open. Its unsent text stays with the pull request until it is sent or
-/// cancelled, across tab switches and closing the panel.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Slot {
     Composer,
@@ -74,8 +71,6 @@ pub(super) enum Sheet {
 pub(super) struct Writes {
     pub(super) editors: HashMap<Slot, Editor>,
     pub(super) busy: HashSet<String>,
-    /// Reactions shown before the host's next read: the account's own state by subject and
-    /// content.
     pub(super) reactions: HashMap<(String, PullRequestReactionContent), bool>,
     pub(super) waiting: bool,
     pub(super) sheet: Option<Sheet>,
@@ -309,11 +304,9 @@ fn toast(
             ),
         },
     };
-    // Only a success goes by itself; a refusal or a doubt stays until it is read.
     Some(note.autohide(*result == PullRequestActionResult::Applied))
 }
 
-/// A command that never reached an answer may still have reached GitHub.
 pub(super) fn answer_of(
     result: Result<CommandResponse, ProtocolError>,
 ) -> Result<PullRequestActionResult, ProtocolError> {
@@ -435,7 +428,6 @@ impl PullRequestView {
         })
     }
 
-    /// After an answer: what GitHub may have changed is read again, and the answer is told.
     pub(super) fn written(
         &mut self,
         current: &(String, tcode_core::pull_request::PullRequestKey),
@@ -799,18 +791,15 @@ impl PullRequestView {
         let blank = text.trim().is_empty();
         let submitting = editor.submitting;
         let waiting = this.writes().is_some_and(|writes| writes.waiting);
-        let conflict = editor.base.as_ref().is_some_and(|base| {
-            // GitHub keeps no version of a comment, so a change is only seen by reading again.
-            match slot {
-                Slot::Edit(id) => this
-                    .comment_body(id)
-                    .is_some_and(|current| current != *base),
-                Slot::Description => this
-                    .page()
-                    .and_then(|page| page.conversation.data.as_ref())
-                    .is_some_and(|conversation| conversation.description.body != *base),
-                _ => false,
-            }
+        let conflict = editor.base.as_ref().is_some_and(|base| match slot {
+            Slot::Edit(id) => this
+                .comment_body(id)
+                .is_some_and(|current| current != *base),
+            Slot::Description => this
+                .page()
+                .and_then(|page| page.conversation.data.as_ref())
+                .is_some_and(|conversation| conversation.description.body != *base),
+            _ => false,
         });
         let input = editor.input.clone();
         let notice = editor.notice.clone();
@@ -826,7 +815,6 @@ impl PullRequestView {
                 .text_token(&cx.theme().tokens.typography.xs)
                 .font_family(cx.theme().font_family.clone())
                 .on_action(move |_: &gpui_base::actions::Cancel, _, cx| {
-                    // Escape cancels only an editor with nothing new in it.
                     if cancellable && !changed {
                         escape_view.update(cx, |view, cx| view.close_editor(&escape_slot, cx));
                     }
@@ -955,7 +943,6 @@ impl PullRequestView {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         open_editor(this, window, cx);
                         this.open_sheet(Some(Sheet::Editor(open_slot.clone())), cx);
-                        // The sheet takes the focus as it opens; the editor takes it back after.
                         let slot = open_slot.clone();
                         cx.defer_in(window, move |this, window, cx| {
                             if let Some(input) = this

@@ -1,26 +1,3 @@
-//! The rail's cards stacked in the rail's height, which they share and
-//! never leave.
-//!
-//! Each card is its header and its body. When the bodies fit, every
-//! card is as tall as its content; when they do not, the bodies share the
-//! rail alike rather than by how much each holds: one that holds less than
-//! the others are given keeps all of it, and those that hold more are each
-//! given the same height, down to a few rows, and scroll inside it, while a
-//! body that cannot ([`StackCard::rigid`]) keeps its whole content, and a
-//! body of rows that never scrolls ([`StackCard::fit`]) gives up rows down
-//! to its first, shows those that fit and counts the rest; when not even
-//! that fits, a part that scales gives up its height ([`Scale`]), and then
-//! the headers keep their height and the bodies share what is left in
-//! proportion to those heights. A card coming or going takes its share as
-//! it moves, so the others give way to it as it goes rather than at the end.
-//!
-//! Taffy cannot lay this out: a flex item's minimum height never gives way
-//! when the minimums overflow the column, and a fold (`motion::Reveal`)
-//! keeps its height while it moves rather than sharing in the shrink. So
-//! the stack measures each header and body as the fold measures its
-//! content, works the heights out itself, lays each part out at its height
-//! and folds cards in and out itself.
-
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -39,16 +16,9 @@ pub(super) struct StackCard {
     pub(super) rigid: bool,
     pub(super) fit: Option<Fit>,
     pub(super) presence: f32,
-    /// A part of the body that scales down before the bodies are cut below
-    /// their least.
     pub(super) scale: Option<Scale>,
 }
 
-/// A part of a card's body that gives up height by scaling rather than
-/// scrolling (a picture), from `full` down to `min`, once the rail cannot
-/// hold every body at its least with the part at `full`. The stack sets
-/// the height it is to take in `height`, which the body draws it at from
-/// the next frame on.
 pub(super) struct Scale {
     pub(super) full: f32,
     pub(super) min: f32,
@@ -61,12 +31,7 @@ impl Scale {
     }
 }
 
-/// A body of rows that never scrolls: given less height than all its rows
-/// take, it shows as many as fit above a count of the rest. The body notes
-/// in `fitted` the height it lays each row and the count out at, and shows
-/// as many rows as the stack sets there from the next frame on.
 pub(super) struct Fit {
-    /// The body's rows in order, each by the key its height is noted under.
     pub(super) rows: Vec<SharedString>,
     pub(super) edge: f32,
     pub(super) fitted: Rc<RefCell<Fitted>>,
@@ -76,17 +41,12 @@ pub(super) struct Fit {
 pub(super) struct Fitted {
     pub(super) rows: HashMap<SharedString, f32>,
     pub(super) more: Option<f32>,
-    /// How many rows it shows: all of them until the stack says.
     pub(super) shown: Option<usize>,
 }
 
 impl Fit {
     const SLACK: f32 = 0.5;
 
-    /// How tall each row is: as it was laid out, and one not laid out yet
-    /// as the shortest that was, so that it is shown, and so measured,
-    /// rather than left out for a height it may not have. `None` until a
-    /// row has been laid out.
     fn heights(&self, fitted: &Fitted) -> Option<Vec<f32>> {
         let laid_out = |key| fitted.rows.get(key).copied().filter(|row| *row > 0.);
         let shortest = self.rows.iter().filter_map(laid_out).reduce(f32::min)?;
@@ -98,9 +58,6 @@ impl Fit {
         )
     }
 
-    /// What the body asks of the rail, laid out `laid_out` tall: every row,
-    /// and at least its first and the count of the rest. Until it has laid
-    /// a row out it asks for what it laid out, which is every row.
     fn demand(&self, fitted: &Fitted, laid_out: f32) -> Demand {
         let Some(heights) = self.heights(fitted) else {
             return Demand {

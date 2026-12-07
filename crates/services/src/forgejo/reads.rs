@@ -30,8 +30,6 @@ pub(super) fn capabilities(server: Server) -> PullRequestCapabilities {
         request_changes: true,
         draft: false,
         reopen: true,
-        // A merge can be scheduled for when checks pass, but nothing reads whether one is, so it
-        // could never be shown or cancelled.
         auto_merge: false,
         update_branch: true,
         update_merge: true,
@@ -204,7 +202,6 @@ pub(super) fn actor(raw: &Value) -> Option<PullRequestActor> {
     })
 }
 
-/// When the text changed after it was written; the servers stamp `updated_at` on every save.
 pub(super) fn edited_at(raw: &Value) -> Option<String> {
     let updated = text(raw, "updated_at")?;
     (Some(&updated) != raw["created_at"].as_str().map(str::to_owned).as_ref()
@@ -259,8 +256,6 @@ pub(super) fn review_state(raw: &Value) -> Option<PullRequestReviewState> {
     }
 }
 
-/// A review's own body, under an id of its own: a review is not a comment that takes edits or
-/// reactions here. A bodiless comment review only wraps line comments, which threads carry.
 pub(super) fn review_comment(raw: &Value) -> Option<PullRequestComment> {
     let state = review_state(raw)?;
     let body = text(raw, "body").unwrap_or_default();
@@ -440,8 +435,6 @@ pub(super) fn remark(raw: &Value, path: Option<&str>) -> Option<PullRequestRemar
     })
 }
 
-/// A review is news when it says something or gives a verdict; a bodiless comment review only
-/// wraps line comments, read on their own.
 pub(super) fn review_remark(raw: &Value) -> Option<PullRequestRemark> {
     let state = review_state(raw)?;
     let body = text(raw, "body").unwrap_or_default();
@@ -471,15 +464,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A `warning` status fails the head's checks (#643: Forgejo and Gitea finish a status as
-    /// `warning`, which Gitea's own combined state counts as a failure), and `mergeable: false`
-    /// is unknown, never a conflict: the servers also answer it for a conflict check still
-    /// running or failed and for a draft (#729, where it woke a watch for a false conflict).
-    ///
-    /// Shapes: `CombinedStatus` and `CommitStatus` in modules/structs/status.go and the states
-    /// in modules/structs/commit_status.go (Forgejo v17.0; Gitea v28 has the same fields);
-    /// `PullRequest.mergeable` in modules/structs/pull.go and `PullRequest.Mergeable` in
-    /// models/issues/pull.go (Forgejo v17.0). Content is invented.
     #[test]
     fn a_warning_status_fails_and_mergeable_false_is_not_a_conflict() {
         let status = |id: u64, context: &str, state: &str, target_url: &str| {

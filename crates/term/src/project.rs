@@ -1,9 +1,3 @@
-//! Project a host [`TermSnapshot`] into the replicated wire types.
-//!
-//! This is the only place rio's grid representation is translated, so the
-//! runtime's live projection and the chat command panel's local rendering
-//! stay one implementation.
-
 use std::collections::HashMap;
 
 use rio_vt::{
@@ -103,8 +97,6 @@ impl Projector {
         if let Some(index) = self.index.get(&style) {
             return *index;
         }
-        // rio's own style table is u16-indexed, so this cannot realistically
-        // overflow; a saturating fallback would silently mis-style instead.
         let index = u16::try_from(self.styles.len()).unwrap_or(u16::MAX);
         self.styles.push(style);
         self.index.insert(style, index);
@@ -112,7 +104,6 @@ impl Projector {
     }
 }
 
-/// The cursor position within the host's visible screen.
 pub fn cursor(snapshot: &TermSnapshot) -> Option<TerminalCursor> {
     let (row, col) = snapshot.cursor?;
     Some(TerminalCursor {
@@ -200,7 +191,6 @@ fn cell_text(square: &Square, zero_width: &HashMap<u16, Vec<char>>) -> String {
         .and_then(|id| zero_width.get(&id))
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    // A blank cell carries no text; the renderer paints its background only.
     if extras.is_empty() && matches!(base, '\0' | ' ') {
         return String::new();
     }
@@ -231,8 +221,6 @@ mod tests {
     use rio_vt::{ansi::KeyboardModes, crosswords::Mode, crosswords::style::StyleFlags};
     use tcode_protocol::terminal::{CellFlags, KeyboardModes as WireKeyboard, TerminalMode};
 
-    /// The wire carries rio's raw bits, so the two definitions must not drift.
-    /// Every flag a client acts on is listed by name here, not derived.
     #[test]
     fn projected_mode_keyboard_and_style_bits_match_the_wire() {
         for (rio, wire) in [

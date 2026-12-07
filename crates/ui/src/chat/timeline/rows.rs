@@ -14,7 +14,6 @@ use crate::chat::model::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TimelineRow {
     pub(crate) turn: usize,
-    /// The entries the row renders, in timeline order across rows.
     pub(crate) entry_range: Range<usize>,
     pub(crate) entry_count: usize,
     pub(crate) part: RowPart,
@@ -23,9 +22,6 @@ pub(crate) struct TimelineRow {
     pub(crate) live_activity: bool,
     pub(crate) last_assistant: bool,
     pub(crate) identity: u64,
-    /// Identity of the newest entry alone. A history page can only add
-    /// entries before a partially loaded turn, so this survives completion
-    /// while `identity` does not.
     pub(crate) tail_identity: u64,
     pub(crate) content: u64,
 }
@@ -94,8 +90,6 @@ impl TurnIndexMeta {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TimelineContinuity {
-    /// The same session with its whole history loaded: turns only grow at
-    /// the end or change in place.
     Complete,
     PartialFirstTurn,
     NewSession,
@@ -103,12 +97,6 @@ pub(crate) enum TimelineContinuity {
 
 #[derive(Debug, Default)]
 pub(crate) struct TurnIndexCache {
-    /// Each entry indexed, by identity, with its turn. Weak: a strong
-    /// reference would make the fold's `Arc::make_mut` on a streaming entry
-    /// copy the whole message or output on every delta instead of writing it
-    /// in place. A weak one keeps the allocation, so its address is never
-    /// reused while it is held here, and an entry changed in place moves to
-    /// a new one.
     entries: Vec<(Weak<TimelineEntry>, usize)>,
     turns: Vec<TurnIndexMeta>,
     expanded: HashSet<String>,
@@ -169,7 +157,6 @@ impl TurnIndexCache {
         } else {
             index_rows_from(turns, entries, expanded, reindex_from)
         };
-        // Rows of the turns before `reindex_from` are kept as they are.
         let kept = rows_of_turn(items, reindex_from).start;
         if reindex_from > 0 {
             disambiguate_identities(&mut suffix, &items[..kept]);
@@ -211,14 +198,6 @@ pub(crate) fn index_rows(
     rows
 }
 
-/// Providers can reuse an item id in a later turn (restarted sessions,
-/// replayed tool calls); give every row a distinct identity so `list_sync_with`
-/// aligns rows incrementally instead of resetting the list to its tail.
-///
-/// Full reindexes walk newest-to-oldest so prepending an earlier page with a
-/// duplicate id keeps the already-rendered newer rows' identities unchanged.
-/// Incremental tail syncs keep `preserved` untouched and only disambiguate the
-/// newly indexed suffix against it.
 fn disambiguate_identities(rows: &mut [TimelineRow], preserved: &[TimelineRow]) {
     let mut used = HashSet::with_capacity(preserved.len() + rows.len());
     for row in preserved {
@@ -342,15 +321,11 @@ fn index_rows_from(
                     entry.ts.hash(&mut content);
                     entry.background.hash(&mut content);
                     hash_entry_shape(&entry.content, &mut content);
-                    // A disclosure row (orchestrate context / callback) grows a tall
-                    // scroll card when expanded, so its toggle state must change the
-                    // row fingerprint or the list keeps the collapsed measurement.
                     for key in disclosure_keys(&entry.content, &entry.id) {
                         expanded.contains(&key).hash(&mut content);
                     }
                 }
                 if shape_range.is_empty() {
-                    // An empty turn's only row has no entry to be known by.
                     ("empty-turn", index).hash(&mut identity);
                 }
                 (first_in_turn, last_in_turn, live, final_assistant).hash(&mut content);
@@ -444,8 +419,6 @@ fn segment_parts(
     parts
 }
 
-/// Hash only data that can alter a turn's layout. Text lengths make streaming
-/// updates O(number of entries) without repeatedly hashing growing markdown.
 fn hash_entry_shape(content: &EntryContent, hash: &mut DefaultHasher) {
     if let EntryContent::Item(item) = content {
         std::mem::discriminant(item).hash(hash);
@@ -600,21 +573,12 @@ fn hash_entry_shape(content: &EntryContent, hash: &mut DefaultHasher) {
     }
 }
 
-/// Mutation to apply to the persistent [`ListState`] after a timeline sync.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ListSync {
     None,
     Reset {
         count: usize,
     },
-    /// Rows inserted, removed or replaced in place. `splices` are ranges of
-    /// the old rows and the number of new rows standing in for each,
-    /// ascending, so they apply back to front; `remeasure` indexes the new
-    /// rows.
-    /// `carried` are the spliced old ranges whose content continues, in
-    /// order, in the rows standing in for them: an expanded Work Log's live
-    /// window folding activities out into rows of their own. A reader resting
-    /// in one keeps its pixel offset into the new rows.
     Incremental {
         splices: Vec<(Range<usize>, usize)>,
         remeasure: Vec<usize>,
@@ -622,19 +586,6 @@ pub(crate) enum ListSync {
     },
 }
 
-/// Align the old rows with the new ones by identity, in order.
-///
-/// Rows keep their measured height wherever their identity survives in
-/// order; a row whose content changed is remeasured in place. Rows that
-/// appear are spliced in where they stand and rows that vanish are spliced
-/// out, which is how the list keeps the reader's anchor across a steer
-/// landing mid-turn, a page arriving above or the pages read above the tail
-/// being dropped. A row that survives out of order with the rows around it
-/// moved: it leaves where it stood and arrives where it stands, as a page
-/// that brings the start of an item a later turn reported on moves the
-/// item's row back to that start. The list resets only for another session,
-/// for rows it cannot tell apart, and when none of its rows survives and not
-/// all of them can be replaced.
 fn list_sync_with<'a>(
     old: &[TimelineRow],
     new_len: usize,
@@ -752,8 +703,6 @@ fn list_sync_with<'a>(
                 splices.push((i..i, j - inserted));
             }
         } else {
-            // Rows that survive in order pair up one to one; the splices
-            // cannot state anything else.
             return ListSync::Reset { count: new_len };
         }
     }
@@ -768,16 +717,10 @@ fn list_sync_with<'a>(
     }
 }
 
-/// The identities of the `survivors` (each old row's identity and new index,
-/// in old order) that moved: the longest run of them whose new indexes
-/// ascend keeps its place, and every other one left it.
 fn moved_rows(survivors: &[(u64, usize)]) -> HashSet<u64> {
     if survivors.is_sorted_by_key(|&(_, at)| at) {
         return HashSet::new();
     }
-    // `tails[n]` ends the ascending run of length `n + 1` found so far whose
-    // last new index is least; `previous` links each survivor to the one
-    // before it in its run.
     let mut tails: Vec<usize> = Vec::new();
     let mut previous = vec![None; survivors.len()];
     for (index, &(_, at)) in survivors.iter().enumerate() {

@@ -5,9 +5,6 @@ use tcode_client::host::{
 use tcode_client::pairing::PairedHost;
 use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
 
-/// A browser tab served by a machine's browser listener. It is signed in
-/// with that machine's password before the shell starts (`auth.mjs`), so
-/// the one record in `tcode.hosts` is the machine that served the page.
 #[derive(Default)]
 pub struct WebHost {
     dropped_files: Option<async_channel::Receiver<DroppedFiles>>,
@@ -36,11 +33,6 @@ fn storage() -> Option<web_sys::Storage> {
 const HOSTS_KEY: &str = "tcode.hosts";
 const PREFERENCES_KEY: &str = "tcode.preferences";
 
-/// `tcode.hosts` as the login page writes it: one record per machine with
-/// the bearer token the browser presents in hello and the origin that
-/// issued it, which the login page checks before skipping the form. The
-/// shared [`PairedHost`] carries neither, so the raw records are kept here
-/// and merged back on every save. Nothing stored is no machines.
 fn raw_hosts() -> Result<Vec<serde_json::Value>, FileFailure> {
     match read_item(HOSTS_KEY)? {
         Some(json) => {
@@ -84,7 +76,6 @@ fn write_item(key: &str, json: &str) -> Result<(), FileFailure> {
         .map_err(|error| FileFailure::new(key, js_error(error)))
 }
 
-/// The token the browser holds for `host_id`, if it logged in there.
 pub(crate) fn token_for(host_id: &str) -> Option<String> {
     raw_hosts()
         .ok()?
@@ -112,8 +103,6 @@ fn browser_family(user_agent: &str) -> &'static str {
     }
 }
 
-/// The operating system named by the user agent. Android must be checked
-/// before Linux, and iPadOS Safari reports itself as a Mac.
 fn browser_platform(user_agent: &str) -> Option<&'static str> {
     if user_agent.contains("iPhone") || user_agent.contains("iPad") {
         Some("iOS")
@@ -259,8 +248,6 @@ impl ClientHost for WebHost {
     }
 }
 
-/// A browser hands files only to a file input a user gesture opened; the
-/// input's `cancel` event ends a dismissed picker.
 async fn pick_browser_files() -> Result<Vec<PickedFile>, JsValue> {
     let document = window()
         .document()
@@ -296,8 +283,6 @@ async fn pick_browser_files() -> Result<Vec<PickedFile>, JsValue> {
     Ok(picked)
 }
 
-/// A browser has no filesystem: the only way to give the user a file is a Blob
-/// behind a synthetic download link, revoked as soon as the click is dispatched.
 fn download(name: &str, mime: &str, bytes: &[u8]) -> Result<(), JsValue> {
     let parts = js_sys::Array::new();
     parts.push(&js_sys::Uint8Array::from(bytes).into());

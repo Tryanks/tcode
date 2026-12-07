@@ -17,15 +17,6 @@ pub(crate) enum ScrollTarget {
 
 const REACH: f32 = 2.;
 
-/// An animated scroll of one list, kept by the list's owner.
-///
-/// The owner starts it with [`ListScroll::scroll_to`] and moves it with
-/// [`ListScroll::step`] each time it renders, before the list lays out.
-/// Anything else that moves the list between two steps — the reader's
-/// wheel, pan or scrollbar, which gpui-base's bounce and scrollbar apply
-/// without the list's scroll handler hearing of it — stops it where it was
-/// taken; [`ListScroll::cancel`] stops it too. Reduced motion, or a list not
-/// yet laid out, goes to the target at once.
 #[derive(Clone, Default)]
 pub(crate) struct ListScroll(Rc<RefCell<Option<Run>>>);
 

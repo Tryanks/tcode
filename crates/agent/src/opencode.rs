@@ -1,7 +1,3 @@
-//! Native OpenCode provider for OpenCode 2.x: one private `opencode serve
-//! --stdio` per Tcode session, the server's `/api` routes, and its
-//! `/api/event` SSE stream.
-
 use crate::JsonValueExt as _;
 use crate::{ForkPoint, LaterHistory, RewindFailure, RewindFailureReason, RewindFile, RewindFiles};
 use std::collections::{HashMap, HashSet};
@@ -28,9 +24,6 @@ use crate::{
     ToolFamily, ToolOutput, UserInputDelivery, UserInputOption, UserInputQuestion, WebLink,
 };
 
-/// The directory OpenCode launched with `launch_env` keeps its sessions,
-/// database and sign-ins in: `opencode` under `XDG_DATA_HOME`, else under
-/// `~/.local/share`, on every platform.
 pub fn data_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
     launch_env
         .child_path(ProviderKind::OpenCode, "XDG_DATA_HOME")
@@ -46,8 +39,6 @@ const PERMISSION_MODE: &str = "permission_mode";
 const EFFORT: &str = crate::EFFORT_OPTION_ID;
 const AGENT: &str = "agent";
 const INSTRUCTIONS_KEY: &str = "tcode";
-/// How long a model listing, which no one can stop, may take: a first start
-/// migrates OpenCode's database before the server listens.
 const LISTING_TIMEOUT: Duration = Duration::from_secs(60);
 const SHELL_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -252,8 +243,6 @@ fn open_session(http: &Http, opts: &SessionOptions) -> Result<SessionSetup, Agen
         (Some(session_id), Some(point)) => {
             let body = match point {
                 ForkPoint::Before { checkpoint_id } => json!({ "before": checkpoint_id }),
-                // A staged revert only hides what it removes: a whole fork
-                // would copy those messages back.
                 _ => {
                     let source = http.get(&format!("/api/session/{session_id}"))?;
                     match source["data"]["revert"]["messageID"].as_str() {
@@ -281,8 +270,6 @@ fn open_session(http: &Http, opts: &SessionOptions) -> Result<SessionSetup, Agen
         .as_str()
         .ok_or_else(|| AgentError::Protocol("OpenCode session response omitted id".into()))?
         .to_owned();
-    // Routes such as a shell's output resolve against the location the session
-    // was created in, which OpenCode canonicalizes.
     let http = match session
         .pointer("/location/directory")
         .and_then(Value::as_str)
@@ -332,8 +319,6 @@ fn open_session(http: &Http, opts: &SessionOptions) -> Result<SessionSetup, Agen
         format!("/api/experimental/session/{session_id}/instructions/entries/{INSTRUCTIONS_KEY}");
     match &opts.instructions {
         Some(instructions) => http.put(&entry, &json!({ "value": instructions }))?,
-        // Removing an absent entry is a no-op; a stale one must not outlive
-        // the setting that put it there.
         None => http.delete(&entry)?,
     };
     Ok(SessionSetup {
@@ -472,12 +457,6 @@ fn discover_commands(http: &Http) -> Result<Vec<ProviderCommand>, AgentError> {
     Ok(commands)
 }
 
-/// OpenCode loads its plugins after the server answers, and until they are
-/// loaded `/api/model` lists whatever has registered so far: nothing, then a
-/// partial list (2.4.4). A one-shot read waits for the plugin list to fill,
-/// as OpenCode's own do (`packages/cli/src/acp/catalog.ts`); `plugin.updated`
-/// announces each load, so the wait is on the event stream, subscribed to
-/// before the first read.
 fn wait_for_plugins(http: &Http, events: &Receiver<Transport>) -> Result<(), AgentError> {
     loop {
         let plugins = http.get("/api/plugin")?;
@@ -521,7 +500,6 @@ fn map_models(models: &Value, default: &Value) -> Vec<ModelSpec> {
         .filter(|model| {
             model["enabled"] != false
                 && model["status"] != "deprecated"
-                // Image and decision models cannot run a session.
                 && model["type"].as_str().is_none_or(|kind| kind == "chat")
         })
         .filter_map(|model| {
@@ -602,14 +580,11 @@ struct OpenCodeActor {
     mapper: Mapper,
     model: Option<ModelRef>,
     variant: Option<String>,
-    /// The variant the session runs, as OpenCode last reported it: its
-    /// model's, which has none until one is chosen (2.2.7).
     reported_variant: Option<String>,
     agent: Option<String>,
     agents: Vec<AgentInfo>,
     commands: Vec<ProviderCommand>,
     auto_approve: bool,
-    /// Pending permission request id → the session that asked.
     permissions: HashMap<String, String>,
     forms: HashMap<String, PendingForm>,
     steers: HashMap<String, String>,
@@ -745,7 +720,6 @@ impl SessionActor for OpenCodeActor {
                     .emit(AgentEvent::SettingsApplied { applied })
                     .await;
             }
-            // The session follows once OpenCode reports `session.moved`.
             SessionCommand::MoveTo { cwd } => {
                 self.http
                     .post_empty(&self.session_path("move"), &move_body(&cwd))
@@ -875,8 +849,6 @@ impl OpenCodeActor {
         Ok(())
     }
 
-    /// `/name arguments` for a listed OpenCode command, which 2.x runs through
-    /// its command route rather than as prompt text.
     fn command_invocation(&self, text: &str) -> Option<(String, String)> {
         let rest = text.strip_prefix('/')?;
         let (name, arguments) = rest
@@ -890,8 +862,6 @@ impl OpenCodeActor {
             .then(|| (name.to_owned(), arguments.to_owned()))
     }
 
-    /// A leading `$id` mention of a listed skill attaches that skill, as
-    /// OpenCode's own composer does for a skill mention.
     fn attach_skill(&self, body: &mut Value) {
         let Some(rest) = body["text"]
             .as_str()
@@ -912,10 +882,6 @@ impl OpenCodeActor {
         }
     }
 
-    /// The session's model is `POST /session/{id}/model`, the route that also
-    /// sets its variant before a turn (2.2.5); the variant and agent are the
-    /// live options they always were. A session cannot be put back on the
-    /// server's default model.
     async fn apply_settings(
         &mut self,
         model: Option<&str>,
@@ -994,8 +960,6 @@ impl OpenCodeActor {
             id: PERMISSION_MODE.into(),
             value: json!(if self.auto_approve { "auto" } else { "normal" }),
         }];
-        // OpenCode names no variant for a model run at its own settings, and
-        // reports no effort for those.
         selections.push(OptionSelection {
             id: EFFORT.into(),
             value: self
@@ -1050,8 +1014,6 @@ impl OpenCodeActor {
     ) -> Result<(), String> {
         let (reply, message) = match &decision {
             ApprovalDecision::Option(id) => (id.as_str(), None),
-            // A rejection with a message is OpenCode's correction: the model
-            // continues from the user's words instead of stopping.
             ApprovalDecision::Feedback(text) => ("reject", Some(text.as_str())),
             ApprovalDecision::Cancel => ("reject", None),
         };
@@ -1136,11 +1098,6 @@ impl OpenCodeActor {
         Ok(())
     }
 
-    /// OpenCode reverts the conversation to a user message, restoring the
-    /// files its steps changed when asked; it has no files-only restore. The
-    /// revert stays staged, as OpenCode's own /undo leaves it: hidden and
-    /// undoable (`DELETE …/revert`) until the next prompt or compaction
-    /// commits it, which OpenCode does itself.
     async fn rewind(
         &mut self,
         checkpoint_id: &str,
@@ -1153,8 +1110,6 @@ impl OpenCodeActor {
                     .to_owned(),
             ));
         }
-        // A staging refuses a busy session; OpenCode's /undo interrupts the
-        // running turn and waits for it to end first.
         self.finish_running_turn().await?;
         let message = self
             .http
@@ -1282,14 +1237,10 @@ impl OpenCodeActor {
                         .await;
                 }
             }
-            // Plugins register commands, skills and agents after the server
-            // is ready; these announce each change.
             "command.updated" | "skill.updated" => self.refresh_commands().await,
             "model.updated" => self.refresh_models().await,
             "mcp.status.changed" => self.refresh_mcp_servers().await,
             "agent.updated" => self.refresh_agents().await,
-            // Moved by `MoveTo` or by the model's own `session_move`: requests
-            // follow the session, and so does what OpenCode scopes to a location.
             "session.moved" if data["sessionID"] == self.mapper.root.as_str() => {
                 if let Some(to) = data.pointer("/location/directory").and_then(Value::as_str) {
                     let moved = self.http.at(Path::new(to));
@@ -1317,7 +1268,6 @@ impl OpenCodeActor {
                     self.emit_options().await;
                 }
             }
-            // What a switch recorded for the session's next steps (2.2.7).
             "session.model.selected" if data["sessionID"] == self.mapper.root.as_str() => {
                 if let Some(model) = ModelRef::from_wire(&data["model"]) {
                     self.reported_variant.clone_from(&model.variant);
@@ -1417,7 +1367,6 @@ impl OpenCodeActor {
                 }
             }
             Action::FetchDiff => {
-                // A step ends only inside an execution, which names a turn.
                 let Some(turn_id) = self.mapper.turn_id() else {
                     return;
                 };
@@ -1456,8 +1405,6 @@ impl OpenCodeActor {
         }
     }
 
-    /// The model list changed: plugins register models after the server is
-    /// ready, and a provider signed in to or out of changes them later.
     async fn refresh_models(&mut self) {
         match self.http.get("/api/model") {
             Ok(models) => {
@@ -1608,8 +1555,6 @@ fn move_body(directory: &Path) -> Value {
     json!({ "directory": directory.to_string_lossy(), "delivery": "queue" })
 }
 
-/// OpenCode reports a created session's location canonicalized and a moved
-/// one's as the move named it.
 fn same_directory(a: &Path, b: &Path) -> bool {
     a == b
         || matches!(
@@ -1618,9 +1563,6 @@ fn same_directory(a: &Path, b: &Path) -> bool {
         )
 }
 
-/// A prompt's body: the text, and each attachment OpenCode takes as a file
-/// part with a `data:` URI (an image, a PDF, a text file); any other is a path
-/// in the text.
 fn prompt_body(text: String, attachments: &[Attachment], delivery: &str) -> Value {
     let (text, files) = crate::fold_attachments(&text, attachments, |attachment| {
         matches!(
@@ -1653,7 +1595,6 @@ fn prompt_body(text: String, attachments: &[Attachment], delivery: &str) -> Valu
     body
 }
 
-/// What a refused request means for a rewind, with OpenCode's words.
 fn rewind_failure(error: AgentError) -> RewindFailure {
     let detail = error.to_string();
     let status = detail
@@ -1774,8 +1715,6 @@ fn form_answer(fields: &[(String, String)], answers: &Map<String, Value>) -> Map
         .collect()
 }
 
-/// Reads a shell's output as it grows, and says when it has stopped reading:
-/// a command in the background settles only after all it wrote.
 fn poll_shell_output(
     http: &Http,
     shell_id: &str,
@@ -1785,7 +1724,6 @@ fn poll_shell_output(
 ) {
     let mut cursor = 0;
     while !poll.stop.load(Ordering::Relaxed) {
-        // Read before asking: once the shell has exited, its output is whole.
         let exited = poll.exited.load(Ordering::Relaxed);
         let Ok(page) = http.get(&format!("/api/shell/{shell_id}/output?cursor={cursor}")) else {
             break;
@@ -1838,10 +1776,7 @@ enum Action {
     FetchDiff,
 }
 
-/// A piece of the work OpenCode goes on with in the background.
 struct BackgroundWork {
-    /// OpenCode's own id for it: the shell's, or the subagent's child
-    /// session.
     id: String,
     item_id: String,
     name: String,
@@ -1865,7 +1800,6 @@ struct ToolCall {
     shell_id: Option<String>,
     shell_directory: Option<String>,
     polling: bool,
-    /// How the shell ended, once OpenCode says it exited.
     shell_end: Option<ShellEnd>,
 }
 
@@ -1877,7 +1811,6 @@ struct ShellEnd {
 
 struct Mapper {
     root: String,
-    /// The session's MCP servers, whose tools OpenCode names `<server>_<tool>`.
     mcp_servers: Vec<String>,
     children: HashMap<String, Option<String>>,
     tools: HashMap<String, ToolCall>,
@@ -1886,8 +1819,6 @@ struct Mapper {
     context_window: Option<u64>,
     active_turn: Option<String>,
     undelivered: HashMap<String, bool>,
-    /// Inbox id → a message OpenCode wrote for the model itself, shown once
-    /// it is delivered.
     synthetic: HashMap<String, ThreadItem>,
     held_turn: Option<String>,
     last_turn: Option<String>,
@@ -2262,8 +2193,6 @@ impl Mapper {
                     return Ok(mapped);
                 };
                 let success = kind == "session.tool.success";
-                // The call returned and its work goes on: a subagent (every
-                // one, from 2.3.0) or a command moved to the background.
                 if success
                     && matches!(tool.name.as_str(), "subagent" | "shell")
                     && data.pointer("/metadata/status") == Some(&json!("running"))
@@ -2298,8 +2227,6 @@ impl Mapper {
                     self.tools.remove(&item_id);
                     return Ok(mapped);
                 }
-                // A shell the user stopped fails with `metadata.interrupted`
-                // (2.3.0's `shell.ts`).
                 let status = if success {
                     ItemStatus::Completed
                 } else if data.pointer("/error/type") == Some(&json!("aborted"))
@@ -2352,10 +2279,6 @@ impl Mapper {
         }]
     }
 
-    /// The calls OpenCode returned while their work goes on and has not
-    /// ended, by when they were made: one piece for each shell that has not
-    /// exited and each subagent that has not reported, however many calls
-    /// joined it.
     fn background(&self) -> Vec<BackgroundWork> {
         let mut calls: Vec<(&String, &ToolCall)> = self
             .tools
@@ -2395,8 +2318,6 @@ impl Mapper {
             .collect()
     }
 
-    /// What stops the piece `task_id` of the background work, or all of it:
-    /// what OpenCode's own app does for each.
     fn stop_background(&self, task_id: Option<&str>) -> Vec<Action> {
         self.background()
             .into_iter()
@@ -2426,9 +2347,6 @@ impl Mapper {
         mapped.events
     }
 
-    /// A command in the background ends when its shell has exited, whichever
-    /// of that and the call's return OpenCode reports first, and its output
-    /// has been read to the end.
     fn settle_background_shell(&mut self, item_id: &str, mapped: &mut Mapped) {
         let Some(tool) = self.tools.get(item_id) else {
             return;
@@ -2447,11 +2365,6 @@ impl Mapper {
         mapped.events.extend(item.map(AgentEvent::ItemCompleted));
     }
 
-    /// A subagent in the background ends with the report OpenCode writes its
-    /// parent, a synthetic message whose metadata names the child session and
-    /// how its job ended (`subagent-completion.ts`). A call naming a child
-    /// that is still running joins that run (`subagent.ts`), so the report
-    /// ends every call waiting on the child.
     fn subagent_reported(&mut self, payload: &Value) -> Vec<AgentEvent> {
         let metadata = &payload["metadata"];
         if metadata["source"] != "subagent" {
@@ -2495,7 +2408,6 @@ impl Mapper {
     ) -> Option<ThreadItem> {
         let tool = self.tools.get(item_id)?;
         if tool.name == "todowrite" {
-            // The todo list is the session's plan, not a timeline row.
             return None;
         }
         let metadata = result.map(|result| &result["metadata"]);
@@ -2570,10 +2482,6 @@ impl Mapper {
         })
     }
 
-    /// OpenCode names an MCP tool `<server>_<tool>`, which cannot be split
-    /// again (server names contain underscores); the session's servers are
-    /// known here, so the call is named `server/tool`, the spelling
-    /// [`crate::ToolName`] reads, and Tcode's own tools stay recognizable.
     fn tool_name(&self, wire: &str) -> String {
         self.mcp_servers
             .iter()
@@ -2686,15 +2594,10 @@ fn text_item(
     }
 }
 
-/// A tool call id is unique only within its assistant message.
 fn tool_item_id(message_id: &str, data: &Value) -> String {
     format!("{message_id}:{}", data["id"].as_str().unwrap_or_default())
 }
 
-/// A message OpenCode wrote for the model itself (a subagent's report, how a
-/// background command ended, a continuation it asks for), as it wrote it:
-/// the `payload` of a `synthetic` inbox item, or a `session.synthetic` event's
-/// data.
 fn synthetic_item(id: &str, payload: &Value, parent_item_id: Option<String>) -> ThreadItem {
     ThreadItem {
         id: id.to_owned(),
@@ -2706,8 +2609,6 @@ fn synthetic_item(id: &str, payload: &Value, parent_item_id: Option<String>) -> 
     }
 }
 
-/// The subagent's reply inside the `<subagent …>` envelope OpenCode hands the
-/// parent model.
 fn subagent_output(text: &str) -> String {
     text.strip_prefix("<subagent ")
         .and_then(|rest| rest.split_once('\n'))
@@ -2716,8 +2617,6 @@ fn subagent_output(text: &str) -> String {
         .to_owned()
 }
 
-/// `metadata.files` of edit, write and patch results and edit permission
-/// requests: OpenCode's per-file diffs.
 fn file_diffs(files: &Value) -> Vec<FileChange> {
     files
         .as_array()
@@ -2737,10 +2636,6 @@ fn file_diffs(files: &Value) -> Vec<FileChange> {
         .collect()
 }
 
-/// What OpenCode's own tool `name` is, from its input and, once it
-/// succeeded, the text it gave the model. Returns the family and the output
-/// the call shows: the text, or what is left of it once the family's fields
-/// are read out. Formats are v2.2.7's (`packages/core/src/tool/plugin/`).
 fn tool_family(
     name: &str,
     input: &Value,
@@ -2801,8 +2696,6 @@ fn tool_family(
             }),
             output,
         ),
-        // `question.ts`: the questions as asked, and `metadata.answers`, the
-        // labels or words each got, in the questions' order.
         "question" => {
             let Some(asked) = input.array_at("questions") else {
                 return (None, output);
@@ -2904,9 +2797,6 @@ fn hit(path: impl AsRef<Path>) -> SearchHit {
     }
 }
 
-/// The matches in grep's text: a file's `<path>:` line, then its
-/// `  Line N: text` lines; the count before and the truncation note after
-/// are not matches.
 fn grep_matches(text: &str) -> Vec<SearchHit> {
     let mut file = None;
     let mut hits = Vec::new();
@@ -2930,13 +2820,6 @@ fn grep_matches(text: &str) -> Vec<SearchHit> {
     hits
 }
 
-/// A page `read` returned (`toModelContent` in `read.ts`): a file's
-/// `Read file <path>, lines S-E` header, then each line as `N: text`, then
-/// `[Output truncated. …]` when the file goes on; or a directory's
-/// `Read directory <path>, entries S-E` header, then its entries by name and
-/// the same notice. Only a page laid out exactly so is read: the header then
-/// says nothing the page's own lines do not, and any other text stays the
-/// call's output as the harness wrote it.
 enum Page<'a> {
     File {
         first_line: u64,
@@ -3019,7 +2902,6 @@ fn file_changes(
     }]
 }
 
-/// The files a patch names before it has run, from its own file headers.
 fn patch_targets(patch: &str) -> Vec<FileChange> {
     let mut changes: Vec<FileChange> = Vec::new();
     for line in patch.lines() {
@@ -3065,8 +2947,6 @@ fn plan_steps(todos: &Value) -> Option<Vec<PlanStep>> {
     Some(steps)
 }
 
-/// One step's usage: OpenCode counts input apart from cache reads and writes,
-/// and reasoning apart from output.
 fn step_usage(tokens: &Value) -> Option<TokenUsage> {
     let input = crate::json_u64(tokens.get("input"))?;
     let output = crate::json_u64(tokens.get("output"))
@@ -3097,8 +2977,6 @@ fn error_message(error: &Value) -> String {
     }
 }
 
-/// One `opencode serve --stdio` child. Its stdin is held open: the server
-/// exits when it closes, so it cannot outlive Tcode.
 struct Server {
     child: crate::process::ProcessTree<Child>,
     _stdin: ChildStdin,
@@ -3129,7 +3007,6 @@ impl Server {
         for (key, value) in launch_env.pairs(ProviderKind::OpenCode) {
             command.env(key, value);
         }
-        // The server prefers this name over the legacy OPENCODE_SERVER_PASSWORD.
         command.env("OPENCODE_PASSWORD", &password);
         if let Some(config) = config_content(launch_env, registrations)? {
             command.env("OPENCODE_CONFIG_CONTENT", config);
@@ -3214,7 +3091,6 @@ impl Server {
     }
 
     fn startup_error(&mut self, message: String) -> AgentError {
-        // The output readers reach EOF only once the child is gone.
         self.stop();
         AgentError::Provider(self.tail.append_to(message, "\nserver output:\n"))
     }
@@ -3242,8 +3118,6 @@ impl Server {
     }
 }
 
-/// Merges Tcode's MCP servers into the inline config OpenCode reads, keeping
-/// any inline config the user set themselves.
 fn config_content(
     launch_env: &LaunchEnv,
     registrations: &[&crate::McpRegistration],
@@ -3285,9 +3159,6 @@ fn config_content(
             "type": "remote",
             "url": registration.url,
             "headers": { "Authorization": format!("Bearer {}", registration.bearer_token) },
-            // Code Mode would reach these tools only through scripts the model
-            // writes; Tcode's own tools must stay calls of their own, which the
-            // timeline and orchestration recognize by name.
             "codemode": false,
         });
     }
@@ -3298,7 +3169,6 @@ fn config_content(
 struct Http {
     base: String,
     authorization: String,
-    /// `x-opencode-directory`: the location a request resolves against.
     directory: PathBuf,
     agent: ureq::Agent,
 }
@@ -3395,7 +3265,6 @@ impl Http {
     }
 }
 
-/// `encodeURIComponent`, which OpenCode reverses on the directory header.
 fn uri_component(value: &str) -> String {
     value
         .bytes()

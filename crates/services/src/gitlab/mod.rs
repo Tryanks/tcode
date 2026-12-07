@@ -361,8 +361,6 @@ impl GitLab {
         };
         let path = parsed.path();
         let project = format!("/{}/uploads/", key.repository);
-        // Uploads and avatars on the merge request's own server, which a private project serves
-        // only with its token; anything else the client draws by its URL.
         let own = parsed.scheme() == "https"
             && host_port.eq_ignore_ascii_case(&key.host)
             && (path.starts_with("/uploads/") || path.to_ascii_lowercase().starts_with(&project));
@@ -413,7 +411,6 @@ impl Forge for GitLab {
     fn credential_status(&self) -> BTreeMap<String, HostStatus> {
         let configured = self.api.configured();
         let glab = self.api.glab_program().is_some();
-        // Each host, and whether only settings name it.
         let mut hosts: BTreeMap<String, bool> =
             configured.keys().map(|host| (host.clone(), true)).collect();
         let (logins, listing) = match self.api.glab_logins() {
@@ -701,8 +698,6 @@ impl Forge for GitLab {
 mod tests {
     use super::*;
 
-    /// gitlab.com is listed like any other server, once settings, a glab login or the
-    /// environment name it, never by default.
     #[test]
     fn gitlab_com_is_listed_once_something_names_it() {
         let root =

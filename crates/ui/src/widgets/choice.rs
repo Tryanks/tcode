@@ -176,10 +176,6 @@ fn render_choice(
         window,
         cx,
     );
-    // gpui-base's Radio keeps its own focus handle, leaving only GPUI's
-    // `focus_visible`, which switches at once, to show the keyboard's focus: it
-    // is handed this handle instead, and the ring fades in and out over it
-    // (`motion::focus_ring`).
     let focus = crate::motion::focus_ring::handle(&id, window, cx);
     let accessible: SharedString = if recommended {
         crate::tr!("choice.recommended_option", label = label.clone())

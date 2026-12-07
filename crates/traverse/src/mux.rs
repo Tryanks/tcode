@@ -152,8 +152,6 @@ impl HostMux {
                                 .is_err()
                             {
                                 client_rx.close();
-                                // Host EOF still owns replies waiting in the output queue.
-                                // Let the forwarder finish instead of winning this race.
                                 std::future::pending::<()>().await;
                             }
                         }
@@ -515,11 +513,6 @@ async fn pump(
     }
 }
 
-/// What a connection whose line `line` exceeds is sent for a thread's record:
-/// the record's size in its place, as a history window sends it, so the
-/// connection stays open and the records after it arrive as they are. A live
-/// event does not say its cursor; the client knows it as the end of the log
-/// it holds. `None` for any other event.
 fn withhold(line: &str) -> Option<String> {
     let Ok(tcode_protocol::HostMessage::Event(mut envelope)) =
         tcode_protocol::decode_host_line(line)
@@ -534,8 +527,6 @@ fn withhold(line: &str) -> Option<String> {
     encode_line(&tcode_protocol::HostMessage::Event(envelope)).ok()
 }
 
-/// What a connection is answered in place of a reply longer than its line `limit`, which it
-/// would close on: the reply's size, so the request fails with why.
 fn reply_too_large(bytes: usize, limit: usize) -> tcode_protocol::ProtocolError {
     tcode_protocol::ProtocolError {
         code: "reply_too_large".into(),
@@ -546,8 +537,6 @@ fn reply_too_large(bytes: usize, limit: usize) -> tcode_protocol::ProtocolError 
     }
 }
 
-/// What the mux routes a host line on. Deserializing only this skips the
-/// event itself without building it.
 #[derive(serde::Deserialize)]
 struct HostLine<'a> {
     #[serde(rename = "type", borrow)]
@@ -572,8 +561,6 @@ struct EventKind<'a> {
     kind: std::borrow::Cow<'a, str>,
 }
 
-// A departing client may have a snapshot still in flight. Keep the host's
-// subscription until other pending requests resolve, then release it if none succeeded.
 async fn release_subscription(
     topic: String,
     attachment: (serde_json::Value, AttachmentPolicy),
@@ -771,8 +758,6 @@ mod tests {
         );
     }
 
-    /// A client that sends and then ends its stream, as a device does when
-    /// it disconnects right after a command, still has the command run.
     #[test]
     fn lines_queued_before_a_client_ends_reach_the_host() {
         let (to_host, host_rx) = async_channel::unbounded();
@@ -791,7 +776,6 @@ mod tests {
         leaving.to_host.send_blocking(ping("second")).unwrap();
         leaving.to_host.close();
         assert!(leaving.from_host.recv_blocking().is_err());
-        // The mux takes clients' lines in order, so the marker comes last.
         let marker = mux.attach(Principal::Full, AttachmentPolicy::network());
         marker.to_host.send_blocking(ping("marker")).unwrap();
         let mut forwarded = Vec::new();
@@ -803,9 +787,6 @@ mod tests {
         assert_eq!(forwarded, ["first", "second", "marker"]);
     }
 
-    /// A terminal's subscription reply reaches its client under the
-    /// client's own request id, and the frames broadcast after it reach every
-    /// subscriber as the host sent them.
     #[test]
     fn terminal_frames_reach_their_subscribers_intact() {
         use tcode_protocol::terminal::{TerminalDelta, TerminalFrame};

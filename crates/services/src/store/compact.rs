@@ -1,15 +1,3 @@
-//! Rows a thread's fold no longer needs: the diffs of a turn-changes snapshot
-//! a later one supersedes, and the streamed deltas an item's completion
-//! repeats. A snapshot row keeps its position without its diffs; superseded
-//! deltas leave the log, except the one that created its item's entry, which
-//! stays with its text emptied. Both are decided by the fold
-//! ([`TurnSnapshots`], [`ItemStreams`]).
-//!
-//! An append a resident fold followed drops what it supersedes in its own
-//! transaction; every other thread is marked and passed in the background, a
-//! bounded batch of rows per writer transaction, each change made only if the
-//! row still holds the bytes it was decided on.
-
 use std::collections::{BTreeSet, HashSet};
 use std::io;
 
@@ -27,8 +15,6 @@ const BATCH_ROWS: usize = 2048;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Compaction {
-    /// `deleted` rows left the log and `rewritten` rows lost their diffs or
-    /// streamed text; together they went from `before` to `after` bytes.
     Compacted {
         deleted: usize,
         rewritten: usize,
@@ -74,7 +60,6 @@ impl Decisions {
     }
 }
 
-/// Folds a thread's rows in order to decide what [`Decisions`] it allows.
 #[derive(Default)]
 pub(super) struct Planner {
     fold: Timeline,
@@ -201,9 +186,6 @@ pub(super) fn drop_row_diffs(
     Ok(())
 }
 
-/// Remove the deltas `superseded` names, all of them or none: each must be
-/// a delta of `item` in this file that names no blob. Returns whether they
-/// were removed.
 pub(super) fn remove_superseded(
     st: &Storage,
     connection: &Connection,

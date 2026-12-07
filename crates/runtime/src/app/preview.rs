@@ -1,15 +1,3 @@
-//! The host-held preview of each thread, and the one client rendering it.
-//!
-//! A client that can render pages subscribes to its own [`Topic::Preview`],
-//! naming itself. Each thread's preview is rendered by at most one of those
-//! clients: the one that last showed it here, or, when an agent asks and no
-//! client renders the thread, a client in the host's own process, which
-//! reaches what the agent serves on that machine and is never suspended in
-//! the background, else the client that most recently subscribed or showed
-//! a preview. Only that client receives the thread's requests. A
-//! client whose subscription ends — it disconnected, or a phone closed its
-//! link in the background — renders nothing any more.
-
 use super::*;
 use tcode_protocol::{PreviewClient, PreviewRequest, PreviewSession, PreviewTab};
 
@@ -17,8 +5,6 @@ type PreviewReplyTx = async_channel::Sender<Result<preview_mcp::PreviewReply, St
 
 #[derive(Default)]
 pub(super) struct Previews {
-    /// Every thread whose preview a client has shown or rendered, in memory
-    /// only.
     sessions: HashMap<String, PreviewSession>,
     clients: HashMap<String, (PreviewClient, u64)>,
     clock: u64,
@@ -118,9 +104,6 @@ impl AppState {
                 request: broker.op,
             },
         }));
-        // The call that asked may end before the client answers, or its turn
-        // be interrupted ([`Self::cancel_previews_of`]); its request goes with
-        // it, and the client stops waiting on the page for it.
         let host = cx.clone();
         cx.spawn_detached(async move {
             caller.closed().await;
@@ -330,8 +313,6 @@ impl AppState {
             })
     }
 
-    /// Hand `session_id`'s rendering to `client`; the client rendering it
-    /// before lets its page go.
     fn render_preview_on(&mut self, session_id: &str, client: PreviewClient, cx: &mut HostCx) {
         let session = self
             .previews

@@ -54,8 +54,6 @@ pub struct Azure {
     api: Arc<Api>,
     viewed: Arc<ViewedMarks>,
     cache: ReadCache,
-    /// An iteration's changes never change; the files, viewed marks and anchoring reads page
-    /// through them.
     changes: Mutex<Changes>,
 }
 
@@ -206,8 +204,6 @@ impl Azure {
         Ok(files)
     }
 
-    /// From `cursor` on, or the latest push's first files: as many as one slice holds, with
-    /// where the next slice starts.
     fn files(
         &self,
         key: &PullRequestKey,
@@ -511,7 +507,6 @@ impl Azure {
                 .iter()
                 .filter(|check| check.status == CheckStatus::Pending)
                 .count() as u32,
-            // Azure states no permission a read reaches: whoever signs in may try.
             can_update: signed_in,
             can_update_branch: false,
             can_merge: signed_in,
@@ -669,7 +664,6 @@ impl Forge for Azure {
     ) -> Result<(PullRequestReadResponse, SystemTime), ForgeError> {
         match read {
             PullRequestRead::Files { cursor: raw } => {
-                // A cursor Tcode did not write is refused rather than read from the top.
                 let at = match raw.as_deref() {
                     Some(raw) => Some(cursor(raw).ok_or_else(|| {
                         error(ForgeErrorKind::InvalidInput, "invalid Azure DevOps cursor")
@@ -853,8 +847,6 @@ impl Forge for Azure {
 mod tests {
     use super::*;
 
-    /// An organization is listed once settings name it, or `AZURE_DEVOPS_ORG` names it for
-    /// `AZURE_DEVOPS_EXT_PAT`; dev.azure.com itself never is, and the token alone names none.
     #[test]
     fn an_organization_is_listed_once_something_names_it() {
         let root = std::env::temp_dir().join(format!("tcode-azure-hosts-{}", uuid::Uuid::new_v4()));

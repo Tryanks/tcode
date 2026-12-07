@@ -1,19 +1,3 @@
-//! Where motion keeps its clocks: in element state, or in a store a view
-//! holds, so it survives the element tree moving the view.
-//!
-//! gpui-base's `transition` (and so every sampler built on it) keeps its
-//! clock in keyed element state, keyed by the full id path from the window
-//! root. A view drawn under another parent starts all of it over at its
-//! target: gpui-base's dock re-parents a tab group whenever its tree changes
-//! (see `panes::ThreadPanes`), so a pane's fade under way when its group
-//! moved snapped to its end. [`Owned`] keeps the same clocks in a store the
-//! view holds, sampled along their [`Curve`] against the executor's
-//! clock, timing a glide and a reversal by the rule gpui-base's `transition`
-//! uses, and settled at once under reduced motion as `transition` settles.
-//! Every sampler is written once over a [`Clock`]; its `Element` arm is
-//! gpui-base's own. Remove [`Owned`] once gpui-base's samplers can key their
-//! state by an owner instead of an element path.
-
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -125,8 +109,6 @@ impl Clock<'_> {
         }
     }
 
-    /// The handle kept under `id`: made the first time it is asked for, the
-    /// same one every time after, for state a sampler shares through clones.
     pub(crate) fn keep<T: Clone + Default + 'static>(
         self,
         id: impl Into<ElementId>,
@@ -162,13 +144,6 @@ impl Clock<'_> {
         }
     }
 
-    /// Something a page shows only some of the time: what to draw, and how
-    /// far in it is, along `curve`. Once `value` is `None` the last value it
-    /// had is kept until it has gone, so whatever leaves is drawn as it was.
-    /// A page that opens with it shows it at rest. The caller draws the
-    /// result through [`Shown::fold`] or [`Shown::fade`] whenever this is
-    /// `Some`, at the same place in the tree, so the element keeps its ids
-    /// while it comes and goes.
     pub(crate) fn shown<T: Clone + PartialEq + 'static>(
         self,
         id: impl Into<ElementId>,
@@ -416,12 +391,6 @@ impl Owned {
         }
     }
 
-    /// Forgets every value not sampled or kept since the last sweep, as
-    /// element state forgets an element not drawn: for a view whose parts
-    /// come and go by key (a timeline's rows scrolled away), which sweeps
-    /// as it starts to render.
-    /// Something drawn again after a sweep starts at rest, as one drawn for
-    /// the first time does.
     pub(crate) fn sweep(&self) {
         self.values().retain(|_, entry| {
             let seen = entry.seen;
@@ -549,9 +518,6 @@ impl Owned {
             .entered(key.into(), value, &curve.into(), window, cx)
     }
 
-    /// The handle kept under `key`: made the first time it is asked for,
-    /// the same one every time after, for state a sampler shares through
-    /// clones (a [`super::GlideState`], a [`super::reflow::ReflowState`]).
     pub(crate) fn keep<T: Clone + Default + 'static>(&self, key: impl Into<SharedString>) -> T {
         self.kept(self.key(key.into()))
     }
@@ -573,9 +539,6 @@ impl Owned {
         self.keep::<super::reflow::ReflowState>(key).scope(layout)
     }
 
-    /// [`Self::reflow`] whose width changing also makes a reflow, on frames
-    /// it was drawn the frame before where it is now; see
-    /// [`super::reflow::ReflowState::scope_in`].
     pub(crate) fn reflow_in(
         &self,
         key: impl Into<SharedString>,
@@ -592,10 +555,6 @@ impl Owned {
         self.keep(key)
     }
 
-    /// Layer `current` of `count` coming in over the others, and the
-    /// region's height gliding to the new layer's, both on clocks kept
-    /// here: one layout swapped for another (an accordion for a dropdown,
-    /// a control that only one layout has) without a jump of what is below.
     pub(crate) fn swap(
         &self,
         key: impl Into<SharedString>,
@@ -616,10 +575,6 @@ impl Owned {
         }
     }
 
-    /// [`Clock::follow`] kept here. gpui-base keeps a spring's state by
-    /// element path and builds its physics privately, so this steps GPUI's
-    /// spring with the parameters gpui-base's `Spring::new(response)` names
-    /// (its response, critically damped), as gpui-base steps it.
     fn follow(
         &self,
         key: SharedString,
@@ -770,7 +725,6 @@ pub(crate) struct Swap {
 }
 
 impl Swap {
-    /// Whether `layer` is drawn this frame, so only those are built.
     pub(crate) fn shows(&self, layer: usize) -> bool {
         self.fade.shows(layer)
     }

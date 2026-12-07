@@ -3,11 +3,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::store::{HostKey, ThreadKey};
 
-/// One place the window can be. The window keeps a *history* of them, and every
-/// Back — the toolbar control, the Android gesture, the desktop Back row — pops
-/// that one history. There is no second navigation authority: the compact
-/// navigation stack mirrors it, and the wide layout derives its [`Route`] from
-/// whichever destination is on top.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Destination {
@@ -32,9 +27,6 @@ pub(crate) struct NavigationSnapshot {
     pub panel: NavigationPanel,
 }
 
-/// A checkpoint as saved: this version's, or an earlier one's, which named
-/// the thread by its id and its host's id, with none for the host in the
-/// window's process.
 #[derive(Deserialize)]
 struct SavedNavigation {
     history: Vec<Destination>,
@@ -100,7 +92,6 @@ impl NavigationSnapshot {
                     | Destination::PullRequest
             )
         });
-        // Machines was the root before the threads were.
         if snapshot.history.first() == Some(&Destination::Hosts) {
             snapshot.history.remove(0);
         }
@@ -144,11 +135,6 @@ impl Destination {
         }
     }
 
-    /// The short, fixed label a Back control carries when this destination is
-    /// the one it returns to. Deliberately not the page's own title: a Back
-    /// control names a kind of place, so it stays the same width whatever the
-    /// machine or thread underneath is called, and never truncates. Pair is
-    /// reached from Machines and answers with its caller's label.
     pub fn back_label(self) -> SharedString {
         crate::tr!(match self {
             Self::Hosts | Self::Pair => "hosts.title",
@@ -167,9 +153,6 @@ impl Destination {
     }
 }
 
-/// Window-global UI state owned by the GPUI layer.
-/// Where the project picker was opened from: a host's project, or its quick
-/// threads when `project_id` is `None`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PickerFrom {
     pub host: HostKey,
@@ -177,21 +160,11 @@ pub struct PickerFrom {
 }
 
 pub struct WindowState {
-    /// The layout the window calls for. Derived from the build and the
-    /// viewport by [`crate::window_seam::window_is_compact`] and never
-    /// persisted: widening a window is not a preference.
     pub compact: bool,
-    /// Where the window has been, oldest first. Never empty: `history[0]` is
-    /// [`Destination::Threads`], the root the platform's Back gesture falls off.
     history: Vec<Destination>,
     pub palette_open: bool,
     palette_leaving: bool,
-    /// Whether the palette focuses its search input when it opens. A tap on
-    /// the search pill wants the keyboard; the mobile "+" button lists
-    /// projects to tap and must not raise it.
     pub palette_focuses_query: bool,
-    /// The palette lists only where a new thread can start, with this place
-    /// marked as the current one; `None` lists everything.
     pub palette_picker: Option<PickerFrom>,
     pub quit_prompt_open: bool,
     pub pending_settings_section: Option<String>,
@@ -220,8 +193,6 @@ impl WindowState {
         self
     }
 
-    /// Set the layout for the width the window now has. Returns whether the
-    /// rule flipped, so the shell only reconciles navigation when it did.
     pub fn set_compact(&mut self, compact: bool, cx: &mut Context<Self>) -> bool {
         if self.compact == compact {
             return false;
@@ -264,8 +235,6 @@ impl WindowState {
         self.destination().route()
     }
 
-    /// Push `destination`. Visiting somewhere the window already is does
-    /// nothing, so a repeated tap cannot stack the same page twice.
     pub fn go(&mut self, destination: Destination, cx: &mut Context<Self>) {
         if self.destination() == destination {
             return;
@@ -308,9 +277,6 @@ impl WindowState {
         cx.notify();
     }
 
-    /// Pop one step. `false` only where there is nothing left to pop — in
-    /// compact that is the root, where the platform closes the app; in wide it
-    /// is the workspace, which is not a page you can leave.
     pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
         if self.history.len() < 2 {
             return false;
@@ -320,8 +286,6 @@ impl WindowState {
             cx.notify();
             return true;
         }
-        // Wide shows the whole workspace hierarchy at once, so only a change of
-        // route is a step the user can see.
         let route = self.route();
         if route == Route::Chat {
             return false;
@@ -359,9 +323,6 @@ impl WindowState {
         cx.notify();
     }
 
-    /// Sidebar-driven conversation navigation replaces the wide Hosts visit
-    /// with Chat. Compact keeps the visit on its stack so Back still returns
-    /// through every page exactly as it did before.
     pub fn leave_route_for_chat(&mut self, cx: &mut Context<Self>) {
         if self.compact || self.route() != Route::Hosts {
             return;
@@ -420,10 +381,6 @@ impl WindowState {
         cx.notify();
     }
 
-    /// Whether the palette is on screen: open, or still leaving after a
-    /// close. Its host keeps it mounted meanwhile. A wide window draws the
-    /// palette only on the Chat route, so on any other a leaving palette is
-    /// gone.
     pub fn palette_mounted(&self) -> bool {
         self.palette_open || (self.palette_leaving && (self.compact || self.route() == Route::Chat))
     }
@@ -432,8 +389,6 @@ impl WindowState {
         self.palette_leaving
     }
 
-    /// The palette leaves mounted and inert until its presence is gone
-    /// ([`Self::palette_left`]), then unmounts.
     pub fn close_palette(&mut self, cx: &mut Context<Self>) {
         if !self.palette_open {
             return;

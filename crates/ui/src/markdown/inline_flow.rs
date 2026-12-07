@@ -152,9 +152,6 @@ impl InlineFlow {
         }
     }
 
-    /// The glide of the image at `ix`: once it decodes, its width goes from
-    /// the square it held to its own proportion, moving the text after it
-    /// along the line rather than jumping it.
     fn image_glide(&self, ix: usize, cx: &App) -> crate::motion::GlideState {
         self.view.read(cx).glide(&format!("{}/image/{ix}", self.id))
     }
@@ -258,9 +255,6 @@ impl Element for InlineFlow {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let measure_items = self.items.iter().map(MeasureItem::from).collect::<Vec<_>>();
-        // Capture inherited text style and rem size before returning: Taffy
-        // runs the measure closure during `compute_layout`, after ancestor
-        // `with_text_style` and `with_rem_size` scopes have popped.
         let text_style = window.text_style();
         let rem_size = window.rem_size();
         let line_height = text_style.line_height_in_pixels(rem_size);
@@ -530,11 +524,6 @@ impl From<&InlineFlowItem> for MeasureItem {
                 code_style,
                 ..
             } => Self::Text {
-                // The flow places every row itself, so a break inside the paragraph is a
-                // space of the same byte length: the wrapper, the shaper (which panics on a
-                // break) and the painted fragment (which would start a row of its own) all
-                // see one row, and ranges keep their offsets. Where a line feed was, the
-                // flow starts a new row ([`line_ranges`]).
                 text: if text.contains(['\n', '\r']) {
                     text.replace(['\n', '\r'], " ").into()
                 } else {

@@ -214,15 +214,11 @@ impl<'a> Parser<'a> {
             }
             return;
         }
-        // Only metadata is head content: any other element ends a head left
-        // open, as a browser's parser does, instead of taking the body with it.
         self.in_head &= matches!(
             tag.as_str(),
             "base" | "link" | "meta" | "script" | "style" | "template" | "title"
         );
         if matches!(tag.as_str(), "html" | "body") {
-            // Preserve classes / inline styles on `body` or `html` only if present by wrapping,
-            // otherwise treat transparently so fragment & full-document inputs render identically.
             if !self_closing
                 && attrs
                     .iter()
@@ -444,8 +440,6 @@ impl<'a> Parser<'a> {
         self.doc.element(open).map_or("", |el| el.tag.as_str())
     }
 
-    /// The innermost open element that is one of `tags`, unless a nearer one
-    /// bounds the scope HTML looks for them in.
     fn open_in_scope(&self, tags: &[&str]) -> Option<usize> {
         for (at, &open) in self.stack.iter().enumerate().rev() {
             let open = self.tag_of(open);
@@ -704,8 +698,6 @@ fn decode_entities(input: &str, in_attribute: bool) -> String {
     out
 }
 
-/// What a C1 control's number stands for: HTML reads it as the byte of
-/// Windows-1252 it is nearly always written for.
 const WINDOWS_1252: [char; 32] = [
     '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}',
     '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
@@ -726,11 +718,6 @@ fn reference(name: &str) -> Option<char> {
     }
 }
 
-/// The longest name at the start of `rest` that HTML decodes without its
-/// semicolon, and its length: `amp`, `lt`, `gt`, `quot` and the names of
-/// ISO 8859-1, none longer than six letters. In an attribute's value HTML
-/// leaves one as written before `=`, a letter or a digit, where it is a
-/// parameter of an address far more often than a reference.
 fn legacy_reference(rest: &str, in_attribute: bool) -> Option<(usize, char)> {
     let (len, decoded) = (2..=rest.len().min(6)).rev().find_map(|len| {
         let name = rest.get(..len)?;

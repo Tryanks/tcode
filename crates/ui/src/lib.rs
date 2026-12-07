@@ -29,8 +29,6 @@ pub mod html;
 pub mod i18n;
 pub mod icon;
 mod image_viewer;
-/// macOS TCC permission status and grant flow. Compiled only where the platform
-/// actually has one; other attachments query the host for read-only status.
 #[cfg(all(feature = "local-permissions", target_os = "macos"))]
 mod local_permissions;
 mod machines;
@@ -42,8 +40,6 @@ mod motion;
 mod move_project_dialog;
 mod move_thread_dialog;
 pub mod overlay;
-/// The shared pairing form: origin validation, stale-result
-/// generations and fixed-origin behavior, reused by every client shell.
 pub mod pairing;
 pub mod palette;
 mod panes;
@@ -120,9 +116,6 @@ pub fn remember_window(
     device::DevicePreferences::set_window(size, maximized, cx);
 }
 
-/// Where this client may keep its own files (the WebView2 profile is the only
-/// current user). Bootstrap owns the location; the UI never resolves it, so a
-/// remote attachment cannot be tricked into reading the host's data directory.
 static CLIENT_DATA_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
 pub fn set_client_data_dir(dir: std::path::PathBuf) {
@@ -134,13 +127,6 @@ pub(crate) fn client_data_dir() -> Option<&'static std::path::Path> {
     CLIENT_DATA_DIR.get().map(std::path::PathBuf::as_path)
 }
 
-/// Whether this client can embed a browser. Views ask before offering an action
-/// that needs one, so nothing renders an enabled control that cannot work.
-///
-/// A build with a backend offers the Preview wherever it runs; what the
-/// machine lacks for it (WebKitGTK, which `gtk_dlopen` loads when the first
-/// page is built, or a runtime directory for the Wayland nest's socket) is
-/// said in the panel when no page opens.
 pub(crate) fn preview_backend() -> bool {
     cfg!(preview_backend)
 }

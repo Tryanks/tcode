@@ -65,12 +65,6 @@ fn free_port() -> u16 {
         .port()
 }
 
-/// A platform browse delivers what it finds while the resolve is polled, and
-/// is told to stop the moment the resolve is dropped: iroh drops a resolve
-/// as soon as it has a path, which aborts the task behind it, so the stop
-/// must not wait for the task's deadline. The resolve runs on this test's
-/// runtime, whose paused clock reaches the deadline only once nothing else
-/// is left to run.
 #[tokio::test(start_paused = true)]
 async fn a_dropped_resolve_stops_the_platform_browse_at_once() {
     let id = iroh::SecretKey::from_bytes(&[5; 32]).public();
@@ -109,9 +103,6 @@ async fn a_dropped_resolve_stops_the_platform_browse_at_once() {
     assert!(started.is_empty(), "one browse was started");
 }
 
-/// Real multicast on this host's interfaces: the machine's DNS-SD record is
-/// browsed back with its bound port. Run explicitly with `--ignored` on a
-/// host with multicast; a CI runner without multicast cannot run it.
 #[test]
 #[ignore = "requires multicast on a real interface"]
 fn a_machine_advertises_dns_sd_that_a_device_browses() {

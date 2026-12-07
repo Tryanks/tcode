@@ -1,56 +1,3 @@
-//! The right-panel "Preview" tab.
-//!
-//! The panel itself is shared by every client: the URL field, open-externally,
-//! copy-URL, the per-conversation URL/canvas state and the loading/error copy
-//! are ordinary replicated-store UI. One client renders a thread's pages
-//! (`store::preview`); the panel on any other says where they are and offers
-//! to show them here. What is native is the embedded browser —
-//! creating a `gpui-webview` child view, driving its history and JS, and snapshotting
-//! it — and that lives behind [`preview_backend`].
-//!
-//! ## Where a backend exists
-//!
-//! macOS, Windows, Linux, Android and iOS, and only with the `native-preview`
-//! feature (`cfg(preview_backend)`, set by the build script). On Linux
-//! `gpui-webview` embeds WebKitGTK as an X11 child and drives GTK from GPUI;
-//! when GPUI runs on Wayland, GTK runs on a nested compositor that draws each
-//! page on a native composition surface instead (see [`wayland`]).
-//! Android hosts activity-owned WebViews through JNI; iOS adds a `gpui-webview`
-//! child to the GPUI host view and places it itself (see [`ios`]); Windows
-//! drives a WebView2 composition controller itself (see [`webview2`]). A client
-//! without a backend — the browser — neither offers the tab
-//! ([`WorkspaceStore::offers_preview`](crate::store::WorkspaceStore::offers_preview))
-//! nor subscribes to the agent's preview requests.
-//!
-//! Windows creation is deliberately asynchronous. WebView2 construction is
-//! asynchronous underneath; waiting for it synchronously means a nested Win32
-//! message pump, which can dispatch GPUI teardown while the parent HWND is
-//! still underneath the creation call. Its completions are awaited on GPUI's
-//! window foreground executor instead, and each pending page is
-//! generation-tagged, so teardown can cancel the slot without re-entering GPUI
-//! or allowing a stale completion to replace a newer preview. macOS keeps the
-//! proven synchronous child-view path.
-//!
-//! ## Load errors
-//!
-//! A navigation that fails — an untrusted certificate, a dead port — leaves the
-//! previous document on screen, so the JavaScript status probe cannot see it.
-//! [`load_error`] observes the platform's own navigation callbacks (WKWebView's
-//! delegate, WebView2's `NavigationCompleted`) and keeps the last failure per
-//! webview; `preview_status` reports it as `load_error` and `preview_wait_for`
-//! fails with it instead of waiting out its timeout.
-//!
-//! ## Native overlays
-//!
-//! On macOS and Linux `gpui-webview`, and on Windows [`webview2`], use GPUI
-//! Fast's window composition to put deferred GPUI overlays above the native
-//! page. Their element owns document bounds and clipping.
-//! GPUI overlays are not reliably painted above the page after a window resize,
-//! so the palette and the compact menu still hide the page on every platform.
-//! Tab/conversation switch and route changes hide inactive pages without
-//! discarding their loaded documents; the desktop panel shutting lets its
-//! conversation's page go ([`PreviewPanel::release_page`]).
-
 use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, div,
@@ -83,8 +30,6 @@ mod page_agent;
 #[cfg(preview_backend)]
 type ReplyTx = async_channel::Sender<Result<PreviewResponse, String>>;
 
-// Only a build with a backend routes by these; the tests below pin the contract
-// on every target so a portable edit cannot quietly change it.
 #[cfg_attr(not(preview_backend), allow(dead_code))]
 fn visible_preview_key(
     active_key: Option<&str>,
@@ -97,9 +42,6 @@ fn visible_preview_key(
         .flatten()
 }
 
-/// What an automation tool answers when the platform webview cannot be created:
-/// say so plainly, with the underlying error, rather than leaving the agent to
-/// guess why nothing happened.
 #[cfg(preview_backend)]
 fn unavailable_message(err: &str) -> String {
     format!(
@@ -108,9 +50,6 @@ fn unavailable_message(err: &str) -> String {
     )
 }
 
-/// An action on the current preview URL. The compact toolbar reaches these
-/// through its overflow menu, which addresses items by action rather than by
-/// callback.
 #[derive(gpui::Action, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[action(namespace = tcode_preview, no_json)]
 pub(crate) enum PreviewAction {
@@ -141,8 +80,6 @@ pub struct PreviewPanel {
     at_window_corner: bool,
     url_input: Entity<InputState>,
     mirrored: Option<String>,
-    /// The last URL copied into the editor; preserve an unsent edit until the
-    /// actual page URL or conversation changes.
     mirrored_url: Option<String>,
     compact_overflow_open: bool,
     idle_releases: std::collections::HashMap<String, String>,
@@ -221,9 +158,6 @@ impl PreviewPanel {
         let url_input = cx.new(|cx| InputState::new(window, cx));
         let subscriptions = vec![
             cx.observe(&store, |this, _, cx| {
-                // Native child views outlive GPUI layout nodes. Visibility
-                // therefore follows WorkspaceStore directly, even while this
-                // entity is no longer mounted in the right-panel tree.
                 this.prune_deleted_webviews(cx);
                 this.release_idle_pages(cx);
                 this.sync_visibility(cx);
@@ -469,17 +403,10 @@ impl PreviewPanel {
             self.store
                 .update(cx, |store, cx| store.clear_preview_chrome(&key, cx));
         }
-        // Un-mirror so a later reopen refreshes the address bar from the
-        // (now empty) URL map instead of showing the stale address.
         self.mirrored = None;
         cx.notify();
     }
 
-    /// The desktop panel has shut on its conversation: let its page go,
-    /// keeping its URL and canvas for the panel to load again. While the
-    /// thread's turn runs, its agent may be driving the page through the
-    /// preview tools, which reach it with the panel shut; the page is let
-    /// go once the turn ends, unless the panel opens again.
     pub(crate) fn release_page(&mut self, cx: &mut Context<Self>) {
         let Some((session_id, key)) = self.identity(cx) else {
             return;
@@ -648,9 +575,6 @@ impl PreviewPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        // Windows: an open Preview tab is the rightmost column, so its
-        // chrome row is a top strip hosting the caption buttons, which reach
-        // the window's true top-right corner.
         let hosts_caption = self.at_window_corner && {
             let panel = self
                 .store
@@ -681,11 +605,6 @@ impl PreviewPanel {
             .child(div().flex_1().min_w_0().child(
                 Input::new(&self.url_input).placeholder(crate::tr!("preview.url_placeholder")),
             ))
-            // Compact: the address field is the row. Everything that acts *on*
-            // the current URL goes into one overflow menu rather than squeezing
-            // the field down to a word. Turning compact or wide cross-fades the
-            // buttons and the menu while their room glides, on the panel's
-            // clock, since the window draws the panel under another parent then.
             .child({
                 let swap = self
                     .motion
@@ -872,7 +791,6 @@ mod portable {
             None
         }
 
-        /// Unreachable: without a backend the store never offers the tab.
         pub(super) fn render_body(
             &mut self,
             _active: Option<&str>,

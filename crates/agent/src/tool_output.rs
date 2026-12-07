@@ -11,13 +11,6 @@ pub struct ToolOutput {
 }
 
 impl ToolOutput {
-    /// A result's content blocks — MCP `CallToolResult` (or its `content`),
-    /// Claude `tool_result.content`, Codex `contentItems` and rollout output
-    /// arrays, pi and ACP content, OpenCode tool content — as text and images. Text parts are joined
-    /// by newlines; a block that is neither text nor an inline image (a
-    /// resource, a tool reference) stays in the text as its JSON. An MCP
-    /// result's `structuredContent` follows as one line of JSON, unless the
-    /// text already holds it.
     pub fn from_content(content: &Value) -> Self {
         let mut output = Self::default();
         match content {
@@ -35,10 +28,6 @@ impl ToolOutput {
             }
             Value::Object(result) if result.get("content").is_some_and(Value::is_array) => {
                 output = Self::from_content(&result["content"]);
-                // A connector may put its whole payload in `structuredContent`
-                // with only an acknowledgement as text, and which of the two
-                // the model is given is the harness's choice; dropping either
-                // would hide part of what the tool returned.
                 if let Some(structured) = result
                     .get("structuredContent")
                     .filter(|value| !value.is_null())
@@ -75,7 +64,6 @@ fn block_part(block: &Value) -> Part {
         Some("inputImage") => text("imageUrl")
             .and_then(|url| data_url(&url))
             .map(Part::Image),
-        // OpenCode's file part; one that is not an image stays a block.
         Some("file") => text("uri").and_then(|uri| data_url(&uri)).map(Part::Image),
         Some("image") => {
             let source = block.get("source").unwrap_or(block);
@@ -98,8 +86,6 @@ pub(crate) fn data_url(url: &str) -> Option<Attachment> {
     image(Some(mime), data)
 }
 
-/// An inline image, typed by its bytes: providers mislabel them (Codex
-/// computer-use screenshots arrive as `image/png` holding JPEG bytes).
 pub(crate) fn image(declared: Option<&str>, data: &str) -> Option<Attachment> {
     let media_type = sniff(data).or_else(|| declared.filter(|mime| mime.starts_with("image/")))?;
     (!data.is_empty()).then(|| Attachment {

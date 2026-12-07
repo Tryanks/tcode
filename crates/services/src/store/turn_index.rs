@@ -22,8 +22,6 @@ pub(super) fn create_tables(db: &Db, connection: &Connection) -> io::Result<()> 
     Ok(())
 }
 
-/// Turn count after replay, and the rows that opened the turns it holds
-/// ([`TurnStarts`]): a rewind drops the starts of the turns it removed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TurnIndex {
     pub turns: u64,
@@ -47,10 +45,7 @@ pub(super) struct Pending {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloneBound {
-    /// Before that row.
     BeforeTurn(usize),
-    /// After it, for a turn a rewind's divider opened: the rows before the
-    /// divider hold what the rewind took out.
     ThroughTurnOpening(usize),
 }
 
@@ -159,8 +154,6 @@ impl Pending {
     }
 }
 
-/// Costs a fold of the whole log: the backfill calls it under its read
-/// snapshot, and only a user's partial copy under the writer lock.
 pub(super) fn candidate(
     st: &Storage,
     connection: &Connection,
@@ -273,8 +266,6 @@ pub(super) fn bound_row(
     })
 }
 
-/// Fold `thread`'s log into its index now. A partial copy cannot take the
-/// source's, and appends only follow an index that exists.
 pub(super) fn rebuild(st: &Storage, connection: &Connection, thread: &Thread) -> io::Result<()> {
     forget(st, connection, thread)?;
     match candidate(st, connection, thread)? {

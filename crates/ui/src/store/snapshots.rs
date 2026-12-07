@@ -34,7 +34,6 @@ pub struct ComposerQueue {
     pub messages: Vec<QueuedMessageStatus>,
     pub can_steer: bool,
     pub agent: &'static str,
-    /// Held after a rewind until the user sends the next message.
     pub held: bool,
 }
 
@@ -54,7 +53,6 @@ pub struct ComposerState {
     pub active_option_descriptors: Vec<agent::OptionDescriptor>,
     pub active_option_selections: Vec<agent::OptionSelection>,
     pub requested_option_selections: Vec<agent::OptionSelection>,
-    /// The options whose running value is only what Tcode sent.
     pub unconfirmed_options: Vec<String>,
     pub running_model: Option<String>,
     pub model_unconfirmed: bool,
@@ -143,8 +141,6 @@ pub(crate) fn composer_state(
         })
     });
 
-    // The session names its profile explicitly only when it is not on the
-    // provider's built-in one; both resolve into the same usage map.
     let usage = status.and_then(|status| {
         let profile_id = status
             .requested_profile_id

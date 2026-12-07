@@ -127,8 +127,6 @@ impl AppState {
         payload: &ClientPayload,
         cx: &HostCx,
     ) -> Result<(), ProtocolError> {
-        // The newest policy the host has seen: a line from a connection made
-        // before a change can still arrive while the machine closes it.
         let policy = self.space_policies.get(space_id).unwrap_or(policy);
         let terminals = || {
             policy
@@ -476,7 +474,6 @@ impl AppState {
                     ..
                 } => session(session_id),
                 Command::ForkThread { id, .. } => session(id),
-                // A space may move its threads only between its own projects.
                 Command::MoveSession {
                     session_id,
                     project_id,
@@ -623,9 +620,6 @@ impl AppState {
         }
     }
 
-    /// Whether `path` may be sent as an attachment by someone confined to `projects`: a file
-    /// inside the attachments folder of one of their threads, or one they uploaded to one of
-    /// them, never an arbitrary file.
     pub(super) fn authorize_attachment(
         &self,
         path: &Path,
@@ -698,9 +692,6 @@ fn view_only(kind: &str) -> ProtocolError {
     ))
 }
 
-/// What a device may do while this machine lets the group's devices only view: read what
-/// a full device reads, and change nothing. Every variant is decided here, so one added
-/// later is refused until it is listed.
 fn authorize_viewer(payload: &ClientPayload) -> Result<(), ProtocolError> {
     match payload {
         ClientPayload::Unsubscribe(_) => Ok(()),
@@ -720,9 +711,6 @@ fn authorize_viewer(payload: &ClientPayload) -> Result<(), ProtocolError> {
             | Topic::DevServers { .. }
             | Topic::StorageMigration
             | Topic::ProjectMoves => Ok(()),
-            // A preview client answers the agents' requests, the hosting topic is the
-            // transport's, for full devices, and the last two follow work a viewer cannot
-            // start: an import, and a measurement that the first subscription starts.
             Topic::Terminal { .. }
             | Topic::ExternalImport { .. }
             | Topic::DiskUsage

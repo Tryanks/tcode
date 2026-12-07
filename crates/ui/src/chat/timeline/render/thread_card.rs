@@ -132,12 +132,8 @@ pub(in crate::chat) struct ThreadCard {
     pub(in crate::chat) standing: Standing,
     pub(in crate::chat) failure: Option<String>,
     pub(in crate::chat) message: Option<String>,
-    /// Muted lines on a thread elsewhere: what is still to be told its
-    /// machine, and why it may not be heard from.
     pub(in crate::chat) notes: Vec<String>,
     pub(in crate::chat) opens: Option<Opens>,
-    /// Why the card opens nothing, for a thread on a machine this window is
-    /// not linked to.
     pub(in crate::chat) closed: Option<SharedString>,
     copy: Vec<(String, String)>,
 }
@@ -293,10 +289,6 @@ impl TimelineView {
         })
     }
 
-    /// The card of a thread started on another machine of the group: that
-    /// machine's thread, read from that machine's store while this window
-    /// is linked to it, and otherwise from what this thread's host keeps of
-    /// it.
     fn machine_card(&self, start: tools::threads::Start<'_>, cx: &App) -> Option<ThreadCard> {
         let mut copy = Vec::new();
         let machine = crate::machines::machine(start.machine?, cx);

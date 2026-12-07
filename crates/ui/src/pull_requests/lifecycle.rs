@@ -1,8 +1,3 @@
-//! What can become of a pull request: the primary action, the ⋯ menu's lifecycle group, the
-//! confirmations, the merge dialog and the words each answer gets. The host reads the pull
-//! request fresh before a merge or a branch update and answers every write; nothing here
-//! retries one.
-
 use crate::widgets::TooltipTrigger as _;
 use std::rc::Rc;
 
@@ -42,7 +37,6 @@ use crate::{
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
@@ -106,7 +100,6 @@ pub(super) struct Offer {
     pub(super) checks_failing: bool,
     pub(super) checks_pending: bool,
     pub(super) route: PullRequestStackRoute,
-    /// The host's action state; a list row has none until one of its items is chosen.
     pub(super) action: Option<PullRequestActionState>,
     pub(super) method: Option<PullRequestMergeMethod>,
     pub(super) stack: Option<super::stack::StackOffer>,
@@ -115,8 +108,6 @@ pub(super) struct Offer {
 }
 
 impl Offer {
-    /// `None` until the link or its stack says what state the pull request is in. The host's
-    /// action state, read fresh, speaks over the link's snapshot where it has a word.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         key: &PullRequestKey,
@@ -311,7 +302,6 @@ impl Offer {
                         && !matches!(primary, Some(Primary::Merge { .. }))
                         && action.is_none_or(|action| !action.merge_methods.is_empty())
                     {
-                        // GitHub would refuse it until reviews or checks allow.
                         let blocked = action.is_some_and(|action| {
                             action.merge_state == PullRequestMergeState::Blocked
                         });
@@ -512,7 +502,6 @@ pub(super) struct Target {
     project: Option<(String, String)>,
     project_default: Option<PullRequestMergeMethod>,
     pub(super) started: Rc<dyn Fn(&mut App)>,
-    /// Told every answer, after its toast.
     pub(super) done: Answered,
 }
 
@@ -584,8 +573,6 @@ impl Target {
         self.offer.key.number.to_string()
     }
 
-    /// Whether the thread's composer may be given a message: not read-only on this device, and
-    /// neither settled nor archived.
     fn takes_messages(&self, cx: &App) -> bool {
         let workspace = self.store.read(cx);
         workspace
@@ -624,8 +611,6 @@ impl Target {
                     let reopen = Some(action.capabilities.reopen);
                     self.confirm_close(reopen, kind, window, cx)
                 }
-                // A menu opened before the action state was read: read it, so the confirmation
-                // never promises a reopen the host cannot do.
                 None => {
                     let task = self.store.update(cx, |store, cx| {
                         store.read_pull_request(
@@ -875,7 +860,6 @@ impl Target {
         (self.done)(result, window, cx);
     }
 
-    /// The words of an answer; a success goes by itself, anything else stays until it is read.
     fn toast(&self, kind: Lifecycle, result: &PullRequestActionResult) -> Option<Notification> {
         let number = self.number();
         let (head, base) = (self.head_branch.clone(), self.base_branch.clone());
@@ -1052,7 +1036,6 @@ impl Target {
                 };
                 open_on_host(Notification::warning(message).title(title))
             }
-            // A host that rebases in the background has only started it.
             PullRequestActionResult::RebaseStarted if updating => Notification::success(
                 crate::tr!(
                     "pull_requests.result.rebase_started_body",
@@ -1167,8 +1150,6 @@ impl MergeDialog {
         .detach();
     }
 
-    /// GitHub writes a merge queue's message itself, and a rebase keeps each commit's.
-    /// Only a host that takes the message Tcode sends can have credits left out of it.
     fn credits_shown(&self) -> bool {
         matches!(&self.state, Some(Ok(state))
             if !state.merge_queue && state.capabilities.merge_message)
@@ -1839,8 +1820,6 @@ pub(super) fn primary_element(
                 cx,
             )
         }
-        // A host that only rebases offers its rebase, which asks first.
-        // `primary` offers an update only from a read action state.
         Primary::UpdateBranch if !target.offer.action.as_ref().is_some_and(merges_base) => button(
             IconName::ArrowUpDown,
             crate::tr!("pull_requests.actions.update_rebase_menu").into_owned(),

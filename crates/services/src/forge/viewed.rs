@@ -1,7 +1,3 @@
-//! Viewed marks Tcode keeps for hosts that have none it can read, on the machine, so every
-//! device connected to it sees the same marks. A mark holds the file's revision when it was
-//! viewed; a file at another revision now was viewed before a later push changed it.
-
 use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
 use tcode_core::pull_request::PullRequestKey;
 use tcode_protocol::PullRequestViewedState;

@@ -1,18 +1,3 @@
-//! The compact layout in a desktop window, at phone geometry.
-//!
-//! It opens the same `run_shell` every client opens, at a width below the
-//! compact breakpoint. A desktop build is always the wide layout, so the one
-//! phone-specific thing here is `force_mobile_layout`: a preview-only switch
-//! that makes this process lay out as a mobile build would, so the desktop can
-//! review the compact layout without a device.
-//!
-//! ```sh
-//! cargo run -p tcode-ui --example phone            # 393×852
-//! cargo run -p tcode-ui --example phone -- --wide   # 768×852
-//! cargo run -p tcode-ui --example phone -- --android  # 412×915
-//! TCODE_DATA_DIR=$(mktemp -d) cargo run -p tcode-ui --example phone -- --local
-//! ```
-
 use std::borrow::Cow;
 use std::rc::Rc;
 

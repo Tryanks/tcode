@@ -9,10 +9,6 @@ struct Reach {
     complete: bool,
 }
 
-/// What a list needs of a store to show Settled shelves: how many settled
-/// threads the host lists, and which of those held here each shelf's pages
-/// reach. A settled thread held from elsewhere that they do not reach has
-/// threads before it that are not held.
 #[derive(Clone, Default, PartialEq)]
 pub struct SettledHeld {
     counts: HashMap<String, usize>,
@@ -40,7 +36,6 @@ pub(super) struct SettledShelf {
     reach: Reach,
     loaded: usize,
     stale: bool,
-    /// Why the last page could not be read, until the index is read again.
     failed: bool,
     task: Option<Task<()>>,
 }
@@ -85,9 +80,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// Read `scope`'s settled threads until `rows` of them are held, or all
-    /// of them. After the host's index was read again, the pages held are
-    /// read again in one.
     pub fn want_settled(&mut self, scope: &SettledScope, rows: usize, cx: &mut Context<Self>) {
         if !self.baseline_topics.contains(&self.index_topic()) {
             return;
@@ -178,8 +170,6 @@ impl WorkspaceStore {
         self.outside_index_changed(cx);
     }
 
-    /// Hold the settled threads whose titles match `query`, which a search
-    /// over what is held would otherwise miss.
     pub fn find_settled(&mut self, query: String, cx: &mut Context<Self>) -> Task<()> {
         let host = self.host.clone();
         cx.spawn(async move |this, cx| {
@@ -313,11 +303,6 @@ impl WorkspaceStore {
         cx.notify();
     }
 
-    /// Before a new index replaces the one held: add to `sessions` the
-    /// threads held from outside the index, which the new one leaves out as
-    /// the old one did, and every open thread it leaves out. The ids of
-    /// those open threads are returned: the host has not vouched for them,
-    /// so each is asked for by family.
     pub(super) fn keep_outside_index(&self, sessions: &mut Vec<SessionMeta>) -> Vec<String> {
         let listed: HashSet<&str> = sessions.iter().map(|meta| meta.id.as_str()).collect();
         let mut unvouched = Vec::new();

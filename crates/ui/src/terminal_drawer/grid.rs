@@ -290,7 +290,6 @@ pub(super) fn layout_row(
     cursor_cell: Option<(usize, usize)>,
 ) -> RowPaintData {
     let mut paint = RowPaintData::default();
-    // Each run's text grows cell by cell before it is shared.
     let mut runs: Vec<(usize, String, usize, GridTextStyle)> = Vec::new();
     let mut previous_cell_had_extras = false;
     for col in 0..state.cols() {
@@ -314,8 +313,6 @@ pub(super) fn layout_row(
             push_background(&mut paint.selections, col, palette.selection);
         }
 
-        // A wide spacer still participates in backgrounds and hit-testing,
-        // but never contributes a glyph to the shaped text.
         if cell.width == CellWidth::Spacer {
             continue;
         }

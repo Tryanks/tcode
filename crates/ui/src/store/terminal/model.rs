@@ -52,8 +52,6 @@ const URL_SCHEMES: [&str; 14] = [
     "zed://",
 ];
 
-/// A selection endpoint in absolute line coordinates, so scrolling and
-/// scrollback eviction never move it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Anchor {
     line: u64,
@@ -80,12 +78,10 @@ pub struct TerminalModel {
     display_offset: usize,
     selection: Option<Selection>,
     damage: Vec<bool>,
-    /// Set when the whole grid must be re-laid out (resize, scroll, selection).
     full_damage: bool,
     scrolled: usize,
     bell: bool,
     clipboard: Option<TerminalClipboard>,
-    /// Shown until the host reports a title.
     fallback_title: String,
     blank: TerminalCell,
 }
@@ -135,7 +131,6 @@ impl TerminalModel {
                 }
             }
         }
-        // A moved cursor repaints both the row it left and the row it entered.
         if previous_cursor != self.frame.cursor {
             for row in previous_cursor.into_iter().chain(self.frame.cursor) {
                 if let Some(damaged) = self.damage.get_mut(usize::from(row.row)) {
@@ -269,8 +264,6 @@ impl TerminalModel {
         self.frame.style(cell)
     }
 
-    /// Cursor position within the visible screen, if it is on screen and the
-    /// viewport is live.
     pub fn cursor(&self) -> Option<(usize, usize)> {
         if self.display_offset != 0 {
             return None;

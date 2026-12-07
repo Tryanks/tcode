@@ -13,10 +13,6 @@ pub(in crate::chat) struct RewindPanelState {
 }
 
 impl TimelineView {
-    /// Open the dialog for the message `key`, the prompt that opened `turn`
-    /// or the steer `steer` in it, and ask the Harness what each file scope
-    /// would restore where it can tell. Nothing is rewound until the reader
-    /// agrees to it there.
     pub(in crate::chat) fn open_rewind(
         &mut self,
         key: String,
@@ -197,8 +193,6 @@ fn panel_actions(this: WeakEntity<TimelineView>) -> PanelActions {
     }
 }
 
-/// The panel as the open state and the target make it: file scopes go once
-/// the Harness found no files for them, unless nothing else would be left.
 fn panel_from(state: &RewindPanelState, target: crate::store::RewindTarget) -> Panel {
     let offered_files = target.modes.iter().any(|mode| mode.includes_files());
     let mut choices: Vec<RewindMode> = target

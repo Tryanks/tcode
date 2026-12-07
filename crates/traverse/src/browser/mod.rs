@@ -1,16 +1,3 @@
-//! The browser listener: the static bundle, password login and `/ws` into
-//! the same [`HostMux`] native devices reach over Traverse. It is plain HTTP
-//! for direct access on this machine or its LAN; a bind beyond loopback
-//! needs a password first.
-//!
-//! Wire contract with `crates/web`: `GET /auth/state` →
-//! `{"mode":"password","configured":bool}`; `POST /auth/setup` takes JSON
-//! `{password}` and `POST /auth/login` takes `{password, device_id,
-//! device_name}` and answers `{host_id, host_name, token}`; `/ws` opens
-//! with `{"type":"hello","protocol_version":…,"token":…,"device":{name,
-//! platform?}}` and is answered by `hello_ok` or `hello_rejected` with a
-//! `reason` of `token` or `protocol`. Only `PROTOCOL_VERSION` is accepted;
-//! the bundle and the listener ship together.
 mod auth;
 mod original;
 
@@ -39,9 +26,6 @@ use auth::{AuthStore, DeviceDetails};
 
 pub type StaticBundle = &'static [(&'static str, &'static [u8])];
 
-/// Answers a browser's hosting query for native devices; the Traverse host
-/// owns that state, so the listener is only handed a way to reach it. The
-/// listener adds the devices it holds tokens for itself.
 pub type HostingHandler =
     Arc<dyn Fn(HostingAction) -> Result<HostingState, ProtocolError> + Send + Sync>;
 
@@ -58,12 +42,8 @@ pub struct BrowserConfig {
 
 const MAX_CONNECTIONS: usize = 256;
 const UNAUTHENTICATED_DEADLINE: Duration = Duration::from_secs(5);
-/// Idle time before the listener pings a browser; two unanswered pings end
-/// the socket. Browsers answer pings below the page's JavaScript.
 const PING_INTERVAL: Duration = Duration::from_secs(10);
 
-/// The device fields a browser sends with `/auth/login`; setup carries
-/// none. The hello reports the platform later.
 #[derive(Deserialize)]
 struct LoginClaim {
     device_name: String,
@@ -134,9 +114,6 @@ impl Drop for BrowserServer {
     }
 }
 
-/// A bind beyond loopback is refused until a password exists in
-/// `data_dir`, so a LAN never sees the first-open setup page. [`serve`]
-/// enforces it; a host may ask earlier, before starting anything else.
 pub fn check_bind(listen: SocketAddr, data_dir: &Path) -> io::Result<()> {
     if listen.ip().is_loopback() || AuthStore::password_configured_at(data_dir)? {
         return Ok(());
@@ -300,8 +277,6 @@ where
     }
 }
 
-// Password hashing runs off the runtime's workers; the auth lock serializes
-// setup and login.
 async fn password_auth<S>(stream: &mut S, request: Request, shared: Arc<Shared>) -> io::Result<()>
 where
     S: AsyncWrite + Unpin,
@@ -312,7 +287,6 @@ where
         #[serde(flatten)]
         device: Option<LoginClaim>,
     }
-    // Requiring JSON prevents a cross-origin HTML form from claiming first setup.
     if !request.headers.get("content-type").is_some_and(|value| {
         value
             .split(';')
@@ -474,8 +448,6 @@ where
     );
     stream.write_all(handshake.as_bytes()).await?;
     stream.flush().await?;
-    // Apply the HTTP input bound while assembling frames too, before an
-    // unauthenticated peer can consume tungstenite's 64 MiB default.
     let config = WebSocketConfig::default()
         .read_buffer_size(crate::http::MAX_BODY_BYTES)
         .max_message_size(Some(crate::http::MAX_BODY_BYTES))
@@ -485,7 +457,6 @@ where
         .await
         .ok()
         .flatten();
-    // An older bundle is told so before its token is judged.
     if let Some(received) = first
         .as_ref()
         .and_then(|first| first["protocol_version"].as_u64())
@@ -522,18 +493,12 @@ where
         return Ok(());
     };
     let token = hello.token;
-    // Authenticated, the socket carries protocol lines, bounded as every
-    // network line is. The browser sends nothing until `hello_ok`, so the
-    // reader built for the hello holds nothing to carry over.
     let authenticated = WebSocketConfig::default()
         .max_message_size(Some(crate::wire::MAX_LINE))
         .max_frame_size(Some(crate::wire::MAX_LINE));
     let mut websocket =
         WebSocketStream::from_raw_socket(websocket.into_inner(), Role::Server, Some(authenticated))
             .await;
-    // The hosting list shows what the device calls itself now, not what it
-    // said when it logged in. The token already validated, so a failed write
-    // is not a reason to refuse the connection.
     if hello.device.is_valid() {
         let (name, platform) = hello.device.normalized();
         if let Err(error) = shared
@@ -563,8 +528,6 @@ where
     let connection = shared
         .mux
         .attach(tcode_protocol::Principal::Full, shared.policy);
-    // The token scopes retained-command keys across socket lifetimes, as the
-    // device id does on Traverse, so no two devices can share a dedup cache.
     let scope = auth::hex_hash(token.as_bytes());
     let relay = async {
         let mut unanswered_pings = 0_u8;
@@ -584,8 +547,6 @@ where
                 _ = tokio::time::sleep(PING_INTERVAL) => Input::Ping,
                 _ = shared.shutdown.recv() => Input::Shutdown,
             };
-            // Active streams may never reach the idle keepalive tick. Recheck
-            // before forwarding in either direction, including hosting polls.
             if !shared.auth.lock().unwrap().token_is_valid(&token) {
                 let _ = websocket.close(None).await;
                 break;
@@ -729,8 +690,6 @@ struct Following {
 }
 
 impl Following {
-    /// Resolves when what the hosting list shows may have changed; never
-    /// without a subscription.
     async fn changed(following: &mut Option<Self>) {
         let Some(Self {
             native, devices, ..

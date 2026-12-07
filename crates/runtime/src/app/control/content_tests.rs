@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 use tcode_protocol::{Command, CommandResponse};
 use tcode_services::store::Mutation;
 
-/// A thread the host wrote before it started, read back cold from the store.
 struct StoredThread {
     meta: SessionMeta,
     ts: u64,
@@ -141,9 +140,6 @@ fn texts(answer: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// The log's original entries stay readable by anchor after the provider compacted its
-/// context, after a rewind dropped later work and a retry appended more, and in a fork;
-/// each entry comes back fenced as quoted data.
 #[test]
 fn original_entries_are_read_by_anchor_after_compaction_rewind_retry_and_fork() {
     let store = TestStore::new("tcode-control-content-anchors");
@@ -272,9 +268,6 @@ fn original_entries_are_read_by_anchor_after_compaction_rewind_retry_and_fork() 
     );
 }
 
-/// An undone rewind gives the thread its turns back, and each of their
-/// entries answers to the anchor it had before the rewind: a model that
-/// read them then can cite them again.
 #[test]
 fn entries_an_undone_rewind_restores_keep_their_anchors() {
     let store = TestStore::new("tcode-control-content-undo-anchors");
@@ -315,9 +308,6 @@ fn entries_an_undone_rewind_restores_keep_their_anchors() {
     }
 }
 
-/// A long thread is answered within the budget with what was left out named, a huge output
-/// shown head and tail with a cursor that continues it, and a long outline cut to the newest
-/// turns.
 #[test]
 fn reading_a_very_long_thread_stays_within_budget_and_says_what_it_left_out() {
     let store = TestStore::new("tcode-control-content-budget");
@@ -394,8 +384,6 @@ fn reading_a_very_long_thread_stays_within_budget_and_says_what_it_left_out() {
     );
 }
 
-/// A discussion with no tool work outlines as each turn's question and conclusion, with the
-/// settle and unsettle the thread's metadata records placed after the entry they followed.
 #[test]
 fn a_discussion_outline_shows_each_turns_conclusion() {
     let store = TestStore::new("tcode-control-content-discussion");
@@ -454,8 +442,6 @@ fn a_discussion_outline_shows_each_turns_conclusion() {
     assert_eq!(range["turns"].as_array().unwrap().len(), 1);
 }
 
-/// An error buried in a large command output is found with its context, the output's secrets
-/// are redacted before matching and counted, and nothing of the secret comes back.
 #[test]
 fn search_in_item_finds_an_error_inside_a_large_output() {
     let store = TestStore::new("tcode-control-content-search");

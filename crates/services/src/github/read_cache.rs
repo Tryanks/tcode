@@ -9,7 +9,6 @@ use tcode_core::pull_request::PullRequestKey;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct ReadKey {
     pub(super) pull_request: PullRequestKey,
-    /// The credential fingerprint: answers are the account's own and never cross to another.
     pub(super) account: String,
     pub(super) read: String,
 }
@@ -44,9 +43,6 @@ enum Slot<V> {
     Loading(Arc<Flight<V>>),
 }
 
-/// Answers shared until their TTL, with one read in flight per key; a failure is handed to the
-/// readers already waiting and kept for no one else. The byte budget bounds what is retained:
-/// an answer larger than a quarter of it is served but not kept.
 pub(super) struct ReadCache<V> {
     slots: Mutex<HashMap<ReadKey, Slot<V>>>,
     budget: usize,
@@ -93,7 +89,6 @@ impl<V> ReadCache<V> {
             slots.insert(key.clone(), Slot::Loading(flight.clone()));
             flight
         };
-        // A load that panics still releases its waiters, with a failure no one keeps.
         let mut landing = Landing {
             cache: self,
             key: Some(key),

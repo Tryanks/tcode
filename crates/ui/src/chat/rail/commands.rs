@@ -106,7 +106,6 @@ impl Commands {
         }
         let mut running = Vec::new();
         let mut settled = Vec::new();
-        // Entries are in turn order, so the latest turn's are the last.
         let start = timeline
             .turns
             .len()
@@ -195,8 +194,6 @@ fn fitted(rail: &RailView) -> Rc<RefCell<Fitted>> {
     rail.motion.keep("rail-commands-fitted")
 }
 
-/// The card's rows never scroll: in a rail too short for them all it
-/// shows as many as fit and counts the rest.
 pub(super) fn fit(rail: &RailView, cx: &App) -> Fit {
     let rows: Vec<SharedString> = listed(rail)
         .iter()
@@ -564,10 +561,6 @@ mod tests {
         assert_eq!(commands.failed, 1);
     }
 
-    /// The card lists commands only: background work its harness reports as
-    /// an agent is not among them, whether the harness has not named its
-    /// call yet or its call is not in this thread, as for an agent one of
-    /// the thread's subagents started.
     #[test]
     fn an_agent_in_the_background_is_not_a_command() {
         let task = |id: &str, kind, item_id: Option<&str>| BackgroundTaskStatus {

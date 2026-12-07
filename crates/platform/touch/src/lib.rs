@@ -1,10 +1,3 @@
-//! Two-finger gestures for Tcode's mobile platform backends.
-//!
-//! gpui-fast's portable recognizer follows one touch at a time and recognizes
-//! no pinch, so a second finger is resolved here, before gpui sees it: the
-//! first finger's gesture is cancelled, and the pair then moves as a pan of its
-//! midpoint and scales as a pinch about it.
-
 use gpui::{
     Modifiers, PinchEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource,
     TouchEvent, TouchId, TouchPhase,
@@ -12,7 +5,6 @@ use gpui::{
 
 #[derive(Default)]
 pub struct TwoFingerGestures {
-    /// Fingers down, in the order they landed; the first two make the pinch.
     touches: Vec<(TouchId, Point<Pixels>)>,
     state: State,
 }
@@ -27,14 +19,10 @@ enum State {
         span: f32,
         moved: bool,
     },
-    /// A pinch ended with fingers still down. They are held back until all
-    /// lift, so the finger left behind does not turn into a pan or a tap.
     Draining,
 }
 
 impl TwoFingerGestures {
-    /// Resolves the touches the platform reported together into the input
-    /// gpui receives, in order.
     pub fn handle(&mut self, events: impl IntoIterator<Item = TouchEvent>) -> Vec<PlatformInput> {
         let mut inputs = Vec::new();
         for event in events {
@@ -87,8 +75,6 @@ impl TwoFingerGestures {
             TouchPhase::Ended | TouchPhase::Cancelled => {
                 let index = self.touches.iter().position(|(id, _)| *id == event.id);
                 match self.state {
-                    // A release is forwarded even for a finger not tracked
-                    // since a reset, so gpui's recognizer never waits on it.
                     State::Forwarding => inputs.push(PlatformInput::Touch(event)),
                     State::Pinching { .. } if index.is_some_and(|index| index < 2) => {
                         self.flush_pan(inputs);
@@ -240,9 +226,6 @@ mod tests {
             ]
         );
 
-        // UIKit reports only the fingers that moved. Spreading one finger to
-        // twice the span pans by the midpoint's travel and scales by 2 about
-        // where the midpoint now is.
         assert_eq!(
             describe(gestures.handle([touch(2, TouchPhase::Moved, 300., 110.)])),
             [

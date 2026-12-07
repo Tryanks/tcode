@@ -1,6 +1,3 @@
-//! The `sftp` subsystem: the machine user's files as OpenSSH's sftp-server
-//! serves them, relative paths starting from the home directory. On Windows
-//! a path reads `/C:/Users/...`, as Win32-OpenSSH writes it.
 use std::{
     collections::HashMap,
     ffi::OsString,
@@ -27,7 +24,6 @@ const ENTRIES_PER_READ: usize = 100;
 
 enum Open {
     File(tokio::fs::File),
-    /// `entries` is `None` until the first `readdir` reads the directory.
     Dir {
         path: PathBuf,
         entries: Option<std::collections::VecDeque<File>>,
@@ -70,7 +66,6 @@ impl Sftp {
     }
 }
 
-/// `path` without `.` and `..`, which never climbs above its root.
 fn normalize(path: &Path) -> PathBuf {
     let mut normal = PathBuf::new();
     for component in path.components() {
@@ -127,8 +122,6 @@ fn ok(id: u32) -> Status {
     }
 }
 
-/// Apply what `attrs` sets to `path`. Owners are left alone, as a user's
-/// sftp-server cannot change them either.
 async fn apply(path: &Path, attrs: &FileAttributes) -> io::Result<()> {
     if let Some(size) = attrs.size {
         tokio::fs::OpenOptions::new()

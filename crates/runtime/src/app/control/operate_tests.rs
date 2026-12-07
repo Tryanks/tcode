@@ -20,7 +20,6 @@ fn call(
     cx.run_until_recv(&answer)
 }
 
-/// A project at `root` that the store held before the host started.
 fn stored_project(store: &TestStore, id: &str, root: &Path, edit: impl FnOnce(&mut Project)) {
     std::fs::create_dir_all(root).unwrap();
     let mut project = Project::from_root(root.to_path_buf());
@@ -29,7 +28,6 @@ fn stored_project(store: &TestStore, id: &str, root: &Path, edit: impl FnOnce(&m
     store.upsert_project(&project).unwrap();
 }
 
-/// A thread of `project` working in `cwd` that the store held before the host started.
 fn stored(
     store: &TestStore,
     id: &str,
@@ -78,9 +76,6 @@ fn permission(meta: &SessionMeta) -> Option<&serde_json::Value> {
         .map(|selection| &selection.value)
 }
 
-/// `start_thread` makes one ordinary thread whose first message is the agent's, leaves the
-/// user's standing draft alone, and a retry with the same request id — also after the host
-/// restarts — answers with that thread instead of making another.
 #[test]
 fn start_thread_makes_one_ordinary_thread_across_retries_and_restarts() {
     let store = TestStore::new("tcode-control-start-thread");
@@ -118,8 +113,6 @@ fn start_thread_makes_one_ordinary_thread_across_retries_and_restarts() {
     };
     state.open(cx, &draft);
 
-    // The model may not choose the permission mode, leave the project or attach a file the
-    // user did not attach; nothing is made.
     let shot = cx.seen().status("caller").attachments_dir.join("shot.png");
     std::fs::create_dir_all(shot.parent().unwrap()).unwrap();
     std::fs::write(&shot, b"png").unwrap();
@@ -220,10 +213,6 @@ fn start_thread_makes_one_ordinary_thread_across_retries_and_restarts() {
     assert_eq!(started(cx).len(), 1);
 }
 
-/// `subagent: true` makes the thread the caller's child: it works in the caller's directory,
-/// runs with the permission the child-approval setting chooses rather than the project's
-/// default, carries the report contract and owes the caller a report. A worktree is only for a
-/// subagent, and one that cannot be made starts no subagent at all.
 #[test]
 fn a_subagent_is_a_child_that_owes_its_caller_a_report() {
     use tcode_core::settings::ChildApprovalMode;
@@ -614,8 +603,6 @@ fn an_untitled_started_thread_is_titled_from_its_first_message() {
     assert_eq!(cx.seen().session(&id).unwrap().title, MESSAGE);
 }
 
-/// `send_message` reaches threads in each mode as the agent's message, reopens a settled
-/// thread and says so, and never counts as the user's activity.
 #[test]
 fn send_message_queues_steers_and_schedules_as_the_agent() {
     let store = TestStore::new("tcode-control-send");
@@ -735,8 +722,6 @@ fn send_message_queues_steers_and_schedules_as_the_agent() {
     assert_eq!(said(cx, "settled", MessageOrigin::Agent)[0], text);
 }
 
-/// A queued message is dropped and the others stay; the permission mode stays the user's;
-/// a fork answers with the new thread's id.
 #[test]
 fn control_thread_drops_a_queued_message_keeps_the_permission_mode_and_forks() {
     let store = TestStore::new("tcode-control-thread");
@@ -770,7 +755,6 @@ fn control_thread_drops_a_queued_message_keeps_the_permission_mode_and_forks() {
             resumable,
         );
     }
-    // Two turns of `history`, the second with a checkpoint to fork before.
     for (ts, event) in [
         AgentEvent::ItemCompleted(agent::ThreadItem {
             id: "first".into(),
@@ -1004,9 +988,6 @@ fn git_answers_with_the_outcome_and_refuses_unsafe_checkouts() {
     );
 }
 
-/// A quick chat moves itself into another project. The move is audited in the thread with
-/// the project it went to, and the turn that asked keeps its provider until it ends, when
-/// the provider leaves the old directory.
 #[test]
 fn move_thread_moves_the_caller_and_keeps_its_turn() {
     let store = TestStore::new("tcode-control-move-thread");
@@ -1186,7 +1167,6 @@ fn a_thread_under_a_collaboration_is_told_it_and_starts_its_collaborators_only()
             .collect(),
     );
     assert!(call(&state, cx, "lead", ControlOp::StartThread(lighter)).is_err());
-    // Another model is refused as a subagent only: the collaboration is what refuses it.
     assert!(call(&state, cx, "lead", with("other-subagent", true, "another")).is_err());
     assert!(call(&state, cx, "lead", with("other-thread", false, "another")).is_ok());
 

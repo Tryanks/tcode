@@ -1,5 +1,3 @@
-//! Polling reader and canonical mapper for Claude subagent transcript JSONL.
-
 use crate::JsonValueExt as _;
 use std::collections::HashMap;
 use std::fs::File;
@@ -19,13 +17,10 @@ enum ChildTool {
     },
 }
 
-/// Stateful mapper for one subagent transcript. Tool calls are retained until
-/// their matching result arrives so completion snapshots keep the original input.
 pub(crate) struct TranscriptMapper {
     parent_id: String,
     tools: HashMap<String, ChildTool>,
     next_user_id: u64,
-    /// Latest model/effort seen on an assistant record, until taken.
     model: Option<(Option<String>, Option<String>)>,
 }
 
@@ -182,8 +177,6 @@ impl TranscriptMapper {
                     } else {
                         ItemStatus::Completed
                     };
-                    // A background launch only acknowledges the spawn; the
-                    // nested subagent settles through its own task_notification.
                     if background || launch_acknowledged(value, &output) {
                         continue;
                     }
@@ -233,9 +226,6 @@ impl TranscriptMapper {
     }
 }
 
-/// Whether a nested Agent result only reports an asynchronous launch. Claude
-/// writes `toolUseResult.status` for top-level agents but omits it from
-/// subagent transcripts, where the acknowledgement text is the only marker.
 fn launch_acknowledged(value: &Value, output: &str) -> bool {
     ["/tool_use_result/status", "/toolUseResult/status"]
         .iter()
@@ -347,11 +337,6 @@ pub(crate) fn find_transcript(
     None
 }
 
-/// Every subagent's `.meta.json` in a session. Claude Code 2.1.322 writes
-/// a subagent's transcript to `<session>/subagents/agent-<id>.jsonl`, or
-/// under the subdirectory it records for the agent
-/// (`agentTranscriptSubdirs`, `workflows/<run>` for a workflow's agents),
-/// and its metadata beside it as `agent-<id>.meta.json`.
 fn subagent_metas(session_dir: &Path) -> Vec<PathBuf> {
     fn visit(dir: &Path, metas: &mut Vec<PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -394,8 +379,6 @@ fn find_named_dir(root: &Path, name: &str, depth: usize) -> Option<PathBuf> {
     None
 }
 
-/// `(model, effort)` from an assistant record: `message.model` and the
-/// top-level `effort` that Claude writes to transcripts.
 pub(crate) fn model_and_effort(value: &Value) -> Option<(Option<String>, Option<String>)> {
     if value.str_at("type") != Some("assistant") {
         return None;
@@ -493,10 +476,6 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
-    /// A workflow's agent, which Claude Code 2.1.322 writes under
-    /// `<session>/subagents/workflows/<run>/` (its transcript path is
-    /// `subagents/<recorded subdir>/agent-<id>.jsonl`, the metadata the same
-    /// path ending `.meta.json`), is found by the tool call that spawned it.
     #[test]
     fn a_transcript_in_a_subagents_subdirectory_is_found() {
         let claude_dir =
@@ -521,9 +500,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(claude_dir);
     }
 
-    /// Claude's Read of an image yields the image block and then a synthetic
-    /// user text with the display scale; the child shows the image on its
-    /// tool call and nothing as a user message.
     #[test]
     fn image_read_shows_the_image_and_not_the_synthetic_scale_note() {
         let mut mapper = TranscriptMapper::new("spawn-1");

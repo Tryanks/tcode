@@ -5,9 +5,6 @@ use url::Url;
 
 use crate::config::Config;
 
-/// Where clients reach this instance: `https://<hostname>[:port]/` when a
-/// hostname is configured (a TLS-terminating proxy in front of `tls.mode =
-/// "off"` still serves HTTPS), else the plain listener itself.
 pub fn public_base(config: &Config, http_addr: SocketAddr) -> Url {
     match config.hostname.as_deref().filter(|host| !host.is_empty()) {
         Some(hostname) => {
@@ -33,8 +30,6 @@ pub fn compose(config: &Config, base: &Url, updated_at: String) -> Manifest {
     } else {
         0
     };
-    // `0` marks a relay without QUIC address discovery; absent means the
-    // client's default port, so a relay-only instance must send `0`.
     let mut relays = vec![ManifestRelay {
         url: base.clone(),
         quic_port: Some(quic_port),

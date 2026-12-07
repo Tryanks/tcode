@@ -2,7 +2,6 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::io;
 use tcode_protocol::QueryResponse;
 
-/// An owned encoded selection that can be decoded after releasing the session log.
 pub struct ImageRead {
     encoded: Vec<u8>,
     kind: ImageReadKind,

@@ -38,8 +38,6 @@ impl TerminalDrawer {
                         move |window, cx| {
                             let drawer = drawer.clone();
                             h_flex()
-                                // A bell's dot folds in before the close button,
-                                // and away once the terminal is answered.
                                 .children(
                                     crate::motion::shown(
                                         ("terminal-bell", id),
@@ -139,9 +137,6 @@ impl TerminalDrawer {
         let active_exited = tabs
             .iter()
             .any(|(id, _, exited, _)| Some(*id) == active_id && *exited);
-        // A compact page gives the drawer one toolbar row on the page inset:
-        // the tab strip, a new-terminal target, and everything else in an
-        // overflow menu rather than five dense controls fighting for 393pt.
         let new_tooltip = if at_limit {
             crate::tr!("terminal.max_reached", count = MAX_TERMINALS_PER_SESSION)
         } else {

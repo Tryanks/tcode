@@ -133,9 +133,6 @@ impl AutoActivityExpansions {
         }
 
         if recency == AutoActivityRecency::Older {
-            // During rapid bursts, keep at most the current detail and its
-            // immediate predecessor open; a pending timer must not hold an
-            // activity open after a second successor arrives.
             self.insert(session_key, key, AutoActivityExpansion::Collapsed);
             return AutoActivityObservation {
                 expanded: false,
@@ -338,9 +335,6 @@ mod tests {
     use crate::test_frames::draw_settled;
     use gpui::TestAppContext;
 
-    /// A successor with nothing to show yet does not take an open detail's
-    /// place: the latest command stays open while the edit after it waits
-    /// for its diff, and folds as the edit opens on it.
     #[gpui::test]
     fn an_edit_before_its_diff_leaves_the_latest_open(cx: &mut TestAppContext) {
         use agent::{FileChange, FileChangeKind, ItemStatus};
@@ -538,8 +532,6 @@ mod tests {
         run(&mut threads, &first_turn, "newer", cx);
         assert!(command_open(cx, "shared").is_some());
 
-        // The pane moves to the second thread before it does, and a command
-        // of the same id starts there later.
         threads.bind(&view, &second, cx);
         let second_turn = start(&mut threads, &second, cx);
         draw_settled(cx);

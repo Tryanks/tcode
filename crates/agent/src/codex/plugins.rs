@@ -1,10 +1,3 @@
-//! Codex's native plugin management, driven through one temporary
-//! `codex app-server` per listing or mutation.
-//!
-//! Every discovery request names the context directory in `cwds`: repo
-//! marketplaces and the plugins installed from them are found only through
-//! `cwds`, and `spawn_server` gives the server no working directory of its own.
-
 use crate::JsonValueExt as _;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
@@ -27,7 +20,6 @@ use crate::{
 };
 
 const DETAILS_CONCURRENCY: usize = 4;
-/// Marketplaces Codex itself ships or syncs from OpenAI.
 const OFFICIAL_MARKETPLACES: [&str; 5] = [
     "openai-curated",
     "openai-curated-remote",
@@ -35,10 +27,6 @@ const OFFICIAL_MARKETPLACES: [&str; 5] = [
     "openai-bundled",
     "openai-primary-runtime",
 ];
-/// An upstream race in Codex 0.159.3: servers started at the same moment on
-/// a `CODEX_HOME` that was never initialized can exit with this error, as when
-/// a session and a plugin listing start together on a new shadow home. It did
-/// not recur on an initialized home, so one later start succeeds.
 const SQLITE_RACE: &str = "failed to initialize sqlite state runtime";
 const SQLITE_RACE_RETRY_DELAY: Duration = Duration::from_millis(500);
 
@@ -122,9 +110,6 @@ impl Server {
             .expect("one reply per request")
     }
 
-    /// Sends the whole batch before reading; the server answers concurrently
-    /// and in any order. The outer error is the connection's, the inner ones
-    /// are each request's native error.
     async fn requests(
         &mut self,
         batch: Vec<(&str, Value)>,
@@ -181,7 +166,6 @@ impl Server {
                 if let (Some(child), Some(stdin)) = (self.child.take(), self.stdin.take()) {
                     let (mut child, exit) = exit_status_once_gone(child, &error).await;
                     status = exit;
-                    // The stderr tail joins its reader, so the child must be gone.
                     stop_child(&mut child, stdin);
                 }
                 Err(enrich_startup_error(error, status, &mut self.stderr_tail))
@@ -283,7 +267,6 @@ struct Summary {
     name: String,
     #[serde(default)]
     version: Option<String>,
-    /// The manifest version of a local plugin, whose `version` is null.
     #[serde(default)]
     local_version: Option<String>,
     #[serde(default)]
@@ -430,9 +413,6 @@ fn listing(catalog: &Catalog, config: &Value, skills: &Value, hooks: &Value) -> 
         }
     }
 
-    // `marketplace/remove` leaves the marketplace's installed plugins
-    // installed and active but no longer listed, so it is offered only once
-    // none are installed.
     let mut marketplace_actions = vec![MarketplaceAction::Add];
     for marketplace in &marketplaces {
         let removable = configured
@@ -520,8 +500,6 @@ fn entry(
         id: plugin.id.clone(),
         name: plugin.name.clone(),
         version: plugin.version.clone().or(plugin.local_version.clone()),
-        // `version` is what the marketplace backend advertises and
-        // `localVersion` the copy on disk.
         latest_version: plugin
             .installed
             .then(|| plugin.version.clone().zip(plugin.local_version.clone()))
@@ -566,8 +544,6 @@ fn of_plugin<'a>(item: &'a Value, id: &str) -> Option<&'a Value> {
     (item.str_at("pluginId") == Some(id)).then_some(item)
 }
 
-/// Codex runs a plugin hook only once it is reviewed natively; `untrusted`
-/// and `modified` hooks are skipped until then.
 fn untrusted_hooks(id: &str, hooks: &Value) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for hook in listed(hooks, "hooks").filter_map(|hook| of_plugin(hook, id)) {
@@ -582,8 +558,6 @@ fn untrusted_hooks(id: &str, hooks: &Value) -> Vec<String> {
     names
 }
 
-/// The installed copy, `…/plugins/cache/<marketplace>/<plugin>/<version>`,
-/// as the plugin's listed skills and hooks locate it.
 fn cache_root(
     plugin: &Summary,
     marketplace: &str,
@@ -635,8 +609,6 @@ fn actions(plugin: &Summary) -> Vec<PluginAction> {
     ]
 }
 
-/// Local catalogs are read in full so components are disclosed before an
-/// install; a remote catalog only for its installed plugins.
 fn detail_requests(catalog: &Catalog) -> Vec<(String, Value)> {
     let mut requests = Vec::new();
     for marketplace in &catalog.marketplaces {
@@ -673,9 +645,6 @@ fn apply_detail(entry: &mut ProviderPluginEntry, detail: Detail) {
     declared.apps = Some(detail.apps.into_iter().map(|app| app.name).collect());
 }
 
-/// The request for one mutation. `offered` is the current `plugin/list`,
-/// which names the marketplace an install reads from. Hook trust is never
-/// bypassed: it stays a native review.
 fn op_request(op: &PluginOp, offered: &[Marketplace]) -> Result<(&'static str, Value), AgentError> {
     let request = match op {
         PluginOp::Install { id, scope, .. } => {
@@ -723,7 +692,6 @@ fn op_request(op: &PluginOp, offered: &[Marketplace]) -> Result<(&'static str, V
     Ok(request)
 }
 
-/// Codex installs and enables plugins only in the user's `config.toml`.
 fn user_scope(scope: PluginScope) -> Result<(), AgentError> {
     match scope {
         PluginScope::User => Ok(()),
@@ -778,8 +746,6 @@ fn outcome(op: &PluginOp, result: &Value) -> PluginOpOutcome {
 mod tests {
     use super::*;
 
-    /// The frame with JSON-RPC `id` in a recording: the request when
-    /// `request`, otherwise its response's `result`.
     fn frame(name: &str, id: i64, request: bool) -> Value {
         let path = format!(
             "{}/tests/fixtures/plugins/codex/{name}",
@@ -822,9 +788,6 @@ mod tests {
         .to_vec()
     }
 
-    /// Recordings: `plugin/list {cwds:[proj]}` before the install (A#4), then
-    /// `plugin/installed`, `skills/list` and `hooks/list` once alpha was
-    /// installed and enabled (A#10–12), `plugin/read alpha` (A#5).
     #[test]
     fn listing_unions_installed_state_with_details_and_hook_trust() {
         let catalog = merge(
@@ -926,7 +889,6 @@ mod tests {
         assert_eq!(listing.marketplace_actions, [MarketplaceAction::Add]);
         assert!(listing.errors.is_empty());
 
-        // After `plugin/uninstall` (A#25) nothing from the marketplace is installed.
         let uninstalled = merge(
             recorded("plugin-list-with-cwds.jsonl", 4),
             recorded("plugin-installed.jsonl", 25),
@@ -949,9 +911,6 @@ mod tests {
         );
     }
 
-    /// Recordings after `config/value/write enabled=false`: `plugin/installed`
-    /// (A#14), `skills/list` (A#16) and `hooks/list` (A#18), from which the
-    /// disabled plugin is absent.
     #[test]
     fn disabled_plugin_offers_enable_and_claims_no_hook_trust() {
         let catalog = merge(

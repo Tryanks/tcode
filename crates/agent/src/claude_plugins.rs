@@ -1,6 +1,3 @@
-//! Claude Code's native plugin management, driven through `claude plugin …`
-//! with one child process per command.
-
 use crate::JsonValueExt as _;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -23,10 +20,6 @@ const DETAILS_CONCURRENCY: usize = 4;
 const OFFICIAL_MARKETPLACE: &str = "claude-plugins-official";
 const OFFICIAL_MARKETPLACE_REPO: &str = "anthropics/claude-plugins-official";
 
-/// `CLAUDECODE` and `CLAUDE_CODE_CHILD_SESSION` make the CLI ignore
-/// `--accept-command` ("ignored inside a Claude Code session"), and Tcode is
-/// often started from a shell that Claude Code spawned. `CLAUDE_CODE_ENTRYPOINT`
-/// is stripped for the same nesting reason as sessions.
 const NESTED_SESSION_VARS: [&str; 3] = [
     "CLAUDECODE",
     "CLAUDE_CODE_ENTRYPOINT",
@@ -45,9 +38,6 @@ pub(crate) async fn list(context: &PluginContext) -> Result<PluginListing, Agent
     let in_context = InContext::new(context);
     let mut listing = listing(plugins, marketplaces, &in_context);
 
-    // Details do not depend on the directory, so a project's listing reads
-    // them only for what this project's scopes hold; the listing from
-    // outside any project reads the rest.
     let installed: Vec<String> = listing
         .entries
         .iter()
@@ -146,8 +136,6 @@ async fn run_cli(context: &PluginContext, args: &[String]) -> Result<CliOutput, 
     .await
 }
 
-/// Mutations print one JSON result on the last stdout line; command-source
-/// installs print the command and its mode as human text before it.
 fn last_json_line(stdout: &str) -> Option<(Value, String)> {
     let mut lines: Vec<&str> = stdout
         .lines()
@@ -387,9 +375,6 @@ fn listing(
                     version: None,
                     latest_version: None,
                     description: None,
-                    // Installed entries carry no source; an available
-                    // listing of the same id names it, and otherwise the
-                    // marketplace's kind stands for it.
                     source: PluginSource {
                         kind: marketplace_kind(marketplace.as_deref()),
                         marketplace,
@@ -671,8 +656,6 @@ mod tests {
         }
     }
 
-    /// The probe's project was `/tmp/tcode-probe/proj`, reported as its
-    /// realpath; a context outside it must not act on its installations.
     #[test]
     fn listing_groups_installations_by_id_and_offers_scopes_of_the_context_only() {
         let listed = parse_listed(&fixture("plugin-list-available-after-install.json")).unwrap();

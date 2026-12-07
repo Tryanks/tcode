@@ -1,7 +1,3 @@
-//! A single browser task owns the socket and pending writes. HostLink restores
-//! subscriptions from applied cursors. Every browser callback only enqueues
-//! an event; dropping a connection removes callbacks,
-//! event listeners and timers so stale sockets cannot affect a newer attempt.
 use std::collections::VecDeque;
 
 use async_channel::{Receiver, Sender};
@@ -146,7 +142,6 @@ pub fn connect(token: String, device: DeviceIdentity) -> Transport {
     let (state_tx, state) = async_channel::unbounded();
     let originals = std::sync::Arc::new(BrowserOriginal(token.clone()));
     wasm_bindgen_futures::spawn_local(async move {
-        // Receiver-only closure must also wake an idle connection/backoff.
         race(
             connection_loop(token, device, &outgoing, &incoming, &state_tx),
             async {
@@ -373,7 +368,6 @@ async fn connection_loop(
                 }
             }
         }
-        // Discard any backoff timer/wakeup already queued before opening.
         while events.try_recv().is_ok() {}
         let mut immediate = false;
         let mut stable_ms = 0;
@@ -418,8 +412,6 @@ async fn connection_loop(
                             None
                         };
                         if let Some(failure) = failure {
-                            // A revoked or stale token: forget the machine so
-                            // the login page takes over on reload.
                             if failure == ConnectionFailure::AuthenticationRejected {
                                 if let Ok(Some(storage)) = crate::host::window().local_storage() {
                                     let _ = storage.remove_item("tcode.last_host");
@@ -528,8 +520,6 @@ fn buffer_write(line: String, buffered: &mut VecDeque<String>) {
     }
 }
 
-/// The browser listener authenticates by the bearer token login issued;
-/// the device fields name this browser in the machine's device list.
 fn browser_hello(device: &DeviceIdentity, token: &str) -> String {
     serde_json::json!({
         "type": "hello",

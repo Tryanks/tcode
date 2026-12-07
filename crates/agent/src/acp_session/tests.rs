@@ -9,11 +9,6 @@ fn update(json: Value) -> acp::SessionUpdate {
     serde_json::from_value(json).expect("valid session/update payload")
 }
 
-/// An agent that never answers `initialize` (cline 3.0.39) holds its
-/// session's start until the session is stopped. The agent here is a
-/// process that reads its stdin and says nothing; it tells the test when
-/// `initialize` has reached it, so the stop lands on a start that is
-/// waiting for the answer.
 #[test]
 fn a_start_its_agent_never_answers_ends_when_the_session_stops() {
     use std::io::BufRead as _;
@@ -284,7 +279,6 @@ fn file_tools_preserve_operation_kind_and_render_available_change_evidence() {
             FileChangeKind::Rename,
             "--- a/file.rs\n+++ b/file.rs\n@@ -1,1 +1,1 @@\n-old\n+new\n",
         ),
-        // The kind a call has when its agent names none (schema 1.18.0).
         (
             "other",
             Some("old\n"),
@@ -350,8 +344,6 @@ fn file_tools_preserve_operation_kind_and_render_available_change_evidence() {
             }]
         );
     }
-    // An edit's diff arrives once it is applied; until then it is the
-    // files its locations name.
     for (kind, operation) in [
         ("delete", FileChangeKind::Delete),
         ("move", FileChangeKind::Rename),
@@ -399,8 +391,6 @@ fn file_tools_preserve_operation_kind_and_render_available_change_evidence() {
     );
 }
 
-/// ACP carries a tool's images as `image` content blocks: they become
-/// the item's images whatever the tool's kind, never text.
 #[test]
 fn image_content_blocks_become_image_reads() {
     for kind in ["read", "other"] {
@@ -466,9 +456,6 @@ fn other_tool_kinds_map_to_tool_cards_and_think_to_reasoning() {
     }
 }
 
-/// A `read` call is a read of the file its location names, from the
-/// line it names (`ToolKind::Read`, `ToolCallLocation {path, line}` of
-/// agent-client-protocol-schema 1.18.0).
 #[test]
 fn a_read_is_the_file_and_line_it_locates() {
     let events = state().apply_update(update(json!({
@@ -684,10 +671,6 @@ fn modes_and_categorized_config_become_provider_options() {
     }
 }
 
-/// A registry agent may answer `session/new` before it knows its models and
-/// push them in a `config_option_update` (ACP schema: `SessionConfigOption`
-/// of category `model`). The session reports them when they arrive, and not
-/// again while they stay the same.
 #[test]
 fn an_agents_models_are_reported_when_its_model_option_brings_them() {
     let mut state = State::new(ProviderKind::Acp, PathBuf::from("/workspace"));
@@ -728,10 +711,6 @@ fn an_agents_models_are_reported_when_its_model_option_brings_them() {
     assert_eq!(reported(state.apply_update(pushed())), None);
 }
 
-/// An ACP agent's mode, from `modes` or a config option of category `mode`,
-/// says what runs without asking, so the composer's permission control
-/// carries it. Cursor and Grok have a permission control of their own,
-/// chosen at launch, and keep their mode among the model's traits.
 #[test]
 fn a_mode_is_the_permission_control_of_a_provider_without_one() {
     let modes: acp::SessionModeState = serde_json::from_value(json!({
@@ -781,8 +760,6 @@ fn a_mode_is_the_permission_control_of_a_provider_without_one() {
     }
 }
 
-/// Grok 1.0.46 asking to run a command, and Tcode's answer when the
-/// person allowed it once, as recorded (`tests/fixtures/grok/README.md`).
 #[test]
 fn permission_request_carries_the_agents_own_options() {
     let recorded: Vec<Value> = include_str!("../../tests/fixtures/grok/resumed_turn.jsonl")
@@ -840,11 +817,6 @@ fn permission_request_carries_the_agents_own_options() {
     ));
 }
 
-/// `fs/write_text_file` (ACP schema 1.18.0, `WriteTextFileRequest`) names
-/// no tool call. gemini-cli 0.68.0 writes through it from inside an
-/// `edit` call that locates the file, and completes the call with a
-/// `diff` for a file it modified but only the text "Created …" for one it
-/// created (`zedIntegration`'s `runTool`, `EditToolInvocation.execute`).
 #[test]
 fn a_file_written_for_a_call_is_that_calls_change_once() {
     let cwd = std::env::temp_dir().join(format!("tcode-acp-write-{}", uuid::Uuid::new_v4()));
@@ -924,10 +896,6 @@ fn a_file_written_for_a_call_is_that_calls_change_once() {
     let _ = std::fs::remove_dir_all(&cwd);
 }
 
-/// A permission request ends without the user in the two ways ACP
-/// (schema 1.18.0) has: Tcode answers `cancelled` on an interrupt, as
-/// `session/cancel` requires, and the agent withdraws it with
-/// `$/cancel_request`. Either way it is reported resolved.
 #[test]
 fn a_permission_request_ended_without_the_user_is_reported_resolved() {
     smol::block_on(async {
@@ -1055,9 +1023,6 @@ fn stop_reasons_map_to_turn_status() {
     assert!(message.is_some());
 }
 
-/// Each attachment goes as the block the agent's `promptCapabilities` take it
-/// in, after the text; one it does not take reaches it as its path appended to
-/// the text.
 #[test]
 fn attachments_go_as_the_blocks_the_agent_takes_and_the_rest_as_paths() {
     use base64::Engine as _;
@@ -1170,9 +1135,6 @@ fn completed_whole_file_diffs_journal_writes_for_relayed_rewind() {
         [AgentEvent::ItemCompleted(_)]
     ));
 
-    // Hunk diffs with `_meta.old_line` and diffs whose `newText` does not match
-    // the file on disk are skipped by the journal so restore never truncates a
-    // file to a fragment.
     let hunk_file = work.join("hunk.txt");
     std::fs::write(&hunk_file, b"untouched\n").unwrap();
     let _ = state.apply_update(update(json!({
@@ -1221,9 +1183,6 @@ fn completed_whole_file_diffs_journal_writes_for_relayed_rewind() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// Antigravity appends its launch-only `full-access` permission choice to the
-/// wire `mode` descriptor, switches wire modes live, and pins `mode` to
-/// `full-access` when launched with `--dangerously-skip-permissions`.
 #[test]
 fn antigravity_mode_appends_full_access_and_honors_launch_override() {
     let config: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([{

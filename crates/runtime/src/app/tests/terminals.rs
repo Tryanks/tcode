@@ -1,7 +1,5 @@
 use super::*;
 
-/// Deleting a project kills the PTY its unsent draft left running off screen
-/// instead of leaving it behind forever.
 #[test]
 fn deleting_a_project_ends_the_terminal_its_draft_left_running() {
     let cx = &mut TestAppContext::default();

@@ -2,9 +2,6 @@ use super::*;
 use tcode_protocol::{AskingKind, SubagentAsking};
 
 impl AppState {
-    /// Reroute provider-native subagent transcript items into read-only mirror
-    /// sessions. Returns true when the event was consumed instead of entering
-    /// the parent session's ordinary event path.
     pub(super) fn reroute_native_subagent_event(
         &mut self,
         parent_session_id: &str,
@@ -64,10 +61,6 @@ impl AppState {
             return false;
         };
 
-        // Check child ownership before content: a Subagent item inside a mirror
-        // is content of that mirror, and has a nested mirror of its own under
-        // it from the spawn on: the grandchild's transcript may reach the host
-        // late or never, and its row must open while it runs.
         if let Some(parent_item_id) = item.parent_item_id.as_deref() {
             let mirror_id =
                 self.ensure_native_subagent_mirror(parent_session_id, parent_item_id, None, cx);
@@ -79,12 +72,6 @@ impl AppState {
                 );
                 return true;
             };
-            // A child item before any Subagent status means the subagent is
-            // evidently running: open its turn. One arriving after the terminal
-            // status is folded into that closed turn rather than opening a
-            // zero-length one — the provider orders the terminal update after
-            // the transcript's final flush, so this is only a stray straggler
-            // and it still belongs to the work it came from.
             if !self.native_subagent_turns.contains_key(&mirror_id) {
                 self.sync_mirror_turn(&mirror_id, true, parent_item_id, TurnStatus::Completed, cx);
             }
@@ -211,11 +198,6 @@ impl AppState {
         self.sync_mirror_turn(mirror_id, in_progress, &item.id, turn_status, cx);
     }
 
-    /// Mirrors never receive provider Turn events, but the chat view derives
-    /// its working indicator, live timer, and live work-log expansion from
-    /// timeline turn state — so synthesize the boundaries from the parent
-    /// Subagent item's lifecycle: `native_subagent_turns` holds `true` while
-    /// it is in progress and `false` once it reached a terminal status.
     fn sync_mirror_turn(
         &mut self,
         mirror_id: &str,
@@ -337,8 +319,6 @@ impl AppState {
         let mut meta = SessionMeta::new(parent.provider, parent.cwd.clone(), parent.model.clone());
         meta.project_id = parent.project_id.clone();
         meta.profile_id = parent.profile_id.clone();
-        // Native children inherit the launch settings until the provider reports
-        // a child-specific model or effort on its Subagent item.
         meta.option_selections = parent.option_selections.clone();
         meta.acp_agent_id = parent.acp_agent_id.clone();
         meta.parent_session_id = Some(parent.id.clone());

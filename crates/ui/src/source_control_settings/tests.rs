@@ -25,9 +25,6 @@ fn status(kind: HostKind, source: Option<CredentialSource>) -> HostStatus {
     }
 }
 
-/// What a machine reports: github.com through a gh login with two accounts, a self-hosted
-/// Forgejo whose saved token it refused, gitlab.com with glab installed and signed out, and an
-/// Azure organization the user paused.
 fn reported() -> tcode_core::settings::Settings {
     let mut settings = tcode_core::settings::Settings {
         language: Some(crate::LANGUAGE_ENGLISH.into()),
@@ -182,8 +179,6 @@ fn click(selector: &'static str, cx: &mut VisualTestContext) {
     crate::test_frames::draw_settled(cx);
 }
 
-/// Each platform's row says where it stands from what the machine reports, and offers one
-/// action: Connect where nothing is in use, Manage otherwise.
 #[gpui::test]
 fn rows_show_each_platforms_standing_and_one_action(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
@@ -221,9 +216,6 @@ fn rows_show_each_platforms_standing_and_one_action(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("source-control-add-host").is_some());
 }
 
-/// Connecting sends the token to the machine to verify; a refusal and an unreachable platform
-/// leave it unsaved and say why, Save anyway saves it as it is, and an accepted token shows the
-/// account it signs in as.
 #[gpui::test]
 fn connecting_verifies_the_token_before_the_machine_saves_it(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
@@ -302,8 +294,6 @@ fn connecting_verifies_the_token_before_the_machine_saves_it(cx: &mut TestAppCon
     );
 }
 
-/// Managing a gh login chooses among its accounts, and a refused saved token can be
-/// disconnected after confirming.
 #[gpui::test]
 fn managing_chooses_an_account_and_disconnects_after_confirming(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();

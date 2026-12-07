@@ -28,14 +28,12 @@ use tcode_protocol::{
 pub(super) const READ_TTL: Duration = Duration::from_secs(60);
 const MERGED_TTL: Duration = Duration::from_secs(600);
 const VIEWED_TTL: Duration = Duration::from_secs(15);
-/// Text at a commit never changes; the bound is only on how long it holds memory.
 const TEXT_TTL: Duration = Duration::from_secs(600);
 const FILE_BYTES: usize = 1024 * 1024;
 const FILES_PER_PAGE: usize = 100;
 pub(super) const MAX_PAGES: usize = 10;
 const VIEWED_PAGES: usize = 5;
 const EMPTY_BLOB: &str = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
-/// Pull requests whose node id is remembered; an id never changes, so this bounds memory only.
 const NODE_IDS: usize = 128;
 
 const ACTOR: &str = "author { login avatarUrl(size: 64) }";
@@ -56,7 +54,6 @@ pub struct Files {
     pub head: String,
     pub files: Vec<PullRequestFile>,
     pub next_page: Option<u32>,
-    /// Every changed file has been listed once the pages before this one were read too.
     pub complete: bool,
     pub changed_files: u64,
 }
@@ -72,7 +69,6 @@ pub struct PullRequestReads {
     pub(super) labels: ReadCache<PullRequestLabelCandidates>,
     pub(super) reviewers: ReadCache<PullRequestReviewerCandidates>,
     pub(super) action_states: ReadCache<tcode_protocol::PullRequestActionState>,
-    /// Filled only by a successful read, oldest first.
     node_ids: Mutex<Vec<(PullRequestKey, String)>>,
 }
 
@@ -322,7 +318,6 @@ impl Reader<'_> {
         }
         let description = description.ok_or(GitHubError::InvalidResponse)?;
         let pr = &head["pullRequest"];
-        // Triage may label; write may also ask for reviews (study: provider permission map).
         let role = head["viewerPermission"].as_str().unwrap_or_default();
         let writes = matches!(role, "ADMIN" | "MAINTAIN" | "WRITE");
         let permissions = PullRequestPermissions {
@@ -380,7 +375,6 @@ impl Reader<'_> {
             [("thread", json!(thread)), ("cursor", json!(after))],
         )?;
         let data = &response["data"];
-        // A thread id names any thread on GitHub; only this pull request's are read here.
         let owner = data["repository"]["pullRequest"]["id"].as_str();
         if owner.is_none() || data["node"]["pullRequest"]["id"].as_str() != owner {
             return Err(GitHubError::NotFound);
@@ -458,8 +452,6 @@ impl Reader<'_> {
                 })
             })
             .collect();
-        // A label that cannot be seen cannot be taken off, so one the repository no longer lists
-        // leads anyway.
         let missing = applied
             .iter()
             .filter(|name| listed.iter().all(|label| &label.name != *name))
@@ -571,8 +563,6 @@ impl PullRequestReads {
                     None => reader.whole_diff(&revisions)?,
                     Some(page) => reader.files_page(&revisions, page)?,
                 };
-                // Files that disagree with the count read beside the revisions were listed
-                // after a push the revisions predate; the next read asks for them again.
                 let listed = files.files.len() as u64
                     + page.map_or(0, |page| (page as u64 - 1) * FILES_PER_PAGE as u64);
                 if listed > revisions.changed_files
@@ -688,8 +678,6 @@ impl PullRequestReads {
         )
     }
 
-    /// Marks or unmarks files as viewed in one request; the viewed files are read again after,
-    /// whether it succeeded or not.
     pub fn set_viewed(
         &self,
         key: &PullRequestKey,
@@ -747,8 +735,6 @@ impl PullRequestReads {
         Ok(())
     }
 
-    /// Media on GitHub's hosts is read only where the pull request's conversation points at it,
-    /// so this is not a way to read anything else the account can see.
     pub fn media(
         &self,
         key: &PullRequestKey,
@@ -969,8 +955,6 @@ fn comment_from(
     })
 }
 
-/// A review with no body is kept only when its state is the event itself. GitHub also opens a
-/// bodiless `COMMENTED` review around line comments, which the review threads carry.
 fn review_from(raw: &Value) -> Option<PullRequestComment> {
     let state = match raw["state"].as_str()? {
         "APPROVED" => PullRequestReviewState::Approved,
@@ -1102,9 +1086,6 @@ fn listed_file(row: &Value) -> Option<PullRequestFile> {
     };
     let additions = row["additions"].as_u64()?;
     let deletions = row["deletions"].as_u64()?;
-    // The files API gives no reason for a missing patch: changed lines without one were
-    // withheld for size. A file with neither is empty, renamed alone, binary, or past GitHub's
-    // diff limits, and only the first two can be told apart here.
     let patch = match row["patch"].as_str().filter(|patch| !patch.is_empty()) {
         Some(patch) => PullRequestPatch::Hunks(patch.to_owned()),
         None if additions + deletions > 0 => PullRequestPatch::Oversized,
@@ -1181,9 +1162,6 @@ pub(crate) fn diff_files(diff: &str) -> Option<Vec<PullRequestFile>> {
 mod tests {
     use super::*;
 
-    /// A pull request's review requests as the conversation query reads them. Shape: GitHub's
-    /// GraphQL schema, `ReviewRequest.requestedReviewer` a `User`, `Bot` or `Team`, a team with
-    /// `slug` and `combinedSlug` (the organization's and the team's). Content is invented.
     #[test]
     fn a_team_reviewer_is_named_as_github_mentions_it_and_requested_by_slug() {
         let pr = json!({
@@ -1210,10 +1188,6 @@ mod tests {
         );
     }
 
-    /// Rows of GitHub's REST "List pull requests files" answer. Shape: the diff entry schema of
-    /// docs.github.com/en/rest/pulls/pulls (`filename`, `status` one of added, removed,
-    /// modified, renamed, copied, changed, unchanged, `additions`, `deletions`, optional
-    /// `patch` and `previous_filename`, `sha`). Content is invented.
     #[test]
     fn a_files_listing_row_says_what_changed_and_whether_github_showed_how() {
         let row = |status: &str, additions: u64, patch: Option<&str>, sha: &str| {

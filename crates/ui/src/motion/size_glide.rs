@@ -1,13 +1,3 @@
-//! An element whose layout size glides to its content's new size.
-//!
-//! gpui-base's `MotionReveal` scales one measurement by a progress and its
-//! `transition` animates values; neither moves an element's layout from one
-//! size to its content's new one, and GPUI has no layout (FLIP) transition.
-//! So what is beside or below content that changes size at rest — a body
-//! whose output arrived, a picture that decoded, a chip that widened — moves
-//! as a consequence of [`SizeGlide`]'s layout, frame by frame, with no
-//! bookkeeping of its own.
-
 use std::{cell::RefCell, rc::Rc};
 
 #[cfg(not(target_family = "wasm"))]
@@ -49,9 +39,6 @@ impl GlideState {
             .clone()
     }
 
-    /// Where an owner-clocked glide that starts now starts: the size last
-    /// painted, or `None` before the content was painted, when there is
-    /// nothing to glide from.
     pub(crate) fn begin(&self) -> Option<Size<Pixels>> {
         let mut glide = self.0.borrow_mut();
         glide.content = None;
@@ -132,20 +119,6 @@ fn lerp(from: Size<Pixels>, to: Size<Pixels>, progress: f32, axes: GlideAxes) ->
     )
 }
 
-/// Content whose layout size glides from the size it was painted at to its
-/// own new size, clipped to the glided size on the way.
-///
-/// Two clocks drive it. With [`SizeGlide::on_change`] it keeps its own: a
-/// new content key starts a glide over [`GLIDE`], and the site says nothing
-/// more. With [`SizeGlide::gliding`] its owner keeps one, for a glide that
-/// must stay in step with other motion (a cross-fade): the owner starts it
-/// with [`GlideState::begin`] and samples the progress each frame. Either
-/// way, at rest or before the content was ever painted the element is the
-/// content's own layout, a glide that starts during another starts where
-/// that one had got to, and reduced motion takes the new size at once.
-///
-/// The content's new size is measured while it is painted, a frame behind,
-/// so the frame its key changes shows the size it had.
 pub(crate) struct SizeGlide {
     state: GlideState,
     axes: GlideAxes,

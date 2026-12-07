@@ -40,12 +40,6 @@ fn a_pending_steer_shows_as_its_bubble(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("steering-steer").is_some());
 }
 
-/// The host steers its notices into a running turn: steered or still
-/// pending, a notice is never the user's bubble. Each child callback is a
-/// card of its own, one still pending says so, and a request its child no
-/// longer waits on offers no answer and says so, its text whole on demand.
-/// Tcode's reminder and a `[control]` message come in as messages, the
-/// latter naming the thread it is about.
 #[gpui::test]
 fn steered_notices_render_as_the_hosts_not_bubbles(cx: &mut TestAppContext) {
     use gpui::{VisualTestContext, px, size};
@@ -336,10 +330,6 @@ fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed(cx: &mut
     driver.shutdown(cx, &host);
 }
 
-/// The rewind panel a message opens offers exactly the scopes its
-/// Harness restores that message in: Claude Code all three of any turn
-/// (while its preview is still out); OpenCode the conversation, with or
-/// without files, of any turn, never files alone.
 #[gpui::test]
 fn the_rewind_panel_offers_exactly_the_harness_rewind_modes(cx: &mut TestAppContext) {
     use agent::{ProviderKind, RewindMode};
@@ -414,10 +404,6 @@ fn the_rewind_panel_offers_exactly_the_harness_rewind_modes(cx: &mut TestAppCont
     }
 }
 
-/// The panel asks the Harness what each file scope would restore, and
-/// offers those scopes only when it names files: a message after which
-/// nothing changed can only have its conversation rewound, as Claude
-/// Code's own menu hides "Restore code" there.
 #[gpui::test]
 fn the_rewind_panel_drops_file_scopes_the_preview_finds_nothing_for(cx: &mut TestAppContext) {
     use agent::{
@@ -626,8 +612,6 @@ fn a_plan_is_decided_on_its_block_and_answered_in_words_from_the_composer(cx: &m
             agent::ApprovalDecision::Option("allow".into())
         )
     );
-    // The first plan's choices go once the host has told this window
-    // the plan is answered; only then is a decision drawn the second's.
     driver.settle_until(cx, "the first plan answered", |cx| {
         cx.debug_bounds("plan-decision").is_none()
     });
@@ -856,15 +840,11 @@ fn a_childs_requests_are_answered_on_its_leads_cards(cx: &mut TestAppContext) {
     );
 }
 
-/// A finished turn's fork is beside its answer's Copy where the Harness
-/// has one, whatever it is called, and never on a user message or a turn
-/// still running. Used, it opens a thread that names where it came from.
 #[gpui::test]
 fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
     use agent::{ProviderKind, TurnStatus};
     use gpui::{Modifiers, VisualTestContext, px, size};
 
-    // The running turn's indicator rests only with motion reduced.
     cx.update(|cx| cx.set_reduce_motion(true));
     for (provider, running, offered) in [
         (ProviderKind::ClaudeCode, false, true),
@@ -1013,17 +993,12 @@ fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
         });
         let window: &mut VisualTestContext = window;
         window.simulate_resize(size(px(1_024.), px(700.)));
-        // The origin comes with the thread's metadata, once its status
-        // reaches this window, which redraws it.
         driver.settle_until(window, "the fork's source", |window| {
             window.debug_bounds("fork-origin").is_some()
         });
     }
 }
 
-/// A rewind's divider says what the rewind did; a truncating one only
-/// lets the removed turns be read back, an undoable one adds Undo, and a
-/// branch adds the way back to the branch it left.
 #[gpui::test]
 fn a_rewind_divider_offers_what_its_harness_keeps(cx: &mut TestAppContext) {
     use agent::{LaterHistory, ProviderKind, RewindMode};

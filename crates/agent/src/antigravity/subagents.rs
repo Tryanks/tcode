@@ -1,19 +1,3 @@
-//! Subagent discovery and transcript tailing for Google Antigravity CLI (`agy`).
-//!
-//! Over ACP `invoke_subagent` arrives as an ordinary `other` tool call whose
-//! immediate `completed` update only acknowledges the asynchronous spawn. The
-//! spawned child's state and trajectory live under Antigravity's state
-//! directory (agy 1.5.14):
-//!
-//! - `brain/<parent>/.system_generated/subagents/<child>.json` — descriptor
-//!   (`typeName`, `role`), `state` (`SUBAGENT_STATE_ALIVE` /
-//!   `SUBAGENT_STATE_KILLED`), and `spawnStepIndex`.
-//! - `brain/<child>/.system_generated/logs/transcript.jsonl` — step-by-step
-//!   JSONL with `model`, `thinking`, `tool_calls`, `GENERIC` tool outputs, and
-//!   the child's final `PLANNER_RESPONSE`.
-//! - `conversations/<child>.db` — reports when a child turn ends on an error
-//!   step ([`super::record`]).
-
 use crate::JsonValueExt as _;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
@@ -49,45 +33,31 @@ pub(super) struct SpawnAck {
     pub(super) workspace_dir: Option<PathBuf>,
 }
 
-/// Control messages sent from `Antigravity` callbacks to its background
-/// watcher task.
 pub(super) enum WatcherCommand {
     Spawned(SpawnedSubagent),
     SpawnBound {
         tool_call_id: String,
         ack: SpawnAck,
     },
-    /// An `invoke_subagent` call failed before matching a child file.
     SpawnFailed(String),
     MessageSent {
         recipient: String,
         message: Option<String>,
     },
-    /// Sync `proactive.seen` to the latest SQLite step index (e.g. after an
-    /// interrupted proactive turn so any late step does not bleed into the
-    /// next turn).
     SyncSeen,
     Wake,
     Close,
 }
 
-/// Shared proactive-turn coordination between `Antigravity` callbacks
-/// and the session's watcher. Acquire `State` before `ProactiveTracker`
-/// whenever both locks are taken.
 #[derive(Default)]
 pub(super) struct ProactiveTracker {
     pub(super) active: Option<ActiveProactive>,
     pub(super) seen: Option<i64>,
     pub(super) subagents_running: bool,
-    /// Tool calls that stayed pending/in-progress after a completed turn
-    /// (e.g. `IsDaemon: true` commands or `schedule` timers).
     pub(super) backgrounded_tools: HashSet<String>,
 }
 
 impl ProactiveTracker {
-    /// Mark open tools of `turn_id` as backgrounded when a turn completes
-    /// without waiting for them, returning the canonical events to emit before
-    /// `TurnCompleted`.
     pub(super) fn background_open_tools(
         &mut self,
         state: &State,
@@ -126,13 +96,9 @@ impl ProactiveTracker {
 pub(super) struct ActiveProactive {
     pub(super) turn_id: String,
     pub(super) since: Option<i64>,
-    /// True once a `usage_update` arrived after the latest tool call, so the
-    /// watcher may check for the terminal transcript step on disk.
     pub(super) usage_seen: bool,
 }
 
-/// Parse an ACP `tool_call` notification as an Antigravity `invoke_subagent`
-/// spawn.
 pub(super) fn parse_spawn(call: &acp::ToolCall) -> Option<SpawnedSubagent> {
     if call.title != "Run invoke_subagent" {
         return None;
@@ -377,9 +343,6 @@ struct PendingChildTool {
 
 struct BackgroundChildTool {
     tool: PendingChildTool,
-    /// Set once SQLite no longer reports this step as `RUNNING`; a second poll
-    /// without a transcript completion message settles it (e.g. killed via
-    /// `manage_task`).
     db_settled_once: bool,
 }
 
@@ -472,8 +435,6 @@ struct ParsedSystemMessage {
     content: String,
 }
 
-/// Parse an Antigravity `<SYSTEM_MESSAGE>` step carrying a `[Message] ...
-/// sender=<id> ... content=<body>` envelope.
 fn parse_system_message(raw: &str) -> Option<ParsedSystemMessage> {
     let body = raw
         .split_once("<SYSTEM_MESSAGE>")
@@ -507,7 +468,6 @@ fn is_transient_retry_error(message: Option<&str>) -> bool {
         || message.starts_with("A response attempt was blocked")
 }
 
-/// Incremental JSONL tailer and canonical mapper for one Antigravity subagent.
 pub(super) struct ChildTailer {
     parent_item_id: String,
     child_id: String,
@@ -526,9 +486,6 @@ pub(super) struct ChildTailer {
     last_error_transient: bool,
     last_step_index: i64,
     last_error_step: Option<i64>,
-    /// True when the latest `PLANNER_RESPONSE` completed with no `tool_calls`
-    /// and no subsequent wakeup has arrived; combined with background-task and
-    /// SQLite checks by `WatcherState::poll` to decide completion.
     planner_yielded: bool,
     saw_activity: bool,
 }
@@ -599,7 +556,6 @@ impl ChildTailer {
                 break;
             }
             if !line.ends_with('\n') {
-                // Partial trailing write; retry on the next poll once flushed.
                 break;
             }
             self.offset += read as u64;
@@ -711,9 +667,6 @@ impl ChildTailer {
                                 ack,
                             });
                         } else {
-                            // A spawn that failed, or whose child cannot be
-                            // named, has no transcript to follow; left open it
-                            // would hold its lead's process alive.
                             let status = if step.status == "ERROR" {
                                 ItemStatus::Failed
                             } else {
@@ -809,9 +762,6 @@ impl ChildTailer {
         events
     }
 
-    /// Reconcile tracked background tasks with SQLite step status so tasks
-    /// stopped without a `finished with result:` message (e.g. via
-    /// `manage_task` kill) do not keep the child in progress indefinitely.
     fn reconcile_background_tasks(&mut self, db: Option<&record::RecordState>) -> Vec<AgentEvent> {
         let Some(state) = db else {
             return Vec::new();
@@ -828,8 +778,6 @@ impl ChildTailer {
                 if bg.db_settled_once {
                     settled_keys.push(step_idx);
                 } else {
-                    // Wait one poll cycle so a trailing `SYSTEM_MESSAGE` with
-                    // the task output can land before settling from SQLite.
                     bg.db_settled_once = true;
                 }
             } else {
@@ -901,11 +849,6 @@ impl ChildTailer {
     }
 }
 
-/// `agy` 1.5.14 serializes each tool argument in `transcript.jsonl` as a
-/// JSON-encoded string (e.g. `{"Path": "\"/repo/a.txt\""}`, `{"DurationSeconds": "10"}`).
-/// Unwrap JSON-encoded strings back into structured values for display,
-/// including strings truncated mid-value by `transcript.jsonl` with a trailing
-/// `\n<truncated N bytes>` marker.
 fn decode_transcript_args(raw: &Value) -> Value {
     match raw {
         Value::Object(map) => Value::Object(
@@ -1263,8 +1206,6 @@ impl WatcherState {
             }
         }
 
-        // First pass: poll transcripts, reconcile SQLite state, and collect any
-        // newly discovered nested subagent spawns.
         let mut nested_to_register = Vec::new();
         let mut db_states: HashMap<String, Option<record::RecordState>> = HashMap::new();
         let mut child_ids: Vec<String> = self.children.keys().cloned().collect();
@@ -1312,13 +1253,8 @@ impl WatcherState {
             if reactivated {
                 child.status = ItemStatus::InProgress;
                 if !child.tailer.saw_activity {
-                    // Reactivation from SQLite before the new transcript lines
-                    // flush must clear any stale completion marker from the
-                    // previous turn.
                     child.tailer.planner_yielded = false;
                 }
-                // Emit `ItemUpdated(InProgress)` before the new child events so
-                // the mirror reopens its turn before recording them.
                 events.push(AgentEvent::ItemUpdated(
                     child.snapshot(ItemStatus::InProgress, None),
                 ));
@@ -1350,8 +1286,6 @@ impl WatcherState {
             }
         }
 
-        // Compute which parent conversations still have an active nested child
-        // before deciding terminal transitions.
         let active_nested_owners: HashSet<String> = self
             .children
             .values()
@@ -1441,7 +1375,6 @@ fn read_subagent_files(state_dir: &Path, parent_session_id: &str) -> Vec<Subagen
     files
 }
 
-/// Dependencies for one Antigravity session's background subagent/proactive watcher.
 pub(super) struct WatcherContext {
     pub(super) state_dir: PathBuf,
     pub(super) session_id: String,
@@ -1454,14 +1387,6 @@ pub(super) struct WatcherContext {
     pub(super) clock: crate::Clock,
 }
 
-/// The task that follows one Antigravity session's subagents and the turns
-/// the agent starts on its own: idle until told of one, then reading their
-/// records every [`POLL_INTERVAL`] of the host's clock while one runs.
-///
-/// It runs on the session's own connection, the thread its notifications are
-/// handled on, so what it reports never overtakes what the agent sent before
-/// it: the files are read off that thread, and the session's state is changed
-/// and the events sent back on it with nothing awaited in between.
 pub(super) async fn run_watcher(ctx: WatcherContext) {
     let WatcherContext {
         state_dir,
@@ -1569,8 +1494,6 @@ pub(super) async fn run_watcher(ctx: WatcherContext) {
         .await;
         watcher = polled_watcher;
 
-        // Back on the session's thread: nothing is awaited from here to the
-        // last event sent. Lock `acp_state` before `proactive` consistently.
         let mut out = immediate_events;
         out.extend(polled);
         {
@@ -1608,8 +1531,6 @@ pub(super) async fn run_watcher(ctx: WatcherContext) {
             out.extend(watcher.finish_all_interrupted());
         }
         for event in out {
-            // The session's event channel is unbounded: a send fails only
-            // once its reader is gone.
             if events.try_send(event).is_err() {
                 return;
             }
@@ -1944,7 +1865,6 @@ mod tests {
             "SUBAGENT_STATE_ALIVE",
             2,
         );
-        // A different typeName must not grab `call_explore`.
         assert!(watcher.poll().is_empty());
 
         watcher.on_spawn_failed("call_explore");
@@ -2069,10 +1989,6 @@ mod tests {
         )));
     }
 
-    /// A subagent that backgrounds a long command (`GENERIC` `status: "RUNNING"`)
-    /// and yields its planner turn stays `InProgress` until the background task
-    /// wakes it up and the child finishes its final turn; truncated `send_message`
-    /// arguments still decode cleanly into the summary.
     #[test]
     fn background_task_keeps_subagent_in_progress_until_wakeup_finishes() {
         let scratch = Scratch::new();
@@ -2224,10 +2140,6 @@ mod tests {
         assert!(!watcher.has_active_subagents());
     }
 
-    /// `invoke_subagent`'s completion ack binds identical-role parallel spawns
-    /// to their exact conversation ids, announces worktree `SessionMoved`, and
-    /// nested `invoke_subagent` calls inside a child keep the child active
-    /// until the grandchild completes.
     #[test]
     fn spawn_bound_binds_exact_child_id_announces_worktree_and_tracks_nested_subagent() {
         let scratch = Scratch::new();
@@ -2315,7 +2227,6 @@ mod tests {
             "child must stay InProgress while its grandchild runs"
         );
 
-        // Once the grandchild finishes and wakes the child, both settle in order.
         scratch.append_transcript(
             "grandchild-1",
             &json!({
@@ -2352,10 +2263,6 @@ mod tests {
         )));
     }
 
-    /// Failed tool steps report `ItemStatus::Failed`, transient retry errors
-    /// do not fail the subagent, and a child that failed on an API error
-    /// reactivates cleanly (reopening its mirror before emitting new items)
-    /// once Antigravity retries and succeeds.
     #[test]
     fn tool_error_transient_retry_and_reactivation_update_subagent_state() {
         let scratch = Scratch::new();
@@ -2396,7 +2303,6 @@ mod tests {
             });
         };
 
-        // Tool call fails (`GENERIC` `ERROR`) + transient malformed-call retry.
         scratch.append_transcript(
             "child-err",
             &json!({
@@ -2469,8 +2375,6 @@ mod tests {
         )));
         assert!(!watcher.has_active_subagents());
 
-        // When the retry later succeeds, the subagent reopens (`ItemUpdated(InProgress)`)
-        // before emitting the recovered message and finally settles `Completed`.
         scratch.append_transcript(
             "child-err",
             &json!({

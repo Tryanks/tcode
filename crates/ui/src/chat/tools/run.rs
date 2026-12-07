@@ -1,10 +1,3 @@
-//! A run of computer use: consecutive calls that drive a computer — a
-//! computer-use script, a desktop observation or action, a preview browser
-//! step — and the thoughts between them, shown as one window, "Used
-//! computer · N actions", as Codex groups them. Its header tells the latest
-//! step; the latest screenshot stays in view under it; opened, it holds each
-//! call's own window, keyed as it would be on its own.
-
 use std::ops::Range;
 use std::path::Path;
 
@@ -33,9 +26,6 @@ fn is_thought(entry: &TimelineEntry) -> bool {
     )
 }
 
-/// The windows a run of activities shows as, as ranges of it: one per
-/// activity, except that consecutive computer calls — with the thoughts
-/// between them, not after the last — share one.
 pub(in crate::chat) fn windows(activities: &[&TimelineEntry]) -> Vec<Range<usize>> {
     let mut windows = Vec::new();
     let mut index = 0;

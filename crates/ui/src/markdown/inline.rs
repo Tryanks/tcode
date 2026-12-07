@@ -281,8 +281,6 @@ impl Element for Inline {
         cx: &mut App,
     ) {
         let text_layout = self.text_layout.clone();
-        // Before the text paints its links' hand, which the window takes
-        // over the I-beam because it is set later.
         if self.origin.is_some() && self.view.read(cx).is_selectable() {
             window.set_cursor_style(CursorStyle::IBeam, hitbox);
         }
@@ -311,9 +309,6 @@ impl Element for Inline {
         crate::widgets::tooltip::track_parts(
             owner,
             {
-                // Asked as the text paints too: through the rows' hover, a
-                // pointer move redraws the text only when it enters or
-                // leaves a link.
                 let rows = self.link_rows.clone();
                 let links = self.links.clone();
                 let view = self.view.clone();
@@ -358,8 +353,6 @@ impl Element for Inline {
             }
         });
 
-        // In the capture phase: the view's touch menu decides whether to
-        // take the press before the text under it hears it.
         window.on_mouse_event({
             let hitbox = hitbox.clone();
             let layout = text_layout.clone();
@@ -405,10 +398,6 @@ impl Element for Inline {
     }
 }
 
-/// Partition `0..text.len()` into valid GPUI text runs for `highlights`.
-/// Ranges are clamped to UTF-8 boundaries and normalized if unsorted or
-/// overlapping, so GPUI's shaper and `StyledText::with_runs` never receive
-/// runs whose total length diverges from `text.len()`.
 pub(super) fn text_runs(
     text: &str,
     style: &TextStyle,

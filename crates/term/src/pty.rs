@@ -49,11 +49,6 @@ fn initial_window_size() -> WindowSize {
     }
 }
 
-/// Data emitted by the host-side PTY.
-///
-/// Receivers see raw child output before terminal emulation. Foreground process
-/// metadata and exit status are separate data events so they can cross the same
-/// transport boundary without exposing platform process or PTY types.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PtyEvent {
     Output(Vec<u8>),
@@ -73,10 +68,6 @@ struct Shared {
     activity: u64,
 }
 
-/// Host-side handle for a child process running in a pseudoterminal.
-///
-/// This type owns process lifecycle and byte I/O only. It has no terminal-grid
-/// state and its public API contains no grid or parser types.
 pub(crate) struct PtyHandle {
     sender: PtyCommandSender,
     events: async_channel::Receiver<PtyEvent>,
@@ -157,8 +148,6 @@ impl PtyHandle {
         let command_sender = {
             let (sender, receiver) = channel::channel();
             let poll = Poll::new()?;
-            // corcovado's channel drops the wakeup of a send that races its
-            // registration, so register before the handle can send anything.
             poll.register(&receiver, COMMAND_TOKEN, Ready::readable(), PollOpt::edge())?;
             let mut tokens = (COMMAND_TOKEN.0 + 1..).map(Token::from);
             pty.register(&poll, &mut tokens, Ready::readable(), PollOpt::level())?;
@@ -224,8 +213,6 @@ impl PtyHandle {
         self.shared.lock_recover().activity
     }
 
-    /// Fresh inspection: the shell itself is in the foreground with no child
-    /// process. `None` when the platform cannot tell.
     pub fn idle_shell(&self) -> Option<bool> {
         self.pty_info.idle_shell(&self.shell_name)
     }
@@ -523,9 +510,6 @@ fn refresh_process_info(
     }
 }
 
-/// The foreground process's name and directory, refreshed on one worker per
-/// terminal that sleeps until it is asked. A request made while a refresh
-/// waits is covered by that refresh's trailing read.
 #[derive(Clone)]
 struct ProcessRefresh {
     running: Arc<AtomicBool>,
@@ -602,8 +586,6 @@ pub(crate) fn shell_label(shell: &str) -> String {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn with_pty_creation<T>(create: impl FnOnce() -> T) -> T {
-    // Concurrent macOS openpty(3) calls can return an invalid negative errno.
-    // Serialize only PTY creation process-wide; the terminal lifetime remains unlocked.
     static PTY_CREATION_LOCK: Mutex<()> = Mutex::new(());
     let guard = PTY_CREATION_LOCK
         .lock()

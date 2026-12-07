@@ -1,28 +1,3 @@
-//! Swiping a phone thread row left settles it, or makes a settled one active
-//! again: the long-press menu's Settle / Unsettle, one gesture away. A thread
-//! whose turn runs, or that waits on the user, has neither: its row follows
-//! the finger all the same, shows what the thread is busy with, and comes
-//! back. What the row shows follows the thread while the finger is down, and
-//! the release does what it shows.
-//!
-//! gpui-base has no swipe-action row, so the row claims GPUI's touch pan
-//! itself. GPUI locks a pan to one axis and reports it as `ScrollEvent`s
-//! at the pan's original contact; the row takes a horizontal one in the
-//! capture phase, and a vertical one goes on to the list.
-//!
-//! A swipe outlives the row's element: it is kept here, by thread, from the
-//! finger taking the row until the row is at rest again. gpui-base's `spring`
-//! keeps its state in the element, starts from rest and shows neither where
-//! it is nor how fast it goes, so it can neither carry on from a finger nor be
-//! caught by one; a row's flight is GPUI's `SpringConfig`, at gpui-base's
-//! parameters, sampled from the release until gpui-base's spring takes a
-//! velocity and gives up its state.
-//!
-//! A thread goes when its row has: the command is sent as the row lands, and
-//! the row is out of the list from then on, so that its room closes without
-//! waiting for the host and a finger put on it in flight still undoes the
-//! swipe. The list takes it back if the host refuses.
-
 use std::collections::{HashSet, VecDeque};
 use std::f32::consts::TAU;
 use std::time::Duration;
@@ -40,8 +15,6 @@ use gpui::{
 };
 
 const SPEED_WINDOW: Duration = Duration::from_millis(40);
-/// A gap this long between a finger's reports means it stopped: what came
-/// before is an earlier motion. gpui's recognizer draws the same line.
 const STOPPED: Duration = Duration::from_millis(40);
 const SHORTEST_SPAN: Duration = Duration::from_millis(4);
 const PROJECTION: f32 = 0.12;
@@ -59,7 +32,6 @@ fn spring() -> SpringConfig {
     SpringConfig::new(frequency * frequency, 2. * frequency, 1.)
 }
 
-/// How far the row must go for its release to act, and past which it resists.
 fn action_width(width: Pixels) -> Pixels {
     width / 3.
 }
@@ -85,9 +57,6 @@ fn banded(travel: Pixels, reach: Pixels, width: Pixels) -> Pixels {
     }
 }
 
-/// Whether letting go of a row at `offset` acts, the finger going at `speed`:
-/// the row is judged at where it was heading, and a finger on its way back
-/// has decided otherwise.
 fn commits(offset: Pixels, speed: f32, width: Pixels) -> bool {
     speed > -RETURNING
         && offset >= SHORTEST_FLICK
@@ -135,8 +104,6 @@ impl FingerSpeed {
 
 struct Drag {
     start: Pixels,
-    /// How far the row goes under the finger before it resists: past where a
-    /// finger found it, a row caught in flight would otherwise leap.
     reach: Pixels,
     moved: Pixels,
     speed: FingerSpeed,
@@ -225,7 +192,6 @@ impl Flight {
         spring().is_settled(self.state(now), self.target, AT_REST)
     }
 
-    /// How long after it left the row counts as gone.
     fn lands_after(&self) -> Duration {
         (0..128u32)
             .map(|step| FLIGHT_STEP * step)
@@ -240,13 +206,7 @@ impl Flight {
 enum Motion {
     Dragged(Drag),
     Home(Flight),
-    /// Going off the row's left edge. Once `sent`, the thread's command has
-    /// gone to the host and the row is out of the list, until the list shows
-    /// the thread moved or the host refuses.
-    Off {
-        flight: Flight,
-        sent: bool,
-    },
+    Off { flight: Flight, sent: bool },
 }
 
 pub(super) struct RowSwipe {
@@ -326,11 +286,6 @@ impl RowSwipe {
         }
     }
 
-    /// The release coming to act is felt, whether the finger takes the row
-    /// past the point at which it acts or the thread lets it act there, and
-    /// so is the finger taking it back. A thread turning busy under the
-    /// finger is only seen, so one flipping under a still finger is felt
-    /// once.
     fn feel(&mut self) {
         let (width, acts) = (self.width, self.action.is_some());
         let Motion::Dragged(drag) = &mut self.motion else {
@@ -369,8 +324,6 @@ impl RowSwipes {
         self.rows.iter_mut().find(|swipe| swipe.thread == *thread)
     }
 
-    /// GPUI follows one touch at a time, so a new one means the last ended
-    /// where this list could not hear it: the row it held goes home.
     fn drop_lost_fingers(&mut self, now: Instant, cx: &App) {
         for swipe in &mut self.rows {
             if swipe.finger.take().is_some() && matches!(swipe.motion, Motion::Dragged(_)) {
@@ -399,13 +352,10 @@ struct SwipeRow {
     bounds: Bounds<Pixels>,
 }
 
-/// A row swipes unless it is being renamed or its machine lets this device
-/// only view it.
 fn can_swipe(row: &CompactThreadRow, renaming: Option<&ThreadKey>, view_only: bool) -> bool {
     !view_only && renaming != Some(&row.state.thread)
 }
 
-/// What the swipe does: settle unless the host refuses to now.
 fn action(row: &CompactThreadRow) -> Option<DragAction> {
     if row.state.draft {
         None
@@ -717,11 +667,6 @@ impl SessionsSidebar {
         cx.notify();
     }
 
-    /// GPUI offers a touch to its elements as it lands, before it knows what
-    /// the touch is. A row on its own takes it there and then, as the only
-    /// way to hold the row from the first point: a pan would have to clear
-    /// the slop while the row flew on, and a touch that stayed a tap would
-    /// open the thread and never say it ended.
     fn on_row_touch(
         &mut self,
         row: &SwipeRow,
@@ -881,8 +826,6 @@ impl SessionsSidebar {
         self.compact_model_dirty = true;
     }
 
-    /// Whether the host of `swipe`'s thread still lists it where it was
-    /// before the swipe.
     fn unmoved(&self, swipe: &RowSwipe, cx: &App) -> bool {
         self.store_of(&swipe.thread.host).is_some_and(|store| {
             store

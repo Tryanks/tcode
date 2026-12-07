@@ -1,15 +1,8 @@
-//! Workspace file/folder listing for the `@`-mention popover.
-//!
-//! Lists `git ls-files` (cached + untracked, gitignore-respected) when the
-//! session cwd is in a git work tree; otherwise walks the directory, skipping
-//! common build and dependency directories.
-
 use std::collections::{BTreeSet, VecDeque};
 use std::path::Path;
 pub use tcode_protocol::{PathEntry, WorkspaceListing};
 
 const MAX_ENTRIES: usize = 8000;
-/// Directories the fallback walk never descends into.
 const SKIP_DIRS: &[&str] = &[
     ".git",
     "node_modules",
@@ -24,9 +17,6 @@ const SKIP_DIRS: &[&str] = &[
     ".cache",
 ];
 
-/// List workspace files and folders under `cwd`. Blocking — call via
-/// `smol::unblock`. Git's error, or why `cwd` could not be read, when there is
-/// nothing to list.
 pub fn list_workspace(cwd: &Path) -> Result<WorkspaceListing, String> {
     if crate::git::is_git_repo(cwd)? {
         let text = crate::git::run_git(

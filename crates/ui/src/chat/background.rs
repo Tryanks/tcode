@@ -144,12 +144,6 @@ pub(in crate::chat) fn stops_any(
         .is_some_and(|background| !background.stoppable().is_empty())
 }
 
-/// The stop for every piece of the thread's background work at once, where
-/// its harness stops them: it stands in the footer of the thread's last
-/// turn once that has finished, before the turn's timing, so it is there
-/// whether or not the rail lists the work, scrolls with the timeline, and
-/// takes no height of its own. It asks first, naming what it stops: a stop
-/// takes a dev server down along with what the reader meant to end.
 pub(in crate::chat) fn stop_all(
     store: &Entity<WorkspaceStore>,
     session_id: Option<&str>,
@@ -567,9 +561,6 @@ fn row(
     .into_any_element()
 }
 
-/// The thread of the subagent the call `item` started, anywhere under
-/// `lead`: Claude Code lists an agent one of its subagents starts among the
-/// lead's own background work, while the call is that subagent's.
 fn transcript(store: &WorkspaceStore, lead: &str, item: &str) -> Option<String> {
     let sessions = store.sidebar_sessions();
     let under_lead = |meta: &tcode_core::project::SessionMeta| {
@@ -751,8 +742,6 @@ mod tests {
         backgrounded_before(cx, tasks, width, 1)
     }
 
-    /// [`backgrounded`], the latest turn having run `cargo test` `ran`
-    /// times, as `call_3` and the calls after it.
     fn backgrounded_before(
         cx: &mut TestAppContext,
         tasks: Vec<BackgroundTaskStatus>,
@@ -934,8 +923,6 @@ mod tests {
         );
     }
 
-    /// The stop for all of the background work stands while a single piece
-    /// can be stopped, and asks before stopping it too.
     #[gpui::test]
     fn stop_all_stands_for_a_single_piece_and_asks(cx: &mut TestAppContext) {
         let (thread, _chat, cx) = backgrounded(
@@ -948,9 +935,6 @@ mod tests {
         assert!(stops(&thread).is_empty(), "nothing stops before the answer");
     }
 
-    /// A running command can be moved into the background where the
-    /// thread's harness can do that (Claude Code's own Ctrl+B), and the
-    /// move reaches the host; where it cannot, nothing offers it.
     #[gpui::test]
     fn a_running_call_moves_to_the_background_where_the_harness_can(cx: &mut TestAppContext) {
         let events = vec![
@@ -971,7 +955,6 @@ mod tests {
             }),
         ];
         let mut thread = ScriptedThread::new(cx, events, 0, true);
-        // What the host sends for a Claude Code thread, and below for Codex's.
         thread.status.background_control = agent::ProviderKind::ClaudeCode.caps().background;
         thread.set_running(true);
         let (_view, cx) = thread.open(cx);

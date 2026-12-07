@@ -35,7 +35,6 @@ fn codex_window(value: &Value) -> Option<UsageWindow> {
     })
 }
 
-/// Normalize the account-wide `rateLimits` object returned by Codex.
 pub fn parse_codex_rate_limits(value: &Value, fetched_at: u64) -> ProviderUsage {
     let Some(rate_limits) = value.get("rateLimits").filter(|value| !value.is_null()) else {
         return error_usage(fetched_at, "no rate limits reported");
@@ -79,7 +78,6 @@ fn claude_window(
     })
 }
 
-/// Normalize Claude Code's `get_usage` response.
 pub fn parse_claude_usage(value: &Value, fetched_at: u64) -> ProviderUsage {
     let plan = value
         .get("subscription_type")
@@ -267,10 +265,6 @@ pub fn usage_from_payload(
 mod tests {
     use super::*;
 
-    /// `get_usage` in the shape Claude Code 2.1.322's control schema
-    /// describes (`rate_limits` with nullable `five_hour`, `seven_day`,
-    /// `seven_day_opus`, `seven_day_sonnet` windows of `utilization` and
-    /// ISO 8601 `resets_at`); the numbers are invented.
     #[test]
     fn claude_usage_lists_the_session_week_and_model_weeks() {
         let usage = parse_claude_usage(
@@ -325,9 +319,6 @@ mod tests {
         assert!(api_key.windows.is_empty());
     }
 
-    /// `account/rateLimits/read` in the shape of codex-cli 0.167.0's
-    /// app-server schema (`GetAccountRateLimitsResponse.rateLimits`, a
-    /// `RateLimitSnapshot` of `RateLimitWindow`s); the numbers are invented.
     #[test]
     fn codex_rate_limits_list_the_five_hour_window_before_the_week() {
         let usage = parse_codex_rate_limits(
@@ -362,9 +353,6 @@ mod tests {
         );
     }
 
-    /// `agy --print /usage --output-format json` in the shape Antigravity CLI
-    /// 1.5.13 prints (`command.data.groups[].buckets[]` with `remaining_fraction`
-    /// and RFC 3339 `reset_time`); the numbers are invented.
     #[test]
     fn antigravity_usage_lists_five_hour_before_weekly_for_each_group() {
         let usage = parse_antigravity_usage(

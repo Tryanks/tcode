@@ -218,7 +218,6 @@ pub(crate) fn language_name_for_path(path: &str) -> &'static str {
     }
 }
 
-/// Resolve a Markdown fence token, language name, or file extension.
 pub(crate) fn syntax_for_name_or_extension(name: &str) -> Option<&'static SyntaxReference> {
     let token = name.trim();
     if token.is_empty() {
@@ -229,11 +228,6 @@ pub(crate) fn syntax_for_name_or_extension(name: &str) -> Option<&'static Syntax
         .or_else(|| SYNTAX_SET.find_syntax_by_extension(token))
 }
 
-/// TextMate scope prefixes ordered from most specific to least specific.
-///
-/// Each scope in a token's stack is examined from innermost to outermost. If
-/// the theme has no style for a matching key, matching continues so a broader
-/// scope can supply a style.
 const SCOPE_TO_THEME_KEY: &[(&str, &str)] = &[
     ("comment.documentation", "comment.doc"),
     ("constant.character.escape", "string.escape"),
@@ -322,30 +316,15 @@ fn push_merged(
     runs.push((range, style));
 }
 
-/// Syntaxes whose parsing has panicked; they render unhighlighted afterwards.
-///
-/// Carries a syntect 5.3 behaviour: it compiles each grammar regex lazily on
-/// first use and panics ("regex string should be pre-tested",
-/// `parsing/regex.rs`) when the fancy-regex backend rejects one the bundled
-/// dump's Oniguruma-tested grammars hold. `examples/sanitize_syntaxes.rs`
-/// replaces the patterns it finds when the dump is regenerated; one that slips
-/// through panics mid-render, which unwound through GPUI's element tree into a
-/// double panic and aborted the app (bbd7f9ae5, a JSX arrow function). A
-/// syntax that panicked once is never handed to syntect again in this process.
 static POISONED_SYNTAXES: LazyLock<Mutex<HashSet<&'static str>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
 type Run = (Range<usize>, HighlightStyle);
 
-/// Runs a highlighting resumed from another copies at most; past this many,
-/// those before the last one, which never change again, are frozen into a
-/// chunk every later extension shares.
 const FROZEN_CHUNK: usize = 1024;
 
 #[derive(Debug)]
 pub(crate) struct HighlightedSource {
-    /// The runs in order: chunks shared with the highlightings this one was
-    /// resumed from, then its own.
     frozen: Vec<Arc<[Run]>>,
     tail: Vec<Run>,
     source: gpui::SharedString,
@@ -359,8 +338,6 @@ struct HighlightCheckpoint {
     offset: usize,
     parse: ParseState,
     scopes: ScopeStack,
-    /// The runs of `tail` before `offset`; at least one whenever runs are
-    /// frozen, so the run a resume may shorten is never in a shared chunk.
     tail_len: usize,
     last_run_end: usize,
 }
@@ -412,7 +389,6 @@ impl HighlightedSource {
         &self.source
     }
 
-    /// Every run, in order.
     pub(crate) fn runs(&self) -> impl Iterator<Item = &Run> {
         self.frozen
             .iter()
@@ -503,7 +479,6 @@ pub(crate) fn highlight_source(
 fn highlight_safely<T>(lang: &str, compute: impl FnOnce(&SyntaxReference) -> T) -> Option<T> {
     let syntax = syntax_for_name_or_extension(lang)?;
     let name = syntax.name.as_str();
-    // A poisoned set must never re-run a syntax whose parser already panicked.
     if POISONED_SYNTAXES
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -641,16 +616,11 @@ mod tests {
         );
     }
 
-    /// A code block streaming in is highlighted again on every append,
-    /// resumed from the highlighting before; it must end coloured exactly as
-    /// the block highlighted whole. A block also loses a line it was writing:
-    /// a closing fence's first backticks are code until the fence completes.
     #[test]
     fn a_source_highlighted_as_it_grows_ends_as_it_highlights_whole() {
         let line = "    let 名称: Vec<u32> = vec![1, 2, 3]; // a \"comment\"\n";
         let source = format!("fn main() {{\n{}}}\n", line.repeat(150));
         let theme = HighlightTheme::dark(gpui::white());
-        // Before streaming: a panic resuming would turn Rust off for good.
         let whole = highlight_source(&source, "rust", &theme);
         let highlight = |end: usize, previous: Option<&HighlightedSource>| {
             HighlightedSource::new(

@@ -1,8 +1,3 @@
-//! The environment-variable rows of a harness, an account or an ACP agent.
-//! Each row commits as it is left: a name or value on blur or Enter, a
-//! sensitivity switch or a removal at once. Sensitive values go to the host's
-//! secret store and never come back; a stored one shows as a placeholder.
-
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -23,8 +18,6 @@ use crate::widgets::switch::Switch;
 
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// What a commit hands its owner: the rows to save, then each secret to
-/// store (`Some`) or clear (`None`), by name.
 pub(crate) type CommitEnv = Rc<dyn Fn(Vec<EnvVar>, Vec<(String, Option<String>)>, &mut App)>;
 
 struct Row {
@@ -32,7 +25,6 @@ struct Row {
     name: Entity<InputState>,
     value: Entity<InputState>,
     sensitive: bool,
-    /// A sensitive row whose value is in the secret store.
     stored: bool,
     _subscriptions: [Subscription; 2],
 }
@@ -144,7 +136,6 @@ impl EnvEditor {
             }
             let value = row.value.read(cx).value().to_string();
             if row.sensitive {
-                // An empty field keeps the stored secret as it is.
                 if !value.is_empty() {
                     secrets.push((name.clone(), Some(value.clone())));
                     row.stored = true;
@@ -157,7 +148,6 @@ impl EnvEditor {
                 sensitive: row.sensitive,
             });
         }
-        // A secret whose row went, was renamed or turned plain is cleared.
         secrets.extend(
             self.stored
                 .iter()
@@ -175,7 +165,6 @@ impl EnvEditor {
     }
 
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A new variable is sensitive until said otherwise.
         let row = self.row("", "", true, false, window, cx);
         let name = row.name.clone();
         self.rows.push(row);

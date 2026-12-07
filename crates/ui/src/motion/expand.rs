@@ -1,17 +1,3 @@
-//! A surface that grows out of what was pressed to open it, and shrinks
-//! back into it as it closes: a container transform.
-//!
-//! gpui-base has no shared-element transition, and [`super::shared`] only
-//! moves an element of one size between sites. Here what is pressed (an
-//! origin, [`Origins::mark`]) records where it was drawn, by key, and the
-//! surface opened from it ([`Morph`]) is drawn from that rectangle, with its
-//! corners, to its own place. Only the surface's frame moves: what it holds
-//! is laid out at a size of its own throughout, clipped to the frame, so
-//! nothing in it is measured again while it moves.
-//!
-//! GPUI's opacity multiplies down through an element's children, so the
-//! frame and what it holds are siblings: each fades on its own.
-
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{
@@ -28,8 +14,6 @@ pub(crate) struct Origins {
 
 #[derive(Default)]
 struct Marks {
-    /// Counts the view's renders, so an origin drawn on the last one can be
-    /// told from one no longer drawn.
     frame: u64,
     marks: HashMap<SharedString, Mark>,
 }
@@ -63,8 +47,6 @@ impl Origins {
         marks.marks.retain(|_, mark| mark.frame + 2 >= frame);
     }
 
-    /// Where origin `key` is on screen, with its corner radius: drawn on the
-    /// view's last frame, and not wholly clipped away there.
     pub(crate) fn resolve(&self, key: &str) -> Option<(Bounds<Pixels>, Pixels)> {
         let marks = self.marks();
         marks
@@ -83,8 +65,6 @@ impl Origins {
         marks.marks.insert(key, Mark { shown, frame });
     }
 
-    /// `child`, the origin `key`, its corners `radius` round: where it is
-    /// drawn is recorded each frame it is.
     pub(crate) fn mark(
         &self,
         key: impl Into<SharedString>,
@@ -100,7 +80,6 @@ impl Origins {
     }
 }
 
-/// An origin, laid out and drawn as its child is.
 pub(crate) struct Origin {
     key: SharedString,
     radius: Pixels,
@@ -158,21 +137,12 @@ impl Element for Origin {
     }
 }
 
-/// A surface on its way from an origin to its place, which is the bounds it
-/// is laid out at, or there at rest.
 pub(crate) struct Morph {
-    /// The origin it comes from or goes back to, and its corner radius.
     from: Option<(Bounds<Pixels>, Pixels)>,
-    /// How far from the origin it is, from 0 (on it) to 1 (in its place).
     growth: f32,
-    /// Where its frame rests instead of its place, and the radius of its
-    /// corners there: what it holds is still laid out at its place.
     held: Option<(Bounds<Pixels>, Pixels)>,
-    /// Where what it holds is laid out instead of its place.
     laid: Option<Bounds<Pixels>>,
     surface: f32,
-    /// The keys the frame and what it holds are recorded under each frame,
-    /// as an origin is.
     mark: Option<(Origins, SharedString, SharedString)>,
     frame: Option<crate::material::Raised<Div>>,
     radius: Pixels,
@@ -222,9 +192,6 @@ impl Morph {
         self
     }
 
-    /// Where its frame and what it holds are drawn each frame are recorded
-    /// in `origins` as `frame` and `content`, so what it does next can start
-    /// from there.
     pub(crate) fn mark(
         mut self,
         origins: &Origins,

@@ -1,10 +1,5 @@
 use super::*;
 
-/// Choosing a project in the chooser closes it and shows the draft the
-/// host names, the same one when asked again; a phone goes to it. The
-/// chooser and the draft raise the keyboard only off a phone, where it is
-/// typed into at once; there a tap does, and keeps it across a rotation.
-/// One project needs no choosing.
 #[gpui::test]
 fn project_choice_reuses_drafts_and_focuses_only_on_desktop(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -80,9 +75,6 @@ fn a_fallback_draft_leaves_a_phone_on_its_threads(cx: &mut TestAppContext) {
     });
 }
 
-/// A column showing nothing opens the remembered project's new thread
-/// page instead of a dead empty page, though another project is listed
-/// first; a host with no project at all is asked for the quick thread's.
 #[gpui::test]
 fn an_empty_column_opens_the_remembered_projects_draft(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -188,8 +180,6 @@ fn batch_archive_without_a_visible_parent_reopens_the_standing_draft(cx: &mut Te
     }
     let (shell, store, host, mut driver, cx) = mount_on_host(cx, disk, None);
 
-    // Let the launch draft settle on the first project before the user
-    // goes into "p" themselves.
     driver.wait_until(cx, "launch draft", |cx| {
         store.read_with(cx, |store, _| store.sole_thread().is_some())
     });

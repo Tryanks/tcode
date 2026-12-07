@@ -26,7 +26,6 @@ struct MountedShell {
 
 struct ReturningClient {
     saved: tcode_client::pairing::PairedHost,
-    /// One per attachment the test expects, in order.
     transports: RefCell<Vec<Transport>>,
     preferences: RefCell<tcode_client::host::ClientPreferences>,
     machine_exists: bool,
@@ -238,7 +237,6 @@ fn mount_restored_with_outbox<'a>(
 
 struct WorkspaceClient {
     saved: RefCell<Vec<tcode_client::pairing::PairedHost>>,
-    /// The links to dial, by machine, in order.
     transports: RefCell<HashMap<String, Vec<Transport>>>,
     preferences: RefCell<tcode_client::host::ClientPreferences>,
     last_host_id: RefCell<Option<String>>,
@@ -527,7 +525,6 @@ fn store_on(
     })
 }
 
-/// The hosts the window is linked to, in order.
 fn linked(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<HostKey> {
     shell.read_with(cx, |shell, _| shell.links.iter().map(Link::key).collect())
 }
@@ -587,7 +584,6 @@ fn a_thread_of_a_beside_b(
     (shell, hosts, cx)
 }
 
-/// The host of each pane, in the layout's order.
 fn pane_hosts(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<HostKey> {
     shell.read_with(cx, |shell, cx| {
         let column = shell.column.as_ref().expect("attached");
@@ -599,7 +595,6 @@ fn pane_hosts(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<HostKey> 
     })
 }
 
-/// The host each pane's header names, in the layout's order.
 fn named_hosts(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<Option<SharedString>> {
     shell.read_with(cx, |shell, cx| {
         let column = shell.column.as_ref().expect("attached");
@@ -823,8 +818,6 @@ fn restore_status(shell: &Entity<AppShell>, host: &MountedShell, cx: &mut Visual
     });
 }
 
-/// The rest of the baseline a restored thread waits for, after
-/// [`restore_index`] and [`restore_status`].
 fn restore_settings_and_events(
     shell: &Entity<AppShell>,
     host: &MountedShell,
@@ -874,9 +867,6 @@ fn restore_settings_and_events(
     await_restore_update(shell, cx, |store, _| store.baseline_ready());
 }
 
-/// Select `session` with the host describing it: a native subagent's
-/// thread, which the host makes read-only and which is running, or an
-/// ordinary one.
 fn deliver_thread(
     shell: &Entity<AppShell>,
     host: &MountedShell,
@@ -972,21 +962,16 @@ fn deliver_thread(
             )
             .unwrap();
     }
-    // The app applies what the host sent as it arrives; a thread come
-    // back to draws from what was kept until its window lands.
     await_restore_update(shell, cx, |store, cx| {
         !store.chat_loading_for(Some(session), cx) && store.timeline_settled_for(session)
     });
 }
 
-/// A wide window over two indexed threads, `thread-1` (listed first)
-/// shown in its only pane, the keyboard in it, its transitions done.
 fn mount_panes(
     cx: &mut TestAppContext,
 ) -> (Entity<AppShell>, MountedShell, &mut VisualTestContext) {
     let (shell, host, cx) = mount(cx);
     cx.update(|window, cx| {
-        // Focus listeners run only for an active window, as on screen.
         window.activate_window();
         crate::shortcut::init(cx);
         set_back_target(window.window_handle(), &shell, cx);
@@ -1008,7 +993,6 @@ fn mount_panes(
     await_restore_update(&shell, cx, |store, cx| {
         !store.chat_loading_for(Some("thread-1"), cx)
     });
-    // The window settles before a pointer reaches it.
     crate::test_frames::draw_settled(cx);
     (shell, host, cx)
 }
@@ -1131,8 +1115,6 @@ fn serve_thread(host: &MountedShell, id: &str) {
     );
 }
 
-/// The thread each pane on screen shows, a closing one too, in the
-/// layout's order.
 fn pane_threads(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<Option<String>> {
     shell.read_with(cx, |shell, cx| {
         shell
@@ -1159,7 +1141,6 @@ fn keyboard_pane(shell: &Entity<AppShell>, cx: &mut VisualTestContext) -> Option
     })
 }
 
-/// Where each pane on screen was painted, in the layout's order.
 fn pane_bounds(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<gpui::Bounds<Pixels>> {
     shell.read_with(cx, |shell, cx| {
         let attachment = shell.column.as_ref().expect("attached");
@@ -1227,7 +1208,6 @@ fn open_beside_from_list(
     draw(cx);
     serve_thread(host, id);
     await_restore_update(shell, cx, |store, cx| !store.chat_loading_for(Some(id), cx));
-    // The pane glides in before the pointer reaches it.
     crate::test_frames::draw_settled(cx);
 }
 
@@ -1245,7 +1225,6 @@ fn drag_row(row: &'static str, to: gpui::Point<Pixels>, cx: &mut VisualTestConte
     crate::test_frames::draw_settled(cx);
 }
 
-/// Where the column's only pane was painted.
 fn only_pane(shell: &Entity<AppShell>, cx: &VisualTestContext) -> gpui::Bounds<Pixels> {
     shell.read_with(cx, |shell, cx| {
         let panes = shell.column.as_ref().expect("attached").all_panes(cx);
@@ -1381,8 +1360,6 @@ fn open_agent_from_panel(
     cx.simulate_click(row.center(), gpui::Modifiers::default());
     draw(cx);
     serve_thread(host, "agent-1");
-    // The app applies what the host sent as it arrives; an agent come
-    // back to draws from what was kept until its window lands.
     await_restore_update(shell, cx, |store, cx| {
         !store.chat_loading_for(Some("agent-1"), cx) && store.timeline_settled_for("agent-1")
     });
@@ -1445,7 +1422,6 @@ fn press_with_a_frame_between(at: gpui::Point<Pixels>, cx: &mut VisualTestContex
     crate::test_frames::draw_settled(cx);
 }
 
-/// The panel `session_id`'s conversation has recorded, if it is open.
 fn panel_of(
     store: &Entity<WorkspaceStore>,
     session_id: &str,
@@ -1531,8 +1507,6 @@ fn new_thread_from_projects(
         }
         cx.set_reduce_motion(true);
     });
-    // Establish the viewport before the workspace can select a draft:
-    // shrinking a populated wide layout opens its thread.
     cx.simulate_resize(size(px(if compact { 393. } else { 1024. }), px(852.)));
     crate::test_frames::draw_settled(cx);
     let projects: Vec<_> = (0..project_count)
@@ -1755,8 +1729,6 @@ fn mount_with(
     cx: &mut TestAppContext,
     client_host: Option<Rc<dyn ClientHost>>,
 ) -> (Entity<AppShell>, MountedShell, &mut VisualTestContext) {
-    // As `run_shell` does before opening the window: the shell alone,
-    // without the window root, initializes nothing of gpui-base itself.
     cx.update(crate::test_client::init);
     if let Some(client) = client_host {
         cx.update(|cx| crate::test_client::attach(client, true, cx));
@@ -1811,9 +1783,6 @@ fn draw(cx: &mut VisualTestContext) {
     frame(cx, |_, _| ());
 }
 
-/// Draw a frame and `read` it as the screen shows it until the next one:
-/// before the work it deferred runs, after which the test platform draws
-/// again at once.
 fn frame<R>(cx: &mut VisualTestContext, read: impl FnOnce(&mut Window, &mut App) -> R) -> R {
     cx.run_until_parked();
     cx.update(|window, cx| {
@@ -1828,8 +1797,6 @@ fn resize(cx: &mut VisualTestContext, width: f32) {
     draw(cx);
 }
 
-/// Make the test app a mobile build: only there is a phone-sized window
-/// compact, a desktop window being wide at any width.
 fn as_mobile(cx: &mut VisualTestContext) {
     cx.update(|_, cx| crate::window_seam::force_mobile_layout(cx));
 }
@@ -1956,14 +1923,10 @@ fn session_status(session: &str, cwd: &std::path::Path) -> tcode_protocol::Sessi
     }
 }
 
-/// Give the shell one selected session whose only net change is a single
-/// unbreakable 400-character line, so the diff panel has real content far
-/// wider than a phone page.
 fn seed_wide_diff(shell: &Entity<AppShell>, host: &MountedShell, cx: &mut VisualTestContext) {
     seed_wide_diff_with(shell, host, cx, Vec::new());
 }
 
-/// [`seed_wide_diff`], with `extra` events after the turn's changes.
 fn seed_wide_diff_with(
     shell: &Entity<AppShell>,
     host: &MountedShell,
@@ -2030,12 +1993,6 @@ fn seed_wide_diff_with(
     cx.run_until_parked();
 }
 
-/// The panel first asks the host for each changed file's current text, then
-/// builds its rendered files off the render thread. This workspace has no
-/// checkout, so refuse those reads — the panel then renders from the stored
-/// patch alone — and draw until `selector` is actually laid out. A
-/// working-tree read is answered with `git_diff` when given; returns how
-/// many the client made.
 fn draw_until(
     cx: &mut VisualTestContext,
     host: &MountedShell,
@@ -2250,9 +2207,6 @@ fn open_working_tree_panel(
     });
 }
 
-/// Lets the client run and draw while the host holds every working-tree read; any other
-/// query is refused, as a workspace without a checkout would. Returns the held reads in
-/// the order the client made them.
 fn held_git_diff_reads(host: &MountedShell, cx: &mut VisualTestContext) -> Vec<u64> {
     let mut reads = Vec::new();
     for _ in 0..6 {
@@ -2353,10 +2307,6 @@ fn complete_turn(host: &MountedShell) {
         .unwrap();
 }
 
-/// The host serves thread-1 as a running turn holding a question, a
-/// first answer, and the command it runs now, which has printed two
-/// short lines so far: none long enough to wrap at any width the tests
-/// draw, so only motion changes their heights.
 fn serve_running_command(host: &MountedShell) {
     let item = |id: &str, content| agent::ThreadItem {
         id: id.into(),

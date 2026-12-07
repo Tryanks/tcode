@@ -4,7 +4,6 @@ use super::*;
 fn cold_lifecycle_migrates_legacy_settlement_and_ages_from_events_after_rename() {
     use crate::pipe::{HostServices, spawn_host};
     let store = TestStore::new("cold-settlement");
-    // The threads' activity was ten days before the host starts.
     let clock = test_clock();
     let stamp = clock.host_clock().unix_millis();
     clock.advance(Duration::from_secs(10 * 86_400));
@@ -262,7 +261,6 @@ fn first_index_snapshot_includes_persisted_child_runs_and_human_resume_status() 
 
     let store = TestStore::new("startup-human-clock");
     let hour = 3_600_000;
-    // The thread was created ten hours before the host starts.
     let clock = test_clock();
     let created = clock.host_clock().unix_millis();
     clock.advance(Duration::from_secs(10 * 3_600));
@@ -441,7 +439,6 @@ fn a_thread_the_host_will_not_settle_says_so_in_its_activity() {
     assert_eq!(refused.code, "thread_busy");
 }
 
-/// A thread whose turn runs cannot be archived.
 #[test]
 fn archiving_a_thread_with_a_turn_in_flight_is_refused() {
     let cx = &mut TestAppContext::default();
@@ -498,8 +495,6 @@ fn a_relaunch_marker_the_host_cannot_write_is_refused_with_the_reason() {
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("relaunch-unwritable");
     let state = cx.new_entity(TestClientState::new((*store).clone()));
-    // A directory where the marker goes: the write fails as a full or
-    // read-only disk would.
     std::fs::create_dir_all(store.root().join("relaunch.json")).unwrap();
     let answered = through_pipe(
         &state,
@@ -516,14 +511,6 @@ fn a_relaunch_marker_the_host_cannot_write_is_refused_with_the_reason() {
     )));
 }
 
-/// A thread settles only by itself and only when nothing of it waits on the
-/// user: a message the user queued, an approval or a blocking question keeps
-/// it out, a question its harness does not wait on does not. Settling stops
-/// its harness and sends nothing of what was queued for it automatically, a
-/// lead's waking report included, and leaves its children running. Reading
-/// it, archiving and unarchiving it and reopening it keep it settled;
-/// un-settling it holds it active until a message it accepts makes it
-/// ordinarily unsettled again, which a host started again reads.
 #[test]
 fn manual_settlement_is_thread_local_and_waits_for_the_queue_and_the_user() {
     let cx = &mut TestAppContext::default();
@@ -713,9 +700,6 @@ fn manual_settlement_is_thread_local_and_waits_for_the_queue_and_the_user() {
     assert!(!restarted.find_meta("parent").unwrap().is_settled());
 }
 
-/// A report wakes its settled lead, renamed or not, and no thread above it;
-/// a lead archived or deleted before the report, or a child archived before
-/// it ran, is woken by nothing.
 #[test]
 fn a_report_reopens_only_its_lead_and_never_reaches_an_archived_or_deleted_one() {
     let cx = &mut TestAppContext::default();
@@ -770,7 +754,6 @@ fn a_report_reopens_only_its_lead_and_never_reaches_an_archived_or_deleted_one()
             format!("{case}-parent"),
             format!("{case}-child"),
         );
-        // Each command lands before the child runs and reports.
         let command = match case {
             "renamed" => Some(Command::RenameSession {
                 session_id: child.clone(),
@@ -861,8 +844,6 @@ fn a_finished_child_holds_its_lead_until_settled_and_cancel_never_delivers() {
     let store = TestStore::new("agent-delivery");
     let stamp = cx.now_millis();
     cx.clock.advance(Duration::from_secs(10 * 86_400));
-    // A removed directory makes the reopened child's provider start fail
-    // instead of spawning a real CLI.
     let gone = std::env::temp_dir().join(format!("tcode-removed-{}", uuid::Uuid::new_v4()));
     for (id, parent) in [
         ("lead", None),
@@ -1021,9 +1002,6 @@ fn a_finished_child_holds_its_lead_until_settled_and_cancel_never_delivers() {
     );
 }
 
-/// Archiving an agent its lead never settled cancels it from the lead's point
-/// of view, so restoring it later (as Open in the Agents view does) shows it
-/// not delivered and never holds the lead again.
 #[test]
 fn an_agent_archived_before_settle_stays_not_delivered_when_restored() {
     use tcode_core::settlement::{AgentDelivery, AgentExecution};
@@ -1204,11 +1182,6 @@ fn settling_detaches_only_its_own_provider_and_releases_its_parent() {
     cx.run_until_seen(|view| view.session("lead").unwrap().settled_at == Some(stamp / 1000));
 }
 
-/// A pin promotes a settled thread without reopening it, holds an idle
-/// thread out of automatic settlement, and a settle removes the pin and the
-/// thread's place in the active order. None of them, nor un-settling or
-/// the auto-settle toggle, is activity, so none moves the thread in the
-/// project view.
 #[test]
 fn pinning_promotes_and_exempts_until_a_settle_unpins() {
     use tcode_core::project::SettledOverride;
@@ -1486,7 +1459,6 @@ fn an_old_profiles_activity_backfills_and_updates_the_index() {
 #[test]
 fn deleting_the_last_child_releases_its_leads_automatic_settlement() {
     let store = TestStore::new("deleted-child-settlement");
-    // The child finished ten days before the host starts.
     let clock = test_clock();
     let stamp = clock.host_clock().unix_millis();
     clock.advance(Duration::from_secs(10 * 86_400));

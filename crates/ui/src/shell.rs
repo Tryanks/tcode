@@ -1,18 +1,3 @@
-//! One responsive shell, on every client.
-//!
-//! [`AppShell`] is the window: it owns navigation, the layout rule and the
-//! back stack, and it survives everything below it. Beneath it sit its
-//! *links* — one per host, each with the store it fills — and the *column*,
-//! whose panes each show a thread of one of those hosts. Replacing the
-//! workspace replaces both; it does not replace the window's navigation
-//! root, and resizing the window never touches either.
-//!
-//! Layout is decided by one rule (`crate::window_seam`): a desktop build is
-//! always the wide split, and a mobile build is a navigation stack — hosts,
-//! threads, thread, panel — under 900px of usable width and the wide split at
-//! or above it. Wide and unattached, the shell is the hosts page and nothing
-//! else until it attaches somewhere.
-
 mod compact;
 mod events;
 mod hosts;
@@ -78,7 +63,6 @@ use gpui_base::dock::{DockArea, DockEvent, DockLayout, DockPlacement, InsertTarg
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
@@ -183,30 +167,17 @@ struct Column {
     layout_swap: crate::panes::LayoutSwap,
     routes: crate::motion::Scene<Route>,
     thread_body: crate::motion::Scene<ThreadBody>,
-    /// The body last made current: a chat stays drawn unseen beneath it
-    /// until it [appears](ChatView::appears).
     thread_body_shown: Option<ThreadBody>,
     leads: Vec<ThreadPage>,
-    /// Agents Back left, on their pages until those have slid off.
     leaving: Vec<ThreadPage>,
     split_handle_held: crate::panes::HandleHeld,
     drop_landing: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
     held_split: Option<gpui_base::dock::NodeId>,
-    /// The window's current pane, one as long as a pane exists: the last one
-    /// pressed anywhere, entered by the keyboard or placed into. The keyboard
-    /// leaving it changes nothing. What acts on the window as a whole reads
-    /// it, it is where the next thread lands and the compact layout's page,
-    /// and the host never learns of it.
     current_pane: Entity<ThreadPanel>,
-    /// What each pane's chat was last handed, by chat: compared here, not
-    /// read back from the chat, whose every render would otherwise draw
-    /// the shell again.
     handed: HashMap<gpui::EntityId, HandedToChat>,
     split: Entity<ResizableState>,
     panel_glide: crate::motion::resize_glide::ResizeGlide,
     sidebar_width: Rc<Cell<Pixels>>,
-    /// Collapsed-only overlay visibility. Purely transient and never persisted;
-    /// expanded/non-workspace renders clear it synchronously.
     sidebar_overlay_visible: bool,
     sidebar_focus: gpui::FocusHandle,
     sidebar_pointer_in_window: bool,
@@ -254,8 +225,6 @@ impl Link {
 }
 
 impl Column {
-    /// The chat column's panes, in the layout's order. A closing pane is no
-    /// longer one of them: nothing acts on it, focuses it or counts it.
     fn panes(&self, cx: &App) -> Vec<Entity<ThreadPanel>> {
         self.all_panes(cx)
             .into_iter()
@@ -263,7 +232,6 @@ impl Column {
             .collect()
     }
 
-    /// Every pane the dock draws, closing ones too, in the layout's order.
     fn all_panes(&self, cx: &App) -> Vec<Entity<ThreadPanel>> {
         let area = self.thread_panes.read(cx);
         area.layout(DockPlacement::Center)
@@ -327,8 +295,6 @@ enum ThreadBody {
     Chat,
 }
 
-/// A conversation drawn on a page of the compact stack instead of the
-/// page pane's, whose timeline it leases for as long as it is kept.
 #[derive(Clone)]
 struct ThreadPage {
     page: EntityId,
@@ -345,7 +311,6 @@ pub(crate) struct PaneControls {
     pub(crate) close_others: bool,
     pub(crate) zoom: bool,
     pub(crate) zoomed: bool,
-    /// The sides, in [`Side::ALL`]'s order, with a pane to swap with.
     pub(crate) neighbours: [bool; 4],
     pub(crate) moves: bool,
 }
@@ -496,12 +461,6 @@ pub(crate) fn pane_shows(thread: &ThreadKey, cx: &App) -> bool {
     current_shell(cx).is_some_and(|shell| shell.read(cx).pane_showing(thread, cx).is_some())
 }
 
-/// The chat that shows an agent opened from `lead` beside it, for what
-/// knows only the lead (the right panel, which shows a thread's
-/// agents): the chat of the pane showing `lead`, or else of a pane showing
-/// `lead` beside its own lead, which has room for one agent beside it. A
-/// thread shown in a pane and beside its lead in another is the pane's.
-/// None in the compact layout, which shows one thread at a time.
 pub(crate) fn side_host_for(lead: &ThreadKey, cx: &App) -> Option<Entity<ChatView>> {
     let shell = current_shell(cx)?;
     let shell = shell.read(cx);
@@ -525,8 +484,6 @@ pub(crate) fn side_host_for(lead: &ThreadKey, cx: &App) -> Option<Entity<ChatVie
     showing(ChatView::session_id).or_else(|| showing(ChatView::side_session_id))
 }
 
-/// Show the agent `session_id` on a page over its lead in a compact window;
-/// otherwise, and with no thread page to stand on, show it where it lands.
 pub(crate) fn open_agent_page(
     store: &Entity<WorkspaceStore>,
     session_id: String,
@@ -568,20 +525,10 @@ fn refused(store: &Entity<WorkspaceStore>, cx: &App) -> bool {
 
 #[derive(Default)]
 pub struct ShellSetup {
-    /// How to reach a host running inside this process. A client that can never
-    /// host has none.
     pub local: Option<LocalTransport>,
-    /// Why that host did not start at launch. Machines says so from the first
-    /// frame, whatever the window attaches to, and the window attaches to that
-    /// host only when asked again.
     pub local_failure: Option<String>,
     pub initial: Option<AttachmentTarget>,
-    /// A browser link that could not be paired opens the normal form with the
-    /// one-shot failure visible after its URL fragment has been cleared.
     pub initial_pairing_error: Option<String>,
-    /// The settings of the host in this process, read before the window
-    /// opens: a device preference still unset takes its value from them
-    /// rather than from whichever host the window reaches first.
     pub local_settings: Option<tcode_core::settings::Settings>,
     pub restore_navigation: bool,
     pub reopen: Option<ShellPlace>,
@@ -601,8 +548,6 @@ struct PendingNavigationRestore {
     thread: ThreadKey,
     panel: NavigationPanel,
     panel_open: bool,
-    /// Whether the saved checkpoint is without the thread, as it is from the
-    /// first of the thread's content until its baseline settles.
     withheld: bool,
 }
 
@@ -619,11 +564,7 @@ pub struct AppShell {
     hosts: Entity<RemotePanel>,
     nav: Entity<NavStackState>,
     back_swipe: Option<BackSwipe>,
-    // Settlement outlives the pan contact, including GPUI's fling cancellation.
     page_back: Option<PageBack>,
-    /// The navigation history as the compact stack currently has it mounted.
-    /// [`AppShell::sync_nav`] reconciles it with `window_state`'s history, which
-    /// is the only authority for where the window is.
     mounted: Vec<Destination>,
     pages_changing: Rc<Cell<bool>>,
     panel_shows_terminal: bool,
@@ -633,14 +574,9 @@ pub struct AppShell {
     operation_toasts: HashMap<(HostKey, RuntimeOperationId), ToastId>,
     next_toast_id: ToastId,
     palette_was_open: bool,
-    /// The title last given to the OS window. The title is in the current
-    /// language, and a language switch reaches the shell only as a redraw.
     window_title: String,
     scene_key: u64,
     attachments: crate::motion::Scene<u64>,
-    /// Workspaces the wide window has left, still drawn beneath the one
-    /// replacing them until it has risen over them. Their links are closed
-    /// and they listen to nothing.
     departed: Vec<Departed>,
     departing: Option<Departing>,
     layout_flipped: bool,
@@ -680,15 +616,11 @@ struct PageBack {
 }
 
 const CHAT_MIN_WIDTH: f32 = crate::chat::HEADER_COMPACT_MIN_WIDTH;
-/// A pane among others may narrow to its header's overflow tier, which holds
-/// the pane's close button among others; panes side by side add up
-/// ([`AppShell::column_min_width`]).
 pub(crate) const PANE_MIN_WIDTH: f32 =
     crate::chat::HEADER_OVERFLOW_MIN_WIDTH + crate::chat::PANE_CLOSE_WIDTH;
 pub(crate) const SIDEBAR_WIDTH: f32 = 255.;
 pub(crate) const SIDEBAR_MIN_WIDTH: f32 = 220.;
 pub const DEFAULT_WINDOW_WIDTH: f32 = 1200.;
-/// Collapsed only: width of the window's left-edge activation region.
 const SIDEBAR_HOVER_EDGE: f32 = 12.;
 const NAV_TRANSITION: Duration = Duration::from_millis(200);
 
@@ -718,10 +650,6 @@ impl AppShell {
         );
         let client = cx.global::<crate::remote::ClientAttachment>().host();
         DevicePreferences::install(client.clone(), cx);
-        // The window lists no saved machines while they cannot be read.
-        // Said once the window holds its overlays.
-        // Nor can the machine this data directory hosts be told from the
-        // saved ones while its own file cannot be read.
         for error in [client.load_hosts().err(), client.local_machine_id().err()]
             .into_iter()
             .flatten()
@@ -773,8 +701,6 @@ impl AppShell {
                 }
             }
         }
-        // A host whose outbox cannot be read opens first too: opening it
-        // says why.
         if let Some(host) = client.load_hosts().ok().and_then(|hosts| {
             hosts.into_iter().find(|host| {
                 client.outbox_storage(&host.host_id).is_some_and(|storage| {
@@ -785,18 +711,12 @@ impl AppShell {
             setup.initial = Some(AttachmentTarget::Remote(Box::new(host)));
             restored = None;
         }
-        // Seed the layout from the window before any child view exists, so the
-        // first frame is already the right one rather than a wide split that
-        // reflows on the second.
         let compact = crate::window_seam::window_is_compact(window, cx);
         window_state.update(cx, |state, cx| {
             state.set_compact(compact, cx);
         });
         let subscriptions = vec![
             preferences_failures,
-            // The one place navigation reaches the stack: whoever moved the
-            // history — a nav bar, the sidebar, the palette, Android Back —
-            // gets the same push or pop out of it.
             cx.observe_in(&window_state, window, |this, _, window, cx| {
                 if this.mounted != this.window_state.read(cx).history() {
                     this.blur_navigation(window, cx);
@@ -812,8 +732,6 @@ impl AppShell {
                     this.go(Destination::Panel, cx);
                 }
             }),
-            // The one width observer. It updates the layout only when the rule
-            // flips; `render` keeps its own width tracking for the split.
             cx.observe_window_bounds(window, |this, window, cx| {
                 this.sync_layout(window, cx);
             }),
@@ -927,8 +845,6 @@ impl AppShell {
             if let Some(pane) = pane
                 && let Some(thread) = snapshot.thread
             {
-                // Bind once, before the baseline can trigger an empty-workspace
-                // draft fallback. Validation below never binds it again.
                 shell.bind_pane(&pane, &thread, window, cx);
                 shell.return_keyboard(window, cx);
                 shell.pending_navigation_restore = Some(PendingNavigationRestore {
@@ -1258,10 +1174,7 @@ impl Render for AppShell {
                     window.blur(cx);
                 }
             })
-            // Both layouts must select UI text explicitly: GPUI's default
-            // fallback stack prefers Lilex once the terminal font is loaded.
             .font_family(cx.theme().font_family.clone())
-            // First, so it hears each scroll packet before any area acts on it.
             .child(crate::scroll::gesture_recorder())
             .when(
                 !cfg!(any(target_os = "ios", target_os = "android")),

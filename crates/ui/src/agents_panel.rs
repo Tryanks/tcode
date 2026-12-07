@@ -1,7 +1,3 @@
-//! The Agents view: a lead thread's dispatched agents and the provider-native
-//! subagents of its transcript, in the desktop right panel and the phone sheet.
-//! It shows what the host reports; delivery is never decided here.
-
 use crate::widgets::TooltipTrigger as _;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -35,7 +31,6 @@ use gpui_base::PopoverState;
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
@@ -97,12 +92,8 @@ struct AgentRow {
     ended_at: Option<u64>,
     machine: Option<String>,
     standing: Option<AgentState>,
-    /// What its lead still has to tell its machine, or why it may not be
-    /// heard from, in place of what it is doing.
     note: Option<String>,
     elsewhere: Option<(String, String)>,
-    /// Why a press opens nothing, for an agent on a machine this window is
-    /// not linked to.
     closed: Option<SharedString>,
     remote: Option<RemoteAgent>,
 }
@@ -144,8 +135,6 @@ impl AgentRow {
         ))
     }
 
-    /// Whether its elapsed time counts up with the clock: it runs, and its
-    /// run started after the last one ended.
     fn clock_runs(&self) -> bool {
         self.execution.is_some_and(AgentExecution::running)
             && self.started_at.is_some()
@@ -164,14 +153,10 @@ pub(crate) struct Agents {
     running: Vec<AgentRow>,
     native: Vec<AgentRow>,
     done: Vec<AgentRow>,
-    /// Agents whose thread is settled, dispatched or a native subagent's
-    /// mirror: shown only on the Agents view's Settled shelf.
     settled: Vec<AgentRow>,
 }
 
 impl Agents {
-    /// The thread's agents as the host reports them. Results are left out:
-    /// only the lists that show them read them, see [`Self::with_results`].
     pub(crate) fn of(store: &WorkspaceStore, parent_id: &str, cx: &App) -> Self {
         let live = store.sidebar_sessions();
         let parent = store.thread_meta(parent_id);
@@ -274,7 +259,6 @@ impl Agents {
                     .flatten(),
                 managed_by: provider.map(|provider| provider.display_name()),
                 agent_type: Some(sub.agent_type.to_owned()),
-                // A native subagent's end is not reported, only its start.
                 started_at: sub.started_at.filter(|_| execution.running()),
                 ended_at: None,
                 machine: None,
@@ -348,14 +332,9 @@ impl Agents {
         };
         for meta in dispatched {
             let archived = meta.archived_at.is_some();
-            // An archived agent has no reported activity; only its
-            // settlement is known.
             let status = (!archived).then(|| store.agent_status(&meta.id)).flatten();
             let (execution, delivery) = match status {
                 Some(status) => (Some(status.execution), status.delivery),
-                // Nor does a settled one. An unsettled one is listed with
-                // the running agents, its state unknown until the host
-                // reports it.
                 None => (None, AgentDelivery::of(meta, AgentExecution::Working)),
             };
             let row = AgentRow {
@@ -480,10 +459,6 @@ impl Agents {
         }
     }
 
-    /// Every agent not settled as one line each, in the panel's order: those
-    /// awaiting settle, the running ones, those not delivered, then the
-    /// provider's own. A finished agent whose result awaits settle says that
-    /// in place of how its run ended.
     pub(crate) fn lines(&self) -> Vec<AgentLine> {
         self.needs_settle
             .iter()
@@ -586,11 +561,6 @@ impl Agents {
     }
 }
 
-/// The row of `child`, a subagent its lead started on another machine of the
-/// group, and where it is listed: that machine's thread, read from that
-/// machine's store while this window is linked to it, and otherwise from
-/// what the lead's host keeps of it. Its actions go through the lead's host,
-/// where this device may `operate` it.
 fn remote_row(
     child: &tcode_core::control::RemoteChild,
     operate: bool,
@@ -834,18 +804,6 @@ fn compact(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Open a thread reached from its lead: on the desktop, beside the thread
-/// `host` shows, in `host` itself, that thread's right panel shut; as a page
-/// over the lead in the compact layout, which has no host, no room beside
-/// it, and goes back with its navigation. A thread a pane already shows
-/// takes the keyboard there instead. An archived agent is reached the way
-/// Settings → Archived Threads reaches every archived thread: unarchived.
-/// Beside the lead, it comes out of `origin`, what was pressed to open it,
-/// as the host records it ([`ChatView::side_origins`]).
-///
-/// `host` is the chat that drew what was pressed, not one found by the
-/// lead's id: a thread can show in one pane and beside its own lead in
-/// another, and the agent belongs in the pane the press came from.
 pub(crate) fn open_agent(
     store: &Entity<WorkspaceStore>,
     id: String,
@@ -887,7 +845,6 @@ pub(crate) fn back_to_lead(
     store.update(cx, |store, cx| store.show_thread_replacing(lead, agent, cx));
 }
 
-/// Ask before cancelling an agent, then `cancel` it.
 fn confirm_cancel(window: &mut Window, cx: &mut App, cancel: impl Fn(&mut App) + 'static) {
     let cancel = std::rc::Rc::new(cancel);
     window.open_alert_dialog(cx, move |alert, _, _| {
@@ -941,8 +898,6 @@ pub(crate) fn execution_label(execution: AgentExecution) -> SharedString {
     .into()
 }
 
-/// The spinner while the agent `key` works, a dot in its state's colour
-/// otherwise: one cross-fades into the other and the dot's colour glides.
 pub(crate) fn status_mark(
     key: &str,
     execution: Option<AgentExecution>,
@@ -1267,9 +1222,6 @@ impl AgentsPanel {
     }
 }
 
-/// What drawing the list's entries takes of the panel. The list draws them
-/// as it lays out, after the panel has rendered: updating the panel then
-/// would count as changing it, and build it again on the next frame.
 #[derive(Clone)]
 struct Entries {
     panel: WeakEntity<AgentsPanel>,
@@ -1424,7 +1376,6 @@ impl Entries {
         } else {
             row.title.clone()
         };
-        // A machine that lets this device only view it takes none of them.
         let actions = if self.store.read(cx).view_only() {
             Vec::new()
         } else {
@@ -1432,7 +1383,6 @@ impl Entries {
         };
         let coarse = crate::window_seam::is_mobile(cx);
         let inline_actions = !compact && !actions.is_empty();
-        // A running clock ticks in a view of its own, only while it is drawn.
         let elapsed = match row.started_at.filter(|_| row.clock_runs()) {
             Some(started) => Some(
                 crate::widgets::clock::Clock::since(
@@ -1511,8 +1461,6 @@ impl Entries {
                     )
                 })
         });
-        // A badge that comes or goes widens in or narrows away, carrying
-        // the gap before it.
         let badges = crate::motion::keyed_across(
             SharedString::from(format!("agent-badges-{}", row.key)),
             AgentsPanel::delivery_badges(row),
@@ -1622,7 +1570,6 @@ impl Entries {
             .children(preview);
         let label = SharedString::from(title);
         let open = row.open.clone();
-        // The list says once, under the native rows, that they are read-only.
         let readonly = row.managed_by.and(row.agent_type.clone());
         let base = material::panel_row(
             SharedString::from(format!("agent-{}", row.key)),
@@ -1734,10 +1681,6 @@ impl Render for AgentsPanel {
             .on_action(cx.listener(Self::on_settle))
             .on_action(cx.listener(Self::on_cancel))
             .on_action(cx.listener(Self::on_remote_op));
-        // The empty state and the list cross-fade as the first agent starts
-        // or the last one goes. The current one stays in flow: the phone
-        // sheet is as tall as what it holds, and gives layers that only
-        // fill it no height.
         let fade = crate::motion::CrossFade::new(
             "agents-empty-or-list",
             usize::from(!agents.is_empty()),
@@ -1770,10 +1713,6 @@ enum Entry {
 }
 
 impl AgentsPanel {
-    /// The list keyed by entry, so a row that moves from one group to
-    /// another glides there, rows that come or go fold in or away, and the
-    /// settled rows fold open and shut under their shelf's header at the end. It lays out only the
-    /// entries in view: a lead can run scores of agents.
     fn render_list(
         &mut self,
         agents: &Agents,

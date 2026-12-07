@@ -40,7 +40,6 @@ impl AppState {
         active.meta.collaboration_id = collaboration_id;
         let relayed = active.pending_relay.is_some();
         self.refresh_collaboration_briefs();
-        // A thread waiting on a relay keeps its stored setup until the relay is confirmed.
         if !relayed {
             self.preview_draft_or_persist_active(target_id, cx);
         }
@@ -76,8 +75,6 @@ impl AppState {
         (name, self.profile_display_name(model.profile()))
     }
 
-    /// Every resident thread's brief as its collaboration and the settings now give it; a live
-    /// provider told another one restarts before its next turn.
     pub(super) fn refresh_collaboration_briefs(&mut self) {
         let briefs: Vec<(String, Option<String>)> = self
             .residents

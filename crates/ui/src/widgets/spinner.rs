@@ -18,8 +18,6 @@ use gpui_base::motion::{Easing, IterationCount, Keyframe, Keyframes, Timing, ani
 pub struct Spinner {
     size: Option<Size>,
     color: Option<Hsla>,
-    /// Where it was made: spinners made in one place under one element take
-    /// a view each, in the order they are drawn.
     at: &'static Location<'static>,
 }
 
@@ -56,8 +54,6 @@ impl Sizable for Spinner {
 type Look = (Option<Size>, Option<Hsla>);
 
 thread_local! {
-    /// The spinner views taken in the frame being drawn, by where they were
-    /// made and how many were made there before.
     static TAKEN: RefCell<HashSet<(GlobalElementId, usize)>> = RefCell::default();
 }
 

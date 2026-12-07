@@ -1,13 +1,3 @@
-//! A project and its threads moving from this machine to another of the
-//! group: the commands, the preview, the `ProjectMoves` topic, and the
-//! driver that sends the parts and commits them.
-//!
-//! While a move runs this machine deletes nothing: the project is frozen
-//! ([`AppState::move_refusal`]), every part is staged on the other machine,
-//! and only once it has answered `MoveCommitted` are the threads and the
-//! project removed here, each thread leaving a redirect to the machine it went
-//! to. Every move is journalled before anything else happens, so a restart
-//! resumes it from where its journal says it was.
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -26,8 +16,6 @@ use tcode_services::store::Mutation;
 
 use crate::app::*;
 
-/// The project is moving to another machine and takes no work until the move
-/// ends or is cancelled.
 pub(crate) const PROJECT_MOVING: &str = "project_moving";
 pub(crate) const THREAD_MOVED: &str = "thread_moved";
 
@@ -50,15 +38,8 @@ pub(crate) struct Moves {
     pub(super) moved_threads: HashMap<String, String>,
     pub(super) arrived: HashMap<String, String>,
     pub(super) committing: HashSet<String>,
-    /// How each move that ended in this run ended, kept until the host stops:
-    /// a move is rare and a record is a few strings, so no count or timer
-    /// forgets one, and a client that attaches later reads from it how a move
-    /// it never saw ended.
     ended: Vec<EndedProjectMove>,
     next_run: u64,
-    /// The records of moves could not be read at start, so this machine does
-    /// not know which projects are moving or which moves arrived: it begins and
-    /// takes none, and says why.
     unreadable: Option<UnreadableFile>,
 }
 
@@ -116,13 +97,10 @@ impl Journal {
     }
 }
 
-/// How long a move whose other machine cannot be reached waits before it
-/// tries again: longer after each wait, up to two minutes.
 fn wait_after(waits: u32) -> Duration {
     Duration::from_secs(5u64.saturating_mul(1 << waits.min(5)).min(120))
 }
 
-/// Why a driver stopped short of the end.
 enum Stop {
     Superseded,
     Unreachable(MovePause),
@@ -145,9 +123,6 @@ fn stop_for(error: ProtocolError) -> Stop {
 }
 
 impl AppState {
-    /// Take up the moves the store journalled, and what it keeps of the moves
-    /// that ended, at host start. Read here rather than off the host so the
-    /// freeze holds before the first command.
     pub(crate) fn resume_project_moves(&mut self, cx: &mut HostCx) {
         let named = |what: &'static str| {
             move |error: std::io::Error| {
@@ -207,9 +182,6 @@ impl AppState {
         }
     }
 
-    /// Why no move may begin or arrive here while its records are unreadable.
-    /// The first refusal is also told to the user; each is the answer to the
-    /// one asking.
     pub(super) fn move_records_refusal(&mut self, cx: &mut HostCx) -> Option<ProtocolError> {
         let unreadable = self.moves.unreadable.as_mut()?;
         let first = unreadable.first_refusal().is_some();
@@ -266,9 +238,6 @@ impl AppState {
         self.moves.moved_threads.get(id).map(String::as_str)
     }
 
-    /// Why `command` may not run while its project moves away, or names a
-    /// thread that already did. Reading stays open; everything else that
-    /// would change the project's threads or start work in it is refused.
     pub(crate) fn move_refusal(&self, command: &Command) -> Option<ProtocolError> {
         let project = match command {
             Command::MoveSession { project_id, .. }
@@ -491,8 +460,6 @@ impl AppState {
         let Some(outgoing) = self.moves.outgoing.get_mut(project_id) else {
             return;
         };
-        // A paused move stays paused, and says why, until the other machine
-        // answers the driver.
         let driver = Driver {
             host: cx.clone(),
             link,
@@ -548,10 +515,6 @@ impl AppState {
         self.publish_project_moves(cx);
     }
 
-    /// Stop the move of `project_id` before the other machine commits it:
-    /// the other machine discards what it staged and the project here is as
-    /// it was. Once the commit went out with no answer, only `force` ends it,
-    /// leaving the other machine with whatever it did.
     pub(crate) fn cancel_project_move(
         &mut self,
         project_id: &str,
@@ -596,8 +559,6 @@ impl AppState {
         let host = cx.clone();
         let project_id = project_id.to_owned();
         cx.spawn_background(async move {
-            // A request the driver has in flight lands before the abort, so
-            // the abort is the last the other machine hears of the move.
             if let Some(driver) = driver {
                 driver.await;
             }
@@ -645,8 +606,6 @@ impl AppState {
         })
     }
 
-    /// Tell the other machines of cancelled moves that never heard it, after
-    /// a wait.
     fn retry_aborts(&mut self, waits: u32, cx: &mut HostCx) {
         if self.moves.aborts_waiting {
             return;
@@ -816,8 +775,6 @@ impl AppState {
                 .moved_threads
                 .insert(id.clone(), journal.machine.clone());
         }
-        // Said before the project and its threads leave the index, so a client
-        // that sees them go already knows where.
         self.record_ended(journal.ended(MoveOutcome::Moved));
         self.publish_project_moves(cx);
         let mut ids = journal.thread_ids.clone();
@@ -847,8 +804,6 @@ impl AppState {
             .remove(project_id)
             .and_then(|outgoing| outgoing.driver)
         {
-            // This is the driver ending the move: dropping its handle would
-            // cancel it before it returns.
             driver.detach();
         }
         self.publish_project_moves(cx);
@@ -997,9 +952,6 @@ async fn abort(link: &MachineLink, journal: &Journal) -> bool {
     }
 }
 
-/// One run of a move leaving this machine, off the host: it reads and
-/// changes the move only through the host, and stops as soon as a cancel
-/// has taken the move over.
 struct Driver {
     host: HostCx,
     link: MachineLink,
@@ -1179,8 +1131,6 @@ impl Driver {
         self.commit(journal).await
     }
 
-    /// The move's parts: those built before when they are intact, else built
-    /// now from the store as it holds every write made so far.
     async fn parts(&self, journal: &Journal) -> Result<Vec<MovePart>, Stop> {
         let out = disk::outgoing_dir(self.store.root(), &journal.move_id);
         let reused = {
@@ -1225,8 +1175,6 @@ impl Driver {
             .map_err(failed)
     }
 
-    /// Send `MoveCommit`, recorded as sent before it goes, and settle what it
-    /// answers.
     async fn commit(&self, mut journal: Journal) -> Result<(), Stop> {
         journal.stage = Stage::CommitSent;
         self.update(|outgoing| outgoing.phase = MovePhase::Committing)
@@ -1314,9 +1262,6 @@ impl Driver {
         }
     }
 
-    /// Let the project go here now that the other machine has it, clear
-    /// what the move left, and only then forget the move: a restart before
-    /// that finds it committed and does this again.
     async fn finish(&self, journal: Journal) -> Result<(), Stop> {
         let redirects: Vec<Mutation> = journal
             .thread_ids
@@ -1339,8 +1284,6 @@ impl Driver {
         {
             log::warn!("{}", error.message);
         }
-        // The project's and threads' removal is queued; the journal goes only
-        // once the store holds it.
         let barrier = self
             .host
             .enqueue_and_wait(|app, cx| app.store_write_barrier(cx))

@@ -1,18 +1,3 @@
-//! Parts of a layout that jump when it reflows: a window turning compact
-//! restacks a form, a row too narrow for its field wraps the field under its
-//! label.
-//!
-//! gpui lays a layout out afresh each frame, so a part a reflow moves is
-//! simply drawn in its new place; gpui-base has no layout animation. A
-//! [`Reflow`] scope records where each of its parts was laid out, relative to
-//! itself, and on a frame its width changed draws a part that moved further
-//! than that change accounts for from where it was, gliding to where it now
-//! is. A part that only follows the width (a control held at the row's end)
-//! follows it, as it does on every frame the width did not change, so a fold
-//! or a list pushing a part along is never glided twice. A part keeps its
-//! glide when the reflow moves it under another parent, because the glide is
-//! kept by the scope, keyed by the part's name, not in its element state.
-
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
 use std::{
@@ -48,13 +33,6 @@ struct State {
 pub(crate) struct ReflowState(Rc<RefCell<State>>);
 
 impl ReflowState {
-    /// The scope this state keeps, drawing the layout `layout` names. A
-    /// frame that draws another layout than the last one drawn is a
-    /// reflow, under whatever parent the scope is drawn: gpui keys element
-    /// state by its whole id path, and a page the window re-parents as it
-    /// turns compact or wide would otherwise start its glides over. The
-    /// width alone never makes a reflow here, since the scope may not have
-    /// been drawn while the window changed.
     pub(crate) fn scope(&self, layout: u64) -> Reflow {
         let frame = Frame::default();
         frame.layout.set(Some(layout));
@@ -64,9 +42,6 @@ impl ReflowState {
         }
     }
 
-    /// [`Self::scope`] whose width changing also makes a reflow (a field
-    /// wrapping under its label as the row narrows), on frames the scope
-    /// `id` was drawn on the frame before under the same parent.
     pub(crate) fn scope_in(
         &self,
         id: impl Into<ElementId>,
@@ -125,10 +100,6 @@ impl Reflow {
         self
     }
 
-    /// Measures each part by its top-right corner against the scope's: for
-    /// parts held at the end of the row (a block's actions, over it or
-    /// beside it), so a reflow that also changes the scope's width or the
-    /// part's own glides it only as far as the layout moved its end.
     pub(crate) fn at_end(self) -> Self {
         self.frame.at_end.set(true);
         self
@@ -260,8 +231,6 @@ impl Part {
             .get(&self.key)
             .and_then(still)
             .unwrap_or_default();
-        // Only a move the width change does not account for is a reflow: a
-        // part held at the end of a row moves by exactly as much.
         let reflowed = frame.resized.get().is_some_and(|change| {
             moved.x.abs() > change.abs() + gpui::px(0.5) || moved.y.abs() > gpui::px(0.5)
         }) || (frame.reflowed.get()

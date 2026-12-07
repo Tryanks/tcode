@@ -37,8 +37,6 @@ fn wire_name(value: impl Serialize) -> String {
         .unwrap_or_default()
 }
 
-/// A `[control]` message is one line: messages that race into one wake are joined with a
-/// blank line, which is where the notice is split again (`tcode_core::notice`).
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -80,8 +78,6 @@ fn last_turn_detail(timeline: &Timeline, event: WatchEvent) -> Option<String> {
     ))
 }
 
-/// `text` as one quoted string literal, so another thread's title or question cannot end
-/// the quote and read as part of the callback.
 fn quoted(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_default()
 }
@@ -299,9 +295,6 @@ impl AppState {
         Ok(serde_json::json!(CancelNotifyAnswer { removed, unknown }))
     }
 
-    /// Wake every thread that asked to hear `event` on `target_id`, once per watcher
-    /// however many of its watches match, and drop `target_id` from those watches. A thread
-    /// hears its own events only when it named itself.
     pub(in crate::app) fn fire_control_watches(
         &mut self,
         target_id: &str,

@@ -85,8 +85,6 @@ fn a_fixed_machine_client_has_no_way_to_add_one(cx: &mut TestAppContext) {
     );
 }
 
-/// Saved machines that cannot be read are not "no machines": the list
-/// says the file could not be read, and why.
 #[gpui::test]
 fn unreadable_saved_machines_say_so_on_the_hosts_page(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -115,9 +113,6 @@ fn unreadable_saved_machines_say_so_on_the_hosts_page(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A scanned link that opens no path to the machine: the Hosts page asks
-/// for the machine's address under the failure, and the retry sends the
-/// same invitation with it.
 #[gpui::test]
 fn a_link_that_found_no_path_asks_for_the_address_and_retries_with_it(cx: &mut TestAppContext) {
     use std::cell::RefCell;

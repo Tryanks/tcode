@@ -1,7 +1,5 @@
 use super::*;
 
-/// Compacting or clearing the goal goes to the harness only between turns;
-/// over a running turn the command is refused.
 #[test]
 fn compaction_waits_for_the_running_turn() {
     let cx = &mut TestAppContext::default();
@@ -67,8 +65,6 @@ fn compaction_waits_for_the_running_turn() {
     assert!(next_command(&provider.commands).is_err());
 }
 
-/// A client that leaves one thread for another before the first's log has
-/// reached it is sent only the second's.
 #[test]
 fn stale_timeline_completion_cannot_land_on_another_session() {
     let cx = &mut TestAppContext::default();
@@ -124,8 +120,6 @@ fn stale_timeline_completion_cannot_land_on_another_session() {
     assert_eq!(texts(cx, "b"), ["only session B"]);
 }
 
-/// After stopping one thread, the next thread's first accepted message must
-/// remain visible and durable without inheriting the interrupted thread's error.
 #[test]
 fn stop_then_new_thread_keeps_the_first_message_visible() {
     let cx = &mut TestAppContext::default();
@@ -229,8 +223,6 @@ fn an_accepted_user_message_moves_the_thread_updated_time() {
     assert_eq!(test_store.load_index().unwrap()[0].updated_at, now);
 }
 
-/// A message the user takes back while the provider is already taking it
-/// cannot keep the thread working once the turn it opened ends.
 #[test]
 fn submitted_queue_head_cannot_leak_delivery_after_turn_completion() {
     let cx = &mut TestAppContext::default();
@@ -248,8 +240,6 @@ fn submitted_queue_head_cannot_leak_delivery_after_turn_completion() {
     state.send(cx, "thread", "finish this task");
     let provider = providers.started(cx, 0);
     let (delivery_id, _) = provider.next_turn(cx);
-    // The submitted head remains in the visible queue strip until its
-    // provider acknowledgement. Its ✕ must not invalidate correlation.
     let _ = state.command(
         cx,
         Command::DropQueued {
@@ -277,9 +267,6 @@ fn submitted_queue_head_cannot_leak_delivery_after_turn_completion() {
     );
 }
 
-/// Only the event stream of the provider a thread runs ends that thread's
-/// provider, shown or not: its turn ends and the close is recorded. A stream
-/// left over from a provider the thread has since replaced changes nothing.
 #[test]
 fn event_stream_end_closes_only_its_own_live_provider_in_any_residency() {
     let cx = &mut TestAppContext::default();
@@ -346,8 +333,6 @@ fn event_stream_end_closes_only_its_own_live_provider_in_any_residency() {
         if current {
             cx.run_until_seen(|view| !view.activity(id).unwrap().turn_running);
         } else {
-            // What the replacement says after the old stream ended reaches
-            // the thread, so the end has been taken in.
             state.open(cx, id);
             provider.fence(cx, id);
             assert!(cx.seen().activity(id).unwrap().turn_running);
@@ -451,8 +436,6 @@ fn a_threads_activity_reads_the_same_viewed_or_parked() {
     }
 }
 
-/// A running grandchild keeps every thread above it running an agent, not
-/// only its own lead, though none of them has work of its own.
 #[test]
 fn a_running_grandchild_keeps_every_ancestor_running_an_agent() {
     let cx = &mut TestAppContext::default();
@@ -483,10 +466,6 @@ fn a_running_grandchild_keeps_every_ancestor_running_an_agent() {
     assert!(activity("grandchild").background.is_idle() && activity("grandchild").working);
 }
 
-/// Switching to another thread must not kill a session whose turn is still
-/// running. The session parks in the background — process and queue alive,
-/// events still recorded, sidebar still "Working" — and selecting it again
-/// re-adopts it with the streamed-while-parked content visible.
 #[test]
 fn switching_threads_parks_a_working_session_instead_of_killing_it() {
     let cx = &mut TestAppContext::default();
@@ -503,7 +482,6 @@ fn switching_threads_parks_a_working_session_instead_of_killing_it() {
     let a = first_turn(&state, cx, &providers, "a", 0);
     state.send(cx, "a", "queued follow-up");
 
-    // Glance at another thread: the session must survive, not die.
     state.leave(cx, "a");
     assert!(
         next_command(&a.commands).is_err(),
@@ -544,9 +522,6 @@ fn switching_threads_parks_a_working_session_instead_of_killing_it() {
     cx.run_until_seen(|view| !view.activity("a").unwrap().turn_running);
 }
 
-/// A failed provider start must not destroy what the user typed: the queued
-/// message stays in the queue instead of being cleared, the failure is on the
-/// record, and it names the Harness and its account.
 #[test]
 fn failed_provider_start_keeps_the_queued_message() {
     let cx = &mut TestAppContext::default();

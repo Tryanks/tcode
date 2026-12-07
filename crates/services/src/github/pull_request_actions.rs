@@ -22,8 +22,6 @@ use tcode_protocol::{
     PullRequestReviewer, PullRequestReviewerKind,
 };
 
-/// What `gh pr merge` and `gh pr update-branch` read before they act, with the account's rights,
-/// the repository's merge settings and the head's checks.
 const ACTION_STATE: &str = "query PullRequestActionState($owner: String!, $name: String!, $number: Int!, $headRef: String!) { repository(owner: $owner, name: $name) { viewerPermission mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed pullRequest(number: $number) { id headRefOid isMergeQueueEnabled mergeStateStatus viewerCanUpdate viewerCanUpdateBranch autoMergeRequest { mergeMethod } mergeQueueEntry { position } baseRef { compare(headRef: $headRef) { behindBy } } commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename ... on StatusContext { context state createdAt } ... on CheckRun { name status conclusion startedAt completedAt checkSuite { workflowRun { runNumber workflow { databaseId name } } } } } } } } } } } } }";
 
 const MERGE_MESSAGE: &str = "query PullRequestMergeMessage($owner: String!, $name: String!, $number: Int!, $method: PullRequestMergeMethod!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { isMergeQueueEnabled headRefOid viewerMergeBodyText(mergeType: $method) } } }";
@@ -62,7 +60,6 @@ fn action_state(response: &Value) -> Result<(String, PullRequestActionState), Gi
         .cloned()
         .unwrap_or_default();
     let checks = pull_request_watch::checks(&contexts);
-    // Write or above merges and reverts (study: provider permission map).
     let writes = matches!(
         repository["viewerPermission"].as_str(),
         Some("ADMIN" | "MAINTAIN" | "WRITE")
@@ -168,7 +165,6 @@ pub(crate) fn in_hunks(
         })
 }
 
-/// Why a write was not sent, or why GitHub refused it.
 pub fn rejection(error: GitHubError) -> Rejection {
     crate::forge::ForgeError::from(error).rejection()
 }
@@ -343,8 +339,6 @@ impl Reader<'_> {
         ))
     }
 
-    /// The kind of node a client-given id names, once it is known to hang off this pull request:
-    /// a mutation writes wherever the id belongs, whichever pull request the request names.
     fn subject(&self, id: &str) -> Result<String, Rejection> {
         let response = self
             .query(
@@ -661,9 +655,6 @@ impl PullRequestReads {
         })
     }
 
-    /// The whole review in one request, so nothing of it is visible until the verdict is sent.
-    /// The head is read fresh first: a review anchored at `head` is not sent once the pull
-    /// request has moved past it, and an unplaced comment is never sent.
     pub fn submit_review(
         &self,
         key: &PullRequestKey,
@@ -817,8 +808,6 @@ impl PullRequestReads {
         Ok((head, moved))
     }
 
-    /// Everything a write may change, before it and again after whatever became of it, so no
-    /// answer read while it was sent is kept.
     fn drop_written(&self, key: &PullRequestKey) {
         self.conversations.invalidate(key);
         self.replies.invalidate(key);

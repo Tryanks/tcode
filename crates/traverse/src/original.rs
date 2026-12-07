@@ -53,7 +53,6 @@ pub(crate) async fn serve(
             if sent != source.metadata.len { return Err(io::Error::other("original ended short")); }
             wire::write_line(&mut send, &OriginalReply::OriginalComplete).await?;
             send.finish()?;
-            // Keep admission until QUIC acknowledges completion or the peer cancels.
             if send.stopped().await.map_err(io::Error::other)?.is_some() {
                 return Err(io::Error::other("original cancelled"));
             }

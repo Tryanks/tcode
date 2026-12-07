@@ -1,6 +1,3 @@
-//! Writes to an Azure DevOps pull request. Each is sent once; an answer that cannot say
-//! whether Azure applied it is uncertain, never retried.
-
 use super::{
     api::{PREVIEW, Request, Response},
     reads::{PULL_REQUEST, Pr, head, merge_strategy, text, votes},
@@ -99,7 +96,6 @@ impl Pr<'_> {
                 },
             );
         }
-        // Azure completes only at the head it is told, so a push in between is refused.
         let body = json!({
             "status": "completed",
             "lastMergeSourceCommit": { "commitId": at },
@@ -185,10 +181,6 @@ impl Pr<'_> {
     }
 }
 
-/// The completion options a merge or auto-complete sends: the ones the pull request holds, so
-/// the author's choices (deleting the source branch, completing work items) stay, with `method`
-/// and, when given, `message`. A policy bypass is never sent on the author's behalf, and the
-/// legacy `squashMerge` would contradict the strategy.
 fn completion_options(
     pr: &Value,
     method: PullRequestMergeMethod,
@@ -215,9 +207,6 @@ fn thread(body: &str) -> Value {
     })
 }
 
-/// A thread on a pending comment's lines, compared at push `iteration` against the common
-/// commit (as Tcode's hunks are), on the file Azure tracks as `tracking`, so a read of it
-/// later anchors it at that push and knows it outdated after another.
 fn line_thread(
     comment: &PullRequestReviewDraftComment,
     files: &[PullRequestFile],
@@ -228,7 +217,6 @@ fn line_thread(
         ReviewSide::New => ("rightFileStart", "rightFileEnd"),
         ReviewSide::Old => ("leftFileStart", "leftFileEnd"),
     };
-    // Offsets are columns from 1; the range ends after the last line's last character.
     let end_offset =
         line_length(files, &comment.path, comment.side, comment.end_line).unwrap_or(0) + 1;
     let mut opened = thread(&comment.body);
@@ -415,9 +403,6 @@ fn line_length(
     None
 }
 
-/// Azure has no review: each line comment opens a thread on its lines of the diff the pull
-/// request has now, then the summary opens one of its own, then the vote is cast, so a review
-/// cut short is never an approval. One that stops part way is [`Outcome::Partial`].
 pub(super) fn submit_review(
     pr: &Pr<'_>,
     latest: Option<&super::Latest>,

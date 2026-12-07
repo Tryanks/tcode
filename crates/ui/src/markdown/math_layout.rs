@@ -36,8 +36,6 @@ pub(super) fn em(dim: &Dim) -> f32 {
     f32::from_bits(dim.to_ieee32_bits())
 }
 
-/// Lay out a formula; `origin` is where its glyphs' text starts in the
-/// document, when it is selectable.
 pub(super) fn render(
     tree: &MathBox,
     selection: &FormulaSelection,

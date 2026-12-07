@@ -1,9 +1,3 @@
-//! Touch-only terminal keys that a software keyboard cannot produce.
-//!
-//! This owns only the sticky modifier state and presentation. Byte encoding
-//! remains in `tcode_protocol::terminal::mappings`, fed by the same replicated
-//! terminal modes as hardware key events.
-
 use crate::material;
 use crate::scroll::ScrollableElement as _;
 use crate::sizing::Sizable as _;
@@ -95,9 +89,6 @@ impl TerminalKeyEncoder {
         keyboard_mode: KeyboardModes,
         modify_other_keys: Option<u8>,
     ) -> Option<Vec<u8>> {
-        // A combo carries its own Control. It still clears whatever the user
-        // had made sticky, so Ctrl · Ctrl+C never encodes a double modifier
-        // and never leaves Ctrl armed for the next key.
         let control = matches!(key, TerminalKey::Control(_));
         let character = matches!(key, TerminalKey::Symbol(_) | TerminalKey::Control(_));
         let key = key.mapping_name();
@@ -114,9 +105,6 @@ impl TerminalKeyEncoder {
         .or_else(|| character.then(|| key.into_bytes()))
     }
 
-    /// Encode committed software-keyboard text. Sticky modifiers apply to the
-    /// first character only; every character still passes through the shared
-    /// mapping so kitty and modifyOtherKeys modes match hardware input.
     fn encode_text(
         &mut self,
         text: &str,
@@ -307,8 +295,6 @@ impl Render for TerminalKeyBar {
             ));
         }
 
-        // The two combos the sticky Ctrl modifier is otherwise used for, one
-        // tap each, right after the arrows they sit next to on a keyboard.
         for (id, label, translation, key) in [
             (
                 "terminal-key-ctrl-c",
@@ -427,8 +413,6 @@ mod tests {
             );
         }
         {
-            // A legacy terminal has no sequence for Ctrl+Esc or Ctrl+Tab;
-            // the key's name is not typed in its place.
             let mut state = TerminalKeyEncoder::default();
             for key in [TerminalKey::Escape, TerminalKey::Tab] {
                 state.modifiers.control = true;

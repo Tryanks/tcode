@@ -399,7 +399,6 @@ pub(super) fn snapshot(
             login,
             avatar_url: avatar(&pr["createdBy"]),
         }),
-        // Azure counts no lines; only the files read with both sides of each would.
         additions: None,
         deletions: None,
         changed_files: None,
@@ -413,7 +412,6 @@ fn thread_url(pr_url: &str, thread: &Value) -> Option<String> {
     Some(format!("{pr_url}?discussionId={}", thread["id"].as_u64()?))
 }
 
-/// When a comment's text changed after it was posted.
 fn edited_at(comment: &Value) -> Option<String> {
     let published = comment["publishedDate"].as_str()?;
     let changed = comment["lastContentUpdatedDate"].as_str()?;
@@ -600,8 +598,6 @@ pub(super) fn conversation(
         description,
         comments,
         threads,
-        // Azure states no permission a read reaches; whoever signs in may try, and Azure
-        // refuses what they may not do.
         permissions: PullRequestPermissions {
             update: signed_in,
             verdicts,

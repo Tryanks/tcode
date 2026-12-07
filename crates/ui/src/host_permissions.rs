@@ -1,4 +1,3 @@
-//! Read-only system grants from the attached agent host, on every client.
 use gpui::{
     Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Task,
     Window, div,
@@ -29,8 +28,6 @@ impl HostPermissions {
             let connected = store.read(cx).connection_state().is_connected();
             if this.connected != connected {
                 this.connected = connected;
-                // A disconnected snapshot is no longer evidence of current grants.
-                // Cancel its request so a delayed answer cannot restore old status.
                 this.request = None;
                 this.result = None;
                 if connected {
@@ -258,8 +255,6 @@ mod tests {
                 ))
                 .unwrap();
         };
-        // These platform facts come from the wire, independently of the test
-        // runner's OS and grants. Rechecking must replace the previous result.
         let id = next_query();
         reply(
             id,

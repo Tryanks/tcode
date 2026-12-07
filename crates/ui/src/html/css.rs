@@ -4,9 +4,6 @@ use std::rc::Rc;
 
 use super::dom::{Document, ElementData, NodeId, NodeKind};
 
-/// How deep at-rules, `:not()` / `:is()` / `:where()` arguments, `var()`
-/// chains and fallbacks, and colour functions nest before what is inside is
-/// left out: each level is a level of recursion here.
 pub(crate) const MAX_NESTING: usize = 16;
 
 pub(crate) const MAX_VALUE_BYTES: usize = 4096;
@@ -73,8 +70,6 @@ struct MediaQuery {
 #[derive(Debug, Clone)]
 struct MediaBranch {
     negated: bool,
-    /// It names a feature this renderer does not evaluate, so it never
-    /// matches, negated or not.
     unknown: bool,
     screen: bool,
     color_scheme: Option<bool>, // Some(true) = dark, Some(false) = light
@@ -185,9 +180,6 @@ impl Stylesheet {
             .collect()
     }
 
-    /// The rules that apply under `conditions`, the answer [`Self::conditions`]
-    /// gave, with the selectors each of the three cascades matches: an
-    /// element's own and its `::before` and `::after`.
     pub(crate) fn active(&self, conditions: &[bool]) -> ActiveRules<'_> {
         let mut active = ActiveRules::default();
         for rule in &self.rules {
@@ -222,8 +214,6 @@ pub(crate) struct ActiveRules<'a> {
 }
 
 impl<'a> ActiveRules<'a> {
-    /// The custom properties `:root` / `html` / `body` rules declare, in
-    /// rule order.
     pub(crate) fn root_properties(&self) -> Vec<(&'a str, &'a str)> {
         let mut declared = Vec::new();
         for (rule, selectors) in &self.passes[0] {
@@ -338,12 +328,6 @@ impl Vars {
         }
     }
 
-    /// The scope of an element that declares `declared`, the later of two
-    /// declarations of a name winning, under `inherited`. Declarations may
-    /// use each other in any order. One that cannot be resolved (it uses a
-    /// name with no value and gives no fallback, is part of a cycle, chains
-    /// deeper than [`MAX_NESTING`] or grows past [`MAX_VALUE_BYTES`]) is not
-    /// declared, so the inherited value, if any, stays in scope, as in CSS.
     pub(crate) fn declare(inherited: &Rc<Self>, declared: &[(&str, &str)]) -> Rc<Self> {
         let mut declaring = Declaring {
             raw: declared.iter().copied().collect(),

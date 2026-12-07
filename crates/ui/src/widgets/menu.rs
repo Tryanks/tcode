@@ -38,10 +38,6 @@ pub struct OpenUrl(pub String);
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_menu, no_json)]
 pub struct OpenPath(pub String);
-/// Open a path of `host` in Zed: on this client for the host in this
-/// process, on the host's machine over Tcode's connection otherwise.
-/// [`PopupMenu::path_items`] leaves `host` to the menu, which takes the
-/// current pane's.
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_menu, no_json)]
 pub struct OpenPathInZed {
@@ -217,16 +213,8 @@ impl PopupMenu {
         }
         self
     }
-    /// Fit the path items to the current pane's host: a press anywhere in a
-    /// pane makes it current before the menu it opens is built. Each Open in
-    /// Zed item that names no host takes that host's wording, and goes where
-    /// the host offers no editor. On another machine a path is not on this
-    /// client, so its Open and Reveal go, and the separators they leave
-    /// unpaired with them.
     fn place_path_items(&mut self, cx: &App) {
         let entry = crate::remote::ZedEntry::current(cx);
-        // A host elsewhere has no file manager here, and its file opens only
-        // where the client can be handed it.
         let store = crate::shell::current_store(cx);
         let store = store.as_ref().map(|store| store.read(cx));
         let elsewhere = store.is_some_and(|store| store.is_remote());
@@ -298,9 +286,6 @@ impl PopupMenu {
             )
         })
     }
-    /// Copy and Select All for read-only text: Copy writes `selected`, and is
-    /// enabled only when something is; Select All dispatches to the surface
-    /// that owns the text and is offered when `select_all`.
     pub fn selection_items(self, selected: String, select_all: bool) -> Self {
         let has_selection = !selected.is_empty();
         self.menu_with_enable(
@@ -595,18 +580,12 @@ where
                 menu.touch = touch;
                 builder(menu, window, cx)
             });
-            // A builder can decide there is nothing to offer (e.g. a
-            // right-click on non-link Markdown text): close the popover
-            // instead of presenting an empty strip.
             if menu.read(cx).is_empty() {
                 popover.dismiss(window, cx);
                 return menu;
             }
             menu_state.update(cx, |state, _| state.menu = Some(menu.clone()));
             menu.focus_handle(cx).focus(window, cx);
-            // Weak: `menu_state` owns the menu this subscription lives as long
-            // as, so a strong capture would keep the popover state, and its
-            // deferred registration, alive after the trigger unmounts.
             let popover = cx.entity().downgrade();
             window
                 .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
@@ -672,7 +651,6 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Con
 #[derive(Default)]
 struct ContextMenuState {
     menu: Option<Entity<PopupMenu>>,
-    /// Dismissed, and kept only to be drawn while it leaves.
     closing: bool,
     reveal: Option<crate::motion::HoverHold>,
     position: Point<Pixels>,
@@ -707,9 +685,6 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
                 let previous_focus = window.focused(cx);
                 let menu_focus = menu.focus_handle(cx);
                 let deferred = gpui_base::GlobalState::register_deferred_popover(cx);
-                // Weak: the subscription is stored on `state`, so a strong
-                // capture would keep it, and its deferred registration,
-                // alive after the trigger unmounts.
                 let subscription = window.subscribe(&menu, cx, {
                     let state = state.downgrade();
                     move |_, _: &DismissEvent, window, cx| {
@@ -743,9 +718,6 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
                 cx.stop_propagation();
                 let (build, present) = (build.clone(), present.clone());
                 let (position, state) = (event.position, state.clone());
-                // Deeper bubble handlers have already run, but entity updates
-                // they queued may not be applied yet; build after this event
-                // settles so the builder reads their state.
                 window.defer(cx, move |window, cx| {
                     let menu = build(window, cx);
                     if !menu.read(cx).is_empty() {
@@ -790,8 +762,6 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
             let state = state.read(cx);
             (state.menu.clone(), state.closing, state.position)
         };
-        // Sampled only while there is a menu, so a mounted trigger with
-        // none asks for no frames.
         let presence = menu.is_some().then(|| {
             let presence = crate::motion::appear(
                 (self.id.clone(), "context-menu"),
@@ -948,8 +918,6 @@ mod tests {
 
     type Press = Rc<std::cell::RefCell<Option<Box<dyn FnMut(&mut Window, &mut App)>>>>;
 
-    // Capture the registered action at the trigger boundary because GPUI's
-    // TestWindow does not implement the platform accessibility adapter.
     #[derive(IntoElement)]
     struct AccessibleTrigger {
         button: gpui::Stateful<gpui::Div>,

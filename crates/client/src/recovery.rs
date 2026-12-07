@@ -1,6 +1,3 @@
-//! Retry policy shared by browser and native transports, and the wakes a
-//! native link takes from the app.
-
 #[derive(Default)]
 pub struct Backoff {
     failures: u32,
@@ -28,9 +25,6 @@ impl Backoff {
 pub enum Wake {
     Reconnect,
     Probe,
-    /// The app has left: close the link and everything it dials from, and
-    /// stay down until a [`Wake::Reconnect`]. The return syncs in full, so
-    /// nothing kept running through the absence would be used.
     Park,
 }
 

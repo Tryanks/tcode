@@ -130,8 +130,6 @@ impl AppState {
         }
     }
 
-    /// Render now when the last render started a [`PUSH_INTERVAL`] ago,
-    /// otherwise coalesce into one render at that boundary.
     fn schedule_command_output(&mut self, topic: &Topic, cx: &mut HostCx) {
         let Some(feed) = self.command_output_feeds.get_mut(topic) else {
             return;

@@ -1,8 +1,3 @@
-//! The `contextWindow` option every provider shares: the token grammar of its
-//! values and the window a session runs at, read from the model's descriptor
-//! and the session's selections. How a provider enforces the window on its
-//! CLI is the provider's own business.
-
 use serde_json::Value;
 
 use crate::{OptionDescriptor, OptionSelection};
@@ -32,7 +27,6 @@ pub fn parse_tokens(value: &Value) -> Option<u64> {
     Some(tokens)
 }
 
-/// Format a context-window token count for display.
 pub fn format(tokens: u64) -> String {
     if tokens >= 1_000_000 && tokens.is_multiple_of(1_000_000) {
         format!("{}M", tokens / 1_000_000)

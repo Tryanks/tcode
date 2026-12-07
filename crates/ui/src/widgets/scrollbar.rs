@@ -87,8 +87,6 @@ impl Scrollbar {
         self
     }
 
-    /// Keep the scrollbar's state in `owner`, the view's, so it carries on
-    /// wherever the view is drawn; in element state otherwise.
     pub(crate) fn motion(mut self, owner: &Owned) -> Self {
         self.owner = Some(owner.clone());
         self
@@ -535,7 +533,6 @@ impl Element for Scrollbar {
         if shown.running {
             window.request_animation_frame();
         }
-        // The hold after the last scroll ends with a draw, which fades it out.
         if !hovered
             && !state.dragging
             && let Some(last) = state.last_scroll
@@ -667,8 +664,6 @@ impl Element for Scrollbar {
                 }
             });
 
-            // A thumb follows the finger, unlike content panning: the touch
-            // is claimed before the window turns it into wheel deltas.
             window.on_mouse_event({
                 let shared = prepainted.shared.clone();
                 let handle = self.handle.clone();

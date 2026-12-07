@@ -1,41 +1,3 @@
-//! What crosses a QUIC connection before and around the NDJSON protocol.
-//!
-//! Three ALPNs. `tcode/pair/1` carries one bi stream with a `pair` line and its
-//! `paired`/`pair_rejected` answer. `tcode/group/1` connects the machines of a
-//! group; see [`crate::group`]. `tcode/1` is accepted only from a paired
-//! `EndpointId`; its first bi stream opens with `hello` and, after `hello_ok`,
-//! carries `ClientMessage`/`HostMessage` lines. Every control line is JSON
-//! terminated by `\n` and at most [`MAX_CONTROL_LINE`] bytes, and must arrive
-//! within [`CONTROL_TIMEOUT`], except the first line of a stream a paired
-//! device opens on `tcode/1`.
-//!
-//! The protocol lines after `hello_ok` travel as one raw deflate stream per
-//! direction ([`LineWriter`], [`LineStream`]), sync-flushed after every line
-//! so each line decodes as soon as it arrives. One dictionary spans the
-//! connection: a line mostly repeats the keys and ids of earlier ones.
-//!
-//! After hello, a further bi stream on `tcode/1` opening with
-//! `{"type":"connect","host":..,"port":..}` carries one Preview TCP tunnel:
-//! the machine dials `host:port` the way any local program would (loopback
-//! included), answers `connected` or `connect_failed` before any tunnel
-//! byte, and from then on both directions are opaque bytes. Finishing the
-//! device's send side shuts down the machine's write half to the service;
-//! the service closing is a finished stream back; a reset closes both. A
-//! `connect` before hello is refused, and one connection holds at most
-//! [`MAX_TUNNELS`] tunnels at once.
-//!
-//! A bi stream opening with `{"type":"ssh"}` after hello carries one SSH
-//! connection to the machine's own SSH server, which runs in the host process
-//! and listens on no port. The machine answers `connected` before the first
-//! SSH byte, or `refused` when the device may not open one. These streams
-//! share the tunnel bound.
-//!
-//! Another machine of the machine's group connects on `tcode/1` too, under
-//! its own key, and opens only streams that start with
-//! `{"type":"machine","protocol_version":..}`: one line follows with a
-//! `MachineRequest` of at most [`MAX_LINE`] bytes, the machine answers with
-//! one `machine_reply` line, and the stream ends. A device's connection may
-//! not open one, and a machine's connection may open nothing else.
 use std::{io, time::Duration};
 
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress};
@@ -48,12 +10,9 @@ pub const ALPN_MAIN: &[u8] = b"tcode/1";
 
 pub const MAX_CONTROL_LINE: usize = 4096;
 pub const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
-/// Bound on one NDJSON line after hello, in either direction.
 pub const MAX_LINE: usize = tcode_protocol::MAX_LINE_BYTES;
 pub const MAX_STREAMS: u32 = 64;
 pub const MAX_TUNNELS: usize = MAX_STREAMS as usize - 8;
-/// How long the machine dials a tunnel target before answering
-/// `connect_failed`.
 pub const TUNNEL_CONNECT: Duration = Duration::from_secs(10);
 
 pub const KEEP_ALIVE: Duration = Duration::from_secs(10);
@@ -100,7 +59,6 @@ impl DeviceClaim {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientLine {
-    /// Present an invitation's secret to join the allow list.
     Pair {
         secret: String,
         device: DeviceClaim,
@@ -305,7 +263,6 @@ fn deflate(
             .compress_vec(input, output, flush)
             .map_err(io::Error::other)?;
         input = &input[(deflate.total_in() - consumed) as usize..];
-        // Spare room left after a call means the flush produced everything.
         if input.is_empty() && output.len() < output.capacity() {
             return Ok(());
         }
@@ -320,8 +277,6 @@ pub struct LineStream<R = LineReader> {
 }
 
 impl<R: AsyncBufRead + Unpin> LineStream<R> {
-    /// Continue `reader` after its control line; bytes it already buffered
-    /// are the start of the compressed stream.
     pub fn new(reader: R) -> Self {
         Self {
             reader,
@@ -523,7 +478,6 @@ mod tests {
             &mut compressed,
         )
         .unwrap();
-        // The peer keeps the stream open: nothing follows until its next line.
         let (mut peer, local) = tokio::io::duplex(64 * 1024);
         tokio::io::AsyncWriteExt::write_all(&mut peer, &compressed)
             .await

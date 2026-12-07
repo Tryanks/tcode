@@ -52,12 +52,8 @@ pub struct UiNode {
     pub enabled: bool,
     pub focused: bool,
     pub children: Vec<UiNode>,
-    /// Why the platform could not list this element's children, which the
-    /// tree then lacks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub children_error: Option<String>,
-    /// The walk stopped before reading all of this element's children: an
-    /// observation reads a bounded number of nodes, and of children per node.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub children_omitted: bool,
 }
@@ -136,9 +132,6 @@ pub fn interactive_count(root: &UiNode) -> usize {
     count
 }
 
-/// A large accessibility tree is text-sparse when fewer than three of its
-/// descendants expose a title, value, or description. The root window's own
-/// title is deliberately excluded because it does not describe the contents.
 pub fn is_text_sparse(root: &UiNode) -> bool {
     let area = root.frame.w * root.frame.h;
     root.frame.has_area()
@@ -168,8 +161,6 @@ pub fn assign_refs(root: &mut UiNode) {
     });
 }
 
-/// Preserve refs when a successor has the same role/title at the same path,
-/// then use unique role/title matches before allocating fresh refs.
 pub fn assign_refs_from_previous(previous: &UiNode, successor: &mut UiNode) {
     let old = flatten(previous);
     let mut by_path = HashMap::new();

@@ -1,12 +1,3 @@
-//! The TCP listeners on this machine held by the user's own processes.
-//!
-//! Only listeners a local page can reach are read: those bound to loopback
-//! or to every interface. Processes of other users, and system executables
-//! running for the user (macOS's AirPlay receiver in Control Center, a Linux
-//! desktop's `libexec` daemons, Windows services), are left out. Each read is
-//! one pass over the operating system's tables through its own API; nothing
-//! here spawns a process or connects to a port.
-
 use std::io;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -15,13 +6,8 @@ use std::path::{Path, PathBuf};
 pub struct Listener {
     pub port: u16,
     pub pid: u32,
-    /// The executable's file name (without `.exe` on Windows).
     pub process: String,
-    /// The process's working directory, where the platform tells it cheaply
-    /// (macOS and Linux).
     pub cwd: Option<PathBuf>,
-    /// When the process started, comparable only between the listeners of
-    /// one read: a later start is greater.
     pub started: Option<u64>,
 }
 
@@ -431,7 +417,6 @@ mod platform {
 
     fn listening_socket(line: &str, v6: bool, uid: u32) -> Option<(u64, u16)> {
         let fields: Vec<&str> = line.split_whitespace().collect();
-        // sl local_address rem_address st tx:rx tr:when retrnsmt uid timeout inode
         if fields.len() < 10 || fields[3] != LISTEN || fields[7].parse::<u32>().ok()? != uid {
             return None;
         }
@@ -452,8 +437,6 @@ mod platform {
 
     fn start_ticks(process: &Path) -> Option<u64> {
         let stat = fs::read_to_string(process.join("stat")).ok()?;
-        // The name in parentheses may hold spaces; the fields after it start
-        // at the third.
         let rest = &stat[stat.rfind(')')? + 1..];
         rest.split_whitespace().nth(19)?.parse().ok()
     }
@@ -461,9 +444,6 @@ mod platform {
 
 #[cfg(target_os = "windows")]
 mod platform {
-    //! IP Helper's TCP listener tables with their owning pids. Listeners of
-    //! another logon session — services run in session 0 — and executables
-    //! under the Windows directory are the system's.
     use super::*;
     use std::mem::{offset_of, size_of};
     use std::net::{Ipv4Addr, Ipv6Addr};
@@ -529,7 +509,6 @@ mod platform {
         Ok(found)
     }
 
-    /// The port in a row's `dwLocalPort`: network byte order in its low 16 bits.
     fn port(raw: u32) -> u16 {
         u16::from_be(raw as u16)
     }
@@ -623,7 +602,6 @@ mod platform {
 mod platform {
     use super::*;
 
-    /// A phone or the browser is never a host.
     pub(super) fn scan() -> io::Result<Vec<Listener>> {
         Ok(Vec::new())
     }

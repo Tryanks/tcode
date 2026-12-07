@@ -18,9 +18,6 @@ fn a_compact_composer_shows_effort_approval_and_context(cx: &mut TestAppContext)
         context_window: Some(200_000),
         ..Default::default()
     });
-    // A catalog-backed model, as the host caches it: the generic chat
-    // fixture has no model options and therefore cannot detect a missing
-    // effort control.
     let disk = chat_store(cx);
     disk.save_models(
         agent::ProviderKind::Codex,
@@ -263,9 +260,6 @@ pub(in crate::chat) fn seeded_chat_host(
     seeded_chat_host_on(cx, log_of(&timeline), paged, None, Default::default())
 }
 
-/// The log a host holds for `timeline`: each turn started, its entries
-/// as the events that record them, and the turn completed unless it
-/// still runs.
 pub(in crate::chat) fn log_of(timeline: &Timeline) -> Vec<agent::AgentEvent> {
     use agent::AgentEvent;
     let turns = timeline
@@ -370,8 +364,6 @@ pub(crate) fn thread_meta(
     meta
 }
 
-/// `meta`'s thread, recorded in `store` with `log`, as a host finds a
-/// thread an earlier run recorded.
 pub(crate) fn record_thread(
     store: &tcode_services::store::SessionStore,
     meta: &tcode_core::project::SessionMeta,
@@ -625,7 +617,6 @@ pub(in crate::chat) fn seed_chat_with_history_on(
     (store, window_state, session_id, driver)
 }
 
-/// [`seed_chat_with_history_on`] for a thread recorded as `log`.
 pub(in crate::chat) fn seed_chat_log_on(
     cx: &mut TestAppContext,
     log: Vec<agent::AgentEvent>,
@@ -646,9 +637,6 @@ pub(crate) type ScriptedHandles = (
     smol::channel::Sender<agent::AgentEvent>,
 );
 
-/// [`seed_chat_with_history_on`], whose provider, when `script`, is a
-/// scripted one the test drives: a provider the host starts (for a
-/// rewind preview, say) is never the real CLI.
 pub(in crate::chat) fn seed_chat_scripted(
     cx: &mut TestAppContext,
     log: Vec<agent::AgentEvent>,
@@ -739,8 +727,6 @@ pub(in crate::chat) struct ScriptedThread {
     pub(in crate::chat) store: Entity<WorkspaceStore>,
     pub(in crate::chat) incoming: async_channel::Sender<String>,
     pub(in crate::chat) records: Vec<StoredEvent>,
-    /// The first record the window holds; the ones before it are history
-    /// pages.
     pub(in crate::chat) held_from: usize,
     pub(in crate::chat) status: tcode_protocol::SessionStatus,
     pub(in crate::chat) outgoing: async_channel::Receiver<String>,
@@ -876,9 +862,6 @@ impl ScriptedThread {
         );
     }
 
-    /// The host sends its whole window, holding `events` after what it
-    /// sent before: what a client folds when it opens the thread, or
-    /// when it catches up on the records it missed.
     pub(in crate::chat) fn send_window(&mut self, events: Vec<agent::AgentEvent>) {
         self.records
             .extend(events.into_iter().map(StoredEvent::from));
@@ -905,11 +888,6 @@ impl ScriptedThread {
         }
     }
 
-    /// Answer the history page the client asked for with at most `records`
-    /// of the records before the window, and say where it ended. `None`
-    /// when it asked for none. A client keeps one page in flight. The turn
-    /// marks it asked for meanwhile are answered from the whole log, as a
-    /// host folds them.
     pub(in crate::chat) fn answer_page(&mut self, records: usize) -> Option<u64> {
         use tcode_protocol::{ClientPayload, Query, QueryResponse};
         let asked: Vec<_> = std::iter::from_fn(|| self.outgoing.try_recv().ok())

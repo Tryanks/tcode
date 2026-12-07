@@ -40,7 +40,6 @@ struct Line {
     key: PullRequestKey,
     title: Option<String>,
     state: PullRequestBadgeState,
-    /// Checks and review, which only an open pull request's row tells.
     checks: Option<tcode_core::pull_request::ChecksState>,
     review: Option<tcode_core::pull_request::ReviewDecision>,
     watched: bool,

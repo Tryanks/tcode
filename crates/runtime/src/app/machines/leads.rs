@@ -13,8 +13,6 @@ fn not_taken(error: &ProtocolError) -> bool {
 }
 
 impl AppState {
-    /// Send the report `child_id` keeps for its lead on another machine, which keeps it
-    /// until that lead's harness has taken it.
     pub(in crate::app) fn send_report_to_lead(&mut self, child_id: &str, cx: &mut HostCx) {
         let Some(meta) = self.find_meta(child_id) else {
             return;

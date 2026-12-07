@@ -95,8 +95,6 @@ impl Actor {
                         .and_then(Value::as_str)
                         == Some("serverOverloaded")
                 {
-                    // Only Retry, with no countdown: ChatGPT.app 26.1103 continues on
-                    // its own only for an app-server older than 0.162.0-alpha.18.
                     self.retry = Some(crate::TurnRetry {
                         turn_id: id.clone(),
                         retry_at: None,
@@ -110,9 +108,6 @@ impl Actor {
                     self.clear_retry().await;
                 }
                 self.active_turn = None;
-                // An async question is answered by steering the turn that
-                // asked it, so it ends with that turn: its card goes, and
-                // nothing is sent to Codex, which waited on no answer.
                 if let Some((request_id, _)) = self.async_questions.take() {
                     self.events
                         .emit(AgentEvent::UserInputResolved {
@@ -170,9 +165,6 @@ impl Actor {
                 let turn_id = notification_turn_id(params, &self.active_turn).unwrap_or_default();
                 let diff = params.str_at("diff").unwrap_or_default();
                 let read = file_changes_from_unified_diff(diff);
-                // What Tcode could not read as a file's section reaches the
-                // user as Codex wrote it, and the snapshot no longer claims
-                // to be the turn's whole change.
                 for unread in &read.unread {
                     self.events
                         .emit(AgentEvent::Warning {
@@ -226,11 +218,6 @@ impl Actor {
                 }
                 if let Some(mut item) = item_value.and_then(|value| lifecycle_item(method, value)) {
                     self.capture_read_image(&mut item).await;
-                    // A command the user stopped ends as Codex reports a
-                    // killed process: failed, with exit code -1, its
-                    // `unwrap_or(-1)` for a process that left no code
-                    // (`core/src/unified_exec/async_watcher.rs`). It was
-                    // stopped, not failed, and it gave no code.
                     if method == "item/completed"
                         && self.stopped_commands.remove(&item.id)
                         && let ItemContent::CommandExecution {
@@ -243,7 +230,6 @@ impl Actor {
                             *exit_code = None;
                         }
                     }
-                    // Codex's item never carries what was typed into it.
                     if let ItemContent::CommandExecution { input, .. } = &mut item.content
                         && let Some(ItemContent::CommandExecution { input: typed, .. }) =
                             self.items.get(&item.id).map(|known| &known.content)

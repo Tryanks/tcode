@@ -126,8 +126,6 @@ impl AppState {
                 if changed {
                     state.evaluate_all_settlement(cx);
                 }
-                // A failed batch stays queued for the next load instead of
-                // retrying a store that just failed.
                 if !failed {
                     state.load_next_activity_batch(cx);
                 }
@@ -202,7 +200,6 @@ impl AppState {
         let Some(deadline) = deadline else {
             return;
         };
-        // Monotonic timers exclude system sleep; bound the wait before checking wall time again.
         let delay =
             Duration::from_millis(deadline.saturating_sub(now)).min(Duration::from_secs(5 * 60));
         let due = cx.clock().timer(delay);

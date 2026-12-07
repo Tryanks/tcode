@@ -211,7 +211,6 @@ impl Server {
         self.quic_addr
     }
 
-    /// Runs until a listener task fails.
     pub async fn join(&mut self) {
         while let Some(result) = self.tasks.join_next().await {
             if let Err(error) = result

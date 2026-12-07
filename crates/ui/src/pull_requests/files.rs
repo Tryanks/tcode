@@ -1,6 +1,3 @@
-//! The Files view: a pull request's changed files drawn by the diff list, from the host's
-//! files read and never from the local checkout.
-
 use crate::scroll::AutoscrollTarget as _;
 use crate::widgets::TooltipTrigger as _;
 use std::ops::Range;
@@ -49,14 +46,12 @@ use crate::{
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// A Files view toggle; the phone's overflow menu addresses them by action.
 #[derive(Action, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_pull_requests, no_json)]
 enum FilesOption {
@@ -162,7 +157,6 @@ impl PullRequestView {
         if page.files_view.rendering {
             return;
         }
-        // A new page only appends: the files already drawn keep their rows and scroll.
         let kept = page
             .files_view
             .rendered
@@ -948,8 +942,6 @@ impl PullRequestView {
                 crate::tr!("diff.toggle_invisibles").into_owned(),
             ),
         ];
-        // The file jump widens in as the file column narrows away, and back, on the view's
-        // clock as the column's is; the bar's gap after it goes with it.
         let gap = cx.theme().tokens.spacing.xs;
         let file_jump = self
             .motion
@@ -1064,7 +1056,6 @@ impl PullRequestView {
         toolbar.into_any_element()
     }
 
-    /// The files matching the filter, in the host's order.
     fn filtered(&self, filter: &str) -> Vec<usize> {
         let filter = filter.to_lowercase();
         self.files_of()
@@ -1376,8 +1367,6 @@ impl PullRequestView {
                     .child(render_notice(kept.value.clone(), cx)),
             )
         });
-        // Keep the paging footer until prepared rows are appended, so the old
-        // list cannot clamp to a larger viewport before the new page exists.
         let footer = (page.files_view.page_loading
             || (page.files_view.rendering && page.files_view.list.is_some())
             || page.files_view.page_error.is_some())
@@ -1439,7 +1428,6 @@ impl PullRequestView {
                     });
                 kept.fold(bar)
             });
-        // The list is built in the background after the read; it cross-fades over the skeleton.
         let body = if listed {
             render_list(self, "pr-files-body", split, wrap, window, cx)
         } else {
@@ -1782,9 +1770,6 @@ impl DiffListHost for PullRequestView {
     }
 }
 
-/// The colours a rendered file bakes into its text, from the shown mode's
-/// palette at rest: the file is kept until the mode changes again, so
-/// colours sampled while the theme glides would stay.
 fn baked_colours(
     cx: &App,
 ) -> (
@@ -1806,8 +1791,6 @@ fn baked_colours(
     )
 }
 
-/// One file of the pull request through the diff renderer: the hunks alone until its text at
-/// the head has been read, then the whole file.
 fn render(
     file: &PullRequestFile,
     text: Option<&(String, String)>,

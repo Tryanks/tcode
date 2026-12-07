@@ -26,8 +26,6 @@ pub(crate) trait NativeView: 'static {
     fn shown(&self, cx: &App) -> bool;
     fn hide(&self, cx: &mut App);
     fn set_alpha(&self, alpha: f32, cx: &App);
-    /// Whether the view itself declines input. Only where a GPUI hitbox
-    /// cannot cover it: by default, it can.
     fn set_inert(&self, _inert: bool, _cx: &App) {}
     fn bounds(&self, cx: &App) -> Bounds<Pixels>;
 }
@@ -58,8 +56,6 @@ impl<V: NativeView> IntoElement for NativeFade<V> {
 
     fn into_element(self) -> Self::Element {
         let Self { id, views } = self;
-        // Deferred, so the cover is on the overlay surface, above the native
-        // views, and is prepainted after the views' own elements this frame.
         deferred(
             canvas(
                 move |_, window, cx| {

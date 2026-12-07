@@ -109,9 +109,6 @@ pub fn scan_recent_dirs(roots: &ExternalRoots, exclude_roots: &[PathBuf]) -> Ext
         ));
     }
 
-    // `thread/revert` gives a thread a new rollout under the same thread id,
-    // and Codex reads the one whose name is newest
-    // (`find_thread_path_by_id_from_filenames`, `rollout/src/list.rs`).
     let mut codex = HashMap::<String, ((String, String), PathBuf, ExternalThread)>::new();
     for (profile_id, root) in &roots.codex_session_roots {
         let files = collect_files(root, &super::codex::is_read_rollout, &mut unreadable);
@@ -126,8 +123,6 @@ pub fn scan_recent_dirs(roots: &ExternalRoots, exclude_roots: &[PathBuf]) -> Ext
                     continue;
                 }
             };
-            // Codex reads a rollout's thread from the session_meta it starts
-            // with; one without it cannot be resumed there either.
             let value = serde_json::from_str::<Value>(&line)
                 .ok()
                 .filter(|value| value.get("type").and_then(Value::as_str) == Some("session_meta"));
@@ -146,11 +141,6 @@ pub fn scan_recent_dirs(roots: &ExternalRoots, exclude_roots: &[PathBuf]) -> Ext
                 continue;
             };
             let originator = payload.get("originator").and_then(Value::as_str);
-            // A thread attached to another, a side chat, is not in Codex's
-            // thread list: it is listed only under its parent
-            // (`build_thread_item`, `rollout/src/list.rs`, and the state
-            // database's lists, `state/src/runtime/threads.rs`, at
-            // `rust-v0.167.0`).
             if originator == Some("tcode")
                 || payload.get("attached_thread").and_then(Value::as_bool) == Some(true)
             {

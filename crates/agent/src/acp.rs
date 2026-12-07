@@ -26,13 +26,6 @@ pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     acp_session::start(ProviderKind::Acp, Registry { agent }, opts).await
 }
 
-/// What `agent` offers a new session, which it says only in `session/new`:
-/// `initialize`, then `session/new` with no MCP servers, then `session/close`
-/// when the agent can close sessions. The agent runs in a directory made for
-/// the probe and removed after it, so no project's own configuration (its
-/// hooks, its MCP servers) is loaded. An agent that needs signing in is not
-/// asked to: its interactive sign-in belongs to a thread the user starts.
-/// The processes it starts are held in `processes`, which stops them.
 pub async fn probe_catalog(
     agent: AcpAgent,
     extra_args: Vec<String>,
@@ -150,9 +143,6 @@ impl Dialect for Registry {
 
         let mut loaded_session = None;
         if let Some(session_id) = resumed {
-            // Tcode's own log is the history and the UI has already folded
-            // it, so the session is only made live again: what a
-            // `session/load` replays is swallowed (see `session_update`).
             let session_id = acp::SessionId::new(session_id);
             match setup.reattach(&session_id, &mcp_servers, None).await {
                 Some(Ok((modes, config_options))) => {
@@ -209,9 +199,6 @@ impl Dialect for Registry {
         state: &mut State,
         notification: acp::SessionNotification,
     ) -> Vec<AgentEvent> {
-        // While `session/load` replays the conversation we already have on disk,
-        // swallow everything: our JSONL log is the source of truth and the
-        // timeline was folded from it before the process even started.
         if state.loading() {
             return Vec::new();
         }
@@ -224,8 +211,6 @@ impl Dialect for Registry {
         result: Result<acp::PromptResponse, agent_client_protocol::Error>,
     ) -> TurnEnd {
         let (status, message) = prompt_status(&result);
-        // The prompt result counts the session's tokens; how much of the
-        // window is in use is only ever what the last `usage_update` said.
         let context = state.usage();
         let usage = result
             .ok()
@@ -296,10 +281,6 @@ async fn new_session(
     match connection.send_request(request()).block_task().await {
         Ok(response) => Ok(response),
         Err(err) if is_auth_required(&err) => {
-            // The agent wants credentials. Try its own `authenticate` once:
-            // Gemini's is a browser sign-in, which runs for as long as the
-            // user takes, or until they stop the thread's start. On failure we
-            // surface a clear error naming the methods the agent offers.
             let Some(method) = preferred_auth_method(&init.auth_methods) else {
                 return Err(AgentError::Provider(auth_hint(agent, init)));
             };
@@ -347,9 +328,6 @@ async fn new_session(
     }
 }
 
-/// Which auth method to drive over the protocol: the first the agent
-/// handles itself. A `terminal` method is the agent's own interactive program
-/// and is never passed to `authenticate`.
 fn preferred_auth_method(methods: &[acp::AuthMethod]) -> Option<acp::AuthMethod> {
     methods
         .iter()
@@ -364,7 +342,6 @@ fn auth_method_id(method: &acp::AuthMethod) -> Option<acp::AuthMethodId> {
     }
 }
 
-/// The message shown when an agent demands credentials we cannot supply.
 fn auth_hint(agent: &AcpAgent, init: &acp::InitializeResponse) -> String {
     let methods: Vec<String> = init
         .auth_methods
@@ -386,11 +363,6 @@ fn auth_hint(agent: &AcpAgent, init: &acp::InitializeResponse) -> String {
 mod tests {
     use super::*;
 
-    /// ACP's `session/prompt` result counts tokens (`PromptResponse.usage`,
-    /// unstable `end_turn_token_usage`); how much of the window is in use is
-    /// `usage_update`'s `used` and `size` (agent-client-protocol-schema 1.18.0,
-    /// `v1/agent.rs` `Usage`, `v1/client.rs` `UsageUpdate`). The turn's usage
-    /// replaces the session's, so it carries the window on.
     #[test]
     fn a_turn_end_keeps_the_window_the_last_usage_update_reported() {
         let registry = Registry {

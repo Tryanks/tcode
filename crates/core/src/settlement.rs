@@ -6,8 +6,6 @@ use crate::project::SessionMeta;
 use crate::pull_request::{PullRequestSnapshot, PullRequestState};
 use crate::session::{MessageOrigin, StoredEvent};
 
-/// How long a user-role message waits for its run before it stops blocking.
-/// The bound is absolute so clock skew either way cannot block a thread forever.
 const QUEUED_TURN_START_GRACE_MS: u64 = 2 * 60 * 1000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,7 +92,6 @@ impl ThreadActivity {
         .max()
     }
 
-    /// A recent user-role message no run has picked up yet, unless the latest run failed.
     fn queued_turn_start(&self, now_ms: u64) -> bool {
         let Some(message_at) = self.last_message_at else {
             return false;
@@ -125,21 +122,14 @@ impl AgentExecution {
     }
 }
 
-/// What a subagent owes its lead. Every message the lead sends it (the
-/// `start_thread` message, each queued or steered `send_message`) opens one expectation; the child's
-/// `report_result` call closes it. The child's own turns, wake-ups and
-/// background work never reach the lead on their own.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentReport {
-    /// Nothing is owed: never dispatched a message, or cancelled.
     #[default]
     None,
     Expected,
     Reported,
     Unreported,
-    /// The child cannot deliver: its provider failed to start, closed, or
-    /// ended the turn in error.
     Failed,
 }
 
@@ -149,9 +139,6 @@ impl AgentReport {
     }
 }
 
-/// Whether a dispatched child's result has reached its lead. Settling the
-/// child is the lead's acknowledgement: a finished child is not delivered
-/// until then, and a cancelled or archived one never is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentDelivery {
@@ -169,13 +156,10 @@ impl AgentDelivery {
             Self::NotDelivered
         } else {
             match meta.report() {
-                // A child owed a report runs until it reports, however many
-                // turns of its own that takes.
                 AgentReport::Expected => Self::Running,
                 AgentReport::Reported | AgentReport::Unreported | AgentReport::Failed => {
                     Self::AwaitingSettle
                 }
-                // Children dispatched before expectations were recorded.
                 AgentReport::None if execution.running() => Self::Running,
                 AgentReport::None => Self::AwaitingSettle,
             }
@@ -264,7 +248,6 @@ pub fn automatic_settlement_due(
     {
         return None;
     }
-    // Only the human resumes a thread; agent and server messages do not hold a finished PR open.
     let anchor = activity
         .last_human_message_at
         .unwrap_or(0)

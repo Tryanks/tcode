@@ -1,7 +1,5 @@
 use super::*;
 
-/// Navigation never raises a software keyboard: on a phone every route
-/// leaves the composer unfocused.
 #[gpui::test]
 fn navigation_dismisses_mobile_keyboards_but_preserves_explicit_editing_focus(
     cx: &mut TestAppContext,
@@ -150,11 +148,6 @@ fn keyboard_cover_changes_keep_editor_focus_until_explicit_dismissal(cx: &mut Te
     );
 }
 
-/// A tablet that rotates to a phone's width and back: a subagent's
-/// thread draws its model, effort, context and permission in one row,
-/// with no card, field, send or settings drawer; nothing pressed or
-/// typed there sends, and the
-/// lead's draft is intact when its thread is reopened.
 #[gpui::test]
 fn a_subagent_thread_composer_is_its_settings_read_only(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();

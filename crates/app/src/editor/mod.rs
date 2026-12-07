@@ -1,10 +1,3 @@
-//! Opening a paired machine's project in Zed. Zed's own SSH remote
-//! development reaches the machine through this app's iroh connection to
-//! it: Zed's ssh runs `tcode ssh-proxy`, which hands its bytes to this app
-//! over a local endpoint, and the app carries them on an `ssh` stream to the
-//! machine's SSH server. The pipe admits the Zed this app launched for a
-//! machine, as far as [`grant`] can tell it apart.
-
 mod endpoint;
 mod grant;
 mod process;
@@ -26,9 +19,6 @@ use tcode_client::host::{
 
 const MAX_REQUEST: usize = 256;
 
-/// Whether Zed reaches a machine through one ControlMaster connection,
-/// which every other ssh command of its reuses (crates/remote's
-/// `MasterProcess`); on Windows each command is a connection of its own.
 const ZED_USES_A_MASTER: bool = cfg!(unix);
 
 fn chain(pid: u32) -> Option<grant::Chain> {
@@ -117,10 +107,6 @@ impl MachineEditor for ZedRemote {
         Box::pin(async move {
             let (cli, url, settings_changed) = prepared?;
             if settings_changed {
-                // A running Zed picks up a changed settings.json by watching
-                // the file and reloading it; an `ssh://` request it handles
-                // before that reload would not find the entry's args. Only
-                // the first open after a machine is paired changes them.
                 smol::Timer::after(Duration::from_secs(1)).await;
             }
             tcode_services::desktop::open_in_zed_with(&cli, &url).map_err(|error| error.to_string())
@@ -195,8 +181,6 @@ fn update_zed_settings(
     Ok(true)
 }
 
-/// `ssh://alias/path` for a path as the machine writes it, Windows drive
-/// paths included.
 fn machine_url(alias: &str, path: &str) -> Result<String, String> {
     let mut url = url::Url::parse(&format!("ssh://{alias}")).map_err(|error| error.to_string())?;
     let path = path.replace('\\', "/");
@@ -280,7 +264,6 @@ fn admit(inner: &Inner, machine: &str, stream: &endpoint::LocalStream) -> Result
     })
 }
 
-/// Copy both ways until either side ends, then end the other.
 fn splice(stream: endpoint::LocalStream, tunnel: Tunnel) {
     let Tunnel {
         mut read,

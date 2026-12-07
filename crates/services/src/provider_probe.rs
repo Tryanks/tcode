@@ -27,9 +27,6 @@ pub async fn run_capture_env(
     (!text.is_empty()).then_some(text)
 }
 
-/// [`run_capture_env`], reading stderr when stdout is empty: which stream
-/// `cursor-agent status` and `grok models` answer on has not been checked
-/// against either CLI.
 async fn run_capture_either_env(
     program: &str,
     args: &[&str],
@@ -51,8 +48,6 @@ async fn run_capture_either_env(
     (!text.is_empty()).then_some(text)
 }
 
-/// `<program> --version`'s answer on stdout, or what it printed otherwise:
-/// its exit status and its error output, as the CLI wrote them.
 async fn run_version(program: &str, env: &[(String, String)]) -> Result<String, Option<String>> {
     let output = provider_command(program, env)
         .arg("--version")
@@ -76,8 +71,6 @@ async fn run_version(program: &str, env: &[(String, String)]) -> Result<String, 
     }))
 }
 
-/// Trimmed stdout whatever the exit status, for a CLI whose exit status only
-/// restates the answer it prints.
 async fn run_stdout_env(program: &str, args: &[&str], env: &[(String, String)]) -> Option<String> {
     let output = provider_command(program, env)
         .args(args)
@@ -88,8 +81,6 @@ async fn run_stdout_env(program: &str, args: &[&str], env: &[(String, String)]) 
     (!text.is_empty()).then_some(text)
 }
 
-/// A provider CLI child with the profile's environment applied, never told
-/// it runs inside another Claude Code session.
 pub(crate) fn provider_command(program: &str, env: &[(String, String)]) -> smol::process::Command {
     let mut cmd = crate::process::async_command(program);
     cmd.env_remove("CLAUDECODE")
@@ -100,7 +91,6 @@ pub(crate) fn provider_command(program: &str, env: &[(String, String)]) -> smol:
     cmd
 }
 
-/// Probe one provider's installation, version, and authentication state.
 pub async fn probe_provider(
     provider: ProviderKind,
     binary: Option<PathBuf>,
@@ -138,7 +128,6 @@ pub async fn probe_provider(
     let (version, supported_from) = read_version(provider, raw_version);
 
     let auth = match provider {
-        // `claude auth status` exits 1 when signed out.
         ProviderKind::ClaudeCode => {
             let plan_name = claude_account_plan_name(&launch_env);
             run_stdout_env(&program, &["auth", "status", "--json"], &env)
@@ -156,8 +145,6 @@ pub async fn probe_provider(
             let json = path.and_then(|path| std::fs::read_to_string(path).ok());
             json.as_deref().and_then(parse_aggregator_auth)
         }
-        // OpenCode 2.x keeps credentials in its database; a private server
-        // lists them without starting the shared background service.
         ProviderKind::OpenCode => run_capture_env(
             &program,
             &["auth", "list", "--standalone", "--format", "json"],
@@ -187,9 +174,6 @@ pub async fn probe_provider(
     }
 }
 
-/// What `--version` printed, as the version it names, and the oldest release
-/// Tcode supports when that version is older. A version that cannot be read
-/// is kept as printed and is not taken for an old one.
 fn read_version(provider: ProviderKind, printed: String) -> (String, Option<String>) {
     let format = |(major, minor, patch): (u32, u32, u32)| format!("{major}.{minor}.{patch}");
     match crate::version_check::provider_updates::parse_version(&printed) {
@@ -201,9 +185,6 @@ fn read_version(provider: ProviderKind, printed: String) -> (String, Option<Stri
     }
 }
 
-/// `cursor-agent status --format json` reports only the stored login: it says
-/// `unauthenticated` while CURSOR_API_KEY or CURSOR_AUTH_TOKEN signs the CLI
-/// in, so it counts as signed out only when neither is set.
 fn parse_cursor_auth(json: &str, key_configured: bool) -> Option<ProviderAuth> {
     let status: serde_json::Value = serde_json::from_str(json).ok()?;
     if status.get("isAuthenticated") == Some(&serde_json::Value::Bool(true)) {
@@ -226,8 +207,6 @@ fn parse_cursor_auth(json: &str, key_configured: bool) -> Option<ProviderAuth> {
         })
 }
 
-/// Whether Cursor's child sees an API key or auth token, from the profile's
-/// environment or the one it inherits.
 fn cursor_key_configured(env: &[(String, String)]) -> bool {
     ["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"].iter().any(|key| {
         match env.iter().rev().find(|(name, _)| name == key) {
@@ -237,9 +216,6 @@ fn cursor_key_configured(env: &[(String, String)]) -> bool {
     })
 }
 
-/// The first line of `grok models`. Only the states observed from Grok 1.0.46
-/// are recognized; the API-key line reports a configured key, which Grok does
-/// not validate there.
 fn parse_grok_models_auth(output: &str) -> Option<ProviderAuth> {
     let (status, label) = match output.lines().next()?.trim() {
         "You are not authenticated." => (AuthStatus::Unauthenticated, None),
@@ -351,9 +327,6 @@ mod tests {
         assert_eq!(result.diagnostic, Some(ProviderProbeDiagnostic::MissingCli));
     }
 
-    /// `cursor-agent status --format json` as the real binary answers it signed out
-    /// (`agent/tests/fixtures/cursor/PROVENANCE.md`) reads as signed out only while neither
-    /// `CURSOR_API_KEY` nor `CURSOR_AUTH_TOKEN` signs the CLI in.
     #[test]
     fn a_recorded_signed_out_cursor_is_unauthenticated_only_without_a_key_or_token() {
         let recorded = include_str!("../../agent/tests/fixtures/cursor/status_signed_out.json");
@@ -385,14 +358,6 @@ mod tests {
         }
     }
 
-    /// A CLI older than its harness's oldest supported release says which
-    /// release that is; a current one, a harness with none named, and output
-    /// no version can be read from say nothing. Each line has the shape that
-    /// CLI's `--version` prints: Claude Code 2.1.322 `<v> (Claude Code)`,
-    /// codex-cli 0.167.0 `codex-cli <v>`, OpenCode 2.2.7 `opencode v<v>`,
-    /// pi 1.5.2 `<v>`, Grok `grok <v> (<build>)`
-    /// (`agent/tests/fixtures/grok/README.md`) and Cursor `<date>-<build>`
-    /// (`agent/tests/fixtures/cursor/PROVENANCE.md`); the numbers are made up.
     #[test]
     fn an_older_cli_names_the_oldest_supported_release() {
         for (provider, printed, version, supported_from) in [

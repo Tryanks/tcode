@@ -1,12 +1,3 @@
-//! Exporting a thread.
-//!
-//! Rendering belongs to the host: it owns the event log and the store-flush
-//! barrier, and it answers with complete bytes. Delivery belongs to the client,
-//! because "where does this file go" is a question about the machine the user is
-//! sitting at — which, over a remote link, is not the host. A desktop client
-//! saves through the platform panel, a browser downloads a Blob, and every
-//! client can copy the text. Nothing is written on the host.
-
 use std::path::PathBuf;
 
 use gpui::{App, ClipboardItem, Context, Entity, Window};
@@ -49,9 +40,6 @@ pub(crate) fn prompt_thread_export<V: 'static>(
     .detach();
 }
 
-/// Offer every delivery this client can actually perform. A client with no save
-/// panel and no platform download shows Copy alone rather than a button that
-/// would report a success that never happened.
 fn open_delivery_dialog(
     store: Entity<WorkspaceStore>,
     artifact: ThreadExportArtifact,
@@ -167,9 +155,6 @@ fn save_to_disk(
     window: &mut Window,
     cx: &mut App,
 ) {
-    // The platform save panel owns destination selection and overwrite
-    // confirmation; nothing is written before it returns `Some`. A dismissed
-    // panel is a decision, not a failure, so it reports nothing.
     let receiver = cx.prompt_for_new_path(&directory, Some(&artifact.suggested_name));
     let handle = window.window_handle();
     cx.spawn(async move |cx| {
@@ -207,7 +192,6 @@ fn save_to_disk(
     .detach();
 }
 
-/// Unreachable: the Save action is only rendered when `NATIVE_SAVE_PANEL`.
 #[cfg(not(feature = "native-dialogs"))]
 fn save_to_disk(
     _artifact: ThreadExportArtifact,

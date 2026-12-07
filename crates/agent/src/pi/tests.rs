@@ -64,8 +64,6 @@ fn responds_to_pending_extension_dialog_with_value_or_cancellation() {
     assert!(output.is_empty());
 }
 
-/// The `notify` request of pi 1.5.1's `docs/rpc-extension-ui.md`, whose
-/// `notifyType` is "info", "warning" or "error", "info" when omitted.
 #[test]
 fn a_notification_reaches_the_user() {
     let notify = json!({
@@ -86,8 +84,6 @@ fn a_notification_reaches_the_user() {
         );
 }
 
-/// The `select`, `input` and `editor` requests of pi 1.5.1's
-/// `docs/rpc-extension-ui.md`.
 #[test]
 fn maps_extension_dialog_requests_to_native_user_input() {
     let (id, select) = extension_dialog_question(&json!({
@@ -139,8 +135,6 @@ fn maps_extension_dialog_requests_to_native_user_input() {
     assert_eq!(editor.prefill.as_deref(), Some("initial text"));
 }
 
-/// A model as pi 1.5.1's `docs/models-configuration.md` defines it, with
-/// its `thinkingLevelMap`.
 #[test]
 fn model_catalog_only_offers_and_defaults_to_supported_thinking_levels() {
     let model = json!({
@@ -202,8 +196,6 @@ fn model_catalog_only_offers_and_defaults_to_supported_thinking_levels() {
     }
 }
 
-/// `CustomMessage` of pi 1.5.1's `docs/message-types.md`: `customType`,
-/// `content` (text or text and image parts) and `display` are always set.
 #[test]
 fn displayed_custom_messages_become_work_log_items() {
     let mut mapper = PiMapper::new();
@@ -259,11 +251,6 @@ fn displayed_custom_messages_become_work_log_items() {
     ));
 }
 
-/// A provider request that failed, as pi 1.5.1 reports it: pi-agent-core's
-/// `streamAssistantResponse` turns the stream's `error` event into the
-/// `message_end` of an `AssistantMessage` (pi-ai `dist/types.d.ts`) whose
-/// `stopReason` is "error" and whose `errorMessage` the provider set
-/// (e.g. pi-ai `dist/api/openai-responses.js`), and the run ends.
 #[test]
 fn a_failed_provider_request_reaches_the_user_with_its_reason() {
     let mut mapper = PiMapper::new();
@@ -304,13 +291,6 @@ fn a_failed_provider_request_reaches_the_user_with_its_reason() {
     ));
 }
 
-/// A failed request pi retried and then got an answer for, as pi 1.5.2
-/// reports it (`dist/core/agent-session.js`): the failed attempt's
-/// `message_end`, `auto_retry_start` before it continues the run, and
-/// `auto_retry_end` with `success: true` once an assistant message ends
-/// without an error. The failed attempt's `agent_end` says `willRetry`, so
-/// its reason is told with the retry and is no error of the turn, which
-/// completed.
 #[test]
 fn a_request_that_succeeds_on_retry_completes_its_turn_without_an_error() {
     let mut mapper = PiMapper::new();
@@ -364,11 +344,6 @@ fn a_request_that_succeeds_on_retry_completes_its_turn_without_an_error() {
     ));
 }
 
-/// Replays `pi --mode rpc` output recorded from pi 0.85.1 with a scripted
-/// provider: one prompt, an assistant message that thinks and calls
-/// `bash`, then a second assistant message that thinks and answers. The
-/// two messages' `usage.cost` is invented, in the shape of `Usage` in
-/// pi-ai 1.5.2's `dist/types.d.ts`.
 fn recorded_rpc_events() -> Vec<Value> {
     include_str!("../../tests/fixtures/pi/rpc_events.jsonl")
         .lines()
@@ -390,12 +365,6 @@ fn streamed_text(events: &[AgentEvent], kind: DeltaKind) -> String {
         .collect()
 }
 
-/// Each `result` is what pi 1.4.0's own `bash`, `edit`, `write` and
-/// `read` tools returned in a scratch directory (`createToolDefinition(..)
-/// .execute`), in the `tool_execution_*` events `pi --mode rpc` forwards
-/// verbatim. The items keep bash's exit code, edit's unified patch, the
-/// written text and the read image; the failed bash fails its own item,
-/// not the turn pi finished.
 #[test]
 fn tool_results_keep_exit_code_patch_and_images() {
     let mut mapper = PiMapper::new();
@@ -469,9 +438,6 @@ fn tool_results_keep_exit_code_patch_and_images() {
         );
 }
 
-/// `read` returns the lines as they are, from its `offset`, and when
-/// its `limit` stopped short of the file's end, a blank line and a notice
-/// of what is left (1.5.2's `dist/core/tools/read.js`; content invented).
 #[test]
 fn a_read_is_the_lines_it_read_from_its_offset() {
     assert_eq!(
@@ -493,11 +459,6 @@ fn a_read_is_the_lines_it_read_from_its_offset() {
     );
 }
 
-/// grep names a match `path:N: text` under the directory it searched,
-/// a context line `path-N- text`, and its limits in a `[…]` notice after
-/// a blank line; ls lists the names in its directory (1.5.2's
-/// `dist/core/tools/grep.js` and `ls.js`; content invented).
-// The fixture's paths are as the harness prints them on a POSIX machine.
 #[cfg(unix)]
 #[test]
 fn a_search_is_what_it_found_under_where_it_looked() {
@@ -535,9 +496,6 @@ fn a_search_is_what_it_found_under_where_it_looked() {
     ));
 }
 
-/// The tool_search extension names the tools it loaded in
-/// `details.loaded` (1.5.2's `dist/extensions/tool-search/tool.js`;
-/// content invented).
 #[test]
 fn a_tool_search_is_the_tools_it_loaded() {
     let (family, _) = tool_family(
@@ -659,9 +617,6 @@ fn maps_recorded_rpc_fixture() {
     ));
 }
 
-/// Tcode's MCP servers reach pi as an extension that registers each with its
-/// bearer token, its tools declared to the model, and that reads Tcode's
-/// instructions from a file.
 #[test]
 fn a_launch_registers_tcodes_servers_and_gives_its_instructions() {
     let server = McpRegistration {

@@ -1,13 +1,3 @@
-//! Hover reveals that fade across a list's items, one item hovered at a time.
-//!
-//! GPUI's `hover` and `group_hover` are styles that switch at once, with no
-//! transition, and an item's `on_hover` hears the pointer leave as it moves
-//! onto a part of the item that blocks it (its actions over it). [`ListHover`]
-//! is the list's one hovered item, hovered while the pointer is over the
-//! item or any of its parts or while a [`HoverHold`] lives, with the fades
-//! of the items the pointer just entered or left on [`Owned`]'s glide: at
-//! rest it holds one key, whatever the list's length.
-
 use std::{
     cell::RefCell,
     collections::HashSet,
@@ -22,13 +12,6 @@ use web_time::Instant;
 
 use super::{Curve, owned::Owned};
 
-/// The item of a list the pointer is over, owned by the list, and how far
-/// each item's hover reveal (a message's actions, a formula's tools) is in.
-///
-/// An item hands its `on_hover` to [`ListHover::on_hover`] and draws what it
-/// reveals at [`ListHover::reveal`]. Only the items whose reveal is moving
-/// hold a fade, on the glide every sampler uses; one at rest is 1 when
-/// hovered and 0 otherwise.
 #[derive(Clone)]
 pub(crate) struct ListHover {
     hover: Rc<RefCell<Hover>>,
@@ -36,10 +19,6 @@ pub(crate) struct ListHover {
 }
 
 struct Hover {
-    /// The item the pointer is over, and over how many of its parts: an item
-    /// whose part blocks the pointer from the item (its actions over it)
-    /// hands those parts the same handler, and the item stays hovered while
-    /// the pointer is over any of them, whichever order they hear it in.
     hovered: Option<(SharedString, usize)>,
     held: Vec<(SharedString, Weak<()>)>,
     fading: HashSet<SharedString>,
@@ -59,15 +38,12 @@ impl Hover {
         self.is_held(item) || self.hovered.as_ref().is_some_and(|(held, _)| held == item)
     }
 
-    /// Starts the glide of `item`'s reveal from `from`, unless it is moving.
     fn fade(&mut self, item: SharedString, from: f32, now: Instant) {
         if self.fading.insert(item.clone()) {
             self.fades.seed(item, from, now);
         }
     }
 
-    /// Forgets the holds let go, the reveals only they kept in fading out.
-    /// Notes that `window`'s current view draws the list.
     fn drawn_in(&mut self, window: &Window) {
         let view = window.current_view();
         if !self.drawn_by.contains(&view) {
@@ -88,9 +64,6 @@ impl Hover {
     }
 }
 
-/// An item of a [`ListHover`] kept hovered ([`ListHover::hold`]) until this
-/// is dropped: a weak count, so a holder that goes away with its row lets go
-/// with it.
 pub(crate) struct HoverHold(#[allow(dead_code, reason = "held for its drop")] Rc<()>);
 
 impl ListHover {
@@ -135,10 +108,6 @@ impl ListHover {
             .cloned()
     }
 
-    /// The handler for the `on_hover` of `item`, or of one of its parts: the
-    /// item takes the list's hover as the pointer comes in, and gives it up
-    /// once it has left the item and all its parts. Only one item holds the
-    /// hover; another taking it lets the first go.
     pub(crate) fn on_hover(
         &self,
         item: impl Into<SharedString>,
@@ -198,8 +167,6 @@ impl ListHover {
         }
     }
 
-    /// Keeps `item` hovered, wherever the pointer goes, until the hold is
-    /// dropped.
     pub(crate) fn hold(&self, item: impl Into<SharedString>, cx: &App) -> HoverHold {
         let item = item.into();
         let hold = Rc::new(());
@@ -230,13 +197,6 @@ impl ListHover {
         value
     }
 
-    /// What hears the pointer over `item` for an item that takes clicks: a
-    /// layer over the item, for the first children of its frame, under its
-    /// content, with a hitbox of its own that takes no clicks. GPUI's
-    /// `on_hover` reports the pointer gone from an element with click
-    /// listeners as soon as it moves while pressing it, so an item hearing
-    /// its own would fade its reveal back as a quick click lands and replay
-    /// it on release. The item must be positioned.
     pub(crate) fn hitbox(&self, item: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {
         use gpui::{InteractiveElement as _, StatefulInteractiveElement as _, Styled as _};
         gpui::div()

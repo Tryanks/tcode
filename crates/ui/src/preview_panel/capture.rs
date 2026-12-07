@@ -1,7 +1,3 @@
-//! Pictures of a preview page — what is on screen, one element, or the whole
-//! document — as each engine can take them. A picture an engine cannot take
-//! is refused with the reason, never approximated.
-
 use gpui::{App, Entity};
 #[cfg(not(any(target_os = "android", target_os = "windows")))]
 use gpui_webview::WebView;
@@ -71,7 +67,6 @@ const NO_AREA: &str = "the element has no visible area to capture";
 pub(super) fn capture(view: &Entity<WebView>, region: Region, reply: ReplyTx, cx: &mut App) {
     let picture = imp::capture(view, region, cx);
     cx.spawn(async move |_| {
-        // The engine's picture is waited for until the caller stops waiting.
         let result = futures_lite::future::or(async { Some(picture.await) }, async {
             reply.closed().await;
             None
@@ -129,8 +124,6 @@ mod imp {
 
     pub(super) fn capture(view: &Entity<WebView>, region: Region, cx: &App) -> Picture {
         let webview = view.read(cx).raw().webview();
-        // The native frame, not the GPUI bounds: a hidden browser has never
-        // been laid out by GPUI, only staged offscreen.
         let frame = webview.frame();
         if frame.size.width <= 0. || frame.size.height <= 0. {
             return ready(Err("preview browser has no visible area".into()));
@@ -165,8 +158,6 @@ mod imp {
             };
             let _ = tx.try_send(result);
         });
-        // wry's iOS WKWebView binding declares no snapshot method, and
-        // objc2-web-kit's configuration is macOS only.
         unsafe {
             let configuration: Option<objc2::rc::Retained<objc2::runtime::AnyObject>> =
                 rect.map(|rect| {
@@ -345,9 +336,6 @@ mod imp {
         Ok(bytes)
     }
 
-    /// An element's box, or the whole document, from DevTools'
-    /// `Page.captureScreenshot`, which renders beyond the viewport:
-    /// `CapturePreview` takes only what is on screen.
     fn devtools_shot(webview: ICoreWebView2, clip: Option<(f64, f64, f64, f64)>) -> Picture {
         Box::pin(async move {
             let (x, y, width, height) = match clip {

@@ -1,13 +1,3 @@
-//! An agent opened from its lead, shown inside the lead's own chat: on a
-//! card in the side rail's place where the body has room for it beside the
-//! lead's column, on a sheet raised over the lead's timeline and composer
-//! otherwise, the one growing into the other as the body crosses between
-//! them. The
-//! lead's header stays; the agent has a header of its own. The store records
-//! which agent is beside which lead ([`WorkspaceStore::side_thread_for`]);
-//! the lead's chat hosts it, holding the agent's thread open and its
-//! timeline leased while it draws it.
-
 use std::time::Duration;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
@@ -64,24 +54,16 @@ impl ChatView {
 
 gpui::actions!(tcode_chat, [CloseSide]);
 
-/// The key context of an agent shown beside its lead, where Escape closes it.
 pub(crate) const SIDE_CONTEXT: &str = "ChatSide";
 
-/// The share of the body an agent's card beside its lead takes until its
-/// edge is dragged, and again once the edge is double clicked.
 const SIDE_SHARE: f32 = 1. / 3.;
 
 const SLIDE: Duration = Duration::from_millis(250);
 
 const SWAP: Duration = Duration::from_millis(200);
 
-/// How long what the side header shows only some of the time takes to come
-/// in or go, and the agent's card to come into the rail's place or leave it.
 const SHOW: Duration = Duration::from_millis(200);
 
-/// The response of the spring the agent's card grows out of what opened it
-/// along, or crosses to the other place along, as gpui-base's `Spring::new`
-/// takes one: critically damped, so it never passes its place.
 const EXPAND: Duration = Duration::from_millis(400);
 
 const EXPAND_BACK: Duration = Duration::from_millis(300);
@@ -92,12 +74,8 @@ const OPEN_SURFACE: f32 = 0.4;
 
 const OPEN_CONTENT: (f32, f32) = (0.3, 0.8);
 
-/// The share of its way from which the surface and what it holds fade
-/// together, shrinking: the surface is never an empty block.
 const BACK_FADE: f32 = 0.45;
 
-/// How long what it holds takes to fade out as it leaves with no origin on
-/// screen.
 const LEAVE_FADE: Duration = Duration::from_millis(120);
 
 const CROSS_SWAP: f32 = 0.5;
@@ -109,10 +87,6 @@ const HELD: &str = "chat-side-held";
 
 const SHEET_INSET: f32 = 8.;
 
-/// How dark the scrim under the sheet is, as a share of a modal's
-/// ([`crate::material::scrim`]): about 5% darker in light, 7.5% in dark. The
-/// lead stays legible under it; only that it is not what the keyboard is
-/// in is said.
 const SHEET_SCRIM: f32 = 0.15;
 
 const BACK_WIDEST: f32 = 160.;
@@ -139,8 +113,6 @@ struct Expand {
     origin: Option<SharedString>,
     from: Option<(gpui::Bounds<gpui::Pixels>, gpui::Pixels)>,
     held: Option<(gpui::Bounds<gpui::Pixels>, gpui::Pixels)>,
-    /// Where what it holds stays laid out rather than at its place: the
-    /// place it is crossing from, until [`CROSS_SWAP`].
     laid: Option<gpui::Bounds<gpui::Pixels>>,
     phase: ExpandPhase,
 }
@@ -164,23 +136,17 @@ impl Shown {
 
 #[derive(Clone, Copy)]
 enum ExpandPhase {
-    /// Growing since `at` from `grown` of the way out of the origin, or from
-    /// where it was into the other place, as `shown` was then.
     Open {
         at: Instant,
         grown: f32,
         shown: Shown,
     },
-    /// Shrinking since `at` from `grown` of the way out of the origin, as
-    /// `shown` was then; `drawn` once a frame has been drawn since.
     Closing {
         at: Instant,
         grown: f32,
         shown: Shown,
         drawn: bool,
     },
-    /// With its origin nowhere on screen as it closed at `at`: fading and
-    /// sliding away as it does with no origin.
     Leaving {
         at: Instant,
         shown: Shown,
@@ -196,14 +162,6 @@ enum ExpandPhase {
     },
 }
 
-/// How much of its way a critically damped spring with gpui-base's
-/// `Spring::new(response)` has still to go, `elapsed` after it left from
-/// rest.
-///
-/// gpui-base's spring is stepped frame by frame toward the target it is
-/// given on a frame. The card's phases carry on from where another left
-/// them and their fades read how far along the spring is, so this is the
-/// same spring's step response, in closed form.
 fn spring_left(elapsed: Duration, response: Duration) -> f32 {
     let omega = std::f32::consts::TAU / response.as_secs_f32();
     let t = omega * elapsed.as_secs_f32();
@@ -229,8 +187,6 @@ impl Expand {
         }
     }
 
-    /// How far out of the origin it is at `now`, and how far in the surface
-    /// and what it holds are.
     fn at(&self, now: Instant) -> (f32, Shown) {
         let left = self.left(now);
         let way = 1. - left;
@@ -276,10 +232,7 @@ impl Expand {
 
 pub(super) struct Side {
     host: Option<SideHost>,
-    /// The agent last shown, drawn until it has slid or faded away.
     leaving: Option<SideHost>,
-    /// The share of the body the agent's card takes, as its edge was last
-    /// dragged; kept by the view only, never saved.
     share: f32,
     slot: SideMode,
     width: gpui::Pixels,
@@ -303,8 +256,6 @@ impl Side {
     }
 }
 
-/// A drag of the edge of the agent's card beside the lead `0`, which only
-/// that lead's chat follows.
 #[derive(Clone, Copy)]
 struct SideEdgeDrag(EntityId);
 
@@ -324,9 +275,6 @@ pub(super) struct SideFrame {
     below_card: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
 }
 
-/// Where the surface comes from, how far it has grown from there, where it
-/// rests instead of its place, where what it holds is laid out, and how far
-/// in it is: see [`crate::motion::expand::Morph`].
 #[derive(Clone, Copy)]
 struct Morphing {
     from: Option<(gpui::Bounds<gpui::Pixels>, gpui::Pixels)>,
@@ -340,8 +288,6 @@ struct ExpandFrame {
     morph: Option<Morphing>,
     content: f32,
     presence: Option<f32>,
-    /// Whether it leaves as it does with no origin, `presence` of the way
-    /// in.
     fading: bool,
     crossing: bool,
     swap: Option<SideMode>,
@@ -392,9 +338,6 @@ impl ChatView {
         self.side_of.is_some()
     }
 
-    /// The drawer of this view's pane shows `agent`, beside this thread, in
-    /// place of what it showed. The drawer holds one thread: closing the
-    /// agent's must not reveal the lead's.
     pub(super) fn show_agent_in_drawer(&mut self, agent: String, cx: &mut Context<Self>) {
         let shown = self.drawer_subject().map(str::to_owned);
         self.workspace_store.update(cx, |store, cx| {
@@ -419,15 +362,10 @@ impl ChatView {
         self.side.host.as_ref().map(|host| host.session_id.as_str())
     }
 
-    /// The share of the body the agent beside the thread takes in the
-    /// rail's place, if one is shown: never in the compact layout.
     pub(super) fn side_share(&self, cx: &App) -> Option<f32> {
         (self.side.host.is_some() && !self.window_state.read(cx).compact).then_some(self.side.share)
     }
 
-    /// The agent the store records beside this view's thread, where the
-    /// view hosts one: never on an agent's own view, nor in the compact
-    /// layout, which shows one thread at a time.
     fn wanted_side(&self, cx: &App) -> Option<String> {
         if self.side_of.is_some() || self.window_state.read(cx).compact {
             return None;
@@ -460,11 +398,6 @@ impl ChatView {
         });
     }
 
-    /// Host the agent the store records beside the thread, and only it. The
-    /// one place an agent's thread is opened and closed for its lead, and
-    /// its timeline leased and released: opened (unless already open) and
-    /// leased as it comes; closed (unless the view did not open it, or a
-    /// pane shows it now) as it goes, its lease kept until it has left.
     fn sync_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.side_in_sync(cx) {
             return;
@@ -482,9 +415,6 @@ impl ChatView {
                 }
             }
             close_side_thread(&store, &host, cx);
-            // Out of the compact layout, and beside the same thread, it
-            // leaves where it was drawn; otherwise there is nothing for it
-            // to leave from.
             let stays = !self.window_state.read(cx).compact
                 && Some(host.lead.as_str()) == self.session_id.as_deref();
             if stays {
@@ -554,7 +484,6 @@ impl ChatView {
         &self.side_origins
     }
 
-    /// Where `origin` was drawn, by the view or by its timeline's rows.
     fn resolve_origin(&self, origin: &str) -> Option<(gpui::Bounds<gpui::Pixels>, gpui::Pixels)> {
         self.side_origins
             .resolve(origin)
@@ -562,10 +491,6 @@ impl ChatView {
             .or_else(|| self.rail_origins.resolve(origin))
     }
 
-    /// Show `id` beside the thread, with the keyboard, opened from `origin`
-    /// in [`Self::side_origins`]: its card grows out of the origin where
-    /// that is on screen and no agent is shown already, which it cross-fades
-    /// over instead.
     pub(crate) fn open_side(
         &mut self,
         id: String,
@@ -591,8 +516,6 @@ impl ChatView {
             let now = cx.background_executor().now();
             match (origin, from) {
                 (Some(origin), Some(from)) => {
-                    // Out of an origin it is shrinking back into, it grows
-                    // again from where it is, as it is.
                     let (grown, shown) = self
                         .side
                         .expand
@@ -617,9 +540,6 @@ impl ChatView {
         self.focus_side(window, cx);
     }
 
-    /// The agent beside the thread takes the keyboard, through the view's own
-    /// focus, which it hands on to its composer: drawn from the first frame,
-    /// where the composer is not until the thread loads.
     pub(crate) fn focus_side(&self, window: &mut Window, cx: &mut App) {
         if let Some(host) = &self.side.host {
             let focus = host.chat.read(cx).focus_handle.clone();
@@ -764,8 +684,6 @@ impl ChatView {
             let content = live.take().unwrap_or_else(empty);
             let (slide, opacity, dim) = match (fade, morph) {
                 (Some(fade), _) => (1., fade, fade),
-                // Leaving with no origin to go back into, it slides off the
-                // lead as it would have without one.
                 (None, Some(_)) if expand.fading => {
                     let presence = expand.presence.unwrap_or(1.);
                     (presence, 1., presence)
@@ -859,10 +777,6 @@ impl ChatView {
                 shown,
             };
         }
-        // The first frame after it closed lays out what it goes back into,
-        // so from the second that is known; not on screen then, there is
-        // none. Counted in frames, not by the clock: the first frame is
-        // drawn some time after the close.
         if let ExpandPhase::Closing { drawn, .. } = &mut expand.phase
             && !*drawn
         {
@@ -972,15 +886,7 @@ impl ChatView {
         live: bool,
         cx: &App,
     ) -> crate::motion::expand::Morph {
-        let surface = crate::material::card_raised(cx)
-            // The agent's timeline takes the wheel over its surface, not the
-            // lead's under it. gpui-base's page viewport gives a wheel to
-            // the innermost one under the pointer, but the lead's does not
-            // hold the surface: drawn before it, it would scroll before the
-            // agent's claims the wheel, had the surface not blocked it.
-            .occlude()
-            .p_0()
-            .gap_0();
+        let surface = crate::material::card_raised(cx).occlude().p_0().gap_0();
         let surface = crate::motion::expand::Morph::new(
             surface,
             crate::material::radius_card(cx),
@@ -1135,8 +1041,6 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// The agent drawn beside the thread, the one it replaced fading out
-    /// under it, where Escape closes it.
     fn render_side_surface(&self, swap: f32, cx: &mut Context<Self>) -> AnyElement {
         let current = self.side.host.as_ref().or(self.side.leaving.as_ref());
         let under = self

@@ -7,11 +7,6 @@ use crate::session::{EntryContent, Timeline, TimelineEntry};
 pub const RELAY_TRANSCRIPT_MAX_CHARS: usize = 60_000;
 pub const RELAY_PREAMBLE: &str = "You are taking over an ongoing conversation another agent worked on. The transcript follows; continue seamlessly, do not re-introduce yourself or re-do completed work.";
 
-/// True when the timeline carries work worth handing over: a turn that
-/// completed, or one that produced provider work before it was interrupted,
-/// failed, or was still running when the user switched provider. A draft, or a
-/// history whose only turn holds the opening user message and nothing back,
-/// needs no relay.
 pub fn has_meaningful_history(timeline: &Timeline) -> bool {
     timeline.turns.iter().enumerate().any(|(index, turn)| {
         turn.status == Some(agent::TurnStatus::Completed)
@@ -579,9 +574,6 @@ mod tests {
         assert!(!transcript.contains("middle request"));
     }
 
-    /// Switching provider while the only turn is still streaming, or after it
-    /// was interrupted, hands over what that turn produced and says it was
-    /// cut short; an opening message that got nothing back hands over nothing.
     #[test]
     fn an_unfinished_turn_with_provider_work_is_relayed_with_a_note() {
         let started = AgentEvent::TurnStarted {

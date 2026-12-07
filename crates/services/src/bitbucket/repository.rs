@@ -33,7 +33,6 @@ pub(super) fn file_url(key: &PullRequestKey, revision: &str, path: &str) -> Stri
     )
 }
 
-/// A pull request's web URL, `https://bitbucket.org/workspace/slug/pull-requests/N[/…]`.
 pub(super) fn pull_request_url(value: &str) -> Option<(PullRequestKey, String)> {
     let rest = web_url_rest(value)?;
     let parts: Vec<_> = rest.split('/').collect();

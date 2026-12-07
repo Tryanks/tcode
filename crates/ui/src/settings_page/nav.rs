@@ -12,8 +12,6 @@ impl SettingsPage {
         }
         self.section = section;
         self.sync_holds(cx);
-        // Arriving from a deep link or the palette must not leave the selected
-        // section hidden inside a folded subgroup.
         if section.advanced() {
             self.advanced_expanded = Some(true);
         }

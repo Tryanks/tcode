@@ -55,9 +55,6 @@ impl AppState {
             .and_then(|status| status.as_ref().ok()?.branch.clone())
     }
 
-    /// Generate a commit message with the current provider (Claude, headless
-    /// `claude -p`) for the active session, scoped to `included` paths. Returns
-    /// a task the caller (commit dialog) awaits to fill the message field.
     pub fn generate_commit_message(
         &self,
         target_id: &str,

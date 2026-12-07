@@ -158,8 +158,6 @@ const THREAD_FIELDS: &[&str] = &[
     "started_by",
 ];
 
-/// The anchors in `text`, in order: each entry, written `<thread>#<position>`,
-/// and each bare thread id where `threads` says the text holds them.
 fn anchors_in(text: &str, threads: bool, found: &mut Vec<Anchor>) {
     let mut index = 0;
     while index < text.len() {
@@ -257,9 +255,6 @@ impl Named {
         }
     }
 
-    /// How a thread reads: its title when the call gave it one, else the
-    /// head of its id. A call names its own thread as `self` (`tcode_control`'s
-    /// word, which the server replaces with the id only on its way to the host).
     fn thread(&self, thread_id: &str) -> String {
         if thread_id == "self" {
             return crate::tr!("tools.this_thread").into_owned();
@@ -380,7 +375,6 @@ impl Threads {
                         format!("{} #{from}–#{to}", named.thread(thread_id))
                     }
                     [from, ..] => named.label(from),
-                    // By `anchors` or a `cursor`: the first entry it names.
                     [] => entry()
                         .map(|anchor| named.label(anchor))
                         .unwrap_or_default(),

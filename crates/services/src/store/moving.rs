@@ -1,17 +1,3 @@
-//! The background pass that moves an older build's rows into this file,
-//! trains the row dictionary, retires the source and collects blobs nothing
-//! names any more.
-//!
-//! Each step is prepared off the writer (reading, folding, encoding, writing
-//! blobs) and committed as one short writer transaction, so a step never holds
-//! the writer for more than one bounded batch of rows. A thread moves in
-//! chunks: each commit checks the thread still has the rows the chunk was
-//! read from (`moved`, `old_id`, `old_end`) and advances `moved` with them, so
-//! an interruption anywhere resumes from the last commit, and a write that
-//! replaced, forked or removed the thread meanwhile makes the chunk stale
-//! instead of bringing old rows back. Blobs a stale or interrupted chunk wrote
-//! are named by nothing and go with the next collection.
-
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -119,13 +105,10 @@ pub struct MovePlan {
     old_end: u64,
     next: u64,
     decisions: Decisions,
-    /// The source rows held no undecodable row, so the moved thread needs no
-    /// compaction pass unless something else was appended.
     compacted: bool,
     kept: Option<std::collections::VecDeque<(u64, Vec<u8>)>>,
 }
 
-/// Why a chunk was not prepared.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChunkWait {
     Done,
@@ -361,8 +344,6 @@ impl SessionStore {
         })
     }
 
-    /// The blob files written before `cutoff`, for a sweep; `None` while the
-    /// source is open, since moving writes blobs before their rows commit.
     pub fn prepare_sweep(&self, cutoff: SystemTime) -> io::Result<Vec<StorageStep>> {
         self.run("list blobs", |st| {
             if st.source().is_some() {

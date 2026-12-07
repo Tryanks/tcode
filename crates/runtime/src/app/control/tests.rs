@@ -22,15 +22,12 @@ fn thread(id: &str, project: &str) -> SessionMeta {
     meta
 }
 
-/// Threads a host that ran before left in `store`, each `(id, project)`.
 fn stored(store: &TestStore, threads: &[(&str, &str)]) {
     for (id, project) in threads {
         store.upsert_meta(&thread(id, project)).unwrap();
     }
 }
 
-/// Every `tcode_control` tool but the subagent's `report_result` and those about a group's
-/// machines, which a host without a way to them does not offer, in name order.
 fn every_tool() -> Vec<String> {
     control_mcp::tool_descriptions(&control_mcp::ThreadAccess {
         enabled: true,
@@ -85,9 +82,6 @@ fn connect_and_list(registration: &agent::McpRegistration) -> Vec<String> {
     names
 }
 
-/// A thread whose provider takes MCP servers is given `tcode_control` with every tool, and
-/// its status discloses the tools its connection received. Turning the setting off withdraws
-/// them, and a provider started after that is not given the server.
 #[test]
 fn control_tools_are_all_offered_and_follow_the_setting() {
     let cx = &mut TestAppContext::default();
@@ -260,7 +254,6 @@ fn run_callback_turn(cx: &mut TestAppContext, provider: &Played, id: &str, deliv
     provider.fence(cx, id);
 }
 
-/// What was said in thread `id` with `origin`, as the client's copy of its log has it.
 pub(super) fn said(cx: &TestAppContext, id: &str, origin: MessageOrigin) -> Vec<String> {
     cx.seen()
         .records(id)
@@ -350,8 +343,6 @@ fn a_watch_wakes_the_watcher_when_the_thread_asks_and_finishes() {
         "the callback is the agent's message, and the turn's end after the question sent none"
     );
 
-    // The target's title is the target's to choose; quoted, it cannot pose as another
-    // callback.
     caller
         .control(cx, "notify_when", notify(&["worker"], &["turn_completed"]))
         .unwrap();
@@ -378,9 +369,6 @@ fn a_watch_wakes_the_watcher_when_the_thread_asks_and_finishes() {
     ));
 }
 
-/// Two threads watching each other's `turn_completed` exchange one callback, not an endless
-/// ping-pong: a turn woken only by a `[control]` callback fires no `turn_completed` or `idle`
-/// watch.
 #[test]
 fn mutual_watchers_do_not_wake_each_other_forever() {
     let cx = &mut TestAppContext::default();
@@ -405,9 +393,6 @@ fn mutual_watchers_do_not_wake_each_other_forever() {
     }
 }
 
-/// Watches are stored on the watcher and, like the activity list, outlive a host restart; a
-/// watched thread is dropped from every watch it fires, and `cancel_notify` ends a watch
-/// before it does.
 #[test]
 fn watches_survive_a_restart_fire_once_and_cancel() {
     let threads = ["caller", "worker", "other"];
@@ -554,8 +539,6 @@ fn a_thread_stops_watching_threads_that_are_gone_or_when_the_user_stops_it() {
     cx.run_until_seen(|view| view.activity("caller").unwrap().wakes.notify == 1);
 }
 
-/// `respond_input` answers another thread's pending question through the provider, and
-/// only the request actually pending.
 #[test]
 fn respond_input_answers_only_the_pending_question() {
     let cx = &mut TestAppContext::default();
@@ -614,8 +597,6 @@ fn respond_input_answers_only_the_pending_question() {
     });
 }
 
-/// A terminal is reached only through the thread whose panel holds it: naming another
-/// thread with its id types nothing.
 #[test]
 fn terminal_input_reaches_a_terminal_only_through_its_own_thread() {
     let cx = &mut TestAppContext::default();

@@ -1,8 +1,5 @@
 use super::*;
 
-/// A restart would kill a background task, so it waits for the task; a message
-/// does not. It goes out on the running process, says it kept the old settings,
-/// and the message after the work ends takes the restart.
 #[test]
 fn settings_restart_waits_for_background_follow_up() {
     let cx = &mut TestAppContext::default();
@@ -45,8 +42,6 @@ fn settings_restart_waits_for_background_follow_up() {
         "the running task keeps its process"
     );
 
-    // An early drain still cannot restart the provider: its self-invoked
-    // follow-up turn may be about to start.
     actor.play([AgentEvent::BackgroundTasksChanged { count: 0 }]);
     actor.fence(cx, "background-restart");
     assert!(next_command(&actor.commands).is_err());
@@ -132,12 +127,6 @@ fn a_refused_settings_change_falls_back_to_the_restart() {
     assert!(matches!(actor.next_command(cx), SessionCommand::Shutdown));
 }
 
-/// The list a harness publishes reaches the client's status and a stop reaches
-/// the harness, which the status shows until the harness drops it; one that
-/// lists nothing is refused, not asked, and so is a move into the background
-/// where the harness has none. A call whose work the harness has
-/// dropped from its list but not yet ended reads as ended, and one going on
-/// in the background that the harness never lists is listed after its own.
 #[test]
 fn background_tasks_are_listed_and_stopped_where_the_harness_can() {
     let cx = &mut TestAppContext::default();
@@ -363,12 +352,6 @@ fn force_terminate_kills_a_harness_that_does_not_answer_a_stop() {
     assert!(!status.stopping && !status.activity.turn_running);
 }
 
-/// A provider still starting has no turn to interrupt: Stop leaves the start
-/// alone (the harness may already hold the conversation), hands the message it
-/// waited for back to whoever pressed Stop, and the thread reads as stopping;
-/// a start that never ends is ended by Force quit. The provider is an ACP
-/// agent that reads its stdin and never answers `initialize` (cline 3.0.39
-/// does the same).
 #[test]
 fn a_stop_while_the_provider_starts_hands_the_message_back_and_force_quit_ends_the_start() {
     const ROLE: &str = "TCODE_TEST_SILENT_AGENT";
@@ -459,8 +442,6 @@ fn a_stop_while_the_provider_starts_hands_the_message_back_and_force_quit_ends_t
     });
 }
 
-/// Background work takes no interrupt: Claude Code acknowledges one and the
-/// task runs on, so a thread with nothing else running must not read as stopping.
 #[test]
 fn an_interrupt_leaves_a_thread_with_only_background_work_alone() {
     let cx = &mut TestAppContext::default();
@@ -533,13 +514,9 @@ fn a_report_reaches_a_lead_whose_restart_waits_for_background_work() {
     assert!(fleet.lead.next_turn(cx).1.contains("the report"));
 }
 
-/// A lead's queue does not outlive the host: a report waiting there when the
-/// host stops goes to the lead when it starts again, and only until the lead's
-/// provider takes it.
 #[test]
 fn a_report_queued_when_the_host_stops_reaches_the_lead_once_after_it_starts() {
     let test_store = TestStore::new("tcode-report-restart-test");
-    // The lead's turn runs on a harness that cannot steer, so the report waits.
     let cx = &mut TestAppContext::default();
     let fleet = Fleet::new(cx, &test_store, ProviderKind::Cursor, &["child"], |_| {});
     fleet.child("child").play([AgentEvent::SessionClosed {
@@ -578,10 +555,6 @@ fn a_report_queued_when_the_host_stops_reaches_the_lead_once_after_it_starts() {
     assert_eq!(providers.count(), 0);
 }
 
-/// Work a thread left running in the background ends as interrupted when
-/// the thread is reopened after the host restarted, since no process can
-/// finish it; a thread whose process still runs keeps it open, and so does
-/// a native subagent's mirror whose parent's process does.
 #[test]
 fn background_work_no_process_can_finish_ends_as_interrupted_on_load() {
     fn backgrounded(parent: Option<&str>) -> Vec<AgentEvent> {
@@ -669,8 +642,6 @@ fn background_work_no_process_can_finish_ends_as_interrupted_on_load() {
     assert_eq!(status(cx.seen(), &mirror), ItemStatus::InProgress);
 }
 
-/// A provider that refuses a steer because the turn just ended has not seen it:
-/// a child's report steered into that turn goes out as a turn of its own.
 #[test]
 fn a_rejected_steer_of_a_report_goes_out_as_a_turn() {
     let cx = &mut TestAppContext::default();
@@ -693,8 +664,6 @@ fn a_rejected_steer_of_a_report_goes_out_as_a_turn() {
     assert_eq!(fleet.lead.next_turn(cx).1, text);
 }
 
-/// A steer the provider never confirmed died with its process, so it goes back
-/// on the queue, still the agent's.
 #[test]
 fn a_steer_lost_with_its_process_goes_back_on_the_queue() {
     let cx = &mut TestAppContext::default();
@@ -747,8 +716,6 @@ fn a_steer_lost_with_its_process_goes_back_on_the_queue() {
     });
 }
 
-/// A message sent with a new model while a turn runs (a `/compact` included)
-/// waits for that turn instead of killing it to restart the provider.
 #[test]
 fn settings_restart_waits_for_the_running_turn() {
     use tcode_core::settings::EnvVar;
@@ -851,9 +818,6 @@ fn settings_restart_waits_for_the_running_turn() {
     }
 }
 
-/// With the setting on, each command a steer waits behind is asked into the
-/// background: the one running when the steer is sent and one the turn starts
-/// before the harness takes the steer. After that, commands are left to run.
 #[test]
 fn commands_holding_back_a_steer_are_moved_to_the_background() {
     let cx = &mut TestAppContext::default();

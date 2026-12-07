@@ -18,11 +18,8 @@ use gpui::{
 use gpui_base::{Radio, RadioGroup, h_flex, v_flex};
 use tcode_core::pull_request::{HostKind, HostRefusal};
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// What Add's input holds for a kind before anything is typed: its public host, or nothing
-/// where a platform is an organization the user names.
 fn prefill(kind: HostKind) -> &'static str {
     if kind.organizations() {
         ""

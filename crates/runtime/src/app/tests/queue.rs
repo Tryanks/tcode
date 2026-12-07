@@ -1,8 +1,5 @@
 use super::*;
 
-/// A subagent's report steered into its lead's running turn, the lead's
-/// thread not shown anywhere, is recorded under the id the provider was sent,
-/// so the provider's answer finds it.
 #[test]
 fn steering_parked_orchestrator_callback_uses_recorded_id() {
     let cx = &mut TestAppContext::default();
@@ -37,9 +34,6 @@ fn steering_parked_orchestrator_callback_uses_recorded_id() {
     );
 }
 
-/// A user's steer, and a queued message the user steers, are sent under an
-/// id their client's request names and recorded under the same id; a message
-/// the host is already delivering as a turn is neither steered nor dropped.
 #[test]
 fn steering_user_and_queue_paths_send_the_same_id_they_record() {
     let cx = &mut TestAppContext::default();
@@ -179,10 +173,6 @@ fn steering_user_and_queue_paths_send_the_same_id_they_record() {
     );
 }
 
-/// The runtime routes a steer by its own turn flag, but the provider's
-/// `turn/completed` can already be on the wire. The provider then rejects the
-/// steer by id, and the text goes out as the next ordinary turn, from whoever
-/// sent it, instead of vanishing behind a notice.
 #[test]
 fn steer_rejected_after_turn_end_is_resent_as_a_new_turn() {
     let cx = &mut TestAppContext::default();
@@ -300,7 +290,6 @@ fn callbacks_racing_provider_start_share_one_wakeup_turn() {
     );
 }
 
-/// Queued messages go in the order the user last moved them to.
 #[test]
 fn moved_queue_entries_dispatch_in_their_new_order() {
     let cx = &mut TestAppContext::default();
@@ -354,8 +343,6 @@ fn moved_queue_entries_dispatch_in_their_new_order() {
     assert_eq!(sent, ["third", "second", "first"]);
 }
 
-/// A message scheduled for later lets an ordinary one sent after it go
-/// first, and stays scheduled once that one is taken.
 #[test]
 fn future_scheduled_head_does_not_block_ordinary_dispatch_or_acceptance() {
     let cx = &mut TestAppContext::default();
@@ -476,10 +463,6 @@ fn schedule_status_and_queue_actions_preserve_or_remove_deadlines() {
     assert!(status(cx).queued_messages.is_empty());
 }
 
-/// While the harness retries a failed turn itself, what the user queued
-/// waits rather than racing the retry; stopping the retry releases it. With
-/// a retry the user starts, the next message goes as usual, and a start the
-/// harness refuses clears the offer.
 #[test]
 fn native_retry_keeps_queue_waiting_and_cancellation_releases_it() {
     for automatic in [true, false] {
@@ -566,9 +549,6 @@ fn native_retry_keeps_queue_waiting_and_cancellation_releases_it() {
     }
 }
 
-/// A usage limit the harness reports queues the resume prompt for when the
-/// limit resets, unless the user turned that off, and is told to the window
-/// once for the account.
 #[test]
 fn usage_limit_event_schedules_resume_when_enabled_only() {
     let cx = &mut TestAppContext::default();

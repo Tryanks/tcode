@@ -152,7 +152,6 @@ impl Remote {
         let (_running, stop) = smol::channel::bounded(1);
         stack_rebase::cascade(
             self.path.to_str().unwrap(),
-            // An extra header keyed to a filesystem remote is never sent.
             "fixture-token",
             &Identity::new("Host", "host@example.test"),
             "main",

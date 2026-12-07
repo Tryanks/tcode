@@ -9,12 +9,8 @@ use gpui::ClickEvent;
 use std::path::Path;
 use tcode_core::notice::{HostNotice, control_thread};
 
-/// The expansion key of the thread's banner for records it cannot read.
 const UNREADABLE_KEY: &str = "unreadable-records";
 
-/// The harness an entry of the thread was written under, where a handoff
-/// says which: the one handed to before it, else the one handed from after
-/// it. `None` where the thread was never handed over, so its own is meant.
 fn provider_at(entries: &[std::sync::Arc<TimelineEntry>], at: usize) -> Option<ProviderKind> {
     let relay = |entry: &TimelineEntry| match &entry.content {
         EntryContent::ProviderRelay {
@@ -87,8 +83,6 @@ impl TimelineView {
         .unwrap_or_default()
     }
 
-    /// Why the rewind to `checkpoint_id`, or with `undo` its undo, failed,
-    /// while no message was sent since.
     pub(super) fn rewind_failure_label(
         &self,
         checkpoint_id: &str,
@@ -171,9 +165,6 @@ impl TimelineView {
         )
     }
 
-    /// The banner atop the thread's timeline while it holds records this
-    /// build cannot read, opening on them as they are stored. `turn` is the
-    /// turn of the timeline's first row, whose measure it changes.
     pub(super) fn compose_unreadable_banner(
         &self,
         turn: usize,
@@ -290,10 +281,6 @@ impl TimelineView {
                 )
                 .into_owned()
             });
-        // Switching back sets the model the thread's next turn asks for,
-        // which is offered after a reroute only while nothing has changed it
-        // since and the thread does not already ask for it, to a device the
-        // machine lets do more than view it.
         let back = from
             .clone()
             .filter(|_| rerouted.is_some() && !self.workspace_store.read(cx).view_only())

@@ -38,12 +38,8 @@ pub(crate) struct Device {
     pub name: String,
     pub token_sha256_hex: String,
     pub created_unix: u64,
-    /// The client's own persistent id; pairing again with it rotates this
-    /// record's token instead of adding a second one. Absent for records made
-    /// by clients that predate device ids.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
-    /// Operating system name and version as last reported by the client.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
 }
@@ -111,7 +107,6 @@ impl AuthStore {
         getrandom::fill(&mut salt).map_err(io::Error::other)?;
         let mut hash = [0; 32];
         pbkdf2::pbkdf2_hmac::<Sha256>(password.as_bytes(), &salt, 600_000, &mut hash);
-        // Persist before committing the in-memory change.
         let mut updated = self.clone();
         updated.password = Some(PasswordHash {
             salt,
@@ -160,10 +155,6 @@ impl AuthStore {
         false
     }
 
-    /// Issue a fresh token. A client that presents the `client_id` of an
-    /// existing record keeps that record — its id and first-connection time —
-    /// with the token rotated and its details refreshed, so the previous token
-    /// stops validating; any other client gets a new record.
     pub fn issue_token(&mut self, client_id: String, details: DeviceDetails) -> io::Result<String> {
         let mut bytes = [0_u8; 32];
         getrandom::fill(&mut bytes).map_err(io::Error::other)?;
@@ -194,8 +185,6 @@ impl AuthStore {
         Ok(token)
     }
 
-    /// Reflect what a connected device now calls itself, so a rename or an OS
-    /// upgrade shows on the host without pairing again. Writes only on change.
     pub fn refresh_device(&mut self, token: &str, details: DeviceDetails) -> io::Result<()> {
         let Some(index) = self.device_for_token(token) else {
             return Ok(());
@@ -217,14 +206,11 @@ impl AuthStore {
         self.device_for_token(token).is_some()
     }
 
-    /// The record `token` authenticates as, if any.
     pub fn device_id_for_token(&self, token: &str) -> Option<Uuid> {
         self.device_for_token(token)
             .map(|index| self.devices[index].id)
     }
 
-    /// Forget a device; its token stops validating. Returns whether it was
-    /// listed.
     pub fn revoke(&mut self, id: Uuid) -> io::Result<bool> {
         if !self.devices.iter().any(|device| device.id == id) {
             return Ok(false);
@@ -409,7 +395,6 @@ mod tests {
         assert_eq!(auth.devices[0].name, "old phone");
         assert_eq!(auth.devices[0].client_id, None);
         assert_eq!(auth.devices[0].platform, None);
-        // A client id never matches a record that has none.
         auth.issue_token("new-id".into(), phone("new phone"))
             .unwrap();
         assert_eq!(auth.devices.len(), 2);

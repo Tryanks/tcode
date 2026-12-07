@@ -1,7 +1,3 @@
-//! The floating composer card: input, control row (model picker + context +
-//! permission/mode chips + send/stop), the below-card checkout/branch row, and
-//! the pending-approval panel.
-
 mod components;
 
 pub(crate) use components::force_terminate::{UNANSWERED, confirm_force_terminate};
@@ -60,7 +56,6 @@ use gpui_base::input::{MoveDown, MoveUp};
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
@@ -109,21 +104,13 @@ const THREAD_MENU_ROW_CAP: usize = 5;
 const SEND_SIZE: f32 = 32.;
 const BAR_ICON_SIZE: f32 = 30.;
 const MODEL_PICKER_MIN_WIDTH: f32 = 28.;
-/// Below this measured control-row width the row collapses its context /
-/// permission / mode chips into a "⋯" overflow popover so nothing spills past
-/// the card edge (diff panel open, or a small window).
 const CONTROL_ROW_COMPACT_BELOW: f32 = 520.;
 
 #[derive(Clone, PartialEq, Eq)]
 enum PickerRail {
     Favorites,
     Collaborations,
-    /// One provider profile (by profile id) — a built-in (`"claude"`/`"codex"`)
-    /// or a user-created third-party profile. Each profile is its own rail entry
-    /// and lists only its own models.
     Profile(String),
-    /// One installed ACP agent (by registry id), listing the models it
-    /// offered a new session, or the agent itself until it has.
     Acp(String),
 }
 
@@ -131,13 +118,10 @@ pub enum ComposerEvent {
     Sent,
 }
 
-/// How far the draft field may grow before it scrolls. A compact window has to
-/// leave room for the keyboard, so it starts taller and stops sooner.
 fn auto_grow_rows(compact: bool) -> (usize, usize) {
     if compact { (2, 5) } else { (1, 8) }
 }
 
-/// How long the typing pauses before the host is told a draft's text.
 const DRAFT_SAVE_PAUSE: std::time::Duration = std::time::Duration::from_millis(400);
 
 fn normalize_draft_text(text: &str) -> &str {
@@ -148,8 +132,6 @@ fn normalize_draft_text(text: &str) -> &str {
 struct DraftTextSync {
     last_host_text: Option<String>,
     in_flight: usize,
-    /// Normalized texts recently sent by this composer whose index echo may
-    /// still arrive after the command ack.
     pending_echoes: std::collections::VecDeque<String>,
 }
 
@@ -169,10 +151,6 @@ pub struct Composer {
     session_id: Option<String>,
     frame_state: Option<Rc<ComposerState>>,
     input: Entity<TextareaState>,
-    /// What the composer's render needs of `input`, kept here so that the
-    /// render never reads it: its focus handle, and whether the draft has
-    /// text. gpui-base's input notifies its whole state each time the caret
-    /// blinks, which would draw again whatever read it.
     input_focus: gpui::FocusHandle,
     draft_has_text: bool,
     field: Entity<ComposerField>,
@@ -191,36 +169,17 @@ pub struct Composer {
     ui_request_id: Option<String>,
     ui_question_index: usize,
     ui_selections: std::collections::HashMap<String, Vec<String>>,
-    /// A non-blocking request the user closed on this client; its panel stays
-    /// hidden until a newer request replaces it. The agent keeps working and
-    /// the question text remains in the transcript.
     ui_dismissed_request_id: Option<String>,
-    /// Whether the question card shows its answer area. A blocking request
-    /// opens it; a non-blocking one arrives closed so it never takes the
-    /// composer's place.
     ui_expanded: bool,
-    /// Bumped by `/model` so the model-picker popover re-opens (a fresh popover
-    /// instance, keyed by this token, starts open).
     model_picker_token: u64,
-    /// Whether the control row was last laid out narrower than its controls
-    /// fit, which folds them into the "⋯" overflow menu. Only layout knows
-    /// the width, so its prepaint callback writes it here.
     control_row_narrow: Rc<Cell<bool>>,
     motion: crate::motion::owned::Owned,
     scene: crate::motion::Epoch,
-    /// The inline trigger (`@`/`/`/`$`) active at the cursor, recomputed on every
-    /// input change. Drives the trigger menu.
     active_trigger: Option<ComposerTrigger>,
     menu_highlight: usize,
     menu_rows_seen: Rc<std::cell::RefCell<std::collections::HashMap<u64, MenuRow>>>,
-    /// The trigger identity the menu was last shown for; when it changes the
-    /// highlight resets and any Escape-dismissal clears.
     menu_last_key: Option<String>,
-    /// Set when Escape dismissed the menu (until the query changes).
     menu_dismissed: bool,
-    /// Cached workspace listing for the active session cwd (for `@`-mentions),
-    /// loaded lazily in the background the first time a mention trigger opens.
-    /// The `@` menu's listing of a cwd, or why the host could not give it.
     workspace: Option<(PathBuf, Result<WorkspaceListing, String>)>,
     workspace_loading: bool,
     pending_images: Vec<PendingImage>,
@@ -229,7 +188,6 @@ pub struct Composer {
     images_session: Option<String>,
     image_load_generation: u64,
     pending_image_loads: usize,
-    /// The order the next added image takes ([`PendingImage::order`]).
     next_image_order: u64,
     queued_refill: Option<(String, u64, String)>,
     queue_drag: Option<components::queue_strip::QueueDrag>,
@@ -253,7 +211,6 @@ impl Composer {
         self.interactive(cx) && (self.draft_has_text || dictating)
     }
 
-    /// Whether a send waits for a dictation's last result before it goes.
     fn send_awaits_dictation(&self) -> bool {
         #[cfg(feature = "voice")]
         return self.voice.pending_submit.is_some();
@@ -269,8 +226,6 @@ impl Composer {
             && self.moving_to(cx).is_none()
     }
 
-    /// The machine the thread's project is moving to, while it moves: the
-    /// host takes no work in it until the move ends.
     fn moving_to(&self, cx: &App) -> Option<String> {
         let session_id = self.session_id.as_deref()?;
         self.workspace_store
@@ -279,14 +234,10 @@ impl Composer {
             .map(|status| status.machine.clone())
     }
 
-    /// Whether the thread's machine lets this device only view it: nothing
-    /// typed here can reach it.
     pub(crate) fn view_only(&self, cx: &App) -> bool {
         self.workspace_store.read(cx).view_only()
     }
 
-    /// Whether the thread is a native subagent's, which only its lead
-    /// writes to: the composer shows its settings, read-only, and no field.
     fn subagent(&self, cx: &App) -> bool {
         self.workspace_store
             .read(cx)
@@ -337,11 +288,6 @@ impl Composer {
         window.defer(cx, move |window, cx| target.focus(window, cx));
     }
 
-    /// Write to `session_id`'s thread, or none. What the composer holds for
-    /// a thread follows on the next render. Another thread is a new scene:
-    /// its controls are drawn at rest, rather than carrying on from where
-    /// the composer last drew that thread's, and the composer's motion holds
-    /// only the thread it shows.
     pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
         if self.session_id != session_id {
             self.scene.show(session_id.as_deref());
@@ -356,9 +302,6 @@ impl Composer {
         self.motion = crate::motion::owned::Owned::in_scene(scene);
     }
 
-    /// Follow the window onto the other layout. Updated in place on purpose: a
-    /// rebuilt composer would drop the draft, its selection and its pending
-    /// attachments, and the user only resized a window.
     pub fn set_compact(&mut self, compact: bool, cx: &mut Context<Self>) {
         if self.compact == compact {
             return;
@@ -372,19 +315,10 @@ impl Composer {
         cx.notify();
     }
 
-    /// Keep `shift` clear right of the page inset, so the column centres
-    /// where the chat's rows do beside its side rail. Only the column's
-    /// place changes: the width it is laid out at stays the same. Handed
-    /// as the chat renders, before the composer is built in the same frame,
-    /// so it does not notify: that would build the composer again on the
-    /// next frame as well.
     pub(crate) fn set_column_shift(&mut self, shift: Pixels) {
         self.column_shift = shift;
     }
 
-    /// How far its card's bottom is above the composer's bottom, as its
-    /// layout put it this frame, or the last frame it was laid out in: read
-    /// only once the composer is laid out and prepainted.
     pub(crate) fn below_card(&self) -> Rc<Cell<Pixels>> {
         self.below_card.clone()
     }
@@ -745,10 +679,6 @@ impl Composer {
         self.recompute_trigger(cx);
     }
 
-    /// The prompt a rewind this client asked for gave back goes into the
-    /// ordinary composer to edit or resend: first, with what the user had
-    /// typed after it, never in its place; its images join the strip, its
-    /// other files the chips.
     fn sync_native_rewind_prefill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let prefill = self.workspace_store.update(cx, |store, cx| {
             store.take_native_rewind_prefill_for(self.session_id.as_deref(), cx)
@@ -784,7 +714,6 @@ impl Composer {
         self.set_input_text(text, window, cx);
     }
 
-    /// Text another surface put here goes after what the user typed, which it never replaces.
     fn sync_composer_append(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = self.workspace_store.update(cx, |store, cx| {
             store.take_composer_append_for(self.session_id.as_deref(), cx)
@@ -921,10 +850,6 @@ impl Composer {
                 .is_empty()
     }
 
-    /// Send the composer's contents. `steer` is set by the ⌘/Ctrl+Enter gesture:
-    /// inject into the running turn rather than queue behind it. It is a no-op
-    /// when no turn is running (steering just sends), and degrades to
-    /// queueing (with a notice) on providers that cannot steer.
     fn submit(
         &mut self,
         input: &Entity<TextareaState>,
@@ -932,8 +857,6 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The host takes no work from a device that may only view, nor in a thread
-        // whose project is moving.
         if self.subagent(cx) || self.view_only(cx) || self.moving_to(cx).is_some() {
             return;
         }
@@ -1342,9 +1265,6 @@ impl Composer {
         .detach();
     }
 
-    /// Put messages Stop took back before delivery into the composer: their
-    /// text after what is typed, their images in the strip, their other
-    /// files as chips.
     fn take_back_unsent(
         &mut self,
         messages: Vec<tcode_protocol::UnsentMessage>,
@@ -1417,8 +1337,6 @@ impl Composer {
                 &[DesktopAction::Spinner, DesktopAction::Stop]
             }
         } else if composer_state.preparing_turn {
-            // The provider the next turn waits on can be stopped before it
-            // runs one.
             &[DesktopAction::Spinner, DesktopAction::Stop]
         } else if composer_state.preparing_worktree {
             &[DesktopAction::Spinner, DesktopAction::Preparing]
@@ -1487,7 +1405,6 @@ impl Composer {
                         }))
                         .into_any_element(),
                 };
-                // Each part carries the gap before it, so the gap goes with it.
                 h_flex()
                     .pl_2()
                     .items_center()
@@ -1546,11 +1463,6 @@ impl Composer {
         self.motion.scope(self.motion_key("buttons"))
     }
 
-    /// The chip rows above the field: terminal contexts and review comments.
-    /// A chip that goes narrows away and the ones after it move over; a row
-    /// folds in with its first chip and away with its last. Each chip carries
-    /// the gap after and under it, and each row the space under it, so a gap
-    /// goes with what it separates.
     fn render_chip_rows(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let store = self.workspace_store.read(cx);
         let composer_state = self.composer_state(cx);
@@ -1591,8 +1503,6 @@ impl Composer {
                         |_, context, _, cx| chip(self.terminal_context_chip(context, cx)),
                     ),
                     ChipRow::Review(comments) => {
-                        // The same comment twice is two chips, told apart by
-                        // how many came before.
                         let mut seen = std::collections::HashMap::<String, usize>::new();
                         let items = comments.iter().enumerate().map(|(index, comment)| {
                             let key = format!(
@@ -1745,9 +1655,6 @@ impl Composer {
         let subagent = composer_state.conversation_read_only;
         self.sync_keyboard(subagent, window, cx);
         let turn_running = composer_state.turn_running;
-        // On a machine that lets this device only view it the row shows what
-        // the thread runs with and takes nothing, as a subagent's does, and
-        // the field says why.
         let view_only = self.view_only(cx);
         let control_row = self.render_control_row(subagent || view_only, turn_running, window, cx);
 
@@ -1775,21 +1682,13 @@ impl Composer {
         let card = self.render_card(subagent, desired_placeholder, control_row, window, cx);
         let panels = self.render_panels(&composer_state, window, cx);
         let checkout = self.render_checkout_foot(&composer_state, subagent, window, cx);
-        // A viewer's row, like a subagent's, carries the permission and context meter
-        // itself, read-only.
         let drawer = self.render_settings_drawer(subagent || view_only, window, cx);
 
-        // Mirror the chat timeline's centered content column (same page
-        // padding, same max width) so the composer lines up with the messages
-        // above it instead of stretching edge to edge on wide windows.
         let inset = px(if self.compact {
             crate::material::COMPACT_PAGE_INSET
         } else {
             crate::chat::CONTENT_MIN_PADDING
         });
-        // Where the card ends, measured from the composer's bottom once both
-        // are laid out: the line under the card, then the composer's whole
-        // extent, which comes after it.
         let card_bottom = Rc::new(Cell::new(px(0.)));
         let under_card = gpui::canvas(
             {
@@ -1825,19 +1724,11 @@ impl Composer {
                     .w_full()
                     .min_h_0()
                     .max_w(px(crate::chat::CONTENT_MAX_WIDTH))
-                    // The card keeps its place at the foot of the column;
-                    // the panels over it have what the column has left, and
-                    // scroll in it where that is less than they draw: under
-                    // a software keyboard, a question's answer field is
-                    // brought into view there instead of pushing the card
-                    // off the screen.
                     .child(
                         div()
                             .id("composer-panels")
                             .debug_selector(|| "composer-panels".into())
                             .min_h_0()
-                            // Room at the sides for the panels' shadows,
-                            // which the viewport would otherwise clip.
                             .mx(-PANEL_SHADOW_ROOM)
                             .px(PANEL_SHADOW_ROOM)
                             .overflow_y_scroll_area()
@@ -1857,8 +1748,6 @@ impl Composer {
             .into_any_element()
     }
 
-    /// The row of controls under the field: attach, model, traits, context
-    /// meter, permission, mic and send or stop.
     fn render_control_row(
         &mut self,
         subagent: bool,
@@ -1878,9 +1767,6 @@ impl Composer {
             .gap_1()
             .items_center();
 
-        // A subagent's thread shows what it runs with and takes nothing: its
-        // settings stay, read-only, and the field, send and mic go, so the
-        // timeline keeps their height.
         #[cfg(feature = "voice")]
         let mic = self.render_mic_button(cx);
         #[cfg(not(feature = "voice"))]
@@ -1896,9 +1782,6 @@ impl Composer {
             )
             .and_then(|shown| mic.map(|mic| shown.fold_across(mic)));
 
-        // A platform picker is the only way in for phones and browsers, and
-        // desktops have the system's file picker beside paste and drop; the
-        // subagent and offline states have nothing to add to.
         let attach_shown = !subagent
             && self.interactive(cx)
             && (cfg!(feature = "native-dialogs") || {
@@ -1941,8 +1824,6 @@ impl Composer {
                 shown.fold_across(div().min_w(px(MODEL_PICKER_MIN_WIDTH)).child(picker))
             });
         let mut traits_picker = self.render_traits_picker(cx);
-        // The chips give way to the send/stop control: Stop must stay
-        // reachable however long the chips' labels run.
         let leading = || {
             h_flex()
                 .flex_1()
@@ -1971,9 +1852,6 @@ impl Composer {
             });
         let mut reflow_scope = None;
         let control_row = if self.compact {
-            // The phone keeps the permission and the context meter in the
-            // drawer under the card; a subagent's thread has no card, so they
-            // join the row.
             let beside = |part: &'static str,
                           build: &mut dyn FnMut(&mut Context<Self>) -> AnyElement,
                           window: &mut Window,
@@ -2029,12 +1907,6 @@ impl Composer {
                 )
                 .children(primary)
         } else {
-            // A row that folds narrows the traits, permission and divider
-            // away and the overflow in, and glides the context meter and
-            // the mic to their places on the frame that folds it. Each part
-            // after the model carries the gap before it, so a gap goes with
-            // its part. A subagent's row has nothing to fold into: its four
-            // controls stay, the model's name giving way first.
             let folded = compact && !subagent;
             let reflow = self.motion.reflow_in(
                 self.motion_key("control-row"),
@@ -2131,8 +2003,6 @@ impl Composer {
             row
         };
 
-        // The row's width is known only once it is laid out, after this
-        // render; one that folds or unfolds the controls renders again.
         let narrow_cell = self.control_row_narrow.clone();
         let composer = cx.entity_id();
         let control_row = control_row.on_prepaint(move |bounds, window, _| {
@@ -2167,9 +2037,6 @@ impl Composer {
             field.disabled = subagent || view_only;
         });
 
-        // The keyboard lifts the card off the page, gliding there and back;
-        // its hairline keeps its colour. Geometry stays fixed: focus never
-        // changes border width, radius, or layout.
         let composer_focused = !subagent && self.has_keyboard(window, cx);
         let lift = self.motion.transition(
             self.motion_key("lift"),
@@ -2246,10 +2113,6 @@ impl Composer {
                 card
             })
             .when(subagent, |card| card.track_focus(&self.focus_handle))
-            // The editor binds Secondary+V to Paste, which consumes the keystroke
-            // before any key-down listener runs — so image paste must intercept
-            // the Paste *action* in the capture phase. Swallow it only when the
-            // clipboard held an image; text paste propagates to the editor.
             .capture_action(cx.listener(|this, _: &Paste, window, cx| {
                 if this.interactive(cx) && this.paste_clipboard_image(window, cx) {
                     cx.stop_propagation();
@@ -2260,16 +2123,12 @@ impl Composer {
                     cx.stop_propagation();
                 }
             }))
-            // Arrow/Escape trigger-menu navigation (fires after the input's own
-            // key actions).
             .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                 let key = ev.keystroke.key.as_str();
                 if this.handle_user_input_digit(ev, window, cx) {
                     cx.stop_propagation();
                     return;
                 }
-                // Escape ends dictation (keeping the transcript) before it can
-                // mean anything else.
                 #[cfg(feature = "voice")]
                 if key == "escape" && this.stop_dictation(cx) {
                     cx.stop_propagation();
@@ -2280,8 +2139,6 @@ impl Composer {
                     cx.notify();
                 }
             }))
-            // The editor binds Up and Down to cursor moves, which consume the
-            // keystroke before any key-down listener runs.
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
                 if this.menu_visible(cx) {
                     this.menu_highlight = this.menu_highlight.saturating_sub(1);
@@ -2411,8 +2268,6 @@ impl Composer {
             })
     }
 
-    /// The phone's permission and context meter under the card; a
-    /// subagent's row carries them itself.
     fn render_settings_drawer(
         &self,
         subagent: bool,

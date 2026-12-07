@@ -14,7 +14,6 @@ use tcode_core::pull_request_watch::{WatchChangeKind, WatchNotice};
 
 use super::changed_files::ClickHandler;
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const BODY_MAX_HEIGHT: f32 = 320.;
@@ -33,9 +32,6 @@ pub(crate) struct PullRequestRecord {
     pub(crate) on_open: Option<ClickHandler>,
 }
 
-/// The record of a call that linked a pull request, as it stood then: no
-/// surface and no state, checks or review, which only the panel it opens
-/// keeps current. A rule down its left edge sets it off from the flow.
 pub(crate) fn record_card(id: &str, record: PullRequestRecord, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let typography = &theme.tokens.typography;
@@ -123,8 +119,6 @@ pub(crate) fn record_card(id: &str, record: PullRequestRecord, cx: &App) -> AnyE
         .into_any_element()
 }
 
-/// The tone a wake asks for: something to fix while the watch goes on, or
-/// only news.
 fn tone(notice: &WatchNotice) -> CardTone {
     match notice {
         WatchNotice::Update { kinds, .. }

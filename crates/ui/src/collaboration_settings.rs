@@ -94,9 +94,6 @@ fn open_thread(thread_id: String, window: &mut Window, cx: &mut App) {
     );
 }
 
-/// Open the dialog a collaboration is written in: `collaboration` to change it, or a new
-/// one. It is written from the templates the host holds, so a host that does not answer
-/// with them opens no dialog and says why.
 pub(crate) fn open_plan(
     store: &Entity<WorkspaceStore>,
     collaboration: Option<Collaboration>,
@@ -116,7 +113,6 @@ pub(crate) fn open_plan(
         .detach();
 }
 
-/// What a dialog left behind does before the window shows something else.
 type Leaving = Rc<dyn Fn(&mut App)>;
 
 fn research(
@@ -582,8 +578,6 @@ fn effort_levels(store: &WorkspaceStore, model: &ModelRef) -> Option<Efforts> {
 }
 
 impl Efforts {
-    /// The efforts a collaborator is held to: those chosen for it, and until any is, the
-    /// one its model starts at.
     fn held(&self, chosen: &[String]) -> Vec<String> {
         if chosen.is_empty() {
             self.default.iter().cloned().collect()
@@ -632,7 +626,6 @@ fn taken(members: &[MemberDraft]) -> Vec<(agent::ProviderKind, String, Option<St
         .collect()
 }
 
-/// The dialog a collaboration is written in. Nothing is saved until Create or Save.
 pub(crate) struct PlanDialog {
     store: Entity<WorkspaceStore>,
     id: String,
@@ -1246,7 +1239,6 @@ pub(crate) struct GuideDialog {
     store: Entity<WorkspaceStore>,
     model: ModelRef,
     lead: Option<ModelRef>,
-    /// What the dialog under this one does before a research leaves both.
     leaving: Option<Leaving>,
     text: Entity<TextareaState>,
     written: Option<String>,

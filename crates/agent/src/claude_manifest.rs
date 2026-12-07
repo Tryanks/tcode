@@ -1,27 +1,3 @@
-//! Claude Code's model catalog, in the t3code model manifest format.
-//!
-//! `claude_model_manifest.json` follows the shape of
-//! <https://raw.githubusercontent.com/pingdotgg/t3code/main/apps/server/src/provider/model-manifest.json>
-//! (t3code, MIT licensed) and ships with every release as the offline
-//! fallback. Two copies are maintained: t3code's and the one in this
-//! repository. With the `process` feature, [`refresh`] fetches both and keeps
-//! the last good copy on disk in the tcode data dir. Whichever manifest is
-//! newest by `updatedAt` wins, across the bundle, the disk cache and every
-//! remote source, so either side can ship a model first and a release can
-//! correct model data before the next fetch. Invalid data never replaces a
-//! usable catalog, and no failure here ever fails `list_models`.
-//!
-//! There is no local override table: an edit to this repository's copy is made
-//! in the upstream shape with a bumped `updatedAt`, and stays in effect until
-//! a newer manifest appears on either side. Bringing upstream changes in is a
-//! verbatim copy over `claude_model_manifest.json`.
-//!
-//! The catalog is process-shared state, as upstream: sessions resolve their
-//! launch flags and the UI resolves context windows against [`current`].
-
-// Type-only builds (web and mobile clients) use this module solely to resolve
-// context windows against the bundle; launch mapping, version gating and the
-// refresh bookkeeping only have callers under `process`.
 #![cfg_attr(not(feature = "process"), allow(dead_code))]
 
 use crate::JsonValueExt as _;
@@ -35,7 +11,6 @@ use crate::{ModelSpec, OptionDescriptor, OptionSelection, SelectOption};
 
 const BUNDLED: &str = include_str!("claude_model_manifest.json");
 
-/// Only manifest version 1 is understood; `version` gates breaking changes.
 const SUPPORTED_VERSION: u64 = 1;
 
 fn option_id(id: &str) -> &str {
@@ -70,9 +45,6 @@ struct ProvidersFile {
     claude_agent: Option<CatalogFile>,
 }
 
-/// Models, profiles and descriptors are read one entry at a time: an entry
-/// in a shape tcode cannot read is skipped, and the rest of the catalog
-/// stands.
 #[derive(Deserialize)]
 struct CatalogFile {
     #[serde(default)]
@@ -104,9 +76,6 @@ enum OptionFile {
         id: String,
         label: String,
         options: Vec<SelectOptionFile>,
-        /// Values t3code sends as a prompt keyword rather than a launch
-        /// setting. The keyword reaches Claude Code verbatim when the user
-        /// types it, so tcode does not offer it as an option.
         #[serde(default, rename = "promptInjectedValues")]
         prompt_injected_values: Vec<String>,
     },
@@ -114,8 +83,6 @@ enum OptionFile {
         id: String,
         label: String,
     },
-    /// Descriptor types tcode cannot render are dropped rather than
-    /// rejecting the whole manifest.
     #[serde(other)]
     Unknown,
 }
@@ -136,7 +103,6 @@ struct ProfileAdapterFile {
     claude_code: Option<ClaudeCodeProfile>,
 }
 
-/// How a capability profile maps onto Claude Code launch flags.
 #[derive(Deserialize, Default, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ClaudeCodeProfile {
@@ -144,10 +110,8 @@ pub(crate) struct ClaudeCodeProfile {
     effort_map: HashMap<String, Option<String>>,
     #[serde(default)]
     model_suffixes: HashMap<String, HashMap<String, String>>,
-    /// Context window option value → token count.
     #[serde(default)]
     context_window_tokens: HashMap<String, u64>,
-    /// Token count for models without a context window selector.
     fixed_context_window_tokens: Option<u64>,
 }
 
@@ -177,11 +141,9 @@ struct CompatFile {
 
 type Version = (u32, u32, u32);
 
-/// One catalog model with its tcode-shaped spec and Claude Code adapter data.
 #[derive(Debug, Clone)]
 pub(crate) struct CatalogModel {
     pub(crate) spec: ModelSpec,
-    /// Alternate ids (`opus`, `claude-opus-5.0`) that resolve to this slug.
     aliases: Vec<String>,
     runtime: ClaudeCodeProfile,
     min_version: Option<Version>,
@@ -189,8 +151,6 @@ pub(crate) struct CatalogModel {
 }
 
 impl CatalogModel {
-    /// Whether the installed CLI can run this model. With its version
-    /// unknown every model is offered, and the CLI rejects one it cannot run.
     fn available(&self, version: Option<Version>) -> bool {
         let Some(version) = version else {
             return true;
@@ -232,11 +192,6 @@ impl CatalogModel {
             .or_else(|| self.runtime.context_window_tokens.values().copied().max())
     }
 
-    /// Slug suffix that opens a window of at least `window` tokens: the
-    /// smallest listed context window option that fits, e.g. `[1m]` for both
-    /// the `1m` option and a custom 500k window on a 200k model. Windows the
-    /// bare slug already covers (at or below the model's default) need no
-    /// suffix, so a 1M-default model launches as its plain id.
     pub(crate) fn context_window_suffix(&self, window: u64) -> &str {
         if self
             .default_context_window()
@@ -257,33 +212,24 @@ impl CatalogModel {
     }
 }
 
-/// The decoded, validated Claude catalog of one manifest.
 #[derive(Debug, Clone)]
 pub(crate) struct ClaudeCatalog {
-    /// ISO-8601 UTC edit date. Same-format timestamps order lexicographically,
-    /// and an undated manifest counts as older than any dated one.
     updated_at: Option<String>,
     pub(crate) models: Vec<CatalogModel>,
-    /// The entries of the manifest left out, each once, and why.
     skipped: Vec<String>,
 }
 
-/// `value` trimmed, unless nothing is left.
 fn non_empty(value: &str) -> Option<String> {
     let trimmed = value.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-/// `note` in `skipped`, unless it is there already.
 fn skip(skipped: &mut Vec<String>, note: String) {
     if !skipped.contains(&note) {
         skipped.push(note);
     }
 }
 
-/// The descriptor an option entry describes; `None` for one tcode cannot
-/// read or render. A select option without a value or label is left out.
-/// What is left out for being unreadable is noted in `skipped`.
 fn descriptor(option: &Value, skipped: &mut Vec<String>) -> Option<OptionDescriptor> {
     let option = serde_json::from_value::<OptionFile>(option.clone())
         .inspect_err(|error| skip(skipped, format!("Left out a model option: {error}")))
@@ -352,14 +298,8 @@ fn descriptor(option: &Value, skipped: &mut Vec<String>) -> Option<OptionDescrip
     })
 }
 
-/// The smallest auto-compact window Claude Code takes, which is how a window
-/// below the model's own reaches it: "in tokens (100000 to 1000000)", in the
-/// settings schema of Claude Code 2.1.322.
 const AUTO_COMPACT_MINIMUM: u64 = 100_000;
 
-/// The `contextWindow` preset that sends Claude Code no window, so the CLI
-/// runs at its own: since 2.1.334 its `auto` setting, which compacts a 1M
-/// model near 400k, or the size `/autocompact` saved.
 pub(crate) const AUTO_WINDOW: &str = "auto";
 
 fn offer_auto_window(options: &mut [OptionDescriptor], runtime: &ClaudeCodeProfile) {
@@ -403,7 +343,6 @@ fn offer_auto_window(options: &mut [OptionDescriptor], runtime: &ClaudeCodeProfi
     *default_value = Some(AUTO_WINDOW.into());
 }
 
-/// A `contextWindow` selector whose only preset is the model's fixed window.
 fn fixed_context_window_descriptor(tokens: u64) -> OptionDescriptor {
     let label = crate::context_window::format(tokens);
     let value = label.to_ascii_lowercase();
@@ -429,8 +368,6 @@ fn fixed_context_window_descriptor(tokens: u64) -> OptionDescriptor {
     }
 }
 
-/// One model entry as tcode runs it, or why it cannot be. What its options
-/// leave out is noted in `skipped`.
 fn catalog_model(
     model: &Value,
     profiles: &HashMap<&str, ProfileFile>,
@@ -479,10 +416,6 @@ fn catalog_model(
         .iter()
         .filter_map(|option| descriptor(option, skipped))
         .collect();
-    // Upstream lists no selector for a fixed window because it only
-    // chooses between slug suffixes. Claude Code's `autoCompactWindow`
-    // runs any of these models at a smaller window, so the window is
-    // still a choice here.
     if let Some(tokens) = runtime.fixed_context_window_tokens
         && !options.iter().any(
             |option| matches!(option, OptionDescriptor::Select { id, .. } if id == "contextWindow"),
@@ -556,8 +489,6 @@ impl ClaudeCatalog {
                 Err(error) => skip(&mut skipped, format!("Left out a model: {error}")),
             }
         }
-        // Every entry unreadable is a manifest in a shape tcode cannot read,
-        // not a catalog of no models.
         if models.is_empty() {
             return Err("manifest has no model tcode can read".into());
         }
@@ -568,8 +499,6 @@ impl ClaudeCatalog {
         })
     }
 
-    /// Look up a model by slug, else by alias (case-insensitively, as
-    /// upstream does); a context suffix such as `[1m]` is ignored.
     pub(crate) fn model(&self, id: &str) -> Option<&CatalogModel> {
         let id = id.trim().split('[').next().unwrap_or_default();
         self.models
@@ -585,7 +514,6 @@ impl ClaudeCatalog {
             })
     }
 
-    /// Models the installed CLI version can run, in manifest order.
     pub(crate) fn models_for_version(&self, version: Option<Version>) -> Vec<ModelSpec> {
         self.models
             .iter()
@@ -615,7 +543,6 @@ fn bundled() -> ClaudeCatalog {
 pub(crate) struct ManifestState {
     catalog: Arc<ClaudeCatalog>,
     fetched_at_ms: Option<u64>,
-    /// Why Tcode's own cache of the manifest could not be read or written.
     cache_error: Option<String>,
     #[cfg(feature = "process")]
     source_responses: HashMap<String, (String, Vec<u8>)>,
@@ -630,7 +557,6 @@ fn with_state<R>(f: impl FnOnce(&mut ManifestState) -> R) -> R {
     f(guard.get_or_insert_with(|| ManifestState::new(bundled())))
 }
 
-/// The catalog in effect right now; never waits on the network.
 pub(crate) fn current() -> Arc<ClaudeCatalog> {
     with_state(|state| state.catalog.clone())
 }
@@ -680,7 +606,6 @@ mod refresh {
         ),
     ];
     pub(super) const CACHE_FILE: &str = "claude-model-manifest.json";
-    /// How old a fetched manifest is before a refresh fetches again.
     const TTL_MS: u64 = 60 * 60 * 1000;
     const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
     const MAX_RESPONSE_BYTES: u64 = 1024 * 1024;
@@ -699,9 +624,6 @@ mod refresh {
     }
 
     impl ManifestState {
-        /// Adopt the disk cache, unless the bundle is newer by `updatedAt`.
-        /// A cache that is there and cannot be read is the state's
-        /// `cache_error`.
         pub(crate) fn load_cache(&mut self, path: &Path) {
             let unreadable = |error: &dyn std::fmt::Display| {
                 Some(format!(
@@ -799,10 +721,6 @@ mod refresh {
         })
     }
 
-    /// Stand the disk cache under `cache_dir` in for the bundle and, when
-    /// `network` is on and the copy in effect is the bundle or a TTL old,
-    /// fetch every remote manifest and keep the newest. Blocking; never
-    /// fails.
     pub(crate) fn refresh(cache_dir: Option<&Path>, network: bool) {
         let cache_path = cache_dir.map(|dir| dir.join(CACHE_FILE));
         let now = now_ms();
@@ -817,10 +735,6 @@ mod refresh {
         if !due {
             return;
         }
-        // The lock is not held across a fetch: `current()` must stay
-        // instant for the UI while a 10 s timeout plays out. Sources are
-        // installed as they arrive; `install` only moves forward, so the
-        // last adoption is the newest manifest of the round.
         let mut newest = None;
         for (name, url) in MANIFEST_SOURCES {
             match fetch(url, now) {
@@ -852,8 +766,6 @@ mod refresh {
     }
 }
 
-/// A synthetic manifest exercising every adapter feature tcode reads, so
-/// catalog tests never depend on the bundled model list.
 #[cfg(test)]
 pub(crate) const TEST_MANIFEST: &str = r#"{
   "version": 1,
@@ -952,7 +864,6 @@ mod tests {
                 .count(),
             1
         );
-        // The offline fallback must carry the two selectors the composer keys on.
         let default = catalog.models.iter().find(|m| m.spec.is_default).unwrap();
         let ids: Vec<&str> = default
             .spec
@@ -1115,8 +1026,6 @@ mod tests {
         assert!(ClaudeCatalog::from_json("not json").is_err());
     }
 
-    /// A bad entry costs only itself: the model it describes, or the
-    /// choice or selector within a model.
     #[test]
     fn a_bad_entry_is_skipped_and_the_rest_of_the_manifest_stands() {
         let mut value: Value = serde_json::from_str(TEST_MANIFEST).unwrap();
@@ -1214,9 +1123,6 @@ mod tests {
             );
             assert_eq!(model_ids(&state)[0], "test-same");
 
-            // Sources arrive in any order within a round: the newer one ends
-            // up in effect and the older is left alone, regardless of which
-            // repository served it.
             let newer = manifest_with("2032-01-01T00:00:00Z", "test-newer");
             let older = manifest_with("2031-01-01T00:00:00Z", "test-older");
             assert!(

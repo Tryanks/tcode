@@ -1,10 +1,3 @@
-//! Child-process constructors that never flash a console window on Windows,
-//! and never hand a child this process's own standard handles.
-//!
-//! Provider CLIs are spawned from a GUI app; a plain `Command` on Windows
-//! allocates a console for the child, which pops a black box on screen.
-//! `CREATE_NO_WINDOW` suppresses it. No-ops elsewhere.
-
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::{Arc, Mutex};
 
@@ -18,13 +11,6 @@ const STDERR_TAIL_LINES: usize = 20;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Keep this process's own standard handles out of every child it starts.
-///
-/// Windows gives a child each inheritable handle of its parent, not only the
-/// stdio its `Command` names, so a child that outlives the parent keeps open
-/// the pipes whoever runs the parent reads from. A child spawned with
-/// `Stdio::inherit` still gets them: std hands it an inheritable duplicate.
-/// No-op elsewhere.
 fn keep_own_stdio_from_children() {
     #[cfg(windows)]
     {
@@ -50,10 +36,6 @@ fn keep_own_stdio_from_children() {
     }
 }
 
-/// A blocking `std::process::Command` with the console suppressed.
-///
-/// On Windows a package manager's `.cmd` shim is started as what it runs
-/// (see `cmd_shim`), so its arguments never pass through `cmd.exe`.
 pub fn command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
     keep_own_stdio_from_children();
     let program = program.as_ref();
@@ -62,7 +44,6 @@ pub fn command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
     } else {
         None
     };
-    // Approved constructor: this is the helper every other site must use.
     #[allow(clippy::disallowed_methods)]
     let mut cmd = std::process::Command::new(
         shim.as_ref()
@@ -93,7 +74,6 @@ pub(crate) fn harness_command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::pro
     cmd
 }
 
-/// [`harness_command`] as a `smol` command.
 pub(crate) fn async_harness_command<S: AsRef<std::ffi::OsStr>>(
     program: S,
 ) -> smol::process::Command {
@@ -123,15 +103,6 @@ impl Leader for smol::process::Child {
     }
 }
 
-/// A harness child and every process it starts, stopped together.
-///
-/// A harness starts its own background work as further processes, and Claude
-/// Code 2.1.318 starts each shell detached, in a session of its own, so
-/// killing the harness alone leaves that work running with nobody to answer
-/// to. [`kill`](Self::kill), dropping the tree, and [`stop_every_tree`] stop
-/// all of it. On Windows the tree is a job object closed with the process; on
-/// Unix it is read from the parent links before anything is killed, since an
-/// orphan's parent link is lost.
 pub(crate) struct ProcessTree<C: Leader> {
     leader: C,
     entry: u64,
@@ -198,12 +169,6 @@ impl<C: Leader> Drop for ProcessTree<C> {
     }
 }
 
-/// The harness processes one session starts, which whoever started the
-/// session stops without going through its actor: an actor waiting on its
-/// harness reads no command until the harness answers, a session still
-/// starting has no actor to ask, and the harness's answer is what the user
-/// stopped waiting for. A tree held after [`stop`](Self::stop) is stopped as
-/// it is held.
 #[derive(Clone, Default, Debug)]
 pub struct SessionProcesses(Arc<Mutex<HeldTrees>>);
 
@@ -249,9 +214,6 @@ impl SessionProcesses {
     }
 }
 
-/// Stop every harness tree this process started, for a host that is going
-/// away: the actors its shutdown asked to stop may not run again before the
-/// process exits.
 pub fn stop_every_tree() {
     for handle in live_trees().values() {
         stop_tree(handle);
@@ -415,8 +377,6 @@ fn descendants(root: libc::pid_t) -> Vec<libc::pid_t> {
         else {
             continue;
         };
-        // The parent is the second field after the name, which closes with
-        // the line's last `)`.
         let Some(parent) = std::fs::read_to_string(entry.path().join("stat"))
             .ok()
             .and_then(|stat| {
@@ -453,18 +413,12 @@ fn descendants(_root: libc::pid_t) -> Vec<libc::pid_t> {
     Vec::new()
 }
 
-/// A file Tcode hands a harness by path, removed when dropped. Text that spans lines cannot be an
-/// argument to a Windows batch file, which the harness's launcher may be.
 pub(crate) struct LaunchFile(std::path::PathBuf);
 
 impl LaunchFile {
-    /// Writes `text` to a new file `<prefix>-<uuid>.<extension>` in the temporary directory, which
-    /// only its owner may read: what it holds may be a credential.
     pub(crate) fn write(prefix: &str, extension: &str, text: &str) -> std::io::Result<Self> {
         let path =
             std::env::temp_dir().join(format!("{prefix}-{}.{extension}", uuid::Uuid::new_v4()));
-        // A new file: in a shared temporary directory, a name someone else
-        // created first must not be written through.
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -486,9 +440,6 @@ impl Drop for LaunchFile {
     }
 }
 
-/// Refuses an argument holding a line break for a Windows batch file, which
-/// `cmd.exe` would cut short there; std refuses it too, in words that name
-/// neither the program nor a way out.
 pub(crate) fn refuse_batch_line_breaks<'a>(
     program: &std::ffi::OsStr,
     mut args: impl Iterator<Item = &'a std::ffi::OsStr>,
@@ -515,16 +466,10 @@ pub(crate) fn refuse_batch_line_breaks<'a>(
     Ok(())
 }
 
-/// Run a command to its end and collect what it wrote. Its stdin is null, so
-/// a prompt can never wait on input; dropping the future stops the command
-/// and everything it started, as a cancelled plugin change or harness update
-/// does.
 pub async fn tree_output(command: std::process::Command) -> std::io::Result<std::process::Output> {
     held_output(command, &SessionProcesses::default()).await
 }
 
-/// [`tree_output`] for a command a session runs before its harness: the
-/// session's stop kills it as it kills the harness.
 pub(crate) async fn held_output(
     command: std::process::Command,
     processes: &SessionProcesses,
@@ -537,9 +482,6 @@ pub(crate) async fn held_output(
         command.process_group(0);
         command
     };
-    // Set on the `smol` command: spawning it gives the child this process's own
-    // stdio wherever its own setters were not called, whatever the `std`
-    // command it came from says.
     let mut command = smol::process::Command::from(command);
     command
         .stdin(std::process::Stdio::null())
@@ -563,8 +505,6 @@ pub(crate) async fn held_output(
     })
 }
 
-/// Runs blocking work on `smol`'s blocking pool. The one approved
-/// `smol::unblock` site in this crate, so callers are easy to audit.
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn unblock<T, F>(f: F) -> smol::Task<T>
 where
@@ -711,7 +651,6 @@ impl StderrTail {
         lines.push(line);
     }
 
-    /// Joins spawned readers; stop or reap their child before collecting diagnostics.
     pub(crate) fn append_to(&self, mut message: String, separator: &str) -> String {
         let tail = self.text();
         if !tail.trim().is_empty() {
@@ -751,11 +690,6 @@ pub(crate) fn test_echo_command() -> std::process::Command {
 mod tests {
     use super::*;
 
-    /// Claude Code starts a background shell in a session of its own, out of
-    /// its process group; stopping the harness stops that shell too. The
-    /// harness and its work each hold the test's pipe until they exit, and
-    /// each waits on stdin, which the test holds open, so neither ends on its
-    /// own while the test runs.
     #[cfg(unix)]
     #[test]
     fn stopping_a_harness_stops_the_work_it_started_out_of_its_group() {
@@ -819,9 +753,6 @@ mod tests {
             .unwrap_or_else(|_| panic!("the harness's background work {work} outlived it"));
     }
 
-    /// A session's harness that waits on its stdin, which the test holds open,
-    /// ends only when the session is stopped; one started after the stop does
-    /// not outlive its start.
     #[test]
     fn stopping_a_session_kills_its_harness_whatever_it_waits_on() {
         const ROLE: &str = "TCODE_TEST_SESSION_HARNESS";
@@ -853,9 +784,6 @@ mod tests {
         assert!(!late.wait().unwrap().success());
     }
 
-    /// A plugin change the user cancels drops its command's future, which
-    /// stops the command. The command here holds a pipe the test reads, which
-    /// ends only when it exits.
     #[cfg(unix)]
     #[test]
     fn dropping_a_management_command_stops_it() {

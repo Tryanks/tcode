@@ -151,9 +151,6 @@ impl ShownLines {
     }
 }
 
-/// Lines of a file beside their numbers, highlighted as the file's language:
-/// the first lines, then all of them in a capped scroll once asked for; and
-/// the harness's note after them.
 fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
     let key = format!("tool-text-{}-content", call.id());
     let open = ctx.is_open(&key);

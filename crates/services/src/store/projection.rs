@@ -36,9 +36,6 @@ pub(super) struct Preview {
     pub body: Vec<u8>,
 }
 
-/// Publication compares the stored row before assigning a fresh token.
-/// Replacement, diff stripping and rows still in an older file cannot publish
-/// a projection of other bytes.
 pub struct ProjectionPublication {
     pub(super) store: SessionStore,
     pub(super) rows: Vec<Preview>,

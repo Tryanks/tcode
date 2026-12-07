@@ -21,7 +21,6 @@ use super::assistant;
 use crate::markdown::{MarkdownState, MarkdownView, MenuExtension};
 use crate::widgets::copy::{action_button, copy_button};
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
@@ -50,21 +49,17 @@ pub(crate) struct BubbleData<'a> {
     pub(crate) copied: bool,
     pub(crate) markdown: Option<Entity<MarkdownState>>,
     pub(crate) rewind: Option<(RewindMenu, AnyElement)>,
-    /// Why the last rewind to the message failed, leading its action row
-    /// whether or not the actions are revealed.
     pub(crate) rewind_failure: Option<AnyElement>,
     pub(crate) tags: Option<AnyElement>,
     pub(crate) hover: crate::motion::ListHover,
     pub(crate) motion: crate::motion::owned::Owned,
 }
 
-/// The rewind a message offers: where it goes, and why it cannot start now.
 #[derive(Clone, PartialEq)]
 pub(crate) struct RewindMenu {
     pub(crate) key: String,
     pub(crate) turn: usize,
     pub(crate) steer: Option<String>,
-    /// Why no rewind can start now, which the disabled action says.
     pub(crate) blocked: Option<String>,
     pub(crate) in_progress: bool,
 }
@@ -220,15 +215,12 @@ pub(crate) fn user_bubble(
         width.max(
             window
                 .text_system()
-                // Must match the bubble's rendered text size below.
                 .layout_line(line, prose.size, &[run], None)
                 .width,
         )
     });
 
     let hover_key = SharedString::from(format!("user-{entry_id}"));
-    // Only a row that reveals something on hover takes the timeline's hover,
-    // so a row moving under a still pointer redraws nothing it need not.
     let reveals = !pinned && !compact;
     let reveal = if reveals {
         hover.reveal(&hover_key, window, cx)

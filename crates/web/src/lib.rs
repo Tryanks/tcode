@@ -28,9 +28,6 @@ impl Drop for CanvasObserver {
     }
 }
 
-/// The Japanese face `build.sh` serves beside the page: its kanji forms, which
-/// the bundled Noto Sans SC would draw in Chinese ones, without every other
-/// language paying for them in the wasm.
 fn japanese_font_url() -> Result<String, JsValue> {
     let base = window()
         .document()
@@ -40,8 +37,6 @@ fn japanese_font_url() -> Result<String, JsValue> {
     Ok(web_sys::Url::new_with_base("NotoSansJP-Regular.otf", &base)?.href())
 }
 
-/// Adopt GPUI's asynchronously prepared canvas, including replacements
-/// created when WebGPU falls back to WebGL.
 fn prepare_canvas(canvas_id: &str) -> Result<(), JsValue> {
     let document = window().document().ok_or("missing document")?;
     let placeholder = document
@@ -108,8 +103,6 @@ pub async fn start(canvas_id: &str) -> Result<(), JsValue> {
                 host.clone(),
                 tcode_ui::ShellOptions {
                     window: gpui::WindowOptions {
-                        // GPUI takes the browser window's size from the canvas
-                        // element; a fixed size here would be a lie.
                         window_bounds: None,
                         titlebar: None,
                         window_background: gpui::WindowBackgroundAppearance::Opaque,

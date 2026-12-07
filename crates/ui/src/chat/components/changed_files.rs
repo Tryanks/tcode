@@ -169,7 +169,6 @@ pub(crate) fn changed_files(
         .into_any_element()
 }
 
-/// How many files [`changed_file_rows`] lists before it offers the rest.
 const RAIL_SHOWN: usize = 3;
 
 #[allow(clippy::too_many_arguments)]

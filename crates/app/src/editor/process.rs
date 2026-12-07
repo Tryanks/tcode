@@ -3,10 +3,7 @@ use std::path::PathBuf;
 pub(crate) struct ProcessInfo {
     pub(crate) parent: Option<u32>,
     pub(crate) exe: Option<PathBuf>,
-    /// Opaque start-time token, equal for the same process and different for
-    /// a later process reusing the pid.
     pub(crate) started: Option<u64>,
-    /// Its command line, where the platform tells it (not on Windows).
     pub(crate) args: Option<Vec<String>>,
 }
 
@@ -178,13 +175,6 @@ mod platform {
 
 #[cfg(target_os = "linux")]
 mod platform {
-    //! Linux has no platform code-signing identity, so Zed's installation
-    //! layout stands in for one, provided nobody but root or this user can
-    //! change the executable: `<prefix>/libexec/zed-editor` beside
-    //! `<prefix>/bin/zed`, as the official tarball (`~/.local/zed.app`) and
-    //! most packages install it, or `<prefix>/lib/zed/zed-editor` beside
-    //! `<prefix>/bin/zeditor` or `<prefix>/bin/zed`, as Arch and other
-    //! distributions do.
     use super::*;
     use std::fs;
     use std::os::unix::fs::MetadataExt;
@@ -297,9 +287,6 @@ mod platform {
     };
     use windows::core::{PCWSTR, PWSTR};
 
-    /// The organization in the certificate Zed Industries signs Zed with, as
-    /// the official v1.27.0 Windows release carries it (`O=Zed Industries
-    /// Inc`, issued by Microsoft ID Verified CS).
     const ZED_SIGNER: &str = "Zed Industries Inc";
 
     pub(super) fn process(pid: u32) -> Option<ProcessInfo> {
@@ -313,8 +300,6 @@ mod platform {
         })
     }
 
-    /// The parent pid the system recorded at creation; `None` when no
-    /// process has `pid`.
     fn parent(pid: u32) -> Option<u32> {
         // SAFETY: no preconditions.
         let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }.ok()?;

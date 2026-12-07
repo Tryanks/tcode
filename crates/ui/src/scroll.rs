@@ -1,14 +1,3 @@
-//! Tcode-owned scroll-area compositions over gpui-base's scrollbar, scroll
-//! mask and edge-bounce behavior.
-//!
-//! GPUI's own scroll containers apply every wheel or pan delta that reaches
-//! them, so two nested viewports would both move on one gesture, and a
-//! horizontal-only container maps vertical input onto its axis. The areas here
-//! pair a viewport with an [`AreaMask`] sibling: the mask takes the events its
-//! viewport can use in the capture phase and lets the rest bubble to the
-//! ancestor scroller, and a gesture stays with the area that first moved for
-//! it ([`gesture`]).
-
 mod autoscroll;
 pub(crate) mod gesture;
 mod mask;
@@ -40,10 +29,6 @@ use gpui_base::{InteractiveElementExt as _, ScrollBounce, ScrollbarHandle, Style
 pub(crate) trait ScrollableElement:
     InteractiveElement + Styled + ParentElement + Element
 {
-    /// A vertical viewport with Tcode's overlay scrollbar. Nested inside
-    /// another scroller it takes a vertical gesture that begins where it can
-    /// move, and keeps it at its edges; one that begins at an edge it cannot
-    /// move past goes to the ancestor.
     #[track_caller]
     fn overflow_y_scrollbar(self) -> Scrollable<Self> {
         Scrollable::new(self)
@@ -54,18 +39,12 @@ pub(crate) trait ScrollableElement:
         ScrollArea::new(self, Axis::Vertical)
     }
 
-    /// A horizontal strip (tables, key bars, segmented tracks). It owns
-    /// horizontal input even at its edges, so a horizontal gesture never moves
-    /// the page, and leaves vertical input to the ancestor scroller.
     #[track_caller]
     fn overflow_x_scroll_area(self) -> ScrollArea<Self> {
         ScrollArea::new(self, Axis::Horizontal)
     }
 }
 
-/// A page-level vertical viewport with gpui-base's edge bounce.
-/// `handle` must be the scroll handle of `element`.
-/// Scrollbars and toolbars stay outside; never nest one inside a masked area.
 #[track_caller]
 pub(crate) fn page_viewport<H: ScrollbarHandle + Clone + 'static>(
     id: impl Into<ElementId>,
@@ -77,36 +56,10 @@ pub(crate) fn page_viewport<H: ScrollbarHandle + Clone + 'static>(
     report_room(handle, ScrollBounce::new(id, handle, element)).page()
 }
 
-/// How far a reader rising from the end of a list following its tail goes
-/// before the list stops following.
-///
-/// gpui-base's `ScrollBounce` hands each wheel and pan packet to
-/// `ListState::set_offset_from_scrollbar`, which takes an offset within 1px
-/// of the end for a drag to the end and goes on following, and gpui-fast's
-/// list layout resumes following within that pixel too. A following list is
-/// laid out at its end again every frame, so each packet starts from the
-/// end, and a slow trackpad scroll, whose packets are under a pixel, never
-/// leaves it. Twice that pixel clears it with room for rounding.
 const TAIL_ESCAPE: Pixels = px(2.);
 
-/// The room to scroll a list that fits its viewport reports to its bounce.
-///
-/// gpui-base's `ScrollBounce` stretches only an area that has somewhere to
-/// scroll, and has no setting for one that always bounces: with no room it
-/// neither takes the gesture nor keeps a stretch. This is room the bounce
-/// can see and a pan cannot feel: the list never moves by it, so all of
-/// every packet is left over and stretches the edge.
 const FITTING_ROOM: Pixels = px(0.005);
 
-/// A list following its tail, as the handle its [`page_viewport`] scrolls:
-/// the packets that rise from the end add up until they reach
-/// [`TAIL_ESCAPE`], then move the list by all of them, so a scroll up leaves
-/// the tail however slowly it comes. Remove it once a wheel packet that
-/// rises from the end of a gpui-fast list pauses its following.
-///
-/// A list that fits its viewport bounces at its edges as a longer one does,
-/// by [`FITTING_ROOM`]. Remove that once gpui-base's bounce can stretch an
-/// area with nowhere to scroll.
 #[derive(Clone)]
 pub(crate) struct FollowedList {
     list: ListState,
@@ -312,8 +265,6 @@ where
         self
     }
 
-    /// Scroll through `handle` instead of the area's own, for an owner that
-    /// moves the area itself (e.g. to keep a keyboard selection visible).
     pub(crate) fn track_scroll(mut self, handle: &ScrollHandle) -> Self {
         self.handle = Some(handle.clone());
         self
@@ -361,16 +312,12 @@ where
                 .clone()
         });
         let root_style = root_style_from(self.element.style());
-        // The wrapper takes the element's place in its parent's layout; the
-        // viewport fills it unless a maximum height of its own bounds it.
         let bounded = self.element.style().max_size.height.is_some();
         let viewport = self
             .element
             .id(self.id.clone())
             .track_scroll(&scroll_handle);
         let viewport = match self.axis {
-            // The mask moves the offset; the viewport only clips. GPUI's own
-            // horizontal container would map vertical input onto this axis.
             Axis::Horizontal => viewport.overflow_hidden().into_any_element(),
             Axis::Vertical => reveal::reveals(
                 (self.id.clone(), "reveals"),
@@ -452,10 +399,6 @@ fn edge_fades(handle: ScrollHandle, surface: Hsla, radius: Pixels) -> impl IntoE
     .inset_0()
 }
 
-/// Give `state`'s unmeasured rows `row_height` once the list has laid out, so
-/// wheel, bounce and scrollbar extents include rows not yet in view. Place it
-/// after the list: GPUI clears height hints on the first layout and on width
-/// changes.
 pub(crate) fn list_height_hint(state: &ListState, row_height: Pixels) -> impl IntoElement {
     let list = state.clone();
     canvas(
@@ -474,12 +417,7 @@ type RenderRows = Box<dyn Fn(Range<usize>, &mut Window, &mut App) -> Vec<AnyElem
 type RenderRow = Box<dyn FnMut(usize, &mut Window, &mut App) -> AnyElement>;
 
 enum Rows {
-    /// Every row is as tall as row `measure`, which also sets the width; rows
-    /// never wrap.
-    Uniform {
-        render: RenderRows,
-        measure: usize,
-    },
+    Uniform { render: RenderRows, measure: usize },
     Measured(RenderRow),
 }
 
@@ -611,11 +549,6 @@ impl VirtualList {
         }
     }
 
-    /// Rows known by `keys`, one per row, which stay the same for as long as
-    /// a row means the same thing: when they change (a filter, a re-sort),
-    /// the rows that stayed glide to their new places, new ones fold in and
-    /// the ones that went fold away, drawn by `leaving` from their keys, all
-    /// over `duration`. Measured rows only.
     pub(crate) fn keyed(
         mut self,
         keys: impl Into<Rc<[u64]>>,
@@ -644,20 +577,11 @@ impl VirtualList {
         self
     }
 
-    /// Lay every measured row out, once and again only when it changes,
-    /// rather than only the rows in view: the list's height and scroll
-    /// range are its rows' from the first frame, for a list laid out in a
-    /// layout that shares its height out by what each part holds (the
-    /// rail's cards) or that is as tall as what it holds (a sheet).
-    /// Measured rows only.
     pub(crate) fn measure_all(mut self) -> Self {
         self.measure_all = true;
         self
     }
 
-    /// A page-level list, which bounces at its edges as [`page_viewport`]
-    /// does rather than handing what it cannot use to a scroller around it.
-    /// Measured rows only.
     pub(crate) fn page(mut self) -> Self {
         self.page = true;
         self
@@ -736,10 +660,6 @@ impl RenderOnce for VirtualList {
                     .use_keyed_state((self.id.clone(), "glide"), cx, |_, _| ListScroll::default())
                     .read(cx)
                     .clone();
-                // A keyed list notes where its rows were before it takes the
-                // new ones, and lays every row out afresh, a live one every
-                // row a change moved: an index may hold another row now,
-                // whatever the count did.
                 let motion = self.keyed.take().map(|keyed| {
                     let duration = keyed.duration;
                     let live = keyed.live;
@@ -794,12 +714,6 @@ impl RenderOnce for VirtualList {
                     }
                 }
                 glide.step(&state, window, cx);
-                // GPUI sizes a list that shrinks to its rows by measuring them
-                // at their widest, so a wrapping row would be measured as one
-                // line. Rows keep the width the list last laid out at, and a
-                // new width lays the list out again. The list places its rows
-                // inside its padding, so a row is as wide as what the padding
-                // leaves.
                 let bounds = state.viewport_bounds();
                 let mut style = gpui::Style::default();
                 style.refine(&self.style);
@@ -845,11 +759,6 @@ impl RenderOnce for VirtualList {
                         .child(row)
                         .into_any_element()
                 };
-                // GPUI's `list` sizing itself to its rows lays out the rows
-                // in view on every layout, twice a frame, measured or not; a
-                // list that has measured them all takes their height
-                // instead, which `ListState` does not report but places its
-                // last row by.
                 let rows = self.measure_all.then(|| rows_height(&state));
                 width_probe = Some(width_probe_for(state.clone(), width, rows));
                 let rows = rows.flatten();
@@ -935,11 +844,6 @@ fn reveal_row(state: &ListState, index: usize) {
     }
 }
 
-/// Renders the list's view again once the list lays out at a width other than
-/// `width`, the one its rows were given, or, for a list that measures all its
-/// rows, once it has measured them to a height other than `rows`, the one it
-/// was given: the list measures a row that came in or settled only as it is
-/// laid out, after a layout around it has read the list's height.
 fn width_probe_for(state: ListState, width: Pixels, rows: Option<Option<Pixels>>) -> AnyElement {
     canvas(
         move |_, window, _| {
@@ -1016,7 +920,6 @@ mod tests {
     use super::*;
     use gpui::{Context, Render, TestAppContext, TouchPhase, VisualTestContext, point, px};
 
-    /// A page with a 100 px nested area `before` px down its content.
     struct Nested {
         page: ScrollHandle,
         area: ScrollHandle,
@@ -1080,8 +983,6 @@ mod tests {
         (view, cx)
     }
 
-    /// One packet of a pan or of its momentum, a display frame apart: GPUI
-    /// delivers every one at the point the finger first touched.
     fn packet(cx: &mut VisualTestContext, dy: f32, phase: TouchPhase) {
         cx.simulate_event(gpui::ScrollEvent {
             position: point(px(100.), px(150.)),
@@ -1095,7 +996,6 @@ mod tests {
         crate::test_frames::draw(cx);
     }
 
-    /// A flick: a pan, its release and the momentum after it.
     fn flick(cx: &mut VisualTestContext, dy: f32, steps: usize) {
         packet(cx, dy, TouchPhase::Started);
         for _ in 0..steps {
@@ -1112,14 +1012,8 @@ mod tests {
         view.read_with(cx, |view, _| (view.page.offset().y, view.area.offset().y))
     }
 
-    /// A gesture belongs to the area that first moved for it until its
-    /// momentum runs out: a nested area the page scrolls under the finger
-    /// does not take the rest, and a nested area at its end does not hand
-    /// the rest to the page.
     #[gpui::test]
     fn a_scroll_gesture_stays_with_the_area_that_first_moved_for_it(cx: &mut TestAppContext) {
-        // The flick begins on the page, above the area; the area reaches the
-        // finger after the first 100 px.
         let (view, cx) = nested(cx, 250.);
         flick(cx, -30., 10);
         let (page, area) = offsets(&view, cx);
@@ -1224,7 +1118,6 @@ mod tests {
             );
             touch(cx, TouchPhase::Moved, end);
             touch(cx, TouchPhase::Ended, end);
-            // The frame after the release brings the fling's first packet.
             cx.update(|window, cx| window.simulate_next_frame(cx));
 
             let button = cx.debug_bounds("tapped-button").unwrap().center();
@@ -1335,10 +1228,6 @@ mod tests {
         assert!(page < px(0.), "and the page moves under it: {page:?}");
     }
 
-    /// A pull past the page's top over an area at its own top stretches the
-    /// page; pushing back up in the same gesture is still the page's, so the
-    /// area does not take its release and the stretch lets go. Only where
-    /// gpui-base's bounce stretches a page at all.
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
     #[gpui::test]
     fn a_stretched_page_keeps_its_gesture_to_the_release(cx: &mut TestAppContext) {

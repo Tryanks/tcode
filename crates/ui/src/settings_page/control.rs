@@ -26,8 +26,6 @@ pub(super) struct ControlSection {
     activity_task: Option<gpui::Task<()>>,
     activity_requested: bool,
     activity_filter: ControlActivityFilter,
-    /// A page is the newest `limit` entries rather than the next ones, so a
-    /// write arriving between two pages cannot shift one into the other.
     activity_limit: u32,
     agent_search: std::collections::HashMap<String, (Entity<InputState>, Subscription)>,
 }
@@ -86,8 +84,6 @@ impl AgentChoice {
         }
     }
 
-    /// The items `grant` names one by one, in the order they were added; none where it
-    /// holds every model.
     fn added<'a>(&self, grant: &'a AgentGrant) -> &'a [String] {
         match &grant.models {
             _ if self.acp() => &grant.acp_agents,
@@ -540,8 +536,6 @@ impl SettingsPage {
             .into_any_element()
     }
 
-    /// The plus beside an account: the list of what it does not hold yet, which stays open
-    /// as its rows are taken one by one, until a click beside it or on the plus again.
     fn control_agent_add(
         &self,
         choice: &AgentChoice,
@@ -1123,9 +1117,6 @@ impl SettingsPage {
         let now_secs = self.store.read(cx).host_now_secs(cx);
         let mut groups = Vec::new();
         for (day, entries) in days {
-            // A refresh keeps the entries it found before where they were and
-            // folds new ones in. Two entries alike in every field are told
-            // apart by their order.
             let mut seen = std::collections::HashMap::<String, usize>::new();
             let entries: Vec<(SharedString, ControlActivityEntry)> = entries
                 .into_iter()
@@ -1176,8 +1167,6 @@ impl SettingsPage {
     }
 }
 
-/// "Queued a message · Delegate: migrate auth", by whom, and when; a row
-/// whose target is still here opens it.
 fn activity_row(
     key: &SharedString,
     entry: &ControlActivityEntry,

@@ -38,9 +38,6 @@ impl SessionsSidebar {
         self.compact_model_dirty = true;
     }
 
-    /// `row` is where the list shows the thread pinned from its menu, and
-    /// whether it shows there in Pinned yet: the host's change arrives after
-    /// the menu closes. A list that does not show it forgets it.
     pub(super) fn reveal_pinned_row(
         &mut self,
         list: &ListState,
@@ -73,8 +70,6 @@ impl SessionsSidebar {
         });
     }
 
-    /// The fold factor of each row a Settled shelf shows, and of its "Show
-    /// more" row after them. The selected row a shut shelf keeps stays put.
     pub(super) fn shelf_factors(
         &self,
         shelf: &Shelf,

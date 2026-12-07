@@ -46,18 +46,6 @@ fn system_locale() -> Option<String> {
         .or_else(sys_locale::get_locale)
 }
 
-/// The system families that draw Han characters in the forms the current
-/// language reads, tried before the platform's own fallback.
-///
-/// A platform's own fallback picks Han glyph forms by the *system* language
-/// (CoreText's cascade, DirectWrite's user locale, cosmic-text's locale), and
-/// would draw a Japanese UI's kanji in Chinese forms on a Chinese or English
-/// system; the UI language decides instead. English names nothing and leaves
-/// CJK text to the system language, the best guess at what the user writes,
-/// except on Android, whose fallback has no script preferences and would
-/// otherwise reach for arbitrary serif faces, and in a browser, whose fallback
-/// would take whichever of its two Han faces loaded first. gpui-base has no
-/// locale-aware font selection; this is it until it does.
 pub(crate) fn cjk_fallback_families() -> &'static [&'static str] {
     let locale = rust_i18n::locale();
     if &*locale == LANGUAGE_JAPANESE {
@@ -83,10 +71,6 @@ mod cjk_families {
     pub(super) const CHINESE: &[&str] = &["Microsoft YaHei UI"];
 }
 
-/// Text takes the first of these that is loaded: Noto Sans JP once
-/// [`fetch_locale_font`] has it and bundled Noto Sans SC otherwise. The system
-/// fonts here serve the browser, which draws what those two lack and reads
-/// this as a CSS font-family list.
 #[cfg(target_family = "wasm")]
 mod cjk_families {
     pub(super) const JAPANESE: &[&str] = &[
@@ -186,8 +170,6 @@ pub(crate) fn join_list<S: AsRef<str>>(items: impl IntoIterator<Item = S>) -> St
     list
 }
 
-/// Why the platform's camera scan or picker gave nothing back, as the current
-/// language says it; the platform's own words as they are.
 pub(crate) fn device_failure(failure: &tcode_client::host::DeviceFailure) -> String {
     use tcode_client::host::DeviceFailure;
     match failure {
@@ -223,11 +205,6 @@ pub fn translate_with_args(
     Cow::Owned(rust_i18n::replace_patterns(&translated, names, values))
 }
 
-/// Translate English text that reaches the UI as data (a provider option's
-/// description, a reason). `key`, or a numbered variant `key.1`, `key.2`, …
-/// when several sources share one key, is used only while en.yml holds exactly
-/// `english` there; otherwise `english` is shown as it is. Providers share
-/// descriptor ids and values, so the English text is what tells them apart.
 pub(crate) fn translate_english(key: &str, english: &str) -> Cow<'static, str> {
     let locale = rust_i18n::locale();
     std::iter::once(key.to_owned())
@@ -250,8 +227,6 @@ pub(crate) fn variant_key(key: &str, seed: u64) -> String {
     format!("{key}.{}", seed % count + 1)
 }
 
-/// A provider option's name in the current locale (the descriptor label, never
-/// its id or values), looked up by the English name under `harness_options`.
 pub(crate) fn translate_option_name(english: &str) -> String {
     let slug: String = english
         .chars()
@@ -266,8 +241,6 @@ pub(crate) fn translate_option_name(english: &str) -> String {
     translate_english(&format!("harness_options.{slug}"), english).into_owned()
 }
 
-/// A permission value's name and description in the current language: the
-/// parts a harness reported for it, else its own text.
 pub(crate) fn permission_option(
     id: &str,
     option: &agent::SelectOption,
@@ -378,8 +351,6 @@ mod tests {
         keys
     }
 
-    /// A language's font is fetched when that language is first shown, by any
-    /// frame after the switch, and never for another language or twice.
     #[gpui::test]
     fn a_language_font_is_fetched_once_when_its_language_shows(cx: &mut gpui::TestAppContext) {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();

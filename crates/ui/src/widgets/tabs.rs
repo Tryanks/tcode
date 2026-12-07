@@ -71,7 +71,6 @@ impl TabItem {
         self.selected = selected;
         self
     }
-    /// A muted count after the label, also read out with it.
     pub fn count(mut self, count: usize) -> Self {
         self.count = Some(count);
         self
@@ -131,8 +130,6 @@ impl TabBar {
         self.form = Form::Underline;
         self
     }
-    /// Whether the underline bar draws its separator. Disable when its toolbar
-    /// draws the same hairline so translucent borders are painted only once.
     pub fn hairline(mut self, hairline: bool) -> Self {
         self.hairline = hairline;
         self
@@ -149,7 +146,6 @@ impl TabBar {
         self.compact = compact;
         self
     }
-    /// Tabs show only their icons, each named by a tooltip with its label.
     pub fn icon_only(mut self, icon_only: bool) -> Self {
         self.icon_only = icon_only;
         self
@@ -186,7 +182,6 @@ struct Metrics {
     item: f32,
     pad: f32,
     bar: f32,
-    /// An icon-only tab's glyph; beside a label the icon takes the text size.
     icon: f32,
 }
 
@@ -306,9 +301,6 @@ impl Glide {
         })
     }
 
-    /// The mark, for the list holding the items, which must be positioned:
-    /// `place` puts it inside an item, given the item's bounds and the
-    /// list's, and `style` draws it.
     fn mark(
         &self,
         place: impl Fn(&SharedString, Bounds<Pixels>, Bounds<Pixels>) -> Bounds<Pixels> + 'static,
@@ -685,10 +677,6 @@ fn render_item(
     let trailing = trailing
         .filter(|_| !icon_only)
         .map(|build| build(window, cx));
-    // gpui-base's Tab takes no focus of its own; a `tab_index` tab stop's
-    // handle is GPUI's, leaving only `focus_visible`, which switches at once,
-    // to show the keyboard's focus. The tab tracks this handle instead, and
-    // the ring fades in and out over it (`motion::focus_ring`).
     let focus = crate::motion::focus_ring::handle(&id, window, cx);
     let theme = cx.theme();
     let accessible = match tally {
@@ -826,8 +814,6 @@ fn surface<E: Styled + InteractiveElement + ParentElement + FluentBuilder>(
         .flex_none()
         .text_body(compact, cx);
     match form {
-        // Only a rail may change weight with selection: its labels do not
-        // share a line.
         Form::Rail => material::selectable_row_under_mark(el, selected, compact, cx)
             .when(selected, |this| this.font_medium())
             .when(icon_only, |this| this.w(px(m.item)).px_0().justify_center())

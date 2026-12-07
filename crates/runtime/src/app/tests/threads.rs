@@ -243,9 +243,6 @@ fn title_regeneration_uses_stored_history_and_preserves_intervening_changes() {
             Some("Old title"),
         ),
     ];
-    // Every case is a thread of its own, stored before the host starts so
-    // none but the one whose latest message was just sent is resident when
-    // its title is asked for.
     let store = TestStore::new("tcode-regenerate-title");
     let mut settings = Settings::default();
     settings.title_generation = Some(tcode_core::settings::TitleGenerationSettings {
@@ -321,8 +318,6 @@ fn title_regeneration_uses_stored_history_and_preserves_intervening_changes() {
     let mut launches = 0;
     for ((outcome, raw_title, status, output_tokens, expected), id) in cases.into_iter().zip(ids) {
         if outcome == "cached" {
-            // The thread's latest message was taken the moment before, and
-            // its provider runs it.
             state.open(cx, &id);
             state.send(cx, &id, "Include link expiration");
             providers.started(cx, launches).start_turn(cx, "turn");
@@ -435,8 +430,6 @@ fn title_regeneration_uses_stored_history_and_preserves_intervening_changes() {
             .events
             .try_send(AgentEvent::SessionClosed { reason: None })
             .unwrap();
-        // Completion arrives after the scratch-cwd cleanup on the thread pool;
-        // wait on the pending flag rather than a fixed idle window.
         cx.run_until_seen(|view| !view.title_generating(&id));
         let shown = cx.seen().session(&id);
         assert_eq!(shown.map(|meta| meta.title.as_str()), expected, "{outcome}");
@@ -716,12 +709,6 @@ fn title_regeneration_context_keeps_the_original_goal_and_recent_messages() {
     );
 }
 
-/// A thread forks only while no turn of it runs, background work or not. The
-/// fork takes the source's log with its restore points ended, the provider's
-/// session to fork from at the next send, and none of the source's pull
-/// requests or its worktree, which it shares; a turn a stopped host left open
-/// in the source ends in the fork, since no process of the fork can finish
-/// it. A source with nothing logged forks from its provider's session alone.
 #[test]
 fn fork_thread_clones_timeline_and_provider_cursor() {
     let cx = &mut TestAppContext::default();
@@ -850,7 +837,6 @@ fn fork_thread_clones_timeline_and_provider_cursor() {
     assert_eq!(fork.model, empty_source.model);
     assert_eq!(fork.resume_cursor, empty_source.resume_cursor);
     assert!(cx.seen().timeline(&fork_id).turns.is_empty());
-    // Nothing local was copied: only the end of the parent's restore points.
     assert!(matches!(
         cx.seen().records(&fork_id),
         [record] if matches!(record.event, AgentEvent::CheckpointsCleared)
@@ -863,8 +849,6 @@ fn fork_thread_clones_timeline_and_provider_cursor() {
     );
 }
 
-/// What a host was told to keep is on disk, in order, once it stops: a
-/// thread's metadata and records, and a profile's secret.
 #[test]
 fn store_writer_flush_persists_ordered_events_metadata_and_secrets_for_reopening() {
     let cx = &mut TestAppContext::default();

@@ -1,15 +1,3 @@
-//! Antigravity's own record of a session: one SQLite database a conversation,
-//! `conversations/<session id>.db` under its state directory, whose `steps`
-//! table holds a row for each step of the trajectory, alongside its step log
-//! `brain/<session id>/.system_generated/logs/transcript.jsonl` (agy 1.5.14).
-//!
-//! Over ACP the agent ends a turn whose upstream request failed as it ends any
-//! other: the error is a chat message and the stop reason `end_turn`. Only
-//! this record says the turn closed on an error step. Likewise, autonomous
-//! replies after a prompt ends (from scheduled timers or subagents) arrive over
-//! `session/update` with no `session/prompt` response; the step log and record
-//! say when the final reply step completed and what tokens it used.
-
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
@@ -20,14 +8,8 @@ use turso::Value;
 
 use crate::{AgentEvent, ContextFreshness, TokenUsage, TurnStatus};
 
-/// The type of the step a turn ends on when its upstream request failed: the
-/// last step of every such turn in the records agy 1.5.14 wrote for prompts
-/// its API refused.
 const ERROR_STEP: i64 = 17;
 
-/// Step statuses observed in agy 1.5.25 `conversations/<id>.db`:
-/// `3` = DONE, `6` = RUNNING (background task), `7` = ERROR,
-/// `8` = GENERATING (in-flight planner response), `9` = CANCELED.
 const STEP_STATUS_RUNNING: i64 = 6;
 const STEP_STATUS_GENERATING: i64 = 8;
 
@@ -37,8 +19,6 @@ pub(super) struct LastStep {
     pub(super) error: bool,
 }
 
-/// Snapshot of a session's SQLite step table: its latest step plus any
-/// still-active (`RUNNING` or `GENERATING`) steps.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct RecordState {
     pub(super) last: Option<LastStep>,
@@ -91,8 +71,6 @@ pub(super) fn transcript_path(state_dir: &Path, session_id: &str) -> PathBuf {
         .join("transcript.jsonl")
 }
 
-/// Read the latest step and any active (`RUNNING` / `GENERATING`) steps from
-/// `record`; `None` when the file is absent or cannot be read.
 pub(super) fn record_state(record: &Path) -> Option<RecordState> {
     match read_record_state(record) {
         Ok(state) => state,
@@ -106,20 +84,10 @@ pub(super) fn record_state(record: &Path) -> Option<RecordState> {
     }
 }
 
-/// The last step in the record at `record`; `None` where it holds none yet
-/// or cannot be read. The agent has the file open while the session lives, as
-/// SQLite shares it; it is opened read-only, which takes no lock on it and
-/// reads the steps still in its write-ahead log.
 pub(super) fn last_step(record: &Path) -> Option<LastStep> {
     record_state(record)?.last
 }
 
-/// Whether the autonomous (proactive) work that began after `after_step` has
-/// reached a terminal step: either an `ERROR_STEP` in the session database or
-/// a completed `PLANNER_RESPONSE` with no `tool_calls` in `transcript.jsonl`,
-/// provided no step is currently `RUNNING` or `GENERATING` in the database.
-/// When `after_step` is unknown (`None`), token summation across earlier steps
-/// is skipped and only `context` is returned.
 pub(super) fn proactive_turn_end(
     record: &Path,
     transcript: &Path,
@@ -219,11 +187,8 @@ fn read_record_state(record: &Path) -> Result<Option<RecordState>, String> {
     if !record.exists() {
         return Ok(None);
     }
-    // Turso's API is async and drives its own I/O.
     smol::future::block_on(async {
         let failed = |err: turso::Error| err.to_string();
-        // Turso locks a file it may write for itself alone, and the agent
-        // holds SQLite's shared lock on this one.
         let database = turso::Builder::new_local(&record.to_string_lossy())
             .read_only(true)
             .build()
@@ -273,10 +238,6 @@ fn read_record_state(record: &Path) -> Result<Option<RecordState>, String> {
     })
 }
 
-/// Strip Antigravity's per-step thought-level suffix (`-minimal`, `-low`,
-/// `-medium`, `-high`, `-max`) from a `transcript.jsonl` model id so
-/// `gemini-4-neon-high` compares equal to the catalog id `gemini-4-neon` and
-/// thought-level changes do not emit false model switches.
 pub(super) fn normalize_served_model(raw: &str) -> String {
     let trimmed = raw.trim();
     for suffix in ["-minimal", "-low", "-medium", "-high", "-max"] {
@@ -297,11 +258,6 @@ struct ModelStepLine {
     model: Option<String>,
 }
 
-/// Incremental reader for a session's `transcript.jsonl` that reports
-/// [`AgentEvent::ServedModel`] whenever Antigravity switches the model serving
-/// `PLANNER_RESPONSE` steps (e.g. Orchestrator handing off between its
-/// planning model and execution model, where `agy acp` emits no wire model
-/// change update).
 pub(super) struct ParentModelTailer {
     path: PathBuf,
     offset: u64,
@@ -388,10 +344,6 @@ impl ParentModelTailer {
 mod tests {
     use super::*;
 
-    /// A record with the `steps` table of agy 1.5.14's conversation
-    /// databases (`idx` and `step_type` of its eleven columns), holding one
-    /// step of each of `kinds` in order. The step types are invented but for
-    /// the error step's.
     fn record(kinds: &[i64]) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("tcode-agy-record-test-{}", uuid::Uuid::new_v4()));
@@ -424,9 +376,6 @@ mod tests {
         path
     }
 
-    /// The record's last step is what a turn closed on: an error step where
-    /// its upstream request failed, and any other where the model answered.
-    /// A record with no step, or none at all, says nothing.
     #[test]
     fn the_last_step_says_whether_the_turn_closed_on_an_error() {
         let failed = record(&[14, ERROR_STEP]);
@@ -453,10 +402,6 @@ mod tests {
         }
     }
 
-    /// Synthetic fixture shaped from `agy` 1.5.14 (`conversations/<sid>.db`
-    /// and `brain/<sid>/.system_generated/logs/transcript.jsonl`): a `PLANNER_RESPONSE`
-    /// with `tool_calls` does not end a proactive turn, a terminal response sums
-    /// only steps after `after_step` when known, and `ERROR_STEP` fails it.
     #[test]
     fn proactive_turn_ends_only_on_terminal_planner_step_or_error() {
         let db = record(&[14, 15, 101, 15]);
@@ -480,8 +425,6 @@ mod tests {
         .unwrap();
         assert_eq!(proactive_turn_end(&db, &transcript, Some(1), context), None);
 
-        // After the tool step completes and a final planner step answers
-        // without tool calls, proactive_turn_end sums all steps after `seen`.
         let db_done = record(&[14, 15, 101, 15, 132, 15]);
         std::fs::write(
             &transcript,
@@ -515,8 +458,6 @@ mod tests {
         assert_eq!(end.step_index, 3);
         assert_eq!(end.status, TurnStatus::Failed);
 
-        // While SQLite reports an in-flight `GENERATING` step (status 8), the
-        // proactive turn is still running even if earlier steps ended.
         let dir_gen =
             std::env::temp_dir().join(format!("tcode-agy-record-gen-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir_gen).unwrap();

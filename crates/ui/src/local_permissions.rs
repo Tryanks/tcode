@@ -1,12 +1,3 @@
-//! The macOS TCC permission group in Settings → Computer Use.
-//!
-//! This is the one genuinely native part of that page: reading Accessibility and
-//! Screen Recording grants, asking for them, and relaunching afterwards. It is
-//! compiled only on macOS with `local-permissions`, and instantiated only for a
-//! *local* attachment — a client can grant permissions on its own machine and
-//! nowhere else. Everything else on the page (the Computer Use switches) is
-//! host configuration and stays editable over a remote link.
-
 use computer_use_mcp::permissions::{
     self, PermissionGrantAction, PermissionGrantFlow, PermissionKind, PermissionStatus,
     open_settings_pane, relaunch_app, request,
@@ -26,7 +17,6 @@ use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
@@ -39,12 +29,8 @@ const KINDS: [PermissionKind; 2] = [
 pub(crate) struct LocalPermissions {
     store: Entity<WorkspaceStore>,
     status: PermissionStatus,
-    /// A fresh Screen Recording grant only takes effect after tcode relaunches;
-    /// this drives the restart banner.
     restart_hint: bool,
     marker_pending: bool,
-    /// Separates the initial native TCC request from the explicit fallback that
-    /// opens System Settings when macOS will no longer show its prompt.
     grant_flow: PermissionGrantFlow,
     _activation: Subscription,
 }
@@ -55,9 +41,6 @@ impl LocalPermissions {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // Returning to tcode is how a grant made in System Settings becomes
-        // visible, so window activation is the recheck trigger. It is also the
-        // moment a grant the user declined must clear its continuity marker.
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.recheck(true, cx);
@@ -73,9 +56,6 @@ impl LocalPermissions {
         }
     }
 
-    /// Fire the native prompt first. If the permission remains missing, the next
-    /// explicit click opens System Settings as a fallback; doing both at once
-    /// races macOS's own consent dialog and duplicates its Open Settings action.
     fn grant(&mut self, kind: PermissionKind, cx: &mut Context<Self>) {
         match self.grant_flow.advance(kind) {
             PermissionGrantAction::Request => {
@@ -88,9 +68,6 @@ impl LocalPermissions {
                     self.marker_pending = true;
                 }
                 let _ = request(kind);
-                // Both native request APIs may return before the user has
-                // completed the system UI, so this immediate snapshot must not
-                // clear the temporary Screen Recording marker.
                 self.recheck(false, cx);
             }
             PermissionGrantAction::OpenSettings => {

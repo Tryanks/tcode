@@ -37,7 +37,6 @@ pub struct ControlActivityPage {
     pub actions: Vec<String>,
 }
 
-/// Read-only or result-bearing host operation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum Query {
@@ -46,7 +45,6 @@ pub enum Query {
     },
     ComputerUsePermissions,
     Ping,
-    /// Records strictly before the absolute event cursor, oldest first.
     SessionHistoryPage {
         session_id: String,
         before: u64,
@@ -101,16 +99,11 @@ pub enum Query {
     RemoveUserFile {
         path: PathBuf,
     },
-    /// Reserve a host file for a file only the client can read, in the
-    /// scratch directory quick threads work in. The answer is the path the
-    /// message carries.
     BeginUpload {
         session_id: String,
         name: String,
         size: u64,
     },
-    /// The next bytes of a reserved upload; `offset` must equal what has
-    /// arrived so far.
     WriteUpload {
         session_id: String,
         path: PathBuf,
@@ -126,29 +119,18 @@ pub enum Query {
         session_id: String,
         format: crate::ThreadExportFormat,
     },
-    /// Full-text search over the host's own stored session logs. The host owns
-    /// the index, the cache and the session order; clients supply no paths.
     SearchSessionContent {
         query: String,
         limit: u32,
     },
-    /// The whole output of a tool call or command whose history record carried
-    /// only [`OUTPUT_PREVIEW_BYTES`] of it.
     ReadItemOutput {
         session_id: String,
         item_id: String,
     },
-    /// The turn of the entry a `tcode_control` anchor names: the last one the
-    /// log first recorded at or before `position`, counted among every turn
-    /// the whole log folds to. Only the host knows the row of each record, as
-    /// windows merge them.
     ThreadAnchorTurn {
         session_id: String,
         position: u64,
     },
-    /// The turns of the whole thread the user spoke in, each indexed among
-    /// every turn the whole log folds to: a client holds a window of the
-    /// log, and only the host can say what was said above it.
     ThreadTurnMarks {
         session_id: String,
     },
@@ -167,8 +149,6 @@ pub enum Query {
         height: u32,
     },
     ArchivedSessions,
-    /// The settled threads a client lists, most recently settled first: at
-    /// most `limit` of `scope`'s after `before`.
     SettledSessions {
         scope: crate::SettledScope,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -200,8 +180,6 @@ pub enum Query {
         project_id: String,
         machine: String,
     },
-    /// The machine of the group a thread that was here moved to, with its
-    /// project; `None` for a thread that never moved away.
     MovedThread {
         thread_id: String,
     },
@@ -209,19 +187,8 @@ pub enum Query {
 
 pub const MAX_STORED_OUTPUT_COLS: u16 = 400;
 
-/// Rows of a command's output its frame holds: the last ones, as the host's
-/// emulator screen of this height shows them, trailing blank rows trimmed.
-/// They are rows of the screen, not lines of the output: a line wraps at the
-/// width subscribed to, so a frame is at most this many rows of that many
-/// cells however long a line is. What came before them the frame counts in
-/// `lines_evicted`. It is more than any client's window shows at once, so
-/// each takes the rows it shows from the end of the one frame they all get.
 pub const STORED_OUTPUT_ROWS: u16 = 32;
 
-/// Largest export the host will put on one response frame. The transport writes
-/// a single WebSocket text frame per NDJSON line and peers read with
-/// tungstenite's 16 MiB frame cap, so the base64 payload (4/3 of the raw bytes)
-/// plus its envelope must stay well inside that.
 pub const MAX_THREAD_EXPORT_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -260,7 +227,6 @@ pub enum QueryResponse {
     },
     SessionContentHits(SessionContentHits),
     ItemOutput(String),
-    /// `None` when no entry was recorded at or before the position.
     ThreadAnchorTurn(Option<usize>),
     ThreadTurnMarks(Vec<tcode_core::turn_marks::TurnMark>),
     ArchivedSessions(crate::ArchivedSessions),
@@ -271,9 +237,6 @@ pub enum QueryResponse {
     NativeMcpServers(Vec<agent::NativeMcpServer>),
     PullRequest {
         response: Box<crate::PullRequestReadResponse>,
-        /// Seconds from this answer until the host answers this read afresh:
-        /// a client counts them from when it got the answer, never against
-        /// its own clock's idea of the host's.
         fresh_for: u64,
     },
     Machine(crate::MachineResponse),
@@ -285,7 +248,6 @@ pub enum QueryResponse {
 pub struct SessionContentHits {
     pub hits: Vec<SessionSearchHit>,
     pub truncated: bool,
-    /// A session that could not be searched, and why, one per entry.
     pub unreadable: Vec<String>,
 }
 
@@ -340,7 +302,6 @@ pub struct IconImageEntry {
 pub struct WorkspaceListing {
     pub entries: Vec<PathEntry>,
     pub truncated: bool,
-    /// A folder the listing could not read, and why, one per entry.
     pub unreadable: Vec<String>,
 }
 
@@ -372,7 +333,6 @@ impl PathEntry {
 pub enum SourceTool {
     ClaudeCode,
     ClaudeDesktop,
-    /// An application built on the Claude Agent SDK.
     ClaudeAgentSdk,
     T3Code,
     CodexCli,
@@ -406,7 +366,6 @@ pub struct ExternalThread {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExternalHistory {
     pub dirs: Vec<RecentDir>,
-    /// A path the scan could not read, and why, one per entry.
     pub unreadable: Vec<String>,
 }
 
@@ -417,7 +376,6 @@ pub struct RecentDir {
     pub threads: Vec<ExternalThread>,
 }
 
-/// Fresh history and backwards pages are bounded independently of live cursors.
 pub const SESSION_HISTORY_RECORDS: usize = 200;
 pub const SESSION_WINDOW_BYTES: usize = 512 * 1024;
 pub const OUTPUT_PREVIEW_BYTES: usize = 4 * 1024;
@@ -439,9 +397,6 @@ pub enum GroupAction {
     Create {
         name: String,
     },
-    /// Join the group of another member with that machine's invitation,
-    /// bringing every full-access device. `address` is one the user typed
-    /// for that machine after an attempt found no path.
     Join {
         link: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -474,8 +429,6 @@ pub struct GroupInfo {
     pub id: String,
     pub name: String,
     pub machines: Vec<GroupMachineInfo>,
-    /// Group members this machine has not admitted because new devices were
-    /// refused when they arrived.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub declined: Vec<HostedDevice>,
     pub accept_threads: bool,
@@ -556,8 +509,6 @@ pub struct SpaceInfo {
     pub link_dead: bool,
     pub members: Vec<HostedDevice>,
     pub policy: SpacePolicy,
-    /// The machine's own screens list the space's projects' threads only by
-    /// project, not in the threads view.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden_from_threads: bool,
 }
@@ -574,8 +525,6 @@ pub struct SpacePolicy {
 }
 
 impl SpacePolicy {
-    /// What a space allowed before spaces had a policy, which a space stored
-    /// without one keeps.
     pub fn unrestricted() -> Self {
         Self {
             agents: AgentScope::Every,
@@ -588,8 +537,6 @@ impl SpacePolicy {
         }
     }
 
-    /// A new space: no agent until the owner allows one, no unrestricted
-    /// approvals, and nothing beyond its threads.
     pub fn new_space() -> Self {
         Self {
             agents: AgentScope::Only(Vec::new()),
@@ -606,9 +553,6 @@ impl SpacePolicy {
         self.agents.agent(profile_id)
     }
 
-    /// Whether `provider` can run under this policy at all: it has a
-    /// permission mode the policy allows. pi and ACP agents have none Tcode
-    /// can tell apart from running everything.
     pub fn allows_provider(&self, provider: agent::ProviderKind) -> bool {
         self.allows_class(agent::ApprovalClass::Unrestricted)
             || match agent::permission_control(provider) {
@@ -623,7 +567,6 @@ impl SpacePolicy {
             }
     }
 
-    /// Whether a turn may run under a permission value of `class`.
     pub fn allows_class(&self, class: agent::ApprovalClass) -> bool {
         match self.approval {
             SpaceApproval::Any => true,
@@ -636,12 +579,8 @@ impl SpacePolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpaceApproval {
-    /// Any permission value; members answer approvals themselves.
     Any,
     NoUnrestricted,
-    /// Only values under which the harness settles approvals itself. What it
-    /// still asks during a member's turn is declined at once, and members
-    /// answer no approval but leaving plan mode.
     ReviewedOnly,
 }
 
@@ -660,20 +599,13 @@ pub struct HostingState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_space_id: Option<String>,
     pub enabled: bool,
-    /// Seconds until `invite` expires; `0` without one.
     pub expires_in_secs: u64,
     pub host_id: String,
     pub host_name: String,
-    /// The `tcode://pair?…` link for the active invitation, with where the
-    /// machine is reachable right now. The link is the secret — there is no
-    /// separate code. A client shows it as a QR or copies it; it never takes
-    /// it apart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invite: Option<String>,
     pub devices: Vec<HostedDevice>,
     pub spaces: Vec<SpaceInfo>,
-    /// How each Traverse source this machine publishes to is doing, in
-    /// configured order; empty with none.
     pub traverse: Vec<TraverseSourceStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<GroupInfo>,
@@ -683,9 +615,7 @@ pub struct HostingState {
 pub struct TraverseSourceStatus {
     pub source: String,
     pub manifest: TraverseManifestStatus,
-    /// The relays the manifest in effect lists, in its order.
     pub relays: Vec<TraverseRelayStatus>,
-    /// The pkarr URLs the manifest in effect lists, in its order.
     pub lookups: Vec<TraverseLookupStatus>,
 }
 
@@ -694,7 +624,6 @@ pub struct TraverseManifestStatus {
     pub state: TraverseManifestState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fetched_unix: Option<u64>,
-    /// Why the last fetch failed, until one succeeds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -705,7 +634,6 @@ pub enum TraverseManifestState {
     Live,
     Cached,
     Bundled,
-    /// No manifest: a self-hosted instance that has never answered.
     Failed,
 }
 
@@ -714,13 +642,10 @@ pub struct TraverseRelayStatus {
     pub url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<String>,
-    /// The lowest round trip the machine's latest network report measured;
-    /// absent until one has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latency_ms: Option<u32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub home: bool,
-    /// Why the connection to this home relay last failed, while it is down.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -731,7 +656,6 @@ pub struct TraverseLookupStatus {
     pub state: TraverseLookupState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked_unix: Option<u64>,
-    /// Why the last check failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -750,7 +674,6 @@ pub struct HostedDevice {
     pub id: String,
     pub name: String,
     pub created_unix: u64,
-    /// Operating system name and version the device last reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

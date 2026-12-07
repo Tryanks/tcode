@@ -55,10 +55,6 @@ fn header_controls_activate_after_pointer_jitter_without_dragging(cx: &mut TestA
     }
 }
 
-/// The compact palette opens from the threads page and a thread as a
-/// sheet on the window's bottom edge; the page beneath and what the sheet
-/// holds keep clear of the status bar and the keyboard; Back dismisses
-/// the keyboard before the sheet.
 #[gpui::test]
 fn the_compact_palette_opens_from_threads_and_thread_and_back_takes_the_keyboard_first(
     cx: &mut TestAppContext,
@@ -218,8 +214,6 @@ fn compact_touch_drag_away_from_edge_preserves_page(cx: &mut TestAppContext) {
         shell.window_state.read(cx).history().to_vec()
     });
     for (id, start_x, middle_x) in [(1, 60., 240.), (2, 60., 10.)] {
-        // Catch an edge pan's fling with the next off-edge contact. GPUI
-        // starts that contact directly as a pan, without a TouchDrag offer.
         touch_drag(
             cx,
             10 + id,
@@ -246,9 +240,6 @@ fn compact_touch_drag_away_from_edge_preserves_page(cx: &mut TestAppContext) {
     }
 }
 
-/// A desktop window, even a narrow one, gives the model picker's search
-/// the keyboard as it opens; on a phone too the picker owns focus, so
-/// Escape closes it.
 #[gpui::test]
 fn the_model_pickers_search_has_the_keyboard_on_a_desktop(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -529,9 +520,6 @@ fn a_narrow_desktop_window_keeps_the_wide_workspace(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("compact-threads-page").is_none());
 }
 
-/// Rotating a tablet across the breakpoint is a layout decision and
-/// nothing else: it must not touch the attachment, the selected thread,
-/// the draft or the split.
 #[gpui::test]
 fn a_tablet_turning_compact_keeps_its_thread_draft_link_and_split_width(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -651,9 +639,6 @@ fn a_tablet_turning_compact_keeps_its_thread_draft_link_and_split_width(cx: &mut
     });
 }
 
-/// The one Back chain: overlays first, then one step of the window's
-/// history, and `false` only at the root — where the platform closes the
-/// app. Leaving a page never touches the attachment.
 #[cfg(preview_backend)]
 #[gpui::test]
 fn compact_preview_release_and_navigation(cx: &mut TestAppContext) {
@@ -695,7 +680,6 @@ fn compact_preview_release_and_navigation(cx: &mut TestAppContext) {
     );
     state.update(cx, |state, cx| state.go(Destination::Panel, cx));
     draw(cx);
-    // Dispatch the same action as the compact overflow menu.
     cx.update(|window, cx| {
         let preview = page_pane.update(cx, |pane, cx| pane.drawer_preview(window, cx));
         preview.update(cx, |preview, cx| {
@@ -759,8 +743,6 @@ fn back_unwinds_overlays_then_the_history_and_stops_at_the_root(cx: &mut TestApp
         );
     });
 
-    // Thread → Threads, the root. Neither leaving the thread nor a visit
-    // to Machines leaves the host: only an explicit Disconnect does.
     assert!(back(cx));
     shell.read_with(cx, |shell, cx| {
         assert_eq!(shell.destination(cx), Destination::Threads);

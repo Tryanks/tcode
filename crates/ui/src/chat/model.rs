@@ -11,10 +11,6 @@ use tcode_core::session::{EntryContent, SteeringStatus, TimelineEntry, TurnMeta,
 use super::components::notices::MessageTag;
 use super::timeline::rows::TimelineRow;
 
-/// The row, its turn, the entries it renders (a Work Log header's whole run),
-/// the turn's entries for the trailer (empty unless the row is the turn's
-/// last), how far the gap above the trailer is open, and the pinned message
-/// ids.
 pub(crate) type RowRenderArgs<'a> = (
     &'a TimelineRow,
     &'a TurnMeta,
@@ -32,7 +28,6 @@ pub(crate) enum Segment<'a> {
     Relay(&'a TimelineEntry),
     ModelChange(&'a TimelineEntry),
     ContextCompacted(&'a TimelineEntry),
-    /// A context-window change no user message stands before to carry it.
     ContextWindowChanged(&'a TimelineEntry),
     SettingsKept(&'a TimelineEntry),
     SessionMoved(&'a TimelineEntry),
@@ -56,9 +51,6 @@ pub(crate) enum Segment<'a> {
 #[derive(Debug)]
 pub(crate) struct SegmentedEntries<'a> {
     pub(crate) flow: Vec<Segment<'a>>,
-    /// The entry indices each segment of `flow` spans, in `entries` order.
-    /// A run's range covers the pending steers it skipped over, so a row that
-    /// re-segments its own range folds to the same segment.
     pub(crate) ranges: Vec<Range<usize>>,
     pub(crate) pending_steers: Vec<&'a TimelineEntry>,
 }
@@ -75,14 +67,7 @@ pub(crate) fn displayed_error_text<'a>(content: &'a EntryContent, harness: &str)
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LimitResumeAction {
-    Scheduled {
-        queued_id: u64,
-    },
-    /// The error still ends the thread and nothing is queued after it: offer
-    /// to resume at the reset. The host holds it until then by its own clock,
-    /// and sends it at once when the reset has passed. A queued message (the
-    /// resume itself while the provider starts, or the user's own) means
-    /// something already follows the error.
+    Scheduled { queued_id: u64 },
     Schedule,
     None,
 }
@@ -145,8 +130,6 @@ pub(crate) fn latest_message_ids(
     (last_user_id, last_assistant_id)
 }
 
-/// Coalesce only adjacent activity entries, leaving messages and errors at
-/// their exact positions in the timeline.
 pub(crate) fn segment_entries<'a>(
     entries: &'a [Arc<TimelineEntry>],
     turn_running: bool,
@@ -270,8 +253,6 @@ pub(crate) fn segment_entries<'a>(
             EntryContent::ContextCompacted(_) => {
                 single(&mut segments, &mut ranges, Segment::ContextCompacted(entry));
             }
-            // A note on the settings of the message just before it belongs
-            // to that message's range.
             EntryContent::ContextWindowChanged { .. } | EntryContent::SettingsKept
                 if matches!(segments.last(), Some(Segment::User(_)))
                     && ranges.last().is_some_and(|range| range.end == index) =>
@@ -294,8 +275,6 @@ pub(crate) fn segment_entries<'a>(
             EntryContent::ThreadMoved { .. } => {
                 single(&mut segments, &mut ranges, Segment::ThreadMoved(entry));
             }
-            // The checkout row under the composer shows the worktree a
-            // thread works in; only what went wrong stands in the flow.
             EntryContent::Worktree {
                 request: agent::WorktreeRequest::Create { .. },
                 answer: agent::WorktreeAnswer::Ready { .. },
@@ -317,8 +296,6 @@ pub(crate) fn segment_entries<'a>(
             EntryContent::ControlAction(action)
                 if action.action == tcode_core::control::action::START_THREAD
                     && action.detail.is_some() => {}
-            // What only changed the thread's own standing is the control
-            // activity record's to tell, not the conversation's.
             EntryContent::ControlAction(action)
                 if crate::control::changes_only_the_thread(&action.action) => {}
             EntryContent::ControlAction(action)
@@ -340,8 +317,6 @@ pub(crate) fn segment_entries<'a>(
             EntryContent::Rewound(_) => {
                 single(&mut segments, &mut ranges, Segment::Rewind(entry));
             }
-            // Told in the action row of the message it was for, until the
-            // next message is sent.
             EntryContent::RewindFailed { .. } => {}
             EntryContent::Item(ItemContent::AssistantMessage { .. }) => {
                 single(&mut segments, &mut ranges, Segment::Assistant(entry));
@@ -412,7 +387,6 @@ fn continues_control_run(
         })
 }
 
-/// The notes on its settings a user message's range carries after it.
 pub(crate) fn message_tags(range: &[Arc<TimelineEntry>]) -> Vec<MessageTag> {
     range
         .iter()
@@ -444,12 +418,6 @@ pub(crate) fn standing_rewind_failure<'a>(
     None
 }
 
-/// Which segment, if any, is the turn's *live* work log — the one that opens on
-/// its own while the turn is running.
-///
-/// A running turn whose last segment is prose has none: liveness is carried by
-/// the turn-level working indicator standing bare after every segment, so every
-/// run is already settled. Nothing is appended to host the indicator.
 pub(crate) fn live_activity_segment(segments: &[Segment<'_>], turn_running: bool) -> Option<usize> {
     let last = segments
         .iter()
@@ -479,9 +447,6 @@ pub(crate) fn entry_in_progress(entry: &TimelineEntry) -> bool {
         )
 }
 
-/// Still-running activities of a running turn that are currently folded out of
-/// the live tail window (either in an earlier activity run before prose, or
-/// pushed into the folded prefix of the live run), newest first.
 pub(crate) fn hidden_running_activities(
     entries: &[Arc<TimelineEntry>],
     turn_running: bool,
@@ -594,9 +559,6 @@ pub(crate) fn work_log_capsule_label(counts: &WorkLogCounts, activity_count: usi
     clauses.join(" · ")
 }
 
-/// How long a run of activities took: from the first start seen to the
-/// last end seen. `None` when its times do not span any: one activity whose
-/// end was never seen took a time nobody knows.
 pub(crate) fn activity_run_duration_ms(activities: &[&TimelineEntry]) -> Option<u64> {
     let start = activities.iter().filter_map(|entry| entry.ts).min()?;
     let end = activities
@@ -606,9 +568,6 @@ pub(crate) fn activity_run_duration_ms(activities: &[&TimelineEntry]) -> Option<
     (end > start).then(|| end - start)
 }
 
-// A failed command inside a run is normal agent probing (grep exit 1, a
-// retried build); it never fails the run. Only the turn's own terminal
-// status colors the snapshot, and only on the segment that carries it.
 pub(crate) fn work_log_outcome(turn: &TurnMeta, is_last: bool) -> TurnStatus {
     if is_last {
         turn.status.unwrap_or(TurnStatus::Completed)
@@ -617,10 +576,6 @@ pub(crate) fn work_log_outcome(turn: &TurnMeta, is_last: bool) -> TurnStatus {
     }
 }
 
-/// `text` collapsed to a single spaced line: every whitespace run (newlines
-/// included) becomes one space, so a multi-line command shows its full content
-/// in a one-line preview instead of just its first line. Clipped to more
-/// characters than any row can render; the row fades out what does not fit.
 pub(crate) fn one_line(text: &str) -> String {
     const MAX_CHARS: usize = 600;
     text.split_whitespace()
@@ -661,9 +616,6 @@ pub(crate) fn one_line_with_break_markers(text: &str) -> (String, Vec<Range<usiz
 
 const MINUTE: u64 = 60;
 
-/// A span of time: tenths of a second under a minute, then minutes and
-/// seconds, hours, minutes and seconds, and past a day, days, hours and
-/// minutes, so a long span never grows an unreadable count of a small unit.
 pub(crate) fn format_elapsed(elapsed_ms: u64) -> String {
     const HOUR: u64 = 60 * MINUTE;
     const DAY: u64 = 24 * HOUR;
@@ -859,19 +811,11 @@ impl ChangeTotals {
     }
 }
 
-/// The `+N` / `-N` a file's row or chip should display, if any.
-///
-/// A diff that carries no added or removed lines — absent, empty,
-/// whitespace-only, or nothing but `+++`/`---` headers — has nothing truthful
-/// to show: "+0 -0" reads as "this edit changed nothing".
 pub(crate) fn live_edit_counts(diff: Option<&str>) -> Option<(u32, u32)> {
     let (added, deleted) = diff_stats(diff?);
     (added != 0 || deleted != 0).then_some((added, deleted))
 }
 
-/// Expand a file-change snapshot into one live row per file, so a single
-/// multi-file entry names every file instead of collapsing to an "N files"
-/// label. Paths use the same workspace-relative display as CHANGED FILES.
 pub(crate) fn live_edit_rows(changes: &[FileChange], cwd: &Path) -> Vec<LiveEditRow> {
     changes
         .iter()
@@ -893,7 +837,6 @@ pub(crate) fn partition_activity_run<'a, 'b>(
     if !live {
         return activities.split_at(activities.len());
     }
-    // The window counts windows, so a computer run is never split.
     let windows = super::tools::run::windows(activities);
     let first_visible = windows.len().saturating_sub(LIVE_ACTIVITY_WINDOW);
     activities.split_at(windows.get(first_visible).map_or(0, |window| window.start))
@@ -909,13 +852,6 @@ pub(crate) fn format_local_time(unix_ms: u64) -> String {
         .unwrap_or_default()
 }
 
-/// Pre-measure this many full-window heights on each side of the chat viewport.
-///
-/// GPUI's list performs the expensive first layout for items in this band, so a
-/// generous buffer keeps ordinary trackpad/wheel scrolling from discovering and
-/// laying out a turn on the same frame in which it becomes visible. The chat
-/// viewport is shorter than the full window, making this a conservative lower
-/// bound in practice while the list itself remains bounded for huge histories.
 const TIMELINE_OVERDRAW_VIEWPORTS: f32 = 4.;
 const TIMELINE_MIN_OVERDRAW: f32 = 3072.;
 
@@ -927,7 +863,6 @@ pub(crate) fn timeline_overdraw(viewport_height: f32) -> f32 {
 pub(crate) enum MdSync {
     Noop,
     Push(String),
-    /// The text changed in a way an append cannot express.
     Reset,
 }
 
@@ -955,8 +890,6 @@ pub(crate) fn plain_text_as_markdown(text: &str) -> String {
             }
 
             if newline_count == 1 && !line_is_empty && chars.peek().is_some() {
-                // Encode a single newline as an explicit break so Markdown
-                // cannot fold it into a space in display or selection.
                 markdown.push_str("<br>");
             } else {
                 markdown.extend(std::iter::repeat_n('\n', newline_count));
@@ -1000,7 +933,6 @@ pub(crate) fn user_notice(content: &EntryContent) -> Option<HostNotice> {
     host_notice(text)
 }
 
-/// The expansion key of each disclosure row a notice renders as, in order.
 pub(crate) fn notice_keys(notice: &HostNotice, entry_id: &str) -> Vec<String> {
     match notice {
         HostNotice::Orchestrate(callbacks) => (0..callbacks.len())
@@ -1112,13 +1044,6 @@ pub(in crate::chat) mod tests {
         )
     }
 
-    /// A subagent, and a thread a call started, stand as cards between the
-    /// runs; a call that started nothing stays in its run. The starting
-    /// thread's record of the start, which names the started thread, is
-    /// left out for the card that tells it; the started thread's own record
-    /// stays, as do the records of what changes its runs, one actor's in a
-    /// row on one line. A record of what only changed how the thread stands,
-    /// as a rename, is left out, and does not part the line around it.
     #[test]
     fn started_agents_and_threads_stand_as_cards_told_once() {
         let start = |id: &str, status, output: Option<&str>| {
@@ -1333,8 +1258,6 @@ pub(in crate::chat) mod tests {
             [Segment::ActivityRun(activities), Segment::ContextWindowChanged(entry)]
                 if activities.len() == 1 && entry.id == "window"
         ));
-        // The notes the runtime writes after the message they describe are
-        // its row's, which carries them as its tags.
         let entries = [
             entry("user", user_item("go")),
             entry("kept", EntryContent::SettingsKept),
@@ -1357,11 +1280,6 @@ pub(in crate::chat) mod tests {
                 MessageTag::ContextWindow(1_000_000)
             ]
         );
-        // What the harness says of the thread as it goes, a warning or a
-        // request it tries again, stands where it was said, while the turn
-        // runs and after: warnings said together are one group, a later one
-        // is not joined to it, and a retry is never an activity of a Work
-        // Log.
         let warning = |id: &str| entry(id, EntryContent::Warning { message: id.into() });
         let entries = [
             warning("first"),
@@ -1490,8 +1408,6 @@ pub(in crate::chat) mod tests {
         ));
     }
 
-    /// A rewind the harness did not make is told on the message it went to,
-    /// and its undo's on the divider of the rewind, until a message is sent.
     #[test]
     fn a_rewind_failure_stands_until_the_next_message() {
         let failed = |id: &str, checkpoint: &str, mode: Option<agent::RewindMode>| {
@@ -1889,8 +1805,6 @@ pub(in crate::chat) mod tests {
         }
     }
 
-    /// Every timing reads in one format, and a long span rolls up into a
-    /// larger unit instead of a five-digit count of minutes.
     #[test]
     fn a_span_reads_in_one_format_from_tenths_to_days() {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -1901,7 +1815,6 @@ pub(in crate::chat) mod tests {
             (65_299, "1m 05s"),
             (3_600_000, "1h 00m 00s"),
             (90_061_000, "1d 01h 01m"),
-            // A work log's span in a thread recorded months apart.
             (7_323_276_000, "84d 18h 14m"),
         ] {
             assert_eq!(format_elapsed(ms), text, "{ms}");

@@ -32,7 +32,6 @@ impl DisplayRow {
     }
 }
 
-/// Counterparts are paired within a hunk, never across missing source.
 pub(super) fn pair_rows(rows: &[RenderedRow], range: Range<usize>) -> Vec<PairedRow> {
     let mut pairs = Vec::new();
     let mut ix = range.start;

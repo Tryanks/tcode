@@ -1,15 +1,3 @@
-//! The SSH server a machine runs on each admitted `ssh` stream, so an
-//! editor's own remote development reaches the machine over the device's
-//! connection. It listens on no port: the device is authenticated by iroh
-//! and hello before the stream exists, so SSH authentication is `none`.
-//!
-//! A command runs through the machine user's shell as OpenSSH runs it, in
-//! the home directory with the client's `env` requests applied: `$SHELL -c`
-//! on Unix, and on Windows the shell Tcode's terminals use (`%COMSPEC%`,
-//! cmd.exe, which is also Win32-OpenSSH's default) with `/c`. A session that
-//! asked for a pseudoterminal runs in one. The `sftp` subsystem is served in
-//! process. Port, X11 and agent forwarding are refused. Closing a channel
-//! ends the process it started.
 mod sftp;
 
 use std::{
@@ -28,7 +16,6 @@ use tokio::io::{AsyncWrite, AsyncWriteExt as _};
 
 use crate::wire::{self, HostLine, LineReader};
 
-/// The machine's SSH host key, beside its iroh identity in the data dir.
 const HOST_KEY_FILE: &str = "ssh_host_ed25519_key";
 
 #[derive(Clone)]
@@ -44,21 +31,12 @@ impl Server {
                 server_id: russh::SshId::Standard("SSH-2.0-Tcode".into()),
                 methods: (&[MethodKind::None][..]).into(),
                 keys: vec![key],
-                // An editor leaves its connection quiet for long stretches;
-                // the client's keepalives and the iroh connection end a
-                // dead one.
                 inactivity_timeout: None,
                 ..Default::default()
             }),
         })
     }
 
-    /// Take the stream: say so, then speak SSH on it until either side ends.
-    ///
-    /// russh runs a session on a task of its own that no caller can end, so
-    /// it is handed a pipe pumped here rather than the stream: the stream
-    /// is gone the moment this future is, and the machine's shutdown waits
-    /// for that before it lets go of the endpoint.
     pub(crate) async fn serve(
         &self,
         mut send: SendStream,
@@ -67,9 +45,6 @@ impl Server {
         wire::write_line(&mut send, &HostLine::Connected).await?;
         let (ours, theirs) = tokio::io::duplex(256 * 1024);
         let (mut from_ssh, mut to_ssh) = tokio::io::split(ours);
-        // The session's end closes its side of the pipe; whatever it wrote
-        // reaches the device before the stream finishes. A pump that fails
-        // drops its half of the pipe, which ends the session.
         let pump = async move {
             let mut download = std::pin::pin!(async move {
                 tokio::io::copy(&mut from_ssh, &mut send).await?;
@@ -225,7 +200,6 @@ enum Start {
 struct Setup {
     environment: Vec<(String, String)>,
     pty: Option<PtySize>,
-    /// Input that arrived before the program started.
     early: Vec<u8>,
     eof: bool,
 }
@@ -252,7 +226,6 @@ impl PtySize {
 
 enum Exit {
     Status(u32),
-    // Only Unix processes end by a signal.
     #[cfg_attr(not(unix), allow(dead_code))]
     Signal {
         signal: Sig,
@@ -384,11 +357,6 @@ fn pty_program(start: &Start) -> (String, Vec<String>) {
     match start {
         Start::Command(command) => {
             let (shell, _) = term::user_shell();
-            // The pseudoterminal's process builder quotes each argument the
-            // way MSVC programs parse them, and has no raw command line:
-            // `/s` has cmd.exe drop exactly the quotes it adds around a
-            // command with spaces, so the command reaches cmd.exe as sent
-            // unless it holds a double quote of its own.
             #[cfg(windows)]
             let flags: &[&str] = if is_cmd(&shell) {
                 &["/s", "/c"]

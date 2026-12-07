@@ -22,7 +22,6 @@ use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::input::{Input, InputState};
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
@@ -601,7 +600,6 @@ impl gpui::Render for GroupSection {
         let compact = crate::window_seam::window_is_compact(window, cx);
         let spaces = self.spaces(cx);
         self.observer.watch(spaces.as_ref(), cx);
-        // Until the machine answers, it is neither in a group nor out of one.
         let state = spaces.map(|spaces| {
             let spaces = spaces.read(cx);
             spaces.loaded().then(|| spaces.group().cloned())
@@ -648,10 +646,6 @@ impl gpui::Render for GroupSection {
     }
 }
 
-/// What creating or joining brings: every full-access device paired with
-/// this machine. Browsers logged in to a headless machine are listed among
-/// its devices under a UUID; they sign in with the machine's password and
-/// never belong to a group.
 fn brought(spaces: &Entity<Spaces>, cx: &App) -> Vec<String> {
     spaces
         .read(cx)
@@ -954,10 +948,6 @@ mod tests {
         }
     }
 
-    /// While the group's other devices may not operate this machine, it
-    /// takes nothing from the other machines whatever its switches hold:
-    /// the switches show off and a click on them changes nothing, until
-    /// the devices may operate it again.
     #[gpui::test]
     fn the_accept_switches_follow_what_other_devices_may_do(cx: &mut TestAppContext) {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();

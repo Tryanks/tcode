@@ -27,7 +27,6 @@ use crate::widgets::switch::Switch;
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
@@ -41,7 +40,6 @@ struct TraverseRow {
 }
 
 pub struct TraversePanel {
-    /// The sources in order, the official service first.
     rows: Vec<TraverseRow>,
     saved: TraverseSetting,
     add_input: Entity<InputState>,
@@ -51,9 +49,6 @@ pub struct TraversePanel {
 }
 
 impl TraversePanel {
-    /// Built only where this process hosts: the page edits the
-    /// [`RemoteController`]'s Traverse setting, and follows it when another
-    /// host's settings page saves it.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let saved = cx
             .global::<RemoteController>()
@@ -116,8 +111,6 @@ impl TraversePanel {
         }
     }
 
-    /// The self-hosted URLs as typed, one per row (`None` for the official
-    /// service), each a usable base URL or why it is not one.
     fn typed_urls(&self, cx: &App) -> Vec<Option<Result<url::Url, SharedString>>> {
         let mut seen = Vec::new();
         self.rows
@@ -161,8 +154,6 @@ impl TraversePanel {
         Some(TraverseSetting::new(sources))
     }
 
-    /// The instance typed into the add field, or why it cannot be added;
-    /// `None` while the field is empty.
     fn typed_addition(&self, cx: &App) -> Option<Result<url::Url, SharedString>> {
         let value = self.add_input.read(cx).value();
         if value.trim().is_empty() {
@@ -185,9 +176,6 @@ impl TraversePanel {
         })
     }
 
-    /// Save the edits, re-binding the endpoint while hosting so they take
-    /// effect at once. Nothing happens while they match what is saved or are
-    /// incomplete, so leaving a field untouched never restarts the host.
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let controller = cx.global::<RemoteController>();
         let name = controller.local_settings().remote_host_name.clone();
@@ -216,8 +204,6 @@ impl TraversePanel {
         self.apply(window, cx);
     }
 
-    /// Remove a self-hosted instance; the official service is only ever
-    /// switched off.
     fn remove(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.rows.get(index).is_some_and(|row| row.url.is_some()) {
             self.rows.remove(index);
@@ -341,8 +327,6 @@ impl TraversePanel {
                             cx,
                         );
                         let id = SharedString::from(format!("remote-traverse-field-{key}"));
-                        // Beside a text field the row cannot be one
-                        // control, so the switch is its own.
                         let rest = h_flex()
                             .gap_3()
                             .items_center()
@@ -591,8 +575,6 @@ fn status_chip(
             .aria_expanded(expanded)
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
-                // The official source's row is its switch; expanding the
-                // status must not also flip it.
                 cx.stop_propagation();
                 this.toggle_detail(index, cx);
             }))
@@ -863,15 +845,11 @@ mod tests {
     use tcode_core::settings::Settings;
     use tcode_traverse::HostMux;
 
-    /// A source's switch, addition or removal takes effect when it is made:
-    /// it is saved at once, and a self-hosted instance joins only once its
-    /// URL is usable and not already listed.
     #[gpui::test]
     fn traverse_edits_apply_themselves(cx: &mut TestAppContext) {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
         let root = crate::store::tests::scratch_root("traverse-edits");
         std::fs::create_dir_all(&root).unwrap();
-        // Idle pipes: the host is never attached to here.
         let (to_host, _host_rx) = async_channel::unbounded::<String>();
         let (_host_tx, from_host) = async_channel::unbounded::<String>();
         let (attachments, _attachment_rx) = async_channel::unbounded();

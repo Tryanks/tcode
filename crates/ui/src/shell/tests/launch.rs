@@ -142,10 +142,6 @@ fn a_pending_delivery_shows_only_in_its_threads_pane(cx: &mut TestAppContext) {
     }
 }
 
-/// A phone that goes back to the thread list before the thread's
-/// conversation arrives keeps the thread selected, so the conversation
-/// still loads behind the list. That is not a read; showing the thread
-/// page again is.
 #[gpui::test]
 fn a_conversation_that_loads_behind_the_thread_list_is_not_read(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -228,10 +224,6 @@ fn a_path_change_alone_updates_the_connection_subtitle(cx: &mut TestAppContext) 
     );
 }
 
-/// A desktop window opened in place of one that closed — macOS keeps the
-/// app and its local host running when the window closes, and the Dock
-/// opens it again — is where the closed one was: on the same host and on
-/// the same thread.
 #[gpui::test]
 fn a_reopened_window_is_where_the_closed_one_was(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -323,9 +315,6 @@ fn a_reopened_window_is_where_the_closed_one_was(cx: &mut TestAppContext) {
     });
 }
 
-/// A phone suspended before the host acknowledged a read receipt keeps
-/// it in its outbox. The next launch returns to the threads the phone
-/// was left on: only a message on its way opens its thread.
 #[gpui::test]
 fn a_saved_read_receipt_does_not_open_its_thread_at_launch(cx: &mut TestAppContext) {
     struct SavedReadReceipt;
@@ -592,11 +581,6 @@ fn a_cold_start_restores_the_saved_panel_tab(cx: &mut TestAppContext) {
     );
 }
 
-/// The thread a cold start restores stays in the saved checkpoint for as
-/// long as its host has said nothing of it, so a launch the host never
-/// answers comes back to it the next time. From the first of its content
-/// until its baseline settles the checkpoint is without it: a launch that
-/// dies loading or first drawing the thread does not open it again.
 #[gpui::test]
 fn a_restored_thread_leaves_the_checkpoint_only_while_its_content_loads(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -664,8 +648,6 @@ fn navigation_is_saved_with_the_thread_and_history_and_survives_a_theme_edit(
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, _, client, cx) = mount_restored(cx, &["hosts", "threads", "thread"], true);
     let store = store_of(&shell, cx);
-    // Showing a thread on the existing page must checkpoint without
-    // waiting for a host response or a changed history.
     store.update(cx, |store, cx| store.show_thread("thread-b".into(), cx));
     cx.executor().advance_clock(Duration::from_millis(151));
     draw(cx);
@@ -723,11 +705,6 @@ fn cold_start_with_a_missing_machine_restores_the_empty_threads(cx: &mut TestApp
     assert!(sent(&host).is_empty());
 }
 
-/// A tablet in landscape with no host is the threads' empty root and the
-/// pages it leads to, nothing else: the wide layout has no local host and
-/// no sidebar to switch routes with, so each page is the whole window
-/// until the window has a host, Back returns to the root, and leaving
-/// the last host comes back to it.
 #[gpui::test]
 fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens(
     cx: &mut TestAppContext,
@@ -818,9 +795,6 @@ fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens(
     assert_on_empty_root(cx);
 }
 
-/// A profile from before theme, language and the sidebar were this
-/// device's: each takes the first host's value once, and the host
-/// changing its own later moves none of them, its language included.
 #[gpui::test]
 fn an_older_profile_takes_its_device_preferences_from_the_host_once(cx: &mut TestAppContext) {
     use crate::store::tests::scratch_root;
@@ -923,10 +897,6 @@ fn an_older_profile_takes_its_device_preferences_from_the_host_once(cx: &mut Tes
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// This device's preferences and saved machines in files this build
-/// cannot read: the window opens on the host anyway, says which files and
-/// why, and writes over neither, though the host's preferences are
-/// adopted and the theme changes.
 #[gpui::test]
 fn unreadable_device_files_are_reported_and_left_as_they_are(cx: &mut TestAppContext) {
     use crate::store::tests::scratch_root;
@@ -942,8 +912,6 @@ fn unreadable_device_files_are_reported_and_left_as_they_are(cx: &mut TestAppCon
     std::fs::write(device.join("hosts.json"), machines).unwrap();
     let client = tcode_traverse::NativeClientHost::new(device.clone(), "phone");
     use tcode_client::host::ClientHost as _;
-    // The window says each failure in the language it starts in, before
-    // it adopts the host's.
     let said = [
         ("mobile.json", client.load_preferences().unwrap_err()),
         ("hosts.json", client.load_hosts().unwrap_err()),

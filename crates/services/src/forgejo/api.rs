@@ -1,6 +1,3 @@
-//! Forgejo and Gitea REST, each server reached directly with its own token. Reads of a public
-//! repository need none; writes do.
-
 pub(super) use crate::forge::rest::{
     Auth, Cached, Redirects, Request, Response, RestCore, TokenCache, cached_lookup, error,
     find_program, git_credential_password, message_field, nonempty,
@@ -26,8 +23,6 @@ pub(super) const PAGE_LIMIT: usize = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Server {
-    /// `false` for Forgejo, which reports its own numbering with a `+gitea-` suffix, and for a
-    /// server whose version could not be read.
     pub(super) gitea: bool,
 }
 
@@ -86,8 +81,6 @@ impl Api {
         self.core.enabled(authority)
     }
 
-    /// The token saved for the server, then `GITEA_TOKEN` when `GITEA_INSTANCE_URL` names it,
-    /// then the one tea stored for it. `None` reads anonymously.
     pub(super) fn credential(&self, authority: &str) -> Result<Option<Credential>, ForgeError> {
         if !self.enabled(authority) {
             return Err(error(
@@ -157,8 +150,6 @@ impl Api {
             .assessed(authority, &credential.source, &credential.verification)
     }
 
-    /// Whose `token` is on the server. Gitea refuses a token without `read:user` the account
-    /// with a 403 naming the scopes it lacks.
     pub(super) fn whose(&self, authority: &str, token: &str) -> account::Whose {
         let answer = account::ask(
             &self.core.agent,
@@ -364,7 +355,6 @@ impl Api {
 
 #[cfg(test)]
 mod tests {
-    /// `GITEA_TOKEN` goes only to the server `GITEA_INSTANCE_URL` names.
     #[test]
     fn the_environment_token_goes_only_to_the_server_it_is_for() {
         use super::Api;

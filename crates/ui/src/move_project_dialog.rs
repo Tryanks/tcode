@@ -1,8 +1,3 @@
-//! Move to machine: hand a project and all its threads to another machine of
-//! the group. The machine that holds the project asks the other one what the
-//! move would take, sends everything there and lets the project go only once
-//! the other machine has it; this client chooses, shows and can cancel.
-
 use crate::overlay::{DialogActions, DialogButtons, OverlayExt as _};
 use crate::scroll::AutoscrollTarget as _;
 use crate::theme::ActiveTheme as _;
@@ -27,10 +22,8 @@ use crate::thread_export::format_size;
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How many of the ignored files the dialog names before it counts the rest.
 const IGNORED_SHOWN: usize = 6;
 
 pub(crate) fn offers_move(store: &Entity<WorkspaceStore>, cx: &mut App) -> bool {
@@ -46,8 +39,6 @@ pub(crate) enum LineForm {
     Dialog,
 }
 
-/// How far a move is, in a line: the row under the project and the progress
-/// dialog say the same, the row why a move waits in short.
 pub(crate) fn status_line(status: &ProjectMoveStatus, machine: &str, form: LineForm) -> String {
     if form == LineForm::Row && status.phase == MovePhase::Paused {
         return match &status.paused {
@@ -104,8 +95,6 @@ fn percent(status: &ProjectMoveStatus) -> f32 {
     }
 }
 
-/// The move's bar: a sweep while nothing can be counted, the share sent
-/// otherwise, muted while the move waits.
 pub(crate) fn status_bar(
     id: impl Into<gpui::ElementId>,
     status: &ProjectMoveStatus,
@@ -164,7 +153,6 @@ pub(crate) fn open(
     let title = crate::tr!("machines.move.title", project = project_name.clone()).into_owned();
     let spaces = crate::remote::spaces::for_store(&store, cx);
     let dialog = cx.new(|cx| MoveProjectDialog {
-        // The group's machines may arrive after the dialog opens.
         _spaces: spaces.map(|spaces| cx.observe(&spaces, |_, _, cx| cx.notify())),
         store,
         project_id,
@@ -177,8 +165,6 @@ pub(crate) fn open(
     });
     window.open_dialog(cx, move |builder, _, cx| {
         let content = dialog.clone();
-        // While the request is out the sheet cannot be closed: its answer
-        // closes the topmost dialog, which must still be this one.
         let busy = dialog.read(cx).busy;
         builder
             .sheet()
@@ -241,7 +227,6 @@ impl MoveProjectDialog {
         !self.busy && self.selected.is_some() && self.ready().is_some()
     }
 
-    /// Move, after asking first when the move goes through a relay.
     fn request_move(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(preview) = self.ready().filter(|_| self.can_move()) else {
             return;
@@ -423,9 +408,6 @@ impl MoveProjectDialog {
         let section = |caption: SharedString, body: AnyElement| {
             v_flex().gap_1().child(heading(caption, cx)).child(body)
         };
-        // The machine suggests no folder when it could not be reached, and
-        // also when it answered and declined; only the first is "could not
-        // be asked", and the second says why under Cannot move now.
         let unreachable = preview
             .blockers
             .iter()
@@ -730,8 +712,6 @@ fn refusal_sentence(error: &ProtocolError, machine: &str) -> String {
     crate::tr!(key, machine = machine).into_owned()
 }
 
-/// The move of `project_id` as it goes on, until it ends: closable at any
-/// time, the move going on without it.
 struct MoveProgress {
     store: Entity<WorkspaceStore>,
     project_id: String,
@@ -809,7 +789,6 @@ impl MoveProgress {
                 let _ = this.update_in(cx, |progress, window, cx| {
                     progress.error = Some(
                         match error.code.as_str() {
-                            // The move ended before the cancel reached the host.
                             "move_committed" | "no_project_move" => {
                                 crate::tr!("machines.move.already_ended")
                             }
@@ -909,7 +888,6 @@ impl Render for MoveProgress {
         if status.is_some() {
             self.last.clone_from(&status);
         }
-        // Until the host says how it ended, the move reads as it last did.
         let Some(status) = status.or_else(|| self.last.clone()) else {
             return div().into_any_element();
         };

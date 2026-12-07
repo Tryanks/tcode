@@ -123,7 +123,6 @@ fn is_agent_author(line: &str) -> bool {
     if email.is_empty() || email.contains('>') || !AGENT_EMAILS.contains(&email.as_str()) {
         return false;
     }
-    // GitHub's generic noreply address is also people's; only Copilot's name makes it an agent.
     let name = name.trim().to_lowercase();
     email != "noreply@github.com" || name == "github copilot" || name == "copilot"
 }
@@ -171,7 +170,6 @@ fn unlink_agent_sites(text: &str) -> String {
     out
 }
 
-/// The label and length of `[label](https://site/…)` at the start of `text`.
 fn agent_link(text: &str) -> Option<(&str, usize)> {
     let close = text.find(']')?;
     let label = &text[1..close];

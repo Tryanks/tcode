@@ -243,7 +243,6 @@ struct GoalFacts {
 #[derive(Debug, Serialize)]
 struct RewindFacts {
     modes: &'static [agent::RewindMode],
-    /// The conversation can be restored to before the first turn.
     first_turn_conversation: bool,
     steer_targets: bool,
     later_history: agent::LaterHistory,
@@ -276,12 +275,9 @@ struct ProfileRow {
     enabled: bool,
     status: Option<ProviderSnapshot>,
     usage: Option<tcode_core::usage::ProviderUsage>,
-    /// Names only: values are never returned.
     env_names: Vec<String>,
     custom_models: Vec<String>,
     hidden_models: Vec<String>,
-    /// The only models `tcode_control` may start a thread on with this profile, where
-    /// Settings → Control names them.
     #[serde(skip_serializing_if = "Option::is_none")]
     startable_models: Option<Vec<String>>,
 }
@@ -352,7 +348,6 @@ struct Coverage {
     projects: usize,
     threads: usize,
     without_enough_data: usize,
-    /// Settled threads were included only when active at or after this unix ms.
     window_since: u64,
 }
 
@@ -376,10 +371,6 @@ fn to_value(value: &impl Serialize) -> Result<serde_json::Value, String> {
     serde_json::to_value(value).map_err(|error| error.to_string())
 }
 
-/// Fit `answer` to [`RESPONSE_CAP`]: the page of hits, with its cursor moved back to the
-/// first hit left off, in the room the threads' counts leave it, which is at most a
-/// quarter; then each thread's count while they fit; then each thread's turns, whole, while
-/// they fit. What was left out is named.
 fn fit_search(answer: &mut SearchAnswer, offset: usize, threads: Vec<ThreadHits>) {
     let room = RESPONSE_CAP - SEARCH_NOTE_ROOM;
     let (rows, turns): (Vec<ThreadCount>, Vec<_>) = threads
@@ -519,7 +510,6 @@ fn dirty_states(
     states
 }
 
-/// `"<activity>:<id>"`: the last row of a page in `list_threads` order.
 fn parse_cursor(cursor: &str) -> Result<(u64, &str), String> {
     cursor
         .split_once(':')
@@ -703,8 +693,6 @@ impl AppState {
         }
     }
 
-    /// Why automatic settlement does or does not apply to a thread, from the same holds,
-    /// rule and due time the settlement evaluator uses, plus the automatic-only protections.
     pub(super) fn settlement_explanation(
         &self,
         meta: &SessionMeta,
@@ -1339,8 +1327,6 @@ impl AppState {
         Ok(serde_json::json!({ "providers": to_value(&providers)? }))
     }
 
-    /// Settings hold no secret values (those live in the keychain-backed secret store), so the
-    /// whole document is readable; `keys` narrows it to top-level fields.
     pub(super) fn op_get_settings(
         &mut self,
         _caller: &Caller,

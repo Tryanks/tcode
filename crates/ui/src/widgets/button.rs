@@ -78,16 +78,12 @@ pub struct Button {
     outline: bool,
     compact: bool,
     touch: bool,
-    /// Of that square, only the height: one of a row of actions
-    /// ([`Button::touch_in_row`]).
     touch_in_row: bool,
     chip: bool,
     square: bool,
     loading: bool,
     size: Size,
     tooltip: Option<SharedString>,
-    /// Accessible name for icon-only buttons, which have no visible label to
-    /// derive one from.
     aria_label: Option<SharedString>,
     on_click: Option<ClickHandler>,
     on_hover: Option<super::ToggleHandler>,
@@ -138,10 +134,6 @@ impl Button {
         self.touch = touch;
         self
     }
-    /// [`Button::touch`] for one of a row of icon actions: the full touch
-    /// height, but only [`TOUCH_ROW_ACTION_WIDTH`](crate::material::TOUCH_ROW_ACTION_WIDTH)
-    /// across, so the row's glyphs read as one group rather than a touch
-    /// square apart.
     pub fn touch_in_row(mut self, touch: bool) -> Self {
         self.touch = touch;
         self.touch_in_row = true;
@@ -152,8 +144,6 @@ impl Button {
         self.rounded = ButtonRounded::Chip;
         self
     }
-    /// A button whose children are one glyph of its own, not an icon,
-    /// drawn as an icon-only button is: a square of its size.
     pub fn square(mut self) -> Self {
         self.square = true;
         self
@@ -166,25 +156,14 @@ impl Button {
         self.rounded = ButtonRounded::Corners(corners);
         self
     }
-    /// Whether pressing the button moves focus onto it; see
-    /// [`gpui_base::Button::focusable`]. A menu that acts on a focused
-    /// input's selection must leave that focus where it is.
     pub fn focusable(mut self, focusable: bool) -> Self {
         self.base = self.base.focusable(focusable);
         self
     }
-    /// Focus the button through the caller's `handle`, so the caller can
-    /// sample whether the keyboard has put focus on it: a control shown only
-    /// on hover shows while it holds keyboard focus too.
     pub fn track_focus(mut self, handle: &gpui::FocusHandle) -> Self {
         self.focus = Some(handle.clone());
         self
     }
-    /// Keep the button's colours, dim, spinner and glyph fade in `motion`,
-    /// under the button's id, rather than under its element path: for a
-    /// button its view draws under another parent (the composer's, as the
-    /// window turns compact or wide), where each would otherwise start over
-    /// at its end. Two buttons with one id share their clocks in one store.
     pub(crate) fn motion(mut self, motion: &crate::motion::owned::Owned) -> Self {
         self.motion = Some(motion.scope(format!("button:{}", self.id)));
         self
@@ -201,8 +180,6 @@ impl Button {
         self.tooltip = Some(tooltip.into());
         self
     }
-    /// Name an icon-only button for assistive technology. Buttons with a
-    /// visible label already announce it and need no override.
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.aria_label = Some(label.into());
         self
@@ -234,10 +211,6 @@ impl Button {
         self.on_hover = Some(Rc::new(handler));
         self
     }
-    /// What a press from assistive technology does after the button's own click handler, for a
-    /// button whose click alone is not all it does: one that opens a popover. Every button with
-    /// a click handler presses as it clicks; a disabled or loading one does not. GPUI's default
-    /// press clicks the node's centre, which misses a button scrolled or clipped out of view.
     pub(crate) fn press_action(mut self, then: super::popover::SheetToggle) -> Self {
         self.press_then = Some(then);
         self
@@ -352,9 +325,6 @@ impl RenderOnce for Button {
                 Some(theme.success.opacity(0.3)),
                 theme.success,
             ),
-            // Transparent at rest; the hairline only shows with `.outline()`
-            // (border width is 0 otherwise), which is how select/dropdown
-            // triggers read as interactive controls.
             ButtonVariant::Ghost => (transparent, theme.foreground, None, theme.border),
             ButtonVariant::Text => (
                 transparent,
@@ -402,17 +372,10 @@ impl RenderOnce for Button {
         let fg = glide("fg", fg, window, cx);
         let border = glide("border", border, window, cx);
         let accessibility_label = self.aria_label.clone().or_else(|| self.label.clone());
-        // gpui-base's Button keeps its own focus handle, leaving only GPUI's
-        // `focus_visible`, which switches at once, to show the keyboard's
-        // focus: it is handed this handle instead, and the ring fades in and
-        // out over it (`motion::focus_ring`).
         let focus = match self.focus.take() {
             Some(focus) => focus,
             None => crate::motion::focus_ring::handle(&self.id, window, cx),
         };
-        // Every button that acts on a click acts on a press too, so a press
-        // never falls to GPUI's default of clicking where the node last was,
-        // which a button folding or gliding away has left to its neighbour.
         let press = (!self.disabled
             && !self.loading
             && (self.on_click.is_some() || self.press_then.is_some()))
@@ -560,7 +523,6 @@ pub(crate) fn close_button(id: &'static str, tooltip: impl Into<SharedString>) -
     let tooltip = tooltip.into();
     Button::new(id)
         .debug_selector(move || id.into())
-        // A press must not arm a header's window drag region.
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .ghost()
         .small()

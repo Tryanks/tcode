@@ -1,20 +1,3 @@
-//! The stored form of an event row (format 2), the only place rows are
-//! encoded and decoded.
-//!
-//! ```text
-//! 0x02 | flags:u8 | type:u8 | dict:varint | refs:varint
-//!      | refs × { offset:varint, b64_len:varint, sha256:[32] }
-//!      | payload
-//! ```
-//!
-//! The payload is the row's canonical bytes with every external base64 run
-//! cut out (its bare form), zstd-compressed when that is smaller. Each run is
-//! kept as a blob file named by the SHA-256 of its decoded bytes; `offset` is
-//! where it goes back in the bare form, relative to the previous one. The
-//! header stays uncompressed so the type and references read without the
-//! payload. Decoding puts every run back and yields the canonical bytes
-//! exactly.
-
 use std::collections::HashMap;
 use std::io;
 use std::sync::Arc;
@@ -33,8 +16,6 @@ pub(super) type Hash = [u8; 32];
 
 pub(super) type ReadBlob<'a> = dyn FnMut(&Hash) -> io::Result<Option<Arc<Vec<u8>>>> + 'a;
 
-/// Event types as rows name them, for prefilters on the type byte. Append
-/// only: a row's byte is its index here plus one, and 0 an unlisted type.
 const TYPES: &[&str] = &[
     "turn_retry",
     "provider_relay",
@@ -180,8 +161,6 @@ impl Codec {
     }
 }
 
-/// A row ready to store, and the blobs it names, which must be on disk before
-/// the row commits.
 pub(super) struct Encoded {
     pub bytes: Vec<u8>,
     pub blobs: Vec<Blob>,
@@ -407,7 +386,6 @@ fn base64_len(bytes: usize) -> usize {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
     Full,
-    /// Every run left out, for folds that never read images or tool output.
     Bare,
 }
 

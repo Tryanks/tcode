@@ -1,7 +1,3 @@
-//! The swipe as a phone drives it: raw touches a display frame apart at phone
-//! geometry, read back from where the rows are drawn. The host answers only
-//! when a test pumps it, which is what a slow connection looks like.
-
 use std::time::Duration;
 
 use gpui::{
@@ -19,11 +15,6 @@ use crate::test_frames::{draw, draw_settled};
 const FRAME: Duration = Duration::from_millis(16);
 const WIDTH: f32 = 393.;
 
-/// Lets `time` pass on the executor's clock, which a swipe reads. gpui's
-/// touch recognizer reads the wall clock, for which no time passes: a finger
-/// lifted after a pause is still moving to it, and its release a fling,
-/// which a row catches as it catches every released pan
-/// (`SessionsSidebar::catch_row_fling`).
 fn pass(cx: &mut VisualTestContext, time: Duration) {
     cx.executor().advance_clock(time);
 }
@@ -121,9 +112,6 @@ impl Phone {
         })
     }
 
-    /// Display frames, the host answering between them, until `ready`. Once
-    /// what the host said is drawn and the window asks for no frame, only
-    /// the host can move it on, so the test waits for the host.
     fn until(
         &mut self,
         cx: &mut VisualTestContext,
@@ -204,8 +192,6 @@ impl Phone {
         });
     }
 
-    /// What `swipe-0`'s swiped row has uncovered, by its words, once it is
-    /// the only thing there.
     fn uncovers(&mut self, cx: &mut VisualTestContext, shown: &str, not: &str) {
         let what = format!("the row to show {shown}");
         let at = |label: &str| &*format!("row-swipe-shows-{label}-swipe-0").leak();
@@ -256,7 +242,6 @@ impl Finger {
         });
     }
 
-    /// One report from the panel, `every` after the last, drawn at once.
     fn slide(&mut self, cx: &mut VisualTestContext, dx: f32, dy: f32, every: Duration) {
         pass(cx, every);
         self.at += point(px(dx), px(dy));
@@ -321,8 +306,6 @@ fn a_row_does_what_its_thread_lets_it_when_the_finger_lifts(cx: &mut TestAppCont
 fn a_refused_settle_returns_the_row_and_leaves_the_thread_active(cx: &mut TestAppContext) {
     let (mut phone, cx) = phone(cx, "swipe-refused", 3);
     phone.open_first(cx);
-    // The user sends the thread a turn, which the host hears of before the
-    // store does: what the host answers is read only when the test pumps it.
     let _ = phone.scripts.script(agent::ProviderKind::ClaudeCode);
     let _sent = phone
         .driver
@@ -342,9 +325,6 @@ fn a_refused_settle_returns_the_row_and_leaves_the_thread_active(cx: &mut TestAp
     phone.close(cx);
 }
 
-/// A sideways pan no row takes moves nothing, so it must leave nothing
-/// behind either: gpui flings it all the same, and the next tap would go on
-/// catching that.
 #[gpui::test]
 fn a_sideways_pan_no_row_takes_does_not_swallow_the_next_tap(cx: &mut TestAppContext) {
     let (phone, cx) = phone(cx, "swipe-idle", 3);

@@ -69,7 +69,6 @@ pub(super) fn badge(
             let source = view.read(cx).opened_image_source(&url.to_string().into());
             crate::image_viewer::open(source, label.to_string(), window, cx);
         });
-    // Preserve the line's spacing while shortening only the visible badge.
     div()
         .flex()
         .items_center()

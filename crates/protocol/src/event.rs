@@ -54,31 +54,20 @@ pub enum Topic {
     PreviewSession {
         session_id: String,
     },
-    /// The listeners on the host a thread's preview offers to open, most
-    /// relevant to the thread first. The host reads them only while
-    /// something subscribes.
     DevServers {
         session_id: String,
     },
     ExternalImport {
         project_id: String,
     },
-    /// The machine's hosting state, for a full device: answered on subscribe
-    /// and pushed after every change but its invitation's countdown and its
-    /// Traverse status. The transport that owns hosting answers it, not the
-    /// runtime.
     Hosting,
     StorageMigration,
     DiskUsage,
-    /// The projects moving from this machine to another, and how each move
-    /// that ended in the host's run ended: answered on subscribe and pushed
-    /// after every change.
     ProjectMoves,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EventEnvelope {
-    /// Present only on subscription replies; mux routes these to their requester.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<u64>,
     pub topic: Topic,
@@ -88,7 +77,6 @@ pub struct EventEnvelope {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum ServerEvent {
-    /// The host's whole terminal grid, sent on subscribe and after a restart.
     TerminalFrame {
         terminal_id: u64,
         frame: Box<crate::terminal::TerminalFrame>,
@@ -97,9 +85,6 @@ pub enum ServerEvent {
         terminal_id: u64,
         delta: Box<crate::terminal::TerminalDelta>,
     },
-    /// The whole rendered screen of a [`Topic::CommandOutput`], with no cursor
-    /// and trailing blank rows trimmed: the answer to subscribing, and a push
-    /// when its subscribers may hold different screens.
     CommandOutputReplaced(Box<crate::terminal::TerminalFrame>),
     CommandOutputDelta(Box<crate::terminal::TerminalDelta>),
     PreviewRequest {
@@ -111,8 +96,6 @@ pub enum ServerEvent {
         request_id: u64,
     },
     PreviewRenderingReplaced(Vec<crate::PreviewSession>),
-    /// A [`Topic::PreviewSession`]'s whole state: the answer to subscribing,
-    /// and a push after every change.
     PreviewSessionReplaced(crate::PreviewSession),
     DevServersReplaced(Vec<crate::DevServer>),
     SessionEvent(StoredEvent),
@@ -157,13 +140,6 @@ pub enum ServerEvent {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
     },
-    /// Records standing for the log cursors `from..end`. A cursor is the
-    /// position of a stored row of the log, and a row without a readable
-    /// record stands for none; the host may also merge or drop records whose
-    /// effect a later record in the log repeats, so `records` can be shorter
-    /// than the range. A reply to a subscription ends at `total`: it starts
-    /// at the subscriber's cursor when what follows that fits one reply, and
-    /// is otherwise the log's tail, as a subscriber without a cursor gets.
     SessionSnapshot {
         from: u64,
         end: u64,
@@ -181,10 +157,6 @@ pub enum ServerEvent {
         view_only: bool,
     },
     SettingsSnapshot(Settings),
-    /// The current (or latest) external-import run for one project. `None`
-    /// means no run has ever started, or the project is gone. Only the latest
-    /// run is retained, so a subscriber that attaches after a fast completion
-    /// still recovers the outcome from the subscription snapshot.
     ExternalImportStatusReplaced {
         project_id: String,
         status: Option<ExternalImportStatus>,
@@ -225,20 +197,15 @@ pub struct ExternalImportStatus {
 pub struct StorageMigration {
     pub moved: u64,
     pub total: u64,
-    /// The move is paused until the disk has room for it.
     pub waiting_for_space: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiskUsageState {
-    /// `None` until the first measurement ends.
     pub last: Option<DiskUsage>,
     pub measuring: bool,
 }
 
-/// What the host's data and its providers' took on its disk when measured,
-/// as the host's `disk_usage` service counts it: a symbolic link counts as
-/// itself, never as what it points at.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiskUsage {
     pub measured_at: u64,
@@ -293,7 +260,6 @@ pub enum ExternalImportState {
     Finished {
         imported: usize,
         skipped: usize,
-        /// The threads that could not be imported, and why.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         failed: Vec<ImportFailure>,
     },
@@ -305,48 +271,30 @@ pub struct ImportFailure {
     pub error: String,
 }
 
-/// Full provider/settings-page read projection.
-///
-/// Provider state changes infrequently and its pieces are consumed together,
-/// so hosts replace this single value after any covered mutation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ProvidersStatus {
     pub model_catalogs: HashMap<ProviderKind, Vec<agent::ModelSpec>>,
     pub models_loading: HashMap<ProviderKind, bool>,
-    /// Why the latest listing of a provider's models failed, as the harness
-    /// or the process said; its catalog is the one listed before, if any.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub model_errors: HashMap<ProviderKind, String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub model_problems: HashMap<ProviderKind, Vec<String>>,
-    /// Each installed ACP agent's own models, by agent id, as it last listed
-    /// them; an agent that never did is absent.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub acp_models: HashMap<String, Vec<agent::ModelSpec>>,
     pub provider_versions: HashMap<ProviderKind, ProviderVersionStatus>,
     pub update_run: Option<ProviderUpdateRun>,
     pub tcode_update: TcodeUpdateStatus,
     pub provider_snapshots: HashMap<String, ProviderSnapshot>,
-    /// Latest account usage per profile id (Codex / Claude Code / Antigravity).
     pub provider_usage: HashMap<String, tcode_core::usage::ProviderUsage>,
     pub usage_checking: HashSet<String>,
     pub acp_marketplace_items: Vec<AcpMarketplaceItem>,
     pub acp_registry_error: Option<String>,
-    /// Whether the host holds a registry index, fetched or cached. Until it
-    /// does, `acp_marketplace_items` is empty because nothing is known yet.
     pub acp_registry_loaded: bool,
     pub acp_installing: HashSet<String>,
     pub providers_checked_at: Option<u64>,
     pub providers_checking: bool,
-    /// Environment-variable names present for each profile. Values never cross
-    /// the protocol boundary.
     pub secret_names: HashMap<String, HashSet<String>>,
-    /// Why the host's saved secrets could not be read: then no name above is
-    /// saved as far as clients can tell, and the host saves none.
     pub secrets_unreadable: Option<String>,
-    /// Why the login shell's environment could not be read when the host
-    /// started: harnesses are then looked up on the `PATH` it was launched
-    /// with, which may not hold them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_shell_unread: Option<String>,
     pub plugins: Vec<ProviderPluginCatalog>,
@@ -383,14 +331,11 @@ pub struct HarnessDescription {
     pub account_login: bool,
     pub launch_args: bool,
     pub plugins: PluginsDescription,
-    /// Each account keeps its plugins in its own home; otherwise every
-    /// account shares one.
     pub home_path: bool,
     pub mcp_servers: bool,
     pub native_computer_use: bool,
     pub native_mcp_config: bool,
     pub permission: Option<HarnessPermission>,
-    /// A newer version of an ACP agent in the registry.
     pub registry_update: Option<String>,
 }
 
@@ -398,8 +343,6 @@ pub struct HarnessDescription {
 pub struct PluginsDescription {
     pub actions: Vec<agent::PluginActionKind>,
     pub marketplaces: bool,
-    /// The native scopes plugins are installed or enabled in, in the
-    /// harness's order.
     pub scopes: Vec<agent::PluginScope>,
     pub source_install: bool,
     pub unmanaged: Option<agent::UnmanagedPluginsKind>,
@@ -425,7 +368,6 @@ impl PluginsDescription {
     }
 }
 
-/// A harness's permission control, as its adapter publishes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HarnessPermission {
     pub id: String,
@@ -517,13 +459,9 @@ impl HarnessDescription {
     }
 }
 
-/// One provider profile's native plugin catalog. The native CLI's own files
-/// are the truth; the host only keeps the last listing in memory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderPluginCatalog {
     pub profile_id: String,
-    /// The project directory the catalog was listed from; `None` lists from
-    /// outside any project, so only user scope is offered.
     pub context_cwd: Option<PathBuf>,
     pub marketplaces: Vec<agent::ProviderPluginMarketplace>,
     pub marketplace_actions: Vec<agent::MarketplaceAction>,
@@ -549,7 +487,6 @@ pub enum PluginStaleReason {
     NotLoaded,
     ContextChanged,
     Changed,
-    /// The user stopped the listing before it finished.
     Stopped,
 }
 
@@ -611,9 +548,6 @@ pub struct ProviderVersionStatus {
     pub installed: Option<String>,
     pub latest: Option<String>,
     pub update_available: bool,
-    /// Why the latest version could not be looked up, in the words of what
-    /// failed; then `latest` is not known, and nothing says there is no
-    /// newer one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest_error: Option<String>,
     pub checking: bool,
@@ -630,7 +564,6 @@ pub struct TcodeUpdateStatus {
     pub latest: Option<String>,
     pub release_url: Option<String>,
     pub update_available: bool,
-    /// Why the latest release could not be looked up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_error: Option<String>,
     pub checking: bool,
@@ -741,8 +674,6 @@ impl ThreadWakes {
     }
 }
 
-/// One provider-native subagent recorded in a thread's full history, as its
-/// host reports it independently of any paginated history window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NativeSubagentStatus {
     pub item_id: String,
@@ -764,8 +695,6 @@ pub struct NativeSubagentStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackgroundTaskStatus {
     pub task: agent::BackgroundTask,
-    /// The harness lists it, so a stop can reach it. One it does not is
-    /// known only by its call, and `task.id` is the call's.
     pub listed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopping_since: Option<u64>,
@@ -778,8 +707,6 @@ pub struct AgentStatus {
     pub execution: AgentExecution,
     pub delivery: AgentDelivery,
     pub report: AgentReport,
-    /// When its latest run started and ended (unix ms); an end before the
-    /// start belongs to an earlier run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_started_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -810,9 +737,6 @@ pub struct SessionStatus {
     pub queued_messages: Vec<QueuedMessageStatus>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub background_tasks: Vec<BackgroundTaskStatus>,
-    /// Provider-native subagents recorded across the thread's full history,
-    /// oldest first: clients hold only a paginated window of entries and
-    /// cannot discover spawns outside it from the timeline alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub native_subagents: Vec<NativeSubagentStatus>,
     pub review_comment_drafts: Vec<ReviewComment>,
@@ -831,15 +755,12 @@ pub struct SessionStatus {
     pub stopping_since: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_retry: Option<agent::TurnRetry>,
-    /// The harness's standing goal (Codex `thread/goal`, Claude Code `/goal`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<agent::Goal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal_control: Option<agent::GoalControl>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub manual_compaction: bool,
-    /// The option descriptors' labels are the harness's own words, shown as
-    /// it gave them; otherwise Tcode wrote them, in English.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub harness_option_labels: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -848,8 +769,6 @@ pub struct SessionStatus {
     pub rewind: Option<RewindStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fork_at: Option<ForkStatus>,
-    /// Queued messages wait, after a rewind, until the user sends the next
-    /// message.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub queue_held: bool,
     pub checkout_blocked: bool,
@@ -858,9 +777,6 @@ pub struct SessionStatus {
     pub terminal_split_available: bool,
     pub usage: Option<TokenUsage>,
     pub context_window: Option<u64>,
-    /// The live turn and the requests it waits on. A client's fold of a
-    /// history window can place them but cannot decide them: the window may
-    /// begin after they opened, and a provider can stop without a record.
     pub running_turn: Option<RunningTurn>,
     pub pending_approvals: Vec<ApprovalRequest>,
     pub pending_user_input: Option<PendingUserInput>,
@@ -869,13 +785,7 @@ pub struct SessionStatus {
     #[serde(rename = "supports_steering")]
     pub steering_supported: bool,
     pub provider_option_descriptors: Vec<OptionDescriptor>,
-    /// The value each option runs at: while a harness runs, what it reported,
-    /// or for an option of `provider_option_unconfirmed` what Tcode sent it;
-    /// an option it reports has none until it has. With none running, what a
-    /// launch sends: the thread's choice, else the option's default.
     pub provider_option_selections: Vec<OptionSelection>,
-    /// The options whose running value the harness does not report, so that
-    /// only what Tcode sent is known of it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub provider_option_unconfirmed: Vec<String>,
     pub provider_option_requested_selections: Vec<OptionSelection>,
@@ -912,22 +822,18 @@ pub struct ChildRequests {
 pub struct ForkStatus {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub blocked: bool,
-    /// The session the thread is in has no such fork: only the turns of a
-    /// session a handoff left do ([`tcode_core::session::Timeline::left_session`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub left_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RewindStatus {
-    /// What a rewind restores, in the order the panel offers them.
     pub modes: Vec<RewindMode>,
     pub first_turn_conversation: bool,
     pub steer_targets: bool,
     pub later_history: agent::LaterHistory,
     pub preview: agent::RewindPreviewKind,
     pub restores_command_edits: bool,
-    /// Why no rewind can start now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked: Option<RewindBlocked>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -968,7 +874,6 @@ pub use tcode_core::control::ControlActivityEntry;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InjectedTools {
     pub tools: Vec<(String, String)>,
-    /// Which server offers them: `tools` holds each server's tools together, in this order.
     pub servers: Vec<InjectedServer>,
     pub attached: bool,
     pub instructions: Vec<InjectedInstructions>,
@@ -992,7 +897,6 @@ pub enum InjectedChannel {
     Linking(agent::InstructionChannel),
     Collaboration(agent::InstructionChannel),
     McpServer(String),
-    /// Codex's thread `developerInstructions`.
     DeveloperInstructions,
 }
 
@@ -1027,19 +931,10 @@ pub struct QueuedMessageStatus {
     pub delivery_key: Option<String>,
     pub text: String,
     pub fire_at_unix_secs: Option<u64>,
-    /// Held because the space it was sent from does not allow the thread's
-    /// setup as it stands; it goes once the thread or the space allows it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub space_held: bool,
 }
 
-/// Every project, and the unarchived threads that descend from no settled
-/// thread and are none themselves ([`tcode_core::thread_sort::in_index`]).
-/// Settled threads are read a page at a time with
-/// [`crate::Query::SettledSessions`], a thread outside the index and what it
-/// started with [`crate::Query::ThreadFamily`], and archived threads with
-/// [`crate::Query::ArchivedSessions`]. After the snapshot the topic carries
-/// every unarchived thread's changes, in the index or not.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IndexSnapshot {
     #[serde(flatten)]
@@ -1070,7 +965,6 @@ pub struct SessionPage {
 pub struct SettledScope {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
-    /// Projects left out of every project's threads, in id order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub except_projects: Vec<String>,
 }
@@ -1085,7 +979,6 @@ impl SettledScope {
     }
 }
 
-/// The settled thread a page of settled threads continues after.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettledCursor {
     pub at: u64,
@@ -1146,9 +1039,6 @@ pub enum RuntimeToast {
         number: u64,
         notice: tcode_core::pull_request_watch::WatchNotice,
     },
-    /// How a write to a native stack ended after its command was answered: a followed merge,
-    /// a rebase, or an unconfirmed merge a sync has since read. `session_id` is the thread
-    /// `target` is opened from.
     PullRequestStack {
         session_id: String,
         target: tcode_core::pull_request::PullRequestKey,
@@ -1156,7 +1046,6 @@ pub enum RuntimeToast {
         layers: Vec<u64>,
         base: String,
         result: crate::PullRequestActionResult,
-        /// A merge that ended after the host stopped following it.
         late: bool,
     },
     ProviderUpdatesAvailable {
@@ -1212,7 +1101,6 @@ pub enum RuntimeToast {
         name: String,
         detail: String,
     },
-    /// The user stopped it before the download ended.
     AcpInstallCancelled {
         operation: RuntimeOperationId,
         name: String,
@@ -1233,7 +1121,6 @@ pub enum RuntimeToast {
         target: PluginOperationTarget,
         detail: String,
     },
-    /// The user stopped it before the harness's command ended.
     PluginOperationCancelled {
         operation: RuntimeOperationId,
         profile_id: String,
@@ -1241,7 +1128,6 @@ pub enum RuntimeToast {
     },
 }
 
-/// A possible orphaned worktree left where it is, and why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeftOrphan {
     pub path: PathBuf,
@@ -1315,14 +1201,9 @@ pub enum RuntimeError {
         harness: String,
         error: String,
     },
-    /// The provider's CLI is a Windows batch file Tcode cannot start as what
-    /// it runs, and one of its arguments spans lines, which a batch file
-    /// cannot be given.
     ProviderBatchLineBreak {
         program: PathBuf,
     },
-    /// A provider could not start because the thread's working directory is
-    /// gone; `project_id` lets a client offer to re-point or remove the project.
     WorkingDirectoryMissing {
         session_id: String,
         project_id: Option<String>,

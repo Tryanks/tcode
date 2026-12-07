@@ -7,11 +7,7 @@ pub struct HostTerms {
     pub name: &'static str,
     pub clis: &'static str,
     pub stacks: Option<(&'static str, &'static str)>,
-    /// Each CLI's tool and noun before `merge` or `close` in a command that merges or closes a
-    /// pull request.
     pub merge_commands: &'static [(&'static str, &'static str)],
-    /// Whether a web URL reads as one of the host's pull requests: a menu hint only, since the
-    /// host validates and canonicalizes the target.
     pub pull_request_url: fn(&str) -> bool,
     pub named_by_host: bool,
     pub mark: &'static str,
@@ -86,13 +82,11 @@ pub const FORGEJO: HostTerms = HostTerms {
     checks_page: None,
 };
 
-/// Gitea and Forgejo share an API and a CLI, so they differ only in name.
 pub const GITEA: HostTerms = HostTerms {
     name: "Gitea",
     ..FORGEJO
 };
 
-/// `https://host[:port][/mount]/owner/repository/pulls/N`, on any host.
 fn forgejo_pull_request_url(value: &str) -> bool {
     let value = value.split(['?', '#']).next().unwrap_or_default();
     let Some(rest) = value
@@ -127,7 +121,6 @@ pub const GITLAB: HostTerms = HostTerms {
     checks_page: Some("/pipelines"),
 };
 
-/// `https://host[:port]/group[/subgroup…]/project[/-]/merge_requests/N`, on any host.
 fn gitlab_pull_request_url(value: &str) -> bool {
     let value = value.split(['?', '#']).next().unwrap_or_default();
     let Some(rest) = value
@@ -166,7 +159,6 @@ pub const BITBUCKET: HostTerms = HostTerms {
     checks_page: None,
 };
 
-/// `https://bitbucket.org/workspace/repository/pull-requests/N`.
 fn bitbucket_pull_request_url(value: &str) -> bool {
     let value = value.split(['?', '#']).next().unwrap_or_default();
     let Some(rest) = value
@@ -197,10 +189,6 @@ pub const AZURE: HostTerms = HostTerms {
     checks_page: None,
 };
 
-/// The organization, project, repository and number of an Azure DevOps pull request's web URL:
-/// `https://dev.azure.com/org/project/_git/repository/pullrequest/N`, or the older
-/// `https://org.visualstudio.com[/DefaultCollection]/project/_git/repository/pullrequest/N`. A
-/// repository named like its project may leave the project out. Names stay percent-encoded.
 pub fn azure_pull_request(value: &str) -> Option<(String, String, String, u64)> {
     let value = value.trim().split(['?', '#']).next()?;
     let rest = value
@@ -261,7 +249,6 @@ pub enum HostKind {
     Azure,
 }
 
-/// Why an authority cannot be a host of a kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostRefusal {
     Blank,
@@ -303,13 +290,10 @@ impl HostKind {
         }
     }
 
-    /// The one host a kind is served from, which is never typed.
     pub fn fixed_host(self) -> Option<&'static str> {
         (self == Self::Bitbucket).then(|| self.public_host())
     }
 
-    /// Whether a saved token of the kind may come with the account's email, which it then
-    /// authenticates with, or alone, as a bearer.
     pub fn takes_email(self) -> bool {
         self == Self::Bitbucket
     }
@@ -335,8 +319,6 @@ impl HostKind {
         })
     }
 
-    /// The kind a host is read as: the one `known` from settings, else the one its name says.
-    /// A host neither names is of no kind Tcode knows until settings give it one.
     pub fn of(known: Option<Self>, host: &str) -> Option<Self> {
         known.or_else(|| Self::detect(host))
     }
@@ -354,11 +336,6 @@ impl HostKind {
         }
     }
 
-    /// An authority as settings keep it: lowercase, without a scheme or trailing slashes.
-    /// Forgejo and Gitea servers take a port and a mount path, GitLab servers a port alone,
-    /// Bitbucket is only its public host, and an Azure DevOps organization is
-    /// `dev.azure.com/{organization}`, given as that, its name alone, or its older
-    /// `{organization}.visualstudio.com`.
     pub fn authority(self, raw: &str) -> Result<String, HostRefusal> {
         let value = raw.trim().to_ascii_lowercase();
         let value = value
@@ -437,8 +414,6 @@ pub fn dns_name(host: &str) -> bool {
         })
 }
 
-/// The hosts whose terms Tcode's text names: GitHub's, and those of every other kind in
-/// `kinds`, in [`HostKind::ALL`] order.
 pub fn hosts_in(kinds: impl IntoIterator<Item = HostKind>) -> Vec<&'static HostTerms> {
     let kinds: Vec<_> = kinds.into_iter().collect();
     HostKind::ALL
@@ -476,8 +451,6 @@ pub fn linking_instructions(hosts: &[&HostTerms]) -> String {
     text
 }
 
-/// Whether an agent's command merges or closes a pull request through any host's CLI:
-/// upstream's `\b(?:gh\s+pr|glab\s+mr)\s+(?:merge|close)\b` over the raw text.
 pub fn merges_or_closes(command: &str) -> bool {
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let spaced = |text: &str, rest: &str| -> Option<usize> {
@@ -541,8 +514,6 @@ pub enum PullRequestSource {
     Opened,
     Agent,
     Stack,
-    /// A key-only tombstone left by unlinking a native stack layer, so the stack's sync never
-    /// relinks it.
     Dismissed,
 }
 
@@ -574,7 +545,6 @@ pub enum Mergeability {
     Clean,
     Conflicting,
     Pending,
-    /// The host gives no answer it will settle, such as a draft's or one its API cannot state.
     #[default]
     Unknown,
 }
@@ -665,9 +635,6 @@ fn is_unknown(stack: &PullRequestStackState) -> bool {
     *stack == PullRequestStackState::Unknown
 }
 
-/// Reads a thread's links without those stored with source `created`: branch discovery made
-/// them, and a link a user or agent adopted afterwards cannot be told apart from one it never
-/// touched.
 pub(crate) fn drop_discovered_links<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> Result<Vec<ThreadPullRequestLink>, D::Error> {
@@ -709,7 +676,6 @@ pub fn shown(links: &[ThreadPullRequestLink], key: &PullRequestKey) -> bool {
     })
 }
 
-/// GitHub's merge methods, in the order its merge button lists them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PullRequestMergeMethod {
@@ -776,7 +742,6 @@ pub fn native_stack<'a>(
         })
 }
 
-/// Why GitHub will not merge a layer the merge scope holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackBlocker {
     Draft,
@@ -808,9 +773,6 @@ pub struct StackMapRow<'a> {
     pub role: StackLayerRole,
 }
 
-/// A native stack from the selected layer's point of view: every layer bottom to top, the
-/// layers a merge of the selected one lands, and those GitHub refuses among them. Read from the
-/// stored topology and links only; a write reads GitHub again.
 #[derive(Debug, Clone)]
 pub struct StackMap<'a> {
     pub stack: &'a PullRequestStack,
@@ -850,9 +812,6 @@ impl StackMap<'_> {
     }
 }
 
-/// The selected layer's map of the native stack the thread shows it in. Every layer being
-/// merged must be open and ready for review: a closed or draft layer below the selected one
-/// blocks it, and one whose draft flag is unknown does not until a fresh read says.
 pub fn stack_map<'a>(
     links: &'a [ThreadPullRequestLink],
     key: &PullRequestKey,
@@ -926,9 +885,6 @@ impl PullRequestStackOperation {
         self.host == host && self.repository == repository && self.stack == stack
     }
 
-    /// Whether the operation is moving layer `number` now, so that layer waits for it: a merge
-    /// whose scope holds it, until a sync read what became of an unconfirmed one, or a rebase
-    /// still running over it.
     pub fn covers(&self, number: u64) -> bool {
         match &self.kind {
             StackOperationKind::Merging { layers, .. }
@@ -949,16 +905,12 @@ impl PullRequestStackOperation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum StackOperationKind {
-    /// GitHub's asynchronous merge `id`, submitted from `target`, landing `layers` bottom first.
-    /// `adopted` when GitHub named an operation already running instead of taking a new one.
     Merging {
         id: String,
         target: u64,
         layers: Vec<u64>,
         adopted: bool,
     },
-    /// Still pending when the host stopped following it; never submitted again. `checked` once a
-    /// sync after that read the target still open, so the stack's writes are offered again.
     MergeUnconfirmed {
         id: String,
         target: u64,
@@ -968,8 +920,6 @@ pub enum StackOperationKind {
     Rebasing {
         layers: Vec<StackRebaseLayer>,
     },
-    /// A rebase that ended, each layer at its final step, kept until the next full sync so
-    /// every device can still read how it ended and what to do about a stop.
     RebaseEnded {
         layers: Vec<StackRebaseLayer>,
     },
@@ -999,10 +949,7 @@ pub enum StackRebaseStep {
 pub enum StackRebaseFailure {
     Conflict,
     LeaseRefused,
-    /// The push was stopped before Git answered, so it may have landed.
     PushUnconfirmed,
-    /// The user stopped the rebase on this layer, before its push; its branch was left as
-    /// it was.
     Stopped,
     Git {
         step: StackRebaseGitStep,
@@ -1075,8 +1022,6 @@ pub fn link_pull_request(
     true
 }
 
-/// Removes the link; a native stack layer leaves a key-only tombstone instead, which only an
-/// explicit link restores.
 pub fn unlink_pull_request(links: &mut Vec<ThreadPullRequestLink>, key: &PullRequestKey) -> bool {
     let Some(index) = links
         .iter()
@@ -1312,8 +1257,6 @@ pub fn groups(links: &[ThreadPullRequestLink]) -> Vec<PullRequestGroup<'_>> {
     groups
 }
 
-/// A review being written on the host. GitHub sees none of it until it is submitted whole, so a
-/// draft outlives a client, a device and a moved head alike.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestReviewDraft {
     pub key: PullRequestKey,
@@ -1325,10 +1268,7 @@ pub struct PullRequestReviewDraft {
     pub body: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub comments: Vec<PullRequestReviewDraftComment>,
-    /// Never reused, so an edit naming a removed comment cannot reach a later one.
     pub next_id: u64,
-    /// The last submission got no answer, so it may have been posted; set until the pull request
-    /// is read again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uncertain: bool,
 }
@@ -1342,7 +1282,6 @@ pub struct PullRequestReviewDraftComment {
     pub start_line: u32,
     pub end_line: u32,
     pub body: String,
-    /// False once the head moved and its lines no longer read as they did: kept, never sent.
     #[serde(default = "placed", skip_serializing_if = "is_placed")]
     pub placed: bool,
 }
@@ -1358,8 +1297,6 @@ fn is_placed(placed: &bool) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "content", rename_all = "snake_case")]
 pub enum PullRequestReviewDraftEdit {
-    /// Lines of the diff read at `head`; a draft anchored at another head takes no new comments
-    /// until it is moved to this one.
     AddComment {
         head: String,
         revision: String,
@@ -1379,8 +1316,6 @@ pub enum PullRequestReviewDraftEdit {
     SetBody {
         body: String,
     },
-    /// Re-anchors the comments at the pull request's current head. The host applies it with
-    /// [`reanchor_review`], since only it can read whether each comment's lines changed.
     MoveToHead,
     Discard,
 }
@@ -1518,9 +1453,6 @@ pub fn reanchor_review(
     true
 }
 
-/// What a submission did to the draft. Once GitHub took it, its comments go by id, and its body
-/// only while it still reads as sent, since a body revised meanwhile is new work. An unanswered
-/// one marks the draft until the pull request is read again.
 pub fn submitted_review(
     drafts: &mut Vec<PullRequestReviewDraft>,
     key: &PullRequestKey,
@@ -1548,7 +1480,6 @@ pub fn submitted_review(
     true
 }
 
-/// A menu visibility hint only; the host validates and canonicalizes the target.
 pub fn is_pull_request_url(value: &str) -> bool {
     HOSTS.iter().any(|terms| (terms.pull_request_url)(value))
 }

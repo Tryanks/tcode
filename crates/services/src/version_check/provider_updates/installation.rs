@@ -24,7 +24,6 @@ pub struct UpdateCommand {
 }
 
 impl UpdateCommand {
-    /// Render only the command and working directory, never provider secrets.
     pub fn display(&self) -> String {
         self.display_for_shell(cfg!(windows))
     }
@@ -105,8 +104,6 @@ fn quote(value: &str, windows: bool) -> String {
     }
 }
 
-// These values select installation roots or configuration scopes. Provider
-// credentials and arbitrary environment values must never reach UI text.
 const DISPLAY_ENV: &[&str] = &[
     "HOME",
     "USERPROFILE",
@@ -164,7 +161,6 @@ pub(super) async fn output(command: &UpdateCommand) -> Option<String> {
     run(command).await.ok()
 }
 
-/// What `command` printed, or why it printed nothing usable.
 pub(super) async fn run(command: &UpdateCommand) -> Result<String, String> {
     run_process(command, Duration::from_secs(12)).await
 }
@@ -379,15 +375,10 @@ async fn resolve(
     native(&context).unwrap_or_else(|| context.managed(InstallSource::Unknown, None))
 }
 
-/// The newest version the installation's channel offers: `None` where it
-/// has no channel to ask or holds the provider at the version it has, an
-/// error where the channel could not be asked or its answer not read. Run
-/// on the host's blocking worker: release registries use synchronous HTTP.
 pub fn latest_version(installation: &Installation) -> Result<Option<String>, String> {
     smol::block_on(latest(&installation.latest))
 }
 
-/// That `source` answered something without a version Tcode can read.
 pub(super) fn unread(source: &str) -> String {
     format!("could not read a version in what `{source}` answered")
 }
@@ -474,11 +465,6 @@ async fn latest(query: &LatestQuery) -> Result<Option<String>, String> {
     }
 }
 
-/// The version a package manager's `view`/`info <package>@latest version --json`
-/// printed. npm 12.2.2 prints the one matching version as a one-element array
-/// (`lib/commands/view.js`), and pnpm 10.34.9's `view` prints the same; bun
-/// 1.4.4's `info` prints the bare string; yarn's `info --json` prints lines of
-/// `{"type":"inspect","data":...}`.
 fn package_latest(output: &str, yarn: bool) -> Option<String> {
     if yarn {
         return output
@@ -690,15 +676,11 @@ async fn version_managers(context: &Context<'_>) -> Option<Installation> {
     if context.binary.starts_with(asdf.join("shims"))
         || within(context, &context.canonical, &asdf.join("installs"))
     {
-        // asdf install does not activate a version; updating .tool-versions is a
-        // separate policy decision, so never substitute a nested npm update.
         return Some(context.managed(InstallSource::Asdf, None));
     }
     None
 }
 
-/// The version `brew info --json=v2` offers `target`, unless the formula is
-/// pinned: a formula's `versions.stable`, a cask's `version`.
 fn brew_latest(info: &Value, target: &str, cask: bool) -> Option<String> {
     let record = info
         .get(if cask { "casks" } else { "formulae" })?
@@ -822,8 +804,6 @@ fn recognized_package(provider: ProviderKind, name: &str) -> bool {
     !name.is_empty() && name == npm_package(provider)
 }
 
-/// A node_modules component alone proves nothing. The owning manifest must
-/// name this provider and its declared bin must resolve to the selected file.
 fn package_for_binary(context: &Context<'_>, binary: &Path) -> Option<Package> {
     for root in binary.ancestors().skip(1) {
         let Some(json) = read(&root.join("package.json")) else {
@@ -930,8 +910,6 @@ fn bun_global_directory<'a>(context: &Context<'_>, package: &'a Package) -> Opti
         .filter(|root| root.file_name().is_some_and(|name| name == "node_modules"))
         .filter_map(Path::parent)
         .find(|directory| {
-            // Isolated linking puts another node_modules inside the .bun store;
-            // only the global project's manifest and direct link own the install.
             read(&directory.join("package.json"))
                 .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
                 .is_some_and(|json| {
@@ -1251,8 +1229,6 @@ fn claude_channel(context: &Context<'_>, home: &Path) -> Option<LatestQuery> {
 mod tests {
     use super::*;
 
-    /// `brew info --json=v2` as Homebrew 7.0.13 builds it (`cmd/info.rb`
-    /// wraps `Formula#to_hash` and `Cask#to_h`); names and versions invented.
     #[test]
     fn brew_offers_a_formulas_stable_or_a_casks_version() {
         let info = serde_json::json!({
@@ -1279,9 +1255,6 @@ mod tests {
         );
     }
 
-    /// npm 12.2.2 and pnpm 10.34.9 answer `view <package>@latest version
-    /// --json` with a one-element array, bun 1.4.4's `info` with the bare
-    /// string; the version is invented.
     #[test]
     fn a_package_managers_latest_version_is_read_in_its_own_shape() {
         assert_eq!(

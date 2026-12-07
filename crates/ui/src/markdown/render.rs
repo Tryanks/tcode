@@ -45,7 +45,6 @@ type FontOverrides = Vec<(Range<usize>, SharedString)>;
 type ParagraphTextStyle = (String, LinkRuns, HighlightRuns, FontOverrides);
 type MarkRuns = (LinkRuns, HighlightRuns, FontOverrides);
 
-// These are input-size weights, not a claim about GPUI's allocation size.
 const CODE_MEASUREMENT_WEIGHT_LIMIT: usize = 8 * 1024 * 1024;
 #[derive(Default)]
 struct CodeMeasurement {
@@ -117,9 +116,6 @@ impl RenderOptions {
     }
 }
 
-/// One item of the virtualized root list: a whole root block, or a run of the
-/// lines of a long code block or the items of a long list, so a block taller
-/// than the viewport is only built where it is visible.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RootItem {
     pub(super) block: usize,
@@ -261,13 +257,6 @@ pub(super) fn root_block_of(path: &str) -> Option<usize> {
     rest[..end].parse().ok()
 }
 
-/// The height of each root item at the width the root list was last laid
-/// out at, which the whole document reports as its own height.
-///
-/// `ListState` measures only while it prepaints, keeps its sizes to itself
-/// and cannot be given them, and an outer list lays the rows in its overdraw
-/// out without prepainting them; so the document measures the items it has
-/// no height for itself, at that width, and the inner list measures its own.
 pub(super) struct ItemHeights {
     width: Option<Pixels>,
     heights: Vec<Option<Pixels>>,
@@ -298,7 +287,6 @@ impl ItemHeights {
         self.top_of(self.heights.len())
     }
 
-    /// Where item `ix` starts: the height of the items before it.
     pub(super) fn top_of(&self, ix: usize) -> Pixels {
         self.heights[..ix]
             .iter()
@@ -365,12 +353,6 @@ fn render_root_item(
         .into_any_element()
 }
 
-/// A full-height layout leaf backed by a viewport-sized GPUI list.
-///
-/// The outer chat list must measure the whole Markdown document as one row, but
-/// the inner list must only construct and paint the slice admitted by the
-/// outer row's content mask. A regular `Infer` list uses its full layout bounds
-/// as its viewport, so nesting it in a virtualized row defeats block culling.
 struct VirtualizedBlockList {
     root: Rc<BlockNode>,
     items: Rc<[RootItem]>,
@@ -379,8 +361,6 @@ struct VirtualizedBlockList {
     state: Entity<MarkdownState>,
 }
 
-/// What a document laid out before it knew its width: a column of its
-/// items, whose heights it keeps once it is placed.
 struct ColumnLayout {
     _items: Vec<AnyElement>,
     item_layouts: Vec<LayoutId>,
@@ -477,9 +457,6 @@ impl Element for VirtualizedBlockList {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let Some(width) = self.heights.borrow().width else {
-            // Before it is first placed, the document does not know its
-            // width: a column measures its items at the width its parent
-            // gives it, and prepaint keeps their heights.
             let (items, item_layouts): (Vec<_>, Vec<_>) = self.measuring(
                 |measurement, cx| {
                     (0..self.items.len())
@@ -728,8 +705,6 @@ fn render_block(
     }
 }
 
-/// An image-only paragraph whose images a resolver still stands in for: each is drawn as its
-/// stand-in until it can be drawn, and as the image once it can.
 fn pending_images(
     paragraph: &Paragraph,
     path: &str,
@@ -1184,9 +1159,6 @@ fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<Inlin
     items
 }
 
-/// The id of the element rendering `span` of a block. Parts after the first
-/// are its siblings in the root list, and a shared id would share their
-/// element state.
 fn span_id(path: &str, span: &Range<usize>) -> SharedString {
     if span.start == 0 {
         path.to_string().into()
@@ -1357,8 +1329,6 @@ fn cached_highlights(code: &CodeBlock, theme: &HighlightTheme) -> SharedHighligh
         }
         None => {
             let runs = highlight::highlighted(prepared.text.clone(), language, theme);
-            // The shared cache bounds retention; the block's shortcut must
-            // not keep evicted runs alive.
             let held = HeldHighlights::Shared(Arc::downgrade(&runs));
             (runs, held)
         }
@@ -1420,8 +1390,6 @@ fn render_code_lines(
         .into_any_element()
 }
 
-// Cold outer-list measurement never paints; use GPUI's multiline text layout
-// without allocating selection state for every offscreen code line.
 struct CodeSliceMeasure {
     measurement: Rc<RefCell<CodeMeasurement>>,
     code: CodeBlock,
@@ -1472,9 +1440,6 @@ impl Element for CodeSliceMeasure {
         };
         let layout = content.request_layout(window, cx);
         if let Some((text_layout, source_bytes)) = text_layout {
-            // GPUI retains shaped lines while a TextLayout owns them. Cold
-            // measurement nodes disappear on warm frames; keep one generation
-            // alive so the next append can reuse unchanged line shapes.
             let mut measurement = self.measurement.borrow_mut();
             measurement.source_bytes = measurement.source_bytes.saturating_add(source_bytes);
             measurement.logical_lines = measurement.logical_lines.saturating_add(self.span.len());
@@ -1511,8 +1476,6 @@ impl Element for CodeSliceMeasure {
     }
 }
 
-/// The lines `span` of `code`: laid out as one text while the document
-/// measures a block it never paints, and as selectable lines otherwise.
 fn code_lines(
     code: &CodeBlock,
     span: Range<usize>,
@@ -1661,10 +1624,6 @@ fn render_table(
 }
 
 fn table_track_width(column_widths: &[f32]) -> f32 {
-    // Column widths cover text and horizontal cell padding. GPUI lays each
-    // vertical separator outside that flex basis, while the track's border-box
-    // consumes its two outer borders. Include both so the tracked child bounds
-    // contain every painted cell: N - 1 separators plus 2 outer borders.
     column_widths.iter().sum::<f32>()
         + TABLE_BORDER_PX * (column_widths.len().saturating_sub(1).saturating_add(2) as f32)
 }

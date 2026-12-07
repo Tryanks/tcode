@@ -1,12 +1,3 @@
-//! A harness's settings (Settings → Harnesses → a harness): a dialog on a
-//! wide window, a page of the settings stack on a compact one.
-//!
-//! What it shows comes from the host's description of the harness and from
-//! its profiles, never from which harness it is: the accounts and endpoint
-//! profiles it has or can add, the native fields it runs with, its switches,
-//! what it integrates with. Every field commits as it is left; nothing waits
-//! for a Save.
-
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
@@ -45,12 +36,10 @@ use crate::widgets::tabs::{TabBar, TabItem};
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How many of an account's models show before the rest fold away.
 const MODELS_SHOWN: usize = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -193,8 +182,6 @@ pub(crate) struct HarnessDialog {
     embedded: bool,
     narrow: bool,
     fields: HashMap<Field, (Entity<InputState>, Subscription)>,
-    /// What each field last sent, so leaving it again before the host's
-    /// answer arrives sends nothing more.
     sent: HashMap<Field, String>,
     harness_env: Option<Entity<EnvEditor>>,
     profile_env: Option<Entity<EnvEditor>>,
@@ -298,10 +285,6 @@ impl HarnessDialog {
         }
     }
 
-    /// Save what was typed, before what holds it goes. The press that leaves
-    /// the page or closes the dialog takes the focus first, and the field's
-    /// blur would arrive after the field is gone, so every field that differs
-    /// from what the host holds is saved here.
     pub(crate) fn flush(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed: Vec<(Field, String)> = self
             .fields
@@ -638,8 +621,6 @@ impl HarnessDialog {
         self.store.read(cx).provider_profile_stored_secret_names(id)
     }
 
-    /// What the variables say while the host's saved secrets cannot be read,
-    /// where no secret shows as saved.
     fn secrets_unreadable(&self, cx: &App) -> Option<AnyElement> {
         let error = self
             .store
@@ -879,8 +860,6 @@ impl HarnessDialog {
         self.narrow
     }
 
-    /// The dialog's title: on the overview, the harness with its version and
-    /// the binary it runs; on another page, the way back and that page.
     pub(crate) fn render_title(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let store = self.store.read(cx);
         let description = describe(store, &self.harness);

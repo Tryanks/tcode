@@ -82,9 +82,6 @@ impl SessionsSidebar {
         })
     }
 
-    /// `base` carries the row's selectable surface, selected when `light` is
-    /// [`RowLight::Current`]; a `pinned` row rests on a faint fill. Its
-    /// accessible label says `details` after the thread's title.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn thread_clickable_row(
         &self,
@@ -338,9 +335,6 @@ impl SessionsSidebar {
         )
     }
 
-    /// The dot leading a thread row's title: unread over the status's colour,
-    /// breathing while only background work keeps the thread going; none
-    /// while the row is renamed. A change cross-fades.
     pub(super) fn status_dot(
         name: &str,
         show_unread: bool,
@@ -361,9 +355,6 @@ impl SessionsSidebar {
         )
     }
 
-    /// The word naming a thread row's status, its tooltip what keeps the
-    /// thread going or why it failed. A change cross-fades, and a status
-    /// that ends fades out in its place.
     pub(super) fn status_word(
         state: &ThreadRowState,
         status: Option<&row::RowStatus>,
@@ -452,8 +443,6 @@ impl SessionsSidebar {
                             })
                         });
                 }
-                // A machine that lets this device only view keeps what reads
-                // the thread, and nothing that changes it.
                 if view_only {
                     let open_beside = crate::shell::pane_controls(window, cx)
                         .map(|panes| panes.split_right || crate::shell::shown_in_pane(&id, cx));
@@ -711,8 +700,6 @@ impl SessionsSidebar {
                 cx,
             ));
 
-        // Row body: rename input, or the worktree glyph, the title and the
-        // status word beside it, which gives up its width before the title.
         let row = if state.renaming.is_some() {
             row.child(self.thread_title_or_input(meta, &state, window, cx))
         } else {
@@ -754,8 +741,6 @@ impl SessionsSidebar {
                 cx,
             ))
             .children(self.pane_glyph(&state, window, cx))
-            // The time narrows away while the thread works, giving the
-            // title its width gradually, and widens back after.
             .when_some(
                 crate::motion::shown(
                     SharedString::from(format!("thread-time-{name}")),
@@ -800,7 +785,6 @@ impl SessionsSidebar {
             .store_of(&state.thread.host)
             .map(|store| humanize_ago(store.read(cx).host_now_secs(cx).saturating_sub(timestamp)));
         let discards = state.draft_kept;
-        // A machine that lets this device only view it settles and discards nothing.
         let view_only = self
             .store_of(&state.thread.host)
             .is_some_and(|store| store.read(cx).view_only());
@@ -855,15 +839,10 @@ impl SessionsSidebar {
                         )
                         .aria_label(label.clone())
                         .tooltip(label)
-                        // The row's pointer covers its children; the button
-                        // keeps Button's own cursor, the default.
                         .cursor_default()
                         .absolute()
                         .right_0()
                         .top_0()
-                        // Opacity, not visibility, keeps the button a tab stop so
-                        // keyboard focus can reveal it; a click's focus must not
-                        // keep it over the time once the row moves.
                         .opacity(hover)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();

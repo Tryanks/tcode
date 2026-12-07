@@ -38,8 +38,6 @@ const UNFOLD: Duration = Duration::from_millis(180);
 
 const SLIDE: Duration = Duration::from_millis(140);
 
-/// How long the pointer rests on the column before the spine unfolds: one
-/// crossing it on its way elsewhere opens nothing.
 const REST: Duration = Duration::from_millis(120);
 
 pub(super) const SLOT: f32 = 28.;
@@ -309,8 +307,6 @@ impl Render for SpineView {
             .workspace_store
             .read(cx)
             .absolute_turn_for(self.session_id.as_deref(), 0);
-        // The turn the reader is at, among all the thread's: its marks
-        // and those of every turn after it stand out.
         let reading = self.reading.map(|turn| turn + offset);
         let height = f32::from(self.bounds.get().size.height);
         let fit = (((height - 2. * MARGIN) / PITCH).max(1.) as usize).min(rows.len());
@@ -369,7 +365,6 @@ impl Render for SpineView {
         let quiet = crate::motion::blend(border, muted, 0.6);
         let column_top = column_top(count, height);
 
-        // A mark's stroke, in the column and before its message alike.
         let stroke = |row: &Row, on: f32| {
             let viewed = reading.is_some_and(|turn| row.turn >= turn);
             div()
@@ -410,11 +405,6 @@ impl Render for SpineView {
             );
         }
 
-        // The messages unfold beside the column, each after its mark's
-        // stroke, the one the pointer's mark stands for level with that
-        // mark, so the two strokes read as one. A message is taller than a
-        // mark, so they slide against the pointer as it goes from mark to
-        // mark, and hold still while it stays on one.
         let level = column_top + at * PITCH;
         let (above, below) = (at.min(AROUND), (count as f32 - at).min(AROUND));
         let (top, bottom) = (level - above * LINE, level + below * LINE);
@@ -543,8 +533,6 @@ mod tests {
     use crate::chat::tests::{ScriptedThread, THREAD, answer_event, user_event};
     use crate::test_frames::{draw, draw_settled};
 
-    /// A press on the mark of a turn above the window the client holds,
-    /// which only the host could name, reads that turn in and lands on it.
     #[gpui::test]
     fn a_press_on_the_mark_of_a_turn_above_the_held_window_goes_to_it(cx: &mut TestAppContext) {
         let events = (0..20)

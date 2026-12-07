@@ -117,7 +117,6 @@ pub fn resolve(
     if remotes.is_empty() {
         return None;
     }
-    // gh's order: upstream, github, origin, then the rest as Git lists them.
     let rank = |name: &str| {
         ["upstream", "github", "origin"]
             .iter()
@@ -126,8 +125,6 @@ pub fn resolve(
     };
     let mut ranked: Vec<_> = remotes.iter().collect();
     ranked.sort_by_key(|(name, _)| rank(name));
-    // As in gh, the first remote in that order that `gh repo set-default` marked names the
-    // repository: itself for `base`, else the owner and name the mark holds.
     let marks = git_read(
         checkout.cwd(),
         &["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"],

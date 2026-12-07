@@ -1,18 +1,9 @@
-//! The queued messages above the field. Rows drag to change the order the
-//! queue sends in: by the row with a mouse, by its handle on touch, where a
-//! press on the row scrolls the strip.
-//!
-//! gpui-base has no sortable-list primitive, so the drag composes GPUI's
-//! `on_drag`, `on_drag_move` and `on_drop`, and GPUI does not cancel a drag on
-//! Escape by itself. The row it carries is a [`drag_ghost`].
-
 use super::super::*;
 use crate::motion::drag_ghost;
 use crate::scroll::ScrollableElement as _;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 use gpui::{DragMoveEvent, KeystrokeEvent, MouseButton, Pixels, SharedString, WeakEntity};
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
@@ -25,9 +16,7 @@ pub(in super::super) struct DraggedQueued {
 
 pub(in super::super) struct QueueDrag {
     id: u64,
-    /// The row the dragged one lands before; `None` is the end.
     before: Option<u64>,
-    /// `before` as the drag began, where a drop moves nothing.
     origin: Option<u64>,
     auto_scroll: gpui_base::AutoScroll,
     _escape: Subscription,
@@ -38,8 +27,6 @@ fn queued_slot(id: u64) -> SharedString {
 }
 
 impl Composer {
-    /// The queued messages the strip lists, in queue order: a message whose
-    /// send is still on its way to the host shows in the timeline instead.
     fn queued_rows(
         &self,
         cx: &App,
@@ -128,9 +115,6 @@ impl Composer {
         )
     }
 
-    /// The pointer is over row `over`, in its lower half when `lower`. The
-    /// gap counts the rows other than the dragged one, so a row sliding
-    /// through the pointer never moves the gap back.
     fn queue_drag_over(&mut self, over: u64, lower: bool, cx: &mut Context<Self>) {
         let Some(drag) = self.queue_drag.as_ref() else {
             return;
@@ -262,8 +246,6 @@ impl Composer {
             div()
                 .id("queued-messages-scroll")
                 .w_full()
-                // A few queued rows before the strip scrolls, so the field
-                // under it stays in reach; no owner sizes a composer strip.
                 .max_h(px(180.))
                 .on_drop(cx.listener(|this, _: &DraggedQueued, _, cx| this.drop_queued_row(cx)))
                 .on_drag_move(
@@ -277,8 +259,6 @@ impl Composer {
         ))
     }
 
-    /// One queued message's row, the `index`th in the strip; the rows after
-    /// the first carry the gap and rule above them.
     #[allow(clippy::too_many_arguments)]
     fn render_queued_row(
         &self,
@@ -359,8 +339,6 @@ impl Composer {
                             .flex()
                             .items_center()
                             .justify_center()
-                            // The handle alone starts a drag, so a press must
-                            // not reach the row.
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .child(
                                 Icon::new(IconName::GripVertical)
@@ -410,8 +388,6 @@ impl Composer {
                         .xsmall()
                         .touch(self.compact)
                         .icon(IconName::ArrowUp)
-                        // The row's grab cursor covers its children; a button
-                        // keeps Button's own, the default.
                         .cursor_default()
                         .disabled(!editable || !self.interactive(cx) || (!scheduled && !can_steer))
                         .tooltip(steer_tooltip)

@@ -16,14 +16,10 @@ impl WorkspaceStore {
             return Some(crate::tr!("chat.from_orchestrator").into_owned());
         }
         let author = attribution.authors.get(entry_id)?;
-        // A device whose id cannot be read reaches no other machine, so no
-        // message there is its own.
         let own_id = self
             .client_host
             .as_ref()
             .and_then(|host| host.device_id().ok());
-        // The host attributes only space members' messages. An unattributed
-        // one is the owner's, which is someone else only from inside a space.
         let other = author.as_ref().map_or(!self.scope.is_full(), |author| {
             own_id.as_deref() != Some(author.device_id.as_str())
         });
@@ -44,10 +40,6 @@ impl WorkspaceStore {
         self.thread_timeline(session_id, cx).map(read)
     }
 
-    /// Reads `session_id`'s timeline as a view depending on its items alone
-    /// ([`Part::Entries`]): text streamed into an item does not draw such a
-    /// view again, so `read` must not look at a message's, a thought's or a
-    /// command output's text.
     pub fn with_entries_for<R>(
         &self,
         session_id: Option<&str>,
@@ -68,9 +60,6 @@ impl WorkspaceStore {
         Some(self.thread(session_id)?.watch(Part::Timeline, cx))
     }
 
-    /// Changes each time `session_id`'s timeline is folded whole from the
-    /// records held for it (opening it, catching up, a history page, pages
-    /// dropped above the tail) instead of extended by a live record.
     pub(crate) fn timeline_folds_for(&self, session_id: Option<&str>) -> u64 {
         self.thread(session_id).map_or(0, |thread| thread.folds)
     }
@@ -122,7 +111,6 @@ impl WorkspaceStore {
         state
     }
 
-    /// Puts `text` into the thread's composer after whatever is typed there; nothing is sent.
     pub fn append_to_composer(&mut self, session_id: String, text: String, cx: &mut Context<Self>) {
         let pending = self.composer_appends.entry(session_id).or_default();
         if !pending.is_empty() {
@@ -160,8 +148,6 @@ impl WorkspaceStore {
         self.native_rewind_prefills.remove(&session_id)
     }
 
-    /// Build renderer handles from replicated layout. Local affordances keep
-    /// direct PTY/grid access; otherwise the handles wrap client emulators.
     pub fn with_terminal_workspace_for<R>(
         &self,
         session_id: Option<&str>,
@@ -237,10 +223,6 @@ impl WorkspaceStore {
         .unwrap_or((Vec::new(), agent::ChangeCompleteness::Partial))
     }
 
-    /// The rewind the thread's Harness offers to before the prompt that
-    /// opened `turn` (local to the held window), or the steer `steer` in it;
-    /// `None` when that message is no target, or the machine lets this device
-    /// only view it.
     pub fn chat_rewind_target_for(
         &self,
         session_id: Option<&str>,
@@ -359,8 +341,6 @@ impl WorkspaceStore {
         })
     }
 
-    /// The fork the thread's Harness offers through finished `turn` (local to
-    /// the held window); none where the machine lets this device only view it.
     pub fn chat_fork_target_for(
         &self,
         session_id: Option<&str>,
@@ -404,7 +384,6 @@ impl WorkspaceStore {
         )
     }
 
-    /// As [`Self::harness_name_for`], for a thread known only by its index row.
     pub fn harness_name_of(&self, meta: &SessionMeta) -> String {
         self.harness_name(
             meta.acp_agent_id.as_deref(),
@@ -430,8 +409,6 @@ impl WorkspaceStore {
             })
     }
 
-    /// What a rewind to the target would restore, as its Harness tells
-    /// before restoring anything.
     pub fn preview_rewind_for(
         &self,
         session_id: String,

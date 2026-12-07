@@ -1,9 +1,3 @@
-//! Blends the embedded client's `wl_shm` buffers into a host buffer.
-//!
-//! Pixels are premultiplied ARGB8888 in native byte order (the `wl_shm`
-//! `argb8888` layout) on both sides, so a client buffer is read where the
-//! client left it and written once, into the buffer the session shows.
-
 use smithay::reexports::wayland_server::protocol::wl_shm;
 use smithay::wayland::shm::BufferData;
 

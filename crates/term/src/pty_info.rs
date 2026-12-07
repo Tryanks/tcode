@@ -115,8 +115,6 @@ fn load_process(_pid: u32) -> Option<ProcessInfo> {
 }
 
 impl PtyInfo {
-    /// Whether the shell is in the foreground with no child process, by
-    /// inspecting the process tree now. `None` when it cannot be told.
     #[cfg(unix)]
     pub fn idle_shell(&self, shell_name: &str) -> Option<bool> {
         let foreground = unsafe { libc::tcgetpgrp(self.file.as_raw_fd()) };

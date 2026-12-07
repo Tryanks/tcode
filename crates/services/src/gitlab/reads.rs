@@ -1,7 +1,3 @@
-//! What Tcode reads of a GitLab merge request, in Tcode's terms. The merge request itself is
-//! read over REST; its discussions over GraphQL, which answers them for a public project
-//! without a token, where REST's notes and discussions refuse one.
-
 use super::{
     api::{Api, Request, error},
     repository,
@@ -38,7 +34,6 @@ pub(super) fn capabilities() -> PullRequestCapabilities {
         reopen: true,
         auto_merge: true,
         update_branch: true,
-        // GitLab only rebases a source branch onto its target.
         update_merge: false,
         revert: false,
         host_viewed_marks: false,
@@ -224,7 +219,6 @@ impl Mr<'_> {
                 json!({ "path": self.key.repository, "ref": revision, "paths": chunk }),
                 "Blobs",
             )?;
-            // GraphQL answers a project the reader cannot see as null.
             if data["project"].is_null() {
                 return Err(error(ForgeErrorKind::NotFound, "GitLab project not found"));
             }
@@ -296,7 +290,6 @@ pub(super) fn merge_state(
         "need_rebase" => PullRequestMergeState::Behind,
         "conflict" | "checking" | "unchecked" | "preparing" | "approvals_syncing" | "not_open"
         | "" => PullRequestMergeState::Unknown,
-        // Approvals, discussions, a pipeline that must pass, and every rule GitLab adds.
         _ => PullRequestMergeState::Blocked,
     }
 }
@@ -335,8 +328,6 @@ pub(super) fn checks_state(checks: &[PullRequestCheck]) -> Option<ChecksState> {
     })
 }
 
-/// "12", or "1000+" past GitLab's counting limit, whose number is the floor; `None` until
-/// GitLab has counted.
 pub(super) fn changed_files(mr: &Value) -> Option<u64> {
     let count = mr["changes_count"].as_str()?;
     count.trim_end_matches('+').parse().ok()
@@ -404,8 +395,6 @@ pub(super) fn actor(authority: &str, raw: &Value) -> Option<PullRequestActor> {
     })
 }
 
-/// When the text changed after it was written. GitLab stamps `lastEditedAt` on resolving a
-/// thread too, and names who edited only when the text changed.
 fn edited_at(raw: &Value) -> Option<String> {
     raw["lastEditedBy"]
         .is_object()
@@ -449,11 +438,6 @@ fn reactions(awards: &Value, viewer: Option<&str>) -> Vec<PullRequestReaction> {
         .collect()
 }
 
-/// A body with its project's uploads named in full: GitLab writes them relative to the project,
-/// as `/uploads/<secret>/<file>`, which no reader outside GitLab's own page can resolve. Markdown
-/// links and images, reference definitions and quoted HTML `src`/`href` attributes are
-/// rewritten; text in fenced code blocks and inline code spans stays as written, since it shows
-/// Markdown rather than linking. Forms not listed stay relative, and their media is not read.
 pub(super) fn absolute_uploads(body: &str, authority: &str, project: &str) -> String {
     let base = format!("https://{authority}/{project}/uploads/");
     let mut out = String::with_capacity(body.len());
@@ -546,8 +530,6 @@ fn notes(discussion: &Value) -> Vec<&Value> {
         .collect()
 }
 
-/// Where a discussion sits in the diff, when its first note sits on a line: a comment on an
-/// added or unchanged line carries `newLine`, one on a removed line only `oldLine`.
 fn placement(position: &Value) -> Option<(String, ReviewSide, Option<u32>, Option<String>)> {
     if position["positionType"].as_str() != Some("text") {
         return None;
@@ -764,7 +746,6 @@ pub(super) fn file(row: &Value) -> Option<PullRequestFile> {
     } else {
         PullRequestPatch::Hunks(hunks.to_owned())
     };
-    // The hunks are the only count GitLab gives a file.
     let count = |sign: char| {
         matches!(patch, PullRequestPatch::Hunks(_))
             .then(|| hunks.lines().filter(|line| line.starts_with(sign)).count() as u64)
@@ -792,9 +773,6 @@ pub(super) fn file(row: &Value) -> Option<PullRequestFile> {
 mod tests {
     use super::*;
 
-    /// GitLab names a note's uploads below its project; the conversation names them on the
-    /// server, so the client can draw them and the media read finds them named. Absolute links,
-    /// text that only mentions `/uploads/`, and code stay as written.
     #[test]
     fn uploads_are_named_on_their_server() {
         let body = "![shot](/uploads/ab12/shot.png) and [log](/uploads/cd34/log.txt)\n\n[ref]: /uploads/ef56/a.png\n<img src=\"/uploads/0a/b.png\">\nsee /uploads/ in docs, ![x](https://cdn.test/uploads/x.png)";
@@ -802,8 +780,6 @@ mod tests {
             absolute_uploads(body, "code.acme.test:8443", "team/apps/web"),
             "![shot](https://code.acme.test:8443/team/apps/web/uploads/ab12/shot.png) and [log](https://code.acme.test:8443/team/apps/web/uploads/cd34/log.txt)\n\n[ref]: https://code.acme.test:8443/team/apps/web/uploads/ef56/a.png\n<img src=\"https://code.acme.test:8443/team/apps/web/uploads/0a/b.png\">\nsee /uploads/ in docs, ![x](https://cdn.test/uploads/x.png)"
         );
-        // Code shows Markdown rather than linking: a fenced block and an inline span stay as
-        // written, and the link after the span is still named.
         let code = "```md\n![shot](/uploads/ab12/shot.png)\n```\n~~~~\n[ref]: /uploads/ef56/a.png\n~~~~\nwrite `![x](/uploads/a/x.png)` for ![x](/uploads/a/x.png), `bärenhunger`";
         assert_eq!(
             absolute_uploads(code, "gitlab.com", "a/b"),
@@ -957,10 +933,6 @@ mod tests {
         );
     }
 
-    /// A project's merge settings as GitLab's REST API answers them (shape: GitLab REST
-    /// projects API: `merge_method` one of `merge`, `rebase_merge`, `ff`; `squash_option` one of
-    /// `never`, `always`, `default_on`, `default_off`). The merge endpoint takes no method, so
-    /// only the project's own and, where allowed, a squash are offered.
     #[test]
     fn a_project_offers_the_merge_methods_its_settings_allow() {
         use PullRequestMergeMethod::{Merge, Rebase, Squash};

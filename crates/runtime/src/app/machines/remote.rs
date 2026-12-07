@@ -61,7 +61,6 @@ fn run_action(op: &RunOp) -> &'static str {
 }
 
 impl AppState {
-    /// Why `caller` may not reach another machine, if it may not.
     fn may_reach_machines(&self, caller: &Caller) -> Result<MachineLink, String> {
         if !self.settings.control.machines {
             return Err(
@@ -78,9 +77,6 @@ impl AppState {
             .map_err(|_| "refused: this machine is in no group".to_owned())
     }
 
-    /// Run `op` on `machine` for `caller`, and `finish` with its answer on the host thread
-    /// whether or not the caller still waits: what the other machine did is recorded here
-    /// even when the call was cancelled meanwhile.
     fn forward(
         &mut self,
         caller: &Caller,
@@ -301,8 +297,6 @@ impl AppState {
         }
     }
 
-    /// `control_thread` on another machine. A cancel or interrupt of this thread's own
-    /// subagent there that cannot reach it now is kept and sent when it can.
     fn forward_control_thread(
         &mut self,
         caller: &Caller,
@@ -673,7 +667,6 @@ impl AppState {
             RemoteChildOp::Settle => child.subagent && open,
         };
         match child.pending {
-            // A cancel stops it anyway: an interrupt asked after it adds nothing.
             Some(RemoteChildOp::Cancel)
                 if matches!(op, RemoteChildOp::Cancel | RemoteChildOp::Interrupt) =>
             {
@@ -893,9 +886,6 @@ impl AppState {
         }
     }
 
-    /// `lead` no longer keeps `watch`, which a machine of its group keeps for it: that
-    /// machine drops it when it can be reached now, and otherwise its firing finds no
-    /// watch here and is dropped then.
     pub(in crate::app) fn unwatch_on_machine(
         &mut self,
         lead: &str,
@@ -980,7 +970,6 @@ impl AppState {
             return out_of_scope();
         };
         let Some(report) = callback.report else {
-            // A subagent archived or deleted there says only that it will not report.
             if let Some(state) = callback.state {
                 let now = cx.clock().unix_secs();
                 self.change_meta(&lead.id, cx, |meta| {
@@ -998,7 +987,6 @@ impl AppState {
             return Ok(MachineResponse::Done);
         };
         if child.report_taken.as_deref() == Some(report.as_str()) {
-            // Its lead took it before: the other machine has yet to hear so.
             self.change_meta(&lead.id, cx, |meta| {
                 for kept in &mut meta.remote_children {
                     if kept.machine == peer.id && kept.thread_id == child.thread_id {

@@ -7,31 +7,11 @@ use super::{EntryContent, Timeline};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SupersededStream<K> {
     pub delete: Vec<K>,
-    /// The delta that created the item's entry. It stays, so the entry keeps
-    /// the row, time and turn it was first recorded with (an anchor names that
-    /// row), with its text emptied.
     pub empty: Option<K>,
 }
 
-/// Follows a fold to name the streamed deltas each item completion supersedes.
-///
-/// Only an item whose first record falls in the current turn is followed, and
-/// only up to its first completion: providers reuse placeholder ids across
-/// turns and restarts, and a later completion of the same id merges into an
-/// entry this tracker never saw whole. For a followed item two folds of its
-/// own records are kept, with and without its deltas; the deltas are
-/// superseded when the completion's text covers everything they streamed and
-/// both folds come out equal. The text rule keeps a delta stream the
-/// completion only abbreviates (a truncated command output, a lossy chunk
-/// decode), which is the only copy of what was streamed. Since the item's
-/// records are the only ones that touch its entry, equal folds mean equal
-/// entries in the whole log, provided no other record observed the clock a
-/// removed delta raised: each removed delta must be followed by a record
-/// stamped no earlier than it that is not a turn completion.
 #[derive(Debug, Clone)]
 pub struct ItemStreams<K> {
-    /// Turn count and current turn after the last record; any change ends
-    /// every followed stream.
     turn: (usize, Option<usize>),
     entries: usize,
     items: HashMap<String, Stream<K>>,
@@ -108,9 +88,6 @@ impl<K> ItemStreams<K> {
             Some(Stream::Settled) => return None,
             Some(Stream::Following(stream)) => stream,
             None => {
-                // Only an id's first entry is followed: where a reused id's
-                // records land depends on the earlier entry with that id, which
-                // the folds of the item's own records never see.
                 let creates = created
                     && fold.first_entry(item) == Some(fold.entries.len() - 1)
                     && !matches!(event, AgentEvent::ItemCompleted(_));

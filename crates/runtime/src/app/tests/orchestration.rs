@@ -14,7 +14,6 @@ fn report_callbacks_carry_the_report_verbatim_and_label_fallbacks() {
         callbacks.remove(0)
     }
 
-    // A report is the child's own words: never truncated, never supplemented.
     let report = "界".repeat(5000);
     let text = assemble_report_callback(
         "child",
@@ -81,11 +80,6 @@ fn report_callbacks_carry_the_report_verbatim_and_label_fallbacks() {
     );
 }
 
-/// A subagent's report reaches its lead, and only the report: what else it
-/// said stays in its thread, waking itself later tells the lead nothing, and
-/// one that ends its turn silent is reminded once, visibly, and then its last
-/// words go to the lead marked as a fallback. A report made after that still
-/// reaches the lead, once. A thread no other thread started cannot report.
 #[test]
 fn only_report_result_reaches_the_lead_and_a_silent_child_is_reminded_then_fallen_back() {
     use tcode_core::notice::{ORCHESTRATE_FALLBACK_LABEL, ORCHESTRATE_REPORT_LABEL};
@@ -126,7 +120,6 @@ fn only_report_result_reaches_the_lead_and_a_silent_child_is_reminded_then_falle
         persisted_assistant_event("last message"),
         completed_turn("turn-1"),
     ]);
-    // The silent child is reminded once, visibly, instead of being reported on.
     let (reminder, text) = silent.next_turn(cx);
     assert_eq!(text, CHILD_REPORT_REMINDER);
     let delivered = fleet.callbacks(cx, &["reporter", "silent"]);
@@ -191,16 +184,6 @@ fn only_report_result_reaches_the_lead_and_a_silent_child_is_reminded_then_falle
     assert!(delivered[0].contains(&format!("reported.\n{ORCHESTRATE_REPORT_LABEL}late report")));
 }
 
-/// The log Tcode stored for a dispatched Claude Code child, in the order a
-/// real one ran (October 2026) and with its content made up: its brief ran a
-/// background script, the Monitor tool woke it nine times with one-line
-/// progress messages (turns 2–10), and it reported once, in turn 12. Its lead
-/// received twelve "completed" callbacks. The contract is
-/// one: the report. `BackgroundTasksChanged` is not persisted, so the Monitor's
-/// liveness is played the way the CLI publishes it — set when the monitor
-/// starts, cleared with the result of the turn in which it ended. The brief
-/// and its turn's start are the host's own records, so the provider plays
-/// what follows them.
 #[test]
 fn a_child_waking_itself_reports_to_its_lead_once() {
     use tcode_core::session::StoredEvent;
@@ -323,9 +306,6 @@ fn a_follow_up_to_an_unloaded_subagent_is_not_answered_by_its_earlier_report() {
     assert_eq!(fleet.report(cx, "child"), AgentReport::Expected);
 }
 
-/// An orchestrator returning to a long-idle child whose worktree has since been
-/// removed must hear that the child could not start and why, not nothing (the
-/// failure folds into the already-reported turn) or that turn's old output.
 #[test]
 fn send_to_child_whose_cwd_was_removed_reports_the_start_failure() {
     let cx = &mut TestAppContext::default();
@@ -336,10 +316,6 @@ fn send_to_child_whose_cwd_was_removed_reports_the_start_failure() {
     let fleet = Fleet::new(cx, &test_store, ProviderKind::Codex, &["child"], |meta| {
         meta.project_id = Some("project".into());
     });
-    // Windows refuses to remove a directory a process is working in, and the
-    // host runs git in the child's directory when it starts and when a turn
-    // ends; in use, the idle grace outlasts both. The read at the start sees
-    // a clean tree, the one at the turn's end the child's work.
     cx.run_until(|state| state.git_status.contains_key("child"));
     std::fs::write(cwd.join("part.txt"), "done\n").unwrap();
     let child = fleet.child("child");
@@ -399,12 +375,6 @@ fn send_to_child_whose_cwd_was_removed_reports_the_start_failure() {
     assert_eq!(thread["report"], "failed", "{thread}");
 }
 
-/// A subagent's approval request reaches its lead with the harness's own
-/// options, and the lead answers with one of those ids, or cancels, unless
-/// the user keeps subagent approvals to themselves; only the lead may answer,
-/// one request at a time, with what the request offered. With approvals left
-/// to the agents, the harness's own "allow" answers on the spot, the most
-/// lasting one first.
 #[test]
 fn child_native_approval_callback_and_respond_approval_preserve_options_and_scope() {
     use agent::ApprovalOptionKind::{AllowAlways, AllowOnce, RejectOnce};
@@ -766,11 +736,6 @@ fn control_calls_in_a_members_turn_stay_inside_the_space() {
     providers.let_go();
 }
 
-/// A subagent's question reaches its lead with the harness's own questions
-/// and says whether the subagent waits; the lead answers each question, or
-/// the user does when they keep subagent answers to themselves. An answer is
-/// for a pending request, every question and no other; a question is never
-/// answered automatically.
 #[test]
 fn child_questions_reach_the_lead_and_respond_input_answers_them() {
     let cx = &mut TestAppContext::default();
@@ -952,9 +917,6 @@ fn child_questions_reach_the_lead_and_respond_input_answers_them() {
     }
 }
 
-/// A subagent that ends silent after its reminder has its last turn's final
-/// message, whole, go to the lead as the fallback: the adjacent blocks of it,
-/// without the earlier preamble or the reasoning.
 #[test]
 fn an_unreported_fallback_is_the_final_message_of_the_last_turn() {
     let cx = &mut TestAppContext::default();

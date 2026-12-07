@@ -1,20 +1,3 @@
-//! The window's attachment to a host: one transport, its pump, and the
-//! workspace store built on top of them.
-//!
-//! The window outlives any single attachment. Switching hosts replaces
-//! everything in here and nothing above it, so the guarantees are narrow and
-//! worth stating:
-//!
-//! - **Nothing blocks the window.** Teardown hands back the retiring pump's
-//!   completion as a value to await, rather than joining it on the UI thread —
-//!   which a browser, running the whole client on one executor, cannot do at
-//!   all.
-//! - **A retiring task cannot reach the next attachment.** Closing the link
-//!   closes its channels first, so anything still in flight is dropped rather
-//!   than delivered into the store that replaced it.
-//! - **Detaching is not shutting down.** The client's link closes; the host
-//!   keeps running, and every other client attached to it keeps working.
-
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity, Global, Task, Window};
@@ -24,10 +7,6 @@ use tcode_client::pairing::PairedHost;
 
 use crate::store::{HostKey, WorkspaceAttachment, WorkspaceStore};
 
-/// How this window reaches a host running inside its own process. Desktop
-/// bootstrap supplies one; a client that can never host has none, so
-/// [`AttachmentTarget::Local`] simply has nothing to open. `Err` says why that
-/// host is not running; asking again starts it again.
 pub type LocalTransport = Rc<dyn Fn(&mut App) -> Result<Transport, String>>;
 
 struct AttachmentRuntime {
@@ -87,12 +66,6 @@ pub struct Attachment {
 }
 
 impl Attachment {
-    /// Open a link to `target` and build its store, over `local` when the
-    /// target is this process's own host and through `client` otherwise.
-    /// `Ok(None)` when this client has no local host to attach to, as a
-    /// browser has none. `Err` carries why the writes this device
-    /// still had for that host could not be read; the link is not opened, and
-    /// nothing is written over them.
     pub fn open(
         target: AttachmentTarget,
         local: Option<Transport>,
@@ -133,8 +106,6 @@ impl Attachment {
                 return Err(error.message);
             }
         }
-        // The store subscribes before the link pumps, so a restored write is
-        // never replayed ahead of its subscriptions.
         let store = cx.new(|cx| {
             WorkspaceStore::new_attached(
                 link.clone(),
@@ -156,8 +127,6 @@ impl Attachment {
         self.runtime.link.clone()
     }
 
-    /// Retire this attachment. The returned receiver reports whether the pump
-    /// finished; awaiting it is optional, and never on the window's path.
     pub fn close(self, cx: &mut App) -> async_channel::Receiver<bool> {
         self.store.update(cx, |store, cx| store.detach(cx));
         self.runtime.close(cx)
@@ -276,26 +245,14 @@ impl AttachmentTarget {
 pub enum HostRequest {
     Open(AttachmentTarget),
     OpenGroup(String),
-    /// Switch this window to a newly paired machine: its group's multi-host
-    /// view when it belongs to one, otherwise that machine alone.
     Paired(Box<PairedHost>),
-    IncludeInGroup {
-        group_id: String,
-        host_id: String,
-    },
+    IncludeInGroup { group_id: String, host_id: String },
     Leave(HostKey),
-    Move {
-        host: HostKey,
-        earlier: bool,
-    },
+    Move { host: HostKey, earlier: bool },
 }
 
 pub type RequestHost = Rc<dyn Fn(HostRequest, &mut Window, &mut App)>;
 
-/// The client's own identity and the way to ask this window for a host.
-///
-/// It is deliberately separate from hosting: a client that can never host still
-/// needs saved hosts, a device name and a way to open one.
 pub struct ClientAttachment {
     host: Rc<dyn ClientHost>,
     local: bool,

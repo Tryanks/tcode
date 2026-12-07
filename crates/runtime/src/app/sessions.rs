@@ -34,7 +34,6 @@ impl ResidentSessions {
             .chain(self.parked.keys())
             .map(String::as_str)
     }
-    /// Residents borrowed one at a time at or after `revision`.
     pub(super) fn touched_since(&self, revision: u64) -> impl Iterator<Item = &str> {
         self.live
             .touched_since(revision)
@@ -45,8 +44,6 @@ impl ResidentSessions {
 const DELETED_DRAFTS_KEPT: usize = 8;
 
 impl AppState {
-    /// Advanced by every record and metadata write for the thread, so a
-    /// decision read before an await can tell it is still current.
     pub(super) fn advance_decision_revision(&mut self, id: &str) {
         let revision = self.decision_revisions.entry(id.to_owned()).or_default();
         *revision = revision
@@ -120,8 +117,6 @@ impl AppState {
         }
     }
 
-    /// Assemble the provider-bound message at the runtime boundary, or report
-    /// the attachment that cannot be read, which sends nothing.
     pub(super) fn assemble_user_message(
         &mut self,
         target_id: &str,
@@ -192,12 +187,6 @@ impl AppState {
         Ok(())
     }
 
-    /// Create a project rooted at `root`, or return the existing id when one
-    /// already covers it.
-    ///
-    /// The root is resolved and validated here, against this host's filesystem
-    /// and path rules: a client cannot decide whether `C:\src` or `/srv/src` is
-    /// absolute, what `~` stands for, or whether the directory exists.
     pub fn create_project(
         &mut self,
         root: PathBuf,
@@ -590,11 +579,6 @@ impl AppState {
         Ok(())
     }
 
-    /// Take a thread to `cwd`, where its provider reports the native session moved: on its
-    /// own (the model moved it, or entered or left a worktree) or as a move of the thread
-    /// asked, which [`move_meta`] has already recorded. A worktree the thread owns there
-    /// becomes the one it works in, and the one it leaves stays owned. `false` when the
-    /// thread is already there.
     pub(super) fn follow_native_move(
         &mut self,
         session_id: &str,
@@ -798,10 +782,6 @@ impl AppState {
         );
     }
 
-    /// Finalize a finished run. The index is reloaded in this mailbox turn, so
-    /// its replacement reaches clients before the `Finished` status published
-    /// by the follow-up turn — a subscriber never sees `Finished` with a stale
-    /// session list.
     fn complete_external_import(
         &mut self,
         project_id: &str,
@@ -862,8 +842,6 @@ impl AppState {
         }));
     }
 
-    /// Search this host's own stored sessions in index order, on the blocking
-    /// executor.
     pub fn search_session_content(
         &self,
         query: String,
@@ -888,9 +866,6 @@ impl AppState {
         executor.unblock(move || search.search(&sessions, &query, limit))
     }
 
-    /// Bring every thread's search entries up to date in the background, so
-    /// the first search after an upgrade reads text instead of folding every
-    /// log.
     pub(crate) fn index_session_search(&self, cx: &mut HostCx) {
         let search = self.session_search.clone();
         let ids: Vec<_> = self.sessions.iter().map(|meta| meta.id.clone()).collect();
@@ -1107,9 +1082,6 @@ impl AppState {
         &self.user_directories
     }
 
-    /// Whether a client may save an attachment into `dir` with extension
-    /// `ext`: only a directory below this host's attachments root, named
-    /// without traversal, and only a plain extension for the generated name.
     pub(crate) fn accepts_attachment(&self, dir: &Path, ext: &str) -> bool {
         dir.starts_with(user_files::attachments_root(self.store.root()))
             && !dir
@@ -1118,8 +1090,6 @@ impl AppState {
             && tcode_core::attachments::is_safe_extension(ext)
     }
 
-    /// Persist attachment bytes to a previously captured active-session target.
-    /// Callers run this blocking helper on the background executor.
     pub fn save_attachment_to_dir(dir: &Path, bytes: &[u8], ext: &str) -> std::io::Result<PathBuf> {
         std::fs::create_dir_all(dir)?;
         let path = dir.join(format!("{}.{ext}", uuid::Uuid::new_v4()));
@@ -1197,9 +1167,6 @@ impl AppState {
         }
     }
 
-    /// Persist a restart-continuity marker naming the Settings page to reopen and
-    /// the session that is active now. Written before a Screen Recording request
-    /// or an explicit relaunch, so an externally-initiated quit reopens cleanly.
     pub fn write_relaunch_marker(
         &self,
         target_id: Option<&str>,
@@ -1218,10 +1185,6 @@ impl AppState {
         tcode_services::relaunch::clear(self.store.root())
     }
 
-    /// Apply a marker taken at launch: reopen the recorded session and open
-    /// Settings on the recorded page. The page reruns a permission recheck as it
-    /// mounts, so the user immediately sees the post-restart status. No-op when
-    /// there is no marker (the normal launch path).
     pub fn apply_pending_relaunch(&mut self) -> (Option<String>, Option<String>) {
         let Some(marker) = self.pending_relaunch.take() else {
             return (None, None);
@@ -1232,8 +1195,6 @@ impl AppState {
         (Some(marker.reopen_settings), session_id)
     }
 
-    /// A queued message, whoever sent it and whenever it is due, holds the thread open:
-    /// settling never drops one.
     pub(super) fn settle_thread_busy(&self, id: &str) -> bool {
         self.thread_busy(id)
             || self
@@ -1295,8 +1256,6 @@ impl AppState {
         }
     }
 
-    /// Settle this thread only: detach its provider and close its idle
-    /// terminals. Children are separate threads.
     pub(super) fn settle_session_at(
         &mut self,
         id: &str,
@@ -1341,9 +1300,6 @@ impl AppState {
         self.persist_meta(&meta, cx);
     }
 
-    /// Pinning promotes a settled thread to Active without stamping
-    /// `unsettled_at`. A thread already pinned keeps its time and key, so a
-    /// raced duplicate never moves a thread the user placed.
     pub fn pin_session(&mut self, id: &str, order_key: Option<String>, cx: &mut HostCx) {
         let Some(mut meta) = self.find_meta(id).filter(|meta| meta.archived_at.is_none()) else {
             return;
@@ -1366,8 +1322,6 @@ impl AppState {
         self.persist_meta(&meta, cx);
     }
 
-    /// Unpinning clears the key too: pinning again is a fresh slot unless
-    /// the client supplies the old one. The thread stays in Active.
     pub fn unpin_session(&mut self, id: &str, cx: &mut HostCx) {
         let Some(mut meta) = self.find_meta(id).filter(|meta| meta.archived_at.is_none()) else {
             return;
@@ -1412,10 +1366,6 @@ impl AppState {
         self.evaluate_thread_settlement(id, cx);
     }
 
-    /// A message accepted for this thread: reopen it and make any completion
-    /// already on its way from it stale. Its queued work blocks settlement
-    /// until the provider records it. The user speaking withdraws a self-settle
-    /// grant: the thread may only settle itself again if asked anew.
     pub(super) fn reactivate_session(&mut self, id: &str, cx: &mut HostCx) {
         let Some(mut meta) = self.find_meta(id).filter(|meta| meta.archived_at.is_none()) else {
             return;
@@ -1456,8 +1406,6 @@ impl AppState {
         self.archive_session_ids(&[session_id.to_owned()], cx.clock().unix_secs(), cx);
     }
 
-    /// Restore an archived thread (Settings → Archived Threads → Unarchive).
-    /// A thread that was read before archiving stays read.
     pub fn unarchive_session(&mut self, session_id: &str, cx: &mut HostCx) {
         let Some(archived_at) = self
             .sessions
@@ -1508,7 +1456,6 @@ impl AppState {
         for id in &ids {
             self.retire_provider_work(id, cx);
             self.shutdown_active(id, cx);
-            // An archived conversation must not leave an off-screen PTY running.
             self.terminal_workspaces
                 .remove(&ConversationDestination::Thread(id.to_string()));
             self.drop_background(id, cx);
@@ -1528,8 +1475,6 @@ impl AppState {
             .map(|meta| {
                 let mut meta = meta.clone();
                 meta.archived_at = Some(archived_at);
-                // To its lead, an agent archived before settle is cancelled:
-                // restoring it later must not hold the lead again.
                 if meta.is_dispatched() && !meta.is_settled() && meta.cancelled_at.is_none() {
                     meta.cancelled_at = Some(archived_at);
                 }
@@ -1573,13 +1518,6 @@ impl AppState {
         }
     }
 
-    /// Permanently delete a thread and every thread under it (the tree
-    /// archive acts on): stop their providers, close their terminals, delete
-    /// their metas and event logs in one transaction, and (when
-    /// `remove_worktree`) remove each git worktree they own that no remaining
-    /// thread works in. A worktree they own that is not removed is recorded as
-    /// kept, so the startup sweep leaves it. Their uploads are removed off
-    /// the host, and the task returned ends when they are gone.
     pub fn delete_session(
         &mut self,
         session_id: &str,
@@ -1835,8 +1773,6 @@ impl AppState {
             .is_some_and(ActiveSession::has_work)
     }
 
-    /// Advance a thread's last-visited watermark to the `updated_at` a client
-    /// has shown. A late acknowledgement never rewinds a newer one.
     pub fn mark_session_read(&mut self, session_id: &str, through: u64, cx: &mut HostCx) {
         if self
             .settings
@@ -1865,9 +1801,6 @@ impl AppState {
         self.persist_settings(cx);
     }
 
-    /// Whether a thread shows an unread dot: it has been visited before, its
-    /// update time is newer than that visit, it is not the active thread, and
-    /// it is not settled.
     pub(crate) fn session_unread(&self, meta: &SessionMeta) -> bool {
         !meta.is_settled()
             && !self.residents.live.contains_key(&meta.id)
@@ -1900,8 +1833,6 @@ impl AppState {
         });
     }
 
-    /// Choose the draft's workspace mode (checkout-row picker). No-op unless the
-    /// active thread is an unstarted draft.
     pub fn set_draft_workspace(&mut self, target_id: &str, mode: WorkspaceMode, _cx: &mut HostCx) {
         if let Some(active) = self.resident_mut(target_id).filter(|a| a.draft) {
             active.draft_workspace = mode;
@@ -2078,11 +2009,6 @@ impl AppState {
         ActiveSession::new(meta, true, provider_commands)
     }
 
-    /// The provider + model a new draft should start with: the most recently
-    /// updated, non-archived session in this project. Of its options, the
-    /// reasoning effort and the permission are inherited. Projects without
-    /// active history fall back to the most recently updated non-archived
-    /// global session (or the Claude default), without inheriting options.
     #[allow(clippy::type_complexity)]
     pub(super) fn draft_defaults(
         &self,
@@ -2119,9 +2045,6 @@ impl AppState {
                 meta.provider,
                 meta.model.clone(),
                 meta.acp_agent_id.clone(),
-                // Inherit the profile too, so "new thread" keeps talking to the
-                // same third-party endpoint instead of falling back to the
-                // built-in provider (which would reject the profile's model).
                 meta.profile_id.clone(),
                 selection(agent::EFFORT_OPTION_ID),
                 permission,
@@ -2146,9 +2069,6 @@ impl AppState {
         }
     }
 
-    /// The permission a new conversation with `provider` starts at: the
-    /// project's configured value, else the Harness's, else `inherited` (the
-    /// one the thread it follows ran with), else the provider's recommended one.
     pub(super) fn initial_permission_selection(
         &self,
         project_id: Option<&str>,
@@ -2195,11 +2115,6 @@ impl AppState {
         }
     }
 
-    /// The reasoning effort last used with exactly this (provider, profile,
-    /// model), from the most recently updated session that ran it (archived included:
-    /// memory outlives the thread). Model switches restore this instead of
-    /// resetting to the model's default. Keyed per model, so the remembered
-    /// value is always one the model accepts.
     pub(super) fn remembered_effort(
         &self,
         provider: ProviderKind,
@@ -2369,8 +2284,6 @@ impl AppState {
         Ok(Some((profile, model)))
     }
 
-    /// Persist the active draft as a real session.
-    /// The session id is preserved, so its already-recorded events line up.
     pub(super) fn commit_draft(&mut self, target_id: &str, cx: &mut HostCx) {
         if let Some(active) = self.resident_mut(target_id)
             && active.draft
@@ -2429,9 +2342,6 @@ impl AppState {
         }
         self.timeline_loads.entry(session_id.clone()).or_default();
         let load = TimelineLoad { generation, target };
-        // A cached log is the whole conversation, including appends whose
-        // writes are still queued, so the timeline derives from it and never
-        // from the store, which lags the writes still queued.
         match self.event_records.get(&session_id) {
             Some(log) => {
                 let cursor = log.end();
@@ -2454,9 +2364,6 @@ impl AppState {
         Some(settles)
     }
 
-    /// Mark `fold`, the cached log's fold up to row `cursor`, idle as `load`
-    /// asks, then make it the session's unless a later load superseded `load`
-    /// or the session left the residency it was loaded for.
     pub(super) fn fold_timeline(
         &mut self,
         session_id: String,
@@ -2495,8 +2402,6 @@ impl AppState {
                     return;
                 }
                 let mut timeline = timeline;
-                // A resident session's log stays cached; records it accepted
-                // after `cursor` continue it.
                 if let Some(log) = state.event_records.get(&session_id) {
                     for record in log.records_from(cursor) {
                         timeline.apply_at(record.ts, &record.event);
@@ -2511,13 +2416,6 @@ impl AppState {
         });
     }
 
-    /// A thread whose last turn is still open while nothing runs it lost what
-    /// ran it: its process closed, before or across a host restart, or a
-    /// native subagent's parent left without a close. The turn ends as
-    /// interrupted when its last record was made, so it stops reporting work
-    /// nothing can finish and the next message opens a turn of its own
-    /// instead of joining it. A turn no provider started, as the one a rewind
-    /// opens for what comes next, stays open.
     pub(super) fn repair_orphaned_turn(&mut self, id: &str, cx: &mut HostCx) {
         let Some(session) = self.resident(id) else {
             return;
@@ -2559,12 +2457,6 @@ impl AppState {
         );
     }
 
-    /// Background work still open in a log no process can finish any more
-    /// ends as interrupted in Tcode's log: a log loaded while the thread has
-    /// no process, as a fork not started yet or a thread reopened after the
-    /// host restarted, and for a native subagent's mirror while its parent
-    /// has none either. The harness's session, which the model reads, is left
-    /// as it is.
     pub(super) fn interrupt_unowned_background_work(&mut self, id: &str, cx: &mut HostCx) {
         let has_process = |session: &ActiveSession| !matches!(session.runtime, Runtime::Idle);
         let Some(session) = self.resident(id).filter(|session| !has_process(session)) else {
@@ -2594,10 +2486,6 @@ impl AppState {
             return;
         };
 
-        // A parked session is re-adopted, not replayed cold: its process, pump
-        // and queue come back as they were, and the timeline is rebuilt from the
-        // cached log — which stayed current while parked, because `record_event`
-        // routes by session id.
         if let Some(mut parked) = self.residents.take_parked(session_id) {
             log::info!(
                 "re-adopting parked session {} (turn in flight: {}, queued: {})",
@@ -2655,12 +2543,6 @@ impl AppState {
     }
 }
 
-/// Point a thread at `cwd`, the directory it moved to. Where its native session goes along
-/// ([`agent::Caps::session_move`]), this returns the move for the timeline to show, and the
-/// provider is sent there before its next turn. Otherwise the native session belongs to the
-/// directory it ran in — Claude Code keeps its sessions per directory and cannot resume one
-/// from another — so the next turn starts a fresh provider session in `cwd`, handed the
-/// conversation so far by the relay owner (`hand_off_conversation`).
 fn move_meta(meta: &mut SessionMeta, cwd: PathBuf) -> Option<AgentEvent> {
     let from = std::mem::replace(&mut meta.cwd, cwd);
     if meta.provider.caps().session_move
@@ -2704,8 +2586,6 @@ fn project_directory_error(error: std::io::Error) -> ProtocolError {
     }
 }
 
-/// The files at `paths` as message attachments, or the path that cannot be
-/// read and why.
 pub(super) fn read_attachments(paths: Vec<PathBuf>) -> Result<Vec<Attachment>, String> {
     paths
         .into_iter()
@@ -2720,7 +2600,6 @@ pub(super) fn read_attachments(paths: Vec<PathBuf>) -> Result<Vec<Attachment>, S
         .collect()
 }
 
-/// Why a thread cannot be forked right now, if it cannot.
 pub(super) fn fork_refusal(availability: ForkAvailability) -> Option<&'static str> {
     match availability {
         ForkAvailability::Unsupported => Some("This provider does not support conversation forks."),

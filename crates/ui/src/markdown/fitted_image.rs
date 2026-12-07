@@ -1,15 +1,3 @@
-//! Block images scaled to the available width with their aspect ratio kept.
-//!
-//! GPUI's `img` turns an auto width and height into the image's pixel size;
-//! a `max_w` then narrows the box but leaves its height, and `ObjectFit`
-//! letterboxes the picture inside it. This element gives `img` a size that
-//! is already proportional, until `img` derives its height from a clamped
-//! width itself.
-//!
-//! The picture fades in over its tile once it decodes, and the block's size
-//! glides from the tile's to the picture's, so the blocks after it move down
-//! rather than jump: `img` reports neither.
-
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, Entity, GlobalElementId,
     ImageSource, InspectorElementId, IntoElement, LayoutId, ObjectFit, Pixels, Size, Style, Styled,
@@ -101,8 +89,6 @@ impl<E: IntoElement + Styled + 'static> Element for FittedImage<E> {
             let owner = self.owner.clone();
             let path = self.path.clone();
             let revision = self.revision;
-            // ListState can be borrowed while its children lay out. Invalidate
-            // its cached heights after this frame, not from inside that borrow.
             cx.defer(move |cx| {
                 let _ = owner.update(cx, |state, cx| {
                     state.image_resized(path, revision, intrinsic, cx)
@@ -184,10 +170,6 @@ impl<E: IntoElement + Styled + 'static> Element for FittedImage<E> {
     }
 }
 
-/// The largest size with `intrinsic`'s aspect ratio that fits the available
-/// width and [`MAX_HEIGHT`], never larger than `intrinsic` itself. An image that has not
-/// loaded holds the tile drawn for an image without a preview, the size it keeps if it
-/// never loads; the host's preview does not report its size before it is decoded.
 pub(super) fn fit(intrinsic: Size<Pixels>, available_width: Option<Pixels>) -> Size<Pixels> {
     if intrinsic.width <= Pixels::ZERO || intrinsic.height <= Pixels::ZERO {
         return fit(UNPREVIEWED, available_width);

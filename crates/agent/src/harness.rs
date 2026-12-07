@@ -10,10 +10,6 @@ pub struct HarnessFacts {
     pub sign_in_command: Option<&'static str>,
     pub config_dir_env: Option<&'static str>,
     pub default_config_dir: Option<&'static str>,
-    /// The arguments that sign an account in and out, for a harness whose
-    /// sign-in Tcode runs ([`crate::Caps::account_login`]). Antigravity has
-    /// none to sign out with: it signs out over ACP
-    /// (`crate::antigravity::sign_out`).
     pub login_args: &'static [&'static str],
     pub logout_args: &'static [&'static str],
     pub login_code_prompt: Option<&'static str>,
@@ -33,7 +29,6 @@ impl HarnessFacts {
 pub enum NativeMcpConfig {
     McpServersJson,
     CodexToml,
-    /// `mcp.servers` in what `opencode debug config` resolves.
     OpenCodeResolved,
 }
 
@@ -41,7 +36,6 @@ pub enum NativeMcpConfig {
 pub struct NativeMcpServer {
     pub name: String,
     pub remote: bool,
-    /// The command it runs, or the origin it is reached at.
     pub target: String,
     pub enabled: bool,
 }
@@ -84,10 +78,6 @@ const CLAUDE_ENDPOINT: Endpoint = Endpoint {
     }],
 };
 
-// Codex reaches a third-party API through a `[model_providers]` table in its
-// config.toml rather than through these variables alone, so it offers no
-// endpoint profiles; the variables still tell an API-key setup from a
-// signed-in account.
 const CODEX_ENDPOINT: Endpoint = Endpoint {
     base_url_env: "OPENAI_BASE_URL",
     native_base_url: "https://api.openai.com/v1",
@@ -98,8 +88,6 @@ const CODEX_ENDPOINT: Endpoint = Endpoint {
     presets: &[],
 };
 
-// Antigravity signs in through the OS keyring; GEMINI_API_KEY and AGY_ADC_AUTH
-// switch it off the Google account subscription whose quotas `/usage` reports.
 const ANTIGRAVITY_ENDPOINT: Endpoint = Endpoint {
     base_url_env: "",
     native_base_url: "",
@@ -155,17 +143,12 @@ impl ProviderKind {
                 sign_in_command: Some("codex login"),
                 config_dir_env: Some("CODEX_HOME"),
                 default_config_dir: Some("~/.codex"),
-                // The device-code flow prints a page and a one-time code
-                // instead of opening a local callback server.
                 login_args: &["login", "--device-auth"],
                 logout_args: &["logout"],
                 login_code_prompt: None,
                 endpoint: Some(CODEX_ENDPOINT),
                 toggles: &[],
                 native_mcp: Some(NativeMcpConfig::CodexToml),
-                // `thread/revert` and `thread/reverted`, the newest app-server
-                // methods the adapter uses, first appear in codex-cli 0.148.0
-                // (`app-server-protocol/src/protocol/common.rs`).
                 min_version: Some((0, 148, 0)),
             },
             ProviderKind::Pi => HarnessFacts {
@@ -175,10 +158,6 @@ impl ProviderKind {
                 default_config_dir: Some("~/.pi/agent"),
                 toggles: &[TRUST_PROJECT_EXTENSIONS],
                 native_mcp: Some(NativeMcpConfig::McpServersJson),
-                // `pi.registerMcpServer()`, through which Tcode's MCP servers
-                // reach a session, first appears in 0.99.0; a run an extension
-                // starts keeps the prompt sections of `before_agent_start`
-                // from 1.2.0 (`CHANGELOG.md`).
                 min_version: Some((1, 2, 0)),
                 ..none
             },
@@ -191,9 +170,6 @@ impl ProviderKind {
                 }),
                 sign_in_command: Some("opencode auth login"),
                 native_mcp: Some(NativeMcpConfig::OpenCodeResolved),
-                // The adapter waits for the server's `/api/info`, which 2.0.6
-                // is the first release to serve (2.0.0–2.0.5 never answer it);
-                // every other route and event it reads is in 2.0.6's binary.
                 min_version: Some((2, 0, 6)),
                 ..none
             },
@@ -225,9 +201,6 @@ impl ProviderKind {
                     "curl -fsSL https://antigravity.google/cli/install.sh | bash"
                 }),
                 sign_in_command: Some("agy acp --login"),
-                // Prints the sign-in page, then "Then paste the authorization
-                // code, or the full URL of the page you land on, and press
-                // Enter:" (1.5.14).
                 login_args: &["acp", "--login"],
                 login_code_prompt: Some("paste the authorization code"),
                 endpoint: Some(ANTIGRAVITY_ENDPOINT),
@@ -250,10 +223,6 @@ pub fn config_dir(kind: ProviderKind, launch_env: &crate::LaunchEnv) -> Option<s
     }
 }
 
-/// Seed a new account's empty config directory `home` so the CLI starts in it
-/// without first-run prompts, copying the user's own configuration from
-/// `inherit` when given. `api_key` seeds it for an endpoint profile, which
-/// never signs in. Blocking.
 #[cfg(feature = "process")]
 pub fn prepare_account_home(
     kind: ProviderKind,

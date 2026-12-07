@@ -51,8 +51,6 @@ impl OriginalTarget {
 pub struct OriginalMetadata {
     pub len: u64,
     pub mime: Option<String>,
-    /// The image's displayed width and height in pixels, orientation applied, when its header
-    /// names them; known before its bytes arrive.
     pub dimensions: Option<(u32, u32)>,
 }
 

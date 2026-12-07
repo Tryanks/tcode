@@ -1,9 +1,3 @@
-//! What this machine answers the other machines of its group, and its way to
-//! them. Requests arrive as [`tcode_protocol::Query::Machine`] from a
-//! [`tcode_protocol::Principal::Machine`], after the transport has checked
-//! the machine is a member and that this machine's switches take the kind of
-//! request; requests go out through the [`MachineLink`] the composition root
-//! gave the host.
 mod arrivals;
 mod leads;
 #[cfg(test)]
@@ -33,9 +27,6 @@ const SEND_AGAIN_EVERY: Duration = Duration::from_secs(10 * 60);
 #[derive(Default)]
 pub(crate) struct MachineWork {
     in_flight: HashMap<String, bool>,
-    /// The reports of this machine's children that their lead's machine has queued since
-    /// this host started. They wait there for the lead's harness to take them, so only the
-    /// slow check sends them again, in case that machine stopped before its lead took them.
     queued_there: HashSet<String>,
     reports_sent: HashMap<String, String>,
     check: Option<HostTask<()>>,

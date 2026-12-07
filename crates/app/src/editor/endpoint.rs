@@ -1,7 +1,3 @@
-//! The local endpoint through which `tcode ssh-proxy` reaches the running app:
-//! a Unix socket inside the data directory, or a named pipe on Windows. Only
-//! the current user can connect.
-
 use std::io::{self, Read, Write};
 use std::path::Path;
 
@@ -58,8 +54,6 @@ mod platform {
                 }
                 result => result?,
             };
-            // Until this narrows it, the socket's mode comes from the umask;
-            // the 0700 directory keeps other users out in the meantime.
             fs::set_permissions(&path, Permissions::from_mode(0o600))?;
             Ok(Listener { listener })
         }
@@ -253,8 +247,6 @@ mod platform {
                 Err(error) if error.raw_os_error() == Some(ERROR_PIPE_CONNECTED.0 as i32) => Ok(()),
                 result => result.map(drop),
             };
-            // The next instance exists before this one can close, so the name
-            // never lapses for another process to take.
             *self.pending.lock().unwrap_or_else(PoisonError::into_inner) =
                 instance(&self.name, &self.security, false).ok();
             connected?;
@@ -299,8 +291,6 @@ mod platform {
     fn pipe_name(data_dir: &Path) -> io::Result<Vec<u16>> {
         let directory = std::fs::canonicalize(data_dir)?;
         let directory = directory.to_string_lossy().to_lowercase();
-        // FNV-1a: every Tcode build must derive the same name, which std's
-        // hasher does not promise.
         let hash = directory
             .bytes()
             .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
@@ -439,8 +429,6 @@ mod platform {
                     Ok(handle) => {
                         // SAFETY: a fresh handle owned by nothing else.
                         let handle = unsafe { OwnedHandle::from_raw_handle(handle.0) };
-                        // Anyone may create a pipe of this name before Tcode
-                        // does, and would then be the machine to ssh.
                         if !served_by_this_user(raw(&handle)).unwrap_or(false) {
                             return Err(io::Error::new(
                                 io::ErrorKind::PermissionDenied,
@@ -539,10 +527,6 @@ mod platform {
         }
     }
 
-    /// Start one overlapped operation on `handle` and wait for it to finish.
-    /// When `shut` is set by the time the operation is pending, it is
-    /// cancelled, closing the gap between a shutdown and an operation that
-    /// started after its cancellation.
     fn overlapped(
         handle: HANDLE,
         shut: Option<&AtomicBool>,

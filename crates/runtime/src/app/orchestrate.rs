@@ -54,8 +54,6 @@ pub(super) struct McpWiring {
     pub(super) visualize_tokens: Option<visualize_mcp::TokenRegistry>,
     pub(super) visualize_registrations: HashMap<String, agent::McpRegistration>,
     pub(super) visualize_offered: Option<visualize_mcp::Offered>,
-    /// Why the MCP servers did not start, until the first thread that would have had them
-    /// starts and the user is told.
     pub(super) unavailable: Option<String>,
 }
 
@@ -501,18 +499,12 @@ impl AppState {
         self.persist_meta(&meta, cx);
     }
 
-    /// Hand the lead's (or tcode's own) message to a child: steered into a
-    /// live turn, otherwise queued as the child's next turn. Reports which.
     pub(super) fn deliver_to_child(
         &mut self,
         thread_id: &str,
         message: String,
         cx: &mut HostCx,
     ) -> Result<&'static str, String> {
-        // A live turn accepts the message right away — same routing as
-        // parent callbacks. Queueing a mid-turn correction until the
-        // turn ends would deliver it after the work it was meant to
-        // redirect (and never, if the turn hangs).
         let can_steer = self
             .resident(thread_id)
             .is_some_and(|child| child.turn_in_flight && child.can_steer());
@@ -619,9 +611,6 @@ impl AppState {
         let timeline = &resident.timeline;
         let usage = timeline.usage;
         let mcp_servers_attached = resident.mcp_servers_attached;
-        // A report made before the lead's latest message answers an earlier one. The
-        // expectation may have opened before the child's log was loaded, so its time decides
-        // as well as the item delivered last.
         let opened_ms = expectation.opened_at.saturating_mul(1000);
         let report = timeline
             .last_report()
@@ -693,7 +682,6 @@ impl AppState {
         self.deliver_report_to_parent(child_id, &lead, text, expectation, cx);
     }
 
-    /// The child can no longer deliver what it owes: its lead hears why, once.
     pub(super) fn fail_child_expectation(&mut self, child_id: &str, error: &str, cx: &mut HostCx) {
         let Some((child, lead, mut expectation)) = self.expectant_child(child_id) else {
             return;
@@ -784,9 +772,6 @@ impl AppState {
         self.deliver_to_lead(&child, &lead, text, &mut child_cx);
     }
 
-    /// A child's question goes to its lead, as an approval does; in Manual
-    /// mode the lead is only told that the user answers it. Delivered once per
-    /// request, whether the child blocks on it or keeps working.
     pub(super) fn deliver_child_user_input_callback(
         &mut self,
         child_id: &str,
@@ -840,9 +825,6 @@ impl AppState {
         self.deliver_to_lead(&child, &lead, text, &mut child_cx);
     }
 
-    /// A child's approval or question for its lead, wherever that is. One on another
-    /// machine hears it once, when it can be reached: a request lives only as long as the
-    /// child's provider does.
     fn deliver_to_lead(&mut self, child: &SessionMeta, lead: &Lead, text: String, cx: &mut HostCx) {
         match lead {
             Lead::Here(parent_id) => {
@@ -852,13 +834,6 @@ impl AppState {
         }
     }
 
-    /// Deliver a child result into the orchestrator's current reasoning turn.
-    ///
-    /// A foreground parent already used `steer`, but a parked parent used to put
-    /// callbacks into its ordinary queue. Parallel children could therefore
-    /// leave results stranded while the orchestrator planned from only the first
-    /// completion. Steering is session lifecycle behavior, not UI focus behavior,
-    /// so foreground and parked parents follow the same routing here.
     pub(super) fn deliver_orchestrate_callback_to_parent(
         &mut self,
         parent_id: &str,
@@ -868,8 +843,6 @@ impl AppState {
         self.deliver_callback(parent_id, text, None, cx);
     }
 
-    /// A child's report, outcome or failure for its lead, kept with the child
-    /// until the lead's provider takes it.
     fn deliver_report_to_parent(
         &mut self,
         child_id: &str,
@@ -961,8 +934,6 @@ impl AppState {
         settled
     }
 
-    /// After a restart: the reports a lead's queue held when the host stopped, and what
-    /// this machine still owes the other machines of its group.
     pub fn resume_undelivered_reports(&mut self, cx: &mut HostCx) {
         let undelivered: Vec<_> = self
             .sessions
@@ -1013,9 +984,6 @@ impl AppState {
         let can_steer = self
             .resident(parent_id)
             .is_some_and(|parent| parent.turn_in_flight && parent.can_steer());
-        // A steered callback is already part of this turn, so persist it just
-        // like a user-triggered steer before handing it to the provider. With
-        // the provider channel gone it waits for the next start instead.
         let reports: Vec<_> = report.into_iter().collect();
         if can_steer && self.steer_host_message(parent_id, &text, reports.clone(), cx) {
             return;
@@ -1044,8 +1012,6 @@ pub(super) fn provider_named(name: &str) -> Option<ProviderKind> {
         .find(|kind| tcode_core::settings::provider_key(*kind) == name)
 }
 
-/// The permission value a subagent starts with: what Settings → Control child approval
-/// chooses from the provider's native control, `None` for a provider without one.
 pub(super) fn resolve_child_permission(
     descriptor: Option<OptionDescriptor>,
     mode: ChildApprovalMode,
@@ -1178,7 +1144,6 @@ pub(super) fn approval_request_summary(request: &agent::ApprovalRequest) -> Stri
 
 pub(super) enum CallbackBody<'a> {
     Report(&'a str),
-    /// The child never reported: its final message stands in, delivered verbatim.
     Fallback(&'a str),
     Failure(&'a str),
 }

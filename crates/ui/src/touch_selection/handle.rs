@@ -17,18 +17,6 @@ pub(crate) type SnapshotSource = Rc<dyn Fn(&Window, &App) -> Option<TouchSelecti
 pub(crate) type DragHandler =
     Rc<dyn Fn(SelectionEdge, TouchPhase, Point<Pixels>, &mut Window, &mut App)>;
 
-/// The grab handles at the ends of an input's touch selection, floating
-/// above the text: its knobs reach past the field's edge, where the field's
-/// own clip would cut them off.
-///
-/// The handles read the selection's geometry as they paint, after the input
-/// has painted this frame, so they sit on the text as it is now rather than
-/// as it was a frame ago while it scrolls.
-///
-/// A handle claims the touch drag that begins on it before the window can
-/// take the drag for panning, and blocks the mouse so a stray tap on it does
-/// not reach the text underneath. A mouse can drag it too, which is how it is
-/// exercised without a touch screen.
 #[derive(IntoElement)]
 pub(crate) struct SelectionHandles {
     id: gpui::ElementId,
@@ -98,8 +86,6 @@ impl SelectionHandles {
         window: &mut Window,
     ) {
         for handle in handles {
-            // Touch: the drag is offered on the first touch, before it can
-            // become a tap, a long press or a pan.
             window.on_mouse_event({
                 let hitbox = handle.hitbox.clone();
                 let edge = handle.edge;
@@ -134,8 +120,6 @@ impl SelectionHandles {
             });
         }
 
-        // The drag in progress is read live: it may have begun after this
-        // frame painted, and its first moves must not be lost.
         let dragging = {
             let source = source.clone();
             move |window: &Window, cx: &App| source(window, cx).and_then(|s| s.dragging)

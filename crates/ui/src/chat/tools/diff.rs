@@ -78,8 +78,6 @@ pub(in crate::chat) fn files_header(edit: &Edit) -> Header {
         .chip((added != 0 || deleted != 0).then_some(Chip::Lines { added, deleted }))
 }
 
-/// What the harness gave back for an edit: why it failed, as its error, or
-/// the text its tool returned, folded until asked for.
 pub(in crate::chat) fn edit_output(
     entry: &TimelineEntry,
     output: &str,
@@ -124,14 +122,6 @@ pub(in crate::chat) fn file_copy_items(file: &EditedFile) -> Vec<(String, String
     items
 }
 
-/// The built inline diffs of expanded live file edits, by row key.
-///
-/// Building one diffs and syntax-highlights the whole patch, while its row
-/// renders every frame and the patch changes only when the provider reports
-/// more of it. An entry is rebuilt when its path, patch or theme changes, and
-/// kept only while its row renders it: [`Self::sweep`] drops every entry the
-/// frame before did not render, as GPUI drops the element state of an element
-/// a frame leaves out, so a diff scrolled or folded away is built again.
 pub(in crate::chat) struct InlineDiffCache {
     diffs: HashMap<String, InlineDiff>,
 }
@@ -182,7 +172,6 @@ impl InlineDiffCache {
         self.diffs.clear();
     }
 
-    /// Call once per frame, before the rows render.
     pub(in crate::chat) fn sweep(&mut self) {
         self.diffs
             .retain(|_, diff| std::mem::take(&mut diff.rendered));
@@ -277,9 +266,6 @@ fn render_inline_diff(key: &str, diff: &InlineDiff, cx: &App) -> AnyElement {
     .with_sizing_behavior(ListSizingBehavior::Infer)
     .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
     .with_width_from_item(Some(diff.widest))
-    // The masks move the offset and the list only clips: GPUI's own wheel
-    // handling would move the timeline with it and map vertical input onto
-    // the horizontal axis of a diff too short to scroll vertically.
     .overflow_hidden()
     .w_full()
     .max_h(px(240.));

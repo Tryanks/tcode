@@ -1,7 +1,3 @@
-//! Windows for the harness's own calls about the session rather than the
-//! workspace: the tools it loaded, the skill it launched, and its automatic
-//! reviewer's verdict on an action.
-
 use std::path::Path;
 
 use agent::{ItemStatus, ToolFamily};

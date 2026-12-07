@@ -95,9 +95,6 @@ impl Popover {
         self.appearance = value;
         self
     }
-    /// Open while the pointer rests on the trigger or the content, after
-    /// gpui-base `HoverCard`'s open and close delays, instead of on a press.
-    /// It takes no focus, as a hover card does not.
     pub fn open_on_hover(mut self) -> Self {
         self.hover = true;
         self
@@ -210,11 +207,6 @@ impl RenderOnce for Popover {
         });
 
         if leaving && let Some(trigger) = trigger {
-            // gpui-base's Popover mounts content only while open and has no
-            // exit of its own, so while the content leaves this draws the same
-            // Popup tree base draws when open — the same element ids, so state
-            // inside the content carries over — with base's closed trigger
-            // wiring repeated, and the content inert.
             let content =
                 content.map(|builder| state.update(cx, |state, cx| builder(state, window, cx)));
             let surface = surface(appearance, progress, cx)
@@ -748,8 +740,6 @@ mod tests {
         window.update(|window, cx| window.draw(cx).clear(cx));
         let trigger = window.debug_bounds("sheet-trigger").expect("trigger");
         window.simulate_click(trigger.center(), gpui::Modifiers::default());
-        // Let the 180ms present transition finish so the sheet is at its
-        // resting position before the option is hit-tested.
         window.update(|window, cx| window.draw(cx).clear(cx));
         window.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(

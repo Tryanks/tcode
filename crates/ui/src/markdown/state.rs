@@ -47,8 +47,6 @@ pub(super) struct CodeScroll {
     pub(super) width: Rc<Cell<Pixels>>,
 }
 
-/// What the last right-click landed on, recorded by the inline that was hit
-/// and read by the view's context menu, which opens after the press settles.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum PendingContextTarget {
     Link(PendingLinkMenu),
@@ -60,7 +58,6 @@ pub(super) enum PendingContextTarget {
     Math {
         path: String,
         latex: String,
-        /// `None` when the formula does not lay out, so only its source exists.
         show_source: Option<bool>,
     },
 }
@@ -72,7 +69,6 @@ pub type ImageStandInFn =
 #[derive(Clone)]
 pub struct ImageResolver {
     pub source: ImageSourceFn,
-    /// What stands in for an owned URL until it can be drawn: a loading box, or why it cannot.
     pub pending: ImageStandInFn,
 }
 
@@ -100,14 +96,7 @@ pub struct MarkdownState {
     pub(super) list_state: ListState,
     item_heights: Rc<RefCell<render::ItemHeights>>,
     image_sizes: HashMap<String, Size<Pixels>>,
-    /// The glides of parts whose size changes at rest (a picture that
-    /// decoded, a formula shown as its source), by render path. Kept here,
-    /// not in element state, because the document measures its blocks under
-    /// other element ids than it paints them, and both must size alike.
     glides: RefCell<HashMap<String, crate::motion::GlideState>>,
-    /// How far each code block is scrolled sideways, by render path. Kept
-    /// here because a long block is painted as several list items, which
-    /// must move as one.
     code_scrolls: RefCell<HashMap<String, CodeScroll>>,
     motion: crate::motion::owned::Owned,
     layout_revision: usize,
@@ -115,11 +104,7 @@ pub struct MarkdownState {
     owns_selection: bool,
     own_selection_focus_out: Option<gpui::Subscription>,
     pub(super) runs: PaintedRuns,
-    /// Whether the document has been drawn in its scene: text appended
-    /// before then was never seen arriving, so it does not fade in.
     drawn: bool,
-    /// The scene the document is drawn in: in a new one it starts at rest,
-    /// as one never drawn does, whatever it was revealing.
     scene: crate::motion::InScene,
     stream_fade: StreamFade,
     fade_frame: Option<Rc<FadeFrame>>,
@@ -165,8 +150,6 @@ impl MarkdownState {
             parsed: Rc::new(parsed),
             root_block_starts: parsed_document.root_starts,
             defines_links: parsed_document.defines_links,
-            // Measure every item once so the list has a stable total height,
-            // then construct/layout/paint only the visible items on warm frames.
             list_state: ListState::new(items.len(), ListAlignment::Top, px(1000.)).measure_all(),
             item_heights: Rc::new(RefCell::new(render::ItemHeights::new(items.len()))),
             items,
@@ -236,7 +219,6 @@ impl MarkdownState {
         self.reparse_reset(cx);
     }
 
-    /// Return all rendered text, including blocks that were never painted.
     pub fn rendered_text(&self) -> String {
         with_trailing_newline(self.parsed.text())
     }
@@ -314,8 +296,6 @@ impl MarkdownState {
         self.parsed.clone()
     }
 
-    /// Scale headings for a chat message instead of a document. Document scale
-    /// (h1 at 2× body) dwarfs a timeline; chat scale keeps them in the flow.
     pub fn set_compact_headings(&mut self, compact: bool, cx: &mut Context<Self>) {
         if self.compact_headings == compact {
             return;
@@ -381,8 +361,6 @@ impl MarkdownState {
         })
     }
 
-    /// Markdown file images belong to the attached host, including relative paths.
-    /// Do not check the client's filesystem before asking that host for the bytes.
     fn resolve_image<T: From<ImageSource>>(
         &self,
         uri: &SharedUri,
@@ -516,7 +494,6 @@ impl MarkdownState {
         self.remeasure(items, cx);
     }
 
-    /// Measure `items` again; the blocks after them move.
     fn remeasure(&mut self, items: Range<usize>, cx: &mut Context<Self>) {
         self.item_heights.borrow_mut().invalidate(items.clone());
         self.list_state.remeasure_items(items);
@@ -571,8 +548,6 @@ impl MarkdownState {
         };
         let old_block_count = old_blocks.len();
         let (blocks, unchanged, old_suffix) = if reparse_start == 0 {
-            // The old last block is compared even when it is unchanged: a
-            // block after it changes the gap below it.
             let unchanged = old_blocks
                 .iter()
                 .zip(&tail_children)
@@ -619,9 +594,6 @@ impl MarkdownState {
             self.drawn
         };
 
-        // An append can only affect the old trailing block and blocks added
-        // after it. Keep the measured items before it, and those of its items
-        // that paint as they did.
         let first_changed = self.items.partition_point(|item| item.block < unchanged);
         let mut items = self.items[..first_changed].to_vec();
         render::push_root_items(&blocks[unchanged..], unchanged, &mut items);
@@ -683,8 +655,6 @@ impl MarkdownState {
         self.root_block_starts = parsed_document.root_starts;
         self.defines_links = parsed_document.defines_links;
         self.layout_revision = self.layout_revision.wrapping_add(1);
-        // Even an edit that preserves the number of root blocks can change
-        // their heights, so every reparse must invalidate the cached sizes.
         self.list_state.reset(self.items.len());
         self.item_heights.borrow_mut().reset(self.items.len());
         self.render_fallback
@@ -692,8 +662,6 @@ impl MarkdownState {
         cx.notify();
     }
 
-    /// Whether a Mermaid fence's first picture is still being drawn: the
-    /// document shows the fence's code until it is.
     pub(crate) fn drawing_first_diagrams(&self) -> bool {
         self.diagrams.opening()
     }
@@ -702,8 +670,6 @@ impl MarkdownState {
         self.selection.is_some()
     }
 
-    /// The part of the run at `origin`, `len` bytes long, that the
-    /// selection covers.
     pub(super) fn selected_range(
         &self,
         origin: &RunOrigin,
@@ -713,7 +679,6 @@ impl MarkdownState {
         self.selection.as_ref()?.selected_range(origin, len, cx)
     }
 
-    /// The fades the run of `len` bytes at `origin` paints this frame.
     pub(super) fn fades(&self, origin: &RunOrigin, len: usize) -> Fades {
         self.fade_frame.as_ref().map_or_else(Vec::new, |frame| {
             frame.run(&origin.path, origin.line, origin.base, len)
@@ -724,9 +689,6 @@ impl MarkdownState {
         !self.stream_fade.is_empty() || self.fade_frame.is_some()
     }
 
-    /// Show the text as it is from the next frame: a reader who did not
-    /// watch it arrive is not shown it arriving. What is appended after
-    /// reveals as ever.
     pub(crate) fn settle(&mut self, cx: &mut Context<Self>) {
         self.stream_fade.clear();
         self.fade_frame = None;
@@ -738,11 +700,6 @@ impl MarkdownState {
         Some((self.unrevealed.get(), drains_at))
     }
 
-    /// Note, once the frame's text is placed, how far below the reveal the
-    /// document ends. The frontier's run gives the bottom of its line; the
-    /// reveal overtakes what is painted only for a frame or two, when the
-    /// top of its item still bounds it from above, so its row never opens
-    /// past the text. A diagram or a formula has no line: it comes whole.
     pub(super) fn measure_unrevealed(&self) {
         let unrevealed = self
             .fade_frame
@@ -834,8 +791,6 @@ impl Render for MarkdownState {
             self.item_heights.borrow_mut().invalidate(items.clone());
             self.list_state.remeasure_items(items);
         }
-        // A part on its way to a new size is measured again each frame, so
-        // the blocks after it follow it down.
         let now = cx.background_executor().now();
         let gliding: Vec<String> = self
             .glides

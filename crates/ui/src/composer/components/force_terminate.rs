@@ -1,15 +1,8 @@
-//! The way out when a harness stops answering: a stop that has gone
-//! unanswered for a while offers to kill its process, after saying what that
-//! loses.
-
 use super::super::*;
 use crate::widgets::button::ButtonVariant;
 
-/// How long a stop goes unanswered before the force terminate is offered. A
-/// harness that answers at all answers within seconds.
 pub(crate) const UNANSWERED: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 impl Composer {
@@ -92,8 +85,6 @@ impl Composer {
     }
 }
 
-/// Ask before killing `harness`, the process of `session_id`'s thread, saying
-/// what that loses, and kill it on the user's word.
 pub(crate) fn confirm_force_terminate(
     store: &Entity<WorkspaceStore>,
     session_id: String,

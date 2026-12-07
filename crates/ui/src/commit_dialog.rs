@@ -306,8 +306,6 @@ impl Render for CommitDialog {
                 }),
             )
             .w_full()
-            // The list scrolls inside the dialog after a handful of rows so the
-            // message field stays on screen; no owner sizes a list in a form.
             .max_h(px(180.))
             .into_any_element()
         };

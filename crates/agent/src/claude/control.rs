@@ -212,7 +212,6 @@ impl Mapper {
                     error(),
                 );
                 if pending.mode.includes_files() && pending.files_failure.is_none() {
-                    // The files were restored before the conversation refused.
                     vec![AgentEvent::RewindCompleted {
                         checkpoint_id: pending.checkpoint_id,
                         mode: RewindMode::Files,
@@ -237,8 +236,6 @@ impl Mapper {
         }
     }
 
-    /// Claude Code withdrew one of its own prompts, as it does for a pending
-    /// `can_use_tool` when the turn is interrupted.
     pub(super) fn on_control_cancel_request(&mut self, msg: &Value) -> Vec<AgentEvent> {
         let Some(request_id) = msg.str_at("request_id") else {
             return Vec::new();
@@ -258,8 +255,6 @@ impl Mapper {
         }
     }
 
-    /// The spawn item of the subagent a `can_use_tool` request comes from,
-    /// which Claude Code names by its `agent_id`.
     fn asking_subagent(&self, request: &Value) -> Option<String> {
         request
             .str_at("agent_id")
@@ -280,13 +275,7 @@ impl Mapper {
             Some("can_use_tool") => {}
             Some("hook_callback") => return self.on_hook_callback(request_id, request),
             Some("elicitation") => return self.on_elicitation(request_id, request),
-            // A dialog kind the host never declared is left unanswered: the
-            // control schema has Claude Code discard an error and take any
-            // other answer for the user's (2.1.323, `request_user_dialog`).
             Some("request_user_dialog") => return Vec::new(),
-            // The Agent SDK's answer to a request it has no handler for
-            // (0.3.323, `sdk.mjs`), which the control schema names a designed
-            // refusal by its `error_code`.
             subtype => {
                 let mut refusal = control_error(
                     &request_id,
@@ -302,7 +291,6 @@ impl Mapper {
         }
         let tool_name = request.str_at("tool_name").unwrap_or("").to_string();
         let input = request.get("input").cloned().unwrap_or_else(|| json!({}));
-        // Claude Code's consent line; it may carry terminal escapes.
         let text = |key: &str| {
             request
                 .get(key)
@@ -412,9 +400,6 @@ impl Mapper {
         })]
     }
 
-    /// `ExitPlanMode`'s permission prompt: the plan item it decides on (from
-    /// the tool's own item, emitted here when the prompt arrives first), then
-    /// the decision with Claude Code's allow and deny under plan names.
     pub(super) fn plan_approval(
         &mut self,
         request_id: String,

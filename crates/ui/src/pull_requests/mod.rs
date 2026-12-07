@@ -47,7 +47,6 @@ pub use stack::present_result as present_stack_result;
 
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// How long what is drawn here only some of the time takes to come in or go.
 const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
@@ -243,10 +242,6 @@ pub fn badge(links: &[ThreadPullRequestLink], quiet: bool, cx: &App) -> Option<A
         .into_any_element(),
     )
 }
-/// The visible linked pull requests as the thread's chip names them: up to two by number in
-/// link order, each in its own state's glyph and color, a number linked or unlinked widening
-/// in or narrowing away; more than two as their count. The chip opens the list either way, so
-/// a longer row of numbers would only take the room.
 pub fn numbers(links: &[ThreadPullRequestLink], cx: &App) -> Option<AnyElement> {
     let label = badge_label(links, cx)?;
     let visible = links.iter().filter(|link| link.visible()).count();
@@ -289,8 +284,6 @@ pub fn numbers(links: &[ThreadPullRequestLink], cx: &App) -> Option<AnyElement> 
         .collect();
     Some(
         crate::motion::Sampled::new(move |window, cx| {
-            // Each number carries the gap before it, so the gap goes with it; the row starts a
-            // gap early so the first one sits at its start.
             let chips = crate::motion::keyed_across(
                 "pull-request-numbers",
                 chips,
@@ -787,7 +780,6 @@ fn row_menu(
 ) -> RowMenu {
     let visible = link.is_some_and(|link| link.visible());
     let watched = link.is_some_and(|link| link.visible() && link.watch.is_some());
-    // A merged pull request cannot reopen; a saved closed one may have.
     let can_watch = visible
         && !watched
         && watchable
@@ -870,7 +862,6 @@ pub(crate) fn open_pull_request(
 
 #[derive(Clone)]
 enum ListEntry {
-    /// Why a host's pull requests cannot sync.
     Notice {
         host: String,
         text: String,
@@ -911,8 +902,6 @@ pub struct PullRequestsPanel {
     hover: crate::motion::ListHover,
     agent_tools_open: bool,
     agent_tools_closed: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
-    /// The panel's motion that must carry on when the window draws the
-    /// panel under another parent: as it turns compact or wide.
     motion: crate::motion::owned::Owned,
     detail: Entity<PullRequestView>,
     shown: Option<PullRequestKey>,
@@ -983,8 +972,6 @@ impl PullRequestsPanel {
     fn change_link(&mut self, action: &ChangeLink, window: &mut Window, cx: &mut Context<Self>) {
         change_link(&self.store, self.session_id.clone(), action, window, cx);
     }
-    /// A list row offers what its link shows, as its menu opens; the host reads the rest
-    /// before it writes.
     fn offer(&self, key: &PullRequestKey) -> impl Fn(&App) -> Option<lifecycle::Offer> + 'static {
         let (store, detail, key) = (self.store.clone(), self.detail.clone(), key.clone());
         let session = self.session_id.clone();
@@ -1080,7 +1067,6 @@ impl PullRequestsPanel {
             .into_owned()
         });
         let dot = || div().flex_none().child("·");
-        // The layer and the diff stat never give way; the parts before them do.
         let tail_layer = |line: gpui::Div, layer: Option<String>| {
             line.when_some(layer, |line, layer| {
                 line.child(dot())
@@ -1088,7 +1074,6 @@ impl PullRequestsPanel {
             })
         };
         let mut detail = vec![source.clone()];
-        // The line a row shows before its first sync, which the synced line cross-fades over.
         let mut placeholder = None;
         let line_two = if let Some(snapshot) = snapshot {
             let author = snapshot.author.as_ref().map(|author| author.login.clone());
@@ -1149,7 +1134,6 @@ impl PullRequestsPanel {
         };
         let detail = detail.join(" · ");
         let title_text = title.clone();
-        // The first sync cross-fades the synced line over the placeholder line before it.
         let mut synced = Some(line_two);
         let line_two = crate::motion::cross_fade(
             (row_key.clone(), "line"),
@@ -1205,8 +1189,6 @@ impl PullRequestsPanel {
             watchable,
             self.offer(&key),
         );
-        // Each signal carries the gap before it, so one that comes or goes widens in or narrows
-        // away with its gap and the title gives or takes the room as it does.
         let mut signals = h_flex().flex_none().ml(gpui::rems(-0.25)).items_center();
         let eye = crate::motion::shown(
             (row_key.clone(), "eye"),
@@ -1925,7 +1907,6 @@ impl Render for AgentSees {
 }
 
 impl PullRequestsPanel {
-    /// What the host injects into this thread's provider, before any call.
     fn agent_tools(
         &self,
         tools: &tcode_protocol::InjectedTools,
@@ -2341,7 +2322,6 @@ impl PullRequestsPanel {
         summary
     }
 }
-/// The notices, captions and rows the list shows, in order, each under its key.
 fn list_entries(
     links: &[ThreadPullRequestLink],
     operations: &[pull_request::PullRequestStackOperation],
@@ -2349,7 +2329,6 @@ fn list_entries(
     cx: &App,
 ) -> Vec<(SharedString, ListEntry)> {
     let mut entries: Vec<(SharedString, ListEntry)> = Vec::new();
-    // One notice per host whose pull requests cannot sync, in the order the links name them.
     let mut hosts = Vec::new();
     for link in links {
         if !hosts.contains(&link.key.host) {

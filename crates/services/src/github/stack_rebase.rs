@@ -1,8 +1,3 @@
-//! A native stack's rebase, which GitHub has no endpoint for: every unmerged layer, bottom to
-//! top, moves its own commits onto the new head of the layer below it (the bottom one onto the
-//! base) in a scratch clone, and each moved branch is force-pushed only while it is still at
-//! the head that was reviewed. The project's checkout is never touched.
-
 use std::path::{Path, PathBuf};
 use tcode_core::pull_request::{StackRebaseFailure, StackRebaseGitStep, StackRebaseStep};
 
@@ -90,14 +85,6 @@ impl Drop for Scratch {
     }
 }
 
-/// Rebases `layers` of the stack on `base` at `remote`, telling `progress` each layer's step,
-/// and answers every layer's final step. It stops at the first layer that fails: the scratch
-/// rebase is aborted, that layer's branch is left as it was, the layers below it stay pushed
-/// and those above it are not started; `stop` stops it the same way at the layer it is on.
-/// `token` rides only in this run's Git environment.
-/// `identity` is the one the plan found before the user confirmed, passed in rather than left
-/// to the scratch clone's Git, so a host without a name or email refuses the rebase before
-/// anything is pushed instead of failing at the first layer's commit.
 pub fn cascade(
     remote: &str,
     token: &str,
@@ -213,8 +200,6 @@ pub fn cascade(
     let mut parent_new = base_ref;
     for (index, layer) in layers.iter().enumerate() {
         set(&mut steps, index, StackRebaseStep::Rebasing);
-        // The bottom layer's own commits start where it forked from the base; above it they
-        // start at the reviewed head of the layer below, whose commits it must not replay.
         let upstream = if index == 0 {
             let fork = run(&["merge-base", &parent_old, &layer.head]);
             if !ok(&fork) {

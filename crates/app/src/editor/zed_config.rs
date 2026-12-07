@@ -1,8 +1,3 @@
-//! What Zed needs to reach a paired machine through Tcode: an ssh config of
-//! Tcode's own naming every paired machine, and one entry per machine in
-//! Zed's `ssh_connections` setting that points Zed's ssh at that config, so
-//! plain `ssh` and other tools never see the aliases. The machine's
-//! authenticity comes from iroh, not from an SSH host key.
 use std::{
     io,
     path::{Path, PathBuf},

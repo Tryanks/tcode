@@ -13,7 +13,6 @@ pub struct AliasItem {
     pub variables: Variables,
 }
 
-/// Callers supply trusted schema text; values are delivered only in the variables map.
 pub fn aliases(
     operation: &str,
     name: &str,
@@ -60,10 +59,6 @@ pub fn aliases(
     })
 }
 
-/// Each of `count` aliases of a batched answer, `{prefix}{index}` for the index-th: what its
-/// `data` holds, or the errors whose `path` begins at that alias, and any that name no path. A
-/// field under the alias that failed fails the alias: its `null` would read as an answer.
-/// GitHub types an error `NOT_FOUND` for a repository or pull request the credential cannot see.
 pub fn aliased<'a>(
     response: &'a Value,
     prefix: &str,
@@ -106,8 +101,6 @@ pub struct Pages<T> {
     pub truncated: bool,
 }
 
-/// Reads pages from the first until a page names no next cursor or `max_pages` are read; the
-/// result is `truncated` when it stopped at the bound.
 pub fn pages<T, E>(
     max_pages: usize,
     mut read: impl FnMut(Option<&str>) -> Result<T, E>,

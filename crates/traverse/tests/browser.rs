@@ -33,8 +33,6 @@ impl Drop for TestDir {
     }
 }
 
-/// A machine whose host is never asked anything: what these tests read is
-/// answered by the listener itself.
 struct Silent {
     mux: HostMux,
     _host: (
@@ -187,10 +185,6 @@ fn static_bundle_get_and_head_share_headers() {
     server.shutdown();
 }
 
-/// The shapes the login page sends (`crates/web/static/auth.mjs`): setup
-/// with the password alone, which reaches the already-configured answer
-/// rather than a malformed one, and login with the browser's device id and
-/// name.
 #[test]
 fn setup_takes_the_password_alone_and_login_names_the_device() {
     let dir = TestDir::new("setup");

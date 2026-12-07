@@ -1,19 +1,8 @@
-//! A control in a row that clips what overflows it, drawn whole or not at
-//! all.
-//!
-//! gpui-base has no row that lets go of the controls it has no room for. A
-//! row with hidden overflow cuts the one at its edge through the middle,
-//! which reads as broken and can still be pressed by the sliver left of it.
-//! This keeps the row's layout as it is and only stops drawing a control the
-//! row's clip would cut across.
-
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Element, ElementId, GlobalElementId, InspectorElementId,
     IntoElement, LayoutId, Pixels, Window,
 };
 
-/// `content`, laid out as itself; drawn, and pressable, only while the clip
-/// it is drawn under holds its whole width.
 pub(crate) fn whole(content: impl IntoElement) -> Whole {
     Whole {
         content: content.into_any_element(),

@@ -1,20 +1,3 @@
-//! Every image Tcode draws: what it reads from the host (previews, icons, pull request media)
-//! and by URL, decoded here, and the pictures it makes itself ([`Owned`]), held within a budget.
-//!
-//! gpui-base has no bounded image cache. GPUI's asset memo keeps every read until it is
-//! removed and each window's atlas keeps every tile until it is dropped, and its `ImageCache`
-//! reaches neither an `ImageSource::Custom` source nor, under its `image_cache` element,
-//! gpui-fast's rebuild of a nested view on its own (`Window::rebuild_here`). So Tcode reads,
-//! decodes and lets go of its images here, until gpui-base offers a cache.
-//!
-//! gpui-fast draws a frame again without the code that painted it: a view drawn from last frame
-//! replays its sprites, a clean window presents its last frame again, a scroll layer composites
-//! what it painted. A sprite carries its atlas tile, and one drawn after its tile left the atlas
-//! shows nothing or another image's pixels. What gpui-fast keeps for exactly as long as such a
-//! frame may still be shown is the element state of what it drew, so every element that asks for
-//! an image keeps a `Claim` there and every element that draws one a `Lease`: a decode leaves
-//! memory and every atlas only after the frame that let go of its last lease, and only what no
-//! element claims is let go of to keep within the budget.
 use gpui::{
     App, AsyncApp, BorrowAppContext as _, ElementId, EntityId, Global, ImageCacheError,
     ImageSource, RenderImage, SharedString, SharedUri, Task, Window, WindowId,
@@ -129,7 +112,6 @@ enum Answer {
     Elsewhere,
     TooLarge,
     Unavailable(SharedString),
-    /// The read never reached the host's answer; it is asked again when next drawn.
     Unreached(Instant),
 }
 
@@ -144,7 +126,6 @@ struct Entry {
     read: Option<Task<()>>,
     hold: Rc<Hold>,
     waiting: HashSet<EntityId>,
-    /// Read again when next drawn, and drawn as it is until that read lands.
     stale: bool,
     expiry: Option<Expiry>,
 }
@@ -189,7 +170,6 @@ enum Read {
         image: Arc<RenderImage>,
         expiry: Option<Expiry>,
     },
-    /// The copy the read's validator names is current until then.
     NotModified(Instant),
     External(String),
     Elsewhere,
@@ -204,11 +184,8 @@ fn far_future() -> Instant {
     Instant::now() + Duration::from_secs(100 * 365 * 24 * 3600)
 }
 
-/// Query errors `HostLink` raises before the host answered.
 const UNREACHED: [&str; 2] = ["transport_closed", "disconnected"];
 
-/// A read that did not reach the host is asked again only when drawn this long after it failed,
-/// so a link that fails at once cannot turn each redraw into another read.
 const RETRY_UNREACHED: Duration = Duration::from_secs(5);
 
 pub(crate) const MAX_PREVIEW_PIXELS: u32 = 1024;
@@ -256,11 +233,8 @@ impl Drop for Decoded {
 
 struct Lease(Rc<Decoded>);
 
-/// Sweeps after the frame that let go of an image. Leases are let go while a window draws, when
-/// that window is out of the app's list and so out of `App::drop_image`'s reach.
 struct AfterFrame {
     app: AsyncApp,
-    /// Gone with the app's globals, after which nothing is swept.
     alive: Weak<()>,
     scheduled: Cell<bool>,
     clock: Cell<u64>,
@@ -279,7 +253,6 @@ impl AfterFrame {
             return;
         }
         let (app, alive) = (self.app.clone(), self.alive.clone());
-        // `AsyncApp::update` panics once the app is gone, which can happen before the task runs.
         self.app
             .foreground_executor()
             .spawn(async move {
@@ -473,23 +446,18 @@ fn reading(source: &Source, validator: Option<String>, cx: &mut App) -> Reading 
                         mime,
                         validator,
                         ..
-                    }) => {
-                        // The host decided the type; an SVG is drawn as an image only.
-                        match gpui::ImageFormat::from_mime_type(&mime) {
-                            Some(format) => decode(
-                                format,
-                                bytes,
-                                renderer,
-                                Some(Expiry {
-                                    at: fresh_until,
-                                    validator,
-                                }),
-                            ),
-                            None => {
-                                Read::Unavailable(format!("unsupported image type {mime}").into())
-                            }
-                        }
-                    }
+                    }) => match gpui::ImageFormat::from_mime_type(&mime) {
+                        Some(format) => decode(
+                            format,
+                            bytes,
+                            renderer,
+                            Some(Expiry {
+                                at: fresh_until,
+                                validator,
+                            }),
+                        ),
+                        None => Read::Unavailable(format!("unsupported image type {mime}").into()),
+                    },
                     PullRequestReadResponse::Media(PullRequestMedia::NotModified { .. }) => {
                         Read::NotModified(fresh_until)
                     }
@@ -572,7 +540,6 @@ fn landed(source: &Source, read: Read, cx: &mut App) {
     if !matches!(answer, Answer::Image(_)) {
         entry.expiry = None;
     }
-    // A decode this replaces stays with the elements still drawing it, until they let go.
     entry.answer = Some(answer);
     let waiting = std::mem::take(&mut entry.waiting);
     for view in waiting {
@@ -581,20 +548,11 @@ fn landed(source: &Source, read: Read, cx: &mut App) {
     after_frame.schedule();
 }
 
-/// `decoded`'s image, leased to the element drawing it for as long as gpui-fast keeps that
-/// element's state.
-///
-/// A row a virtual list's scroll layer holds drops its states when it leaves the viewport while
-/// the layer still holds what it painted; gpui-fast renders that row again before it shows
-/// (`fast/layers/lists.rs`, `sort_rows`), so a tile the row no longer leases is never sampled on
-/// screen.
 fn lease(decoded: &Rc<Decoded>, window: &mut Window) -> Arc<RenderImage> {
     let id = window.window_handle().window_id();
     if !decoded.windows.borrow().contains(&id) {
         decoded.windows.borrow_mut().push(id);
     }
-    // Keyed by the image, so the `img`s of one id namespace drawing it share one lease and those
-    // drawing others never take its place.
     let key = ElementId::NamedInteger("image-lease".into(), decoded.image.id.0 as u64);
     window.with_global_id(key, |key, window| {
         window.with_element_state(key, |lease: Option<Lease>, _| {
@@ -653,8 +611,6 @@ fn sweep(cx: &mut App) {
             _ => 0,
         };
         total += cost;
-        // An answer without a picture is kept only while something asks for it, and so is a
-        // first read still on its way: dropping it stops the read.
         let pictureless = entry.answer.is_some() && cost == 0;
         let unanswered = entry.answer.is_none();
         let gone = source.host().is_some_and(|held| !open.contains(&held));
@@ -703,9 +659,6 @@ fn source(host: ImageHost, request: impl Fn(&Window) -> ImageRequest + 'static) 
     })
 }
 
-/// The host's preview of `path` for a `logical_pixels` square, covering it when `cover` is set.
-/// It never falls back to the original: without a preview, the tile draws its fallback and
-/// opening it reads the original.
 pub(crate) fn image_preview(
     host: ImageHost,
     path: PathBuf,
@@ -860,11 +813,7 @@ pub(crate) fn project_icon(
     })
 }
 
-/// Why a project's icons are read again.
 pub(crate) enum IconReset {
-    /// The host changed the project: a reset can return to a previously read default after its
-    /// config changes, and a read in flight may have been answered before the change, so it is
-    /// read again now, for the views waiting on it.
     Changed,
     Baseline,
 }
@@ -1091,10 +1040,6 @@ mod tests {
                 })
                 .collect()
         };
-        // Every assertion on what is drawn is made on a frame drawn while a read is in flight:
-        // an answer that lands notifies the shelf, and a test window draws a notified view as
-        // the update ends (`App::flush_effects` in test mode), so after one lands the picture
-        // drawn is already its answer.
         let frame = |cx: &mut VisualTestContext| {
             draw(cx);
             cx.run_until_parked();
@@ -1231,8 +1176,6 @@ mod tests {
         });
         let scale = cx.update(|window, _| window.scale_factor());
         let pixels = [16., 32.].map(|size: f32| (size * scale).round() as u32);
-        // The host answers a color, or an error by its code: "not_found" is its answer,
-        // "transport_closed" never reached it.
         for (reconnect, answer) in [
             (None, Err("not_found")),
             (Some(true), Err("transport_closed")),
@@ -1267,7 +1210,6 @@ mod tests {
                             cx,
                         );
                     }
-                    // Seed a baseline before reading the error, then replace it on reconnect.
                     ServerEvent::IndexSnapshot(IndexSnapshot {
                         summary: Default::default(),
                         sessions: vec![],
@@ -1359,7 +1301,6 @@ mod tests {
         let _pump = cx.background_executor.spawn(async move {
             link.pump().await;
         });
-        // These paths exist only on the scripted host, never on the viewing client.
         let cwd = std::env::current_dir().unwrap().join("host-only-images");
         let mut message = None;
         let (_, cx) = cx.add_window_view(|window, cx| {

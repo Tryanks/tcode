@@ -18,7 +18,6 @@ pub(super) fn install_body(
     let chosen = draft.accounts.clone();
     let scope = draft.scope;
     let muted = cx.theme().muted_foreground;
-    // The scopes every ticked account can install to, in the Harness's order.
     let offered: Vec<PluginScope> = plugins_of(this.store.read(cx), kind)
         .scopes
         .iter()
@@ -564,8 +563,6 @@ pub(super) fn diagnostic_label(key: &str) -> String {
     }
 }
 
-/// What the host says Settings → Plugins does with `kind`'s plugins: nothing
-/// before its description arrives.
 pub(super) fn plugins_of(
     store: &WorkspaceStore,
     kind: ProviderKind,

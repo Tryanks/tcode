@@ -138,8 +138,6 @@ pub(in crate::chat) fn is_observation(call: &Call<'_>) -> bool {
     call.served(SERVER, &["observe_ui"])
 }
 
-/// The app and the window title of the root an observation's `output`
-/// reports; a title that is empty or only repeats the app is none.
 pub(in crate::chat) fn observed_root(output: &str) -> (Option<String>, Option<String>) {
     let root = fact(output, "root");
     let app = root.and_then(|root| attribute(&format!(" {root}"), "app"));
@@ -159,7 +157,6 @@ fn refusal(output: &str) -> Option<String> {
         .and_then(|value| value.get("message")?.as_str().map(str::to_owned))
 }
 
-/// The `key: value` facts an output opens with, before its outline.
 fn fact<'o>(output: &'o str, key: &str) -> Option<&'o str> {
     output
         .lines()
@@ -419,8 +416,6 @@ impl Desktop<'_> {
         }
     }
 
-    /// The steps of a transaction: each action and what the server said of
-    /// it; those after the one it stopped at never ran.
     fn steps(&self, call: &Call<'_>, act: &Act, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
         let output = call.output.unwrap_or_default();
         let report = report(output).map(|(value, _)| value);

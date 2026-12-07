@@ -1,9 +1,3 @@
-//! Grok Build: `grok [--permission-mode M] agent [flags] stdio`, an ACP agent
-//! with xAI's `_x.ai/*` dialect.
-//!
-//! The protocol machinery is [`crate::acp_session`]; this module is Grok's
-//! dialect.
-
 use crate::JsonValueExt as _;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -25,8 +19,6 @@ use crate::{
     SessionOptions, TokenUsage, TurnStatus, UserInputOption, UserInputQuestion,
 };
 
-/// The directory Grok launched with `launch_env` keeps its configuration and
-/// sessions in: `GROK_HOME`, else `~/.grok`.
 pub fn home_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
     launch_env
         .child_path(ProviderKind::Grok, "GROK_HOME")
@@ -37,9 +29,6 @@ pub fn home_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
         })
 }
 
-/// The non-interactive auth method: it validates `XAI_API_KEY` (or the key in
-/// Grok's `config.toml`). The other advertised method signs in through a
-/// browser and is never driven from here.
 const API_KEY_AUTH_METHOD: &str = "xai.api_key";
 
 const ASK_USER_QUESTION: &str = "_x.ai/ask_user_question";
@@ -56,14 +45,11 @@ const REWIND_EXECUTE: &str = "_x.ai/rewind/execute";
 
 pub(crate) mod plugins;
 
-/// Start (or resume, or fork) a Grok session.
 pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     let grok = Grok::default();
     acp_session::start(ProviderKind::Grok, grok, opts).await
 }
 
-/// The models Grok's `initialize` advertises. Their options arrive over the
-/// wire once a session starts ([`crate::OptionDescriptors::Wire`]).
 pub async fn list_models(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
@@ -123,46 +109,26 @@ fn available_models(state: &Value) -> impl Iterator<Item = &Value> {
 
 #[derive(Default)]
 struct Grok {
-    /// Steers sent with `_x.ai/interject`, oldest first, until Grok echoes
-    /// them back as consumed.
     steers: Mutex<VecDeque<(String, String)>>,
     models: Mutex<Models>,
     activity: Mutex<Activity>,
     prompts: Mutex<Prompts>,
 }
 
-/// Grok's rewind points are its prompts, numbered from 0 in the order it
-/// runs them, its own included; rewinding to N keeps 0..N.
 #[derive(Default)]
 struct Prompts {
-    /// The index the next prompt Grok runs takes; unknown until the session
-    /// reported its points, and then no prompt is a target.
     next: Option<usize>,
-    /// What each prompt numbered here said, to check the number against the
-    /// point Grok lists for it before a rewind.
     texts: HashMap<usize, String>,
 }
 
-/// What Grok runs: its prompts, as `_x.ai/queue/changed` reports them, and
-/// its background tasks. Grok runs prompts one at a time and starts some
-/// itself: when a background task finishes it runs a prompt reporting it,
-/// which no `session/prompt` answers.
 #[derive(Default)]
 struct Activity {
-    /// Prompts the client queued, until they run.
     queued: HashSet<String>,
     client: Option<String>,
-    /// The running prompt Grok started itself; its turn has its id.
     agent: Option<String>,
-    /// Shell tool calls whose command went on in the background, by the
-    /// task Grok runs it as. Grok answers such a call at once, streams its
-    /// later output as running updates and reports its end as the task's.
     backgrounded: HashMap<String, String>,
     background_tasks: usize,
     background_list: Vec<crate::BackgroundTask>,
-    /// A drop to no background tasks, withheld while a sent turn is open:
-    /// Grok follows that turn with one reporting the finished task, and the
-    /// runtime must not take the process for idle in between.
     drained: bool,
 }
 
@@ -179,8 +145,6 @@ struct Models {
     last_call: Option<TokenUsage>,
 }
 
-/// One running task of Grok's `background_tasks` list, with the call that
-/// started it when Grok has said which (`backgrounded`, by task).
 fn background_task(
     task: &Value,
     backgrounded: &HashMap<String, String>,
@@ -343,14 +307,10 @@ impl Grok {
                 .collect();
         }
         activity.agent = Some(running.to_string());
-        // A prompt Grok runs itself takes a number too; no message of the
-        // user's begins it, so it is no target.
         self.number_prompt(text);
         state.begin_agent_turn(running)
     }
 
-    /// The number of the prompt Grok has started running, once the session's
-    /// numbering is known.
     fn number_prompt(&self, text: &str) -> Option<usize> {
         let mut prompts = self.prompts();
         let index = prompts.next?;
@@ -371,8 +331,6 @@ impl Grok {
         dry_run(&response)
     }
 
-    /// Rewind to prompt `checkpoint_id`, stopping a running turn first as
-    /// Grok's `/rewind` does (it cancels, then lists the points).
     async fn execute(
         &self,
         session: &Session,
@@ -391,8 +349,6 @@ impl Grok {
         let response = execute_rewind(&session.connection, session_id, index, mode, true).await?;
         let rewound = rewound(&response, checkpoint_id, mode)?;
         if mode.includes_conversation() {
-            // The conversation now ends before prompt `index`, which the next
-            // prompt takes again.
             let mut prompts = self.prompts();
             prompts.next = Some(index);
             prompts.texts.retain(|number, _| *number < index);
@@ -400,8 +356,6 @@ impl Grok {
         Ok(rewound)
     }
 
-    /// Refuse a rewind whose number no longer names the prompt it was given
-    /// to: Grok lists no such point, or lists another prompt under it.
     async fn check_numbering(
         &self,
         session: &Session,
@@ -436,9 +390,6 @@ impl Grok {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// `turn_completed` ends the turn of the prompt it names, in order with
-    /// everything else Grok sends; a sent turn's later `session/prompt`
-    /// result then completes nothing.
     fn turn_completed(&self, state: &mut State, update: &Value) -> Vec<AgentEvent> {
         let Some(prompt) = update.str_at("prompt_id") else {
             return Vec::new();
@@ -707,9 +658,6 @@ impl Dialect for Grok {
         };
 
         setup.adopt(modes.as_ref(), config_options.as_deref());
-        // The prompts a resumed or forked session already ran hold the numbers
-        // before the next one's. A Grok without rewind points leaves every
-        // turn without a restore point.
         let next = if resumed_session {
             rewind_points(connection, &session_id)
                 .await
@@ -746,9 +694,6 @@ impl Dialect for Grok {
             acp::SessionUpdate::ToolCallUpdate(update) => {
                 let id = update.tool_call_id.0.as_ref();
                 if self.activity().backgrounded.values().any(|call| call == id) {
-                    // The call's own answer only says the task started, and
-                    // its output after that is the task's: it settles when
-                    // the task does.
                     let raw_type = update
                         .fields
                         .raw_output
@@ -824,8 +769,6 @@ impl Dialect for Grok {
         }
     }
 
-    /// Offered `fs/*` and `terminal/*`, Grok runs every read, write and
-    /// command through them instead of its own tools.
     fn client_services(&self) -> bool {
         false
     }
@@ -838,9 +781,6 @@ impl Dialect for Grok {
         matches!(method, ASK_USER_QUESTION | EXIT_PLAN_MODE)
     }
 
-    /// Grok's `/rewind`: `_x.ai/rewind/execute` to a prompt's number, with
-    /// `force: false` a dry run that lists the files it would restore and
-    /// those changed outside Grok since, and with `force: true` the rewind.
     async fn rewind(
         self: Arc<Self>,
         session: Session,
@@ -944,7 +884,6 @@ impl Dialect for Grok {
                 activity
                     .backgrounded
                     .insert(task.to_owned(), call.to_owned());
-                // A task listed before Grok said which call started it.
                 let listed = activity
                     .background_list
                     .iter_mut()
@@ -975,7 +914,6 @@ impl Dialect for Grok {
     }
 }
 
-/// Grok fails a turn with `-32603 Internal error`, its own words in `data`.
 fn failure_message(err: &agent_client_protocol::Error) -> String {
     err.data
         .as_ref()
@@ -994,7 +932,6 @@ fn retry_message(update: &Value) -> String {
     }
 }
 
-/// Grok's shell tool resends the command's whole output with every update.
 struct ShellResult {
     item_id: String,
     output: String,
@@ -1017,10 +954,6 @@ impl ShellResult {
     }
 }
 
-/// Bring a `tool_call_update` into the shape the standard mapping renders
-/// faithfully. Grok's `rawOutput` is its typed tool result, not display text,
-/// so it must never become an item's output. Returns the shell result the
-/// mapped item shows instead.
 fn prepare_tool_update(update: &mut acp::ToolCallUpdate) -> Option<ShellResult> {
     let fields = &mut update.fields;
     let raw_type = fields
@@ -1063,7 +996,6 @@ fn prepare_tool_update(update: &mut acp::ToolCallUpdate) -> Option<ShellResult> 
             }
             None
         }
-        // Before a command runs, its content is the model's description of it.
         None if fields.kind == Some(acp::ToolKind::Execute) => {
             fields.content = None;
             None
@@ -1085,10 +1017,6 @@ fn text_of(content: &[acp::ToolCallContent]) -> String {
         .collect()
 }
 
-/// Fork `source` into a new Grok session in the same directory, up to the
-/// prompt `point` names when it names one. Unlike `_x.ai/rewind/execute`, the
-/// fork's `targetPromptIndex` keeps the prompt it names: a fork before a prompt
-/// names the one before it.
 async fn fork(
     connection: &acp_session::Connection,
     source: &str,
@@ -1131,7 +1059,6 @@ fn fork_params(
     Ok(params)
 }
 
-/// Grok's rewind points, `(prompt index, preview)`.
 async fn rewind_points(
     connection: &acp_session::Connection,
     session_id: &acp::SessionId,
@@ -1152,7 +1079,6 @@ async fn rewind_points(
         .collect())
 }
 
-/// `_x.ai/rewind/execute` to before prompt `index`.
 async fn execute_rewind(
     connection: &acp_session::Connection,
     session_id: &acp::SessionId,
@@ -1192,8 +1118,6 @@ fn dry_run(response: &Value) -> Result<RewindPreview, RewindFailure> {
             })
         })
         .collect();
-    // A dry run never succeeds; its error is a refusal unless it only
-    // names the conflicts it lists.
     if conflicts.is_empty()
         && let Some(error) = response.str_at("error")
     {
@@ -1268,7 +1192,6 @@ fn prompt_index(checkpoint_id: &str) -> Result<usize, RewindFailure> {
     })
 }
 
-/// A rewind Grok refused, in its words.
 fn refusal(error: &str) -> RewindFailure {
     let reason = if error.starts_with("Cannot rewind to prompt") {
         RewindFailureReason::TargetNotFound
@@ -1278,8 +1201,6 @@ fn refusal(error: &str) -> RewindFailure {
     RewindFailure::new(reason, error.to_owned())
 }
 
-/// The questions of an `_x.ai/ask_user_question` request. Grok keys answers
-/// by question text.
 fn questions(params: &Value) -> Result<Vec<UserInputQuestion>, agent_client_protocol::Error> {
     let questions = params
         .array_at("questions")
@@ -1317,7 +1238,6 @@ fn questions(params: &Value) -> Result<Vec<UserInputQuestion>, agent_client_prot
         .collect())
 }
 
-/// Grok takes every answer as a list of selected labels.
 fn answer_lists(answers: Map<String, Value>) -> Map<String, Value> {
     answers
         .into_iter()
@@ -1338,11 +1258,7 @@ mod tests {
     use super::*;
     use crate::{ContextFreshness, FileChangeKind, ItemStatus, OptionSelection, ThreadItem};
 
-    // Grok 1.0.46 sessions recorded on the wire in both directions
-    // (provenance: `tests/fixtures/grok/README.md`).
     const RESUMED_TURN: &str = include_str!("../tests/fixtures/grok/resumed_turn.jsonl");
-    /// A background task finishing during a sent turn, the turn Grok starts
-    /// to report it, then another sent turn.
     const AGENT_STARTED_TURN: &str =
         include_str!("../tests/fixtures/grok/agent_started_turn.jsonl");
 
@@ -1353,12 +1269,6 @@ mod tests {
         })
     }
 
-    /// The agent's side of a recording fed to Grok's dialect in wire order,
-    /// routed as the ACP session routes it: a `session/update` the schema
-    /// reads goes to `session_update`, every other notification to
-    /// `notification`. Each `session/prompt` the client sent opens a turn,
-    /// and its result settles that turn unless Grok's own `turn_completed`
-    /// already has. Grok's requests to the user are left out.
     fn replay(fixture: &str) -> Vec<AgentEvent> {
         let grok = Grok::default();
         let mut state = State::new(ProviderKind::Grok, std::env::temp_dir());
@@ -1468,8 +1378,6 @@ mod tests {
             .collect()
     }
 
-    /// The fixtures' README records what Grok was launched with for the
-    /// recorded session.
     #[test]
     fn a_session_launches_grok_as_it_was_recorded() {
         let opts = SessionOptions {
@@ -1540,8 +1448,6 @@ mod tests {
             .unwrap_or_else(|| panic!("reasoning never completed: {events:#?}"));
         assert_eq!(streamed(&events, thought_id), "Counting first.");
 
-        // Each shell update carries the whole output so far; the item shows
-        // it, never the command's description or Grok's typed result.
         let shell = command_outputs(&events, "call_33_1");
         assert_eq!(
             shell.last(),
@@ -1560,7 +1466,6 @@ mod tests {
             Some(&("", Some(0)))
         );
 
-        // The diff is the hunk Grok sent, placed at its `_meta` line.
         assert!(matches!(completed(&events, "call_35_0"),
             ItemContent::FileChange { changes, status: ItemStatus::Completed, .. }
                 if changes.len() == 1 && changes[0].kind == FileChangeKind::Modify
@@ -1605,8 +1510,6 @@ mod tests {
         assert_eq!(usage.used_tokens, Some(1234));
     }
 
-    /// Grok keys a question by its text and takes every answer as a list of
-    /// the chosen labels.
     #[test]
     fn a_recorded_question_is_asked_and_answered_in_grok_s_shape() {
         let (params, answered) = exchange(RESUMED_TURN, ASK_USER_QUESTION);
@@ -1630,9 +1533,6 @@ mod tests {
         assert_eq!(Value::Object(answer_lists(answers)), answered["answers"]);
     }
 
-    /// Grok reports a background task that finished during a sent turn with
-    /// a turn of its own, which no `session/prompt` answers. It starts while
-    /// the sent turn's result is still on its way.
     #[test]
     fn a_turn_grok_starts_itself_runs_between_the_sent_turns() {
         let events = replay(AGENT_STARTED_TURN);
@@ -1680,15 +1580,12 @@ mod tests {
         );
         assert!(agent_started < reply && reply < agent_completed);
 
-        // The runtime must not take the process for idle before Grok's turn.
         let sent_completed = at(
             &|event| matches!(event, AgentEvent::TurnCompleted { turn_id, .. } if turn_id == "turn-1"),
         );
         let drained = at(&|event| matches!(event, AgentEvent::BackgroundTasksChanged { count: 0 }));
         assert!(sent_completed < drained, "{events:#?}");
 
-        // The backgrounded command's call returns at once, and its card runs
-        // in the background through its later output until the task ends.
         let backgrounded = at(&|event| {
             matches!(event, AgentEvent::ItemBackgrounded { item_id, parent_item_id: None }
                 if item_id == "call_68_0")
@@ -1721,8 +1618,6 @@ mod tests {
             ItemContent::CommandExecution { output, exit_code: Some(0), status: ItemStatus::Completed, .. }
                 if output == "bgdone\n"));
 
-        // Grok lists the task with the call that started it and when it
-        // started, and lists none once it has ended.
         let lists: Vec<&Vec<crate::BackgroundTask>> = events
             .iter()
             .filter_map(|event| match event {
@@ -1747,9 +1642,6 @@ mod tests {
         );
     }
 
-    /// Grok's fork keeps the prompt it names, so a fork before prompt 3
-    /// names prompt 2. The params are the ones grok-build's
-    /// `xai-grok-shell/src/session/fork.rs` takes.
     #[test]
     fn a_fork_before_a_prompt_names_the_prompt_before_it() {
         let opts = SessionOptions {
@@ -1785,11 +1677,6 @@ mod tests {
         assert!(fork_params("source-session", &before("0"), &opts).is_err());
     }
 
-    /// `_x.ai/rewind/execute` answers in the shapes of grok-build's
-    /// `xai-grok-shell/src/extensions/rewind.rs` and `session/acp_types.rs`:
-    /// a dry run lists the files a restore would change and those changed
-    /// outside Grok, and the rewind returns the prompt and the files it
-    /// restored.
     #[test]
     fn a_rewind_reads_grok_s_own_answers() {
         let preview = dry_run(&json!({"success": false, "target_prompt_index": 1, "mode": "files_only",

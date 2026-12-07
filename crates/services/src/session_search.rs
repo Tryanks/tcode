@@ -1,9 +1,3 @@
-//! Full-text search over persisted session event logs.
-//!
-//! Each thread's searchable entries are extracted from its folded log once and
-//! kept in the store with the identity of that log: a search folds only the
-//! threads whose log changed since, and reads stored text for the rest.
-
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -16,9 +10,6 @@ use tcode_protocol::{SessionContentHits, SessionSearchHit};
 use crate::store::{EventLog, IndexedEntry, SearchMatch, SessionStore};
 use crate::thread_index::IndexedLog;
 
-/// The rules entries are extracted by. A change to them, or to what the fold
-/// settles an entry to show, must change this so every thread is extracted
-/// again.
 const EXTRACTION_VERSION: u32 = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -34,7 +25,6 @@ pub enum SearchKind {
 }
 
 impl SearchKind {
-    /// The kind's stored and wire name, as serde writes it.
     fn name(self) -> String {
         serde_json::to_value(self)
             .ok()
@@ -69,20 +59,15 @@ pub struct SearchFilter {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchHit {
     pub hit: SessionSearchHit,
-    /// The log row that first recorded the entry: the hit's anchor.
     pub position: u64,
     pub kind: SearchKind,
 }
 
-/// The requested page of hits and the counts over every hit the filter
-/// admits, so a caller sees where matches cluster before paging.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchResults {
     pub hits: Vec<SearchHit>,
-    /// Every thread with a hit, in the order searched.
     pub threads: Vec<ThreadHits>,
     pub total: usize,
-    /// A thread that could not be searched, and why, one per entry.
     pub unreadable: Vec<String>,
 }
 
@@ -90,7 +75,6 @@ pub struct SearchResults {
 pub struct ThreadHits {
     pub thread_id: String,
     pub hits: usize,
-    /// (turn, hits in that turn), in the thread's order.
     pub turns: Vec<(usize, usize)>,
 }
 
@@ -111,9 +95,6 @@ impl SessionSearch {
         }
     }
 
-    /// Search sessions in the supplied order, returning at most `limit` hits,
-    /// whether more matched, and every thread that could not be searched.
-    /// Empty and whitespace-only queries intentionally return no content hits.
     pub fn search(
         &self,
         sessions: &[SessionMeta],
@@ -185,9 +166,6 @@ impl SessionSearch {
                     {
                         return true;
                     }
-                    // A hit past the page is only counted, so it needs no snippet,
-                    // only the check a snippet makes that the match begins on a
-                    // character; stored text is already collapsed as a snippet's is.
                     let on_page =
                         results.total >= filter.offset && results.hits.len() < filter.limit;
                     let snippet = if on_page {
@@ -251,8 +229,6 @@ impl SessionSearch {
         }
     }
 
-    /// Extract `id`'s entries again unless they came from its log as it is,
-    /// telling whether it did.
     fn refresh(&self, id: &str) -> std::io::Result<bool> {
         let generation = self.store.event_generation(id);
         let verified = |search: &Self| {
@@ -444,9 +420,6 @@ pub fn match_snippet(text: &str, query: &str, max_chars: usize) -> Option<String
 
 fn case_insensitive_range(text: &str, lower_query: &str) -> Option<(usize, usize)> {
     let folded = text.to_lowercase();
-    // Where each character starts in `folded`, and in `text`. `to_lowercase`
-    // differs from lowering each character alone only for a final sigma, whose
-    // two forms are the same length, so these offsets are `folded`'s.
     let mut starts = Vec::with_capacity(text.len() + 1);
     let mut at = 0;
     for (index, ch) in text.char_indices() {
@@ -735,9 +708,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// A scoped search counts every hit the filter admits per thread and per
-    /// turn, pages through them in log order, and anchors each hit to the row
-    /// that recorded its entry.
     #[test]
     fn search_filtered_scopes_to_threads_and_kinds_and_counts_per_turn() {
         let root = std::env::temp_dir().join(format!("tcode-search-{}", uuid::Uuid::new_v4()));

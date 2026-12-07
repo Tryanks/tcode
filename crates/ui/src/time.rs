@@ -38,10 +38,6 @@ pub(crate) fn format_countdown(secs: u64) -> String {
     }
 }
 
-/// A span still ahead as its two largest units, the smaller rounded up so it
-/// never names a time already past, as [`humanize_in`] does: days and hours
-/// from a day, hours and minutes from an hour, else minutes ("1d 3h",
-/// "2h 15m", "1m").
 pub(crate) fn format_span(secs: u64) -> String {
     let minutes = secs.div_ceil(60);
     if minutes >= 1_440 {
@@ -71,8 +67,6 @@ pub fn humanize_ago(secs: u64) -> String {
     }
 }
 
-/// Compact label for a time still ahead (e.g. "in 5m") from the seconds until it, rounded up so
-/// it never names a time already past.
 pub fn humanize_in(secs: u64) -> String {
     if secs < 3600 {
         crate::tr!("time.in_minutes", count = secs.div_ceil(60).max(1)).into_owned()
@@ -87,8 +81,6 @@ pub fn humanize_in(secs: u64) -> String {
 mod tests {
     use super::humanize_in;
 
-    /// A rate limit's resume time reads ahead and rounds up, so it never names a time already
-    /// gone; the past-tense label once rendered "resumes 5m ago".
     #[test]
     fn a_time_ahead_reads_in_the_future() {
         assert_eq!(humanize_in(1), "in 1m");

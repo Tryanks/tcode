@@ -1,11 +1,3 @@
-//! One Settings → Harnesses row per harness, and the glyphs harnesses and
-//! their profiles are drawn with.
-//!
-//! A row says only what its title cannot: how many accounts the harness
-//! has, the plan its one account is on, that it is off or an ACP agent. A
-//! chip appears only when something is wrong. The whole row opens the
-//! harness's settings; its switch turns the harness on or off.
-
 use crate::icon::Icon;
 use crate::{
     harness_dialog::{HarnessId, describe, harness_name, harness_profiles, set_harness_enabled},
@@ -257,8 +249,6 @@ pub(crate) fn harness_row(
         .into_any_element()
 }
 
-/// The provider's glyph; every ACP agent shares one. Claude's is pre-tinted
-/// with its brand color; the others take the text color.
 pub fn provider_glyph(provider: ProviderKind) -> Icon {
     let (path, tint) = match provider {
         ProviderKind::ClaudeCode => ("icons/claude.svg", builtin_provider_color(provider)),

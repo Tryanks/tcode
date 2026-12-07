@@ -1,9 +1,5 @@
 use super::*;
 
-/// A message goes to the provider with what the user attached to it: the
-/// terminal lines they picked and their review comments, in that order after
-/// the text, and the images it names; once sent, none of them waits for the
-/// next message.
 #[test]
 fn send_turn_assembles_draft_context_and_attachment_paths() {
     let cx = &mut TestAppContext::default();
@@ -117,10 +113,6 @@ fn send_turn_assembles_draft_context_and_attachment_paths() {
     assert!(status.review_comment_drafts.is_empty());
 }
 
-/// A remote client on a bad network can queue a thread's subscription and its
-/// unsubscription together and deliver both after it reconnects, although the
-/// conversation never loaded on its screen. Only the client's acknowledgement
-/// that it showed the thread marks it read.
 #[test]
 fn only_a_loaded_conversation_marks_a_thread_read() {
     use tcode_protocol::{ClientPayload, Subscription, Topic};
@@ -494,8 +486,6 @@ fn draft_model_selection_switches_to_the_rows_explicit_provider() {
         assert_eq!(draft.meta.provider, ProviderKind::Codex);
         assert_eq!(draft.meta.model.as_deref(), Some("gpt-5.6-sol"));
 
-        // `claude-fable-5-1` cannot be reliably classified by a hard-coded
-        // model-name heuristic. The provider comes from its picker row.
         state.host.set_active_model(
             state.selected.as_deref().unwrap_or_default(),
             ProviderKind::ClaudeCode,
@@ -650,7 +640,6 @@ fn provider_binary_and_launch_arguments_follow_the_selected_profile() {
     assert_eq!(opts.binary_path, Some(PathBuf::from("/custom/claude")));
     assert_eq!(opts.extra_args, vec!["--chrome", "--verbose"]);
 
-    // This Codex profile has no launch arguments.
     let meta = SessionMeta::new(ProviderKind::Codex, PathBuf::from("/x"), None);
     let opts = session_options(
         &meta,
@@ -662,7 +651,6 @@ fn provider_binary_and_launch_arguments_follow_the_selected_profile() {
     assert_eq!(opts.binary_path, Some(PathBuf::from("/custom/codex")));
     assert!(opts.extra_args.is_empty());
 
-    // pi project trust is opt-in and appends --approve after launch args.
     let meta = SessionMeta::new(ProviderKind::Pi, PathBuf::from("/x"), None);
     let opts = session_options(
         &meta,
@@ -687,12 +675,6 @@ fn provider_binary_and_launch_arguments_follow_the_selected_profile() {
     assert_eq!(opts.extra_args, vec!["--verbose", "--approve"]);
 }
 
-/// Sensitive env rows contribute their value from `secrets.json`, never from
-/// settings.json (which stores an empty value for them).
-/// A third-party Claude profile ("Klaude Kode" → Kimi) launches against its
-/// own endpoint, binary, and key, in parallel with the untouched official
-/// Claude profile. This is the end-to-end proof of profile-ization at the
-/// launch layer.
 #[test]
 fn third_party_profile_launches_in_parallel_with_builtin() {
     let test_store = TestStore::new("tcode-profile-env");
@@ -700,7 +682,6 @@ fn third_party_profile_launches_in_parallel_with_builtin() {
     let mut state = TestClientState::new(store);
 
     let mut settings = state.settings.clone();
-    // Official Claude keeps its own key.
     settings.provider_mut(ProviderKind::ClaudeCode).env = vec![
         EnvVar {
             name: "PLAIN".into(),

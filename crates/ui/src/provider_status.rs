@@ -1,7 +1,3 @@
-//! Provider status presentation: a probe's findings in words, and the
-//! account email redacted. What to say comes from the harness's description,
-//! never from its kind.
-
 pub use tcode_core::provider_status::ProviderSnapshot;
 use tcode_core::provider_status::{AuthStatus, ProviderAuth, ProviderProbeDiagnostic};
 use tcode_protocol::HarnessDescription;

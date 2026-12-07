@@ -7,8 +7,6 @@ pub struct ProjectConfig {
     pub icon_path: Option<String>,
 }
 
-/// Read the primary file, consulting the legacy file only if the primary is absent.
-/// Unknown fields are ignored; syntax and known-field type errors are reported.
 pub fn read(root: &Path) -> io::Result<ProjectConfig> {
     let file = match File::open(root.join("tcode.json")) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {

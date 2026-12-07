@@ -18,7 +18,6 @@ use tcode_core::{
 const MAX_PAGES: usize = 10;
 const FINGERPRINT_BATCH: usize = 25;
 
-/// What a watch must notice, priced by GitHub at one point for twenty-five pull requests.
 const FINGERPRINT_SELECTION: &str = "state mergeable headRefOid comments(first: 100, orderBy: { field: UPDATED_AT, direction: DESC }) { totalCount nodes { lastEditedAt } } reviews(last: 100) { totalCount nodes { lastEditedAt } } reviewThreads { totalCount } commits(last: 1) { nodes { commit { statusCheckRollup { contexts { checkRunCountsByState { state count } statusContextCountsByState { state count } } } } } }";
 const REMARK: &str = "id body createdAt lastEditedAt url author { login }";
 
@@ -150,7 +149,6 @@ fn decode_fingerprints(
 }
 
 fn decode_fingerprint(pr: &Value) -> Option<Fingerprint> {
-    // An edit only ever moves `lastEditedAt` forward, so the newest one stands for them all.
     let newest_edit = |connection: &Value| -> Option<String> {
         Some(
             connection["nodes"]
@@ -282,10 +280,6 @@ pub fn detail(api: &GitHubApi, key: &PullRequestKey) -> Result<PullRequestWatchR
     })
 }
 
-/// The checks the base branch requires that have not reported on the head yet, as pending.
-/// GitHub creates a job that waits on others only once they finish, so until then the checks
-/// read do not show it. Rulesets come with the detail; branch protection is readable through
-/// REST alone, and a token that may not read it leaves those checks unknown.
 fn unreported_required(
     api: &GitHubApi,
     key: &PullRequestKey,
@@ -360,8 +354,6 @@ fn trimmed(value: &Value) -> Option<String> {
 }
 
 fn check_status(raw: &Value) -> CheckStatus {
-    // Commit statuses report one `state`; check runs report `status` plus a `conclusion`
-    // that only exists once the run has completed.
     if raw["status"]
         .as_str()
         .map(|status| status.trim().to_ascii_uppercase())
@@ -402,8 +394,6 @@ fn current(contexts: &[Value]) -> impl Iterator<Item = &Value> {
         .filter(move |raw| run(raw).is_none_or(|(workflow, number)| newest[&workflow] == number))
 }
 
-/// One check per name and workflow, keeping its newest run: a rerun replaces the run before it
-/// where it stood. Survivors sharing a name across workflows are written `workflow / name`.
 pub(super) fn checks(contexts: &[Value]) -> Vec<PullRequestCheck> {
     let at = |raw: &Value, field: &str| {
         trimmed(&raw[field]).filter(|value| value != "0001-01-01T00:00:00Z")
@@ -469,8 +459,6 @@ fn remark(raw: &Value, path: Option<&str>) -> Option<PullRequestRemark> {
     })
 }
 
-/// A review with no body is kept only when its state is the event itself. GitHub also opens a
-/// bodiless `COMMENTED` review around line comments, which are read from the review threads.
 fn review(raw: &Value) -> Option<PullRequestRemark> {
     let state = trimmed(&raw["state"]);
     let verdict = state.as_deref().is_some_and(|state| {
@@ -501,9 +489,6 @@ fn next_cursor(connection: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Every remark on the pull request, or `Ok(None)` when one could be missing: a list longer
-/// than ten pages, or a review thread whose replies fall short of its count. Such a read never
-/// advances the watermark.
 pub fn activity(
     api: &GitHubApi,
     key: &PullRequestKey,
@@ -646,7 +631,6 @@ pub fn activity(
     Ok(complete.then_some(remarks))
 }
 
-/// A thread's replies after its first page; `None` past the page bound.
 fn read_tail(
     api: &GitHubApi,
     key: &PullRequestKey,

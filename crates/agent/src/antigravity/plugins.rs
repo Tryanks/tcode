@@ -1,6 +1,3 @@
-//! Antigravity CLI's native plugin management, driven through `agy plugin …`
-//! with one child process per command.
-
 use std::path::PathBuf;
 
 use serde::Deserialize;
@@ -38,8 +35,6 @@ pub(crate) async fn run(
         .into_done_outcome()
 }
 
-/// One row of `agy plugin list --json` (documented in `docs/plugins.md`,
-/// observed on `agy` 1.5.13).
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Listed {
@@ -172,8 +167,6 @@ fn listing(listed: Vec<Listed>) -> PluginListing {
 mod tests {
     use super::*;
 
-    /// `agy plugin list --json` in the shape documented by `docs/plugins.md`
-    /// for Antigravity CLI 1.5.13; names and paths are invented.
     #[test]
     fn listed_plugins_map_enabled_state_sources_and_components() {
         let json = r#"[

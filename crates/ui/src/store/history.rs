@@ -3,8 +3,6 @@ use tcode_core::session::{Author, MessageOrigin};
 
 pub(super) const HISTORY_WINDOW_SCREENS: f32 = 6.;
 
-/// How long the reader stays at the tail before the pages fetched above it
-/// are dropped, so a glance down and back up does not fetch them again.
 pub(super) const HISTORY_TRIM_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub(super) struct HeldHistory {
@@ -12,8 +10,6 @@ pub(super) struct HeldHistory {
     pub(super) end: u64,
     pub(super) records: Vec<StoredEvent>,
     pub(super) attribution: Attribution,
-    /// The earlier pages put in front of the window since it arrived, in the
-    /// order they were fetched, so the oldest records come from the last.
     pages: Vec<HeldPage>,
 }
 
@@ -54,8 +50,6 @@ impl Attribution {
 
 struct HeldPage {
     records: usize,
-    /// Where the window started before the page: `from` again once the page
-    /// is dropped.
     end: u64,
     tail: bool,
 }
@@ -73,7 +67,6 @@ impl HeldHistory {
         held
     }
 
-    /// Records that continue the held cursor up to `end`.
     pub(super) fn extend(&mut self, records: Vec<StoredEvent>, end: u64) {
         for record in &records {
             self.attribution.index(record);
@@ -249,8 +242,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// Geometry is reported after layout, including the first frame on restore.
-    /// Event counts cannot predict the height of folded turns.
     pub(crate) fn update_history_window_for(
         &mut self,
         session_id: Option<&str>,
@@ -313,8 +304,6 @@ impl WorkspaceStore {
         let Some(thread) = self.threads.get_mut(session_id) else {
             return;
         };
-        // A page in flight continues the cursor it was asked from; the next
-        // window replaces whatever is held.
         if thread.history_task.is_some() || thread.catching_up {
             return;
         }

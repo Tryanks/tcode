@@ -1,16 +1,8 @@
-//! Saved machines and pairing invitations shared by all clients.
-//!
-//! A machine is identified by its iroh `EndpointId`; every other field is a
-//! routing hint that discovery services may extend but never replace.
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-/// A pairing is bound to the machine identity (`host_id`), never to an
-/// address. The relay and addresses are the ones authenticated connections
-/// actually used, refreshed after each so the next launch starts from what
-/// worked last.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairedHost {
     pub host_id: String,
@@ -66,8 +58,6 @@ pub const TRAVERSE_OFF: &str = "off";
 pub const MAX_TRAVERSE: usize = 8;
 pub const MAX_LINK_LEN: usize = 1024;
 
-/// Why a pairing did not happen. The client words it in the user's
-/// language; only the variants with text carry the transport's own words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PairError {
     Invalid,
@@ -75,13 +65,10 @@ pub enum PairError {
     Busy,
     AlreadyMember,
     SpaceUnavailable,
-    /// No path to the machine opened. The secret was never sent, so the
-    /// invitation is still valid.
     Unreachable(String),
     Lost(String),
     Protocol(String),
     Device(String),
-    /// This client cannot add machines.
     Unsupported,
 }
 
@@ -104,35 +91,19 @@ impl std::fmt::Display for PairError {
 
 impl std::error::Error for PairError {}
 
-/// Record a host in the saved list. A host is identified by `host_id`, so
-/// pairing again or stamping a reconnection replaces its record instead of
-/// adding a second row; the newest record moves to the end.
 pub fn remember_host(hosts: &mut Vec<PairedHost>, host: PairedHost) {
     hosts.retain(|existing| existing.host_id != host.host_id);
     hosts.push(host);
 }
 
-/// What a `tcode://pair` link carries; the format's contract is
-/// `docs/pair-link.md`. First contact is always by scanning or pasting the
-/// link, so the link itself is the secret; there is no separate code. It
-/// names no address and no machine name: the name comes from the machine's
-/// reply, addresses from lookups and the connection. Space links are
-/// reusable. A browser leaves `host_id` empty and pairs with the origin that
-/// served it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairInvite {
     pub host_id: String,
     pub secret: String,
     pub space: Option<String>,
-    /// A group link names the machine's group; never with `space`.
     pub group: Option<String>,
-    /// Every Traverse instance the machine publishes to:
-    /// [`TRAVERSE_OFFICIAL`] or an instance's base URL. Empty is the official
-    /// instance only; the single entry [`TRAVERSE_OFF`] is none at all.
     pub traverse: Vec<String>,
     pub relay: Option<String>,
-    /// The machine's bound UDP port, dialed only at an address the user
-    /// types.
     pub port: u16,
 }
 
@@ -154,22 +125,17 @@ impl PairInvite {
     }
 }
 
-/// An `EndpointId` as printed by iroh: 64 hex characters.
 pub fn valid_host_id(id: &str) -> bool {
     id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// Entropy of an invitation secret.
 pub const SECRET_BYTES: usize = 16;
-/// Length of an encoded secret: 16 bytes as unpadded base64url.
 pub const SECRET_LEN: usize = 22;
 
-/// Encode random bytes as the secret a link carries.
 pub fn encode_secret(bytes: &[u8; SECRET_BYTES]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// Whether `secret` is the canonical encoding of [`SECRET_BYTES`] bytes.
 pub fn valid_invitation_secret(secret: &str) -> bool {
     secret.len() == SECRET_LEN
         && URL_SAFE_NO_PAD
@@ -188,7 +154,6 @@ fn valid_url(value: &str) -> bool {
     })
 }
 
-/// A port as a link writes it: canonical decimal, never zero.
 fn parse_port(value: &str) -> Option<u16> {
     let port: u16 = value.parse().ok()?;
     (port != 0 && port.to_string() == value).then_some(port)
@@ -373,7 +338,6 @@ mod tests {
 
     #[test]
     fn invitations_round_trip_and_reject_malformed_fields() {
-        // The example in docs/pair-link.md: official only, no space.
         let official = format!(
             "tcode://pair?v=3&id={ID}&secret={SECRET}&relay=https%3A%2F%2Fuse1-1.relay.n0.iroh.link.%2F&port=47420"
         );
@@ -410,7 +374,6 @@ mod tests {
             }
         );
         assert_eq!(pair_url(&invite), wire);
-        // Any order parses.
         assert_eq!(
             parse_pair_url(&format!(
                 "tcode://pair?port=5000&relay=https%3A%2F%2Frelay.example%2F&traverse=official&space=shared&secret={SECRET}&traverse=https%3A%2F%2Ftraverse.example%2F&id={ID}&v=3"
@@ -424,7 +387,6 @@ mod tests {
         assert_eq!(off.relay, None);
         assert_eq!(pair_url(&off), lan_only);
 
-        // A group link names the group, never a space as well.
         let group_link = format!(
             "tcode://pair?v=3&id={ID}&secret={SECRET}&group={SECRET}&traverse=off&port=47420"
         );
@@ -463,7 +425,6 @@ mod tests {
             ("v=3&", ""),
             ("tcode://", "https://"),
             ("tcode://pair", "tcode://join"),
-            // A link from before the secret carried a six-digit code.
             (&format!("secret={SECRET}"), "code=123456"),
             (&format!("id={ID}"), "id=desk"),
             (&format!("id={ID}&"), ""),
@@ -499,7 +460,6 @@ mod tests {
                 "{field} -> {replacement}"
             );
         }
-        // A version 2 link, as the previous release printed it.
         assert!(
             parse_pair_url(&format!(
                 "tcode://pair?v=2&id={ID}&secret={SECRET}&name=Desk&addr=192.168.1.2%3A47420"

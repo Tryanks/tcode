@@ -12,9 +12,6 @@ fn config_dir_follows_a_configured_claude_config_dir_over_home() {
     assert_eq!(config_dir(&launch_env), Some(PathBuf::from("/configured")));
 }
 
-/// claude 2.1.318 reads its account file as `join(CLAUDE_CONFIG_DIR ??
-/// home, ".claude.json")`: inside a configured directory, but beside
-/// `~/.claude`, not in it, for the default account.
 #[test]
 fn account_file_sits_in_a_configured_dir_and_beside_dot_claude_otherwise() {
     assert_eq!(
@@ -29,8 +26,6 @@ fn account_file_sits_in_a_configured_dir_and_beside_dot_claude_otherwise() {
 
 #[test]
 fn the_settings_claude_applied_are_read_back_in_tcodes_terms() {
-    // `get_settings`' `applied` {model, effort, ultracode}: the control
-    // schema of Claude Code 2.1.322; the values are made up.
     let answer = |sent: &str, applied: Value| {
         let mut mapper = Mapper::new();
         mapper.applied_settings = ClaudeLaunchOptions::resolve(
@@ -64,9 +59,6 @@ fn the_settings_claude_applied_are_read_back_in_tcodes_terms() {
     assert_eq!(effort(&answer("low", json!({"effort":null}))), Value::Null);
 }
 
-/// `get_settings`' `effective` (the merged settings) and the
-/// `apply_flag_settings` request are Claude Code 2.1.323's control schema;
-/// the values are made up.
 #[test]
 fn bash_edit_diff_is_turned_on_unless_the_users_settings_decide_it() {
     let read_with = |effective: Value| {
@@ -279,9 +271,6 @@ fn native_permission_requests_apply_only_the_chosen_suggestion_group() {
     }
 }
 
-/// Every worktree goes through the host: the hooks are registered before
-/// any message, and the host's answer to Claude's `WorktreeCreate`
-/// callback reaches Claude as the hook's output.
 #[test]
 fn the_host_answers_claudes_worktree_hooks() {
     let mut mapper = Mapper::new();
@@ -321,10 +310,6 @@ fn the_host_answers_claudes_worktree_hooks() {
     );
 }
 
-/// An `isolation: "worktree"` subagent asks for `agent-<agent id>` before
-/// its `task_started`; the worktree it is given is where that subagent
-/// works, while the session stays where it is. Removal and a refusal answer
-/// in the shapes Claude Code 2.1.319 accepts.
 #[test]
 fn a_subagent_works_in_the_worktree_its_hook_was_given() {
     let mut mapper = Mapper::new();
@@ -405,13 +390,6 @@ fn a_subagent_works_in_the_worktree_its_hook_was_given() {
     );
 }
 
-/// The session's directory follows Claude in and out of worktrees: into
-/// the worktree `EnterWorktree` made, back to where it worked before when
-/// `ExitWorktree` leaves it (in the spelling Tcode started it with), and,
-/// on resume, to a worktree of the thread's that `system/init` says Claude
-/// restored. A directory the shell merely cd'd to, which `system/init`
-/// reports too, is not a move. A subagent's own `EnterWorktree` moves only
-/// that subagent.
 #[cfg(unix)]
 #[test]
 fn the_session_directory_follows_claude_in_and_out_of_worktrees() {
@@ -494,9 +472,6 @@ fn fork_flag_requires_both_request_and_resume_cursor() {
     assert!(resume_args(&None, true, None).is_empty());
 }
 
-/// A fork from a message ends at the entry the message answered, which
-/// only the transcript names (entries as 2.1.318 writes them), and leaves
-/// out `--resume-drops-turn`, which refuses a range of several turns.
 #[test]
 fn a_fork_from_a_message_ends_where_its_transcript_says_it_was_sent() {
     let dir = std::env::temp_dir().join(format!("agent-claude-fork-{}", uuid::Uuid::new_v4()));
@@ -544,10 +519,6 @@ fn a_fork_from_a_message_ends_where_its_transcript_says_it_was_sent() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A launch asks for the native permission prompt in the selected mode
-/// with a live switch to bypass allowed, puts Tcode's instructions in the
-/// system prompt from a file, and leaves the user's launch arguments last
-/// so they win.
 #[test]
 fn a_launch_passes_the_selected_mode_and_leaves_the_users_arguments_last() {
     let base = [
@@ -669,9 +640,6 @@ fn feed_count(mapper: &mut Mapper, line: &str) -> Vec<AgentEvent> {
     events
 }
 
-/// Every `result` publishes the current background-task count immediately
-/// before its `TurnCompleted` (the runtime's only reliable zero signal).
-/// Assert that contract and return the completion event.
 #[track_caller]
 fn turn_completed_after_count(events: &[AgentEvent], count: usize) -> &AgentEvent {
     let at = events
@@ -691,8 +659,6 @@ fn turn_completed_after_count(events: &[AgentEvent], count: usize) -> &AgentEven
 
 #[test]
 fn mid_stream_fallback_is_published_before_the_response_finishes() {
-    // Claude Code 2.1.299 against a local SSE endpoint using the documented
-    // fallback boundary; only stream, assistant and result messages retained.
     let fixture = include_str!("../../tests/fixtures/claude/mid-stream-fallback.jsonl");
     {
         let mut mapper = Mapper::new();
@@ -766,9 +732,6 @@ fn model_refusal_fallback_publishes_served_model_before_completion() {
     );
 }
 
-/// Frames in the shape of the `informational` and `notification` entries of
-/// Claude Code 2.1.332's SDK system-message schema; a prompt its
-/// UserPromptSubmit hook blocks produces the first.
 #[test]
 fn claude_codes_own_lines_for_the_user_are_shown_as_written() {
     let mut mapper = Mapper::new();
@@ -798,8 +761,6 @@ fn claude_codes_own_lines_for_the_user_are_shown_as_written() {
     );
 }
 
-/// A `commands_changed` frame as Claude Code 2.1.332 builds it: the whole
-/// list, each command an object, a skill not marked as one.
 #[test]
 fn pushed_command_list_replaces_inits_and_keeps_its_skills() {
     let mut mapper = Mapper::new();
@@ -887,8 +848,6 @@ fn replayed_user_message_exposes_native_turn_checkpoint() {
         }] if actual_turn == &turn_id && checkpoint_id == "checkpoint-1"
     ));
 
-    // Tool-result user envelopes and later steering echoes cannot replace
-    // the checkpoint associated with the opening prompt.
     assert!(feed(
             &mut mapper,
             r#"{"type":"user","uuid":"tool-result","message":{"content":[{"type":"tool_result","tool_use_id":"missing","content":"ok"}]}}"#,
@@ -911,9 +870,6 @@ fn rewind_response(mapper: &mut Mapper, request: &Value, response: Value) -> Vec
     )
 }
 
-/// Restoring files and conversation during a running turn: the turn is
-/// stopped first, files are restored, and when the files fail the
-/// conversation is still rewound, as Claude Code's own menu does.
 #[test]
 fn a_running_turn_is_stopped_before_files_and_a_files_failure_still_rewinds_the_conversation() {
     let mut mapper = Mapper::new();
@@ -971,8 +927,6 @@ fn a_running_turn_is_stopped_before_files_and_a_files_failure_still_rewinds_the_
     );
 }
 
-/// A preview is Claude's dry run of the files a rewind would restore; a
-/// rewind of the conversation alone restores none and asks nothing.
 #[test]
 fn a_rewind_preview_is_a_dry_run_of_the_files() {
     let mut mapper = Mapper::new();
@@ -1082,9 +1036,6 @@ fn context_window_launch_semantics() {
     };
     let auto_compact = |launch: &ClaudeLaunchOptions| settings(launch)["autoCompactWindow"].clone();
 
-    // A 1M-default profile with no size chosen, or `auto`, sends no window:
-    // Claude Code runs at its own (2.1.334 compacts near 400k). Choosing 1M
-    // sends it, as the bare slug already opens 1M without a suffix.
     for value in [None, Some(json!("auto"))] {
         let launch = resolve("test-wide", value);
         assert_eq!(launch.model_id.as_deref(), Some("test-wide"));
@@ -1106,7 +1057,6 @@ fn context_window_launch_semantics() {
     assert_eq!(launch.model_id.as_deref(), Some("test-wide"));
     assert_eq!(auto_compact(&launch), json!(500_000));
 
-    // 200k-default profile: only the 1M expansion carries the suffix.
     for value in [Some(json!("200k")), None] {
         let launch = resolve("test-narrow", value);
         assert_eq!(launch.model_id.as_deref(), Some("test-narrow"));
@@ -1141,7 +1091,6 @@ fn context_window_launch_semantics() {
     let launch = resolve("test-wide.0[1m]", None);
     assert_eq!(launch.model_id.as_deref(), Some("test-wide"));
 
-    // No context data at all falls back to 200k and never emits settings.
     assert_eq!(catalog.resolved_context_window("test-plain", &[]), 200_000);
     assert_eq!(
         catalog.resolved_context_window("test-unknown", &[]),
@@ -1217,9 +1166,6 @@ fn extra_permission_mode_arg_updates_launch_tracker() {
     );
 }
 
-/// Images, PDFs and text files go to Claude as the Messages API's content
-/// blocks, a document titled with its file's name; any other file reaches it
-/// as its path after the text.
 #[test]
 fn user_message_carries_images_and_documents_and_other_files_by_path() {
     use base64::Engine as _;
@@ -1250,7 +1196,6 @@ fn user_message_carries_images_and_documents_and_other_files_by_path() {
             } },
         ])
     );
-    // Text-only stays a single text block.
     let plain = user_message("hi", &[]);
     assert_eq!(plain["message"]["content"].as_array().unwrap().len(), 1);
 }
@@ -1471,12 +1416,6 @@ fn streamed_deltas_preserve_block_identity_and_content_kind() {
     }
 }
 
-/// Captured from Claude Code 2.1.312 with claude-opus-5-5 and thinking on:
-/// the prose the model wrote between two tool calls arrives as a second
-/// thinking block holding the server's summary of it, and only the
-/// `assistant` frame's `narration_block_indexes` tells it apart from
-/// reasoning. It must complete the streamed item as a summarized message,
-/// or the reply stays folded into the work log.
 #[test]
 fn narration_completes_its_streamed_block_as_a_summarized_message() {
     let mut m = Mapper::new();
@@ -1506,12 +1445,6 @@ fn narration_completes_its_streamed_block_as_a_summarized_message() {
     );
 }
 
-/// Captured from Claude Code 2.1.294 with claude-opus-5-5: the thinking
-/// block opens with `content_block_start`, every `thinking_delta` is empty
-/// and the `assistant` line repeats the block with no text. The block's
-/// start is the one event that can announce the thinking, so it must
-/// become an in-progress reasoning item that the empty deltas and the
-/// empty completion leave alone.
 #[test]
 fn hidden_thinking_announces_itself_from_the_block_start() {
     let mut m = Mapper::new();
@@ -1545,13 +1478,6 @@ fn hidden_thinking_announces_itself_from_the_block_start() {
     }
 }
 
-/// Captured from a real session: the CLI splits one message across several
-/// `assistant` lines, each carrying a single-element `content` array — a
-/// (redacted, empty) thinking block first, then the text block. Enumerating
-/// each array on its own numbered the text block 0 while its deltas streamed
-/// under index 1, so the timeline rendered the paragraph twice: once live,
-/// once again from the completion. The completed item must land on the
-/// stream's id, and the empty thinking block must not complete an item.
 #[test]
 fn split_assistant_lines_keep_the_streams_block_numbering() {
     let mut m = Mapper::new();
@@ -1593,13 +1519,6 @@ fn split_assistant_lines_keep_the_streams_block_numbering() {
     }
 }
 
-/// The shape Claude Code 2.1.316 prints (`claude -p --output-format
-/// stream-json --verbose --model haiku` in a scratch directory holding an
-/// 8x8 blue PNG and `a.txt`), its ids and paths invented: a Read of the
-/// image, then a subagent that
-/// runs Bash, reads and edits `a.txt`. The image is the result's only
-/// content and reaches `image_reads` alone; the subagent's Bash and Edit
-/// map as they do at the top level.
 #[test]
 fn recorded_image_read_and_subagent_tools_map_like_top_level_calls() {
     let mut mapper = Mapper::new();
@@ -1655,12 +1574,6 @@ fn recorded_image_read_and_subagent_tools_map_like_top_level_calls() {
     ));
 }
 
-/// A command is a command whichever shell runs it, and one that exited
-/// non-zero carries the code Claude Code wrote before its output
-/// (2.1.322's tool error formatter: `Exit code ${code}`, then what the
-/// command printed); the lines are stream-json `assistant` and `user`
-/// messages with Anthropic `tool_use` and `tool_result` blocks, content
-/// invented.
 #[test]
 fn a_command_carries_the_code_it_exited_with() {
     let mut mapper = Mapper::new();
@@ -1695,11 +1608,6 @@ fn a_command_carries_the_code_it_exited_with() {
     );
 }
 
-/// A Bash result's `bashEditDiff` names the files the command changed:
-/// `files` with hunks and `created`/`deleted`, and `changedFiles` for
-/// those it gives no diff (the Bash `tool_response` table of the hooks
-/// reference, as Claude Code 2.1.323 writes it on the stream; content
-/// invented). They follow the command as one file change that names it.
 #[test]
 fn the_files_a_command_changed_follow_it_as_one_file_change() {
     let mut mapper = Mapper::new();
@@ -1756,11 +1664,6 @@ fn the_files_a_command_changed_follow_it_as_one_file_change() {
     assert_ne!(&changed.id, command_id);
 }
 
-/// A Read is a read of the file it names: its lines as the output object
-/// gives them, without the `N\t` numbers of the tool result, from the
-/// line the read began at (`FileReadOutput` of `sdk-tools.d.ts` in
-/// `@anthropic-ai/claude-agent-sdk` 0.3.322, for Claude Code 2.1.322;
-/// content invented).
 #[test]
 fn a_read_is_the_lines_it_read_from_where_it_began() {
     let mut mapper = Mapper::new();
@@ -1797,10 +1700,6 @@ fn a_read_is_the_lines_it_read_from_where_it_began() {
     );
 }
 
-/// A Grep is a search of what its output object found: in content mode
-/// rg's `path:N:text` lines, context lines left out; a Glob the files in
-/// its `filenames` (`GrepOutput`, `GlobOutput` of `sdk-tools.d.ts` in
-/// `@anthropic-ai/claude-agent-sdk` 0.3.322; content invented).
 #[test]
 fn a_search_is_what_its_output_object_found() {
     let mut mapper = Mapper::new();
@@ -1857,12 +1756,6 @@ fn a_search_is_what_its_output_object_found() {
     );
 }
 
-/// An AskUserQuestion is the questions it asked and the options each
-/// answer names: Claude Code joins a multi-select's labels with ", ",
-/// so a label holding ", " stays whole, and words no option begins are
-/// the user's own (`AskUserQuestionInput`, `AskUserQuestionOutput` of
-/// `sdk-tools.d.ts` in `@anthropic-ai/claude-agent-sdk` 0.3.322; content
-/// invented).
 #[test]
 fn a_question_is_what_it_asked_and_the_options_each_answer_names() {
     let mut mapper = Mapper::new();
@@ -1896,11 +1789,6 @@ fn a_question_is_what_it_asked_and_the_options_each_answer_names() {
     );
 }
 
-/// A WebSearch is the pages its output object's searches found, past
-/// the model's own words among them; a WebFetch the page and the prompt
-/// it was read with (`WebSearchOutput`, `WebFetchInput` of
-/// `sdk-tools.d.ts` in `@anthropic-ai/claude-agent-sdk` 0.3.322; content
-/// invented).
 #[test]
 fn a_web_call_is_the_page_or_the_pages_it_found() {
     let mut mapper = Mapper::new();
@@ -1938,9 +1826,6 @@ fn a_web_call_is_the_page_or_the_pages_it_found() {
     );
 }
 
-/// A ToolSearch is the tools its output object says it loaded
-/// (`matches`), a Skill the skill it names (2.1.322's own schemas, not
-/// in `sdk-tools.d.ts`; content invented).
 #[test]
 fn a_tool_search_is_the_tools_it_loaded_and_a_skill_its_name() {
     let mut mapper = Mapper::new();
@@ -1974,11 +1859,6 @@ fn a_tool_search_is_the_tools_it_loaded_and_a_skill_its_name() {
     );
 }
 
-/// A message sent to a resumed session whose background command did not
-/// outlive the previous process: Claude Code first reports the command
-/// stopped and closes that notification with a `result` of its own
-/// (`num_turns: 0`, origin `task-notification`), then runs the message
-/// (2.1.321's shape, its ids invented).
 #[test]
 fn a_resumed_sessions_stopped_task_result_leaves_the_message_turn_open() {
     let mut m = Mapper::new();
@@ -2053,8 +1933,6 @@ fn reinvocation_after_background_task_synthesizes_turn() {
         &mut m,
         r#"{"type":"system","subtype":"task_started","task_id":"bg-1","tool_use_id":"toolu-bg","description":"Launch background sleep command","task_type":"local_bash"}"#,
     );
-    // Claude lists the task before it names the call that started it;
-    // the list follows once it has.
     assert!(matches!(
         task_started.as_slice(),
         [AgentEvent::BackgroundTaskList { tasks }]
@@ -2169,10 +2047,6 @@ fn reinvocation_after_background_task_synthesizes_turn() {
     ));
 }
 
-/// The zero-count publication must not depend on the CLI's `origin.kind`
-/// shape: after `background_tasks_changed []` (whose zero is deliberately
-/// withheld), ANY later result must tell the runtime the tasks are gone —
-/// otherwise the session sits at "Working" forever on a live idle process.
 #[test]
 fn any_result_publishes_zero_after_background_tasks_drain() {
     let mut m = Mapper::new();
@@ -2194,7 +2068,6 @@ fn any_result_publishes_zero_after_background_tasks_drain() {
         )
         .is_empty()
     );
-    // ...so a later ordinary result — no `origin` at all — must publish it.
     m.start_turn();
     let second = feed(
         &mut m,
@@ -2203,9 +2076,6 @@ fn any_result_publishes_zero_after_background_tasks_drain() {
     turn_completed_after_count(&second, 0);
 }
 
-/// A live change sends the model first, because `set_model` validates it
-/// against the API before answering, then the flags; only the last answer
-/// reports it. Answers recorded from Claude Code 2.1.318.
 #[test]
 fn a_live_settings_change_sends_the_model_then_the_flags() {
     let mut m = Mapper::new();
@@ -2255,9 +2125,6 @@ fn a_live_settings_change_sends_the_model_then_the_flags() {
     );
 }
 
-/// A model the CLI cannot validate leaves the process on its old one, and
-/// the host restarts for it; a setting the CLI cannot take live is not
-/// sent at all.
 #[test]
 fn a_live_settings_change_it_cannot_make_takes_a_restart() {
     let mut m = Mapper::new();
@@ -2292,9 +2159,6 @@ fn a_live_settings_change_it_cannot_make_takes_a_restart() {
     }
 }
 
-/// A model that opens the selected window by itself needs no compaction
-/// limit, so switching to it does not take a restart; leaving one the
-/// process was launched with does, because only a launch sets that limit.
 #[test]
 fn a_model_with_its_own_window_needs_no_restart_for_it() {
     let native = ClaudeLaunchOptions {
@@ -2319,10 +2183,6 @@ fn a_model_with_its_own_window_needs_no_restart_for_it() {
     );
 }
 
-/// The list names what runs, keeps when each was first seen, and empties
-/// at once, ahead of the withheld count. `stop_task` takes one id, so all
-/// of them is one request each. Shapes recorded from Claude Code 2.1.318,
-/// a subagent and the shell it started.
 #[test]
 fn background_tasks_are_listed_and_stopped_one_request_each() {
     let tasks = |events: &[AgentEvent]| {
@@ -2371,11 +2231,6 @@ fn background_tasks_are_listed_and_stopped_one_request_each() {
     );
 }
 
-/// Moving a call to the background is Ctrl+B for that call: the
-/// `background_tasks` control request naming it (Claude Code 2.1.319's
-/// SDK schema). Claude Code 2.1.330 can move a Bash call only once it has run
-/// for two seconds and its `task_started` has come: a call asked for sooner
-/// is moved then, and one that returns first is left alone, without a word.
 #[test]
 fn a_call_asked_into_the_background_too_early_moves_once_it_can() {
     let mut m = Mapper::new();
@@ -2408,12 +2263,10 @@ fn a_call_asked_into_the_background_too_early_moves_once_it_can() {
     let [again] = m.take_outgoing().try_into().expect("asked again");
     assert_eq!(again["request"], request["request"]);
 
-    // It finished as the request reached Claude.
     let late = refuse(&mut m, &again);
     assert!(late.is_empty(), "{late:?}");
     assert!(m.take_outgoing().is_empty());
 
-    // A call that returns before Claude can move it is not asked about again.
     feed(
         &mut m,
         r#"{"type":"assistant","message":{"id":"msg-quick","content":[{"type":"tool_use","id":"toolu-quick","name":"Bash","input":{"command":"true","description":"Quick"}}]}}"#,
@@ -2430,7 +2283,6 @@ fn a_call_asked_into_the_background_too_early_moves_once_it_can() {
     );
     assert!(m.take_outgoing().is_empty());
 
-    // Claude refusing the request itself is said.
     let request = m.move_to_background_request("toolu-agent".into());
     let id = request["request_id"].as_str().unwrap().to_owned();
     let failed = m.on_message(json!({"type":"control_response","response":{
@@ -2441,9 +2293,6 @@ fn a_call_asked_into_the_background_too_early_moves_once_it_can() {
     );
 }
 
-/// A task stopped through `stop_task` starts no follow-up turn: the CLI
-/// empties its list and goes idle, and that idle is the zero's only chance.
-/// Shapes recorded from Claude Code 2.1.318.
 #[test]
 fn a_stopped_task_publishes_zero_when_the_cli_goes_idle() {
     let mut m = Mapper::new();
@@ -2476,11 +2325,6 @@ fn a_stopped_task_publishes_zero_when_the_cli_goes_idle() {
     );
 }
 
-/// Every task the CLI lists keeps the process busy, not only background
-/// Bash: a backgrounded Agent (`task_type: local_agent`, as the CLI
-/// reports it) must hold the count above zero until its notification's
-/// follow-up result, or the runtime judges the session quiescent while
-/// the subagent is still running. Shapes recorded from Claude Code 2.1.301.
 #[test]
 fn non_bash_background_tasks_count_until_their_follow_up_result() {
     let mut m = Mapper::new();
@@ -2511,7 +2355,6 @@ fn non_bash_background_tasks_count_until_their_follow_up_result() {
     );
     turn_completed_after_count(&launched, 1);
 
-    // Between turns, the background subagent asks for permission.
     let asked = feed(
         &mut m,
         r#"{"type":"control_request","request_id":"ctrl-bg","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"cp a b"},"tool_use_id":"toolu_cp","agent_id":"a0000000000000012"}}"#,
@@ -2572,9 +2415,6 @@ fn unknown_task_notification_without_tool_use_id_does_not_wedge_turn() {
     ));
 }
 
-/// A safety check that bypassPermissions cannot skip still asks; the
-/// request carries Claude Code's consent line, and the agent's own
-/// description of the command stays beside it.
 #[test]
 fn a_permission_request_says_why_claude_code_asks() {
     let mut m = Mapper::new();
@@ -2792,11 +2632,6 @@ fn enter_plan_mode_maps_to_plan_mode_entered_and_keeps_errors_visible() {
     );
 }
 
-/// `control_cancel_request {request_id}` as Claude Code 2.1.322's SDK
-/// schema describes it: the sender no longer needs the answer to its own
-/// request, "for example a pending can_use_tool prompt after the turn was
-/// interrupted". Its `sendRequest` writes one when the turn's abort signal
-/// fires.
 #[test]
 fn prompts_claude_code_withdraws_are_reported_resolved() {
     let mut m = Mapper::new();
@@ -2887,9 +2722,6 @@ fn ask_user_question_parse_and_answer_wire_shape() {
     assert!(m.build_user_input_response("ctrl-9", &answers).is_none());
 }
 
-/// The `elicitation` control request and its `{action, content}` answer
-/// are Claude Code 2.1.323's SDK control schema; the fields are MCP
-/// 2025-11-25 `PrimitiveSchemaDefinition`s (schema.ts).
 #[test]
 fn an_mcp_form_is_asked_as_questions_with_its_defaults_and_answered_in_its_types() {
     let form = r#"{"type":"control_request","request_id":"REQUEST","request":{"subtype":"elicitation","mcp_server_name":"deployer","message":"Where should this go?","mode":"form","requested_schema":{"type":"object","properties":{"public":{"type":"boolean","title":"Public","default":true},"region":{"type":"string","title":"Region","description":"A region code","default":"eu-west"},"replicas":{"type":"integer","minimum":1},"tier":{"type":"string","title":"Tier","oneOf":[{"const":"std","title":"Standard"},{"const":"pro","title":"Professional"}],"default":"pro"},"zones":{"type":"array","title":"Zones","items":{"type":"string","enum":["a","b","c"]}}},"required":["region"]},"property_order":["region","replicas","public","tier","zones"]}}"#;
@@ -2990,12 +2822,6 @@ fn an_mcp_form_is_asked_as_questions_with_its_defaults_and_answered_in_its_types
     );
 }
 
-/// A URL-mode `elicitation` and `mcp_message` are requests of Claude Code
-/// 2.1.323's SDK control schema that Tcode has no way to serve. The Agent
-/// SDK of that version declines an elicitation it has no handler for and
-/// answers the error "Unsupported control request subtype: …", code
-/// `unsupported_request`, to a request it does not know (0.3.323,
-/// `sdk.mjs`); a request with no answer holds its tool call open for good.
 #[test]
 fn a_control_request_tcode_cannot_serve_is_answered() {
     let mut m = Mapper::new();
@@ -3072,10 +2898,6 @@ fn result_maps_to_turn_completed_with_usage() {
     ));
 }
 
-/// The meter's window is the one Claude Code compacts against, not the
-/// model's: on `auto` a 1M model reports `contextWindow` 1000000 in
-/// `modelUsage` while `get_context_usage` gives `maxTokens` 400000 and
-/// compacts at 367k. Shapes recorded from Claude Code 2.1.334 on Opus 5.5.
 #[test]
 fn the_window_is_the_one_claude_code_compacts_against() {
     let result = r#"{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":2,"cache_read_input_tokens":11952,"cache_creation_input_tokens":11829,"output_tokens":5},"modelUsage":{"claude-opus-5-5":{"contextWindow":1000000,"canonicalModel":"claude-opus-5-5"}}}"#;
@@ -3113,7 +2935,6 @@ fn interrupted_result_status() {
         &mut idle,
         r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"provider failed"}"#,
     );
-    // A failed turn discloses the CLI's raw result text before the marker.
     assert!(matches!(
         &idle_result[0],
         AgentEvent::Error { message, fatal: false }
@@ -3208,7 +3029,6 @@ fn full_fixture_trace_parses() {
     );
     assert_eq!(approvals, 1);
 
-    // Empty structuredPatch in the recorded result must preserve the Write input's diff.
     let changes: Vec<_> = all
         .iter()
         .filter_map(|event| {
@@ -3276,10 +3096,6 @@ fn subagent_snapshots<'a>(events: &'a [AgentEvent], id: &str) -> Vec<&'a ThreadI
         .collect()
 }
 
-/// A foreground subagent as Claude Code recorded it: the lead waits on
-/// it, its activity is parented to the spawn, the spawn shows the model
-/// the child ran with, and no terminal snapshot reaches the thread before
-/// the transcript tail's last flush.
 #[test]
 fn subagent_fixture_maps_lifecycle_and_parented_activity() {
     const SPAWN: &str = "toolu_010000000000000000000007";
@@ -3344,11 +3160,6 @@ fn subagent_fixture_maps_lifecycle_and_parented_activity() {
     );
 }
 
-/// A background subagent as Claude Code recorded it: the launch
-/// acknowledgement returns the call and leaves the Subagent item in
-/// progress; it settles only with the transcript tail's final flush, and
-/// the tail's copy of a child the stdout feed already completed cannot
-/// reopen it.
 #[test]
 fn background_subagent_terminal_waits_for_tail_flush_and_dedupes_feeds() {
     const SPAWN: &str = "toolu_010000000000000000000002";
@@ -3461,12 +3272,6 @@ fn resumed_subagent_keeps_its_spawn_identity_across_parent_restart() {
     });
 }
 
-/// A background subagent's own background Agent call is that subagent's.
-/// Claude Code 2.1.319 reports the nested task on the lead's stream with
-/// the launching subagent's task as `parent_task_id`, before the
-/// subagent's transcript tail shows the call; the lead's Agents view
-/// lists only Subagent items without a parent, so the nested one must
-/// never be one, whether or not its metadata file is readable yet.
 #[test]
 fn a_subagents_background_agent_stays_with_that_subagent() {
     smol::block_on(async {
@@ -3492,7 +3297,6 @@ fn a_subagents_background_agent_stays_with_that_subagent() {
                 let msg = serde_json::from_str(line).unwrap();
                 events.extend(mapper.on_wire_message(msg, metadata).await);
             }
-            // The child's transcript shows the call and its launch only now.
             let mut child = crate::subagent_tail::TranscriptMapper::new("toolu_child");
             let mut transcript = Vec::new();
             for line in [
@@ -3602,10 +3406,6 @@ fn nested_foreground_subagent_completes_on_the_childs_tool_result() {
     );
 }
 
-/// Claude Code 2.1.322 builds a `task_notification` with
-/// `output_file: outputFile ?? ""`: an empty string is no file, and a
-/// tail told to prefer it would read nothing and stop looking for the
-/// subagent's transcript.
 #[test]
 fn a_notification_without_an_output_file_names_no_path_to_tail() {
     let mut mapper = Mapper::new();
@@ -3625,8 +3425,6 @@ fn a_notification_without_an_output_file_names_no_path_to_tail() {
     ));
 }
 
-/// A recorded stdout trace driven as the actor drives it: every line, then
-/// the acknowledgement of each tail the trace stopped.
 fn replay_subagent_trace<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<AgentEvent> {
     let mut mapper = Mapper::new();
     let mut events = Vec::new();
@@ -3702,8 +3500,6 @@ fn a_background_subagent_that_hands_back_shows_its_report() {
     assert_no_handback_note(&events);
 }
 
-/// The tool_result of a nested Agent carries only the note, so the
-/// nested agent's report is the one its task_notification brought.
 #[test]
 fn a_nested_subagent_that_hands_back_shows_its_report() {
     let trace = include_str!("../../tests/fixtures/claude/subagent_handback_nested_trace.jsonl");
@@ -3755,8 +3551,6 @@ fn a_subagent_that_ends_with_text_keeps_it() {
     );
 }
 
-/// No recording: auto mode has to block the report. The fields are those
-/// of the CLI's own schema, which has a client show `warning` above `text`.
 #[test]
 fn a_flagged_report_keeps_its_warning_above_it() {
     let trace = include_str!("../../tests/fixtures/claude/subagent_handback_trace.jsonl")
@@ -3772,8 +3566,6 @@ fn a_flagged_report_keeps_its_warning_above_it() {
     );
 }
 
-/// The tail keeps the transcript discovery found; the notification's
-/// `output_file` only seeds a reader when discovery found nothing.
 #[test]
 fn subagent_tail_prefer_path_does_not_replay_a_discovered_transcript() {
     let root = std::env::temp_dir().join(format!(
@@ -3856,11 +3648,6 @@ fn subagent_tail_prefer_path_does_not_replay_a_discovered_transcript() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// Claude Code 2.1.322 emits a terminal `task_updated` and then the
-/// `task_notification` naming `output_file` (its task-state update emits
-/// one after the other), and the actor hands the tail each line's
-/// requests before reading the next. A tail that discovery could not
-/// point at a transcript still reads the notified file before it stops.
 #[test]
 fn an_undiscovered_subagent_tail_reads_the_notified_output_file() {
     const SPAWN: &str = "toolu_010000000000000000000002";
@@ -3877,7 +3664,6 @@ fn an_undiscovered_subagent_tail_reads_the_notified_output_file() {
         .map(|line| format!("{line}\n"))
         .collect();
     std::fs::write(&output_file, transcript).unwrap();
-    // The path goes into JSON text, where a Windows separator is an escape.
     let escaped = serde_json::to_string(output_file.to_str().unwrap()).unwrap();
     let trace = trace.replace(RECORDED_OUTPUT, escaped.trim_matches('"'));
 

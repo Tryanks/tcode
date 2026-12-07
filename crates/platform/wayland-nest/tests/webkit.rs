@@ -1,7 +1,3 @@
-//! A WebKitGTK page on the nest, hosted in a session (see `common`) as the
-//! preview hosts it.
-//!
-//! GTK initializes once per process, so this binary holds one test.
 #![cfg(target_os = "linux")]
 
 mod common;
@@ -30,9 +26,6 @@ fn a_webkit_page_on_the_nest() {
         |shown| shown == BACKGROUND,
     );
 
-    // The file chooser the page opens is a window of its own, which the
-    // session shows in the middle of the view; it takes the keyboard, and
-    // once Escape has closed it the page takes input again.
     let middle = (WIDTH / 2, HEIGHT / 2);
     page.session.click(40, 410);
     page.until_shown("the file chooser", middle.0, middle.1, |shown| {
@@ -56,8 +49,6 @@ fn a_webkit_page_on_the_nest() {
     page.nest.commit_text("日本".into());
     page.nest.commit_text("é漢字".into());
     page.run_until("committed text", |state| state["value"] == "aB日本é漢字");
-    // Keys and characters the US layout lacks, typed faster than GTK reads
-    // them, arrive in order.
     let typed = " Ünïcödé 漢字!";
     page.type_mixed(typed);
     let expected = format!("aB日本é漢字{typed}");
@@ -68,8 +59,6 @@ fn a_webkit_page_on_the_nest() {
     });
     assert_eq!(page.state()["value"], expected.as_str());
 
-    // Typed keys reach the page as keys, before what WebKit reports for the
-    // input method's text.
     let state = page.state();
     let keys = state["keys"]
         .as_array()

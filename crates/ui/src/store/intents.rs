@@ -32,9 +32,6 @@ impl WorkspaceStore {
         }
     }
 
-    /// How the reader arranges and has read the machine's threads stays on
-    /// this device for a space member, and for a device that may only view,
-    /// whose commands the machine refuses, for as long as it is connected.
     pub(super) fn dispatch(&mut self, command: Command) {
         if !self.scope.is_full() || self.view_only {
             match &command {
@@ -94,13 +91,6 @@ impl WorkspaceStore {
         self.send(command);
     }
 
-    /// Send `command` now; a refusal reaches the window in the host's words.
-    /// A message the composer sent shows its own failure in its thread. A
-    /// link that closed or dropped answers nothing of the host's: its
-    /// connection state says so, and a retained write waits in the outbox
-    /// for the next link. A write the client could not keep for it (one that
-    /// carries a secret, or was lost unacknowledged) is `disconnected`, and
-    /// that is shown: nothing will send it again.
     fn send(&self, command: Command) {
         let shown_in_thread = matches!(
             command,
@@ -170,9 +160,6 @@ impl WorkspaceStore {
         self.dispatch(Command::PatchSettings { patch });
     }
 
-    /// Record the project the user navigated into. Called only from user
-    /// navigation (opening a thread, starting a draft), because the empty
-    /// workspace returns here: background activity must not move it.
     pub(super) fn remember_project(&mut self, project_id: Option<String>) {
         let Some(project_id) = project_id else {
             return;
@@ -539,9 +526,6 @@ impl WorkspaceStore {
             .is_some_and(|thread| thread.open)
     }
 
-    /// Stop showing a thread: its topics are unsubscribed and its paging
-    /// state forgotten, while its replicas stay for a while so reopening it
-    /// fetches only what it missed.
     pub(crate) fn close_thread(&mut self, session_id: &str, cx: &mut Context<Self>) {
         cx.notify();
         self.clear_command_outputs(session_id);
@@ -663,9 +647,6 @@ impl WorkspaceStore {
         if !self.baseline_topics.contains(&tcode_protocol::Topic::Scope) {
             return;
         }
-        // What the client held is the thread as it was left; it is the
-        // thread's state only once the window brings it to the host's
-        // position.
         if let Some(thread) = self.threads.get_mut(session_id) {
             thread.catching_up = true;
         }
@@ -765,9 +746,6 @@ impl WorkspaceStore {
         self.load_pending_chat_history(cx);
         cx.notify();
     }
-    /// Open a thread, then scroll it to the turn holding the entry at
-    /// `position` once the host names that turn. Only the host can: the
-    /// records a client holds are merged and carry no row.
     pub fn show_thread_at_position(
         &mut self,
         session_id: String,
@@ -1035,9 +1013,6 @@ impl WorkspaceStore {
             None => self.start_scratch_draft(cx),
         }
     }
-    /// Ask the host for a thread and show what it answers, unless the user
-    /// has moved on by then. `beside` names the thread it opens beside and
-    /// the text its composer starts with.
     fn create_and_show(
         &mut self,
         command: Command,
@@ -1267,12 +1242,9 @@ impl WorkspaceStore {
     pub fn refresh_host_credentials(&mut self) {
         self.dispatch(Command::RefreshHostCredentials);
     }
-    /// Saves (`Some`) or clears (`None`) the host's token; `email` names the account a host
-    /// that takes one authenticates it with.
     pub fn set_host_token(&mut self, host: String, token: Option<String>, email: Option<String>) {
         self.dispatch(Command::SetHostToken { host, token, email });
     }
-    /// Asks the host whose `token` is; the host saves it only when the platform takes it.
     pub fn verify_host_token(
         &self,
         host: String,
@@ -1296,7 +1268,6 @@ impl WorkspaceStore {
             account,
         });
     }
-    /// Removes a host the user added, with its saved token.
     pub fn remove_source_control_host(&mut self, host: String) {
         self.dispatch(Command::SetHostToken {
             host: host.clone(),
