@@ -2,7 +2,10 @@ use super::{
     api::{PREVIEW, Request, Response},
     reads::{PULL_REQUEST, Pr, head, merge_strategy, text, votes},
 };
-use crate::forge::{ForgeError, Step, answered, in_order, rest::blank};
+use crate::forge::{
+    ForgeError, Step, answered, in_order,
+    rest::{blank, check_head_with, parse_u64_id, require_non_blank},
+};
 use serde_json::{Value, json};
 use tcode_core::{
     pull_request::{PullRequestMergeMethod, PullRequestReviewDraftComment},
@@ -42,12 +45,7 @@ impl Pr<'_> {
     }
 
     fn at_head(&self, at: &str) -> Result<Value, Rejection> {
-        let pr = self.pr().map_err(ForgeError::rejection)?;
-        let current = head(&pr).ok_or(Rejection::Failed)?;
-        if current != at {
-            return Err(Rejection::StaleHead { head: current });
-        }
-        Ok(pr)
+        check_head_with(self.pr(), head, at)
     }
 
     fn viewer_id(&self) -> Result<String, Rejection> {
@@ -245,26 +243,19 @@ fn identity(id: &str) -> Result<&str, Rejection> {
 
 fn comment_id(id: &str) -> Result<(u64, u64), Rejection> {
     let (thread, comment) = id.split_once(':').ok_or(Rejection::Invalid)?;
-    Ok((
-        thread.parse().map_err(|_| Rejection::Invalid)?,
-        comment.parse().map_err(|_| Rejection::Invalid)?,
-    ))
+    Ok((parse_u64_id(thread)?, parse_u64_id(comment)?))
 }
 
 pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
     let result = || -> Result<Outcome, Rejection> {
         Ok(match action {
             PullRequestAction::Comment { body } => {
-                if blank(body) {
-                    return Err(Rejection::Invalid);
-                }
+                require_non_blank(body)?;
                 pr.new_thread(thread(body), "Comment")
             }
             PullRequestAction::ReplyToThread { thread_id, body } => {
-                let thread: u64 = thread_id.parse().map_err(|_| Rejection::Invalid)?;
-                if blank(body) {
-                    return Err(Rejection::Invalid);
-                }
+                let thread = parse_u64_id(thread_id)?;
+                require_non_blank(body)?;
                 answered(pr.write(
                     "POST",
                     pr.path(&format!("/threads/{thread}/comments")),
@@ -276,7 +267,7 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
                 thread_id,
                 resolved,
             } => {
-                let thread: u64 = thread_id.parse().map_err(|_| Rejection::Invalid)?;
+                let thread = parse_u64_id(thread_id)?;
                 answered(pr.write(
                     "PATCH",
                     pr.path(&format!("/threads/{thread}")),

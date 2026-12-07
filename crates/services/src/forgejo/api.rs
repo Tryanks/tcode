@@ -1,9 +1,9 @@
 pub(super) use crate::forge::rest::{
-    Auth, Cached, Redirects, Request, Response, RestCore, TokenCache, cached_lookup, error,
+    Cached, Redirects, Request, Response, RestCore, RestCredential, TokenCache, cached_lookup,
     find_program, git_credential_password, message_field, nonempty,
 };
 use crate::{
-    forge::{ForgeError, ForgeErrorKind, account},
+    forge::{ForgeError, account},
     settings::SettingsStore,
 };
 use std::{
@@ -11,10 +11,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
-use tcode_core::{
-    pull_request::HostKind,
-    settings::{CredentialSource, HostProblem, TokenCheck},
-};
+use tcode_core::{pull_request::HostKind, settings::TokenCheck};
 
 pub(super) const ENV_TOKEN: &str = "GITEA_TOKEN";
 const ENV_URL: &str = "GITEA_INSTANCE_URL";
@@ -34,26 +31,9 @@ impl Server {
     }
 }
 
-#[derive(Clone)]
-pub(super) struct Credential {
-    token: String,
-    verification: String,
-    pub(super) source: CredentialSource,
-}
-
-impl Credential {
-    fn new(token: String, source: CredentialSource) -> Self {
-        Self {
-            verification: crate::settings::credential_fingerprint(&token, None),
-            token,
-            source,
-        }
-    }
-}
-
 pub(super) struct Api {
     core: RestCore,
-    tokens: TokenCache<Credential>,
+    tokens: TokenCache,
     servers: Mutex<HashMap<String, Cached<(Server, u64)>>>,
 }
 
@@ -76,13 +56,7 @@ impl Api {
         })
     }
 
-    pub(super) fn credential(&self, authority: &str) -> Result<Option<Credential>, ForgeError> {
-        if !self.enabled(authority) {
-            return Err(error(
-                ForgeErrorKind::HostDisabled,
-                "Forgejo host turned off",
-            ));
-        }
+    pub(super) fn credential(&self, authority: &str) -> Result<Option<RestCredential>, ForgeError> {
         let kind = self
             .core
             .hosts
@@ -91,54 +65,20 @@ impl Api {
             .get(authority)
             .map(|choice| choice.kind)
             .unwrap_or(KIND);
-        if let Some(token) = self
-            .core
-            .store
-            .token(kind, authority)
-            .map_err(ForgeError::credentials_unreadable)?
-            .and_then(nonempty)
-        {
-            return Ok(Some(Credential::new(token, CredentialSource::Saved)));
-        }
-        if let Some(token) = self.environment_token(authority) {
-            return Ok(Some(Credential::new(
-                token,
-                CredentialSource::Env {
-                    name: ENV_TOKEN.into(),
-                },
-            )));
-        }
-        cached_lookup(
+        self.core.resolve_token_credential(
+            authority,
+            kind,
+            "token ",
+            ENV_TOKEN,
+            self.environment_token(authority),
+            "tea",
             &self.tokens,
-            authority.to_owned(),
-            |value| {
-                if matches!(value, Ok(Some(_))) {
-                    300
-                } else {
-                    10
-                }
-            },
-            || {
-                self.tea_token(authority).map(|found| {
-                    found.map(|token| {
-                        Credential::new(token, CredentialSource::Cli { tool: "tea".into() })
-                    })
-                })
-            },
+            || self.tea_token(authority),
         )
     }
 
     pub(super) fn forget(&self, authority: &str) {
         self.tokens.lock().unwrap().remove(authority);
-    }
-
-    pub(super) fn assessed_of(
-        &self,
-        authority: &str,
-        credential: &Credential,
-    ) -> (Option<HostProblem>, Option<String>) {
-        self.core
-            .assessed(authority, &credential.source, &credential.verification)
     }
 
     pub(super) fn whose(&self, authority: &str, token: &str) -> account::Whose {
@@ -170,14 +110,13 @@ impl Api {
     }
 
     pub(super) fn identify(&self, authority: &str) {
-        if let Ok(Some(credential)) = self.credential(authority) {
-            self.core.identify(
-                authority,
-                &credential.source,
-                &credential.verification,
-                || self.whose(authority, &credential.token),
-            );
-        }
+        self.core
+            .identify_credential(authority, self.credential(authority), |c| {
+                self.whose(
+                    authority,
+                    c.authorization.strip_prefix("token ").unwrap_or(""),
+                )
+            });
     }
 
     fn environment_token(&self, authority: &str) -> Option<String> {
@@ -272,16 +211,7 @@ impl Api {
         request: Request<'_>,
     ) -> Result<Response, ForgeError> {
         let credential = self.credential(authority)?;
-        let header = credential.as_ref().map(|c| format!("token {}", c.token));
-        let auth = credential
-            .as_ref()
-            .zip(header.as_deref())
-            .map(|(c, authorization)| Auth {
-                authorization,
-                verification: &c.verification,
-                source: &c.source,
-                record_unauthorized: true,
-            });
+        let auth = credential.as_ref().map(|c| c.auth(true));
         let url = self
             .core
             .api_url(authority, &format!("/api/v1{}", request.path))?;
@@ -335,12 +265,8 @@ impl Api {
         url: &url::Url,
         validator: Option<&str>,
     ) -> Result<tcode_protocol::PullRequestMedia, ForgeError> {
-        let authorization = self
-            .credential(authority)
-            .ok()
-            .flatten()
-            .map(|credential| format!("token {}", credential.token));
-        self.core.media(url, authorization.as_deref(), validator)
+        self.core
+            .media_credential(self.credential(authority), url, validator)
     }
 }
 
@@ -366,7 +292,7 @@ mod tests {
         let source = |authority: &str| {
             api.credential(authority)
                 .unwrap()
-                .map(|credential| (credential.source, credential.token))
+                .map(|credential| (credential.source, credential.authorization))
         };
         assert_eq!(
             source("env.test"),
@@ -374,7 +300,7 @@ mod tests {
                 CredentialSource::Env {
                     name: "GITEA_TOKEN".into()
                 },
-                "env-secret".into()
+                "token env-secret".into()
             ))
         );
         assert_eq!(source("other.test"), None);

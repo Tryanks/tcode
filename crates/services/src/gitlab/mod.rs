@@ -7,9 +7,8 @@ use crate::{
     forge::{
         ForgeError, ForgeErrorKind, Repository, Summary, Tails, ViewedMarks, account,
         rest::{
-            ANONYMOUS, FILE_BYTES, READ_TTL, ReadCache, RestBackend, RestForge, build_host_status,
-            checks_summary, conversation_names_url, file_text_response, host_port_of,
-            validate_revision_path,
+            ANONYMOUS, READ_TTL, ReadCache, RestBackend, RestForge, checks_summary,
+            conversation_names_url, file_text_response, host_port_of, validate_revision_path,
         },
     },
     settings::SettingsStore,
@@ -142,21 +141,13 @@ impl RestBackend for GitLabBackend {
     ) -> Result<PullRequestFileText, ForgeError> {
         validate_revision_path(revision, path)?;
         let mr = self.mr(key);
-        let answer = self.api.send(
+        file_text_response(self.api.send(
             mr.authority(),
-            Request {
-                accept: "application/octet-stream",
-                limit: Some(FILE_BYTES),
-                ..Request::get(
-                    mr.project_path(&format!(
-                        "/repository/files/{}/raw?ref={revision}",
-                        crate::github::pull_request_reads::percent_encode(path)
-                    )),
-                    "FileText",
-                )
-            },
-        );
-        file_text_response(answer)
+            Request::file_text(mr.project_path(&format!(
+                "/repository/files/{}/raw?ref={revision}",
+                crate::github::pull_request_reads::percent_encode(path)
+            ))),
+        ))
     }
 
     fn conversation(&self, key: &PullRequestKey) -> Result<PullRequestConversation, ForgeError> {
@@ -360,44 +351,26 @@ impl RestBackend for GitLabBackend {
             .into_iter()
             .map(|(host, added)| {
                 let enabled = configured.get(&host).is_none_or(|choice| choice.enabled);
-                let read = self.api.credential(&host);
-                let failed = read
-                    .as_ref()
-                    .err()
-                    .and_then(ForgeError::cli_problem)
-                    .or_else(|| listing.clone());
-                let credential = read.ok().flatten();
-                let source = credential
-                    .as_ref()
-                    .map(|credential| credential.source.clone());
-                let (assessed, login) = credential
-                    .as_ref()
-                    .map(|credential| self.api.assessed_of(&host, credential))
-                    .unwrap_or_default();
-                (
-                    host.clone(),
-                    build_host_status(
-                        HostKind::Gitlab,
-                        added,
-                        enabled,
-                        self.api.token_saved(HostKind::Gitlab, &host),
-                        source,
-                        failed,
-                        Some((
-                            "glab",
-                            glab.then(|| format!("glab auth login --hostname {host}")),
-                        )),
-                        assessed,
-                        login,
-                        api::ENV_TOKEN,
-                        Some("glab"),
-                        Some(format!(
-                            "https://{host}/-/user_settings/personal_access_tokens?name=Tcode&scopes=api"
-                        )),
-                        None,
-                        vec!["api".into()],
-                    ),
-                )
+                let status = self.api.status_entry(
+                    &host,
+                    HostKind::Gitlab,
+                    added,
+                    enabled,
+                    self.api.credential(&host),
+                    listing.clone(),
+                    Some((
+                        "glab",
+                        glab.then(|| format!("glab auth login --hostname {host}")),
+                    )),
+                    api::ENV_TOKEN,
+                    Some("glab"),
+                    Some(format!(
+                        "https://{host}/-/user_settings/personal_access_tokens?name=Tcode&scopes=api"
+                    )),
+                    None,
+                    vec!["api".into()],
+                );
+                (host, status)
             })
             .collect()
     }

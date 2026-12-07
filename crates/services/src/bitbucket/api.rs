@@ -1,4 +1,6 @@
-pub(super) use crate::forge::rest::{Auth, Redirects, Request, Response, RestCore, error};
+pub(super) use crate::forge::rest::{
+    Redirects, Request, Response, RestCore, RestCredential, error,
+};
 use crate::{
     forge::{ForgeError, ForgeErrorKind, account, unparsed},
     settings::SettingsStore,
@@ -11,7 +13,7 @@ use std::{
 };
 use tcode_core::{
     pull_request::HostKind,
-    settings::{CredentialSource, HostProblem, TokenCheck},
+    settings::{CredentialSource, TokenCheck},
 };
 
 pub(super) const HOST: &str = "bitbucket.org";
@@ -20,45 +22,20 @@ pub(super) const ENV_TOKEN: &str = "BITBUCKET_TOKEN";
 pub(super) const ENV_EMAIL: &str = "BITBUCKET_EMAIL";
 pub(super) const PAGE_LIMIT: usize = 50;
 
-#[derive(Clone)]
-pub(super) struct Credential {
-    authorization: String,
-    verification: String,
-    pub(super) source: CredentialSource,
-}
-
-impl Credential {
-    fn new(token: &str, email: Option<&str>, source: CredentialSource) -> Option<Self> {
-        use base64::Engine as _;
-        let token = token.trim();
-        let valid = !token.is_empty() && token.bytes().all(|b| b > 0x20 && b != 0x7f);
-        if !valid {
-            return None;
-        }
-        let email = email.map(str::trim).filter(|e| !e.is_empty());
-        let authorization = match email {
-            Some(email) => format!(
-                "Basic {}",
-                base64::engine::general_purpose::STANDARD.encode(format!("{email}:{token}"))
-            ),
-            None => format!("Bearer {token}"),
-        };
-        Some(Self {
-            verification: crate::settings::credential_fingerprint(token, email),
-            authorization,
-            source,
-        })
+fn credential(
+    token: &str,
+    email: Option<&str>,
+    source: CredentialSource,
+) -> Option<RestCredential> {
+    let token = token.trim();
+    if token.is_empty() || !token.bytes().all(|b| b > 0x20 && b != 0x7f) {
+        return None;
     }
-
-    pub(super) fn fingerprint(&self) -> String {
-        use sha2::Digest as _;
-        let digest = sha2::Sha256::digest(self.authorization.as_bytes());
-        digest[..8].iter().map(|b| format!("{b:02x}")).collect()
-    }
-
-    pub(super) fn bearer(&self) -> bool {
-        self.authorization.starts_with("Bearer ")
-    }
+    let email = email.map(str::trim).filter(|e| !e.is_empty());
+    Some(match email {
+        Some(email) => RestCredential::basic(email, token, Some(email), source),
+        None => RestCredential::prefixed("Bearer ", token, source),
+    })
 }
 
 pub(super) struct Api {
@@ -94,7 +71,7 @@ impl Api {
         self.core.enabled(HOST)
     }
 
-    pub(super) fn credential(&self, authority: &str) -> Result<Option<Credential>, ForgeError> {
+    pub(super) fn credential(&self, authority: &str) -> Result<Option<RestCredential>, ForgeError> {
         if authority != HOST {
             return Ok(None);
         }
@@ -116,10 +93,10 @@ impl Api {
                 },
                 None => CredentialSource::SavedBearer,
             };
-            return Ok(Credential::new(&token, email.as_deref(), source));
+            return Ok(credential(&token, email.as_deref(), source));
         }
         Ok(self.core.environment.get(ENV_TOKEN).and_then(|token| {
-            Credential::new(
+            credential(
                 token,
                 self.core.environment.get(ENV_EMAIL).map(String::as_str),
                 CredentialSource::Env {
@@ -129,22 +106,7 @@ impl Api {
         }))
     }
 
-    pub(super) fn token_saved(&self) -> bool {
-        matches!(
-            self.core.store.token(HostKind::Bitbucket, HOST),
-            Ok(Some(_))
-        )
-    }
-
-    pub(super) fn assessed_of(
-        &self,
-        credential: &Credential,
-    ) -> (Option<HostProblem>, Option<String>) {
-        self.core
-            .assessed(HOST, &credential.source, &credential.verification)
-    }
-
-    fn whose_credential(&self, credential: &Credential) -> account::Whose {
+    fn whose_credential(&self, credential: &RestCredential) -> account::Whose {
         let answer = account::ask(
             &self.core.agent,
             &format!("{API}/user"),
@@ -162,18 +124,14 @@ impl Api {
     }
 
     pub(super) fn whose(&self, token: &str, email: Option<&str>) -> account::Whose {
-        let credential = Credential::new(token, email, CredentialSource::SavedBearer)
+        let credential = credential(token, email, CredentialSource::SavedBearer)
             .ok_or(TokenCheck::Rejected { status: 401 })?;
         self.whose_credential(&credential)
     }
 
     pub(super) fn identify(&self) {
-        if let Ok(Some(credential)) = self.credential(HOST) {
-            self.core
-                .identify(HOST, &credential.source, &credential.verification, || {
-                    self.whose_credential(&credential)
-                });
-        }
+        self.core
+            .identify_credential(HOST, self.credential(HOST), |c| self.whose_credential(c));
     }
 
     pub(super) fn forget(&self) {
@@ -230,12 +188,9 @@ impl Api {
     pub(super) fn send(&self, request: Request<'_>) -> Result<Response, ForgeError> {
         let credential = self.credential(HOST)?;
         let url = Self::url(&request.path)?;
-        let auth = credential.as_ref().map(|c| Auth {
-            authorization: &c.authorization,
-            verification: &c.verification,
-            source: &c.source,
-            record_unauthorized: !(c.bearer() && request.path.starts_with("/user")),
-        });
+        let auth = credential
+            .as_ref()
+            .map(|c| c.auth(!(c.bearer() && request.path.starts_with("/user"))));
         self.core.call(
             HOST,
             url,
@@ -273,12 +228,8 @@ impl Api {
         url: &url::Url,
         validator: Option<&str>,
     ) -> Result<tcode_protocol::PullRequestMedia, ForgeError> {
-        let authorization = self
-            .credential(HOST)
-            .ok()
-            .flatten()
-            .map(|credential| credential.authorization);
-        self.core.media(url, authorization.as_deref(), validator)
+        self.core
+            .media_credential(self.credential(HOST), url, validator)
     }
 }
 

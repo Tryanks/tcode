@@ -1,5 +1,5 @@
 pub(super) use crate::forge::rest::{
-    Auth, Redirects, Request, Response, RestCore, TokenCache, cached_lookup, error, find_program,
+    Redirects, Request, Response, RestCore, RestCredential, TokenCache, error, find_program,
     git_credential_password, nonempty,
 };
 use crate::{
@@ -11,10 +11,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
-use tcode_core::{
-    pull_request::HostKind,
-    settings::{CredentialSource, HostProblem},
-};
+use tcode_core::pull_request::HostKind;
 
 pub(super) const ENV_TOKEN: &str = "GITLAB_TOKEN";
 const ENV_HOSTS: [&str; 3] = ["GITLAB_HOST", "GITLAB_URI", "GL_HOST"];
@@ -28,26 +25,9 @@ const GLAB_ENVIRONMENT: &[&str] = &[
 ];
 pub(super) const PAGE_LIMIT: usize = 100;
 
-#[derive(Clone)]
-pub(super) struct Credential {
-    token: String,
-    verification: String,
-    pub(super) source: CredentialSource,
-}
-
-impl Credential {
-    fn new(token: String, source: CredentialSource) -> Self {
-        Self {
-            verification: crate::settings::credential_fingerprint(&token, None),
-            token,
-            source,
-        }
-    }
-}
-
 pub(super) struct Api {
     core: RestCore,
-    tokens: TokenCache<Credential>,
+    tokens: TokenCache,
 }
 
 impl std::ops::Deref for Api {
@@ -68,66 +48,21 @@ impl Api {
         })
     }
 
-    pub(super) fn credential(&self, authority: &str) -> Result<Option<Credential>, ForgeError> {
-        if !self.enabled(authority) {
-            return Err(error(
-                ForgeErrorKind::HostDisabled,
-                "GitLab host turned off",
-            ));
-        }
-        if let Some(token) = self
-            .core
-            .store
-            .token(HostKind::Gitlab, authority)
-            .map_err(ForgeError::credentials_unreadable)?
-            .and_then(nonempty)
-        {
-            return Ok(Some(Credential::new(token, CredentialSource::Saved)));
-        }
-        if let Some(token) = self.environment_token(authority) {
-            return Ok(Some(Credential::new(
-                token,
-                CredentialSource::Env {
-                    name: ENV_TOKEN.into(),
-                },
-            )));
-        }
-        cached_lookup(
+    pub(super) fn credential(&self, authority: &str) -> Result<Option<RestCredential>, ForgeError> {
+        self.core.resolve_token_credential(
+            authority,
+            HostKind::Gitlab,
+            "Bearer ",
+            ENV_TOKEN,
+            self.environment_token(authority),
+            "glab",
             &self.tokens,
-            authority.to_owned(),
-            |value| {
-                if matches!(value, Ok(Some(_))) {
-                    300
-                } else {
-                    10
-                }
-            },
-            || {
-                self.glab_token(authority).map(|found| {
-                    found.map(|token| {
-                        Credential::new(
-                            token,
-                            CredentialSource::Cli {
-                                tool: "glab".into(),
-                            },
-                        )
-                    })
-                })
-            },
+            || self.glab_token(authority),
         )
     }
 
     pub(super) fn forget(&self, authority: &str) {
         self.tokens.lock().unwrap().remove(authority);
-    }
-
-    pub(super) fn assessed_of(
-        &self,
-        authority: &str,
-        credential: &Credential,
-    ) -> (Option<HostProblem>, Option<String>) {
-        self.core
-            .assessed(authority, &credential.source, &credential.verification)
     }
 
     pub(super) fn whose(&self, authority: &str, token: &str) -> account::Whose {
@@ -156,14 +91,13 @@ impl Api {
     }
 
     pub(super) fn identify(&self, authority: &str) {
-        if let Ok(Some(credential)) = self.credential(authority) {
-            self.core.identify(
-                authority,
-                &credential.source,
-                &credential.verification,
-                || self.whose(authority, &credential.token),
-            );
-        }
+        self.core
+            .identify_credential(authority, self.credential(authority), |c| {
+                self.whose(
+                    authority,
+                    c.authorization.strip_prefix("Bearer ").unwrap_or(""),
+                )
+            });
     }
 
     fn environment_token(&self, authority: &str) -> Option<String> {
@@ -301,16 +235,7 @@ impl Api {
         request: Request<'_>,
     ) -> Result<Response, ForgeError> {
         let credential = self.credential(authority)?;
-        let header = credential.as_ref().map(|c| format!("Bearer {}", c.token));
-        let auth = credential
-            .as_ref()
-            .zip(header.as_deref())
-            .map(|(c, authorization)| Auth {
-                authorization,
-                verification: &c.verification,
-                source: &c.source,
-                record_unauthorized: true,
-            });
+        let auth = credential.as_ref().map(|c| c.auth(true));
         let url = self.core.api_url(authority, path)?;
         self.core.call(
             authority,
@@ -359,12 +284,8 @@ impl Api {
         url: &url::Url,
         validator: Option<&str>,
     ) -> Result<tcode_protocol::PullRequestMedia, ForgeError> {
-        let authorization = self
-            .credential(authority)
-            .ok()
-            .flatten()
-            .map(|credential| format!("Bearer {}", credential.token));
-        self.core.media(url, authorization.as_deref(), validator)
+        self.core
+            .media_credential(self.credential(authority), url, validator)
     }
 }
 
@@ -429,13 +350,13 @@ mod tests {
         let source = |api: &Api, authority: &str| {
             api.credential(authority)
                 .unwrap()
-                .map(|credential| (credential.source, credential.token))
+                .map(|credential| (credential.source, credential.authorization))
         };
         let env = Some((
             CredentialSource::Env {
                 name: "GITLAB_TOKEN".into(),
             },
-            "env-secret".to_owned(),
+            "Bearer env-secret".to_owned(),
         ));
         let store = || crate::settings::SettingsStore::new(root.clone());
         let public = Api::new(store(), [token.clone()]);

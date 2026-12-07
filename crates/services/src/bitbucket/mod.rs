@@ -7,8 +7,8 @@ use crate::{
     forge::{
         ForgeError, ForgeErrorKind, Repository, Summary, Tails, ViewedMarks, account,
         rest::{
-            ANONYMOUS, FILE_BYTES, READ_TTL, RestBackend, RestForge, build_host_status,
-            checks_summary, file_text_response, validate_revision_path,
+            ANONYMOUS, READ_TTL, RestBackend, RestForge, checks_summary, file_text_response,
+            validate_revision_path,
         },
     },
     settings::SettingsStore,
@@ -168,16 +168,13 @@ impl RestBackend for BitbucketBackend {
         path: &str,
     ) -> Result<PullRequestFileText, ForgeError> {
         validate_revision_path(revision, path)?;
-        let answer = self.api.send(Request {
-            accept: "application/octet-stream",
-            limit: Some(FILE_BYTES),
-            ..Request::get(
-                self.pr(key)
-                    .repository_path(&format!("/src/{revision}/{}", crate::forge::url_path(path))),
-                "FileText",
-            )
-        });
-        file_text_response(answer)
+        file_text_response(
+            self.api
+                .send(Request::file_text(self.pr(key).repository_path(&format!(
+                    "/src/{revision}/{}",
+                    crate::forge::url_path(path)
+                )))),
+        )
     }
 
     fn conversation(&self, key: &PullRequestKey) -> Result<PullRequestConversation, ForgeError> {
@@ -312,26 +309,16 @@ impl RestBackend for BitbucketBackend {
             return BTreeMap::new();
         }
         let enabled = configured.get(HOST).is_none_or(|choice| choice.enabled);
-        let credential = self.api.credential(HOST).ok().flatten();
-        let source = credential
-            .as_ref()
-            .map(|credential| credential.source.clone());
-        let (assessed, login) = credential
-            .as_ref()
-            .map(|credential| self.api.assessed_of(credential))
-            .unwrap_or_default();
         BTreeMap::from([(
             HOST.to_owned(),
-            build_host_status(
+            self.api.status_entry(
+                HOST,
                 HostKind::Bitbucket,
                 !self.api.environment_names_host(),
                 enabled,
-                self.api.token_saved(),
-                source,
+                self.api.credential(HOST),
                 None,
                 None,
-                assessed,
-                login,
                 api::ENV_TOKEN,
                 None,
                 Some("https://id.atlassian.com/manage-profile/security/api-tokens".into()),

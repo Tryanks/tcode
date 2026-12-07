@@ -9,7 +9,7 @@ use crate::{
         ForgeError, ForgeErrorKind, Repository, Summary, Tails, ViewedMarks, account,
         rest::{
             ANONYMOUS, FILE_BYTES, READ_TTL, ReadCache, RestBackend, RestForge, TEXT_TTL,
-            build_host_status, checks_summary, file_text_response, validate_revision_path,
+            checks_summary, file_text_response, validate_revision_path,
         },
     },
     settings::SettingsStore,
@@ -509,38 +509,24 @@ impl RestBackend for AzureBackend {
             .into_iter()
             .map(|(host, added)| {
                 let enabled = configured.get(&host).is_none_or(|choice| choice.enabled);
-                let read = self.api.credential(&host);
-                let failed = read.as_ref().err().and_then(ForgeError::cli_problem);
-                let credential = read.ok().flatten();
-                let source = credential
-                    .as_ref()
-                    .map(|credential| credential.source.clone());
-                let (assessed, login) = credential
-                    .as_ref()
-                    .map(|credential| self.api.assessed_of(&host, credential))
-                    .unwrap_or_default();
-                (
-                    host.clone(),
-                    build_host_status(
-                        HostKind::Azure,
-                        added,
-                        enabled,
-                        self.api.token_saved(HostKind::Azure, &host),
-                        source,
-                        failed,
-                        Some(("az", az.then(|| "az login".to_owned()))),
-                        assessed,
-                        login,
-                        api::ENV_TOKEN,
-                        Some("az"),
-                        Some(format!("https://{host}/_usersSettings/tokens")),
-                        None,
-                        vec![
-                            "Code (Read & write)".into(),
-                            "Pull Request Threads (Read & manage)".into(),
-                        ],
-                    ),
-                )
+                let status = self.api.status_entry(
+                    &host,
+                    HostKind::Azure,
+                    added,
+                    enabled,
+                    self.api.credential(&host),
+                    None,
+                    Some(("az", az.then(|| "az login".to_owned()))),
+                    api::ENV_TOKEN,
+                    Some("az"),
+                    Some(format!("https://{host}/_usersSettings/tokens")),
+                    None,
+                    vec![
+                        "Code (Read & write)".into(),
+                        "Pull Request Threads (Read & manage)".into(),
+                    ],
+                );
+                (host, status)
             })
             .collect()
     }

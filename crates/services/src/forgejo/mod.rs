@@ -7,13 +7,13 @@ use crate::{
     forge::{
         ForgeError, ForgeErrorKind, Repository, Summary, Tails, ViewedMarks, account,
         rest::{
-            ANONYMOUS, FILE_BYTES, RestBackend, RestForge, build_host_status, checks_state,
-            checks_summary, file_text_response, host_port_of, validate_revision_path,
+            ANONYMOUS, RestBackend, RestForge, checks_state, checks_summary, error,
+            file_text_response, host_port_of, validate_revision_path,
         },
     },
     settings::SettingsStore,
 };
-use api::{Api, Request, error};
+use api::{Api, Request};
 use reads::{MAX_PAGES, Pull, text};
 use serde_json::Value;
 use std::{
@@ -119,18 +119,10 @@ impl RestBackend for ForgejoBackend {
             .split('/')
             .map(crate::github::pull_request_reads::percent_encode)
             .collect();
-        let answer = self.api.send(
+        file_text_response(self.api.send(
             pull.authority(),
-            Request {
-                accept: "application/octet-stream",
-                limit: Some(FILE_BYTES),
-                ..Request::get(
-                    pull.path(&format!("raw/{}?ref={revision}", encoded.join("/"))),
-                    "FileText",
-                )
-            },
-        );
-        file_text_response(answer)
+            Request::file_text(pull.path(&format!("raw/{}?ref={revision}", encoded.join("/")))),
+        ))
     }
 
     fn conversation(&self, key: &PullRequestKey) -> Result<PullRequestConversation, ForgeError> {
@@ -491,44 +483,28 @@ impl RestBackend for ForgejoBackend {
             .into_iter()
             .map(|(host, (kind, added))| {
                 let enabled = configured.get(&host).is_none_or(|choice| choice.enabled);
-                let read = self.api.credential(&host);
-                let failed = read
-                    .as_ref()
-                    .err()
-                    .and_then(ForgeError::cli_problem)
-                    .or_else(|| listing.clone());
-                let credential = read.ok().flatten();
-                let (assessed, login) = credential
-                    .as_ref()
-                    .map(|credential| self.api.assessed_of(&host, credential))
-                    .unwrap_or_default();
-                let source = credential.map(|credential| credential.source);
-                (
-                    host.clone(),
-                    build_host_status(
-                        kind,
-                        added,
-                        enabled,
-                        self.api.token_saved(kind, &host),
-                        source,
-                        failed,
-                        Some((
-                            "tea",
-                            tea.then(|| format!("tea login add --url https://{host}")),
-                        )),
-                        assessed,
-                        login,
-                        api::ENV_TOKEN,
-                        Some("tea"),
-                        Some(format!("https://{host}/user/settings/applications")),
-                        None,
-                        vec![
-                            "write:repository".into(),
-                            "write:issue".into(),
-                            "read:user".into(),
-                        ],
-                    ),
-                )
+                let status = self.api.status_entry(
+                    &host,
+                    kind,
+                    added,
+                    enabled,
+                    self.api.credential(&host),
+                    listing.clone(),
+                    Some((
+                        "tea",
+                        tea.then(|| format!("tea login add --url https://{host}")),
+                    )),
+                    api::ENV_TOKEN,
+                    Some("tea"),
+                    Some(format!("https://{host}/user/settings/applications")),
+                    None,
+                    vec![
+                        "write:repository".into(),
+                        "write:issue".into(),
+                        "read:user".into(),
+                    ],
+                );
+                (host, status)
             })
             .collect()
     }

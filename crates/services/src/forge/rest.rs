@@ -81,7 +81,61 @@ pub(crate) struct Cached<V> {
     pub(crate) expires: Instant,
 }
 
-pub(crate) type TokenCache<C> = Mutex<HashMap<String, Cached<Result<Option<C>, ForgeError>>>>;
+#[derive(Clone)]
+pub(crate) struct RestCredential {
+    pub(crate) authorization: String,
+    pub(crate) verification: String,
+    pub(crate) source: CredentialSource,
+}
+
+impl RestCredential {
+    pub(crate) fn prefixed(prefix: &'static str, token: &str, source: CredentialSource) -> Self {
+        Self {
+            verification: crate::settings::credential_fingerprint(token, None),
+            authorization: format!("{prefix}{token}"),
+            source,
+        }
+    }
+
+    pub(crate) fn basic(
+        user: &str,
+        token: &str,
+        fingerprint_user: Option<&str>,
+        source: CredentialSource,
+    ) -> Self {
+        use base64::Engine as _;
+        Self {
+            verification: crate::settings::credential_fingerprint(token, fingerprint_user),
+            authorization: format!(
+                "Basic {}",
+                base64::engine::general_purpose::STANDARD.encode(format!("{user}:{token}"))
+            ),
+            source,
+        }
+    }
+
+    pub(crate) fn auth(&self, record_unauthorized: bool) -> Auth<'_> {
+        Auth {
+            authorization: &self.authorization,
+            verification: &self.verification,
+            source: &self.source,
+            record_unauthorized,
+        }
+    }
+
+    pub(crate) fn bearer(&self) -> bool {
+        self.authorization.starts_with("Bearer ")
+    }
+
+    pub(crate) fn fingerprint(&self) -> String {
+        use sha2::Digest as _;
+        let digest = sha2::Sha256::digest(self.authorization.as_bytes());
+        digest[..8].iter().map(|b| format!("{b:02x}")).collect()
+    }
+}
+
+pub(crate) type TokenCache<C = RestCredential> =
+    Mutex<HashMap<String, Cached<Result<Option<C>, ForgeError>>>>;
 
 pub(crate) fn cached_lookup<K, V>(
     cache: &Mutex<HashMap<K, Cached<V>>>,
@@ -177,6 +231,14 @@ impl<'a> Request<'a> {
             ..Self::get(path, operation)
         }
     }
+
+    pub(crate) fn file_text(path: impl Into<String>) -> Self {
+        Self {
+            accept: "application/octet-stream",
+            limit: Some(FILE_BYTES),
+            ..Self::get(path, "FileText")
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -246,6 +308,150 @@ impl RestCore {
         self.store
             .token(kind, authority)
             .is_ok_and(|token| token.and_then(nonempty).is_some())
+    }
+
+    pub(crate) fn assessed_of(
+        &self,
+        authority: &str,
+        credential: &RestCredential,
+    ) -> (Option<HostProblem>, Option<String>) {
+        self.assessed(authority, &credential.source, &credential.verification)
+    }
+
+    pub(crate) fn identify_credential(
+        &self,
+        authority: &str,
+        credential: Result<Option<RestCredential>, ForgeError>,
+        whose: impl FnOnce(&RestCredential) -> account::Whose,
+    ) {
+        if let Ok(Some(credential)) = credential {
+            self.identify(
+                authority,
+                &credential.source,
+                &credential.verification,
+                || whose(&credential),
+            );
+        }
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    pub(crate) fn resolve_token_credential(
+        &self,
+        authority: &str,
+        store_kind: HostKind,
+        prefix: &'static str,
+        env_name: &'static str,
+        env_token: Option<String>,
+        cli_tool: &'static str,
+        tokens: &TokenCache,
+        cli_lookup: impl FnOnce() -> Result<Option<String>, ForgeError>,
+    ) -> Result<Option<RestCredential>, ForgeError> {
+        if !self.enabled(authority) {
+            return Err(error(
+                ForgeErrorKind::HostDisabled,
+                format!("{} host turned off", self.label),
+            ));
+        }
+        if let Some(token) = self
+            .store
+            .token(store_kind, authority)
+            .map_err(ForgeError::credentials_unreadable)?
+            .and_then(nonempty)
+        {
+            return Ok(Some(RestCredential::prefixed(
+                prefix,
+                &token,
+                CredentialSource::Saved,
+            )));
+        }
+        if let Some(token) = env_token {
+            return Ok(Some(RestCredential::prefixed(
+                prefix,
+                &token,
+                CredentialSource::Env {
+                    name: env_name.into(),
+                },
+            )));
+        }
+        cached_lookup(
+            tokens,
+            authority.to_owned(),
+            |value| {
+                if matches!(value, Ok(Some(_))) {
+                    300
+                } else {
+                    10
+                }
+            },
+            || {
+                cli_lookup().map(|found| {
+                    found.map(|token| {
+                        RestCredential::prefixed(
+                            prefix,
+                            &token,
+                            CredentialSource::Cli {
+                                tool: cli_tool.into(),
+                            },
+                        )
+                    })
+                })
+            },
+        )
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    pub(crate) fn status_entry(
+        &self,
+        host: &str,
+        kind: HostKind,
+        added: bool,
+        enabled: bool,
+        read: Result<Option<RestCredential>, ForgeError>,
+        extra_failed: Option<HostProblem>,
+        cli: Option<(&'static str, Option<String>)>,
+        env_token: &'static str,
+        cli_tool_name: Option<&'static str>,
+        token_url: Option<String>,
+        access_token_url: Option<String>,
+        token_scopes: Vec<String>,
+    ) -> HostStatus {
+        let failed = read
+            .as_ref()
+            .err()
+            .and_then(ForgeError::cli_problem)
+            .or(extra_failed);
+        let credential = read.ok().flatten();
+        let (assessed, login) = credential
+            .as_ref()
+            .map(|c| self.assessed_of(host, c))
+            .unwrap_or_default();
+        let source = credential.map(|c| c.source);
+        build_host_status(
+            kind,
+            added,
+            enabled,
+            self.token_saved(kind, host),
+            source,
+            failed,
+            cli,
+            assessed,
+            login,
+            env_token,
+            cli_tool_name,
+            token_url,
+            access_token_url,
+            token_scopes,
+        )
+    }
+
+    pub(crate) fn media_credential(
+        &self,
+        credential: Result<Option<RestCredential>, ForgeError>,
+        url: &url::Url,
+        validator: Option<&str>,
+    ) -> Result<PullRequestMedia, ForgeError> {
+        let auth = credential.ok().flatten().map(|c| c.authorization);
+        self.media(url, auth.as_deref(), validator)
     }
 
     pub(crate) fn assessed(
@@ -530,6 +736,27 @@ pub(crate) fn message_field(body: &[u8]) -> Vec<String> {
 
 pub(crate) fn text(raw: &serde_json::Value, field: &str) -> Option<String> {
     raw[field].as_str().map(str::to_owned)
+}
+
+pub(crate) fn require_non_blank(text: &str) -> Result<(), Rejection> {
+    (!blank(text)).then_some(()).ok_or(Rejection::Invalid)
+}
+
+pub(crate) fn parse_u64_id(id: &str) -> Result<u64, Rejection> {
+    id.parse().map_err(|_| Rejection::Invalid)
+}
+
+pub(crate) fn check_head_with(
+    read: Result<serde_json::Value, ForgeError>,
+    extract: impl FnOnce(&serde_json::Value) -> Option<String>,
+    expected: &str,
+) -> Result<serde_json::Value, Rejection> {
+    let value = read.map_err(ForgeError::rejection)?;
+    let current = extract(&value).ok_or(Rejection::Failed)?;
+    if current != expected {
+        return Err(Rejection::StaleHead { head: current });
+    }
+    Ok(value)
 }
 
 pub(crate) fn blank(text: &str) -> bool {

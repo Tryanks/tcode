@@ -2,7 +2,10 @@ use super::{
     api::{Request, Response},
     reads::{MAX_PAGES, PULL_REQUEST, Pull, reaction_name, text},
 };
-use crate::forge::{ForgeError, ForgeErrorKind, Step, answered, in_order, rest::blank};
+use crate::forge::{
+    ForgeError, ForgeErrorKind, Step, answered, in_order,
+    rest::{blank, check_head_with, parse_u64_id, require_non_blank},
+};
 use serde_json::{Value, json};
 use tcode_core::{
     pull_request::{PullRequestMergeMethod, PullRequestReviewDraftComment},
@@ -28,12 +31,7 @@ impl Pull<'_> {
     }
 
     fn at_head(&self, head: &str) -> Result<Value, Rejection> {
-        let pr = self.pull().map_err(ForgeError::rejection)?;
-        let current = text(&pr["head"], "sha").ok_or(Rejection::Failed)?;
-        if current != head {
-            return Err(Rejection::StaleHead { head: current });
-        }
-        Ok(pr)
+        check_head_with(self.pull(), |pr| text(&pr["head"], "sha"), head)
     }
 
     fn own_comment(&self, id: &str) -> Result<u64, Rejection> {
@@ -131,9 +129,7 @@ pub(super) fn act(pull: &Pull<'_>, action: &PullRequestAction) -> Outcome {
     let result = || -> Result<Outcome, Rejection> {
         Ok(match action {
             PullRequestAction::Comment { body } => {
-                if blank(body) {
-                    return Err(Rejection::Invalid);
-                }
+                require_non_blank(body)?;
                 answered(pull.write(
                     "POST",
                     &format!("issues/{number}/comments"),
@@ -142,10 +138,8 @@ pub(super) fn act(pull: &Pull<'_>, action: &PullRequestAction) -> Outcome {
                 ))
             }
             PullRequestAction::ReplyToThread { thread_id, body } => {
-                if blank(body) {
-                    return Err(Rejection::Invalid);
-                }
-                let id: u64 = thread_id.parse().map_err(|_| Rejection::Invalid)?;
+                require_non_blank(body)?;
+                let id = parse_u64_id(thread_id)?;
                 answered(pull.write(
                     "POST",
                     &format!("pulls/{number}/comments/{id}/replies"),

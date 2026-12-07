@@ -2,7 +2,10 @@ use super::{
     api::{Request, Response},
     reads::{Mr, PULL_REQUEST, award_name, merge_methods, nodes, text},
 };
-use crate::forge::{ForgeError, Step, answered, in_order, rest::blank};
+use crate::forge::{
+    ForgeError, Step, answered, in_order,
+    rest::{blank, check_head_with, parse_u64_id as note_id, require_non_blank},
+};
 use serde_json::{Value, json};
 use tcode_core::{
     pull_request::{PullRequestMergeMethod, PullRequestReviewDraftComment},
@@ -12,10 +15,6 @@ use tcode_protocol::{
     PullRequestAction, PullRequestActionResult as Outcome, PullRequestFile, PullRequestPatch,
     PullRequestRejection as Rejection, PullRequestReviewVerdict,
 };
-
-fn note_id(id: &str) -> Result<u64, Rejection> {
-    id.parse().map_err(|_| Rejection::Invalid)
-}
 
 impl Mr<'_> {
     fn write(
@@ -32,12 +31,7 @@ impl Mr<'_> {
     }
 
     pub(super) fn at_head(&self, head: &str) -> Result<Value, Rejection> {
-        let mr = self.mr().map_err(ForgeError::rejection)?;
-        let current = text(&mr, "sha").ok_or(Rejection::Failed)?;
-        if current != head {
-            return Err(Rejection::StaleHead { head: current });
-        }
-        Ok(mr)
+        check_head_with(self.mr(), |mr| text(mr, "sha"), head)
     }
 
     fn react(&self, subject: &str, name: &str, reacted: bool) -> Result<Outcome, Rejection> {
@@ -218,9 +212,7 @@ pub(super) fn act(mr: &Mr<'_>, action: &PullRequestAction) -> Outcome {
     let result = || -> Result<Outcome, Rejection> {
         Ok(match action {
             PullRequestAction::Comment { body } => {
-                if blank(body) {
-                    return Err(Rejection::Invalid);
-                }
+                require_non_blank(body)?;
                 answered(mr.write(
                     "POST",
                     mr.path("/notes"),
@@ -229,9 +221,7 @@ pub(super) fn act(mr: &Mr<'_>, action: &PullRequestAction) -> Outcome {
                 ))
             }
             PullRequestAction::ReplyToThread { thread_id, body } => {
-                if blank(body) {
-                    return Err(Rejection::Invalid);
-                }
+                require_non_blank(body)?;
                 answered(mr.write(
                     "POST",
                     mr.path(&format!("/discussions/{}/notes", discussion(thread_id)?)),

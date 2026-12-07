@@ -2,7 +2,10 @@ use super::{
     api::{Request, Response},
     reads::{PULL_REQUEST, Pr, head, text},
 };
-use crate::forge::{ForgeError, Step, answered, in_order, rest::blank};
+use crate::forge::{
+    ForgeError, Step, answered, in_order,
+    rest::{blank, check_head_with, parse_u64_id, require_non_blank},
+};
 use serde_json::{Value, json};
 use tcode_core::{
     pull_request::{PullRequestMergeMethod, PullRequestReviewDraftComment},
@@ -25,12 +28,7 @@ impl Pr<'_> {
     }
 
     fn at_head(&self, at: &str) -> Result<Value, Rejection> {
-        let pr = self.pr().map_err(ForgeError::rejection)?;
-        let current = head(&pr).ok_or(Rejection::Failed)?;
-        if current != at {
-            return Err(Rejection::StaleHead { head: current });
-        }
-        Ok(pr)
+        check_head_with(self.pr(), head, at)
     }
 
     fn set_reviewers(
@@ -126,16 +124,12 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
     let result = || -> Result<Outcome, Rejection> {
         Ok(match action {
             PullRequestAction::Comment { body } => {
-                if blank(body) {
-                    return Err(Rejection::Invalid);
-                }
+                require_non_blank(body)?;
                 answered(pr.write("POST", pr.path("/comments"), Some(content(body)), "Comment"))
             }
             PullRequestAction::ReplyToThread { thread_id, body } => {
-                let parent: u64 = thread_id.parse().map_err(|_| Rejection::Invalid)?;
-                if blank(body) {
-                    return Err(Rejection::Invalid);
-                }
+                let parent = parse_u64_id(thread_id)?;
+                require_non_blank(body)?;
                 let mut request = content(body);
                 request["parent"] = json!({ "id": parent });
                 answered(pr.write("POST", pr.path("/comments"), Some(request), "Reply"))
@@ -144,7 +138,7 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
                 thread_id,
                 resolved,
             } => {
-                let id: u64 = thread_id.parse().map_err(|_| Rejection::Invalid)?;
+                let id = parse_u64_id(thread_id)?;
                 answered(pr.write(
                     if *resolved { "POST" } else { "DELETE" },
                     pr.path(&format!("/comments/{id}/resolve")),
@@ -156,7 +150,7 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
                 if blank(body) || comment_id == PULL_REQUEST {
                     return Err(Rejection::Invalid);
                 }
-                let id: u64 = comment_id.parse().map_err(|_| Rejection::Invalid)?;
+                let id = parse_u64_id(comment_id)?;
                 answered(pr.write(
                     "PUT",
                     pr.path(&format!("/comments/{id}")),

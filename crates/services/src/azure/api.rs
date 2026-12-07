@@ -1,6 +1,6 @@
 pub(super) use crate::forge::rest::{
-    Auth, Cached, Redirects, Request as RestRequest, Response, RestCore, error, find_program,
-    message_field,
+    Cached, Redirects, Request as RestRequest, Response, RestCore, RestCredential, error,
+    find_program, message_field,
 };
 use crate::{
     forge::{ForgeError, ForgeErrorKind, account},
@@ -15,7 +15,7 @@ use std::{
 };
 use tcode_core::{
     pull_request::HostKind,
-    settings::{CredentialSource, HostProblem, TokenCheck},
+    settings::{CredentialSource, TokenCheck},
 };
 
 pub(super) const VERSION: &str = "7.1";
@@ -25,34 +25,16 @@ pub(super) const ENV_ORGANIZATION: &str = "AZURE_DEVOPS_ORG";
 const RESOURCE: &str = "499b84ac-1321-427f-aa17-267ca6975798";
 pub(super) const PAGE_LIMIT: usize = 100;
 
-#[derive(Clone)]
-pub(super) struct Credential {
-    authorization: String,
-    verification: String,
-    pub(super) source: CredentialSource,
-}
-
-impl Credential {
-    fn new(token: &str, bearer: bool, source: CredentialSource) -> Option<Self> {
-        use base64::Engine as _;
-        let token = token.trim();
-        if token.is_empty() {
-            return None;
-        }
-        let authorization = if bearer {
-            format!("Bearer {token}")
-        } else {
-            format!(
-                "Basic {}",
-                base64::engine::general_purpose::STANDARD.encode(format!(":{token}"))
-            )
-        };
-        Some(Self {
-            verification: crate::settings::credential_fingerprint(token, None),
-            authorization,
-            source,
-        })
+fn credential(token: &str, bearer: bool, source: CredentialSource) -> Option<RestCredential> {
+    let token = token.trim();
+    if token.is_empty() {
+        return None;
     }
+    Some(if bearer {
+        RestCredential::prefixed("Bearer ", token, source)
+    } else {
+        RestCredential::basic("", token, None, source)
+    })
 }
 
 pub(super) struct Request<'a> {
@@ -122,7 +104,7 @@ impl Api {
         })
     }
 
-    pub(super) fn credential(&self, authority: &str) -> Result<Option<Credential>, ForgeError> {
+    pub(super) fn credential(&self, authority: &str) -> Result<Option<RestCredential>, ForgeError> {
         if HostKind::Azure.authority(authority).as_deref() != Ok(authority) {
             return Err(error(
                 ForgeErrorKind::InvalidInput,
@@ -141,11 +123,11 @@ impl Api {
             .token(HostKind::Azure, authority)
             .map_err(ForgeError::credentials_unreadable)?
         {
-            return Ok(Credential::new(&token, false, CredentialSource::Saved));
+            return Ok(credential(&token, false, CredentialSource::Saved));
         }
         if self.environment_host().as_deref() == Some(authority) {
             return Ok(self.core.environment.get(ENV_TOKEN).and_then(|token| {
-                Credential::new(
+                credential(
                     token,
                     false,
                     CredentialSource::Env {
@@ -155,7 +137,7 @@ impl Api {
             }));
         }
         Ok(self.az_token()?.and_then(|token| {
-            Credential::new(&token, true, CredentialSource::Cli { tool: "az".into() })
+            credential(&token, true, CredentialSource::Cli { tool: "az".into() })
         }))
     }
 
@@ -163,16 +145,7 @@ impl Api {
         *self.az.lock().unwrap() = None;
     }
 
-    pub(super) fn assessed_of(
-        &self,
-        authority: &str,
-        credential: &Credential,
-    ) -> (Option<HostProblem>, Option<String>) {
-        self.core
-            .assessed(authority, &credential.source, &credential.verification)
-    }
-
-    fn whose_credential(&self, authority: &str, credential: &Credential) -> account::Whose {
+    fn whose_credential(&self, authority: &str, credential: &RestCredential) -> account::Whose {
         let answer = account::ask(
             &self.core.agent,
             &format!("https://{authority}/_apis/connectionData?api-version={VERSION}"),
@@ -198,20 +171,16 @@ impl Api {
     }
 
     pub(super) fn whose(&self, authority: &str, token: &str) -> account::Whose {
-        let credential = Credential::new(token, false, CredentialSource::Saved)
+        let credential = credential(token, false, CredentialSource::Saved)
             .ok_or(TokenCheck::Rejected { status: 401 })?;
         self.whose_credential(authority, &credential)
     }
 
     pub(super) fn identify(&self, authority: &str) {
-        if let Ok(Some(credential)) = self.credential(authority) {
-            self.core.identify(
-                authority,
-                &credential.source,
-                &credential.verification,
-                || self.whose_credential(authority, &credential),
-            );
-        }
+        self.core
+            .identify_credential(authority, self.credential(authority), |c| {
+                self.whose_credential(authority, c)
+            });
     }
 
     pub(super) fn environment_host(&self) -> Option<String> {
@@ -331,12 +300,7 @@ impl Api {
             authority,
             &format!("{}{separator}api-version={}", request.path, request.version),
         )?;
-        let auth = credential.as_ref().map(|c| Auth {
-            authorization: &c.authorization,
-            verification: &c.verification,
-            source: &c.source,
-            record_unauthorized: true,
-        });
+        let auth = credential.as_ref().map(|c| c.auth(true));
         let content_type = (request.method == "PATCH"
             && request.body.as_ref().is_some_and(Value::is_array))
         .then_some("application/json-patch+json");
@@ -368,12 +332,8 @@ impl Api {
         url: &url::Url,
         validator: Option<&str>,
     ) -> Result<tcode_protocol::PullRequestMedia, ForgeError> {
-        let authorization = self
-            .credential(authority)
-            .ok()
-            .flatten()
-            .map(|credential| credential.authorization);
-        self.core.media(url, authorization.as_deref(), validator)
+        self.core
+            .media_credential(self.credential(authority), url, validator)
     }
 }
 
