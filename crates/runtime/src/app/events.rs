@@ -273,30 +273,19 @@ impl AppState {
                             active.provider_options.push(descriptor.clone());
                         }
                     }
-                    // A permission chosen at launch is the thread's until a
-                    // restart applies it, whatever the running process says.
-                    let launch_permission_id =
-                        active.permission_descriptor().and_then(|descriptor| {
-                            let id = match &descriptor {
-                                OptionDescriptor::Select { id, .. }
-                                | OptionDescriptor::Boolean { id, .. } => id.clone(),
-                            };
-                            let default = descriptor.default_value();
-                            let selected = active
-                                .meta
-                                .option_selections
-                                .iter()
-                                .find(|selection| selection.id == id)
-                                .map(|selection| selection.value.clone())
-                                .or_else(|| default.clone());
-                            let incoming = selections
-                                .iter()
-                                .find(|selection| selection.id == id)
-                                .map(|selection| selection.value.clone())
-                                .or(default);
-                            (descriptor.value_requires_restart(selected.as_ref())
-                                || descriptor.value_requires_restart(incoming.as_ref()))
-                            .then_some(id)
+                    // Keep a pending restart-only permission change on the thread
+                    // until the restart applies it, instead of letting the running
+                    // process's wire options overwrite it. When no change is
+                    // pending (for example, a process launched via extra CLI args
+                    // such as `--dangerously-skip-permissions`), adopt what the
+                    // live process actually started with.
+                    let launch_permission_id = active
+                        .permission_restart_pending()
+                        .then(|| active.permission_descriptor())
+                        .flatten()
+                        .map(|descriptor| match descriptor {
+                            OptionDescriptor::Select { id, .. }
+                            | OptionDescriptor::Boolean { id, .. } => id,
                         });
                     // An agent's own option is set by the agent, and the thread
                     // follows it. A catalog option is the user's choice, which

@@ -395,7 +395,7 @@ impl ActiveSession {
     }
 
     /// The permission selection changed in a way only a restart applies.
-    fn permission_restart_pending(&self) -> bool {
+    pub(super) fn permission_restart_pending(&self) -> bool {
         if !matches!(self.runtime, Runtime::Live(_)) {
             return false;
         }

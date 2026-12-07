@@ -1871,7 +1871,9 @@ mod tests {
     /// A tool left `in_progress` when a turn completes (such as an `IsDaemon:
     /// true` command or a `schedule` timer) is marked backgrounded before the
     /// turn closes and drops from the count when its late completion arrives;
-    /// an interrupted turn does not background it.
+    /// an interrupted turn does not background it, and `ask_question` (which
+    /// stays open waiting for the user's next turn) is never treated as a
+    /// background task.
     #[test]
     fn open_tools_outliving_a_completed_turn_background_and_settle() {
         let dialect = Antigravity::default();
@@ -1887,6 +1889,16 @@ mod tests {
                 "kind": "execute",
                 "status": "in_progress",
                 "rawInput": { "CommandLine": "sleep 60", "IsDaemon": true }
+            })),
+        );
+        let _ = dialect.session_update(
+            &mut state,
+            notification(json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "call_ask",
+                "title": "Run ask_question",
+                "kind": "other",
+                "status": "in_progress"
             })),
         );
         assert!(
