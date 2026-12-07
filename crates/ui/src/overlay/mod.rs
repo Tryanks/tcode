@@ -540,7 +540,10 @@ pub(crate) fn active_sheet(window: &Window, cx: &App) -> Option<Entity<SheetBack
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{TestAppContext, VisualTestContext, size};
+    use crate::test_client::{ScriptedHost, project_at};
+    use crate::test_frames::{draw, draw_settled, resize};
+    use gpui::{TestAppContext, VisualTestContext};
+    use tcode_protocol::{Command, CommandResponse, Query, QueryResponse};
 
     struct Body;
 
@@ -554,133 +557,50 @@ mod tests {
         root.read_with(cx, |root, _| root.plugin::<Overlays>().unwrap())
     }
 
-    fn draw(cx: &mut VisualTestContext) {
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            window.refresh();
-            _ = window.draw(cx);
-        });
+    fn body_window(cx: &mut TestAppContext) -> (Entity<gpui_base::Root>, &mut VisualTestContext) {
+        cx.update(crate::test_client::init);
+        cx.update(crate::window_seam::force_mobile_layout);
+        cx.add_window_view(|window, cx| {
+            let body = cx.new(|_| Body);
+            gpui_base::Root::new(body, window, cx)
+        })
     }
 
-    struct ProjectDialogHost {
-        store: Entity<crate::store::WorkspaceStore>,
-        link: tcode_client::HostLink,
-        incoming: async_channel::Sender<String>,
-        outgoing: async_channel::Receiver<String>,
-    }
-
-    impl ProjectDialogHost {
-        fn new(cx: &mut TestAppContext) -> Self {
-            cx.update(crate::test_client::init);
-            let (to_host, outgoing) = async_channel::unbounded();
-            let (incoming, from_host) = async_channel::unbounded();
-            let link = tcode_client::HostLink::new(to_host, from_host);
-            let store = cx.new(|cx| {
-                crate::store::WorkspaceStore::new_attached(
-                    link.clone(),
-                    crate::store::WorkspaceAttachment::Local,
-                    None,
-                    None,
-                    cx,
-                )
-            });
-            crate::store::tests::seed_full_scope(&store, &incoming, vec![], cx);
-            Self {
-                store,
-                link,
-                incoming,
-                outgoing,
-            }
-        }
-
-        fn send(&self, message: tcode_protocol::HostMessage, cx: &mut TestAppContext) {
-            use std::future::Future as _;
-            self.incoming
-                .try_send(tcode_protocol::encode_line(&message).unwrap())
-                .unwrap();
-            let mut pump = std::pin::pin!(self.link.pump());
-            let mut task = std::task::Context::from_waker(std::task::Waker::noop());
-            assert!(pump.as_mut().poll(&mut task).is_pending());
-            cx.run_until_parked();
-        }
-
-        fn index(&self, cx: &mut TestAppContext) {
-            self.send(
-                tcode_protocol::HostMessage::Event(tcode_protocol::EventEnvelope {
-                    request_id: None,
-                    topic: tcode_protocol::Topic::Index,
-                    event: tcode_protocol::ServerEvent::IndexSnapshot(
-                        tcode_protocol::IndexSnapshot {
-                            summary: Default::default(),
-                            sessions: vec![],
-                            projects: vec![tcode_core::project::Project {
-                                id: "project".into(),
-                                name: "Project".into(),
-                                root: "/host/project".into(),
-                                quick_chat: false,
-                                icon_path: None,
-                                permission_defaults: Default::default(),
-                                created_at: 0,
-                            }],
-                        },
-                    ),
-                }),
-                cx,
-            );
-        }
-
-        fn answer_listings(&self, cx: &mut TestAppContext) {
-            let asked: Vec<_> = std::iter::from_fn(|| self.outgoing.try_recv().ok())
-                .filter_map(|line| {
-                    let message = tcode_protocol::decode_client_line(&line).unwrap();
-                    match message.payload {
-                        tcode_protocol::ClientPayload::Query(
-                            tcode_protocol::Query::BrowseDirectories { path },
-                        ) => Some((message.id, path)),
-                        _ => None,
-                    }
-                })
-                .collect();
-            for (id, path) in asked {
+    fn answer_listings(host: &ScriptedHost, cx: &mut VisualTestContext) {
+        for (id, query) in host.queries() {
+            if let Query::BrowseDirectories { path } = query {
                 let directory = std::path::PathBuf::from(path.trim_end_matches('/'));
-                self.send(
-                    tcode_protocol::HostMessage::QueryResult {
-                        id,
-                        result: Ok(tcode_protocol::QueryResponse::Directories(
-                            tcode_protocol::DirectoryListing {
-                                parent: directory.parent().map(std::path::Path::to_path_buf),
-                                directory,
-                                home: Some("/host/home".into()),
-                                entries: vec![],
-                            },
-                        )),
-                    },
-                    cx,
+                host.reply_query(
+                    id,
+                    Ok(QueryResponse::Directories(
+                        tcode_protocol::DirectoryListing {
+                            parent: directory.parent().map(std::path::Path::to_path_buf),
+                            directory,
+                            home: Some("/host/home".into()),
+                            entries: vec![],
+                        },
+                    )),
                 );
+                host.poll();
+                cx.run_until_parked();
             }
-        }
-
-        fn commands(&self) -> Vec<(u64, tcode_protocol::Command)> {
-            std::iter::from_fn(|| self.outgoing.try_recv().ok())
-                .filter_map(|line| {
-                    let message = tcode_protocol::decode_client_line(&line).unwrap();
-                    match message.payload {
-                        tcode_protocol::ClientPayload::Command(command) => {
-                            Some((message.id, command))
-                        }
-                        _ => None,
-                    }
-                })
-                .collect()
         }
     }
 
     fn project_dialog_enter(cx: &mut TestAppContext, kind: &str, invalid: bool) {
-        use tcode_protocol::{Command, CommandResponse, HostMessage};
-        let host = ProjectDialogHost::new(cx);
+        let host = ScriptedHost::manual(crate::store::WorkspaceAttachment::Local, cx);
+        let seed = |cx: &mut TestAppContext| {
+            host.seed_index(
+                vec![project_at("project", std::path::Path::new("/host/project"))],
+                vec![],
+            );
+            host.poll();
+            cx.run_until_parked();
+        };
         if kind == "change" {
-            host.index(cx);
+            seed(cx);
         }
+        let store = host.store.clone();
         let (root, cx) = cx.add_window_view(|window, cx| {
             let body = cx.new(|_| Body);
             gpui_base::Root::new(body, window, cx)
@@ -688,13 +608,13 @@ mod tests {
         cx.update(|window, cx| {
             if kind == "change" {
                 crate::change_project_root_dialog::open(
-                    host.store.clone(),
+                    store.clone(),
                     "project".into(),
                     window,
                     cx,
                 );
             } else {
-                crate::add_project_dialog::open(host.store.clone(), window, cx);
+                crate::add_project_dialog::open(store.clone(), window, cx);
             }
         });
         draw(cx);
@@ -712,13 +632,13 @@ mod tests {
             "/host/destination"
         });
         if kind == "create" {
-            host.answer_listings(cx);
+            answer_listings(&host, cx);
         }
         host.commands();
         cx.simulate_keystrokes("enter");
         draw(cx);
         assert_eq!(
-            overlays(&root, cx).read_with(cx, |host, _| host.open_dialogs()),
+            overlays(&root, cx).read_with(cx, |h, _| h.open_dialogs()),
             1,
             "Enter must leave the dialog open until the action succeeds"
         );
@@ -758,28 +678,27 @@ mod tests {
                 "a busy action must not be sent twice"
             );
         }
-        host.send(
-            HostMessage::Ack {
-                id: commands[0].0,
-                result: Ok(if kind == "change" {
-                    CommandResponse::Unit
-                } else {
-                    CommandResponse::ProjectId(Some("project".into()))
-                }),
-            },
-            cx,
+        host.ack(
+            commands[0].0,
+            Ok(if kind == "change" {
+                CommandResponse::Unit
+            } else {
+                CommandResponse::ProjectId(Some("project".into()))
+            }),
         );
+        host.poll();
+        cx.run_until_parked();
         if kind != "change" {
             assert_eq!(
-                overlays(&root, cx).read_with(cx, |host, _| host.open_dialogs()),
+                overlays(&root, cx).read_with(cx, |h, _| h.open_dialogs()),
                 1,
                 "a new project opens once it appears in the host index"
             );
-            host.index(cx);
+            seed(cx);
         }
         draw(cx);
         assert_eq!(
-            overlays(&root, cx).read_with(cx, |host, _| host.open_dialogs()),
+            overlays(&root, cx).read_with(cx, |h, _| h.open_dialogs()),
             0,
             "a successful action closes the dialog"
         );
@@ -791,13 +710,8 @@ mod tests {
         width: f32,
         cx: &mut TestAppContext,
     ) -> &mut VisualTestContext {
-        cx.update(crate::test_client::init);
-        cx.update(crate::window_seam::force_mobile_layout);
-        let (_, cx) = cx.add_window_view(|window, cx| {
-            let body = cx.new(|_| Body);
-            gpui_base::Root::new(body, window, cx)
-        });
-        cx.simulate_resize(size(px(width), px(800.)));
+        let (_root, cx) = body_window(cx);
+        resize(cx, width, 800.);
         cx.update(|window, cx| {
             window.open_dialog(cx, move |dialog, _, _| {
                 let (vetoes, closed) = (vetoes.clone(), closed.clone());
@@ -809,18 +723,21 @@ mod tests {
                     .on_close(move |_, _, _| closed.set(closed.get() + 1))
             });
         });
-        crate::test_frames::draw_settled(cx);
+        draw_settled(cx);
         cx
     }
 
     #[gpui::test]
     fn a_compact_window_shows_a_dialog_as_a_sheet(cx: &mut TestAppContext) {
-        let shut = || Rc::new(std::cell::Cell::new(false));
-        let closed = Rc::new(std::cell::Cell::new(0));
-        let cx = open_sheet(shut(), closed, 390., cx);
+        let cx = open_sheet(
+            Rc::new(std::cell::Cell::new(false)),
+            Rc::new(std::cell::Cell::new(0)),
+            390.,
+            cx,
+        );
         assert!(cx.debug_bounds("dialog-sheet").is_some(), "the sheet form");
-        cx.simulate_resize(size(px(1024.), px(800.)));
-        crate::test_frames::draw_settled(cx);
+        resize(cx, 1024., 800.);
+        draw_settled(cx);
         assert!(
             cx.debug_bounds("dialog-sheet").is_none(),
             "a wide window keeps the card"
@@ -836,46 +753,34 @@ mod tests {
         let backdrop = gpui::point(px(195.), px(20.));
 
         cx.simulate_click(backdrop, Default::default());
-        crate::test_frames::draw_settled(cx);
+        draw_settled(cx);
         assert!(cx.debug_bounds("dialog-sheet").is_some());
         assert_eq!(closed.get(), 0);
 
         vetoes.set(false);
         cx.simulate_click(backdrop, Default::default());
-        crate::test_frames::draw_settled(cx);
+        draw_settled(cx);
         assert!(cx.debug_bounds("dialog-sheet").is_none());
         assert_eq!(closed.get(), 1);
     }
 
     #[gpui::test]
-    fn create_project_input_enter_runs_action(cx: &mut TestAppContext) {
-        project_dialog_enter(cx, "create", false);
-    }
-
-    #[gpui::test]
-    fn change_project_path_input_enter_runs_action(cx: &mut TestAppContext) {
-        project_dialog_enter(cx, "change", false);
-    }
-
-    #[gpui::test]
-    fn invalid_project_path_enter_keeps_dialog_open(cx: &mut TestAppContext) {
-        for kind in ["import", "change"] {
-            project_dialog_enter(cx, kind, true);
+    fn project_dialog_enter_cases(cx: &mut TestAppContext) {
+        for (kind, invalid) in [
+            ("create", false),
+            ("change", false),
+            ("import", true),
+            ("change", true),
+        ] {
+            project_dialog_enter(cx, kind, invalid);
         }
     }
 
     #[gpui::test]
     fn a_compact_toast_says_only_the_newest_and_a_wide_one_is_a_card(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
-        cx.update(crate::window_seam::force_mobile_layout);
-        let (_root, cx) = cx.add_window_view(|window, cx| {
-            let body = cx.new(|_| Body);
-            gpui_base::Root::new(body, window, cx)
-        });
-        cx.simulate_resize(size(px(393.), px(852.)));
-        cx.update(|window, cx| {
-            window.push_notification(Notification::success("Copied"), cx);
-        });
+        let (_root, cx) = body_window(cx);
+        resize(cx, 393., 852.);
+        cx.update(|window, cx| window.push_notification(Notification::success("Copied"), cx));
         draw(cx);
         assert!(cx.debug_bounds("compact-toast").is_some(), "compact pill");
         cx.update(|window, cx| window.push_notification("Second", cx));
@@ -885,10 +790,8 @@ mod tests {
             cx.debug_bounds("toast-says-Copied").is_none(),
             "the pill says only the newest"
         );
-        cx.simulate_resize(size(px(1200.), px(800.)));
-        cx.update(|window, cx| {
-            window.push_notification("Wide", cx);
-        });
+        resize(cx, 1200., 800.);
+        cx.update(|window, cx| window.push_notification("Wide", cx));
         draw(cx);
         assert!(cx.debug_bounds("compact-toast").is_none());
         assert!(cx.debug_bounds("wide-toast").is_some(), "wide corner card");
@@ -896,13 +799,8 @@ mod tests {
 
     #[gpui::test]
     fn a_card_that_stays_leaves_when_closed_later(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
-        cx.update(crate::window_seam::force_mobile_layout);
-        let (_root, cx) = cx.add_window_view(|window, cx| {
-            let body = cx.new(|_| Body);
-            gpui_base::Root::new(body, window, cx)
-        });
-        cx.simulate_resize(size(px(1200.), px(800.)));
+        let (_root, cx) = body_window(cx);
+        resize(cx, 1200., 800.);
         struct Stays;
         cx.update(|window, cx| {
             window.push_notification(
@@ -917,7 +815,7 @@ mod tests {
         assert!(cx.debug_bounds("wide-toast").is_some());
 
         cx.update(|window, cx| window.remove_notification::<Stays>(cx));
-        crate::test_frames::draw_settled(cx);
+        draw_settled(cx);
         assert!(cx.debug_bounds("wide-toast").is_none());
     }
 }

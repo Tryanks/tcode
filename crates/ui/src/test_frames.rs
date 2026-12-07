@@ -74,15 +74,6 @@ pub(crate) fn assert_shown(cx: &mut VisualTestContext, selectors: &[&'static str
     }
 }
 
-pub(crate) fn assert_hidden(cx: &mut VisualTestContext, selectors: &[&'static str]) {
-    for selector in selectors {
-        assert!(
-            cx.debug_bounds(selector).is_none(),
-            "expected `{selector}` to be hidden"
-        );
-    }
-}
-
 pub(crate) fn resize(cx: &mut VisualTestContext, width: f32, height: f32) {
     cx.simulate_resize(size(px(width), px(height)));
     draw(cx);

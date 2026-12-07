@@ -71,10 +71,8 @@ pub mod store;
 mod terminal_drawer;
 mod terminal_key_bar;
 #[cfg(test)]
-#[allow(dead_code)]
 mod test_client;
 #[cfg(test)]
-#[allow(dead_code)]
 mod test_frames;
 pub mod theme;
 mod thread_export;

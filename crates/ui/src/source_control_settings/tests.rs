@@ -1,12 +1,10 @@
 use super::*;
-use crate::store::WorkspaceAttachment;
+use crate::test_client::ScriptedHost;
+use crate::test_frames::{click_draw, draw_settled};
 use gpui::{AppContext as _, TestAppContext, VisualTestContext};
 use std::collections::BTreeMap;
 use tcode_core::settings::{HostAccount, TokenCheck};
-use tcode_protocol::{
-    ClientPayload, Command, CommandResponse, HostMessage, ServerEvent, SettingsPatch, Topic,
-    decode_client_line, encode_line,
-};
+use tcode_protocol::{Command, CommandResponse, ServerEvent, SettingsPatch, Topic};
 
 fn status(kind: HostKind, source: Option<CredentialSource>) -> HostStatus {
     HostStatus {
@@ -72,78 +70,20 @@ fn reported() -> tcode_core::settings::Settings {
     settings
 }
 
-struct Remote {
-    store: Entity<WorkspaceStore>,
-    outgoing: async_channel::Receiver<String>,
-    incoming: async_channel::Sender<String>,
-    _pump: gpui::Task<()>,
-}
-
-impl Remote {
-    fn attach(settings: tcode_core::settings::Settings, cx: &mut TestAppContext) -> Self {
-        let (store, outgoing, incoming, _link, pump) = crate::test_client::scripted_store(
-            WorkspaceAttachment::Remote {
-                host_id: "studio".into(),
-                host_name: "Studio".into(),
-            },
-            cx,
-        );
-        crate::test_client::push_event(
-            &incoming,
-            Topic::Settings,
-            ServerEvent::SettingsSnapshot(settings),
-        );
-        Self {
-            store,
-            outgoing,
-            incoming,
-            _pump: pump,
-        }
-    }
-
-    fn commands(&self) -> Vec<(u64, Command)> {
-        std::iter::from_fn(|| self.outgoing.try_recv().ok())
-            .filter_map(|line| {
-                let message = decode_client_line(&line).ok()?;
-                match message.payload {
-                    ClientPayload::Command(command) => Some((message.id, command)),
-                    _ => None,
-                }
-            })
-            .collect()
-    }
-
-    fn answer(&self, id: u64, response: CommandResponse) {
-        self.incoming
-            .try_send(
-                encode_line(&HostMessage::Ack {
-                    id,
-                    result: Ok(response),
-                })
-                .unwrap(),
-            )
-            .unwrap();
-    }
-}
-
-fn open_panel<'a>(
-    remote: &Remote,
-    compact: bool,
-    cx: &'a mut TestAppContext,
-) -> &'a mut VisualTestContext {
-    let window_state =
-        cx.new(|_| crate::window_state::WindowState::default().with_compact(compact));
-    let store = remote.store.clone();
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let panel = cx.new(|cx| {
+fn open_panel(cx: &mut TestAppContext) -> (ScriptedHost, &mut VisualTestContext) {
+    let host = ScriptedHost::remote("studio", "Studio", cx);
+    host.push(Topic::Settings, ServerEvent::SettingsSnapshot(reported()));
+    let window_state = cx.new(|_| crate::window_state::WindowState::default());
+    let store = host.store.clone();
+    let (_, cx) = crate::test_client::add_root_view(cx, |_, cx| {
+        cx.new(|cx| {
             let mut panel = SourceControlPanel::new(store, window_state, cx);
             panel.show(cx);
             panel
-        });
-        gpui_base::Root::new(panel, window, cx)
+        })
     });
-    crate::test_frames::draw_settled(cx);
-    cx
+    draw_settled(cx);
+    (host, cx)
 }
 
 fn drawn(cx: &mut VisualTestContext, selector: String) -> bool {
@@ -152,19 +92,15 @@ fn drawn(cx: &mut VisualTestContext, selector: String) -> bool {
 }
 
 fn click(selector: &'static str, cx: &mut VisualTestContext) {
-    let bounds = cx
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} is drawn"));
-    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
-    crate::test_frames::draw_settled(cx);
+    click_draw(cx, selector);
+    draw_settled(cx);
 }
 
 #[gpui::test]
 fn rows_show_each_platforms_standing_and_one_action(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    let remote = Remote::attach(reported(), cx);
-    let cx = open_panel(&remote, false, cx);
+    let (remote, cx) = open_panel(cx);
     assert!(
         remote
             .commands()
@@ -200,8 +136,7 @@ fn rows_show_each_platforms_standing_and_one_action(cx: &mut TestAppContext) {
 fn connecting_verifies_the_token_before_the_machine_saves_it(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    let remote = Remote::attach(reported(), cx);
-    let cx = open_panel(&remote, false, cx);
+    let (remote, cx) = open_panel(cx);
     remote.commands();
     click("source-control-connect-gitlab.com", cx);
     assert!(
@@ -209,8 +144,8 @@ fn connecting_verifies_the_token_before_the_machine_saves_it(cx: &mut TestAppCon
         "the glab sign-in is offered beside the token"
     );
     cx.simulate_input("glpat-typed");
-    crate::test_frames::draw_settled(cx);
-    let verify = |remote: &Remote, cx: &mut VisualTestContext, answer: TokenCheck| {
+    draw_settled(cx);
+    let verify = |remote: &ScriptedHost, cx: &mut VisualTestContext, answer: TokenCheck| {
         click("source-control-verify", cx);
         let sent = remote.commands();
         let [(id, command)] = sent.as_slice() else {
@@ -224,8 +159,8 @@ fn connecting_verifies_the_token_before_the_machine_saves_it(cx: &mut TestAppCon
                 email: None,
             }
         );
-        remote.answer(*id, CommandResponse::TokenCheck(answer));
-        crate::test_frames::draw_settled(cx);
+        remote.ack(*id, Ok(CommandResponse::TokenCheck(answer)));
+        draw_settled(cx);
     };
     verify(&remote, cx, TokenCheck::Rejected { status: 401 });
     assert!(cx.debug_bounds("source-control-check-rejected").is_some());
@@ -240,7 +175,7 @@ fn connecting_verifies_the_token_before_the_machine_saves_it(cx: &mut TestAppCon
         remote
             .commands()
             .into_iter()
-            .map(|(_, command)| command)
+            .map(|(_, c)| c)
             .collect::<Vec<_>>(),
         [Command::SetHostToken {
             host: "gitlab.com".into(),
@@ -255,7 +190,7 @@ fn connecting_verifies_the_token_before_the_machine_saves_it(cx: &mut TestAppCon
 
     click("source-control-connect-gitlab.com", cx);
     cx.simulate_input("glpat-typed");
-    crate::test_frames::draw_settled(cx);
+    draw_settled(cx);
     verify(
         &remote,
         cx,
@@ -278,8 +213,7 @@ fn connecting_verifies_the_token_before_the_machine_saves_it(cx: &mut TestAppCon
 fn managing_chooses_an_account_and_disconnects_after_confirming(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    let remote = Remote::attach(reported(), cx);
-    let cx = open_panel(&remote, false, cx);
+    let (remote, cx) = open_panel(cx);
     remote.commands();
     click("source-control-manage-github.com", cx);
     assert!(
@@ -308,12 +242,12 @@ fn managing_chooses_an_account_and_disconnects_after_confirming(cx: &mut TestApp
             cx,
         )
     });
-    crate::test_frames::draw_settled(cx);
+    draw_settled(cx);
     assert_eq!(
         remote
             .commands()
             .into_iter()
-            .map(|(_, command)| command)
+            .map(|(_, c)| c)
             .collect::<Vec<_>>(),
         [Command::SetHostToken {
             host: "git.example.dev".into(),
@@ -327,8 +261,7 @@ fn managing_chooses_an_account_and_disconnects_after_confirming(cx: &mut TestApp
 fn adding_a_platform_goes_on_to_connect_it(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    let remote = Remote::attach(reported(), cx);
-    let cx = open_panel(&remote, false, cx);
+    let (remote, cx) = open_panel(cx);
     let clear = if cfg!(target_os = "macos") {
         "cmd-a backspace"
     } else {
@@ -352,7 +285,7 @@ fn adding_a_platform_goes_on_to_connect_it(cx: &mut TestAppContext) {
         remote
             .commands()
             .into_iter()
-            .map(|(_, command)| command)
+            .map(|(_, c)| c)
             .collect::<Vec<_>>(),
         [Command::PatchSettings {
             patch: SettingsPatch::SourceControlHost {

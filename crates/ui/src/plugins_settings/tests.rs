@@ -1,48 +1,37 @@
 use agent::{PluginInstallation, PluginSource};
-use gpui::{TestAppContext, VisualTestContext, size};
-use tcode_core::project::Project;
+use gpui::{TestAppContext, VisualTestContext};
 use tcode_core::settings::{ProviderProfile, ProviderSettings, Settings};
-use tcode_protocol::{
-    ClientPayload, Command, CommandResponse, IndexSnapshot, ProvidersStatus, ServerEvent, Topic,
-    decode_client_line,
-};
+use tcode_protocol::{Command, CommandResponse, ProvidersStatus, ServerEvent, Topic};
 
 use super::*;
 use crate::settings_page::SettingsPage;
-use crate::store::WorkspaceAttachment;
+use crate::test_client::{ScriptedHost, project_at};
+use crate::test_frames::{draw_settled, resize};
 
 const ROOT: &str = "/host/work/tcode";
 
-struct Host {
-    outgoing: async_channel::Receiver<String>,
-    incoming: async_channel::Sender<String>,
-    store: Entity<WorkspaceStore>,
-    _pump: gpui::Task<()>,
+fn replicate(
+    host: &ScriptedHost,
+    catalogs: Vec<ProviderPluginCatalog>,
+    cx: &mut VisualTestContext,
+) {
+    host.push(Topic::Providers, providers(catalogs));
+    cx.run_until_parked();
+    draw(cx);
 }
 
-impl Host {
-    fn replicate(&self, catalogs: Vec<ProviderPluginCatalog>, cx: &mut VisualTestContext) {
-        send(&self.incoming, Topic::Providers, providers(catalogs));
+fn take_commands(host: &ScriptedHost, cx: &mut VisualTestContext) -> Vec<Command> {
+    let mut commands = Vec::new();
+    loop {
         cx.run_until_parked();
-        draw(cx);
-    }
-
-    fn commands(&self, cx: &mut VisualTestContext) -> Vec<Command> {
-        let mut commands = Vec::new();
-        loop {
-            cx.run_until_parked();
-            let Ok(line) = self.outgoing.try_recv() else {
-                break;
-            };
-            let Ok(message) = decode_client_line(&line) else {
-                continue;
-            };
-            if let ClientPayload::Command(command) = message.payload {
-                commands.push(command);
-                crate::test_client::push_ack(&self.incoming, message.id, Ok(CommandResponse::Unit));
-            }
+        let batch = host.commands();
+        if batch.is_empty() {
+            return commands;
         }
-        commands
+        for (id, command) in batch {
+            commands.push(command);
+            host.ack(id, Ok(CommandResponse::Unit));
+        }
     }
 }
 
@@ -55,10 +44,6 @@ fn providers(plugins: Vec<ProviderPluginCatalog>) -> ServerEvent {
             .collect(),
         ..Default::default()
     })
-}
-
-fn send(incoming: &async_channel::Sender<String>, topic: Topic, event: ServerEvent) {
-    crate::test_client::push_event(incoming, topic, event);
 }
 
 fn settings() -> Settings {
@@ -77,18 +62,6 @@ fn settings() -> Settings {
         },
     );
     settings
-}
-
-fn project() -> Project {
-    Project {
-        id: "tcode".into(),
-        name: "tcode".into(),
-        root: ROOT.into(),
-        quick_chat: false,
-        icon_path: None,
-        permission_defaults: Default::default(),
-        created_at: 0,
-    }
 }
 
 fn entry(id: &str, actions: Vec<PluginAction>) -> ProviderPluginEntry {
@@ -216,45 +189,24 @@ fn open_plugins(
     settings: Settings,
     catalogs: Vec<ProviderPluginCatalog>,
     cx: &mut TestAppContext,
-) -> (Host, &mut VisualTestContext) {
-    let (store, outgoing, incoming, _link, pump) = crate::test_client::scripted_store(
-        WorkspaceAttachment::Remote {
-            host_id: "studio".into(),
-            host_name: "Studio".into(),
-        },
-        cx,
+) -> (ScriptedHost, &mut VisualTestContext) {
+    let host = ScriptedHost::remote("studio", "Studio", cx);
+    host.push(Topic::Settings, ServerEvent::SettingsSnapshot(settings));
+    host.seed_index(
+        vec![project_at("tcode", std::path::Path::new(ROOT))],
+        Vec::new(),
     );
-    for (topic, event) in [
-        (Topic::Settings, ServerEvent::SettingsSnapshot(settings)),
-        (
-            Topic::Index,
-            ServerEvent::IndexSnapshot(IndexSnapshot {
-                summary: Default::default(),
-                sessions: Vec::new(),
-                projects: vec![project()],
-            }),
-        ),
-        (Topic::Providers, providers(catalogs)),
-    ] {
-        send(&incoming, topic, event);
-    }
-    let host = Host {
-        outgoing,
-        incoming,
-        store,
-        _pump: pump,
-    };
+    host.push(Topic::Providers, providers(catalogs));
     let window_state = cx.new(|_| WindowState::default());
     let page_store = host.store.clone();
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let page = cx.new(|cx| {
+    let (_, cx) = crate::test_client::add_root_view(cx, |window, cx| {
+        cx.new(|cx| {
             let mut page = SettingsPage::new(page_store, window_state, window, cx);
             page.open_section("plugins", cx);
             page
-        });
-        gpui_base::Root::new(page, window, cx)
+        })
     });
-    cx.simulate_resize(size(px(1400.), px(1600.)));
+    resize(cx, 1400., 1600.);
     cx.run_until_parked();
     draw(cx);
     (host, cx)
@@ -281,21 +233,20 @@ fn click(selector: &'static str, cx: &mut VisualTestContext) {
 #[gpui::test]
 fn each_account_has_its_column_and_the_project_one_switch(cx: &mut TestAppContext) {
     let (host, cx) = open_plugins(settings(), catalogs(), cx);
-    let listed: Vec<(String, Option<PathBuf>)> = host
-        .commands(cx)
+    let listed: Vec<(String, Option<PathBuf>)> = take_commands(&host, cx)
         .into_iter()
         .filter_map(|command| match command {
             Command::RefreshProviderPlugins { profile_id, cwd } => Some((profile_id, cwd)),
             _ => None,
         })
         .collect();
-    for wanted in [
+    for (profile, cwd) in [
         ("claude", None),
         ("claude", Some(ROOT)),
         ("user", None),
         ("user", Some(ROOT)),
     ] {
-        let wanted = (wanted.0.to_string(), wanted.1.map(PathBuf::from));
+        let wanted = (profile.to_string(), cwd.map(PathBuf::from));
         assert!(listed.contains(&wanted), "{wanted:?} in {listed:?}");
     }
 
@@ -321,8 +272,7 @@ fn each_account_has_its_column_and_the_project_one_switch(cx: &mut TestAppContex
     click("plugin-switch-user-alpha@mkt", cx);
     click("plugin-project-switch-project-beta@mkt", cx);
     click("plugin-ready-install-user-beta@mkt", cx);
-    let changes: Vec<Command> = host
-        .commands(cx)
+    let changes: Vec<Command> = take_commands(&host, cx)
         .into_iter()
         .filter(|command| !matches!(command, Command::RefreshProviderPlugins { .. }))
         .collect();
@@ -334,20 +284,20 @@ fn each_account_has_its_column_and_the_project_one_switch(cx: &mut TestAppContex
                 entry_id: "alpha@mkt".into(),
                 scope: USER,
                 enabled: true,
-                cwd: None,
+                cwd: None
             },
             Command::SetProviderPluginEnabled {
                 profile_id: "claude".into(),
                 entry_id: "beta@mkt".into(),
                 scope: PROJECT,
                 enabled: false,
-                cwd: Some(ROOT.into()),
+                cwd: Some(ROOT.into())
             },
             Command::InstallProviderPlugin {
                 profile_id: "user".into(),
                 entry_id: "beta@mkt".into(),
                 scope: PROJECT,
-                cwd: Some(ROOT.into()),
+                cwd: Some(ROOT.into())
             },
         ]
     );
@@ -356,15 +306,15 @@ fn each_account_has_its_column_and_the_project_one_switch(cx: &mut TestAppContex
 #[gpui::test]
 fn an_install_runs_only_for_the_accounts_ticked(cx: &mut TestAppContext) {
     let (host, cx) = open_plugins(settings(), catalogs(), cx);
-    host.commands(cx);
+    take_commands(&host, cx);
     click("plugins-browse", cx);
     click("plugin-install-open-gamma@mkt", cx);
-    crate::test_frames::draw_settled(cx);
+    draw_settled(cx);
     assert!(cx.debug_bounds("plugin-install-command-claude").is_some());
     assert!(cx.debug_bounds("plugin-install-command-user").is_none());
     click("plugin-install-confirm", cx);
-    let installs = |host: &Host, cx: &mut VisualTestContext| -> Vec<String> {
-        host.commands(cx)
+    let installs = |host: &ScriptedHost, cx: &mut VisualTestContext| -> Vec<String> {
+        take_commands(host, cx)
             .into_iter()
             .filter_map(|command| match command {
                 Command::InstallProviderPlugin {
@@ -379,9 +329,9 @@ fn an_install_runs_only_for_the_accounts_ticked(cx: &mut TestAppContext) {
     };
     assert_eq!(installs(&host, cx), ["claude"]);
 
-    crate::test_frames::draw_settled(cx);
+    draw_settled(cx);
     click("plugin-install-open-gamma@mkt", cx);
-    crate::test_frames::draw_settled(cx);
+    draw_settled(cx);
     click("plugin-install-account-user", cx);
     assert!(cx.debug_bounds("plugin-install-command-user").is_some());
     click("plugin-install-confirm", cx);
@@ -409,11 +359,10 @@ fn destructive_challenge_lists_uninstalls_and_accept_answers_it(cx: &mut TestApp
         cx.debug_bounds("plugin-challenge-uninstall-beta@mkt")
             .is_some()
     );
-    host.commands(cx);
+    take_commands(&host, cx);
 
     click("plugin-challenge-accept", cx);
-    let answers: Vec<Command> = host
-        .commands(cx)
+    let answers: Vec<Command> = take_commands(&host, cx)
         .into_iter()
         .filter(|command| matches!(command, Command::ResolvePluginChallenge { .. }))
         .collect();
@@ -424,6 +373,6 @@ fn destructive_challenge_lists_uninstalls_and_accept_answers_it(cx: &mut TestApp
             accept: true
         }]
     );
-    host.replicate(pending, cx);
+    replicate(&host, pending, cx);
     assert!(cx.debug_bounds("plugin-challenge-accept").is_none());
 }

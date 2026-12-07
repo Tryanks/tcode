@@ -1,5 +1,6 @@
 use super::*;
-use crate::test_client::{TestHost, paired_host};
+use crate::test_client::{ScratchDir, TestHost, paired_host};
+use crate::test_frames::{draw, draw_settled};
 use gpui::{AppContext as _, Render, TestAppContext};
 
 struct HostsProbe(Entity<RemotePanel>);
@@ -37,7 +38,7 @@ fn a_fixed_machine_client_has_no_way_to_add_one(cx: &mut TestAppContext) {
         .with_last_host_id("served-by");
     browser.fixed_machine = true;
     let (_, cx) = mount_hosts(Rc::new(browser), false, 393., cx);
-    crate::test_frames::draw(cx);
+    draw(cx);
     assert!(
         cx.debug_bounds("host-served-by").is_some(),
         "the serving machine is listed"
@@ -51,14 +52,16 @@ fn a_fixed_machine_client_has_no_way_to_add_one(cx: &mut TestAppContext) {
 #[gpui::test]
 fn unreadable_saved_machines_say_so_on_the_hosts_page(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let root = crate::store::tests::scratch_root("hosts-page-unreadable");
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("hosts.json"), br#"[{"host_id": 7}]"#).unwrap();
-    let client = Rc::new(tcode_traverse::NativeClientHost::new(root.clone(), "phone"));
+    let dir = ScratchDir::new("hosts-page-unreadable");
+    std::fs::create_dir_all(dir.as_path()).unwrap();
+    std::fs::write(dir.as_path().join("hosts.json"), br#"[{"host_id": 7}]"#).unwrap();
+    let client = Rc::new(tcode_traverse::NativeClientHost::new(
+        dir.as_path().to_path_buf(),
+        "phone",
+    ));
     let (_, cx) = mount_hosts(client, false, 1024., cx);
-    crate::test_frames::draw_settled(cx);
+    draw_settled(cx);
     assert!(cx.debug_bounds("hosts-unreadable").is_some());
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[gpui::test]
@@ -84,7 +87,6 @@ fn a_link_that_found_no_path_asks_for_the_address_and_retries_with_it(cx: &mut T
     host.supports_qr = true;
     let phone = Rc::new(host);
     let (panel, cx) = mount_hosts(phone.clone(), false, 393., cx);
-    let draw = crate::test_frames::draw;
     let invite = PairInvite {
         host_id: "ab".repeat(32),
         secret: "AAECAwQFBgcICQoLDA0ODw".into(),
@@ -152,7 +154,8 @@ fn the_hosts_page_offers_this_machines_invitation(cx: &mut TestAppContext) {
     use tcode_traverse::HostMux;
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     cx.executor().allow_parking();
-    let root = crate::store::tests::scratch_root("hosts-invitation");
+    let dir = ScratchDir::new("hosts-invitation");
+    let root = dir.as_path().to_path_buf();
     std::fs::create_dir_all(&root).unwrap();
     let (to_host, _host_rx) = async_channel::unbounded::<String>();
     let (_host_tx, from_host) = async_channel::unbounded::<String>();
@@ -168,19 +171,15 @@ fn the_hosts_page_offers_this_machines_invitation(cx: &mut TestAppContext) {
             tcode_core::settings::Settings::default(),
         ));
     });
-    let client = Rc::new(tcode_traverse::NativeClientHost::new(root.clone(), "desk"));
+    let client = Rc::new(tcode_traverse::NativeClientHost::new(root, "desk"));
     let (_panel, cx) = mount_hosts(client, true, 1024., cx);
-    let draw = |cx: &mut gpui::VisualTestContext| {
+    let draw_tick = |cx: &mut gpui::VisualTestContext| {
         for _ in 0..2 {
-            cx.run_until_parked();
-            cx.update(|window, cx| {
-                window.refresh();
-                _ = window.draw(cx);
-            });
+            draw(cx);
             cx.executor().advance_clock(crate::edge_back::SETTLE);
         }
     };
-    draw(cx);
+    draw_tick(cx);
     assert!(
         cx.debug_bounds("hosts-remote-settings").is_some(),
         "with hosting off, the page leads to the setting"
@@ -189,18 +188,17 @@ fn the_hosts_page_offers_this_machines_invitation(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("hosting-settings").is_none());
 
     cx.update(|_, cx| {
-        cx.update_global::<RemoteController, _>(|controller, _| {
-            controller
-                .start_hosting(
-                    &TraverseSetting {
-                        sources: Vec::new(),
-                    },
-                    "Studio".into(),
-                )
-                .unwrap()
+        cx.update_global::<RemoteController, _>(|c, _| {
+            c.start_hosting(
+                &TraverseSetting {
+                    sources: Vec::new(),
+                },
+                "Studio".into(),
+            )
+            .unwrap()
         });
     });
-    draw(cx);
+    draw_tick(cx);
     assert!(
         cx.debug_bounds("remote-invitation").is_some(),
         "hosting and accepting devices, the invitation is on the page"
@@ -212,13 +210,12 @@ fn the_hosts_page_offers_this_machines_invitation(cx: &mut TestAppContext) {
     );
 
     cx.update(|_, cx| {
-        cx.update_global::<RemoteController, _>(|controller, _| {
-            controller
-                .hosting(tcode_protocol::HostingAction::SetEnabled(false))
+        cx.update_global::<RemoteController, _>(|c, _| {
+            c.hosting(tcode_protocol::HostingAction::SetEnabled(false))
                 .unwrap();
         });
     });
-    draw(cx);
+    draw_tick(cx);
     assert!(cx.debug_bounds("remote-invitation").is_none());
     assert!(
         cx.debug_bounds("hosts-remote-settings").is_some(),
@@ -226,18 +223,18 @@ fn the_hosts_page_offers_this_machines_invitation(cx: &mut TestAppContext) {
     );
     assert!(cx.debug_bounds("hosting-settings").is_none());
 
-    cx.update(|_, cx| {
-        cx.update_global::<RemoteController, _>(|controller, _| controller.stop_hosting());
-    });
-    let _ = std::fs::remove_dir_all(root);
+    cx.update(|_, cx| cx.update_global::<RemoteController, _>(|c, _| c.stop_hosting()));
 }
 
 #[cfg(feature = "remote-hosting")]
 #[gpui::test]
 fn superseded_pairing_does_not_overwrite_the_saved_machine(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let root = crate::store::tests::scratch_root("stale-pairing");
-    let client = Rc::new(tcode_traverse::NativeClientHost::new(root.clone(), "phone"));
+    let dir = ScratchDir::new("stale-pairing");
+    let client = Rc::new(tcode_traverse::NativeClientHost::new(
+        dir.as_path().to_path_buf(),
+        "phone",
+    ));
     let (panel, cx) = mount_hosts(client.clone(), false, 1024., cx);
     let host = |name: &str| {
         let mut h = paired_host(
@@ -274,5 +271,4 @@ fn superseded_pairing_does_not_overwrite_the_saved_machine(cx: &mut TestAppConte
         panel.finish_pair(old, Ok(host("superseded pairing")), window, cx);
     });
     assert_eq!(client.load_hosts().unwrap(), vec![host("current pairing")]);
-    let _ = std::fs::remove_dir_all(root);
 }

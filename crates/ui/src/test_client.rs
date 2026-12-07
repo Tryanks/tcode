@@ -15,7 +15,6 @@ use tcode_client::{
 };
 use tcode_core::{
     project::{Project, SessionMeta},
-    session::StoredEvent,
     settings::Settings,
 };
 use tcode_protocol::{
@@ -490,18 +489,6 @@ impl ScriptedHost {
         self.push(
             tcode_protocol::test_support::status_topic(&status.session_id),
             ServerEvent::SessionStatusReplaced(Box::new(status)),
-        );
-    }
-
-    pub(crate) fn seed_timeline(
-        &self,
-        session_id: &str,
-        records: Vec<StoredEvent>,
-        total_turns: u64,
-    ) {
-        self.push(
-            tcode_protocol::test_support::session_topic(session_id),
-            tcode_protocol::test_support::session_snapshot(records, total_turns),
         );
     }
 
@@ -1048,29 +1035,12 @@ impl LiveHost {
         self.driver.wait_until(cx, what, ready);
     }
 
-    pub(crate) fn settle_until(
-        &mut self,
-        cx: &mut VisualTestContext,
-        what: &str,
-        ready: impl FnMut(&mut VisualTestContext) -> bool,
-    ) {
-        self.driver.settle_until(cx, what, ready);
-    }
-
     pub(crate) fn command(&mut self, cx: &mut TestAppContext, command: Command) {
         self.driver.command(cx, command);
     }
 
     pub(crate) fn round_trip(&mut self, cx: &mut TestAppContext) {
         self.driver.round_trip(cx);
-    }
-
-    pub(crate) fn await_with_events<T>(
-        &mut self,
-        cx: &mut TestAppContext,
-        future: impl std::future::Future<Output = T>,
-    ) -> T {
-        self.driver.await_with_events(cx, future)
     }
 
     pub(crate) fn shutdown(mut self, cx: &mut TestAppContext) {
