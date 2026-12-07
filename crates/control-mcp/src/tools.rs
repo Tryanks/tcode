@@ -48,6 +48,9 @@ pub struct ControlTools {
     tool_router: ToolRouter<Self>,
 }
 
+/// Tool and parameter descriptions stay terse, and `machine` is offered only with machine
+/// access: `agy acp` (1.5.25) silently drops the largest tools once the tool schemas of all
+/// its MCP servers together pass about 57 KB, and `start_thread` is the largest here.
 #[tool_router]
 impl ControlTools {
     /// The tools of one connection, as the thread's access offers them when it opens.
@@ -267,7 +270,7 @@ impl ControlTools {
     }
 
     #[tool(
-        description = "Facts for a conversation review in scope: pending input/approvals, unsettled older threads, manually unsettled threads, unattributed dirty worktrees, settlement explanations and PR state. Reads only."
+        description = "Facts for a conversation review in scope: pending input/approvals, unsettled older threads, manually unsettled threads, unattributed dirty worktrees, settlement explanations and PR state. Changes nothing; judge the evidence yourself and tell the user what you find."
     )]
     async fn review_candidates(
         &self,
