@@ -1,9 +1,7 @@
 use super::api::HOST;
 use crate::forge::{
     Repository,
-    checkout::{
-        RemoteLocation, component, parse_remote, pr_number, strip_http_scheme, web_url_rest,
-    },
+    checkout::{RemoteLocation, component, parse_remote, pr_number, selector_parts, web_url_rest},
 };
 use tcode_core::pull_request::PullRequestKey;
 
@@ -49,9 +47,7 @@ pub(super) fn pull_request_url(value: &str) -> Option<(PullRequestKey, String)> 
 }
 
 pub(super) fn selector(value: &str) -> Option<Repository> {
-    let value = value.trim().trim_end_matches('/');
-    let value = strip_http_scheme(value).unwrap_or(value);
-    let parts: Vec<_> = value.split('/').collect();
+    let parts = selector_parts(value);
     match parts.as_slice() {
         [host, rest @ ..] if host.eq_ignore_ascii_case(HOST) => repository(rest),
         _ => repository(&parts),

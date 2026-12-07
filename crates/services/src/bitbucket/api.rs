@@ -5,13 +5,13 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tcode_core::{
     pull_request::HostKind,
-    settings::{CredentialSource, HostProblem, HostSettings, TokenCheck},
+    settings::{CredentialSource, HostProblem, TokenCheck},
 };
 
 pub(super) const HOST: &str = "bitbucket.org";
@@ -66,6 +66,13 @@ pub(super) struct Api {
     viewers: Mutex<HashMap<String, (Instant, Option<Value>)>>,
 }
 
+impl std::ops::Deref for Api {
+    type Target = RestCore;
+    fn deref(&self) -> &RestCore {
+        &self.core
+    }
+}
+
 impl Api {
     pub(super) fn new(
         store: SettingsStore,
@@ -81,14 +88,6 @@ impl Api {
             ),
             viewers: Mutex::default(),
         })
-    }
-
-    pub(super) fn configure(&self, hosts: BTreeMap<String, HostSettings>) {
-        self.core.configure(hosts);
-    }
-
-    pub(super) fn configured(&self) -> BTreeMap<String, HostSettings> {
-        self.core.configured()
     }
 
     fn enabled(&self) -> bool {
@@ -137,7 +136,7 @@ impl Api {
         )
     }
 
-    pub(super) fn assessed(
+    pub(super) fn assessed_of(
         &self,
         credential: &Credential,
     ) -> (Option<HostProblem>, Option<String>) {

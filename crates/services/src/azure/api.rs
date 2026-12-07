@@ -8,14 +8,14 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tcode_core::{
     pull_request::HostKind,
-    settings::{CredentialSource, HostProblem, HostSettings, TokenCheck},
+    settings::{CredentialSource, HostProblem, TokenCheck},
 };
 
 pub(super) const VERSION: &str = "7.1";
@@ -103,6 +103,13 @@ pub(super) struct Api {
     viewers: Mutex<HashMap<String, Cached<Value>>>,
 }
 
+impl std::ops::Deref for Api {
+    type Target = RestCore;
+    fn deref(&self) -> &RestCore {
+        &self.core
+    }
+}
+
 impl Api {
     pub(super) fn new(
         store: SettingsStore,
@@ -113,14 +120,6 @@ impl Api {
             az: Mutex::default(),
             viewers: Mutex::default(),
         })
-    }
-
-    pub(super) fn configure(&self, hosts: BTreeMap<String, HostSettings>) {
-        self.core.configure(hosts);
-    }
-
-    pub(super) fn configured(&self) -> BTreeMap<String, HostSettings> {
-        self.core.configured()
     }
 
     pub(super) fn credential(&self, authority: &str) -> Result<Option<Credential>, ForgeError> {
@@ -164,11 +163,7 @@ impl Api {
         *self.az.lock().unwrap() = None;
     }
 
-    pub(super) fn token_saved(&self, authority: &str) -> bool {
-        self.core.token_saved(HostKind::Azure, authority)
-    }
-
-    pub(super) fn assessed(
+    pub(super) fn assessed_of(
         &self,
         authority: &str,
         credential: &Credential,

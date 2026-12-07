@@ -28,14 +28,10 @@ pub(super) fn capabilities(server: Server) -> PullRequestCapabilities {
         reactions: true,
         labels: true,
         request_changes: true,
-        draft: false,
         reopen: true,
-        auto_merge: false,
         update_branch: true,
         update_merge: true,
-        revert: false,
-        host_viewed_marks: false,
-        merge_message: false,
+        ..PullRequestCapabilities::NONE
     }
 }
 
@@ -129,21 +125,6 @@ fn check_status(state: &str) -> CheckStatus {
         "pending" => CheckStatus::Pending,
         "skipped" => CheckStatus::Skipped,
         _ => CheckStatus::Neutral,
-    }
-}
-
-pub(super) fn checks_state(checks: &[PullRequestCheck]) -> Option<ChecksState> {
-    if checks.is_empty() {
-        None
-    } else if checks.iter().any(|check| check.status.failed()) {
-        Some(ChecksState::Failing)
-    } else if checks
-        .iter()
-        .any(|check| check.status == CheckStatus::Pending)
-    {
-        Some(ChecksState::Pending)
-    } else {
-        Some(ChecksState::Passing)
     }
 }
 
@@ -512,7 +493,10 @@ mod tests {
                 ("docs/preview", CheckStatus::Pending, None),
             ]
         );
-        assert_eq!(checks_state(&checks), Some(ChecksState::Failing));
+        assert_eq!(
+            crate::forge::rest::checks_state(&checks, false),
+            Some(ChecksState::Failing)
+        );
 
         let pull = |mergeable: bool, draft: bool| {
             json!({"number": 7, "state": "open", "draft": draft, "merged": false,

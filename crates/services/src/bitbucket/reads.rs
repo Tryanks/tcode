@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use tcode_core::{
     pull_request::{
-        ChecksState, Mergeability, PullRequestAuthor, PullRequestKey, PullRequestMergeMethod,
+        Mergeability, PullRequestAuthor, PullRequestKey, PullRequestMergeMethod,
         PullRequestSnapshot, PullRequestState,
     },
     pull_request_watch::{CheckStatus, PullRequestCheck, PullRequestRemark},
@@ -25,17 +25,9 @@ pub(super) fn capabilities() -> PullRequestCapabilities {
     PullRequestCapabilities {
         reply: true,
         resolve: true,
-        reactions: false,
-        labels: false,
         request_changes: true,
         draft: true,
-        reopen: false,
-        auto_merge: false,
-        update_branch: false,
-        update_merge: false,
-        revert: false,
-        host_viewed_marks: false,
-        merge_message: false,
+        ..PullRequestCapabilities::NONE
     }
 }
 
@@ -145,21 +137,6 @@ pub(super) fn checks(page: &Value) -> Vec<PullRequestCheck> {
     checks.into_iter().map(|(_, check)| check).collect()
 }
 
-pub(super) fn checks_state(checks: &[PullRequestCheck]) -> Option<ChecksState> {
-    if checks.is_empty() {
-        None
-    } else if checks.iter().any(|check| check.status.failed()) {
-        Some(ChecksState::Failing)
-    } else if checks
-        .iter()
-        .any(|check| check.status == CheckStatus::Pending)
-    {
-        Some(ChecksState::Pending)
-    } else {
-        Some(ChecksState::Passing)
-    }
-}
-
 pub(super) fn conflicts(page: &Value) -> Mergeability {
     match page["values"].as_array() {
         Some(paths) if paths.is_empty() => Mergeability::Clean,
@@ -245,7 +222,7 @@ pub(super) fn snapshot(
         deletions: None,
         changed_files: None,
         review_decision: None,
-        checks_state: checks_state(checks),
+        checks_state: crate::forge::rest::checks_state(checks, false),
         mergeability: Mergeability::Unknown,
     })
 }

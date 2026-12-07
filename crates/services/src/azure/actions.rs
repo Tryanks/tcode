@@ -300,19 +300,7 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
                 ))
             }
             PullRequestAction::Edit { title, body } => {
-                let mut fields = serde_json::Map::new();
-                if let Some(title) = title {
-                    if blank(title) {
-                        return Err(Rejection::Invalid);
-                    }
-                    fields.insert("title".into(), json!(title));
-                }
-                if let Some(body) = body {
-                    fields.insert("description".into(), json!(body));
-                }
-                if fields.is_empty() {
-                    return Err(Rejection::Invalid);
-                }
+                let fields = crate::forge::rest::edit_body(title, body, "description")?;
                 answered(pr.update(Value::Object(fields), "Edit"))
             }
             PullRequestAction::SetLabels { add, remove } => {
@@ -369,18 +357,10 @@ fn line_length(
     };
     let (mut old, mut new) = (0u32, 0u32);
     for raw in hunks.lines() {
-        if let Some(header) = raw.strip_prefix("@@ ") {
-            let mut ranges = header.split_whitespace();
-            let start = |range: Option<&str>, sign: char| {
-                range?
-                    .strip_prefix(sign)?
-                    .split(',')
-                    .next()?
-                    .parse::<u32>()
-                    .ok()
-            };
-            old = start(ranges.next(), '-')?;
-            new = start(ranges.next(), '+')?;
+        if raw.starts_with("@@ ") {
+            let (old_first, _, new_first, _) = crate::forge::anchors::parse_hunk_header(raw)?;
+            old = old_first;
+            new = new_first;
             continue;
         }
         let (on_old, on_new) = match raw.chars().next() {

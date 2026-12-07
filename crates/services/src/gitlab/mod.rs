@@ -5,12 +5,11 @@ mod repository;
 
 use crate::{
     forge::{
-        Anchoring, Forge, ForgeError, ForgeErrorKind, Moved, Repository, Summary, Tails,
-        ViewedMarks, account,
+        ForgeError, ForgeErrorKind, Repository, Summary, Tails, ViewedMarks, account,
         rest::{
-            ANONYMOUS, FILE_BYTES, READ_TTL, ReadCache, TEXT_TTL, build_host_status,
-            conversation_names_url, empty_thread_replies, file_text_response, media_expiry,
-            no_native_stacks, validate_revision_path,
+            ANONYMOUS, FILE_BYTES, READ_TTL, ReadCache, RestBackend, RestForge, build_host_status,
+            checks_summary, conversation_names_url, file_text_response, host_port_of,
+            validate_revision_path,
         },
     },
     settings::SettingsStore,
@@ -26,28 +25,27 @@ use std::{
 use tcode_core::{
     pull_request::{
         GITLAB, HostKind, HostTerms, PullRequestKey, PullRequestMergeMethod,
-        PullRequestReviewDraftComment, PullRequestStackState,
+        PullRequestReviewDraftComment,
     },
-    pull_request_watch::{CheckStatus, PullRequestRemark, PullRequestWatchRead},
-    session::ReviewSide,
+    pull_request_watch::{PullRequestRemark, PullRequestWatchRead},
     settings::{HostSettings, HostStatus, TokenCheck},
 };
 use tcode_protocol::{
     PullRequestAction, PullRequestActionResult as Outcome, PullRequestActionState,
     PullRequestCapabilities, PullRequestConversation, PullRequestFileText, PullRequestFiles,
-    PullRequestLabelCandidate, PullRequestLabelCandidates, PullRequestMedia, PullRequestRead,
+    PullRequestLabelCandidate, PullRequestLabelCandidates, PullRequestMedia,
     PullRequestReadResponse, PullRequestReviewVerdict, PullRequestReviewerCandidate,
-    PullRequestReviewerCandidates, PullRequestViewedFiles,
+    PullRequestReviewerCandidates,
 };
 
 const DELETED: &str = "0000000000000000000000000000000000000000";
 
-pub struct GitLab {
+pub(crate) struct GitLabBackend {
     api: Arc<Api>,
-    viewed: Arc<ViewedMarks>,
     known: RwLock<Vec<String>>,
-    cache: ReadCache,
 }
+
+pub(crate) type GitLab = RestForge<GitLabBackend>;
 
 impl GitLab {
     pub(crate) fn new(
@@ -55,14 +53,17 @@ impl GitLab {
         environment: impl IntoIterator<Item = (String, String)>,
         viewed: Arc<ViewedMarks>,
     ) -> Arc<Self> {
-        Arc::new(Self {
+        RestForge::connect(
+            GitLabBackend {
+                api: Api::new(store, environment),
+                known: RwLock::default(),
+            },
             viewed,
-            api: Api::new(store, environment),
-            known: RwLock::default(),
-            cache: ReadCache::default(),
-        })
+        )
     }
+}
 
+impl GitLabBackend {
     fn known(&self) -> Vec<String> {
         self.known.read().unwrap().clone()
     }
@@ -130,7 +131,9 @@ impl GitLab {
         }
         Ok(files)
     }
+}
 
+impl RestBackend for GitLabBackend {
     fn file_text(
         &self,
         key: &PullRequestKey,
@@ -175,38 +178,7 @@ impl GitLab {
             permissions: conversation.permissions,
             labels: conversation.labels,
             reviewers: conversation.reviewers,
-            capabilities: self.capabilities(key),
-        })
-    }
-
-    fn revisions(
-        &self,
-        key: &PullRequestKey,
-        files: &PullRequestFiles,
-    ) -> Result<BTreeMap<String, String>, ForgeError> {
-        let (deleted, present): (Vec<_>, Vec<_>) = files
-            .files
-            .iter()
-            .partition(|file| file.kind == agent::FileChangeKind::Delete);
-        let paths: Vec<_> = present.iter().map(|file| file.path.clone()).collect();
-        let mut revisions = self.mr(key).blobs(&files.head, &paths)?;
-        revisions.extend(
-            deleted
-                .into_iter()
-                .map(|file| (file.path.clone(), DELETED.to_owned())),
-        );
-        Ok(revisions)
-    }
-
-    fn viewed_files(&self, key: &PullRequestKey) -> Result<PullRequestViewedFiles, ForgeError> {
-        let viewer = self.mr(key).viewer()?;
-        let files = self.files(key, None)?;
-        let revisions = self.revisions(key, &files)?;
-        Ok(PullRequestViewedFiles {
-            files: self
-                .viewed
-                .states(&self.account_of(viewer.as_deref(), key), key, &revisions),
-            complete: files.complete && revisions.len() == files.files.len(),
+            capabilities: reads::capabilities(),
         })
     }
 
@@ -305,15 +277,7 @@ impl GitLab {
         let project = mr.get(mr.project_path(""), "Project")?;
         let (can_update, can_push) = mr.may_update()?;
         let checks = reads::checks(&read);
-        let failing_checks: Vec<_> = checks
-            .iter()
-            .filter(|check| check.status.failed())
-            .map(|check| check.name.clone())
-            .collect();
-        let pending_checks = checks
-            .iter()
-            .filter(|check| check.status == CheckStatus::Pending)
-            .count() as u32;
+        let (failing_checks, pending_checks) = checks_summary(&checks);
         let merge_methods = reads::merge_methods(&project);
         let armed = reads::state(&read) == Some(tcode_core::pull_request::PullRequestState::Open)
             && read["merge_when_pipeline_succeeds"].as_bool() == Some(true);
@@ -341,49 +305,12 @@ impl GitLab {
             can_update,
             can_update_branch: can_push,
             can_merge: read["user"]["can_merge"].as_bool() == Some(true),
-            capabilities: self.capabilities(key),
+            capabilities: reads::capabilities(),
         })
     }
 
-    fn media(
-        &self,
-        key: &PullRequestKey,
-        url: &str,
-        validator: Option<&str>,
-    ) -> Result<PullRequestMedia, ForgeError> {
-        let Ok(parsed) = url::Url::parse(url) else {
-            return Ok(PullRequestMedia::Unsupported);
-        };
-        let host_port = match (parsed.host_str(), parsed.port()) {
-            (Some(host), Some(port)) => format!("{host}:{port}"),
-            (Some(host), None) => host.to_owned(),
-            _ => return Ok(PullRequestMedia::Unsupported),
-        };
-        let path = parsed.path();
-        let project = format!("/{}/uploads/", key.repository);
-        let own = parsed.scheme() == "https"
-            && host_port.eq_ignore_ascii_case(&key.host)
-            && (path.starts_with("/uploads/") || path.to_ascii_lowercase().starts_with(&project));
-        if !own {
-            return Ok(PullRequestMedia::Unsupported);
-        }
-        let (conversation, _) = self.cache.conversation(key, || self.conversation(key))?;
-        if conversation_names_url(&conversation, url, true).is_err()
-            && !conversation
-                .reviewers
-                .iter()
-                .any(|reviewer| reviewer.avatar_url.as_deref() == Some(url))
-        {
-            return Err(error(
-                ForgeErrorKind::InvalidInput,
-                "media not in the conversation",
-            ));
-        }
-        self.api.media(&key.host, &parsed, validator)
-    }
-}
+    const COMMENT_AVATARS: bool = true;
 
-impl Forge for GitLab {
     fn terms(&self, _: &PullRequestKey) -> &'static HostTerms {
         &GITLAB
     }
@@ -445,7 +372,7 @@ impl Forge for GitLab {
                     .map(|credential| credential.source.clone());
                 let (assessed, login) = credential
                     .as_ref()
-                    .map(|credential| self.api.assessed(&host, credential))
+                    .map(|credential| self.api.assessed_of(&host, credential))
                     .unwrap_or_default();
                 (
                     host.clone(),
@@ -453,7 +380,7 @@ impl Forge for GitLab {
                         HostKind::Gitlab,
                         added,
                         enabled,
-                        self.api.token_saved(&host),
+                        self.api.token_saved(HostKind::Gitlab, &host),
                         source,
                         failed,
                         Some((
@@ -499,12 +426,12 @@ impl Forge for GitLab {
         repository::selector(&self.known(), name, host)
     }
 
-    fn url(&self, key: &PullRequestKey) -> Option<String> {
-        Some(repository::url(key))
+    fn url(&self, key: &PullRequestKey) -> String {
+        repository::url(key)
     }
 
-    fn file_url(&self, key: &PullRequestKey, revision: &str, path: &str) -> Option<String> {
-        Some(repository::file_url(key, revision, path))
+    fn file_url(&self, key: &PullRequestKey, revision: &str, path: &str) -> String {
+        repository::file_url(key, revision, path)
     }
 
     fn summary(&self, key: &PullRequestKey) -> Result<Summary, ForgeError> {
@@ -520,104 +447,99 @@ impl Forge for GitLab {
         })
     }
 
-    fn stack(&self, _: &PullRequestKey) -> Result<PullRequestStackState, ForgeError> {
-        Ok(PullRequestStackState::None)
+    fn read_files(
+        &self,
+        cache: &ReadCache,
+        key: &PullRequestKey,
+        cursor: Option<String>,
+    ) -> Result<(PullRequestReadResponse, SystemTime), ForgeError> {
+        let page = cursor
+            .map(|cursor| {
+                cursor
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|page| *page > 1)
+                    .ok_or_else(|| error(ForgeErrorKind::InvalidInput, "invalid cursor"))
+            })
+            .transpose()?;
+        cache.cached(key, format!("files:{page:?}"), READ_TTL, || {
+            self.files(key, page).map(PullRequestReadResponse::Files)
+        })
     }
 
-    fn read(
+    fn anchor_files(
         &self,
         key: &PullRequestKey,
-        read: PullRequestRead,
-    ) -> Result<(PullRequestReadResponse, SystemTime), ForgeError> {
-        match read {
-            PullRequestRead::Files { cursor } => {
-                let page = cursor
-                    .map(|cursor| {
-                        cursor
-                            .parse::<u32>()
-                            .ok()
-                            .filter(|page| *page > 1)
-                            .ok_or_else(|| error(ForgeErrorKind::InvalidInput, "invalid cursor"))
-                    })
-                    .transpose()?;
-                self.cache
-                    .cached(key, format!("files:{page:?}"), READ_TTL, || {
-                        self.files(key, page).map(PullRequestReadResponse::Files)
-                    })
-            }
-            PullRequestRead::FileText { revision, path } => {
-                self.cache
-                    .cached(key, format!("text:{revision}:{path}"), TEXT_TTL, || {
-                        self.file_text(key, &revision, &path)
-                            .map(PullRequestReadResponse::FileText)
-                    })
-            }
-            PullRequestRead::Conversation => self
-                .cache
-                .conversation(key, || self.conversation(key))
-                .map(|(conversation, fresh)| {
-                    (
-                        PullRequestReadResponse::Conversation(Box::new(conversation)),
-                        fresh,
-                    )
-                }),
-            PullRequestRead::ThreadReplies { .. } => empty_thread_replies(),
-            PullRequestRead::ViewedFiles => Ok((
-                PullRequestReadResponse::ViewedFiles(self.viewed_files(key)?),
-                SystemTime::now(),
-            )),
-            PullRequestRead::LabelCandidates => {
-                self.cache.cached(key, "labels".into(), READ_TTL, || {
-                    self.label_candidates(key)
-                        .map(PullRequestReadResponse::LabelCandidates)
-                })
-            }
-            PullRequestRead::ReviewerCandidates => {
-                self.cache.cached(key, "reviewers".into(), READ_TTL, || {
-                    self.reviewer_candidates(key)
-                        .map(PullRequestReadResponse::ReviewerCandidates)
-                })
-            }
-            PullRequestRead::ActionState => Ok((
-                PullRequestReadResponse::ActionState(self.action_state(key)?),
-                SystemTime::now(),
-            )),
-            PullRequestRead::StackState { .. } => no_native_stacks(),
-            PullRequestRead::Media { url, validator } => {
-                let media = self.media(key, &url, validator.as_deref())?;
-                let expires_at = media_expiry(&media);
-                Ok((PullRequestReadResponse::Media(media), expires_at))
-            }
-        }
+        _: &[&str],
+    ) -> Result<PullRequestFiles, ForgeError> {
+        self.all_files(key)
     }
 
-    fn invalidate(&self, key: &PullRequestKey) {
-        self.cache.drop(key);
+    fn viewed_revisions(
+        &self,
+        key: &PullRequestKey,
+    ) -> Result<(BTreeMap<String, String>, bool), ForgeError> {
+        let files = self.files(key, None)?;
+        let (deleted, present): (Vec<_>, Vec<_>) = files
+            .files
+            .iter()
+            .partition(|file| file.kind == agent::FileChangeKind::Delete);
+        let paths: Vec<_> = present.iter().map(|file| file.path.clone()).collect();
+        let mut revisions = self.mr(key).blobs(&files.head, &paths)?;
+        revisions.extend(
+            deleted
+                .into_iter()
+                .map(|file| (file.path.clone(), DELETED.to_owned())),
+        );
+        let complete = files.complete && revisions.len() == files.files.len();
+        Ok((revisions, complete))
+    }
+
+    fn is_media_url(&self, key: &PullRequestKey, parsed: &url::Url) -> bool {
+        let Some(host_port) = host_port_of(parsed) else {
+            return false;
+        };
+        let path = parsed.path();
+        let project = format!("/{}/uploads/", key.repository);
+        parsed.scheme() == "https"
+            && host_port.eq_ignore_ascii_case(&key.host)
+            && (path.starts_with("/uploads/") || path.to_ascii_lowercase().starts_with(&project))
+    }
+
+    fn check_media_url(
+        &self,
+        conversation: &PullRequestConversation,
+        url: &str,
+    ) -> Result<(), ForgeError> {
+        if conversation_names_url(conversation, url, true).is_err()
+            && !conversation
+                .reviewers
+                .iter()
+                .any(|reviewer| reviewer.avatar_url.as_deref() == Some(url))
+        {
+            return Err(error(
+                ForgeErrorKind::InvalidInput,
+                "media not in the conversation",
+            ));
+        }
+        Ok(())
+    }
+
+    fn fetch_media(
+        &self,
+        key: &PullRequestKey,
+        parsed: &url::Url,
+        validator: Option<&str>,
+    ) -> Result<PullRequestMedia, ForgeError> {
+        self.api.media(&key.host, parsed, validator)
     }
 
     fn account(&self, key: &PullRequestKey) -> Result<String, ForgeError> {
         Ok(self.account_of(self.mr(key).viewer()?.as_deref(), key))
     }
 
-    fn set_viewed(
-        &self,
-        key: &PullRequestKey,
-        paths: &[String],
-        viewed: bool,
-    ) -> Result<(), ForgeError> {
-        let account = self.account(key)?;
-        let files = self.files(key, None)?;
-        let revisions = self.revisions(key, &files)?;
-        self.viewed
-            .set(&account, key, &revisions, paths, viewed)
-            .map_err(|_| error(ForgeErrorKind::Uncertain, "viewed marks not saved"))
-    }
-
     fn act(&self, key: &PullRequestKey, action: &PullRequestAction) -> Outcome {
-        self.cache.drop(key);
-        let outcome = actions::act(&self.mr(key), action);
-        self.cache.drop(key);
-        outcome
+        actions::act(&self.mr(key), action)
     }
 
     fn submit_review(
@@ -628,7 +550,6 @@ impl Forge for GitLab {
         body: &str,
         comments: &[PullRequestReviewDraftComment],
     ) -> Outcome {
-        self.cache.drop(key);
         let files = if comments.is_empty() {
             Vec::new()
         } else {
@@ -637,36 +558,7 @@ impl Forge for GitLab {
                 Err(error) => return Outcome::Rejected(error.rejection()),
             }
         };
-        let outcome = actions::submit_review(&self.mr(key), &files, verdict, head, body, comments);
-        self.cache.drop(key);
-        outcome
-    }
-
-    fn commentable(
-        &self,
-        key: &PullRequestKey,
-        head: &str,
-        path: &str,
-        side: ReviewSide,
-        lines: (u32, u32),
-    ) -> Result<Anchoring, ForgeError> {
-        Ok(crate::forge::anchors::anchoring(
-            &self.all_files(key)?,
-            head,
-            path,
-            side,
-            lines,
-        ))
-    }
-
-    fn reanchor(
-        &self,
-        key: &PullRequestKey,
-        comments: &[PullRequestReviewDraftComment],
-    ) -> Result<(String, Vec<Moved>), ForgeError> {
-        crate::forge::anchors::reanchor(self.all_files(key)?, comments, |revision, path| {
-            self.file_text(key, revision, path)
-        })
+        actions::submit_review(&self.mr(key), &files, verdict, head, body, comments)
     }
 
     fn watch_detail(&self, key: &PullRequestKey) -> Result<PullRequestWatchRead, ForgeError> {
@@ -697,6 +589,7 @@ impl Forge for GitLab {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::forge::Forge;
 
     #[test]
     fn gitlab_com_is_listed_once_something_names_it() {

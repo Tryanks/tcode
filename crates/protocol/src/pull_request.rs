@@ -222,6 +222,22 @@ impl PullRequestCapabilities {
         host_viewed_marks: true,
         merge_message: true,
     };
+
+    pub const NONE: Self = Self {
+        reply: false,
+        resolve: false,
+        reactions: false,
+        labels: false,
+        request_changes: false,
+        draft: false,
+        reopen: false,
+        auto_merge: false,
+        update_branch: false,
+        update_merge: false,
+        revert: false,
+        host_viewed_marks: false,
+        merge_message: false,
+    };
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -2,7 +2,7 @@ use crate::forge::{
     Repository,
     checkout::{
         RemoteLocation, component as base_component, parse_remote, pr_number,
-        resolve_ssh_authority, strip_http_scheme, web_url_rest,
+        resolve_ssh_authority, selector_parts, web_url_parts, web_url_rest,
     },
 };
 use tcode_core::pull_request::{HostKind, PullRequestKey};
@@ -53,10 +53,8 @@ fn authority_of(known: &[String], host_port: &str) -> Option<String> {
 
 pub(super) fn pull_request_url(known: &[String], value: &str) -> Option<(PullRequestKey, String)> {
     let rest = web_url_rest(value)?;
-    let mut parts = rest.split('/');
-    let host_port = parts.next()?.to_owned();
-    let path: Vec<_> = parts.collect();
-    let authority = authority_of(known, &host_port)?;
+    let (host_port, path) = web_url_parts(&rest)?;
+    let authority = authority_of(known, host_port)?;
     let at = path.iter().position(|part| *part == "merge_requests")?;
     let project = match path[..at].split_last() {
         Some((&"-", project)) => project,
@@ -69,9 +67,7 @@ pub(super) fn pull_request_url(known: &[String], value: &str) -> Option<(PullReq
 }
 
 pub(super) fn selector(known: &[String], value: &str, host: &str) -> Option<Repository> {
-    let value = value.trim().trim_end_matches('/');
-    let value = strip_http_scheme(value).unwrap_or(value);
-    let parts: Vec<_> = value.split('/').collect();
+    let parts = selector_parts(value);
     let (first, rest) = parts.split_first()?;
     let first = first.to_ascii_lowercase();
     if rest.len() >= 2

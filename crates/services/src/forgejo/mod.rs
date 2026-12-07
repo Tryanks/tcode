@@ -5,12 +5,10 @@ mod repository;
 
 use crate::{
     forge::{
-        Anchoring, Forge, ForgeError, ForgeErrorKind, Moved, Repository, Summary, Tails,
-        ViewedMarks, account,
+        ForgeError, ForgeErrorKind, Repository, Summary, Tails, ViewedMarks, account,
         rest::{
-            ANONYMOUS, FILE_BYTES, READ_TTL, ReadCache, TEXT_TTL, build_host_status,
-            conversation_names_url, empty_thread_replies, file_text_response, media_expiry,
-            no_native_stacks, validate_revision_path,
+            ANONYMOUS, FILE_BYTES, RestBackend, RestForge, build_host_status, checks_state,
+            checks_summary, file_text_response, host_port_of, validate_revision_path,
         },
     },
     settings::SettingsStore,
@@ -21,32 +19,28 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, RwLock},
-    time::SystemTime,
 };
 use tcode_core::{
     pull_request::{
         FORGEJO, GITEA, HostKind, HostTerms, PullRequestKey, PullRequestReviewDraftComment,
-        PullRequestStackState,
     },
     pull_request_watch::{PullRequestRemark, PullRequestWatchRead},
-    session::ReviewSide,
     settings::{HostSettings, HostStatus, TokenCheck},
 };
 use tcode_protocol::{
     PullRequestAction, PullRequestActionResult as Outcome, PullRequestActionState,
     PullRequestCapabilities, PullRequestComment, PullRequestConversation, PullRequestFileText,
     PullRequestFiles, PullRequestLabelCandidate, PullRequestLabelCandidates, PullRequestMedia,
-    PullRequestMergeState, PullRequestPermissions, PullRequestRead, PullRequestReadResponse,
-    PullRequestReviewVerdict, PullRequestReviewerCandidate, PullRequestReviewerCandidates,
-    PullRequestViewedFiles,
+    PullRequestMergeState, PullRequestPermissions, PullRequestReviewVerdict,
+    PullRequestReviewerCandidate, PullRequestReviewerCandidates,
 };
 
-pub struct Forgejo {
+pub(crate) struct ForgejoBackend {
     api: Arc<Api>,
-    viewed: Arc<ViewedMarks>,
     known: RwLock<BTreeMap<String, HostKind>>,
-    cache: ReadCache,
 }
+
+pub(crate) type Forgejo = RestForge<ForgejoBackend>;
 
 impl Forgejo {
     pub(crate) fn new(
@@ -54,14 +48,17 @@ impl Forgejo {
         environment: impl IntoIterator<Item = (String, String)>,
         viewed: Arc<ViewedMarks>,
     ) -> Arc<Self> {
-        Arc::new(Self {
+        RestForge::connect(
+            ForgejoBackend {
+                api: Api::new(store, environment),
+                known: RwLock::default(),
+            },
             viewed,
-            api: Api::new(store, environment),
-            known: RwLock::default(),
-            cache: ReadCache::default(),
-        })
+        )
     }
+}
 
+impl ForgejoBackend {
     fn known(&self) -> Vec<String> {
         self.known.read().unwrap().keys().cloned().collect()
     }
@@ -107,7 +104,9 @@ impl Forgejo {
             changed_files: pr["changed_files"].as_u64(),
         })
     }
+}
 
+impl RestBackend for ForgejoBackend {
     fn file_text(
         &self,
         key: &PullRequestKey,
@@ -275,19 +274,6 @@ impl Forgejo {
         })
     }
 
-    fn viewed_files(&self, key: &PullRequestKey) -> Result<PullRequestViewedFiles, ForgeError> {
-        let viewer = self.pull(key).viewer()?;
-        let diff = self.diff(key)?;
-        Ok(PullRequestViewedFiles {
-            files: self.viewed.states(
-                &self.account_of(viewer.as_deref(), key),
-                key,
-                &crate::forge::revisions(&diff),
-            ),
-            complete: true,
-        })
-    }
-
     fn label_candidates(
         &self,
         key: &PullRequestKey,
@@ -388,15 +374,7 @@ impl Forgejo {
             && (permissions["push"].as_bool() == Some(true)
                 || permissions["admin"].as_bool() == Some(true));
         let is_author = viewer.is_some() && viewer == text(&pr["user"], "login");
-        let failing: Vec<_> = checks
-            .iter()
-            .filter(|check| check.status.failed())
-            .map(|check| check.name.clone())
-            .collect();
-        let pending = checks
-            .iter()
-            .filter(|check| check.status == tcode_core::pull_request_watch::CheckStatus::Pending)
-            .count() as u32;
+        let (failing, pending) = checks_summary(&checks);
         let merge_state = if pr["draft"].as_bool() == Some(true) {
             PullRequestMergeState::Draft
         } else {
@@ -449,41 +427,8 @@ impl Forgejo {
         })
     }
 
-    fn media(
-        &self,
-        key: &PullRequestKey,
-        url: &str,
-        validator: Option<&str>,
-    ) -> Result<PullRequestMedia, ForgeError> {
-        let Ok(parsed) = url::Url::parse(url) else {
-            return Ok(PullRequestMedia::Unsupported);
-        };
-        let host_port = match (parsed.host_str(), parsed.port()) {
-            (Some(host), Some(port)) => format!("{host}:{port}"),
-            (Some(host), None) => host.to_owned(),
-            _ => return Ok(PullRequestMedia::Unsupported),
-        };
-        let (server, mount) = key.host.split_once('/').unwrap_or((&key.host, ""));
-        let path = parsed.path();
-        let below = path
-            .strip_prefix(&format!("/{mount}"))
-            .filter(|_| !mount.is_empty())
-            .unwrap_or(path);
-        let own = parsed.scheme() == "https"
-            && host_port.eq_ignore_ascii_case(server)
-            && (below.starts_with("/attachments/")
-                || below.starts_with("/avatars/")
-                || below.starts_with(&format!("/{}/attachments/", key.repository)));
-        if !own {
-            return Ok(PullRequestMedia::Unsupported);
-        }
-        let (conversation, _) = self.cache.conversation(key, || self.conversation(key))?;
-        conversation_names_url(&conversation, url, true)?;
-        self.api.media(&key.host, &parsed, validator)
-    }
-}
+    const COMMENT_AVATARS: bool = true;
 
-impl Forge for Forgejo {
     fn terms(&self, key: &PullRequestKey) -> &'static HostTerms {
         match self
             .known
@@ -555,7 +500,7 @@ impl Forge for Forgejo {
                 let credential = read.ok().flatten();
                 let (assessed, login) = credential
                     .as_ref()
-                    .map(|credential| self.api.assessed(&host, credential))
+                    .map(|credential| self.api.assessed_of(&host, credential))
                     .unwrap_or_default();
                 let source = credential.map(|credential| credential.source);
                 (
@@ -612,19 +557,19 @@ impl Forge for Forgejo {
         repository::selector(&self.known(), name, host)
     }
 
-    fn url(&self, key: &PullRequestKey) -> Option<String> {
-        Some(repository::url(key))
+    fn url(&self, key: &PullRequestKey) -> String {
+        repository::url(key)
     }
 
-    fn file_url(&self, key: &PullRequestKey, revision: &str, path: &str) -> Option<String> {
-        Some(repository::file_url(key, revision, path))
+    fn file_url(&self, key: &PullRequestKey, revision: &str, path: &str) -> String {
+        repository::file_url(key, revision, path)
     }
 
     fn summary(&self, key: &PullRequestKey) -> Result<Summary, ForgeError> {
         let pull = self.pull(key);
         let pr = pull.pull()?;
         let head = text(&pr["head"], "sha").unwrap_or_default();
-        let checks = reads::checks_state(&pull.checks(&head)?);
+        let checks = checks_state(&pull.checks(&head)?, false);
         Ok(Summary {
             snapshot: reads::snapshot(&pr, checks, reads::mergeability(&pr), account::now())
                 .ok_or_else(|| {
@@ -634,102 +579,54 @@ impl Forge for Forgejo {
         })
     }
 
-    fn stack(&self, _: &PullRequestKey) -> Result<PullRequestStackState, ForgeError> {
-        Ok(PullRequestStackState::None)
-    }
-
-    fn read(
+    fn anchor_files(
         &self,
         key: &PullRequestKey,
-        read: PullRequestRead,
-    ) -> Result<(PullRequestReadResponse, SystemTime), ForgeError> {
-        match read {
-            PullRequestRead::Files { cursor: Some(_) } => {
-                Err(error(ForgeErrorKind::InvalidInput, "invalid cursor"))
-            }
-            PullRequestRead::Files { cursor: None } => {
-                self.cache.cached(key, "files".into(), READ_TTL, || {
-                    self.files(key).map(PullRequestReadResponse::Files)
-                })
-            }
-            PullRequestRead::FileText { revision, path } => {
-                self.cache
-                    .cached(key, format!("text:{revision}:{path}"), TEXT_TTL, || {
-                        self.file_text(key, &revision, &path)
-                            .map(PullRequestReadResponse::FileText)
-                    })
-            }
-            PullRequestRead::Conversation => self
-                .cache
-                .conversation(key, || self.conversation(key))
-                .map(|(conversation, fresh)| {
-                    (
-                        PullRequestReadResponse::Conversation(Box::new(conversation)),
-                        fresh,
-                    )
-                }),
-            PullRequestRead::ThreadReplies { .. } => empty_thread_replies(),
-            PullRequestRead::ViewedFiles => Ok((
-                PullRequestReadResponse::ViewedFiles(self.viewed_files(key)?),
-                SystemTime::now(),
-            )),
-            PullRequestRead::LabelCandidates => {
-                self.cache.cached(key, "labels".into(), READ_TTL, || {
-                    self.label_candidates(key)
-                        .map(PullRequestReadResponse::LabelCandidates)
-                })
-            }
-            PullRequestRead::ReviewerCandidates => {
-                self.cache.cached(key, "reviewers".into(), READ_TTL, || {
-                    self.reviewer_candidates(key)
-                        .map(PullRequestReadResponse::ReviewerCandidates)
-                })
-            }
-            PullRequestRead::ActionState => Ok((
-                PullRequestReadResponse::ActionState(self.action_state(key)?),
-                SystemTime::now(),
-            )),
-            PullRequestRead::StackState { .. } => no_native_stacks(),
-            PullRequestRead::Media { url, validator } => {
-                let media = self.media(key, &url, validator.as_deref())?;
-                let expires_at = media_expiry(&media);
-                Ok((PullRequestReadResponse::Media(media), expires_at))
-            }
-        }
+        _: &[&str],
+    ) -> Result<PullRequestFiles, ForgeError> {
+        self.files(key)
     }
 
-    fn invalidate(&self, key: &PullRequestKey) {
-        self.cache.drop(key);
+    fn viewed_revisions(
+        &self,
+        key: &PullRequestKey,
+    ) -> Result<(BTreeMap<String, String>, bool), ForgeError> {
+        let diff = self.diff(key)?;
+        Ok((crate::forge::revisions(&diff), true))
+    }
+
+    fn is_media_url(&self, key: &PullRequestKey, parsed: &url::Url) -> bool {
+        let Some(host_port) = host_port_of(parsed) else {
+            return false;
+        };
+        let (server, mount) = key.host.split_once('/').unwrap_or((&key.host, ""));
+        let path = parsed.path();
+        let below = path
+            .strip_prefix(&format!("/{mount}"))
+            .filter(|_| !mount.is_empty())
+            .unwrap_or(path);
+        parsed.scheme() == "https"
+            && host_port.eq_ignore_ascii_case(server)
+            && (below.starts_with("/attachments/")
+                || below.starts_with("/avatars/")
+                || below.starts_with(&format!("/{}/attachments/", key.repository)))
+    }
+
+    fn fetch_media(
+        &self,
+        key: &PullRequestKey,
+        parsed: &url::Url,
+        validator: Option<&str>,
+    ) -> Result<PullRequestMedia, ForgeError> {
+        self.api.media(&key.host, parsed, validator)
     }
 
     fn account(&self, key: &PullRequestKey) -> Result<String, ForgeError> {
         Ok(self.account_of(self.pull(key).viewer()?.as_deref(), key))
     }
 
-    fn set_viewed(
-        &self,
-        key: &PullRequestKey,
-        paths: &[String],
-        viewed: bool,
-    ) -> Result<(), ForgeError> {
-        let account = self.account(key)?;
-        let diff = self.diff(key)?;
-        self.viewed
-            .set(
-                &account,
-                key,
-                &crate::forge::revisions(&diff),
-                paths,
-                viewed,
-            )
-            .map_err(|_| error(ForgeErrorKind::Uncertain, "viewed marks not saved"))
-    }
-
     fn act(&self, key: &PullRequestKey, action: &PullRequestAction) -> Outcome {
-        self.cache.drop(key);
-        let outcome = actions::act(&self.pull(key), action);
-        self.cache.drop(key);
-        outcome
+        actions::act(&self.pull(key), action)
     }
 
     fn submit_review(
@@ -740,37 +637,7 @@ impl Forge for Forgejo {
         body: &str,
         comments: &[PullRequestReviewDraftComment],
     ) -> Outcome {
-        self.cache.drop(key);
-        let outcome = actions::submit_review(&self.pull(key), verdict, head, body, comments);
-        self.cache.drop(key);
-        outcome
-    }
-
-    fn commentable(
-        &self,
-        key: &PullRequestKey,
-        head: &str,
-        path: &str,
-        side: ReviewSide,
-        lines: (u32, u32),
-    ) -> Result<Anchoring, ForgeError> {
-        Ok(crate::forge::anchors::anchoring(
-            &self.files(key)?,
-            head,
-            path,
-            side,
-            lines,
-        ))
-    }
-
-    fn reanchor(
-        &self,
-        key: &PullRequestKey,
-        comments: &[PullRequestReviewDraftComment],
-    ) -> Result<(String, Vec<Moved>), ForgeError> {
-        crate::forge::anchors::reanchor(self.files(key)?, comments, |revision, path| {
-            self.file_text(key, revision, path)
-        })
+        actions::submit_review(&self.pull(key), verdict, head, body, comments)
     }
 
     fn watch_detail(&self, key: &PullRequestKey) -> Result<PullRequestWatchRead, ForgeError> {

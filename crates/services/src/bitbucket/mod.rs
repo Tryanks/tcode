@@ -5,12 +5,10 @@ mod repository;
 
 use crate::{
     forge::{
-        Anchoring, Forge, ForgeError, ForgeErrorKind, Moved, Repository, Summary, Tails,
-        ViewedMarks, account,
+        ForgeError, ForgeErrorKind, Repository, Summary, Tails, ViewedMarks, account,
         rest::{
-            ANONYMOUS, FILE_BYTES, READ_TTL, ReadCache, TEXT_TTL, build_host_status,
-            conversation_names_url, empty_thread_replies, file_text_response, media_expiry,
-            no_native_stacks, validate_revision_path,
+            ANONYMOUS, FILE_BYTES, READ_TTL, RestBackend, RestForge, build_host_status,
+            checks_summary, file_text_response, validate_revision_path,
         },
     },
     settings::SettingsStore,
@@ -21,36 +19,33 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 use tcode_core::{
     pull_request::{
-        BITBUCKET, HostKind, HostTerms, Mergeability, PullRequestKey,
-        PullRequestReviewDraftComment, PullRequestStackState,
+        BITBUCKET, HostKind, HostTerms, Mergeability, PullRequestKey, PullRequestReviewDraftComment,
     },
-    pull_request_watch::{CheckStatus, PullRequestRemark, PullRequestWatchRead},
-    session::ReviewSide,
+    pull_request_watch::{PullRequestRemark, PullRequestWatchRead},
     settings::{HostSettings, HostStatus, TokenCheck},
 };
 use tcode_protocol::{
     PullRequestAction, PullRequestActionResult as Outcome, PullRequestActionState,
     PullRequestCapabilities, PullRequestConversation, PullRequestFileText, PullRequestFiles,
-    PullRequestMedia, PullRequestRead, PullRequestReadResponse, PullRequestReviewVerdict,
-    PullRequestReviewerCandidate, PullRequestReviewerCandidates, PullRequestViewedFiles,
+    PullRequestMedia, PullRequestReviewVerdict, PullRequestReviewerCandidate,
+    PullRequestReviewerCandidates,
 };
 
 const ANONYMOUS_TTL: Duration = Duration::from_secs(600);
 
 type Diffs = HashMap<PullRequestKey, (Instant, String, String)>;
-type Revisions = (PullRequestFiles, BTreeMap<String, String>);
 
-pub struct Bitbucket {
+pub(crate) struct BitbucketBackend {
     api: Arc<Api>,
-    viewed: Arc<ViewedMarks>,
-    cache: ReadCache,
     diffs: Mutex<Diffs>,
     summaries: Mutex<HashMap<PullRequestKey, (Instant, Summary)>>,
 }
+
+pub(crate) type Bitbucket = RestForge<BitbucketBackend>;
 
 impl Bitbucket {
     pub(crate) fn new(
@@ -58,15 +53,18 @@ impl Bitbucket {
         environment: impl IntoIterator<Item = (String, String)>,
         viewed: Arc<ViewedMarks>,
     ) -> Arc<Self> {
-        Arc::new(Self {
+        RestForge::connect(
+            BitbucketBackend {
+                api: Api::new(store, environment),
+                diffs: Mutex::default(),
+                summaries: Mutex::default(),
+            },
             viewed,
-            api: Api::new(store, environment),
-            cache: ReadCache::default(),
-            diffs: Mutex::default(),
-            summaries: Mutex::default(),
-        })
+        )
     }
+}
 
+impl BitbucketBackend {
     fn pr<'a>(&'a self, key: &'a PullRequestKey) -> Pr<'a> {
         Pr {
             api: &self.api,
@@ -160,7 +158,9 @@ impl Bitbucket {
             complete: true,
         })
     }
+}
 
+impl RestBackend for BitbucketBackend {
     fn file_text(
         &self,
         key: &PullRequestKey,
@@ -168,16 +168,12 @@ impl Bitbucket {
         path: &str,
     ) -> Result<PullRequestFileText, ForgeError> {
         validate_revision_path(revision, path)?;
-        let encoded: Vec<_> = path
-            .split('/')
-            .map(crate::github::pull_request_reads::percent_encode)
-            .collect();
         let answer = self.api.send(Request {
             accept: "application/octet-stream",
             limit: Some(FILE_BYTES),
             ..Request::get(
                 self.pr(key)
-                    .repository_path(&format!("/src/{revision}/{}", encoded.join("/"))),
+                    .repository_path(&format!("/src/{revision}/{}", crate::forge::url_path(path))),
                 "FileText",
             )
         });
@@ -201,22 +197,7 @@ impl Bitbucket {
             permissions: conversation.permissions,
             labels: Vec::new(),
             reviewers: conversation.reviewers,
-            capabilities: self.capabilities(key),
-        })
-    }
-
-    fn revisions(&self, key: &PullRequestKey) -> Result<Revisions, ForgeError> {
-        let files = self.files(key)?;
-        let diff = self.diff(key, &files.head)?;
-        Ok((files, crate::forge::revisions(&diff)))
-    }
-
-    fn viewed_files(&self, key: &PullRequestKey) -> Result<PullRequestViewedFiles, ForgeError> {
-        let account = self.account(key)?;
-        let (files, revisions) = self.revisions(key)?;
-        Ok(PullRequestViewedFiles {
-            files: self.viewed.states(&account, key, &revisions),
-            complete: files.complete && revisions.len() == files.files.len(),
+            capabilities: reads::capabilities(),
         })
     }
 
@@ -286,6 +267,7 @@ impl Bitbucket {
         let read = pr.pr()?;
         let head = reads::head(&read).unwrap_or_default();
         let checks = pr.checks(&head)?;
+        let (failing_checks, pending_checks) = checks_summary(&checks);
         let mergeability = self.mergeability(key, &read)?;
         let signed_in = self.api.credential(HOST)?.is_some();
         Ok(PullRequestActionState {
@@ -298,55 +280,15 @@ impl Bitbucket {
             auto_merge: None,
             queued: false,
             queue_position: None,
-            failing_checks: checks
-                .iter()
-                .filter(|check| check.status.failed())
-                .map(|check| check.name.clone())
-                .collect(),
-            pending_checks: checks
-                .iter()
-                .filter(|check| check.status == CheckStatus::Pending)
-                .count() as u32,
+            failing_checks,
+            pending_checks,
             can_update: signed_in,
             can_update_branch: false,
             can_merge: signed_in,
-            capabilities: self.capabilities(key),
+            capabilities: reads::capabilities(),
         })
     }
 
-    fn media(
-        &self,
-        key: &PullRequestKey,
-        url: &str,
-        validator: Option<&str>,
-    ) -> Result<PullRequestMedia, ForgeError> {
-        let Ok(parsed) = url::Url::parse(url) else {
-            return Ok(PullRequestMedia::Unsupported);
-        };
-        let own = parsed.scheme() == "https"
-            && parsed.host_str() == Some(HOST)
-            && parsed.port().is_none()
-            && (parsed.path().starts_with("/repo/")
-                || parsed
-                    .path()
-                    .to_ascii_lowercase()
-                    .starts_with(&format!("/{}/", key.repository)));
-        if !own {
-            return Ok(PullRequestMedia::Unsupported);
-        }
-        let (conversation, _) = self.cache.conversation(key, || self.conversation(key))?;
-        conversation_names_url(&conversation, url, false)?;
-        self.api.media(&parsed, validator)
-    }
-
-    fn drop_reads(&self, key: &PullRequestKey) {
-        self.cache.drop(key);
-        self.diffs.lock().unwrap().remove(key);
-        self.summaries.lock().unwrap().remove(key);
-    }
-}
-
-impl Forge for Bitbucket {
     fn terms(&self, _: &PullRequestKey) -> &'static HostTerms {
         &BITBUCKET
     }
@@ -376,7 +318,7 @@ impl Forge for Bitbucket {
             .map(|credential| credential.source.clone());
         let (assessed, login) = credential
             .as_ref()
-            .map(|credential| self.api.assessed(credential))
+            .map(|credential| self.api.assessed_of(credential))
             .unwrap_or_default();
         BTreeMap::from([(
             HOST.to_owned(),
@@ -424,12 +366,12 @@ impl Forge for Bitbucket {
         repository::selector(name)
     }
 
-    fn url(&self, key: &PullRequestKey) -> Option<String> {
-        Some(repository::url(key))
+    fn url(&self, key: &PullRequestKey) -> String {
+        repository::url(key)
     }
 
-    fn file_url(&self, key: &PullRequestKey, revision: &str, path: &str) -> Option<String> {
-        Some(repository::file_url(key, revision, path))
+    fn file_url(&self, key: &PullRequestKey, revision: &str, path: &str) -> String {
+        repository::file_url(key, revision, path)
     }
 
     fn summary(&self, key: &PullRequestKey) -> Result<Summary, ForgeError> {
@@ -465,69 +407,43 @@ impl Forge for Bitbucket {
         Ok(summary)
     }
 
-    fn stack(&self, _: &PullRequestKey) -> Result<PullRequestStackState, ForgeError> {
-        Ok(PullRequestStackState::None)
-    }
-
-    fn read(
+    fn anchor_files(
         &self,
         key: &PullRequestKey,
-        read: PullRequestRead,
-    ) -> Result<(PullRequestReadResponse, SystemTime), ForgeError> {
-        match read {
-            PullRequestRead::Files { cursor: Some(_) } => {
-                Err(error(ForgeErrorKind::InvalidInput, "invalid cursor"))
-            }
-            PullRequestRead::Files { cursor: None } => {
-                self.cache.cached(key, "files".into(), READ_TTL, || {
-                    self.files(key).map(PullRequestReadResponse::Files)
-                })
-            }
-            PullRequestRead::FileText { revision, path } => {
-                self.cache
-                    .cached(key, format!("text:{revision}:{path}"), TEXT_TTL, || {
-                        self.file_text(key, &revision, &path)
-                            .map(PullRequestReadResponse::FileText)
-                    })
-            }
-            PullRequestRead::Conversation => self
-                .cache
-                .conversation(key, || self.conversation(key))
-                .map(|(conversation, fresh)| {
-                    (
-                        PullRequestReadResponse::Conversation(Box::new(conversation)),
-                        fresh,
-                    )
-                }),
-            PullRequestRead::ThreadReplies { .. } => empty_thread_replies(),
-            PullRequestRead::ViewedFiles => Ok((
-                PullRequestReadResponse::ViewedFiles(self.viewed_files(key)?),
-                SystemTime::now(),
-            )),
-            PullRequestRead::LabelCandidates => {
-                Err(error(ForgeErrorKind::NotFound, "no labels on this host"))
-            }
-            PullRequestRead::ReviewerCandidates => {
-                self.cache.cached(key, "reviewers".into(), READ_TTL, || {
-                    self.reviewer_candidates(key)
-                        .map(PullRequestReadResponse::ReviewerCandidates)
-                })
-            }
-            PullRequestRead::ActionState => Ok((
-                PullRequestReadResponse::ActionState(self.action_state(key)?),
-                SystemTime::now(),
-            )),
-            PullRequestRead::StackState { .. } => no_native_stacks(),
-            PullRequestRead::Media { url, validator } => {
-                let media = self.media(key, &url, validator.as_deref())?;
-                let expires_at = media_expiry(&media);
-                Ok((PullRequestReadResponse::Media(media), expires_at))
-            }
-        }
+        _: &[&str],
+    ) -> Result<PullRequestFiles, ForgeError> {
+        self.files(key)
     }
 
-    fn invalidate(&self, key: &PullRequestKey) {
-        self.drop_reads(key);
+    fn viewed_revisions(
+        &self,
+        key: &PullRequestKey,
+    ) -> Result<(BTreeMap<String, String>, bool), ForgeError> {
+        let files = self.files(key)?;
+        let diff = self.diff(key, &files.head)?;
+        let revisions = crate::forge::revisions(&diff);
+        let complete = files.complete && revisions.len() == files.files.len();
+        Ok((revisions, complete))
+    }
+
+    fn is_media_url(&self, key: &PullRequestKey, parsed: &url::Url) -> bool {
+        parsed.scheme() == "https"
+            && parsed.host_str() == Some(HOST)
+            && parsed.port().is_none()
+            && (parsed.path().starts_with("/repo/")
+                || parsed
+                    .path()
+                    .to_ascii_lowercase()
+                    .starts_with(&format!("/{}/", key.repository)))
+    }
+
+    fn fetch_media(
+        &self,
+        _: &PullRequestKey,
+        parsed: &url::Url,
+        validator: Option<&str>,
+    ) -> Result<PullRequestMedia, ForgeError> {
+        self.api.media(parsed, validator)
     }
 
     fn account(&self, _: &PullRequestKey) -> Result<String, ForgeError> {
@@ -535,24 +451,8 @@ impl Forge for Bitbucket {
         self.account_of(viewer.as_ref().map(|(uuid, _)| uuid.as_str()))
     }
 
-    fn set_viewed(
-        &self,
-        key: &PullRequestKey,
-        paths: &[String],
-        viewed: bool,
-    ) -> Result<(), ForgeError> {
-        let account = self.account(key)?;
-        let (_, revisions) = self.revisions(key)?;
-        self.viewed
-            .set(&account, key, &revisions, paths, viewed)
-            .map_err(|_| error(ForgeErrorKind::Uncertain, "viewed marks not saved"))
-    }
-
     fn act(&self, key: &PullRequestKey, action: &PullRequestAction) -> Outcome {
-        self.drop_reads(key);
-        let outcome = actions::act(&self.pr(key), action);
-        self.drop_reads(key);
-        outcome
+        actions::act(&self.pr(key), action)
     }
 
     fn submit_review(
@@ -563,7 +463,6 @@ impl Forge for Bitbucket {
         body: &str,
         comments: &[PullRequestReviewDraftComment],
     ) -> Outcome {
-        self.drop_reads(key);
         let files = if comments.is_empty() {
             Vec::new()
         } else {
@@ -572,36 +471,7 @@ impl Forge for Bitbucket {
                 Err(error) => return Outcome::Rejected(error.rejection()),
             }
         };
-        let outcome = actions::submit_review(&self.pr(key), &files, verdict, head, body, comments);
-        self.drop_reads(key);
-        outcome
-    }
-
-    fn commentable(
-        &self,
-        key: &PullRequestKey,
-        head: &str,
-        path: &str,
-        side: ReviewSide,
-        lines: (u32, u32),
-    ) -> Result<Anchoring, ForgeError> {
-        Ok(crate::forge::anchors::anchoring(
-            &self.files(key)?,
-            head,
-            path,
-            side,
-            lines,
-        ))
-    }
-
-    fn reanchor(
-        &self,
-        key: &PullRequestKey,
-        comments: &[PullRequestReviewDraftComment],
-    ) -> Result<(String, Vec<Moved>), ForgeError> {
-        crate::forge::anchors::reanchor(self.files(key)?, comments, |revision, path| {
-            self.file_text(key, revision, path)
-        })
+        actions::submit_review(&self.pr(key), &files, verdict, head, body, comments)
     }
 
     fn watch_detail(&self, key: &PullRequestKey) -> Result<PullRequestWatchRead, ForgeError> {
@@ -634,11 +504,17 @@ impl Forge for Bitbucket {
         )?;
         Ok(next.is_none().then(|| reads::remarks(&entries)))
     }
+
+    fn drop_extra(&self, key: &PullRequestKey) {
+        self.diffs.lock().unwrap().remove(key);
+        self.summaries.lock().unwrap().remove(key);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::forge::Forge;
 
     #[test]
     fn bitbucket_org_is_listed_once_something_names_it() {

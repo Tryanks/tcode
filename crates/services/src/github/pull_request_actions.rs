@@ -12,14 +12,13 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tcode_core::{
     pull_request::{PullRequestKey, PullRequestMergeMethod, PullRequestReviewDraftComment},
-    pull_request_watch::CheckStatus,
     session::ReviewSide,
 };
 use tcode_protocol::{
     PullRequestAction, PullRequestActionResult as Outcome, PullRequestActionState,
-    PullRequestCapabilities, PullRequestFile, PullRequestFileText, PullRequestMergeState,
-    PullRequestPatch, PullRequestRejection as Rejection, PullRequestReviewVerdict,
-    PullRequestReviewer, PullRequestReviewerKind,
+    PullRequestCapabilities, PullRequestFile, PullRequestMergeState, PullRequestPatch,
+    PullRequestRejection as Rejection, PullRequestReviewVerdict, PullRequestReviewer,
+    PullRequestReviewerKind,
 };
 
 const ACTION_STATE: &str = "query PullRequestActionState($owner: String!, $name: String!, $number: Int!, $headRef: String!) { repository(owner: $owner, name: $name) { viewerPermission mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed pullRequest(number: $number) { id headRefOid isMergeQueueEnabled mergeStateStatus viewerCanUpdate viewerCanUpdateBranch autoMergeRequest { mergeMethod } mergeQueueEntry { position } baseRef { compare(headRef: $headRef) { behindBy } } commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename ... on StatusContext { context state createdAt } ... on CheckRun { name status conclusion startedAt completedAt checkSuite { workflowRun { runNumber workflow { databaseId name } } } } } } } } } } } } }";
@@ -59,6 +58,7 @@ fn action_state(response: &Value) -> Result<(String, PullRequestActionState), Gi
         .cloned()
         .unwrap_or_default();
     let checks = pull_request_watch::checks(&contexts);
+    let checks_summary = crate::forge::rest::checks_summary(&checks);
     let writes = matches!(
         repository["viewerPermission"].as_str(),
         Some("ADMIN" | "MAINTAIN" | "WRITE")
@@ -94,15 +94,8 @@ fn action_state(response: &Value) -> Result<(String, PullRequestActionState), Gi
         queue_position: pr["mergeQueueEntry"]["position"]
             .as_u64()
             .map(|position| position as u32),
-        failing_checks: checks
-            .iter()
-            .filter(|check| check.status.failed())
-            .map(|check| check.name.clone())
-            .collect(),
-        pending_checks: checks
-            .iter()
-            .filter(|check| check.status == CheckStatus::Pending)
-            .count() as u32,
+        failing_checks: checks_summary.0,
+        pending_checks: checks_summary.1,
         can_update: pr["viewerCanUpdate"].as_bool() == Some(true),
         can_update_branch: pr["viewerCanUpdateBranch"].as_bool() == Some(true),
         can_merge: writes,
@@ -145,20 +138,11 @@ pub(crate) fn in_hunks(
     };
     hunks
         .lines()
-        .filter_map(|line| line.strip_prefix("@@ "))
-        .any(|header| {
-            let mut ranges = header.split_whitespace();
-            let range = match side {
-                ReviewSide::Old => ranges.next().and_then(|range| range.strip_prefix('-')),
-                ReviewSide::New => ranges.nth(1).and_then(|range| range.strip_prefix('+')),
-            };
-            let Some((first, count)) =
-                range.map(|range| range.split_once(',').unwrap_or((range, "1")))
-            else {
-                return false;
-            };
-            let (Ok(first), Ok(count)) = (first.parse::<u32>(), count.parse::<u32>()) else {
-                return false;
+        .filter_map(crate::forge::anchors::parse_hunk_header)
+        .any(|(old_first, old_count, new_first, new_count)| {
+            let (first, count) = match side {
+                ReviewSide::Old => (old_first, old_count),
+                ReviewSide::New => (new_first, new_count),
             };
             count > 0 && first <= start && end < first + count
         })
@@ -773,38 +757,9 @@ impl PullRequestReads {
         {
             return Err(GitHubError::BodyTooLarge);
         }
-        let lines = |revision: &str, comment: &PullRequestReviewDraftComment| {
-            let text = self.file_text(key, revision, &comment.path)?.value;
-            Ok::<_, GitHubError>(match &*text {
-                PullRequestFileText::Text(text) => {
-                    let lines: Vec<_> = text.lines().collect();
-                    lines
-                        .get(comment.start_line as usize - 1..comment.end_line as usize)
-                        .map(|lines| lines.join("\n"))
-                }
-                _ => None,
-            })
-        };
-        let mut moved = Vec::new();
-        for comment in comments {
-            let revision = match comment.side {
-                ReviewSide::Old => &base,
-                ReviewSide::New => &head,
-            };
-            let kept = comment.placed
-                && in_hunks(
-                    &files,
-                    &comment.path,
-                    comment.side,
-                    (comment.start_line, comment.end_line),
-                )
-                && (comment.revision == *revision || {
-                    let before = lines(&comment.revision, comment)?;
-                    before.is_some() && before == lines(revision, comment)?
-                });
-            moved.push((comment.id, kept.then(|| revision.clone())));
-        }
-        Ok((head, moved))
+        crate::forge::anchors::reanchor(&base, head, &files, comments, |revision, path| {
+            Ok(self.file_text(key, revision, path)?.value)
+        })
     }
 
     fn drop_written(&self, key: &PullRequestKey) {

@@ -6,7 +6,7 @@ use crate::forge::{ForgeError, ForgeErrorKind};
 use serde_json::{Value, json};
 use tcode_core::{
     pull_request::{
-        ChecksState, Mergeability, PullRequestAuthor, PullRequestKey, PullRequestMergeMethod,
+        Mergeability, PullRequestAuthor, PullRequestKey, PullRequestMergeMethod,
         PullRequestSnapshot, PullRequestState,
     },
     pull_request_watch::{CheckStatus, PullRequestCheck, PullRequestRemark},
@@ -29,15 +29,12 @@ pub(super) fn capabilities() -> PullRequestCapabilities {
         resolve: true,
         reactions: true,
         labels: true,
-        request_changes: false,
         draft: true,
         reopen: true,
         auto_merge: true,
         update_branch: true,
-        update_merge: false,
-        revert: false,
-        host_viewed_marks: false,
         merge_message: true,
+        ..PullRequestCapabilities::NONE
     }
 }
 
@@ -317,17 +314,6 @@ pub(super) fn checks(mr: &Value) -> Vec<PullRequestCheck> {
     }]
 }
 
-pub(super) fn checks_state(checks: &[PullRequestCheck]) -> Option<ChecksState> {
-    let check = checks.first()?;
-    Some(if check.status.failed() {
-        ChecksState::Failing
-    } else if check.status == CheckStatus::Pending {
-        ChecksState::Pending
-    } else {
-        ChecksState::Passing
-    })
-}
-
 pub(super) fn changed_files(mr: &Value) -> Option<u64> {
     let count = mr["changes_count"].as_str()?;
     count.trim_end_matches('+').parse().ok()
@@ -357,7 +343,7 @@ pub(super) fn snapshot(
         deletions: stats.map(|(_, deletions)| deletions),
         changed_files: changed_files(mr),
         review_decision: None,
-        checks_state: checks_state(&checks(mr)),
+        checks_state: crate::forge::rest::checks_state(&checks(mr), false),
         mergeability,
     })
 }
@@ -849,7 +835,10 @@ mod tests {
         }
         let running = mr("opened", "mergeable", "running");
         let pipeline = checks(&running);
-        assert_eq!(checks_state(&pipeline), Some(ChecksState::Pending));
+        assert_eq!(
+            crate::forge::rest::checks_state(&pipeline, false),
+            Some(tcode_core::pull_request::ChecksState::Pending)
+        );
         assert_eq!(
             merge_state(&running, Mergeability::Clean, &pipeline),
             PullRequestMergeState::Unstable

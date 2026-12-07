@@ -1,8 +1,8 @@
 use crate::forge::{
     Repository,
     checkout::{
-        RemoteLocation, component, parse_remote, pr_number, resolve_ssh_authority,
-        strip_http_scheme, web_url_rest,
+        RemoteLocation, component, parse_remote, pr_number, resolve_ssh_authority, selector_parts,
+        web_url_parts, web_url_rest,
     },
 };
 use tcode_core::pull_request::{HostKind, PullRequestKey};
@@ -61,10 +61,8 @@ fn authority_of(known: &[String], host_port: &str, path: &[&str]) -> Option<(Str
 
 pub(super) fn pull_request_url(known: &[String], value: &str) -> Option<(PullRequestKey, String)> {
     let rest = web_url_rest(value)?;
-    let mut parts = rest.split('/');
-    let host_port = parts.next()?.to_owned();
-    let path: Vec<_> = parts.collect();
-    let (authority, depth) = authority_of(known, &host_port, &path)?;
+    let (host_port, path) = web_url_parts(&rest)?;
+    let (authority, depth) = authority_of(known, host_port, &path)?;
     let [owner, name, "pulls", number, ..] = &path[depth..] else {
         return None;
     };
@@ -75,9 +73,7 @@ pub(super) fn pull_request_url(known: &[String], value: &str) -> Option<(PullReq
 }
 
 pub(super) fn selector(known: &[String], value: &str, host: &str) -> Option<Repository> {
-    let value = value.trim().trim_end_matches('/');
-    let value = strip_http_scheme(value).unwrap_or(value);
-    let parts: Vec<_> = value.split('/').collect();
+    let parts = selector_parts(value);
     match parts.as_slice() {
         [owner, name] => repository(&HostKind::Gitea.authority(host).ok()?, owner, name),
         [host_port, path @ ..] if path.len() >= 2 => {

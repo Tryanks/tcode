@@ -53,26 +53,42 @@ pub trait Forge: Send + Sync {
     fn terms(&self, key: &PullRequestKey) -> &'static HostTerms;
     fn capabilities(&self, key: &PullRequestKey) -> PullRequestCapabilities;
 
-    fn configure(&self, hosts: BTreeMap<String, HostSettings>);
-    fn credential_status(&self) -> BTreeMap<String, HostStatus>;
-    fn forget_credential(&self, host: &str);
-    fn check_token(&self, host: &str, token: &str, email: Option<&str>) -> TokenCheck;
-    fn identify(&self, host: &str);
+    fn configure(&self, _hosts: BTreeMap<String, HostSettings>) {}
+    fn credential_status(&self) -> BTreeMap<String, HostStatus> {
+        BTreeMap::new()
+    }
+    fn forget_credential(&self, _host: &str) {}
+    fn check_token(&self, _host: &str, _token: &str, _email: Option<&str>) -> TokenCheck {
+        TokenCheck::Unreachable { status: None }
+    }
+    fn identify(&self, _host: &str) {}
 
-    fn pull_request_url(&self, url: &str) -> Option<(PullRequestKey, String)>;
-    fn checkout_repository(&self, checkout: &Checkout<'_>) -> Option<Repository>;
-    fn repository(&self, name: &str, host: &str) -> Option<Repository>;
-    fn url(&self, key: &PullRequestKey) -> Option<String>;
-    fn file_url(&self, key: &PullRequestKey, revision: &str, path: &str) -> Option<String>;
+    fn pull_request_url(&self, _url: &str) -> Option<(PullRequestKey, String)> {
+        None
+    }
+    fn checkout_repository(&self, _checkout: &Checkout<'_>) -> Option<Repository> {
+        None
+    }
+    fn repository(&self, _name: &str, _host: &str) -> Option<Repository> {
+        None
+    }
+    fn url(&self, _key: &PullRequestKey) -> Option<String> {
+        None
+    }
+    fn file_url(&self, _key: &PullRequestKey, _revision: &str, _path: &str) -> Option<String> {
+        None
+    }
     fn summary(&self, key: &PullRequestKey) -> Result<Summary, ForgeError>;
-    fn stack(&self, key: &PullRequestKey) -> Result<PullRequestStackState, ForgeError>;
+    fn stack(&self, _key: &PullRequestKey) -> Result<PullRequestStackState, ForgeError> {
+        Ok(PullRequestStackState::None)
+    }
 
     fn read(
         &self,
         key: &PullRequestKey,
         read: PullRequestRead,
     ) -> Result<(PullRequestReadResponse, SystemTime), ForgeError>;
-    fn invalidate(&self, key: &PullRequestKey);
+    fn invalidate(&self, _key: &PullRequestKey) {}
     fn account(&self, key: &PullRequestKey) -> Result<String, ForgeError>;
     fn set_viewed(
         &self,
@@ -379,45 +395,7 @@ impl Forge for Unknown {
         &tcode_core::pull_request::UNKNOWN
     }
     fn capabilities(&self, _: &PullRequestKey) -> PullRequestCapabilities {
-        PullRequestCapabilities {
-            reply: false,
-            resolve: false,
-            reactions: false,
-            labels: false,
-            request_changes: false,
-            draft: false,
-            reopen: false,
-            auto_merge: false,
-            update_branch: false,
-            update_merge: false,
-            revert: false,
-            host_viewed_marks: false,
-            merge_message: false,
-        }
-    }
-    fn configure(&self, _: BTreeMap<String, HostSettings>) {}
-    fn credential_status(&self) -> BTreeMap<String, HostStatus> {
-        BTreeMap::new()
-    }
-    fn forget_credential(&self, _: &str) {}
-    fn check_token(&self, _: &str, _: &str, _: Option<&str>) -> TokenCheck {
-        TokenCheck::Unreachable { status: None }
-    }
-    fn identify(&self, _: &str) {}
-    fn pull_request_url(&self, _: &str) -> Option<(PullRequestKey, String)> {
-        None
-    }
-    fn checkout_repository(&self, _: &Checkout<'_>) -> Option<Repository> {
-        None
-    }
-    fn repository(&self, _: &str, _: &str) -> Option<Repository> {
-        None
-    }
-    fn url(&self, _: &PullRequestKey) -> Option<String> {
-        None
-    }
-    fn file_url(&self, _: &PullRequestKey, _: &str, _: &str) -> Option<String> {
-        None
+        PullRequestCapabilities::NONE
     }
     fn summary(&self, key: &PullRequestKey) -> Result<Summary, ForgeError> {
         Err(Self::error(&key.host))
@@ -432,7 +410,6 @@ impl Forge for Unknown {
     ) -> Result<(PullRequestReadResponse, SystemTime), ForgeError> {
         Err(Self::error(&key.host))
     }
-    fn invalidate(&self, _: &PullRequestKey) {}
     fn account(&self, key: &PullRequestKey) -> Result<String, ForgeError> {
         Err(Self::error(&key.host))
     }
@@ -479,6 +456,16 @@ impl Forge for Unknown {
     ) -> Result<Option<Vec<PullRequestRemark>>, ForgeError> {
         Err(Self::error(&key.host))
     }
+}
+
+macro_rules! delegate_by_key {
+    ($(fn $name:ident(&self, $key:ident: &PullRequestKey $(, $arg:ident: $ty:ty)*) -> $ret:ty;)*) => {
+        $(
+            fn $name(&self, $key: &PullRequestKey $(, $arg: $ty)*) -> $ret {
+                self.host(&$key.host).$name($key $(, $arg)*)
+            }
+        )*
+    };
 }
 
 struct Hosts {
@@ -549,12 +536,23 @@ impl Hosts {
 }
 
 impl Forge for Hosts {
-    fn terms(&self, key: &PullRequestKey) -> &'static HostTerms {
-        self.host(&key.host).terms(key)
-    }
-
-    fn capabilities(&self, key: &PullRequestKey) -> PullRequestCapabilities {
-        self.host(&key.host).capabilities(key)
+    delegate_by_key! {
+        fn terms(&self, key: &PullRequestKey) -> &'static HostTerms;
+        fn capabilities(&self, key: &PullRequestKey) -> PullRequestCapabilities;
+        fn url(&self, key: &PullRequestKey) -> Option<String>;
+        fn file_url(&self, key: &PullRequestKey, revision: &str, path: &str) -> Option<String>;
+        fn summary(&self, key: &PullRequestKey) -> Result<Summary, ForgeError>;
+        fn stack(&self, key: &PullRequestKey) -> Result<PullRequestStackState, ForgeError>;
+        fn invalidate(&self, key: &PullRequestKey) -> ();
+        fn account(&self, key: &PullRequestKey) -> Result<String, ForgeError>;
+        fn set_viewed(&self, key: &PullRequestKey, paths: &[String], viewed: bool) -> Result<(), ForgeError>;
+        fn commentable(&self, key: &PullRequestKey, head: &str, path: &str, side: ReviewSide, lines: (u32, u32)) -> Result<Anchoring, ForgeError>;
+        fn reanchor(&self, key: &PullRequestKey, comments: &[PullRequestReviewDraftComment]) -> Result<(String, Vec<Moved>), ForgeError>;
+        fn merge_stack(&self, key: &PullRequestKey, stack: u64, heads: &[PullRequestStackHead], method: PullRequestMergeMethod) -> MergeSubmission;
+        fn merge_status(&self, key: &PullRequestKey, id: &str) -> Result<Option<Outcome>, ForgeError>;
+        fn plan_stack_rebase(&self, key: &PullRequestKey, stack: u64, heads: &[PullRequestStackHead]) -> Result<StackRebase, Rejection>;
+        fn watch_detail(&self, key: &PullRequestKey) -> Result<PullRequestWatchRead, ForgeError>;
+        fn activity(&self, key: &PullRequestKey, tails: &mut Tails) -> Result<Option<Vec<PullRequestRemark>>, ForgeError>;
     }
 
     fn configure(&self, hosts: BTreeMap<String, HostSettings>) {
@@ -642,22 +640,6 @@ impl Forge for Hosts {
         self.host(host.trim()).repository(name, host)
     }
 
-    fn url(&self, key: &PullRequestKey) -> Option<String> {
-        self.host(&key.host).url(key)
-    }
-
-    fn file_url(&self, key: &PullRequestKey, revision: &str, path: &str) -> Option<String> {
-        self.host(&key.host).file_url(key, revision, path)
-    }
-
-    fn summary(&self, key: &PullRequestKey) -> Result<Summary, ForgeError> {
-        self.host(&key.host).summary(key)
-    }
-
-    fn stack(&self, key: &PullRequestKey) -> Result<PullRequestStackState, ForgeError> {
-        self.host(&key.host).stack(key)
-    }
-
     fn read(
         &self,
         key: &PullRequestKey,
@@ -676,23 +658,6 @@ impl Forge for Hosts {
             }
         }
         Ok((response, expires_at))
-    }
-
-    fn invalidate(&self, key: &PullRequestKey) {
-        self.host(&key.host).invalidate(key);
-    }
-
-    fn account(&self, key: &PullRequestKey) -> Result<String, ForgeError> {
-        self.host(&key.host).account(key)
-    }
-
-    fn set_viewed(
-        &self,
-        key: &PullRequestKey,
-        paths: &[String],
-        viewed: bool,
-    ) -> Result<(), ForgeError> {
-        self.host(&key.host).set_viewed(key, paths, viewed)
     }
 
     fn act(&self, key: &PullRequestKey, action: &PullRequestAction) -> Outcome {
@@ -720,49 +685,6 @@ impl Forge for Hosts {
         host.submit_review(key, verdict, head, body, comments)
     }
 
-    fn commentable(
-        &self,
-        key: &PullRequestKey,
-        head: &str,
-        path: &str,
-        side: ReviewSide,
-        lines: (u32, u32),
-    ) -> Result<Anchoring, ForgeError> {
-        self.host(&key.host)
-            .commentable(key, head, path, side, lines)
-    }
-
-    fn reanchor(
-        &self,
-        key: &PullRequestKey,
-        comments: &[PullRequestReviewDraftComment],
-    ) -> Result<(String, Vec<Moved>), ForgeError> {
-        self.host(&key.host).reanchor(key, comments)
-    }
-
-    fn merge_stack(
-        &self,
-        key: &PullRequestKey,
-        stack: u64,
-        heads: &[PullRequestStackHead],
-        method: PullRequestMergeMethod,
-    ) -> MergeSubmission {
-        self.host(&key.host).merge_stack(key, stack, heads, method)
-    }
-
-    fn merge_status(&self, key: &PullRequestKey, id: &str) -> Result<Option<Outcome>, ForgeError> {
-        self.host(&key.host).merge_status(key, id)
-    }
-
-    fn plan_stack_rebase(
-        &self,
-        key: &PullRequestKey,
-        stack: u64,
-        heads: &[PullRequestStackHead],
-    ) -> Result<StackRebase, Rejection> {
-        self.host(&key.host).plan_stack_rebase(key, stack, heads)
-    }
-
     fn fingerprints(
         &self,
         keys: &[PullRequestKey],
@@ -783,18 +705,6 @@ impl Forge for Hosts {
             }
         }
         answers
-    }
-
-    fn watch_detail(&self, key: &PullRequestKey) -> Result<PullRequestWatchRead, ForgeError> {
-        self.host(&key.host).watch_detail(key)
-    }
-
-    fn activity(
-        &self,
-        key: &PullRequestKey,
-        tails: &mut Tails,
-    ) -> Result<Option<Vec<PullRequestRemark>>, ForgeError> {
-        self.host(&key.host).activity(key, tails)
     }
 }
 

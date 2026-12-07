@@ -81,6 +81,17 @@ pub(crate) fn pr_number(value: &str) -> Option<u64> {
     value.parse().ok().filter(|number| *number > 0)
 }
 
+pub(crate) fn web_url_parts(rest: &str) -> Option<(&str, Vec<&str>)> {
+    let mut parts = rest.split('/');
+    Some((parts.next()?, parts.collect()))
+}
+
+pub(crate) fn selector_parts(value: &str) -> Vec<&str> {
+    let value = value.trim().trim_end_matches('/');
+    let value = strip_http_scheme(value).unwrap_or(value);
+    value.split('/').collect()
+}
+
 pub(crate) fn web_url_rest(value: &str) -> Option<String> {
     let value = value.trim().split(['?', '#']).next()?;
     strip_http_scheme(value).map(str::to_ascii_lowercase)

@@ -7,13 +7,13 @@ use crate::{
     settings::SettingsStore,
 };
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex},
 };
 use tcode_core::{
     pull_request::HostKind,
-    settings::{CredentialSource, HostProblem, HostSettings, TokenCheck},
+    settings::{CredentialSource, HostProblem, TokenCheck},
 };
 
 pub(super) const ENV_TOKEN: &str = "GITEA_TOKEN";
@@ -57,6 +57,13 @@ pub(super) struct Api {
     servers: Mutex<HashMap<String, Cached<(Server, u64)>>>,
 }
 
+impl std::ops::Deref for Api {
+    type Target = RestCore;
+    fn deref(&self) -> &RestCore {
+        &self.core
+    }
+}
+
 impl Api {
     pub(super) fn new(
         store: SettingsStore,
@@ -67,18 +74,6 @@ impl Api {
             tokens: Mutex::default(),
             servers: Mutex::default(),
         })
-    }
-
-    pub(super) fn configure(&self, hosts: BTreeMap<String, HostSettings>) {
-        self.core.configure(hosts);
-    }
-
-    pub(super) fn configured(&self) -> BTreeMap<String, HostSettings> {
-        self.core.configured()
-    }
-
-    pub(super) fn enabled(&self, authority: &str) -> bool {
-        self.core.enabled(authority)
     }
 
     pub(super) fn credential(&self, authority: &str) -> Result<Option<Credential>, ForgeError> {
@@ -137,11 +132,7 @@ impl Api {
         self.tokens.lock().unwrap().remove(authority);
     }
 
-    pub(super) fn token_saved(&self, kind: HostKind, authority: &str) -> bool {
-        self.core.token_saved(kind, authority)
-    }
-
-    pub(super) fn assessed(
+    pub(super) fn assessed_of(
         &self,
         authority: &str,
         credential: &Credential,

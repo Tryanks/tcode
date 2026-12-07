@@ -8,13 +8,12 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
     path::PathBuf,
     sync::{Arc, Mutex},
 };
 use tcode_core::{
     pull_request::HostKind,
-    settings::{CredentialSource, HostProblem, HostSettings},
+    settings::{CredentialSource, HostProblem},
 };
 
 pub(super) const ENV_TOKEN: &str = "GITLAB_TOKEN";
@@ -51,6 +50,13 @@ pub(super) struct Api {
     tokens: TokenCache<Credential>,
 }
 
+impl std::ops::Deref for Api {
+    type Target = RestCore;
+    fn deref(&self) -> &RestCore {
+        &self.core
+    }
+}
+
 impl Api {
     pub(super) fn new(
         store: SettingsStore,
@@ -60,18 +66,6 @@ impl Api {
             core: RestCore::new(HostKind::Gitlab, "GitLab", "gitlab", store, environment),
             tokens: Mutex::default(),
         })
-    }
-
-    pub(super) fn configure(&self, hosts: BTreeMap<String, HostSettings>) {
-        self.core.configure(hosts);
-    }
-
-    pub(super) fn configured(&self) -> BTreeMap<String, HostSettings> {
-        self.core.configured()
-    }
-
-    pub(super) fn enabled(&self, authority: &str) -> bool {
-        self.core.enabled(authority)
     }
 
     pub(super) fn credential(&self, authority: &str) -> Result<Option<Credential>, ForgeError> {
@@ -127,11 +121,7 @@ impl Api {
         self.tokens.lock().unwrap().remove(authority);
     }
 
-    pub(super) fn token_saved(&self, authority: &str) -> bool {
-        self.core.token_saved(HostKind::Gitlab, authority)
-    }
-
-    pub(super) fn assessed(
+    pub(super) fn assessed_of(
         &self,
         authority: &str,
         credential: &Credential,

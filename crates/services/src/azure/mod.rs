@@ -6,12 +6,10 @@ mod repository;
 
 use crate::{
     forge::{
-        Anchoring, Forge, ForgeError, ForgeErrorKind, Moved, Repository, Summary, Tails,
-        ViewedMarks, account,
+        ForgeError, ForgeErrorKind, Repository, Summary, Tails, ViewedMarks, account,
         rest::{
-            ANONYMOUS, FILE_BYTES, READ_TTL, ReadCache, TEXT_TTL, build_host_status,
-            conversation_names_url, empty_thread_replies, file_text_response, media_expiry,
-            no_native_stacks, validate_revision_path,
+            ANONYMOUS, FILE_BYTES, READ_TTL, ReadCache, RestBackend, RestForge, TEXT_TTL,
+            build_host_status, checks_summary, file_text_response, validate_revision_path,
         },
     },
     settings::SettingsStore,
@@ -28,18 +26,17 @@ use std::{
 use tcode_core::{
     pull_request::{
         AZURE, HostKind, HostTerms, PullRequestKey, PullRequestMergeMethod,
-        PullRequestReviewDraftComment, PullRequestStackState,
+        PullRequestReviewDraftComment,
     },
-    pull_request_watch::{CheckStatus, PullRequestRemark, PullRequestWatchRead},
-    session::ReviewSide,
+    pull_request_watch::{PullRequestRemark, PullRequestWatchRead},
     settings::{HostSettings, HostStatus, TokenCheck},
 };
 use tcode_protocol::{
     PullRequestAction, PullRequestActionResult as Outcome, PullRequestActionState,
     PullRequestCapabilities, PullRequestConversation, PullRequestFileText, PullRequestFiles,
-    PullRequestLabelCandidate, PullRequestLabelCandidates, PullRequestMedia, PullRequestRead,
+    PullRequestLabelCandidate, PullRequestLabelCandidates, PullRequestMedia,
     PullRequestReadResponse, PullRequestReviewVerdict, PullRequestReviewerCandidate,
-    PullRequestReviewerCandidates, PullRequestViewedFiles,
+    PullRequestReviewerCandidates,
 };
 
 const MAX_PAGES: usize = 10;
@@ -50,12 +47,12 @@ const DELETED: &str = "0000000000000000000000000000000000000000";
 
 type Changes = HashMap<(PullRequestKey, u64), (Instant, Arc<(Vec<Change>, bool)>)>;
 
-pub struct Azure {
+pub(crate) struct AzureBackend {
     api: Arc<Api>,
-    viewed: Arc<ViewedMarks>,
-    cache: ReadCache,
     changes: Mutex<Changes>,
 }
+
+pub(crate) type Azure = RestForge<AzureBackend>;
 
 struct Latest {
     files: PullRequestFiles,
@@ -76,14 +73,17 @@ impl Azure {
         environment: impl IntoIterator<Item = (String, String)>,
         viewed: Arc<ViewedMarks>,
     ) -> Arc<Self> {
-        Arc::new(Self {
+        RestForge::connect(
+            AzureBackend {
+                api: Api::new(store, environment),
+                changes: Mutex::default(),
+            },
             viewed,
-            api: Api::new(store, environment),
-            cache: ReadCache::default(),
-            changes: Mutex::default(),
-        })
+        )
     }
+}
 
+impl AzureBackend {
     fn pr<'a>(&'a self, key: &'a PullRequestKey) -> Pr<'a> {
         Pr {
             api: &self.api,
@@ -264,7 +264,9 @@ impl Azure {
             changes: wanted,
         })
     }
+}
 
+impl RestBackend for AzureBackend {
     fn file_text(
         &self,
         key: &PullRequestKey,
@@ -319,37 +321,7 @@ impl Azure {
             permissions: conversation.permissions,
             labels,
             reviewers: conversation.reviewers,
-            capabilities: self.capabilities(key),
-        })
-    }
-
-    fn revisions(
-        &self,
-        key: &PullRequestKey,
-    ) -> Result<(BTreeMap<String, String>, bool), ForgeError> {
-        let iteration = self.latest(key)?;
-        let changes = self.changes(key, iteration.id)?;
-        let revisions = changes
-            .0
-            .iter()
-            .filter_map(|change| match (&change.object, change.kind) {
-                (_, agent::FileChangeKind::Delete) => {
-                    Some((change.path.clone(), DELETED.to_owned()))
-                }
-                (Some(object), _) => Some((change.path.clone(), object.clone())),
-                (None, _) => None,
-            })
-            .collect::<BTreeMap<_, _>>();
-        let whole = changes.1 && revisions.len() == changes.0.len();
-        Ok((revisions, whole))
-    }
-
-    fn viewed_files(&self, key: &PullRequestKey) -> Result<PullRequestViewedFiles, ForgeError> {
-        let account = self.account(key)?;
-        let (revisions, complete) = self.revisions(key)?;
-        Ok(PullRequestViewedFiles {
-            files: self.viewed.states(&account, key, &revisions),
-            complete,
+            capabilities: reads::capabilities(),
         })
     }
 
@@ -482,6 +454,7 @@ impl Azure {
         let pr = self.pr(key);
         let read = pr.pr()?;
         let checks = pr.checks(&read)?;
+        let (failing_checks, pending_checks) = checks_summary(&checks);
         let mergeability = reads::mergeability(&read);
         let signed_in = self.api.credential(&key.host)?.is_some();
         Ok(PullRequestActionState {
@@ -498,48 +471,15 @@ impl Azure {
             auto_merge: reads::auto_complete(&read),
             queued: false,
             queue_position: None,
-            failing_checks: checks
-                .iter()
-                .filter(|check| check.status.failed())
-                .map(|check| check.name.clone())
-                .collect(),
-            pending_checks: checks
-                .iter()
-                .filter(|check| check.status == CheckStatus::Pending)
-                .count() as u32,
+            failing_checks,
+            pending_checks,
             can_update: signed_in,
             can_update_branch: false,
             can_merge: signed_in,
-            capabilities: self.capabilities(key),
+            capabilities: reads::capabilities(),
         })
     }
 
-    fn media(
-        &self,
-        key: &PullRequestKey,
-        url: &str,
-        validator: Option<&str>,
-    ) -> Result<PullRequestMedia, ForgeError> {
-        let Ok(parsed) = url::Url::parse(url) else {
-            return Ok(PullRequestMedia::Unsupported);
-        };
-        let path = parsed.path().to_ascii_lowercase();
-        let own = parsed.scheme() == "https"
-            && parsed.host_str() == Some(tcode_core::pull_request::AZURE_HOST)
-            && parsed.port().is_none()
-            && path.starts_with(&format!("/{}/", repository::organization(key)))
-            && path.contains("/_apis/git/repositories/")
-            && path.contains("/attachments/");
-        if !own {
-            return Ok(PullRequestMedia::Unsupported);
-        }
-        let (conversation, _) = self.cache.conversation(key, || self.conversation(key))?;
-        conversation_names_url(&conversation, url, false)?;
-        self.api.media(&key.host, &parsed, validator)
-    }
-}
-
-impl Forge for Azure {
     fn terms(&self, _: &PullRequestKey) -> &'static HostTerms {
         &AZURE
     }
@@ -577,7 +517,7 @@ impl Forge for Azure {
                     .map(|credential| credential.source.clone());
                 let (assessed, login) = credential
                     .as_ref()
-                    .map(|credential| self.api.assessed(&host, credential))
+                    .map(|credential| self.api.assessed_of(&host, credential))
                     .unwrap_or_default();
                 (
                     host.clone(),
@@ -585,7 +525,7 @@ impl Forge for Azure {
                         HostKind::Azure,
                         added,
                         enabled,
-                        self.api.token_saved(&host),
+                        self.api.token_saved(HostKind::Azure, &host),
                         source,
                         failed,
                         Some(("az", az.then(|| "az login".to_owned()))),
@@ -629,12 +569,12 @@ impl Forge for Azure {
         repository::selector(name, host)
     }
 
-    fn url(&self, key: &PullRequestKey) -> Option<String> {
-        Some(repository::url(key))
+    fn url(&self, key: &PullRequestKey) -> String {
+        repository::url(key)
     }
 
-    fn file_url(&self, key: &PullRequestKey, revision: &str, path: &str) -> Option<String> {
-        Some(repository::file_url(key, revision, path))
+    fn file_url(&self, key: &PullRequestKey, revision: &str, path: &str) -> String {
+        repository::file_url(key, revision, path)
     }
 
     fn summary(&self, key: &PullRequestKey) -> Result<Summary, ForgeError> {
@@ -653,100 +593,77 @@ impl Forge for Azure {
         })
     }
 
-    fn stack(&self, _: &PullRequestKey) -> Result<PullRequestStackState, ForgeError> {
-        Ok(PullRequestStackState::None)
+    fn read_files(
+        &self,
+        cache: &ReadCache,
+        key: &PullRequestKey,
+        raw: Option<String>,
+    ) -> Result<(PullRequestReadResponse, SystemTime), ForgeError> {
+        let at = match raw.as_deref() {
+            Some(raw) => Some(cursor(raw).ok_or_else(|| {
+                error(ForgeErrorKind::InvalidInput, "invalid Azure DevOps cursor")
+            })?),
+            None => None,
+        };
+        cache.cached(key, format!("files:{raw:?}"), READ_TTL, || {
+            self.files(key, at).map(PullRequestReadResponse::Files)
+        })
     }
 
-    fn read(
+    fn anchor_files(
         &self,
         key: &PullRequestKey,
-        read: PullRequestRead,
-    ) -> Result<(PullRequestReadResponse, SystemTime), ForgeError> {
-        match read {
-            PullRequestRead::Files { cursor: raw } => {
-                let at = match raw.as_deref() {
-                    Some(raw) => Some(cursor(raw).ok_or_else(|| {
-                        error(ForgeErrorKind::InvalidInput, "invalid Azure DevOps cursor")
-                    })?),
-                    None => None,
-                };
-                self.cache
-                    .cached(key, format!("files:{raw:?}"), READ_TTL, || {
-                        self.files(key, at).map(PullRequestReadResponse::Files)
-                    })
-            }
-            PullRequestRead::FileText { revision, path } => {
-                self.cache
-                    .cached(key, format!("text:{revision}:{path}"), TEXT_TTL, || {
-                        self.file_text(key, &revision, &path)
-                            .map(PullRequestReadResponse::FileText)
-                    })
-            }
-            PullRequestRead::Conversation => self
-                .cache
-                .conversation(key, || self.conversation(key))
-                .map(|(conversation, fresh)| {
-                    (
-                        PullRequestReadResponse::Conversation(Box::new(conversation)),
-                        fresh,
-                    )
-                }),
-            PullRequestRead::ThreadReplies { .. } => empty_thread_replies(),
-            PullRequestRead::ViewedFiles => Ok((
-                PullRequestReadResponse::ViewedFiles(self.viewed_files(key)?),
-                SystemTime::now(),
-            )),
-            PullRequestRead::LabelCandidates => {
-                self.cache.cached(key, "labels".into(), READ_TTL, || {
-                    self.label_candidates(key)
-                        .map(PullRequestReadResponse::LabelCandidates)
-                })
-            }
-            PullRequestRead::ReviewerCandidates => {
-                self.cache.cached(key, "reviewers".into(), READ_TTL, || {
-                    self.reviewer_candidates(key)
-                        .map(PullRequestReadResponse::ReviewerCandidates)
-                })
-            }
-            PullRequestRead::ActionState => Ok((
-                PullRequestReadResponse::ActionState(self.action_state(key)?),
-                SystemTime::now(),
-            )),
-            PullRequestRead::StackState { .. } => no_native_stacks(),
-            PullRequestRead::Media { url, validator } => {
-                let media = self.media(key, &url, validator.as_deref())?;
-                let expires_at = media_expiry(&media);
-                Ok((PullRequestReadResponse::Media(media), expires_at))
-            }
-        }
+        paths: &[&str],
+    ) -> Result<PullRequestFiles, ForgeError> {
+        Ok(self.files_at(key, paths)?.files)
     }
 
-    fn invalidate(&self, key: &PullRequestKey) {
-        self.cache.drop(key);
+    fn viewed_revisions(
+        &self,
+        key: &PullRequestKey,
+    ) -> Result<(BTreeMap<String, String>, bool), ForgeError> {
+        let iteration = self.latest(key)?;
+        let changes = self.changes(key, iteration.id)?;
+        let revisions = changes
+            .0
+            .iter()
+            .filter_map(|change| match (&change.object, change.kind) {
+                (_, agent::FileChangeKind::Delete) => {
+                    Some((change.path.clone(), DELETED.to_owned()))
+                }
+                (Some(object), _) => Some((change.path.clone(), object.clone())),
+                (None, _) => None,
+            })
+            .collect::<BTreeMap<_, _>>();
+        let whole = changes.1 && revisions.len() == changes.0.len();
+        Ok((revisions, whole))
+    }
+
+    fn is_media_url(&self, key: &PullRequestKey, parsed: &url::Url) -> bool {
+        let path = parsed.path().to_ascii_lowercase();
+        parsed.scheme() == "https"
+            && parsed.host_str() == Some(tcode_core::pull_request::AZURE_HOST)
+            && parsed.port().is_none()
+            && path.starts_with(&format!("/{}/", repository::organization(key)))
+            && path.contains("/_apis/git/repositories/")
+            && path.contains("/attachments/")
+    }
+
+    fn fetch_media(
+        &self,
+        key: &PullRequestKey,
+        parsed: &url::Url,
+        validator: Option<&str>,
+    ) -> Result<PullRequestMedia, ForgeError> {
+        self.api.media(&key.host, parsed, validator)
     }
 
     fn account(&self, key: &PullRequestKey) -> Result<String, ForgeError> {
         Ok(Self::account_of(key, self.viewer_id(key)?.as_deref()))
     }
 
-    fn set_viewed(
-        &self,
-        key: &PullRequestKey,
-        paths: &[String],
-        viewed: bool,
-    ) -> Result<(), ForgeError> {
-        let account = self.account(key)?;
-        let (revisions, _) = self.revisions(key)?;
-        self.viewed
-            .set(&account, key, &revisions, paths, viewed)
-            .map_err(|_| error(ForgeErrorKind::Uncertain, "viewed marks not saved"))
-    }
-
     fn act(&self, key: &PullRequestKey, action: &PullRequestAction) -> Outcome {
-        self.cache.drop(key);
-        let outcome = actions::act(&self.pr(key), action);
-        self.cache.drop(key);
-        outcome
+        actions::act(&self.pr(key), action)
     }
 
     fn submit_review(
@@ -757,7 +674,6 @@ impl Forge for Azure {
         body: &str,
         comments: &[PullRequestReviewDraftComment],
     ) -> Outcome {
-        self.cache.drop(key);
         let latest = if comments.is_empty() {
             None
         } else {
@@ -770,48 +686,13 @@ impl Forge for Azure {
                 Err(error) => return Outcome::Rejected(error.rejection()),
             }
         };
-        let outcome = actions::submit_review(
+        actions::submit_review(
             &self.pr(key),
             latest.as_ref(),
             verdict,
             head,
             body,
             comments,
-        );
-        self.cache.drop(key);
-        outcome
-    }
-
-    fn commentable(
-        &self,
-        key: &PullRequestKey,
-        head: &str,
-        path: &str,
-        side: ReviewSide,
-        lines: (u32, u32),
-    ) -> Result<Anchoring, ForgeError> {
-        Ok(crate::forge::anchors::anchoring(
-            &self.files_at(key, &[path])?.files,
-            head,
-            path,
-            side,
-            lines,
-        ))
-    }
-
-    fn reanchor(
-        &self,
-        key: &PullRequestKey,
-        comments: &[PullRequestReviewDraftComment],
-    ) -> Result<(String, Vec<Moved>), ForgeError> {
-        let paths: Vec<_> = comments
-            .iter()
-            .map(|comment| comment.path.as_str())
-            .collect();
-        crate::forge::anchors::reanchor(
-            self.files_at(key, &paths)?.files,
-            comments,
-            |revision, path| self.file_text(key, revision, path),
         )
     }
 
@@ -846,6 +727,7 @@ impl Forge for Azure {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::forge::Forge;
 
     #[test]
     fn an_organization_is_listed_once_something_names_it() {

@@ -1,5 +1,6 @@
 use super::{
-    ForgeError, ForgeErrorKind, Held, RateLimits, account, held, http, media, same_origin, unparsed,
+    Anchoring, Checkout, Forge, ForgeError, ForgeErrorKind, Held, Moved, RateLimits, Repository,
+    Summary, Tails, ViewedMarks, account, held, http, media, same_origin, unparsed,
 };
 use crate::settings::SettingsStore;
 use std::{
@@ -7,16 +8,23 @@ use std::{
     hash::Hash,
     io::Read as _,
     path::PathBuf,
-    sync::{Mutex, RwLock},
+    sync::{Arc, Mutex, RwLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tcode_core::{
-    pull_request::{HostKind, PullRequestKey},
-    settings::{CredentialSource, HostProblem, HostSettings, HostStatus},
+    pull_request::{
+        ChecksState, HostKind, HostTerms, PullRequestKey, PullRequestReviewDraftComment,
+    },
+    pull_request_watch::{CheckStatus, PullRequestCheck, PullRequestRemark, PullRequestWatchRead},
+    session::ReviewSide,
+    settings::{CredentialSource, HostProblem, HostSettings, HostStatus, TokenCheck},
 };
 use tcode_protocol::{
-    PullRequestConversation, PullRequestFileText, PullRequestMedia, PullRequestReadResponse,
-    PullRequestThreadReplies,
+    PullRequestAction, PullRequestActionResult as Outcome, PullRequestActionState,
+    PullRequestCapabilities, PullRequestConversation, PullRequestFileText, PullRequestFiles,
+    PullRequestLabelCandidates, PullRequestMedia, PullRequestRead, PullRequestReadResponse,
+    PullRequestRejection as Rejection, PullRequestReviewVerdict, PullRequestReviewerCandidates,
+    PullRequestThreadReplies, PullRequestViewedFiles,
 };
 
 const REDIRECTS: usize = 3;
@@ -715,4 +723,374 @@ fn parse_retry_after(value: &str) -> Option<SystemTime> {
     }
     let at = chrono::DateTime::parse_from_rfc2822(value).ok()?;
     Some(UNIX_EPOCH + Duration::from_secs(u64::try_from(at.timestamp()).ok()?))
+}
+
+pub(crate) fn reject_cursor(cursor: Option<String>) -> Result<(), ForgeError> {
+    if cursor.is_some() {
+        return Err(error(ForgeErrorKind::InvalidInput, "invalid cursor"));
+    }
+    Ok(())
+}
+
+pub(crate) fn checks_state(checks: &[PullRequestCheck], skip_skipped: bool) -> Option<ChecksState> {
+    let mut any = false;
+    let mut failed = false;
+    let mut pending = false;
+    for check in checks {
+        if skip_skipped && check.status == CheckStatus::Skipped {
+            continue;
+        }
+        any = true;
+        failed |= check.status.failed();
+        pending |= check.status == CheckStatus::Pending;
+    }
+    if !any {
+        None
+    } else if failed {
+        Some(ChecksState::Failing)
+    } else if pending {
+        Some(ChecksState::Pending)
+    } else {
+        Some(ChecksState::Passing)
+    }
+}
+
+pub(crate) fn checks_summary(checks: &[PullRequestCheck]) -> (Vec<String>, u32) {
+    let failing = checks
+        .iter()
+        .filter(|check| check.status.failed())
+        .map(|check| check.name.clone())
+        .collect();
+    let pending = checks
+        .iter()
+        .filter(|check| check.status == CheckStatus::Pending)
+        .count() as u32;
+    (failing, pending)
+}
+
+pub(crate) fn edit_body(
+    title: &Option<String>,
+    body: &Option<String>,
+    body_key: &'static str,
+) -> Result<serde_json::Map<String, serde_json::Value>, Rejection> {
+    let mut fields = serde_json::Map::new();
+    if let Some(title) = title {
+        if blank(title) {
+            return Err(Rejection::Invalid);
+        }
+        fields.insert("title".into(), serde_json::json!(title));
+    }
+    if let Some(body) = body {
+        fields.insert(body_key.into(), serde_json::json!(body));
+    }
+    if fields.is_empty() {
+        return Err(Rejection::Invalid);
+    }
+    Ok(fields)
+}
+
+pub(crate) fn host_port_of(parsed: &url::Url) -> Option<String> {
+    Some(match (parsed.host_str()?, parsed.port()) {
+        (host, Some(port)) => format!("{host}:{port}"),
+        (host, None) => host.to_owned(),
+    })
+}
+
+pub(crate) trait RestBackend: Send + Sync {
+    const COMMENT_AVATARS: bool = false;
+
+    fn terms(&self, key: &PullRequestKey) -> &'static HostTerms;
+    fn capabilities(&self, key: &PullRequestKey) -> PullRequestCapabilities;
+    fn configure(&self, hosts: BTreeMap<String, HostSettings>);
+    fn credential_status(&self) -> BTreeMap<String, HostStatus>;
+    fn forget_credential(&self, host: &str);
+    fn check_token(&self, host: &str, token: &str, email: Option<&str>) -> TokenCheck;
+    fn identify(&self, host: &str);
+    fn pull_request_url(&self, url: &str) -> Option<(PullRequestKey, String)>;
+    fn checkout_repository(&self, checkout: &Checkout<'_>) -> Option<Repository>;
+    fn repository(&self, name: &str, host: &str) -> Option<Repository>;
+    fn url(&self, key: &PullRequestKey) -> String;
+    fn file_url(&self, key: &PullRequestKey, revision: &str, path: &str) -> String;
+    fn summary(&self, key: &PullRequestKey) -> Result<Summary, ForgeError>;
+    fn read_files(
+        &self,
+        cache: &ReadCache,
+        key: &PullRequestKey,
+        cursor: Option<String>,
+    ) -> Result<(PullRequestReadResponse, SystemTime), ForgeError> {
+        reject_cursor(cursor)?;
+        cache.cached(key, "files".into(), READ_TTL, || {
+            self.anchor_files(key, &[])
+                .map(PullRequestReadResponse::Files)
+        })
+    }
+    fn anchor_files(
+        &self,
+        key: &PullRequestKey,
+        paths: &[&str],
+    ) -> Result<PullRequestFiles, ForgeError>;
+    fn file_text(
+        &self,
+        key: &PullRequestKey,
+        revision: &str,
+        path: &str,
+    ) -> Result<PullRequestFileText, ForgeError>;
+    fn conversation(&self, key: &PullRequestKey) -> Result<PullRequestConversation, ForgeError>;
+    fn viewed_revisions(
+        &self,
+        key: &PullRequestKey,
+    ) -> Result<(BTreeMap<String, String>, bool), ForgeError>;
+    fn label_candidates(
+        &self,
+        _key: &PullRequestKey,
+    ) -> Result<PullRequestLabelCandidates, ForgeError> {
+        Err(error(ForgeErrorKind::NotFound, "no labels on this host"))
+    }
+    fn reviewer_candidates(
+        &self,
+        key: &PullRequestKey,
+    ) -> Result<PullRequestReviewerCandidates, ForgeError>;
+    fn action_state(&self, key: &PullRequestKey) -> Result<PullRequestActionState, ForgeError>;
+    fn is_media_url(&self, key: &PullRequestKey, parsed: &url::Url) -> bool;
+    fn check_media_url(
+        &self,
+        conversation: &PullRequestConversation,
+        url: &str,
+    ) -> Result<(), ForgeError> {
+        conversation_names_url(conversation, url, Self::COMMENT_AVATARS)
+    }
+    fn fetch_media(
+        &self,
+        key: &PullRequestKey,
+        parsed: &url::Url,
+        validator: Option<&str>,
+    ) -> Result<PullRequestMedia, ForgeError>;
+    fn account(&self, key: &PullRequestKey) -> Result<String, ForgeError>;
+    fn act(&self, key: &PullRequestKey, action: &PullRequestAction) -> Outcome;
+    fn submit_review(
+        &self,
+        key: &PullRequestKey,
+        verdict: PullRequestReviewVerdict,
+        head: &str,
+        body: &str,
+        comments: &[PullRequestReviewDraftComment],
+    ) -> Outcome;
+    fn watch_detail(&self, key: &PullRequestKey) -> Result<PullRequestWatchRead, ForgeError>;
+    fn activity(
+        &self,
+        key: &PullRequestKey,
+        tails: &mut Tails,
+    ) -> Result<Option<Vec<PullRequestRemark>>, ForgeError>;
+    fn drop_extra(&self, _key: &PullRequestKey) {}
+}
+
+pub(crate) struct RestForge<B> {
+    pub(crate) backend: B,
+    pub(crate) viewed: Arc<ViewedMarks>,
+    pub(crate) cache: ReadCache,
+}
+
+impl<B> RestForge<B> {
+    pub(crate) fn connect(backend: B, viewed: Arc<ViewedMarks>) -> Arc<Self> {
+        Arc::new(Self {
+            backend,
+            viewed,
+            cache: ReadCache::default(),
+        })
+    }
+}
+
+macro_rules! delegate_backend {
+    ($(fn $name:ident(&self $(, $arg:ident: $ty:ty)*) -> $ret:ty;)*) => {
+        $(
+            fn $name(&self $(, $arg: $ty)*) -> $ret {
+                self.backend.$name($($arg),*)
+            }
+        )*
+    };
+}
+
+impl<B: RestBackend> Forge for RestForge<B> {
+    delegate_backend! {
+        fn terms(&self, key: &PullRequestKey) -> &'static HostTerms;
+        fn capabilities(&self, key: &PullRequestKey) -> PullRequestCapabilities;
+        fn configure(&self, hosts: BTreeMap<String, HostSettings>) -> ();
+        fn credential_status(&self) -> BTreeMap<String, HostStatus>;
+        fn forget_credential(&self, host: &str) -> ();
+        fn check_token(&self, host: &str, token: &str, email: Option<&str>) -> TokenCheck;
+        fn identify(&self, host: &str) -> ();
+        fn pull_request_url(&self, url: &str) -> Option<(PullRequestKey, String)>;
+        fn checkout_repository(&self, checkout: &Checkout<'_>) -> Option<Repository>;
+        fn repository(&self, name: &str, host: &str) -> Option<Repository>;
+        fn summary(&self, key: &PullRequestKey) -> Result<Summary, ForgeError>;
+        fn account(&self, key: &PullRequestKey) -> Result<String, ForgeError>;
+        fn watch_detail(&self, key: &PullRequestKey) -> Result<PullRequestWatchRead, ForgeError>;
+        fn activity(&self, key: &PullRequestKey, tails: &mut Tails) -> Result<Option<Vec<PullRequestRemark>>, ForgeError>;
+    }
+
+    fn url(&self, key: &PullRequestKey) -> Option<String> {
+        Some(self.backend.url(key))
+    }
+
+    fn file_url(&self, key: &PullRequestKey, revision: &str, path: &str) -> Option<String> {
+        Some(self.backend.file_url(key, revision, path))
+    }
+
+    fn read(
+        &self,
+        key: &PullRequestKey,
+        read: PullRequestRead,
+    ) -> Result<(PullRequestReadResponse, SystemTime), ForgeError> {
+        match read {
+            PullRequestRead::Files { cursor } => self.backend.read_files(&self.cache, key, cursor),
+            PullRequestRead::FileText { revision, path } => {
+                self.cache
+                    .cached(key, format!("text:{revision}:{path}"), TEXT_TTL, || {
+                        self.backend
+                            .file_text(key, &revision, &path)
+                            .map(PullRequestReadResponse::FileText)
+                    })
+            }
+            PullRequestRead::Conversation => self
+                .cache
+                .conversation(key, || self.backend.conversation(key))
+                .map(|(conversation, fresh)| {
+                    (
+                        PullRequestReadResponse::Conversation(Box::new(conversation)),
+                        fresh,
+                    )
+                }),
+            PullRequestRead::ThreadReplies { .. } => empty_thread_replies(),
+            PullRequestRead::ViewedFiles => {
+                let account = self.backend.account(key)?;
+                let (revisions, complete) = self.backend.viewed_revisions(key)?;
+                Ok((
+                    PullRequestReadResponse::ViewedFiles(PullRequestViewedFiles {
+                        files: self.viewed.states(&account, key, &revisions),
+                        complete,
+                    }),
+                    SystemTime::now(),
+                ))
+            }
+            PullRequestRead::LabelCandidates => {
+                self.cache.cached(key, "labels".into(), READ_TTL, || {
+                    self.backend
+                        .label_candidates(key)
+                        .map(PullRequestReadResponse::LabelCandidates)
+                })
+            }
+            PullRequestRead::ReviewerCandidates => {
+                self.cache.cached(key, "reviewers".into(), READ_TTL, || {
+                    self.backend
+                        .reviewer_candidates(key)
+                        .map(PullRequestReadResponse::ReviewerCandidates)
+                })
+            }
+            PullRequestRead::ActionState => Ok((
+                PullRequestReadResponse::ActionState(self.backend.action_state(key)?),
+                SystemTime::now(),
+            )),
+            PullRequestRead::StackState { .. } => no_native_stacks(),
+            PullRequestRead::Media { url, validator } => {
+                let Ok(parsed) = url::Url::parse(&url) else {
+                    return Ok((
+                        PullRequestReadResponse::Media(PullRequestMedia::Unsupported),
+                        SystemTime::now(),
+                    ));
+                };
+                if !self.backend.is_media_url(key, &parsed) {
+                    return Ok((
+                        PullRequestReadResponse::Media(PullRequestMedia::Unsupported),
+                        SystemTime::now(),
+                    ));
+                }
+                let (conversation, _) = self
+                    .cache
+                    .conversation(key, || self.backend.conversation(key))?;
+                self.backend.check_media_url(&conversation, &url)?;
+                let media = self
+                    .backend
+                    .fetch_media(key, &parsed, validator.as_deref())?;
+                let expires_at = media_expiry(&media);
+                Ok((PullRequestReadResponse::Media(media), expires_at))
+            }
+        }
+    }
+
+    fn invalidate(&self, key: &PullRequestKey) {
+        self.cache.drop(key);
+        self.backend.drop_extra(key);
+    }
+
+    fn set_viewed(
+        &self,
+        key: &PullRequestKey,
+        paths: &[String],
+        viewed: bool,
+    ) -> Result<(), ForgeError> {
+        let account = self.backend.account(key)?;
+        let (revisions, _) = self.backend.viewed_revisions(key)?;
+        self.viewed
+            .set(&account, key, &revisions, paths, viewed)
+            .map_err(|_| error(ForgeErrorKind::Uncertain, "viewed marks not saved"))
+    }
+
+    fn act(&self, key: &PullRequestKey, action: &PullRequestAction) -> Outcome {
+        self.invalidate(key);
+        let outcome = self.backend.act(key, action);
+        self.invalidate(key);
+        outcome
+    }
+
+    fn submit_review(
+        &self,
+        key: &PullRequestKey,
+        verdict: PullRequestReviewVerdict,
+        head: &str,
+        body: &str,
+        comments: &[PullRequestReviewDraftComment],
+    ) -> Outcome {
+        self.invalidate(key);
+        let outcome = self
+            .backend
+            .submit_review(key, verdict, head, body, comments);
+        self.invalidate(key);
+        outcome
+    }
+
+    fn commentable(
+        &self,
+        key: &PullRequestKey,
+        head: &str,
+        path: &str,
+        side: ReviewSide,
+        lines: (u32, u32),
+    ) -> Result<Anchoring, ForgeError> {
+        Ok(crate::forge::anchors::anchoring(
+            &self.backend.anchor_files(key, &[path])?,
+            head,
+            path,
+            side,
+            lines,
+        ))
+    }
+
+    fn reanchor(
+        &self,
+        key: &PullRequestKey,
+        comments: &[PullRequestReviewDraftComment],
+    ) -> Result<(String, Vec<Moved>), ForgeError> {
+        let paths: Vec<_> = comments
+            .iter()
+            .map(|comment| comment.path.as_str())
+            .collect();
+        let files = self.backend.anchor_files(key, &paths)?;
+        crate::forge::anchors::reanchor(
+            &files.base,
+            files.head,
+            &files.files,
+            comments,
+            |revision, path| self.backend.file_text(key, revision, path),
+        )
+    }
 }
