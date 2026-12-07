@@ -2246,11 +2246,6 @@ impl WorkspaceStore {
         self.settings_replica.browser.clone()
     }
 
-    pub fn session_cwd_for(&self, session_id: Option<&str>, cx: &App) -> Option<PathBuf> {
-        self.thread_status(session_id, cx)
-            .map(|status| status.cwd.clone())
-    }
-
     pub fn project_ids(&self) -> Vec<String> {
         self.index_replica
             .1

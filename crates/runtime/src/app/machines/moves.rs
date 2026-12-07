@@ -511,7 +511,7 @@ impl AppState {
         for id in ids {
             if self.residents.live.contains_key(id) {
                 self.shutdown_active(id, cx);
-            } else if let Some(parked) = self.residents.evict(id) {
+            } else if let Some(parked) = self.residents.take_parked(id) {
                 parked.stop_provider();
             }
         }

@@ -152,7 +152,7 @@ impl AppState {
                             );
                         }
                         if !has_queued {
-                            self.residents.evict(session_id);
+                            self.residents.take_parked(session_id);
                             self.release_stale_session_logs(cx);
                         }
                     }

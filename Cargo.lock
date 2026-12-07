@@ -12166,7 +12166,6 @@ dependencies = [
  "cairo-rs",
  "chrono",
  "computer-use-mcp",
- "criterion",
  "futures",
  "futures-lite",
  "gdk",

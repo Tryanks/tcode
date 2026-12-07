@@ -1451,7 +1451,6 @@ time:
   span_minutes: "%{minutes} 分"
 list:
   separator: "、"
-  sentence_separator: ""
 export:
   title: "スレッドをエクスポート"
   ready: "%{name} · %{size}"
@@ -1742,7 +1741,6 @@ hosts:
   forget_failed: "「%{name}」を削除できませんでした：%{error}"
   actions: "%{name} の操作"
   pair_again: "再ペアリング"
-  in_group: "ホストグループに所属"
   group_section: "ホストグループ"
   group_machine_one: "1 台のホスト"
   group_machines: "%{count} 台のホスト"

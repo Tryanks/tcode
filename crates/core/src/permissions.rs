@@ -22,10 +22,6 @@ impl PermissionStatus {
             PermissionKind::ScreenRecording => self.screen_recording,
         }
     }
-
-    pub fn all_granted(&self) -> bool {
-        self.accessibility && self.screen_recording
-    }
 }
 
 /// Platform semantics are supplied by the host, never inferred by a client.

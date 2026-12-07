@@ -252,15 +252,6 @@ impl RemoteController {
     pub fn hosting_handle(&self) -> Option<tcode_traverse::host::HostingHandle> {
         self.host.as_ref().map(TraverseHost::hosting_handle)
     }
-
-    /// Remove a device. When the allow list cannot be written the device
-    /// stays paired and connected, and the error says so.
-    pub fn revoke_device(&self, id: &str) -> Result<(), String> {
-        match self.host.as_ref() {
-            Some(host) => host.revoke(id).map_err(|error| error.to_string()),
-            None => Ok(()),
-        }
-    }
 }
 
 /// Whether this machine has an invitation to show, and if not, why: the

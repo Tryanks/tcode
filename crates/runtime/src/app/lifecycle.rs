@@ -700,7 +700,7 @@ impl AppState {
         self.revoke_computer_use_registration(session_id);
         self.clear_approvals(session_id);
         self.drop_rewind_requests(session_id);
-        if let Some(parked) = self.residents.evict(session_id) {
+        if let Some(parked) = self.residents.take_parked(session_id) {
             parked.stop_provider();
         }
         self.release_stale_session_logs(cx);

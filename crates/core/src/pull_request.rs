@@ -57,7 +57,7 @@ pub const UNKNOWN: HostTerms = HostTerms {
     merge_commands: &[],
     pull_request_url: |_| false,
     named_by_host: true,
-    mark: "icons/bundled/git-pull-request.svg",
+    mark: "icons/git-pull-request.svg",
     conflicts_page: None,
     checks_page: None,
 };

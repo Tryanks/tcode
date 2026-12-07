@@ -1451,7 +1451,6 @@ time:
   span_minutes: "%{minutes}m"
 list:
   separator: ", "
-  sentence_separator: " "
 export:
   title: "Export thread"
   ready: "%{name} · %{size}"
@@ -1742,7 +1741,6 @@ hosts:
   forget_failed: "Could not remove «%{name}»: %{error}"
   actions: "Actions for %{name}"
   pair_again: "Pair again"
-  in_group: "In a machine group"
   group_section: "MACHINE GROUP"
   group_machine_one: "1 machine"
   group_machines: "%{count} machines"

@@ -31,10 +31,7 @@ impl ResidentSessions {
     pub(super) fn park(&mut self, session: ActiveSession) {
         self.parked.insert(session.meta.id.clone(), session);
     }
-    pub(super) fn adopt(&mut self, id: &str) -> Option<ActiveSession> {
-        self.parked.remove(id)
-    }
-    pub(super) fn evict(&mut self, id: &str) -> Option<ActiveSession> {
+    pub(super) fn take_parked(&mut self, id: &str) -> Option<ActiveSession> {
         self.parked.remove(id)
     }
     pub(super) fn ids(&self) -> impl Iterator<Item = &str> {
@@ -359,7 +356,7 @@ impl AppState {
             }
             if self.residents.live.contains_key(id) {
                 self.shutdown_active(id, cx);
-            } else if let Some(parked) = self.residents.evict(id) {
+            } else if let Some(parked) = self.residents.take_parked(id) {
                 parked.stop_provider();
             }
         }
@@ -2349,7 +2346,7 @@ impl AppState {
             }
             let selection = self
                 .draft_model_selection(self.current_meta(&session_id).expect("standing draft"))?;
-            if let Some(mut parked) = self.residents.adopt(&session_id) {
+            if let Some(mut parked) = self.residents.take_parked(&session_id) {
                 self.restore_terminal_workspace(&mut parked);
                 if self.archived_sharing_affected(&parked.meta) {
                     self.archived_revision += 1;
@@ -2697,7 +2694,7 @@ impl AppState {
         // and queue come back as they were, and the timeline is rebuilt from the
         // cached log — which stayed current while parked, because `record_event`
         // routes by session id.
-        if let Some(mut parked) = self.residents.adopt(session_id) {
+        if let Some(mut parked) = self.residents.take_parked(session_id) {
             log::info!(
                 "re-adopting parked session {} (turn in flight: {}, queued: {})",
                 session_id,
